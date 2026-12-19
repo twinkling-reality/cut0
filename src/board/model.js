@@ -394,6 +394,7 @@ export function waitingParts(film, runs = []) {
 // film, or has a version (built, or planned and not built), or a plan or a scene change waits at it
 // (`waiting`, from waitingParts); a part with none of those is left out, its stored question with
 // it. Drawn parts that play nothing come after those that play, in the read's order. A part with
+// nothing built shows the picture of its newest version that has one and is not held, else none.
 export function storyParts(film, beats, pic = () => false, waiting = new Set()) {
   const top = (n) => topOf(film, n);
   const parts = [];
@@ -413,7 +414,7 @@ export function storyParts(film, beats, pic = () => false, waiting = new Set()) 
   for (const p of kept) {
     if (p.built) continue;
     const cur = currentOf(p.node);
-    p.pic = p.node.versions.filter((v) => v !== cur && !v.now && v.state !== 'not built' && v.preview?.id).reverse()
+    p.pic = p.node.versions.filter((v) => v !== cur && !v.now && !v.held && v.state !== 'not built' && v.preview?.id).reverse()
       .map((v) => ({ key: `veil:${p.id}`, node: p.node, preview: v.preview })).find(pic) ?? null;
   }
   return kept;

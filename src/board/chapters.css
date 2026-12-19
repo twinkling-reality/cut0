@@ -20,7 +20,8 @@
 @media (prefers-reduced-motion: reduce) { .chapters .chapter-lines path.building { animation: none; stroke-dasharray: none; } }
 .chapters .items { position: absolute; left: 0; top: 0; }
 .chapters .item { position: absolute; }
-.chapters .item.vrow.replaced > img { opacity: 0.45; }
+
+.chapters .item.vrow.replaced > img, .chapters .item.out > img { opacity: 0.45; }
 .chapters .item.vrow.empty.replaced { opacity: 0.6; }
 .chapters .chapter-versions { position: absolute; inset: 0; pointer-events: none; }
 .chapters .chapter-versions .item { pointer-events: auto; }

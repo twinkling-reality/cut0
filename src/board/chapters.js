@@ -97,13 +97,14 @@ export function bandOf(W, H) {
 export function filmMap(parts, W, H, shape = () => null) {
   const band = bandOf(W, H);
   const room = band.right - band.left;
-  const known = parts.map((p) => (inFilm(p.node) && p.pic ? shape(p.pic) : null)).filter((a) => a > 0);
+  const shapesOf = (list) => list.map((p) => (p.pic ? shape(p.pic) : null)).filter((a) => a > 0);
+  const played = shapesOf(parts.filter((p) => inFilm(p.node)));
+  const known = played.length ? played : shapesOf(parts);
   const tally = new Map();
   for (const a of known) tally.set(Math.round(a * 100), (tally.get(Math.round(a * 100)) ?? 0) + 1);
   const commonest = [...tally].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
   const usual = commonest ? known.find((a) => Math.round(a * 100) === commonest[0]) : 16 / 9;
-  const aOf = (p) => { const pic = inFilm(p.node) ? p.pic : null; return { pic, a: (pic ? shape(pic) : null) ?? usual }; };
-  const shaped = parts.map((p) => ({ p, ...aOf(p) }));
+  const shaped = parts.map((p) => ({ p, pic: p.pic, a: (p.pic ? shape(p.pic) : null) ?? usual }));
   const g = PICK.gap;
   const tail = parts.length && building(parts.at(-1).node) ? STUB.at * g : 0;
   const fitP = (as) => {
@@ -123,7 +124,7 @@ export function filmMap(parts, W, H, shape = () => null) {
   const gap = Math.max(g * P, spread);
   let x = band.left;
   const items = shaped.map(({ p, pic, a }, i) => {
-    const r = { key: `part:${p.id}`, it: pic ?? EMPTY, empty: !pic, part: i, x, y: band.top, w: P * a, h: P, slot: slots[i], others: versionsOf(p.node).others.length };
+    const r = { key: `part:${p.id}`, it: pic ?? EMPTY, empty: !pic, out: !inFilm(p.node), part: i, x, y: band.top, w: P * a, h: P, slot: slots[i], others: versionsOf(p.node).others.length };
     x += r.slot + gap;
     return r;
   });
@@ -451,6 +452,7 @@ function drawMap(map, st, ch) {
     if (!el) { el = h('div', { class: 'item', 'data-key': r.key }); st.media.set(key, el); }
     if (!seen(b)) { el.style.display = 'none'; continue; }
     el.classList.toggle('empty', r.empty);
+    el.classList.toggle('out', r.out);
     Object.assign(el.style, { display: '', left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
     el.style.setProperty('--r', `${pictureCorner(b.w, b.h)}px`);
     const img = r.empty ? null : still(st, r);
