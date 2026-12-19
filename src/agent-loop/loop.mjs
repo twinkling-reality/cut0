@@ -32,6 +32,8 @@ const UNNAMED_MS = 60000;
 // How long what a chat with no hooks made counts as one turn of its.
 const TURN_MS = 30 * 60000;
 const MOST_FAULTS = 1200;
+// The most of the whole answer at a save, with the names over those faults and what else stands in it.
+const MOST_SAVE = 1700;
 const MOST_ASKED = 4000;
 // Several presses of the owner's in a row are told as one thing between two steps.
 const SETTLE_MS = 15000;
@@ -161,14 +163,19 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
 
   // The versions looked at, as lines, and what has then been heard. end: the turn is ending.
   const before = new Map(); // an agent and a version: what it was last told of it
-  function checked(w, branches, { end = false, asked = false, gave = NONE } = {}) {
+  // gave: what another step of the same moment was handed. taken: what stands in front of it in the answer.
+  function checked(w, branches, { end = false, asked = false, gave = NONE, taken = '' } = {}) {
     const blocks = [];
     const heard = [];
     const given = [];
+    const counts = [];
+    const looks = branches.map((id) => [id, faults.of(w.project, id, { end: end || asked, all: asked, lane: w.lane })]).filter(([id, r]) => r && !gave.has(stateName(id, r.state)));
+    // One limit for the whole answer, however many versions it is about: what each says at the least (its
+    // name, its first line and how many more there are) is left for those still to come.
     let room = MOST_FAULTS;
-    for (const id of branches) {
-      const r = faults.of(w.project, id, { end: end || asked, all: asked, lane: w.lane });
-      if (!r || gave.has(stateName(id, r.state))) continue;
+    const named = (r) => r.head.length + 70;
+    const whole = (n) => MOST_SAVE - [taken, ...blocks].reduce((sum, t) => sum + t.length + 1, 0) - looks.slice(n).reduce((sum, [, r]) => sum + (r.faults.length ? named(r) + r.faults[0].text.length : 0), 0);
+    for (const [n, [id, r]] of looks.entries()) {
       given.push(stateName(id, r.state));
       const had = told.toldOf(w.lane, w.agent, id, r.state);
       const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
@@ -179,6 +186,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const right = !asked && ((last?.wrong && !wrong) || (last?.some && !r.faults.length));
       const put = `cut0 checked ${r.head}: what it found before is put right.`;
       // Who and what stands out in it is said once for a state, and not again while it stays as it was: after
+      // what is wrong with every one of them, in the room that leaves, else at the next look.
       const counted = asked || !had.mine?.has(SEEN) ? faults.seen(w.project, id) : null;
       const says = counted && (asked || !last?.has(counted)) ? `Counted in ${r.head}: ${counted}` : null;
       let later = false;
@@ -186,10 +194,11 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       let unasked = null;
       const count = () => {
         if (!says) return;
-        if (!asked && says.length > room) { later = true; return; }
+        if (!asked && says.length > Math.min(room, whole(looks.length))) { later = true; return; }
         room -= asked ? 0 : says.length;
         blocks.push(says);
       };
+      counts.push(count);
       heard.push(() => {
         if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.filter((f) => f !== unasked).map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
         before.delete(key);
@@ -199,20 +208,19 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (!list.length) {
         if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.`);
         else if (right) blocks.push(put);
-        count();
         continue;
       }
       const same = asked || had.mine ? [] : list.filter((f) => last?.has(f.text));
       const fresh = list.filter((f) => !same.includes(f));
-      const { lines, left } = fitting(fresh.map((f) => `- ${f.text}`), asked ? MOST_ASKED : room);
+      const { lines, left } = fitting(fresh.map((f) => `- ${f.text}`), asked ? MOST_ASKED : Math.min(room, whole(n + 1) - named(r)));
       unasked = fresh.slice(lines.length).find((f) => f.key === 'why') ?? null;
       room = Math.max(0, room - lines.join('\n').length);
       blocks.push([
         right ? `${put}${fresh.length ? ' What it finds now:' : ''}` : `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
         ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
       ].join('\n'));
-      count();
     }
+    for (const count of counts) count();
     return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };
   }
 
@@ -356,8 +364,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const briefed = w.briefed || gave.has(BRIEF);
       if (w.session && !briefed) {
         const b = briefOf(w);
-        const c = checked(w, named, { gave });
         const own = apart(w, named);
+        const c = checked(w, named, { gave, taken: own.text });
         return answer(w, join(b.text, ...wrong, own.text, c.text), () => { b.heard(); c.heard(); own.heard(); }, [BRIEF, ...c.gave]);
       }
       if (a.at !== 'step') {
@@ -365,8 +373,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         outside(() => follows?.lookAgain?.());
         if (a.at === 'end') turns.delete(w.lane);
         const files = saved(w, a.cwd);
-        const c = checked(w, newestOf(files), { end: true });
         const own = apart(w, files.map((v) => v.branch));
+        const c = checked(w, newestOf(files), { end: true, taken: own.text });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!c.text }) : null;
         return own.text || c.text || given ? answer(w, join(own.text, c.text, given?.text), () => { own.heard(); c.heard(); given?.heard(); }) : QUIET;
@@ -381,8 +389,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const own = named.slice(-MOST_VERSIONS);
       const looks = [...own, ...others.slice(Math.max(0, others.length - MOST_VERSIONS + own.length))];
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
-      const c = checked(w, looks, { gave });
       const stands = apart(w, named);
+      const c = checked(w, looks, { gave, taken: stands.text });
       // The brief says it all: the step that was handed it tells it.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
       const out = join(...wrong, stands.text, c.text, n?.text);

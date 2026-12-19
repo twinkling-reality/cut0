@@ -6,8 +6,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tool } from './helpers.mjs';
-import { madeFilm, P, wordsIn } from './loop-made.mjs';
-import { DAEMON } from '../src/store.mjs';
+import { madeFilm, CLIPS, P, wordsIn } from './loop-made.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 import { askInFile, reasonOf, NO_LINE } from '../src/says-why.mjs';
 import { readVersion } from '../src/work-folders/version-file.mjs';
 
@@ -149,6 +149,49 @@ test('a made-up agent that does only what it is asked ends with a reason on ever
   await f.look(); // what it wrote last is read at cut0's next look at the folder
   const now = count();
   assert.deepEqual([was.versions, now.versions, now.shots, now.of], [3, list.length, now.of, now.of], `asked ${asked}; before ${JSON.stringify(was)}, after ${JSON.stringify(now)}`);
+});
+
+test('three versions in one step, each with all there is to say: what is wrong, the reason, what to look at, then the counts, in 1,700 characters', async () => {
+  const g = await madeFilm('why-long', { parts: ['Opening', 'Market'] });
+  const says = (name, text) => {
+    const words = text.split(' ').map((w, i) => [0.1 + i / 2, 0.5 + i / 2, w]);
+    const run = g.d.store.startRun(extractorActor('speech', 'test', '1'), P, { asset: CLIPS[name], params: {} });
+    g.d.store.observe(run, [{ name: 'speech.text', about: { asset: CLIPS[name], in: '0.1', out: String(words.at(-1)[1]) }, value: { text, words } }]);
+  };
+  const seen = (name, face) => {
+    const run = g.d.store.startRun(extractorActor('vision', 'vision', '1'), P, { asset: CLIPS[name], params: { every_s: 0.5 } });
+    const at = Array.from({ length: 40 }, (_, i) => i / 2 + 0.25);
+    g.d.store.observe(run, [{ name: 'vision.faces', value: { frames: at.map((t) => ({ t, faces: [{ print: face, box: [0.1, 0.1, 0.2, 0.2] }] })) } }, { name: 'vision.frames', value: { frames: at.map((t) => ({ t, people: 1, faces: 1, labels: [[name, 0.9]] })) } }]);
+  };
+  try {
+    await g.owned('setting', { name: 'vision.faces', value: true });
+    await g.owned('setting', { name: 'share.speech', value: true });
+    says('lamp', 'well we took the long road over the hill');
+    says('rope', 'so we took the long road over a bridge');
+    seen('boat', [1, 0, 0, 0]);
+    const c = await g.chat();
+    const hear = (files) => g.hear(c.token, 'version_faults', { ...S, at: 'step', cwd: g.work, files });
+    await g.hear(c.token, 'session_brief', S);
+    await g.save('market-v1', g.cut(['lamp', 0, 4], ['rope', 0, 4]));
+    await hear();
+    const bad = (n) => g.write(n, g.cut(['lamp', 0, 4.2, BARE], ['rope', 0, 4.2, BARE], ['gull', 1, 5, BARE]), { line: undefined });
+    // Two of them name parts the film has not: that is said in front, in the same limit.
+    const text = await hear([bad('opening-v1'), bad('dusk-v1'), bad('noon-v1')]);
+    assert.ok(text.length <= 1700, `${text.length} characters`);
+    const ids = ['opening-v1', 'dusk-v1', 'noon-v1'].map((n) => g.branch(n));
+    const blocks = text.split(/^(?=cut0 checked )/m).slice(1);
+    assert.deepEqual(blocks.map((b) => /^cut0 checked (b\d+)/.exec(b)[1]), ids, 'every one of them is told of');
+    for (const b of blocks) assert.match(b, /\n- Shown twice: /, 'the gravest of each');
+
+    const one = await hear([bad('late-v1')]);
+    const order = ['- Shown twice: ', '- Cut inside a spoken word: ', '- This version and ', '- To look at, the same words in two clips', 'Counted in '].map((x) => one.indexOf(x));
+    assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), `${order}\n${one}`);
+    // With a reason on it, only what is to know and to look at is left: what was wrong is put right.
+    g.write('late-v1', g.cut(['lamp', 0, 4.2], ['rope', 0, 4.2], ['gull', 1, 5]));
+    const right = await hear([g.file('late-v1')]);
+    assert.match(right, /what it found before is put right\./);
+    assert.doesNotMatch(right, /no reason/);
+  } finally { await g.d.stop(); }
 });
 
 test('the words, for each thing that can be missing', () => {

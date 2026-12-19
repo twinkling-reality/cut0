@@ -26,7 +26,7 @@ const MOST_PLACES = 4;
 const MOST_FOUND = 2;
 // What the checks of the film find is a thing to know, by these names: with nothing else left, what was
 // wrong is put right.
-export const TO_KNOW = new Set(['twice', 'word', 'near', 'level']);
+export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words']);
 
 const spanOf = (r) => ({ from: r.source_in_s, to: r.source_out_s });
 const bySame = {
@@ -141,7 +141,8 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     }
     const file = follows?.said?.(project, branch) ?? null;
     if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
-    out.push(...foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say));
+    const finds = foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say);
+    out.push(...finds.filter((f) => f.key !== 'words'));
     const why = file ? askInFile({ line: file.line, shots: file.shots, missing: file.no_why, before: file.before }) : null;
     if (why) out.push({ key: 'why', text: why });
     if (end && file) {
@@ -149,6 +150,8 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       if (file.preview === 'failed') out.push({ key: 'preview', text: 'The preview movie beside its file cannot be played.' });
       if (file.movie?.findings) out.push({ key: 'movie', text: `The checks on its movie found ${plural(file.movie.findings, 'thing')} (${listed(Object.entries(file.movie.kinds).map(([k, n]) => `${plain(k)} ${n}`))}).` });
     }
+    // Two takes of one moment are a question, and no fault: after what is missing.
+    out.push(...finds.filter((f) => f.key === 'words'));
     return {
       branch, scene: b.scene, state: file?.state ?? record?.state ?? null, time: file?.time ?? b.time, faults: out,
       // The version named once, above what is wrong with it.
