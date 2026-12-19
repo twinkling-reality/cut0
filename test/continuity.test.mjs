@@ -147,8 +147,8 @@ test('continuityOf detects duplicate footage (cross-scene and intra-scene), flas
     const res = continuityOf(store, 'demo', { reader: OWNER_READER });
 
     // 1. Duplicate footage: fA appears in c1 [0..2], c3 [1..3] (intra-scene!), and d2 [0.5..4.34] (cross-scene!).
-    assert.ok(res.duplicate_footage.some((x) => x.asset === fA && x.same_scene === true && x.overlap.in === '1' && x.overlap.out === '2'), JSON.stringify(res.duplicate_footage));
-    assert.ok(res.duplicate_footage.some((x) => x.asset === fA && x.same_scene === false && x.scenes.includes(sc1) && x.scenes.includes(sc2)), JSON.stringify(res.duplicate_footage));
+    // One finding, over all that any two of them share.
+    assert.deepEqual(res.duplicate_footage.map((x) => [x.asset, x.times, x.same_scene, x.scenes, x.overlap.in_s, x.overlap.out_s]), [[fA, 3, false, [sc1, sc1, sc2], 0.5, 3]]);
     // fB uses [0..0.12] and [5..6] -> non-overlapping -> NOT flagged!
     assert.ok(!res.duplicate_footage.some((x) => x.asset === fB), 'non-overlapping uses of same asset must not be flagged');
 

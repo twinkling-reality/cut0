@@ -18,6 +18,7 @@ import { applyVersionResults } from './version-results-store.mjs';
 import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
 import { applyAssetLabels } from './clip-labels-store.mjs';
+import { applyFindingsFine } from './finding-fine.mjs';
 import { COLS, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
 import { OUT, folderIn, folderOut, settleAll, show } from './clips-out.mjs';
 
@@ -567,6 +568,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     case 'connector':
       if (p.source === OUT) folderOut(db, ev.project, p.folder, ev.id);
+      applyFindingsFine(db, ev, p);
       break;
     case 'asset':
       vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));

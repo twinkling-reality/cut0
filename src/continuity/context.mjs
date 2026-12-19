@@ -6,6 +6,7 @@ import { FILM } from '../scenes.mjs';
 import { Q, seconds } from '../time.mjs';
 import { clipLoudness, round2 } from '../timeline-expand.mjs';
 import { forgettable } from '../newest.mjs';
+import { fineIn } from '../finding-fine.mjs';
 
 export const DEFAULT_LOUDNESS_LU = 8;
 export const FLASH_FRAME_LIMIT = new Q(4n);
@@ -123,7 +124,7 @@ export function createCheckHelpers(store, project, ctx, reader) {
     }
     let cam = null;
     if (meta && (meta.make || meta.model)) {
-      cam = [meta.make, meta.model].filter(Boolean).join(' ').trim().toLowerCase();
+      cam = [meta.make, meta.model].filter(Boolean).join(' ').trim();
     } else {
       const a = ctx.assetOf(can);
       if (a && a.type === 'video') {
@@ -257,6 +258,10 @@ export function createCheckHelpers(store, project, ctx, reader) {
     const good = (u) => { const v = u.it.version ? store.getBranch(u.it.version)?.verdict : null; return v?.status === 'keep' && v.by === 'owner' && !v.changed_since; };
     return uses.every(good) ? { by: 'owner' } : null;
   }
+
+  // What he said is fine as it is, by check (finding-fine.mjs).
+  let fine = null;
+  const fineOf = () => (fine ??= fineIn(db, project));
 
   // Spoken words and dialogue spans on an asset, strictly gated on share.speech (Class P) and holds.
   const speechCache = new Map();
@@ -444,7 +449,7 @@ export function createCheckHelpers(store, project, ctx, reader) {
     } catch { /* ignore */ }
   }
 
-  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, songStructureOf, isMusicTrack, speechInfoOf, meantTwice, trackVolumeDb, exportedBranches, exportedScenes };
+  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, songStructureOf, isMusicTrack, speechInfoOf, meantTwice, fineOf, trackVolumeDb, exportedBranches, exportedScenes };
 }
 
 export function rangeEntry(it, sceneNameOf) {

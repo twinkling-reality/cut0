@@ -15,6 +15,7 @@ import { shotsOfVersion } from '../shots.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
 import { sharedMoment } from '../continuity/duplicates.mjs';
+import { CHECKS } from '../continuity/same.mjs';
 import { outstanding } from '../presence.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { askInFile } from '../says-why.mjs';
@@ -30,15 +31,11 @@ const MOST_FOUND = 2;
 // wrong is put right.
 export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words']);
 
+// What is told at a save, each by what tells one finding of it from another (continuity/same.mjs).
 const spanOf = (r) => ({ from: r.source_in_s, to: r.source_out_s });
 const bySame = {
-  // In each part no more often than it was.
-  duplicate_footage: (a, b) => a.asset === b.asset && a.scenes.every((s) => a.scenes.filter((x) => x === s).length <= b.scenes.filter((x) => x === s).length)
-    && !!sharedMoment({ from: a.overlap.in_s, to: a.overlap.out_s }, { from: b.overlap.in_s, to: b.overlap.out_s }),
-  mid_word_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.word_in_s === b.word_in_s,
-  adjacent_same_moment: (a, b) => [0, 1].every((i) => a.clips[i].asset === b.clips[i].asset && !!sharedMoment(spanOf(a.clips[i]), spanOf(b.clips[i]))),
+  ...Object.fromEntries(['duplicate_footage', 'mid_word_cut', 'adjacent_same_moment', 'join_level_jump'].map((k) => [k, CHECKS[k].same])),
   same_words: (a, b) => [0, 1].every((i) => a.occurrences[i].asset === b.occurrences[i].asset && !!sharedMoment(spanOf(a.occurrences[i]), spanOf(b.occurrences[i]))),
-  join_level_jump: (a, b) => a.from_asset === b.from_asset && a.to_asset === b.to_asset && a.delta_lu * b.delta_lu > 0,
 };
 
 export function createFaults({ store, graph, follows, news, carries, aside }) {

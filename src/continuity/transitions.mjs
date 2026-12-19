@@ -13,7 +13,8 @@ export function checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, 
   const flash_frames = [];
   const gaps = [];
 
-  for (const it of allItems) {
+  const shotBy = (from, step) => { for (let i = from + step; allItems[i]; i += step) if (allItems[i].asset && allItems[i].enabled !== false && (isOwner || !allItems[i].held)) return allItems[i].asset; return null; };
+  for (const [i, it] of allItems.entries()) {
     if (it.enabled === false) continue;
     if (!isOwner && it.held) continue;
     const itemRate = it.rate ?? timelineRate;
@@ -23,6 +24,9 @@ export function checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, 
         scene_name: sceneNameOf(it.scene),
         kind: 'gap',
         ...(it.item ? { item: it.item } : {}),
+        // The shots it lies between.
+        from_asset: shotBy(i, -1),
+        to_asset: shotBy(i, 1),
         film_in: it.at.toString(),
         film_out: it.end.toString(),
         film_in_s: round6(it.at.toNumber()),
@@ -96,7 +100,7 @@ export function checkCameraClash({ activeItems, allAudio, isOwner, helpers, expo
     if (!isOwner && (prev.held || next.held)) continue;
     const camA = helpers.cameraOf(prev.asset ?? prev.libAsset);
     const camB = helpers.cameraOf(next.asset ?? next.libAsset);
-    if (!camA || !camB || camA === camB) continue;
+    if (!camA || !camB || camA.toLowerCase() === camB.toLowerCase()) continue;
     if (hasTransitionAt(prev, prev.projTo) || hasTransitionAt(next, next.projFrom)) continue;
     if (exportTransitionAts.some((at) => Math.abs(at - next.at.toNumber()) <= 0.15)) continue;
     if (hasAudioBridgeAt(next.at, prev, next) || hasMusicHandoverAt(next.at)) continue;

@@ -530,7 +530,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const firstCut = createFirstCut({ store });
   const compare = createCompare({ store });
   const continuity = createContinuity({ store });
-  const findings = createFindingsViews({ read: (q) => continuity.route('/api/board/continuity', q) });
+  const findings = createFindingsViews({ store, read: (q) => continuity.route('/api/board/continuity', q) });
   const moments = createMoments({ store });
   const coverageViews = createCoverageViews({ store });
   const stillsSentViews = createStillsSentViews({ store });

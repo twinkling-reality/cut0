@@ -18,6 +18,9 @@ export function sharedMoment(a, b) {
   const least = Math.min(SAME_MOMENT_S, a.to - a.from, b.to - b.from);
   return to > from && to - from >= least - 1e-6 ? [from, to] : null;
 }
+// Each clip that comes back, once, with every use that shows some of it again: [{ uses, from, to }]. Used four
+// times it is one thing to look at, not the pairs of it: uses belong together that share a moment, or each share
+// one with a third. from and to: from the first to the last of what any two of them share. A use is
 // { clip, from, to } and whatever the caller keeps on it. clip is the same for a clip and each copy of it (copies.mjs). Uses are pictures: a
 // sound that comes back under another picture is none, and the caller leaves it out. asked: only of two uses
 // it is true of.
@@ -28,28 +31,33 @@ export function sameMoments(uses, asked = () => true) {
     const list = byClip.get(u.clip);
     if (list) list.push(u); else byClip.set(u.clip, [u]);
   }
-  const out = [];
+  const of = new Map(); // use: the one it is in
+  const out = new Set();
   let pairs = 0;
+  const all = () => [...out].map((m) => ({ ...m, uses: [...m.uses] }));
   for (const list of byClip.values()) {
-    const here = [];
     list.sort((a, b) => a.from - b.from || a.to - b.to);
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length && list[j].from < list[i].to; j++) {
         const both = asked(list[i], list[j]) ? sharedMoment(list[i], list[j]) : null;
         if (!both) continue;
-        const [from, to] = both;
-        let one = here.find((m) => Math.abs(m.from - from) < SAME_MOMENT_S && Math.abs(m.to - to) < SAME_MOMENT_S && (m.uses.has(list[i]) || m.uses.has(list[j])));
-        if (!one) { one = { uses: new Set(), from, to }; here.push(one); out.push(one); }
-        one.uses.add(list[i]).add(list[j]);
-        if (++pairs >= MAX_DUPLICATE_PAIRS) return out.map((m) => ({ ...m, uses: [...m.uses] }));
+        const [a, b] = [of.get(list[i]), of.get(list[j])];
+        const one = a ?? b ?? { uses: new Set(), from: both[0], to: both[1] };
+        out.add(one);
+        for (const u of a && b && a !== b ? b.uses : []) { one.uses.add(u); of.set(u, one); }
+        if (a && b && a !== b) { one.from = Math.min(one.from, b.from); one.to = Math.max(one.to, b.to); out.delete(b); }
+        one.from = Math.min(one.from, both[0]);
+        one.to = Math.max(one.to, both[1]);
+        for (const u of [list[i], list[j]]) { one.uses.add(u); of.set(u, one); }
+        if (++pairs >= MAX_DUPLICATE_PAIRS) return all();
       }
     }
   }
-  return out.map((m) => ({ ...m, uses: [...m.uses] }));
+  return all();
 }
 
+// How often, in words.
 export const timesSaid = (n) => (n === 2 ? 'twice' : `${n} times`);
-const MOST_RANGES = 4;
 
 // The uses that show a picture a reader may know of, as sameMoments takes them: [{ clip, from, to, it, target, n }].
 function picturesOf(all, { isOwner, ctx, clipOf }) {
@@ -73,6 +81,7 @@ function picturesOf(all, { isOwner, ctx, clipOf }) {
 export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings }) {
   const uses = picturesOf(all, { isOwner, ctx, clipOf });
   const duplicate_footage = [];
+  const told = new Map();
   for (const { uses: of, from, to } of sameMoments(uses, (x, y) => x.target || y.target)) {
     // What is checked first, then in the order of the film.
     const shown = of.sort((x, y) => Number(y.target) - Number(x.target) || x.n - y.n);
@@ -120,8 +129,7 @@ export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf
     const meant = helpers.meantTwice(shown, clipOf);
     if (meant) dup.meant = meant;
     duplicate_footage.push(dup);
-    if (meant) continue;
-    findings.push({
+    if (!meant) told.set(dup, {
       check: 'duplicate_footage',
       alias: 'clip_used_twice',
       severity: 'warning',
@@ -129,12 +137,13 @@ export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf
       scene: targetSceneId ?? first.scene,
       version: targetVersion,
       at_s: first.off ? null : round6(first.at.toNumber()),
-      ranges: shown.slice(0, MOST_RANGES).map((u) => rangeEntry(u.it, sceneNameOf)),
+      ranges: shown.map((u) => rangeEntry(u.it, sceneNameOf)),
       detail: { asset, overlap: dup.overlap, times: dup.times, same_scene: dup.same_scene, alias: 'clip_used_twice' },
     });
   }
   // In the order of the film.
   duplicate_footage.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
+  for (const dup of duplicate_footage) if (told.has(dup)) findings.push(told.get(dup));
   return duplicate_footage.map(({ order: _order, ...dup }) => dup);
 }
 

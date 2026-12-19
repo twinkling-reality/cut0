@@ -18,22 +18,31 @@
 // sentence is said once, on the right. FLAGS is always so: its reasons are not shown.
 //
 // Reads, from this daemon only: /api/board/findings (the checks that ran, and one check's findings a
+// page at a time), /api/board/preview (what Space plays), /api/board/notes (the notes),
 // /api/board/story (the film's parts, for the frame of the film at a time), /api/board/stills (the pictures)
 // /api/board/export-checks, /api/board/taste, /api/board/flags (a kind's proposals a page at a time,
 // when its row is chosen), /api/board/media (the clips' labels, for the rows of FLAGS),
 // /api/board/readback, /api/board/edit-table and /api/board/shots (the film's shots: the clip and
 // the time inside it at a time in the film, for the exact picture of what names no clip itself).
+// Acts: note_status, note_verify and note_reopen, sent as the Library sends asset_label, and finding_fine.
+//
+// A finding says one sentence, then what can be done about it. One that is of several places (a clip used in
+// four shots) is one finding with all of them: in its row where it comes back, on the right the places as
+// pictures side by side (places.js), and Space plays the one, then the other; a cut from one shot to the next
+// has its two shots so. What he says is fine as it is leaves the lists until it changes, and stands under
+// FINE AS IT IS, from where he can bring it back.
 import { h } from './view.js';
 import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
-import { normalize, frameAsk } from './model.js';
+import { normalize, frameAsk, stretchAsk } from './model.js';
 import { previewOf } from './canvas.js';
 import { setPicture } from './picture.js';
 import { clipLabels } from './clips.js';
 import { partOf, placeOf } from './checks.js';
 import { calledBy } from './chat-words.js';
+import { drawPlaces, placesPlayer, uncut, MOST_PLACES } from './places.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
@@ -62,118 +71,123 @@ const when = (iso) => {
   if (Number.isNaN(d.getTime())) return null;
   return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
-const JOIN = { audio: 'Between two clips', cut: 'Between two clips', scene: 'Between two parts', song: 'Between two songs' };
 const frames = (n) => plural(Math.round(Math.abs(n)), 'frame');
-const louder = (d) => `${one(d.delta_lu)} LU ${d.delta_lu < 0 ? 'quieter' : 'louder'}`;
+// How much the sound changes over a cut, as a person says it (1 LU is 1 dB).
+const steps = (d) => `${Math.round(Math.abs(Number(d.delta_lu) || 0))} dB`;
+const factsOf = (f) => f.detail ?? f;
 
+// Every check the daemon runs (src/continuity.mjs), in film words: its name in the list, `says`, what one
+// finding is in one sentence, and `can`, what can be done about it. `rows`: the numbers the sentence leaves
+// out. `many`: the finding has several places, each a picture. `pair`: it is of a cut between two shots, both
+// shown, each with what it says under it. A check whose findings say something else each time stands as rows,
+// with `line` in them; the others are pictures, for a row would say the same of every one. loudness_jumps and
+// clip_used_twice are the same findings as join_level_jump and duplicate_footage under other names; song_joins
+// describes every music join and is not a check.
+const CAMERAS = { 'interlaced-camcorder': 'An older camcorder', 'progressive-hd': 'An HD camera' };
+const camera = (name) => CAMERAS[name] ?? name ?? 'Another camera';
+const levels = {
+  name: 'Level jumps',
+  says: (f) => { const d = factsOf(f); return `The sound ${d.delta_lu < 0 ? 'drops' : 'rises'} by ${steps(d)} from one ${{ scene: 'part', song: 'song' }[d.join_kind ?? d.boundary] ?? 'clip'} to the next.`; },
+  can: () => 'Bring the two closer in level, or let the sound of one fade into the other.',
+  pair: (f) => { const d = factsOf(f); return d.join_kind === 'song' ? null : d.delta_lu < 0 ? ['Louder', `${steps(d)} quieter`] : ['Quieter', `${steps(d)} louder`]; },
+};
 const KINDS = {
   off_beat_cuts: {
     name: 'Cuts off the beat',
-    looks: 'A cut that lands more than 2 frames away from the nearest beat of the music playing under it.',
-    line: (f) => (num(f.offset_frames) != null ? `${frames(f.offset_frames)} ${f.offset_frames < 0 ? 'before' : 'after'} the beat` : 'No beat near this cut'),
-    rows: (f) => [
-      num(f.offset_frames) != null && ['Off by', `${frames(f.offset_frames)} ${f.offset_frames < 0 ? 'before' : 'after'} the beat`],
-      num(f.offset_s) != null && ['That is', `${one(f.offset_s)} s`],
-      num(f.nearest_beat_s) != null && ['Beat at', time(f.nearest_beat_s)],
-    ],
+    says: (f) => (num(f.offset_frames) != null ? `This cut comes ${frames(f.offset_frames)} ${f.offset_frames < 0 ? 'before' : 'after'} the beat.` : 'No beat of the music is near this cut.'),
+    can: (f) => (num(f.offset_frames) != null ? `Move the cut ${frames(f.offset_frames)} ${f.offset_frames < 0 ? 'later' : 'earlier'}.` : null),
   },
-  join_level_jump: {
-    name: 'Level jumps at a join',
-    looks: 'Where one clip, part or song meets the next, the sound level changes by more than 8 LU in an instant.',
-    line: (f) => { const d = f.detail ?? f; return `${louder(d)}${d.join_kind === 'song' ? ' at a song change' : d.join_kind === 'scene' ? ' into a new part' : ''}`; },
-    rows: (f) => { const d = f.detail ?? f; return [['Jump', louder(d)], JOIN[d.join_kind] && ['Join', JOIN[d.join_kind]]]; },
-  },
-  loudness_jumps: {
-    name: 'Loudness jumps',
-    looks: 'Where one clip or part meets the next, the sound level changes by more than 8 LU in an instant.',
-    line: (f) => `${louder(f)} at a cut`,
-    rows: (f) => [['Jump', louder(f)], JOIN[f.boundary] && ['Join', JOIN[f.boundary]]],
-  },
+  join_level_jump: levels,
+  loudness_jumps: { ...levels, name: 'Loudness jumps' },
   gaps: {
     name: 'Gaps',
-    looks: 'An empty stretch on the main storyline, where nothing plays and the picture goes black.',
-    line: (f) => `Gap of ${span(f.duration_s)}`,
-    rows: (f) => [['Length', `${span(f.duration_s)}${num(f.frames) != null ? `, ${frames(f.frames)}` : ''}`]],
+    says: (f) => `Nothing plays here for ${span(f.duration_s)}, and the picture is black.`,
+    can: () => 'Let the shot before it run on, or take the gap out.',
   },
   flash_frames: {
     name: 'Flash frames',
-    looks: 'A clip shorter than 4 frames: too short to read as a shot, it flashes past.',
-    line: (f) => `A clip of only ${frames(f.frames)}`,
-    rows: (f) => [['Length', frames(f.frames)]],
+    says: (f) => `This shot lasts only ${frames(f.frames)}: it flashes past.`,
+    can: () => 'Make it longer, or take it out.',
   },
   duplicate_footage: {
     name: 'Footage used twice',
-    looks: 'The same stretch of one clip appears twice in the film.',
-    line: (f) => `${span(f.detail?.overlap?.duration_s)} of one clip, used ${f.detail?.times > 2 ? `${f.detail.times} times` : 'twice'}`,
-    rows: (f) => [
-      ['Shared', span(f.detail?.overlap?.duration_s)],
-      f.ranges?.[1] && ['Again at', f.ranges.slice(1).map((r) => `${time(r.film_in_s ?? r.part_in_s)}${r.scene_name ? ` ${r.film_in_s == null ? 'of' : 'in'} ${r.scene_name}` : ''}`).join(', ') + (f.detail?.times > f.ranges.length ? `, and ${f.detail.times - f.ranges.length} more` : '')],
-    ],
+    many: true,
+    // Where again first: that it is one clip, its name says already.
+    // One place with its part; of several the times, for each has its part beside its picture.
+    line: (f) => { const [first, ...more] = f.ranges ?? []; return more.length > 1 ? `Again at ${listed(more.slice(0, 5).map((r) => time(r.film_in_s)), more.length - 5)}` : more.length ? `Again at ${whereOf(more[0], first.scene)}` : 'Used twice'; },
+    says: (f) => { const n = f.ranges?.length ?? 2; return n > 2 ? `The same stretch of one clip is in the film ${n} times.` : `The same ${span(f.detail?.overlap?.duration_s)} of one clip is in the film twice.`; },
+    can: (f) => `Keep one, and use another stretch of the clip for the ${(f.ranges?.length ?? 2) > 2 ? 'others' : 'other'}.`,
   },
   adjacent_same_moment: {
     name: 'Same moment twice',
-    looks: 'Two clips back to back that show the same moment: the same stretch of one clip, one detected moment, or two takes within 3 s with the same words.',
-    line: (f) => sameShort(reasonOf(f)),
-    rows: (f) => [reasonOf(f) && ['Why', cap(reasonOf(f))]],
+    says: (f) => sameSaid(reasonOf(f) ?? ''),
+    can: (f) => (/again after/.test(reasonOf(f) ?? '') ? 'Keep one of the two, or let the second come much later.' : 'Keep one of the two, or put another shot between them.'),
+    pair: (f) => (f.ranges ?? f.clips ?? []).map((r) => time(r.film_in_s ?? r.part_in_s)),
   },
   weak_drop_pick: {
     name: 'Drop on a quiet shot',
-    looks: 'A drop, lift or accent in the song lands on a still or quiet shot, or on a gap.',
-    line: (f) => `The ${f.detail?.mark_kind ?? 'drop'} lands on a quiet shot`,
-    rows: (f) => [['Mark', cap(f.detail?.mark_kind ?? 'drop')], reasonOf(f) && ['Why', cap(reasonOf(f))]],
+    says: (f) => `The ${f.detail?.mark_kind ?? 'drop'} in the music lands on a quiet shot.`,
+    can: () => 'Put a shot with more movement there.',
   },
   song_fade_cut: {
     name: 'Song change by fade',
-    looks: 'One song fades out and the next fades in with nothing carrying across: no crossfade and no bridge.',
-    line: (f) => `Out over ${span(f.detail?.fade_out_s)}, in over ${span(f.detail?.fade_in_s)}`,
-    rows: (f) => [['Fade out', span(f.detail?.fade_out_s)], ['Fade in', span(f.detail?.fade_in_s)], num(f.detail?.gap_s) && ['Silence', span(f.detail.gap_s)]],
+    says: (f) => `One song fades out over ${span(f.detail?.fade_out_s)} and the next fades in over ${span(f.detail?.fade_in_s)}${f.detail?.gap_s > 0 ? `, with ${span(f.detail.gap_s)} of silence between` : ''}.`,
+    can: () => 'Let the two songs overlap, or let a sound carry on from one to the other.',
   },
   camera_clash: {
     name: 'Camera jump',
-    looks: "A cut from one camera's footage to another's with no transition, sound bridge or music carrying it.",
-    line: (f) => `Cut to ${f.detail?.to_camera ?? 'another camera'}`,
-    rows: (f) => [['From', f.detail?.from_camera], ['To', f.detail?.to_camera]],
+    says: () => 'The cut goes from one camera to another, with nothing to carry it.',
+    can: () => 'Let the sound of one shot run on over the cut, or let the music change there.',
+    pair: (f) => [camera(f.detail?.from_camera), camera(f.detail?.to_camera)],
+    rows: (f) => [['From', camera(f.detail?.from_camera)], ['To', camera(f.detail?.to_camera)]],
   },
   placeholder_done: {
     name: 'Placeholder left in',
-    looks: 'A part marked done or exported still holds a gap, a stand-in title, a todo marker or a held note.',
-    line: (f) => ({ gap: 'A gap left in', 'stand-in': 'A stand-in left in', marker: 'A todo marker left in', 'held-note': 'A held note left in' }[f.detail?.placeholder_kind] ?? 'A placeholder left in'),
-    rows: (f) => [f.detail?.status && ['Part is', f.detail.status]],
+    says: (f) => `This part is ${f.detail?.status ?? 'done'}, and ${{ gap: 'a gap', 'stand-in': 'a title that only holds the place', marker: 'a note of something still to do', 'held-note': 'an open note' }[f.detail?.placeholder_kind] ?? 'something that only holds the place'} is still in it.`,
+    can: () => 'Finish it before the film goes out.',
   },
   mid_word_cut: {
     name: 'Cut mid-word',
-    looks: "A clip's sound starts or ends inside a word someone is saying.",
-    line: (f) => `Sound ${f.detail?.edge === 'in' ? 'starts' : 'ends'} mid-word`,
-    rows: (f) => [['Edge', f.detail?.edge === 'in' ? 'Where the clip starts' : 'Where the clip ends']],
+    says: (f) => `The sound ${f.detail?.edge === 'in' ? 'starts' : 'ends'} in the middle of a word.`,
+    can: (f) => { const d = f.detail ?? {}; const by = d.edge === 'in' ? d.source_at_s - d.word_in_s : d.word_out_s - d.source_at_s; const s = by > 0 ? `${Math.max(0.1, one(by + 0.04))} s ` : ''; return d.edge === 'in' ? `Start the shot ${s}earlier, before the word.` : `End the shot ${s}later, after the word.`; },
   },
   unducked_music: {
     name: 'Music over speech',
-    looks: 'Music stays louder than -4 dB for half a second or more while someone is speaking.',
-    line: (f) => `Music up over ${span(f.detail?.overlap_s)} of speech`,
-    rows: (f) => [['Music at', `${Math.round((f.detail?.music_db ?? 0) * 10) / 10} dB`], ['Over', `${span(f.detail?.overlap_s)} of speech`]],
+    says: (f) => `The music stays loud over ${span(f.detail?.overlap_s)} of speech.`,
+    can: () => 'Turn the music down while someone speaks.',
   },
   song_mid_phrase_cut: {
     name: 'Music cut mid-phrase',
-    looks: 'A song comes in or goes out in the middle of a musical phrase, not at a phrase start, an ending, a drop or a crossfade.',
-    line: (f) => `Music ${f.detail?.edge === 'entry' ? 'comes in' : 'goes out'} mid-phrase`,
-    rows: (f) => [['Music', f.detail?.edge === 'entry' ? 'Comes in' : 'Goes out'], num(f.detail?.song_at_s) != null && ['Song at', time(f.detail.song_at_s)]],
+    says: (f) => `The music ${f.detail?.edge === 'entry' ? 'comes in' : 'stops'} in the middle of a phrase.`,
+    can: (f) => (f.detail?.edge === 'entry' ? 'Let it come in where a phrase starts, or fade it in.' : 'Let it play to the end of the phrase, or fade it out.'),
   },
   clipped_before_payoff: {
     name: 'Cut before the payoff',
-    looks: 'A clip ends up to 4 s before a moment it was building to has finished, a payoff noted on that clip.',
-    line: (f) => `Ends ${span(f.detail?.clipped_by_s)} before its payoff`,
-    rows: (f) => [['Short by', span(f.detail?.clipped_by_s)], (f.detail?.label || f.detail?.kind) && ['Payoff', cap(f.detail.label ?? f.detail.kind)]],
+    says: (f) => `The shot ends ${span(f.detail?.clipped_by_s)} before the moment it builds to is over.`,
+    can: (f) => `Let it run ${span(f.detail?.clipped_by_s)} longer.`,
+    rows: (f) => [(f.detail?.label || f.detail?.kind) && ['Moment', cap(f.detail.label ?? f.detail.kind)]],
   },
   outside_group_face: {
     name: 'Face outside the group',
-    looks: 'A face seen in only one clip, not one of the people who recur across the film.',
-    line: () => 'A face seen nowhere else',
-    rows: (f) => [num(f.detail?.recurring_group_size) != null && ['Group', plural(f.detail.recurring_group_size, 'recurring face')]],
+    says: () => 'This face is in this one clip and in no other.',
+    can: () => 'Use another shot if this person should not be in the film.',
   },
 };
+// A place as a person says it: "4:12 in The long drive north", the part left out where it is the one named
+// already.
+const whereOf = (r, scene = null) => `${time(r.film_in_s ?? r.part_in_s)}${r.scene_name && r.scene !== scene ? ` ${r.film_in_s == null ? 'of' : 'in'} ${r.scene_name}` : ''}`;
+const listed = (list, more = 0) => (more > 0 ? `${list.join(', ')} and in ${plural(more, 'more place')}` : list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
 const cap = (s) => { const t = String(s ?? '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 const reasonOf = (f) => f.detail?.reason ?? f.reason ?? (typeof f.message === 'string' ? /\(([^)]+)\)\.?$/.exec(f.message)?.[1] : null) ?? null;
-const sameShort = (r) => (/overlapping/.test(r ?? '') ? 'Same stretch of one clip' : /detected moment/.test(r ?? '') ? 'Both from one detected moment' : /repeated take/.test(r ?? '') ? 'A take repeated within 2 s' : /speech/.test(r ?? '') ? 'Same words within 3 s' : 'Two clips in a row, one moment');
+// Why two shots are the same moment, in a sentence.
+const sameSaid = (r) => {
+  const n = Number(/again after (\d+) other/.exec(r)?.[1]);
+  if (n) return `The same clip comes back after ${plural(n, 'other shot')}.`;
+  if (/overlapping/.test(r)) return 'These two shots show the same stretch of one clip, one after the other.';
+  if (/repeated take/.test(r)) return 'These two shots are almost the same moment of one clip, one after the other.';
+  if (/speech/.test(r)) return 'These two shots are the same moment with the same words, one after the other.';
+  return 'These two shots show the same moment, one after the other.';
+};
 const words = (k) => cap(String(k).replace(/_/g, ' '));
 
 // The owner's taste rules (src/taste-rules.mjs), each named in film words from that rule's code.
@@ -240,13 +254,12 @@ const FAULTS = {
   missing_file: 'has no file',
   rate_conform: 'does not fit its place at the speed it is given',
   source_length: 'runs past the end of its file',
-  clip_used_twice: 'uses footage that is used elsewhere too',
   song_played_twice: 'plays a song that plays elsewhere too',
   boundary_continuity: 'does not carry on exactly from the part before it',
   song_real_start: 'starts its song where the song has no real start',
 };
 // The names and sentences of each heading's kinds; a finding with no heading named is a check's.
-const SETS = { export: EXPORT, taste: TASTE, flags: FLAGS, cut: CUT };
+const SETS = { export: EXPORT, taste: TASTE, flags: FLAGS, cut: CUT, fine: KINDS };
 const kindOf = (x) => (SETS[x.set] ?? KINDS)[x.kind];
 
 // The daemon's own message, for a kind of check this screen does not know: clip ids out, seconds
@@ -259,8 +272,16 @@ function plainMessage(m) {
 
 function findingOf(kind, x) {
   const k = KINDS[kind];
-  const line = k ? k.line(x) : plainMessage(x.message) || words(kind);
-  return { kind, film_s: placeOf(x), part: partOf(x), line, rows: k ? k.rows(x).filter((r) => r && r[1]) : [], raw: x };
+  const line = k ? (k.line ?? k.says)(x) : plainMessage(x.message) || words(kind);
+  return { kind, film_s: placeOf(x), part: partOf(x), line, rows: (k?.rows?.(x) ?? []).filter((r) => r && r[1]), raw: x };
+}
+// Whether a check's findings are drawn as pictures: those that say the same of each, but for a number.
+const alike = (kind) => !!KINDS[kind] && !KINDS[kind].line;
+// What he said is fine as it is (finding-fine.mjs), under the check it is of, as that check is drawn.
+function fineOf(r) {
+  const set = setOf(KINDS, (Array.isArray(r?.findings) ? r.findings : []).map((x) => ({ ...findingOf(x.check, x), set: 'fine' })));
+  if (set) set.grid = new Set(set.found.filter(alike));
+  return set;
 }
 // The checks that ran, from how many each found: those that found something the most first, and those
 // that found nothing. What one found is read when it is first shown (readCheck).
@@ -302,8 +323,10 @@ function pictured(set) {
   if (set) set.grid = new Set(set.found.filter((k) => few(set.by.get(k))));
   return set;
 }
+// The export checks' findings, but for those of a check that stands under CHECKS: there they are, with what
+// can be done. Where one lasts, the time it lasts until is a fact of it.
 function exportOf(e) {
-  const list = (Array.isArray(e?.findings) ? e.findings : []).filter((x) => typeof x?.kind === 'string');
+  const list = (Array.isArray(e?.findings) ? e.findings : []).filter((x) => typeof x?.kind === 'string' && !x.of);
   return pictured(setOf(EXPORT, list.map((x) => ({
     set: 'export', kind: x.kind, film_s: num(x.at_s), part: null, line: said(x.sentence) || (EXPORT[x.kind]?.name ?? words(x.kind)), whole: true,
     rows: num(x.to_s) != null && time(x.to_s) !== time(x.at_s) ? [['Until', time(x.to_s)]] : [], raw: x,
@@ -363,6 +386,8 @@ function cutOf(back, table) {
   // A piece is faulted once for each piece it meets (footage used in four places, three times): to him that is one fault, said once.
   const told = new Set();
   for (const x of Array.isArray(table?.checks?.faults) ? table.checks.faults : []) {
+    // Footage used twice stands under CHECKS, with where it comes back.
+    if (x.check === 'clip_used_twice') continue;
     const same = x.row == null ? null : `${x.check} ${x.part ?? ''} ${x.row}`;
     if (told.has(same)) continue;
     if (same) told.add(same);
@@ -381,6 +406,7 @@ const MORE = [
   { key: 'taste', title: 'Taste', reads: [(project) => `/api/board/taste?${new URLSearchParams({ project })}`], of: tasteOf },
   { key: 'flags', title: 'Flags', reads: [(project) => `/api/board/flags?${new URLSearchParams({ project, limit: '1' })}`], of: flagsOf },
   { key: 'cut', title: 'Final Cut', reads: [(project) => `/api/board/readback?${new URLSearchParams({ project })}`, (project) => `/api/board/edit-table?${new URLSearchParams({ project, fields: 'row,rec_in', without: '.columns' })}`], of: cutOf },
+  { key: 'fine', title: 'Fine as it is', reads: [(project) => `/api/board/findings?${new URLSearchParams({ project, check: 'fine' })}`], of: fineOf },
 ];
 // Nothing has run when the daemon measured no cut at all and found nothing.
 const nothingRan = (c) => !c?.any;
@@ -415,6 +441,8 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
     // The pictures: the film's parts (null until read, false when they cannot be), and the stills
     // asked and kept for this view (grid.js).
     film: null, k: stillsKeeper(api, () => draw()),
+    // What plays, and what he said is fine as it is that the daemon has not answered yet.
+    play: placesPlayer({ api, draw: () => draw() }), acts: Promise.resolve(), owed: 0,
   };
   const me = R;
   await styled();
@@ -477,9 +505,8 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
 // One check's findings, a page at a time: with the first page where every one of them stands, so that
 // the list is as long as it is from the start; the page a finding is on when it comes into view.
 const CHECK_PAGE = 100;
-function readCheck(kind, i = 0) {
+function readCheck(kind, i = 0, set = R.checks) {
   const me = R;
-  const set = me.checks;
   const offset = Math.floor(i / CHECK_PAGE) * CHECK_PAGE;
   const key = `${kind} ${offset}`;
   if (!set.asked.has(key)) {
@@ -502,6 +529,7 @@ function wantFinding(i) {
 export function closeReview() {
   if (!R) return;
   R.k.stop();
+  R.play.stop(false);
   cancelAnimationFrame(soon);
   soon = 0;
   removeEventListener('keydown', onKey, true);
@@ -525,11 +553,11 @@ function build() {
   const el = h('section', { class: 'review', 'aria-label': 'Review' });
   const list = h('div', { class: 'rv-list scroll-fade' }, h('div', { class: 'rv-space' }));
   list.addEventListener('scroll', drawSoon, { passive: true });
-  el.append(h('header', { class: 'rv-top' }), h('div', { class: 'rv-groups scroll-fade' }), list, h('div', { class: 'rv-large' }), h('div', { class: 'rv-words' }), h('div', { class: 'rv-commands' }));
+  el.append(h('header', { class: 'rv-top' }), h('div', { class: 'rv-groups scroll-fade' }), list, h('div', { class: 'rv-large', onclick: () => play() }), h('div', { class: 'rv-places' }), h('div', { class: 'rv-words' }), h('div', { class: 'rv-commands' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   R.el = el;
-  R.parts = { top: el.querySelector('.rv-top'), groups: el.querySelector('.rv-groups'), list, large: el.querySelector('.rv-large'), words: el.querySelector('.rv-words'), commands: el.querySelector('.rv-commands') };
+  R.parts = { top: el.querySelector('.rv-top'), groups: el.querySelector('.rv-groups'), list, large: el.querySelector('.rv-large'), places: el.querySelector('.rv-places'), words: el.querySelector('.rv-words'), commands: el.querySelector('.rv-commands') };
 }
 
 // ---------- the rows on the left ----------
@@ -603,7 +631,8 @@ function relist() {
   R.linesH = 0;
   // A kind drawn as pictures is placed as it is drawn (drawTiles).
   const set = R.more.get(groupOf(row));
-  R.tiles = !!set?.grid?.has(row.slice(row.indexOf(':') + 1));
+  const kind = row.slice(row.indexOf(':') + 1);
+  R.tiles = row.startsWith('check:') ? alike(kind) : !!set?.grid?.has(kind);
   if (R.tiles) return;
   let y = 0;
   // Where no row of the list is in a part (what cannot be placed in the film), the rows stand with
@@ -687,9 +716,72 @@ function partAsk(node) {
 // none.
 function ownAsk(x) {
   const pin = x.raw.pin;
+  // Of a cut, what comes after it; of what comes back, where it is first.
+  const places = placesOf(x);
+  if (places) return places[KINDS[x.kind].many ? 0 : 1].ask;
   if (x.clip) return clipAsk(R.project, x.clip.asset, x.clip.at, x.clip.end);
   return pin?.clip?.asset && num(pin.source_s) != null ? clipAsk(R.project, pin.clip.asset, pin.source_s, pin.clip.out_s) : null;
 }
+// The places a finding is about, each with its picture, what stands under it and where it is: in the film and
+// in its clip. Those of a moment that comes back; the two shots of a cut, as its read names them, else as the
+// shots of the film do. Null for what is of one place.
+function placesOf(x) {
+  const k = x?.raw && (!x.set || x.set === 'fine') ? KINDS[x.kind] : null;
+  if (!k?.many && !k?.pair) return null;
+  if (x.placed?.shots !== R.shots) x.placed = { shots: R.shots, places: placesFrom(x, k) };
+  return x.placed.places;
+}
+function placesFrom(x, k) {
+  const place = (r, line, last = false) => {
+    const [a, b] = [num(r.source_in_s) ?? 0, num(r.source_out_s)];
+    const at = k.many ? Math.max(a, num(x.raw.detail?.overlap?.in_s) ?? a) : last && b != null ? Math.max(a, b - 0.5) : a;
+    return { line, short: k.many ? time(r.film_in_s) : line, part: r.scene_name, ask: clipAsk(R.project, r.asset, at, b), film: num(r.film_in_s) != null && num(r.film_out_s) != null ? [r.film_in_s, r.film_out_s] : null, clip: { asset: r.asset, in: a, out: b } };
+  };
+  const named = (x.raw.ranges ?? x.raw.clips ?? []).filter((r) => r?.asset);
+  if (k.many) return named.length > 1 ? named.map((r) => place(r, whereOf(r))) : null;
+  const lines = k.pair(x.raw);
+  let two = named;
+  if (two.length !== 2 && R.shots && x.film_s != null) {
+    const i = R.shots.list.findIndex((s) => Math.abs(s.film_in_s - x.film_s) < 0.02);
+    two = i > 0 && Math.abs(R.shots.list[i - 1].film_out_s - x.film_s) < 0.02 ? [R.shots.list[i - 1], R.shots.list[i]].map((s) => ({ ...s, asset: s.clip })) : [];
+  }
+  return lines && two.length === 2 ? two.map((r, i) => place(r, lines[i], i === 0)) : null;
+}
+// What Space plays of a finding, with the film's own sound: each place of one that comes back, the one, then
+// the other; a cut from before it to after it; what lasts, with a second round it; a stretch of a clip. The
+// clip alone where the film does not give it.
+const ROUND_S = 2;
+const LONG_S = 12;
+function runsOf(x) {
+  if (!x?.raw || x.kind === 'note') return [];
+  const film = (a, b) => (R.film ? stretchAsk(R.film, Math.max(0, a), Math.min(b, Math.max(0, a) + LONG_S, R.film.root.out)) : null);
+  const clip = (c, a = c.in, b = c.out) => (b > a ? { project: R.project, recipe: 'range', of: { asset: c.asset, in: a, out: Math.min(b, a + LONG_S) } } : null);
+  const run = (shows, ...asks) => ({ asks: asks.filter(Boolean), shows });
+  const places = placesOf(x);
+  let runs;
+  if (places && KINDS[x.kind].many) runs = places.slice(0, MOST_PLACES).map((p, at) => run([{ at, from: 0 }], p.film && film(...p.film), clip(p.clip)));
+  else if (places) {
+    const [a, b] = places;
+    const from = Math.max(a.film[0], b.film[0] - ROUND_S);
+    const to = Math.min(b.film[1], b.film[0] + ROUND_S);
+    const whole = film(from, to);
+    // Over the end of a part, each side in its own.
+    runs = whole && whole.of.out - whole.of.in > to - from - 0.05 ? [run([{ at: 0, from: 0 }, { at: 1, from: b.film[0] - from }], whole)]
+      : [run([{ at: 0, from: 0 }], film(from, b.film[0]), clip(a.clip, Math.max(a.clip.in, a.clip.out - ROUND_S))), run([{ at: 1, from: 0 }], film(b.film[0], to), clip(b.clip, b.clip.in, Math.min(b.clip.out, b.clip.in + ROUND_S)))];
+  } else if (x.footage) runs = [run([{ at: 0, from: 0 }], clip({ asset: x.clip.asset, in: x.clip.at, out: x.clip.end ?? x.clip.at + ROUND_S }))];
+  else {
+    const lasts = [x.raw, x.raw.detail].find((r) => num(r?.film_in_s) != null && num(r?.film_out_s) != null);
+    runs = x.film_s == null ? [] : [run([{ at: 0, from: 0 }], lasts ? film(lasts.film_in_s - 1, lasts.film_out_s + 1) : film(x.film_s - ROUND_S, x.film_s + ROUND_S))];
+  }
+  return runs.every((r) => r.asks.length) ? runs : [];
+}
+// Space, or a press on a picture: from the place pressed.
+function play(at = null) {
+  const x = chosen();
+  const runs = runsOf(x);
+  if (runs.length) R.play.press(x, runs, at);
+}
+
 // The asks that could give a finding's or note's picture, the most exact first, each of the moment it
 // names and of no other: the clip it names itself; else the clip of the shot it is in, as far into
 // what the shot uses of the clip as its time is into the shot (at the shot's own speed); else the
@@ -722,11 +814,15 @@ function pictureOf(x, place, wanted = true) {
   if (R.shots === null && !own && (x.film_s != null || x.shot != null)) return { img: null };
   return R.k.pick(asksOf(x), place, wanted, { img: null, none: R.film !== null });
 }
+// Where a finding's picture is kept for its place on the screen: by what it is, so it stays with it when one
+// before it leaves the list.
+const spot = (x, i) => `${R.row} ${x.raw?.mark ? `${x.raw.mark} ${x.film_s}` : i}`;
 // ---------- drawing ----------
 
 
 function draw() {
   if (!R?.el) return;
+  if (!R.play.of(chosen())) R.play.stop(false);
   const lay = layoutOf(innerWidth, innerHeight);
   const P = R.parts;
   const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.n.get(k), 0) : null;
@@ -754,8 +850,10 @@ function groupsData() {
   const row = (r) => ({ key: r.key, text: r.text, count: r.count, pale: !r.count, skip: !r.count });
   const sections = [];
   // A heading carries its count at its right, open or folded, when the read gives rows to list.
-  const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? noteRows.length : null;
-  const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? checkRows.length : null;
+  // Its count is what its rows add up to.
+  const sum = (rows) => rows.reduce((n, r) => n + r.count, 0);
+  const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? sum(noteRows) : null;
+  const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? sum(checkRows) : null;
   sections.push({ key: 'notes', heading: 'Notes', count: notesN, rows: loaded ? noteRows.map(row) : [],
     empty: !loaded ? null : R.notes?.failed !== undefined ? 'The notes could not be read.' : !(R.notes?.notes ?? []).length ? 'No notes.' : null });
   const none = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? R.checks.nothing : [];
@@ -767,7 +865,7 @@ function groupsData() {
   // The headings under CHECKS, each as CHECKS: its count, and its rows when it is open.
   for (const s of MORE) {
     const rows = more.get(s.key);
-    if (rows) sections.push({ key: s.key, heading: s.title, count: R.more.get(s.key).says ?? rows.length, rows: rows.map(row), fold: ROWS_SHOWN, unfolded: R.unfolded === s.key });
+    if (rows) sections.push({ key: s.key, heading: s.title, count: R.more.get(s.key).says ?? sum(rows), rows: rows.map(row), fold: ROWS_SHOWN, unfolded: R.unfolded === s.key });
   }
   R.rows = sections.flatMap((x) => x.rows).filter((r) => !r.skip);
   return { sections, open: R.open, chosen: R.row ?? null };
@@ -867,7 +965,8 @@ function drawTiles(lay) {
     }
     el.classList.toggle('chosen', i === R.chosen);
     Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${8 + r * rowH}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
-    const pic = pictureOf(x, `${R.row} ${i}`, true);
+    wantFinding(i);
+    const pic = pictureOf(x, spot(x, i), true);
     const [pw, ph] = sizeIn(cw, pic?.img);
     setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic && !pic.none ? 'waiting' : 'none');
     Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
@@ -942,7 +1041,7 @@ const SLOT_H = 48;
 function drawLine(el, i, inView) {
   el.classList.toggle('chosen', i === R.chosen);
   el.classList.toggle('chosen-band', i === R.chosen);
-  const pic = pictureOf(R.list[i], `${R.row} ${i}`, inView);
+  const pic = pictureOf(R.list[i], spot(R.list[i], i), inView);
   let slot = el.firstChild.classList.contains('rv-slot') ? el.firstChild : null;
   if (!pic) slot?.remove();
   else {
@@ -995,10 +1094,13 @@ function chosen() { return R.list[R.chosen] ?? null; }
 function wordsOf(x) {
   if (!x.raw) return [];
   const rows = [];
-  if (x.film_s != null) rows.push(['Where', time(x.film_s), 'where']);
+  const places = placesOf(x);
+  const many = places && KINDS[x.kind].many;
+  // Where it is, unless its pictures say it.
+  if (x.film_s != null && !many) rows.push(['Where', time(x.film_s), 'where']);
   // A stretch of the footage: its clip by its label, when it has one, and from when to when.
   if (x.footage) rows.push(labelOf(x) && ['Clip', labelOf(x), 'clip'], ['Stretch', x.range, 'stretch']);
-  else if (!x.set || partIn(x)) rows.push(['Part', partName(x), 'part']);
+  else if ((!x.set || partIn(x)) && !many) rows.push(['Part', partName(x), 'part']);
   const kids = [];
   if (x.kind === 'note') {
     const n = x.raw;
@@ -1014,13 +1116,18 @@ function wordsOf(x) {
   } else {
     const k = kindOf(x);
     // A stretch of the footage says no sentence: the read's reasons are worded for a program.
-    const sentence = x.footage ? null : x.whole ? x.line : k?.looks ?? plainMessage(x.raw.message);
+    const sentence = x.footage ? null : x.whole ? x.line : k?.says?.(x.raw) ?? plainMessage(x.raw.message);
+    const can = k?.can?.(x.raw);
+    const on = R.play.of(x);
     // Which of how many: of all the read counts, where only a page of them is in hand.
-    kids.push(h('p', { class: 'rv-name', text: k?.name ?? words(x.kind) }), h('p', { class: 'rv-sub', text: `${R.chosen + 1} of ${R.more.get(x.set)?.n(x.kind) ?? R.list.length}` }), sentence ? h('p', { class: 'rv-sentence', text: sentence }) : null);
-    const r0 = x.raw.ranges?.[0] ?? x.raw.clips?.[0] ?? null;
-    const r1 = x.raw.ranges?.[1] ?? x.raw.clips?.[1] ?? null;
+    kids.push(h('p', { class: 'rv-name', text: k?.name ?? words(x.kind) }), h('p', { class: 'rv-sub' }, h('span', { text: `${R.chosen + 1} of ${R.more.get(x.set)?.n(x.kind) ?? R.list.length}` }), on?.waits || on?.failed ? h('span', { class: 'rv-making', text: on.failed ? 'It could not be made' : 'Being made' }) : null),
+      sentence ? h('p', { class: 'rv-sentence', text: sentence }) : null, can ? h('p', { class: 'rv-can', text: can }) : null);
+    // Of a check this screen does not know, the clips it names.
+    const [r0, r1] = k ? [] : x.raw.ranges ?? x.raw.clips ?? [];
     if (r0 && num(r0.film_in_s) != null && num(r0.film_out_s) != null) rows.push([r1 ? 'Clips' : 'Clip', r1 ? `${time(r0.film_in_s)} to ${time(r0.film_out_s)}, then ${time(r1.film_in_s)} to ${time(r1.film_out_s)}` : `${time(r0.film_in_s)} to ${time(r0.film_out_s)}`, 'clip']);
-    for (const [a, b] of x.rows) rows.push([a, b, 'number']);
+    if (many && places.length > MOST_PLACES) rows.push(['Also at', listed(places.slice(MOST_PLACES, MOST_PLACES + 3).map((p) => p.line), places.length - MOST_PLACES - 3), 'also']);
+    // The two shots say their own numbers under them.
+    for (const [a, b] of places ? [] : x.rows) rows.push([a, b, 'number']);
     const bs = R.cont?.beat_sync;
     if (x.kind === 'off_beat_cuts' && bs?.total) rows.push(['In the film', `${bs.aligned} of ${plural(bs.total, 'cut')} on the beat`, 'beats']);
   }
@@ -1039,13 +1146,35 @@ function drawChosen(lay, H) {
   wantFinding(R.chosen);
   const rw = lay.right.r - lay.right.x;
   P.words.replaceChildren(...(x ? wordsOf(x) : []));
+  const on = x ? R.play.of(x) : null;
+  // Its places side by side, the words under them.
+  const places = placesOf(x)?.slice(0, MOST_PLACES);
+  P.places.style.display = places ? '' : 'none';
+  if (!places) P.places.replaceChildren();
+  else {
+    P.large.style.display = 'none';
+    Object.assign(P.words.style, { left: `${lay.right.x}px`, width: `${rw}px`, maxHeight: '' });
+    Object.assign(P.places.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px` });
+    const put = () => drawPlaces(P.places, places, { w: rw, room: Math.min(0.62 * H, lay.bottom - lay.top - P.words.scrollHeight - 24), look: (p, i) => R.k.pick([p.ask, p.film && frameAsk(R.film, i || KINDS[x.kind].many ? p.film[0] : Math.max(p.film[0], p.film[1] - 0.5))].filter(Boolean), `place ${i}`, true, { img: null, none: R.film !== null }), playing: on, press: (i) => play(i) });
+    let high = put();
+    // Where a picture is too narrow for the name of its part, the parts stand with the facts.
+    if (KINDS[x.kind].many && P.places.dataset.short) {
+      P.words.querySelector('.rv-rows').prepend(...places.filter((p) => p.part).flatMap((p) => [h('dt', { text: p.short }), h('dd', { 'data-row': 'place', text: p.part })]));
+      high = put();
+    }
+    Object.assign(P.words.style, { top: `${lay.top + high + 24}px`, maxHeight: `${Math.max(0, lay.bottom - lay.top - high - 24)}px` });
+    R.play.go();
+    return;
+  }
   const pic = pictureOf(x, 'large');
   P.large.style.display = pic ? '' : 'none';
   if (!pic) {
     Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px`, maxHeight: `${lay.bottom - lay.top}px` });
     return;
   }
-  const a = pic.img ? shapeOf(pic.img) : 16 / 9;
+  // What plays stands in the place of the still, at its shape.
+  const seen = on?.el ?? pic.img;
+  const a = seen ? shapeOf(pic.img ?? seen) : 16 / 9;
   let pw;
   let ph;
   let wx;
@@ -1069,7 +1198,9 @@ function drawChosen(lay, H) {
   }
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
-  setPicture(P.large, pw, ph, pic.img, pic.none ? 'none' : 'waiting');
+  setPicture(P.large, pw, ph, seen, pic.none ? 'none' : 'waiting');
+  uncut(on?.el);
+  R.play.go();
 }
 
 // ---------- commands and keys ----------
@@ -1083,13 +1214,20 @@ function noteActions(x) {
     st !== 'open' && { id: 'reopen', keys: ['O'], label: 'Reopen' },
   ].filter(Boolean);
 }
+// Whether he can say of it that it is fine as it is, or take that back.
+const canWave = (x) => !!x?.raw?.mark && (!x.set || x.set === 'fine');
 // At most four commands and the way out, in the order of every view: the groups on the left (Up
+// and Down), the findings in the middle (Left and Right), the chosen one's own, the way out. What has three
+// of its own (a note, a finding of the checks) has them in the place of Left and Right, which move through
+// them all the same.
 function drawCommands(lay) {
   const x = chosen();
   const cmds = [
     R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Groups' },
-    x?.kind !== 'note' && R.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Findings' },
+    x?.kind !== 'note' && !canWave(x) && R.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Findings' },
+    runsOf(x).length > 0 && { id: 'play', keys: ['Space'], label: R.play.of(x)?.playing ? 'Pause' : 'Play' },
     x && R.onGoto && x.film_s != null && { id: 'goto', keys: ['Return'], label: 'Go to' },
+    canWave(x) && { id: 'fine', keys: ['F'], label: x.set === 'fine' ? 'Bring back' : 'Fine as it is' },
     ...noteActions(x),
   ].filter(Boolean);
   frameBar(R.parts.commands, lay.fr, cmds, command);
@@ -1098,6 +1236,8 @@ function command(id) {
   if (id === 'lines') return move(1);
   if (id === 'rows') return step(1);
   if (id === 'goto') return goto();
+  if (id === 'play') return play();
+  if (id === 'fine') return wave();
   if (id === 'answered' || id === 'verify' || id === 'reopen') return act(id);
 }
 function move(d) {
@@ -1115,6 +1255,53 @@ function goto() {
   const x = chosen();
   if (!x || !R.onGoto || x.film_s == null) return;
   R.onGoto({ part: partIn(x), film_s: x.film_s });
+}
+// Fine as it is, or not any more: gone from its list at once, the next one in hand, and written; the lists
+// are read again when all he said is written. Refused, it is there again, with why.
+async function wave() {
+  const me = R;
+  const x = chosen();
+  if (!canWave(x)) return;
+  const back = x.set === 'fine';
+  me.list.splice(me.chosen, 1);
+  if (!back) me.checks.n.set(x.kind, Math.max(0, me.checks.n.get(x.kind) - 1));
+  me.said = '';
+  me.owed += 1;
+  relist();
+  reveal();
+  draw();
+  const op = { op: 'finding_fine', project: me.project, check: x.kind, mark: x.raw.mark, ...(back ? { fine: false } : {}) };
+  const failed = await (me.acts = me.acts.then(() => me.api.act([op])).then(() => null, (e) => e?.line ?? ''));
+  me.owed -= 1;
+  if (R !== me) return;
+  if (failed != null) me.said = `Nothing was changed. ${failed}`.trim();
+  if (!me.owed) await readAgain();
+}
+async function readAgain() {
+  const me = R;
+  const read = (more) => me.api.read(`/api/board/findings?${new URLSearchParams({ project: me.project, ...more })}`).catch(() => null);
+  const [cont, fine] = await Promise.all([read({}), read({ check: 'fine' })]);
+  if (R !== me || me.owed || !cont) return;
+  const next = checksOf(cont);
+  const row = me.row ?? '';
+  const kind = row.startsWith('check:') ? row.slice(6) : null;
+  // The list in hand with it, so that it is there when it is drawn.
+  if (next.n.get(kind)) await Promise.all([readCheck(kind, 0, next), readCheck(kind, Math.min(me.chosen, next.n.get(kind) - 1), next)]);
+  if (R !== me || me.owed || me.row !== (row || null)) return;
+  me.cont = cont;
+  me.checks = next;
+  const set = fineOf(fine);
+  if (set) me.more.set('fine', set);
+  else me.more.delete('fine');
+  // The last of its kind is gone: the first kind of its heading that has some, else the first there is.
+  const { noteRows, checkRows, more } = rowsOf();
+  const all = [...checkRows, ...more.get('fine') ?? []];
+  if (me.row && !me.row.startsWith('note:') && !all.concat(...more.values()).some((r) => r.key === me.row)) {
+    const to = all.find((r) => r.group === groupOf(me.row)) ?? all[0] ?? noteRows.find((r) => r.count);
+    if (to) { me.row = to.key; me.open = groupOf(to.key); me.chosen = 0; }
+  }
+  relist();
+  draw();
 }
 async function act(id) {
   const x = chosen();
@@ -1147,7 +1334,7 @@ function onKey(ev) {
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
-  const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), Enter: goto, Escape: closeReview, a: () => act('answered'), A: () => act('answered'), v: () => act('verify'), V: () => act('verify'), o: () => act('reopen'), O: () => act('reopen') };
+  const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), Enter: goto, Escape: closeReview, a: () => act('answered'), A: () => act('answered'), v: () => act('verify'), V: () => act('verify'), ' ': () => play(), f: wave, F: wave, o: () => act('reopen'), O: () => act('reopen') };
   if (!map[k]) return;
   ev.preventDefault();
   map[k]();

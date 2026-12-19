@@ -347,6 +347,8 @@ export function detectMusicEarlyStop(cont, measured, partsMeta) {
   return out;
 }
 
+// Convert all raw check findings into ONE deduplicated list of plain sentences (no doubles, no IDs). One that
+// the checks of the film say themselves names the check it is `of`, for a screen that lists those beside it.
 export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musicEarly = [] }) {
   const raw = [];
 
@@ -384,6 +386,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, there is a ${Math.round(dur * 10) / 10}-second gap in the picture.`,
       detail: { from_s: at, duration_s: dur },
+      of: 'gaps',
     });
   }
 
@@ -397,6 +400,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, a cut misses the beat by ${ms} milliseconds.`,
       detail: { delta_ms: ms, ...(c.to_source_in_s !== undefined ? { to_source_in_s: c.to_source_in_s } : {}) },
+      of: 'off_beat_cuts',
     });
   }
 
@@ -410,6 +414,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, a cut or fade lands inside a spoken line.`,
       detail: { source_at_s: mw.source_at_s ?? null },
+      of: 'mid_word_cut',
     });
   }
 
@@ -423,6 +428,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, the song fades or cuts abruptly instead of finishing its phrase.`,
       detail: {},
+      of: 'song_fade_cut',
     });
   }
 
@@ -436,6 +442,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, the sound level jumps by ${delta} dB across the cut.`,
       detail: { delta_db: delta },
+      of: 'join_level_jump',
     });
   }
 
@@ -443,8 +450,10 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
   raw.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0) || a.kind.localeCompare(b.kind));
   const deduped = [];
   for (const item of raw) {
-    const dup = deduped.some((d) => d.kind === item.kind && Math.abs((d.at_s ?? 0) - (item.at_s ?? 0)) <= 1.5);
-    if (!dup) deduped.push(item);
+    const i = deduped.findIndex((d) => d.kind === item.kind && Math.abs((d.at_s ?? 0) - (item.at_s ?? 0)) <= 1.5);
+    if (i < 0) deduped.push(item);
+    // What only this read found stands before what the checks of the film say too.
+    else if (deduped[i].of && !item.of) deduped[i] = item;
   }
   return deduped;
 }

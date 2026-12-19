@@ -356,6 +356,72 @@ test('a moment shown five times is one finding with its five places, in every re
   assert.match(await hear(session, agent), /- Shown twice: 1 to 4 s of a0000000000000001 in shot 1 \(0:00\.0\), shot 3 \(0:05\.0\), shot 7 \(0:14\.0\), shot 9 \(0:19\.0\) and 2 more places\./);
 });
 
+test('one clip in four shots of other lengths is one finding with its four places, in every read, and two stretches of it that no shot joins are two', async () => {
+  const f = await film(['Opening', 'Market']);
+  await f.pick('Opening', await f.save('Opening', 'v1', cut(['boat', 1, 4], ['gull', 1, 3], ['boat', 1, 3], ['net', 1, 3], ['talk', 20, 22], ['rope', 1, 3], ['talk', 20, 23], ['net', 11, 12], ['talk', 1, 3])));
+  await f.pick('Market', await f.save('Market', 'v1', cut(['small', 2, 6], ['lamp', 1, 3], ['boat', 5, 7], ['quiet', 1, 3], ['talk', 2, 4])));
+  const { continuity, ledger } = await f.twice();
+  assert.deepEqual(plain(continuity).map((x) => x.slice(1)), [[1, 6, 'Opening', 'Opening', 'Market', 'Market'], [2, 3, 'Opening', 'Market'], [20, 22, 'Opening', 'Opening']]);
+  assert.deepEqual(ledger.map((x) => x.slice(1)), continuity.map((x) => x.slice(1)));
+  const page = await f.board('findings', '&check=duplicate_footage');
+  assert.deepEqual([page.total, page.findings[0].detail.times, page.findings[0].ranges.map((r) => r.film_in_s)], [3, 4, [0, 5, 19, 25]]);
+});
+
+test('a finding the owner says is fine as it is stays away, his reads and an agent\'s alike, until it changes; he can take it back', async () => {
+  const f = await film(['Opening', 'Market']);
+  f.hear('loud', Array(400).fill(-10));
+  f.hear('quiet', Array(400).fill(-40));
+  const opening = [['boat', 1, 4], ['gull', 1, 3], ['loud', 1, 3], ['quiet', 1, 3]];
+  const save = async (part, version, ...list) => { const b = await f.save(part, version, cut(...list)); await f.pick(part, b); return b; };
+  await save('Opening', 'v1', ...opening);
+  await save('Market', 'v1', ['net', 1, 3], ['boat', 1, 3]);
+  const now = async () => { const r = await f.board('findings'); const n = Object.fromEntries(r.checks); return [n.duplicate_footage, n.join_level_jump, r.fine]; };
+  const listed = async (check) => (await f.board('findings', `&check=${check}`)).findings;
+  const says = async (x, more = {}) => ownerPost(d, 'finding_fine', { project: f.project, check: x.check, mark: x.mark, ...more });
+  assert.deepEqual(await now(), [1, 1, 0]);
+
+  const [twice] = await listed('duplicate_footage');
+  ok(await says(twice));
+  assert.deepEqual(await now(), [0, 1, 1]);
+  const [fine] = await listed('fine');
+  assert.deepEqual([fine.check, fine.ranges.map((r) => r.scene_name)], ['duplicate_footage', ['Opening', 'Market']]);
+  const c = await f.board('continuity');
+  assert.deepEqual([c.counts.duplicate_footage, c.counts.fine, c.findings.some((x) => x.check === 'duplicate_footage'), c.duplicate_footage[0].meant], [0, 1, false, { by: 'owner' }]);
+  const agent = /Bearer (\S+?)"/.exec(ok(await ownerPost(d, 'connect', { project: f.project })).connect.line)[1];
+  assert.equal(ok(await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://continuity/${f.project}`)}`, { headers: bearer(agent) })).counts.duplicate_footage, 0);
+  // Said twice, or of a finding that is not there: nothing is written.
+  assert.equal((await says(twice)).status, 409);
+  assert.equal((await says({ check: 'duplicate_footage', mark: '0'.repeat(16) })).status, 409);
+
+  // The same in a later version, and with less of it: still fine, at the save too.
+  const v2 = await save('Opening', 'v2', ['lamp', 1, 3], ...opening);
+  assert.deepEqual(await now(), [0, 1, 1]);
+  assert.doesNotMatch((await faults({ version: v2 }, agent)).text, /Shown twice/);
+  await save('Market', 'v2', ['net', 1, 3], ['boat', 1, 2.5]);
+  assert.deepEqual(await now(), [0, 1, 1]);
+  // More of it, and once more in the same part: it is there again.
+  await save('Market', 'v3', ['net', 1, 3], ['boat', 1, 4]);
+  assert.deepEqual(await now(), [1, 1, 0]);
+  await save('Market', 'v4', ['net', 1, 3], ['boat', 1, 3], ['gull', 5, 7], ['boat', 1, 3]);
+  assert.deepEqual(await now(), [1, 1, 0]);
+  await save('Market', 'v5', ['net', 1, 3], ['boat', 1, 3]);
+  assert.deepEqual(await now(), [0, 1, 1]);
+
+  // A jump in level: fine as it is, and not once it is larger.
+  ok(await says((await listed('join_level_jump'))[0]));
+  assert.deepEqual([await now(), (await f.board('continuity')).loudness_jumps.length], [[0, 0, 2], 0]);
+  f.hear('quiet', Array(400).fill(-46));
+  assert.deepEqual(await now(), [0, 1, 1]);
+
+  // Taken back.
+  ok(await says((await listed('fine'))[0], { fine: false }));
+  assert.deepEqual(await now(), [1, 1, 0]);
+  // Written as an owner's event an older cut0 knows the kind of and reads past: it still starts on this log.
+  const wrote = d.store.db.prepare("SELECT kind, class, payload FROM events WHERE payload LIKE '%\"mark\"%' AND actor_type = 'owner' ORDER BY id").all().map((e) => ({ ...e, payload: JSON.parse(e.payload) }));
+  assert.deepEqual(wrote.map((e) => [e.kind, e.class, e.payload.source, e.payload.check, e.payload.fine]), [['connector', 'N', 'finding-fine', 'duplicate_footage', undefined], ['connector', 'N', 'finding-fine', 'join_level_jump', undefined], ['connector', 'N', 'finding-fine', 'duplicate_footage', false]]);
+  assert.deepEqual(d.store.rebuildViews().changed, []);
+});
+
 test('the same words in two clips are asked about at the save, once, and are no finding; not where speech is not shared, and not where the owner kept both', async () => {
   const f = await film(['Opening', 'Market']);
   const says = (name, from, text) => {

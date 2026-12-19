@@ -18,6 +18,7 @@ import {
   createCheckHelpers, continuityFullCache, contShownKey,
 } from './context.mjs';
 import { timesSaid, askSameWords, checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
+import { leaveFine } from './fine.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
@@ -343,7 +344,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   };
 
   const { song_mid_phrase_cut, segLoudness, PHRASE_TOL_S } = checkSongMidPhraseCut({ musicSegments, helpers, ctx, pinAt, sceneNameOf, targetVersion, findings });
-  const { join_level_jump, songJoinLevelJumps } = checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness, threshold, pinAt, targetVersion, findings });
+  const { join_level_jump } = checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness, threshold, pinAt, targetVersion, findings });
   const clipped_before_payoff = checkClippedBeforePayoff({ store, project, preloaded, mediaActive, isOwner, reader, ctx, pinAt, sceneNameOf, targetVersion, findings });
   const outside_group_face = checkOutsideGroupFace({ store, project, reader, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings });
   const song_joins = buildSongJoins({ musicSegments, helpers, joinDialogueSpans, activeItems, allAudio, isOwner, pinAt, segLoudness, PHRASE_TOL_S });
@@ -403,6 +404,17 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   for (const ob of beat_sync.off_beat_cuts ?? []) {
     if (!ob.pin) ob.pin = pinAt({ localS: ob.film_at_s, sceneId: ob.scene, sourceS: ob.to_source_in_s ?? null });
   }
+
+  // What the owner said is fine as it is leaves every list here until it changes.
+  const { left, fine, marked } = leaveFine({
+    lists: {
+      duplicate_footage, flash_frames, gaps, join_level_jump, adjacent_same_moment, weak_drop_pick, song_fade_cut, song_mid_phrase_cut,
+      clipped_before_payoff, outside_group_face, camera_clash, placeholder_done, mid_word_cut, unducked_music, off_beat_cuts: beat_sync.off_beat_cuts ?? [],
+    },
+    findings, said: helpers.fineOf(), marks: isOwner && !version,
+  });
+  if (left.join_level_jump) loudness_jumps.splice(0, loudness_jumps.length, ...loudness_jumps.filter((x) => join_level_jump.some((j) => j.join_kind !== 'song' && j.film_at_s === x.film_at_s)));
+  const nFine = Object.values(left).reduce((n, x) => n + x, 0);
 
   const fmtClock = (sec) => {
     const s = Math.max(0, Math.round(Number(sec) || 0));
@@ -472,7 +484,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   }
 
   const totalIssues = twice.length + flash_frames.length + gaps.length + loudness_jumps.length
-    + songJoinLevelJumps + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length
+    + join_level_jump.filter((x) => x.join_kind === 'song').length + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length
     + camera_clash.length + placeholder_done.length + mid_word_cut.length + unducked_music.length
     + song_mid_phrase_cut.length + clipped_before_payoff.length + outside_group_face.length;
   const counts = {
@@ -495,9 +507,10 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     song_joins: song_joins.length,
     findings: findings.length,
     plain_findings: plain_findings.length,
-    off_beat_cuts: beat_sync.available ? beat_sync.off_beat : 0,
+    off_beat_cuts: beat_sync.available ? beat_sync.off_beat - (left.off_beat_cuts ?? 0) : 0,
     total_issues: totalIssues,
     ...(twice.length < duplicate_footage.length ? { meant_twice: duplicate_footage.length - twice.length } : {}),
+    ...(nFine ? { fine: nFine } : {}),
     ...(notKnown ? { pieces_not_known: notKnown } : {}),
   };
 
@@ -531,9 +544,12 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     unducked_music,
     song_joins,
     beat_sync,
+    ...(fine.length ? { fine } : {}),
     version_pin: pinAt({ localS: 0, sceneId: targetSceneId }),
     line: `${totalIssues} continuity issue${totalIssues === 1 ? '' : 's'} (${counts.duplicate_footage} duplicate footage, ${counts.flash_frames} flash frame${counts.flash_frames === 1 ? '' : 's'}, ${counts.gaps} gap${counts.gaps === 1 ? '' : 's'}, ${counts.loudness_jumps} loudness jump${counts.loudness_jumps === 1 ? '' : 's'} > ${threshold} LU, ${findings.length} cut check finding${findings.length === 1 ? '' : 's'})${beatText}.`,
   };
+  // Every finding by its mark, for what he says of one: no part of what is read.
+  Object.defineProperty(result, 'marked', { value: marked, enumerable: false });
   if (fullCacheSlot && fullCacheKey) {
     if (fullCacheSlot.entries.size >= 200) fullCacheSlot.entries.clear();
     fullCacheSlot.entries.set(fullCacheKey, result);

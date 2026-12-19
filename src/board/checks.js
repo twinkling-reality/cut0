@@ -20,7 +20,7 @@ export function placeOf(x) {
 // loudness_jumps as join_level_jump when the daemon has that check; song_joins describes every music
 // join and is not a check.
 const ALIAS = { clip_used_twice: 'duplicate_footage' };
-const NOT_CHECKS = new Set(['song_joins', 'findings', 'total_issues', 'clip_used_twice', 'meant_twice', 'pieces_not_known']);
+const NOT_CHECKS = new Set(['song_joins', 'findings', 'total_issues', 'clip_used_twice', 'meant_twice', 'pieces_not_known', 'plain_findings', 'fine']);
 // { by: every finding by its check, ran: the checks that ran }. The findings list, and the checks the
 // daemon keeps beside it (beats, gaps, flash frames); ran are those it counts.
 export function checksIn(c) {

@@ -129,7 +129,6 @@ export function checkUnduckedMusic({ canSeeSpeech, musicTracks, allAudio, mediaA
 
 export function checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness, threshold, pinAt, targetVersion, findings }) {
   const join_level_jump = [];
-  let songJoinLevelJumps = 0;
   for (const lj of loudness_jumps) {
     const pin = pinAt({ localS: lj.film_at_s, sceneId: lj.to_scene ?? lj.scene });
     const entry = { ...lj, join_kind: lj.boundary === 'scene' ? 'scene' : 'audio', pin };
@@ -156,7 +155,6 @@ export function checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness,
     const delta = round2(rv - lv);
     const absDelta = round2(Math.abs(delta));
     if (absDelta > threshold) {
-      songJoinLevelJumps++;
       const atS = round6(b.filmInS);
       const pin = pinAt({ localS: atS, song: { asset: b.asset, song_s: b.songInS } });
       const entry = {
@@ -186,5 +184,5 @@ export function checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness,
       });
     }
   }
-  return { join_level_jump, songJoinLevelJumps };
+  return { join_level_jump };
 }

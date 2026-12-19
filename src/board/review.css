@@ -38,16 +38,16 @@
 .review .rv-tile .rv-pic { position: absolute; }
 .review .rv-tile-at { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-tile.chosen .rv-tile-at { color: var(--ink); }
-.review .rv-tile .rv-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
+.review .rv-tile .rv-pic::after, .review .rv-place .rv-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
   --c: linear-gradient(var(--ink), var(--ink));
   background: var(--c) left top / 8px 2px no-repeat, var(--c) left top / 2px 8px no-repeat, var(--c) right top / 8px 2px no-repeat, var(--c) right top / 2px 8px no-repeat,
     var(--c) left bottom / 8px 2px no-repeat, var(--c) left bottom / 2px 8px no-repeat, var(--c) right bottom / 8px 2px no-repeat, var(--c) right bottom / 2px 8px no-repeat; }
-.review .rv-tile:not(.chosen):hover .rv-pic::after { opacity: 0.3; }
-.review .rv-tile .rv-pic { transition: transform 120ms ease-out; }
-.review .rv-tile:active .rv-pic { transform: scale(0.97); }
+.review .rv-tile:not(.chosen):hover .rv-pic::after, .review .rv-place:not(.playing):hover .rv-pic::after { opacity: 0.3; }
+.review .rv-tile .rv-pic, .review .rv-place .rv-pic { transition: transform 120ms ease-out; }
+.review .rv-tile:active .rv-pic, .review .rv-place:active .rv-pic { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) {
-  .review .rv-tile .rv-pic { transition: none; }
-  .review .rv-tile:active .rv-pic { transform: none; }
+  .review .rv-tile .rv-pic, .review .rv-place .rv-pic { transition: none; }
+  .review .rv-tile:active .rv-pic, .review .rv-place:active .rv-pic { transform: none; }
 }
 /* The chosen mark: four thin ink corner marks round the chosen picture, as in the Breakdown. */
 .review .rv-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -65,13 +65,26 @@
 .review .rv-large .picture, .review .rv-pic .picture { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: cover; border-radius: var(--r, 0); }
 @supports (corner-shape: squircle) { .review .rv-large, .review .rv-large .picture, .review .rv-pic, .review .rv-pic .picture { corner-shape: squircle; } }
 
+/* The places a finding is about, side by side (places.js): each a picture with one line under it, as in the
+   box of pictures. The one that plays has the chosen mark and its line in ink. */
+.review .rv-place { position: absolute; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); color: inherit; text-align: left; cursor: pointer; }
+.review .rv-place .rv-pic { position: absolute; left: 0; top: 0; }
+.review .rv-place-line { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-place.playing .rv-pic::after { opacity: 1; }
+.review .rv-place.playing .rv-place-line { color: var(--ink); }
+.review .rv-large { cursor: pointer; }
 
+/* The chosen finding: its check's name, which of how many, one sentence, what can be done, its facts. The chosen note:
+   who wrote it and when on one line, its words under that, its facts. */
 .review .rv-words { display: flex; flex-direction: column; overflow: hidden; }
 .review .rv-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .review .rv-by { margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); user-select: text; -webkit-user-select: text; }
 .review .rv-by + .rv-sentence { margin-top: 2px; }
+/* What can be done about it, and that what plays is being made. */
+.review .rv-can { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.review .rv-making { margin-left: var(--gap); }
 .review .rv-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .review .rv-rows dt { color: var(--ink-3); }
 .review .rv-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }

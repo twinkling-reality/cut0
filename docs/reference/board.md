@@ -61,6 +61,7 @@ beside those it has. `Esc` goes back to the film.
 | Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
 | Name a person or a clip | `R` in Library or Breakdown | `name_person`, `asset_label` |
 | Close, verify or reopen a note | `A`, `V` or `O` in Review | `note_status`, `note_verify`, `note_reopen` |
+| Say a finding is fine as it is, or bring it back | `F` in Review | `finding_fine` |
 | Make, change or drop a rule | `N` in Techniques, or `Return` on the rule | `rule` |
 | Change a setting | `Return` on it in Settings | `setting` and the settings' own ops |
 
@@ -261,7 +262,7 @@ zooms it. While a field is open, `Return` sends what is typed and `Esc` closes i
 In the other views `Up` and `Down` go through the groups, `Left` and `Right` through what is in the
 group. `Esc` ends what is open there, then goes back to the film. In Agents, `Up` and `Down` go
 through the list and `Right` into the steps of the one chosen. Each view's own keys stand bottom
-right.
+right. In Review, `Space` plays what a finding is about: the one place, then the other.
 
 The arrow keys reach every part, version and shot; `Tab` goes through the buttons. With Reduce motion
 on, the film does not glide: it stands at once where it goes.

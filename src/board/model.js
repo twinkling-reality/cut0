@@ -291,6 +291,19 @@ export function frameAsk(film, t) {
   return { ...ask, of: { ...ask.of, in: from, out: r6(from + FRAME_S) } };
 }
 
+// A stretch of the film, to play: the ask for the smallest scene that plays in the middle of it, with as much
+// of the stretch as lies in that scene. Null where nothing plays.
+export function stretchAsk(film, from, to) {
+  if (!film || !(to > from)) return null;
+  const mid = (from + to) / 2;
+  let at = null;
+  for (let n = film.root; n; n = n.children.find((c) => mid >= c.in && mid < c.out)) if (n.preview?.ask?.of && mid >= n.in && mid < n.out) at = n;
+  if (!at) return null;
+  const { ask } = at.preview;
+  const a = r6(seconds(ask.of.in) + Math.max(from, at.in) - at.in);
+  return { ...ask, of: { ...ask.of, in: a, out: r6(a + Math.min(to, at.out) - Math.max(from, at.in)) } };
+}
+
 // Words an agent wrote as markdown, as the owner reads them: each line plain, its marks gone, a blank
 // line between two kept as one.
 const MARKS = /^\s*(?:#{1,6}\s+|[-*+]\s+|>\s?)/;

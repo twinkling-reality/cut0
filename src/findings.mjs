@@ -9,8 +9,12 @@
 //                                                                 gives them; with the first page, where
 //                                                                 each of them all stands: its time in
 //                                                                 the film and its part
+//
+// Each finding has a mark, for what the owner says of it: that it is fine as it is (finding-fine.mjs). Those
+// he said it of, that have not changed since, are the check "fine", each with the check it is of.
 import { Refusal } from './refusal.mjs';
 import { checksIn, partOf, placeOf } from './board/checks.js';
+import { watchFindings } from './finding-fine.mjs';
 
 const PAGE = 200;
 // What was sorted of a read, while the checks keep that read.
@@ -23,6 +27,7 @@ export function findingsOf(c, q) {
   if (check === null) {
     return {
       project: c.project, checks: ran.map((k) => [k, by.get(k)?.length ?? 0]), ...(c.beat_sync ? { beat_sync: { total: c.beat_sync.total, aligned: c.beat_sync.aligned } } : {}),
+      fine: c.fine?.length ?? 0,
       // Whether the checks measured any cut or found anything at all.
       any: !!(c.findings?.length || c.beat_sync?.total || c.gaps?.length || c.flash_frames?.length || c.counts?.total_issues),
     };
@@ -35,7 +40,7 @@ export function findingsOf(c, q) {
   };
   const offset = whole('offset', 0, 1e6);
   const limit = whole('limit', PAGE, PAGE);
-  const list = by.get(check) ?? [];
+  const list = check === 'fine' ? c.fine ?? [] : by.get(check) ?? [];
   const parts = [];
   const places = [];
   if (!offset) {
@@ -51,4 +56,7 @@ export function findingsOf(c, q) {
 }
 
 // read(q): the whole read, as the checks keep it.
-export const createFindingsViews = ({ read }) => ({ route: (p, q) => (p === '/api/board/findings' ? findingsOf(read(q), q) : undefined) });
+export function createFindingsViews({ store, read }) {
+  watchFindings({ store, read: (project) => read(new URLSearchParams({ project })) });
+  return { route: (p, q) => (p === '/api/board/findings' ? findingsOf(read(q), q) : undefined) };
+}
