@@ -16,7 +16,8 @@ const key = (lane, project = null, classes = ['D', 'P']) => d.store.mintToken(DA
 const share = async (words, records) => {
   for (const [name, value] of [['share.speech', words], ['share.private', records]]) { const r = await ownerPost(d, 'setting', { project: 'film', name, value }); assert.equal(r.status, 201, r.text); }
 };
-const timeless = (text) => text.replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN')
+// How often a ruling was told grows with every read of it.
+const timeless = (text) => text.replace(/(\\?"pushed\\?":)\d+/g, '$1N').replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN')
   .replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0');
 const SPEECH = /[Ww]hat people say\b[^.]*\b(left out|not searched)\b/, RECORDS = /([Pp]rivate records|private words)\b[^.]*\b(left out|not searched)\b/;
 // What a rule's counts rest on says it in its own words.
