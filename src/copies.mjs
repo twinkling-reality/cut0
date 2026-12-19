@@ -6,17 +6,26 @@
 //   read("cut0://copies/<project>[?asset=<aid>]")      agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { kept } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const copiesCache = new WeakMap();
 
-function watermarkOf(store, project) {
-  const head = store.head?.()?.hash ?? '0';
+// Made again after each event that says something about a file, its loudness or its movement, which is what
+// copies are told by, and when pictures were made ready for the search. Anything else leaves it as it is.
+const buildCopyIndex = kept(
+  'which clips are copies',
+  readCopyIndex,
+  (store, project, was, since) => (store.db.prepare(`SELECT 1 FROM events WHERE id > ? AND (kind IN ('asset', 'asset-path', 'asset-media', 'asset-hash')
+    OR (kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('loudness.momentary', 'motion.ydif'))) LIMIT 1`).get(since, project) ? null : was),
+  { also: prints },
+);
+
+function prints(store, project) {
   let ve = 0;
   try {
     ve = store.db.prepare('SELECT COUNT(*) AS c FROM visual_embeddings WHERE project = ?').get(project)?.c ?? 0;
   } catch { /* optional */ }
-  return `${head}:${ve}`;
+  return ve;
 }
 
 function f16ToF32(u16) {
@@ -145,14 +154,8 @@ function loadContours(db, project, obsName, candidateIds) {
   return map;
 }
 
-function buildCopyIndex(store, project) {
+function readCopyIndex(store, project) {
   const db = store.db;
-  const wm = watermarkOf(store, project);
-  let byProj = copiesCache.get(store);
-  if (!byProj) { byProj = new Map(); copiesCache.set(store, byProj); }
-  const cached = byProj.get(project);
-  if (cached && cached.wm === wm) return cached.data;
-
   const firstPath = store.assetFirstPaths(project);
   const videos = store.listAssets(project).filter((a) => {
     if (a.type !== 'video') return false;
@@ -349,7 +352,7 @@ function buildCopyIndex(store, project) {
     }
   }
 
-  const data = {
+  return {
     groups,
     canonicalOf,
     siblingsOf,
@@ -357,8 +360,6 @@ function buildCopyIndex(store, project) {
     group_count: groups.length,
     linked_asset_count: canonicalOf.size,
   };
-  byProj.set(project, { wm, data });
-  return data;
 }
 
 export function copyIndexOf(store, project) {

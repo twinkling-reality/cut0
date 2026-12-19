@@ -18,9 +18,10 @@ import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
 import { MEASURES } from './learning.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const tasteCache = new WeakMap();
+const tasteCache = forgettable();
 const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 
 export function parseTasteQuery(q) {

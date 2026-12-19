@@ -21,9 +21,10 @@ import { createProjectContext, filmForReader, resolveRef } from './compare.mjs';
 import { extractorActor } from './store.mjs';
 import { FILM } from './scenes.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const checksCache = new WeakMap();
+const checksCache = forgettable();
 
 export function formatClock(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));

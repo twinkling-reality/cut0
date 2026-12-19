@@ -9,9 +9,10 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const placesCache = new WeakMap();
+const placesCache = forgettable();
 const DEFAULT_MAX_GAP_S = 4 * 3600; // 4 hours chronological window
 
 const GENERIC_PLACE_RE = /^(?:unknown|indoor|indoors|outdoor|outdoors|interior|exterior|unspecified|unclear|dark|night|daytime|inside|outside|room|car|vehicle|road)$/i;

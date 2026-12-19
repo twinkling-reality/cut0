@@ -3,6 +3,7 @@ import { round6, rangeUri } from '../records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
 import { facesOfProject, FACE_CLUSTERING_VERSION } from '../faces.mjs';
 import { filmUsesByAsset } from '../moments.mjs';
+import { forgettable, found } from '../newest.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, MAX_CACHE,
   PLACE_VISION_LABELS, ENV_LABELS, SUBJECT_LABELS, OPENING_ENV_LABELS, NAT_SOUND_LABELS,
@@ -21,7 +22,7 @@ import {
 // Per-store, per-(project, visKey) incremental per-asset profile cache.
 // Invalidates individual assets ONLY when their observations, holds, or project person/place names
 // change, never on unrelated story, branch, checkpoint, post, or ask writes.
-const profileCache = new WeakMap();
+const profileCache = forgettable();
 
 const WANT_OBS_BASE = [
   'vision.frames', 'vision.labels', 'vision.people', 'vision.faces', 'vision.faces_reid',
@@ -44,7 +45,8 @@ function wmKey(r) { return `${r.m}:${r.c}`; }
 
 function readProfileWatermarks(store, project, facesEnabled) {
   const db = store.db;
-  const obs = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ?', project);
+  const { last, count } = found(store, project);
+  const obs = { m: last, c: count };
   const faceObs = facesEnabled
     ? watermarkRow(db, "SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')", project)
     : { m: 0, c: 0 };
@@ -106,7 +108,6 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       facesKey: null,
       placeNamesKey: null,
       filmUsesKey: null,
-      runsIdx: null,
       assets: [],
       assetById: new Map(),
       faceOut: { enabled: false, clusters: [] },
@@ -179,11 +180,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   if (cold) pc.stats.full_rebuilds += 1;
   else pc.stats.partial_rebuilds += 1;
 
-  if (cold || pc.runsKey !== wm.runsKey) {
-    pc.runsIdx = loadRunsIndex(store, project);
-    pc.runsKey = wm.runsKey;
-  }
-  const runsIdx = pc.runsIdx;
+  const runsIdx = loadRunsIndex(store, project);
+  pc.runsKey = wm.runsKey;
 
   if (cold || pc.assetKey !== wm.assetKey) {
     pc.assets = store.listAssets(project).filter((a) => a.type !== 'sequence');
@@ -266,8 +264,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     // Assets with new observations since pc.obsMaxEv
     if (pc.obsKey !== wm.obsKey) {
       const changedObs = db.prepare(
-        'SELECT DISTINCT asset FROM observations WHERE project = ? AND event > ? AND asset IS NOT NULL',
-      ).all(project, pc.obsMaxEv);
+        "SELECT DISTINCT about_asset AS asset FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND about_asset IS NOT NULL",
+      ).all(pc.obsMaxEv, project);
       for (const r of changedObs) dirtyAssets.add(r.asset);
     }
     for (const a of assets) {
@@ -839,7 +837,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       ['cut0.meta', 'meta'],
       ['cut0.prints', 'prints'],
     ]) {
-      const history = runsIdx.byAssetExtractor.get(`${a.id}\0${extName}`);
+      const history = runsIdx.history(a.id, extName);
       if (!history?.length) continue;
       const latest = history[history.length - 1];
       const entry = {

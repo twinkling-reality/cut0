@@ -12,6 +12,7 @@ import { createProjectContext, filmForReader, expandSegments } from './compare.m
 import { ZERO } from './scene-tree.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -107,7 +108,7 @@ export function mergeIntervals(ranges) {
   return out;
 }
 
-const filmUsesCache = new WeakMap();
+const filmUsesCache = forgettable();
 const shownFnIds = new WeakMap();
 let nextShownFnId = 1;
 const shownFnKey = (fn) => {
@@ -550,7 +551,7 @@ function localEnergyPeaks(curve, maxPeaks = 6, minSepS = 3.0) {
   return kept;
 }
 
-const rankMomentsCache = new WeakMap();
+const rankMomentsCache = forgettable();
 
 // Find the highest-energy sub-window of length <= maxS inside [a, b].
 function peakSubWindow(a, b, maxS, sigs) {

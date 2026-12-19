@@ -9,7 +9,8 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { makeMedia, startTestDaemon, tool, waitFor, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
-import { cutLog, trimJobs, startUpkeep } from '../src/upkeep.mjs';
+import { createKeptCheck, cutLog, keptSaid, trimJobs, startUpkeep } from '../src/upkeep.mjs';
+import { found } from '../src/newest.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
 
 // A program with its output in daemon.log, opened as given, that writes numbered lines and cuts the
@@ -203,5 +204,39 @@ test('the daemon does both by itself, and stops with it', async () => {
   assert.match(lines[1], /^took away 2 rows of finished jobs/);
   u.stop();
   fs.closeSync(fd);
+  s.close();
+});
+
+// ---------- what is kept of the films ----------
+
+test('the daemon holds what it keeps of the films beside a full read by itself, empties what differs and says so', async () => {
+  const { dir, s } = store('kept');
+  const lines = [];
+  const kept = createKeptCheck({ store: s, dataDir: dir, log: (l) => lines.push(l) });
+  assert.equal(await kept(), null, 'no film was opened: nothing is kept');
+  assert.equal(keptSaid(dir), null);
+  const run = s.startRun({ actor: 'cut0.made', type: 'extractor', tool: 'made', version: '1' }, 'demo', {});
+  s.observe(run, [1, 2].map((n) => ({ name: 'made.up', value: n })));
+  assert.equal(found(s, 'demo').count, 2);
+  const [first, second] = await Promise.all([kept(), kept()]);
+  assert.equal(first, second, 'two who ask together share one');
+  assert.deepEqual([first.compared, first.differed, first.last], [1, [], null]);
+  assert.deepEqual(keptSaid(dir), first);
+  assert.deepEqual(lines, []);
+
+  // A record that went without a word in the log.
+  s.db.exec("DELETE FROM observations WHERE id = (SELECT max(id) FROM observations)");
+  assert.equal(found(s, 'demo').count, 2, 'what is kept missed it');
+  const u = startUpkeep({ db: s.db, dataDir: dir, log: (l) => lines.push(l), everyMs: 5, keptFirstMs: 20, kept });
+  await waitFor(() => lines.length, { timeoutMs: 5000 });
+  u.stop();
+  assert.deepEqual(lines, ['what was kept of a film was not what a full read says, so it was emptied and is read again: what was found in each clip']);
+  assert.equal(found(s, 'demo').count, 1);
+  const said = await waitFor(() => (keptSaid(dir)?.differed.length ? keptSaid(dir) : null), { timeoutMs: 5000 });
+  assert.deepEqual([said.differed, said.last.what], [['what was found in each clip'], ['what was found in each clip']]);
+  const next = await kept();
+  assert.deepEqual([next.differed, next.last], [[], said.last], 'the next time it is the same, and the last time it was not is still known');
+  fs.writeFileSync(path.join(dir, 'kept.json'), '{"time":');
+  assert.equal(keptSaid(dir), null, 'a file cut off says nothing');
   s.close();
 });

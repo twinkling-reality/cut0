@@ -5,6 +5,7 @@ import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mj
 import { FILM } from '../scenes.mjs';
 import { Q, seconds } from '../time.mjs';
 import { clipLoudness, round2 } from '../compare.mjs';
+import { forgettable } from '../newest.mjs';
 
 export const DEFAULT_LOUDNESS_LU = 8;
 export const FLASH_FRAME_LIMIT = new Q(4n);
@@ -463,7 +464,7 @@ export function rangeEntry(it, sceneNameOf) {
   };
 }
 
-export const continuityFullCache = new WeakMap();
+export const continuityFullCache = forgettable();
 const contShownIds = new WeakMap();
 let nextContShownId = 1;
 export const contShownKey = (fn) => {

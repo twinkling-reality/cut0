@@ -18,6 +18,7 @@ import {
 } from './derived-audio.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { readerKey } from '../reader-key.mjs';
+import { forgettable } from '../newest.mjs';
 
 // ---------- Analyzer Inventory & Non-Destructive Run/Version Comparison ----------
 
@@ -171,7 +172,7 @@ export function parseAnalyzersQuery(q) {
   return { asset, layer, extractor, run_a: runA, run_b: runB, limit };
 }
 
-const analyzersCache = new WeakMap();
+const analyzersCache = forgettable();
 
 export function analyzersOfProject(store, project, opts = {}, reader = OWNER_READER) {
   checkProjectId(project, 'project');
@@ -248,7 +249,7 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
   let idA = run_a;
   let idB = run_b;
   if (!idA && !idB && asset && targetExtractor) {
-    const hist = runsIdx.byAssetExtractor.get(`${asset}\0${targetExtractor}`) ?? [];
+    const hist = runsIdx.history(asset, targetExtractor) ?? [];
     if (hist.length >= 2) {
       idA = hist[hist.length - 2].id;
       idB = hist[hist.length - 1].id;

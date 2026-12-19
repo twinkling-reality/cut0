@@ -13,10 +13,11 @@ import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 export const FLAG_KINDS = Object.freeze(['number_plate', 'readable_sign', 'private_talk', 'food', 'strangers']);
-const flagsCache = new WeakMap();
+const flagsCache = forgettable();
 
 const PLATE_RE = /\b(?:license\s*plate|licence\s*plate|number\s*plate|registration\s*plate)\b/i;
 const PLATE_OCR_RE = /\b[A-Z]{2,3}[\s-]?\d{2,4}\b/;

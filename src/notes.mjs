@@ -14,6 +14,7 @@ import { PRIVATE } from './graph.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { forgettable } from './newest.mjs';
 import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -35,7 +36,7 @@ export function parseNotesQuery(q) {
   return { scene, status: rawStatus };
 }
 
-const notesCache = new WeakMap();
+const notesCache = forgettable();
 const shownIds = new WeakMap();
 let nextShownId = 1;
 const shownKey = (fn) => {

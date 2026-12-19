@@ -25,6 +25,7 @@ import { projectReferences } from './reference-metrics.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { sinceFor } from './version-shots.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const CONCEPTS_FILE = new URL('./concepts.json', import.meta.url);
@@ -489,7 +490,7 @@ function clipRoleOf({ store, project, item, branchRange, reader, sentence }) {
   return null;
 }
 
-const explainCache = new WeakMap();
+const explainCache = forgettable();
 const readerFnIds = new WeakMap();
 let nextReaderFnId = 1;
 function fnId(fn) {

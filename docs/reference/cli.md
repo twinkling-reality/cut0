@@ -107,6 +107,11 @@ changes nothing and fetches nothing. The options mean what they mean for `serve`
 you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops
 cut0 from starting, 1 when something does, 2 for an option it does not know or cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
 
+cut0 keeps what it worked out of a film in memory and brings it up to date as the log goes on. Once a day,
+first ten minutes after its start, it compares that with a full read of the log. What is not the same it
+empties and reads anew. The list says when this was done last and what was found, which is kept in
+`kept.json` in the data folder.
+
 When tasks of ingest failed for a tool that is there now, the list ends with "To try again": how many,
 in which project, and the command that queues them. It is only said; nothing is started.
 

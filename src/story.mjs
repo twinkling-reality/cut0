@@ -55,6 +55,7 @@ import { createStoryChecks } from './continuity.mjs';
 import { keepsOf } from './keeps.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
+import { forgettable } from './newest.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -66,7 +67,7 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 const num = (id) => Number(String(id).slice(1));
 const secs = (q) => (q === null || q === undefined ? null : round6(q.toNumber()));
 
-const storyCache = new WeakMap();
+const storyCache = forgettable();
 const storyShownIds = new WeakMap();
 let nextStoryShownId = 1;
 const storyShownKey = (fn) => {

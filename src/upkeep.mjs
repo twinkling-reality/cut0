@@ -1,9 +1,13 @@
 // What keeps a cut0 that runs for years from growing without end: its own log file is cut at a size,
+// and the rows of finished jobs that a later run of the same job took the place of go after a month. And
+// what it keeps in memory of the films is held beside a full read once a day.
 //
+// None of these is the record. The event log, and everything built from it, is never touched here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { alive } from './folder-lock.mjs';
 import { undo } from './sqlite-safe.mjs';
+import { compareKept } from './newest.mjs';
 
 // ---------- daemon.log ----------
 
@@ -87,13 +91,50 @@ export async function trimJobs(db, { now = () => new Date(), olderMs = JOBS_AFTE
   return n;
 }
 
+// ---------- what is kept of the films ----------
+
+// What cut0 keeps of a film from one read to the next (newest.mjs), held beside a full read. What was not the
+// same is empty again by then. What was found is in this file, for cut0 doctor, which runs beside the daemon:
+// { time, compared, differed: [what], last: { time, what } of the newest time that something differed, or null }.
+const KEPT_FILE = 'kept.json';
+export function keptSaid(dataDir) {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(dataDir, KEPT_FILE), 'utf8'));
+    return typeof r?.time === 'string' && Number.isInteger(r.compared) && Array.isArray(r.differed) ? r : null;
+  } catch { return null; }
+}
+
+// Gives the function that compares, one at a time: who asks while one goes hears what that one finds.
+export function createKeptCheck({ store, dataDir, log = () => {}, compare = compareKept, now = () => new Date() }) {
+  let going = null;
+  const run = async () => {
+    const { compared, differed } = await compare(store);
+    const before = keptSaid(dataDir);
+    if (!compared) return before;
+    const time = now().toISOString();
+    const what = [...new Set(differed.map((x) => x.what))];
+    if (what.length) log(`what was kept of ${new Set(differed.map((x) => x.project)).size === 1 ? 'a film' : 'some films'} was not what a full read says, so it was emptied and is read again: ${what.join(', ')}`);
+    const said = { time, compared, differed: what, last: what.length ? { time, what } : before?.last ?? null };
+    const file = path.join(dataDir, KEPT_FILE);
+    try {
+      fs.writeFileSync(`${file}.part`, `${JSON.stringify(said)}\n`, { mode: 0o600 });
+      fs.renameSync(`${file}.part`, file);
+    } catch (e) { log(`${KEPT_FILE} could not be written: ${e.message}`); }
+    return said;
+  };
+  return () => (going ??= run().finally(() => { going = null; }));
+}
+
 // ---------- the daemon's own round ----------
 
-// timer does not keep the process alive.
-export function startUpkeep({ db, dataDir, look = null, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, logFile = {} }) {
+// Looks at the log file and, with look, at the event log every minute, and at the jobs once a day, first a minute after the start. With
+// kept, it holds what is kept of the films beside a full read once a day, first ten minutes after the start.
+// The timer does not keep the process alive.
+export function startUpkeep({ db, dataDir, look = null, kept = null, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, keptFirstMs = 10 * 60 * 1000, keptEveryMs = 24 * 3600 * 1000, logFile = {} }) {
   let timer = null;
   let stopped = false;
   let jobsAt = 0;
+  let keptAt = Date.now() + keptFirstMs;
   const round = async () => {
     try { look?.(); } catch (e) { log(`the event log could not be looked at: ${e.message}`); }
     try { if (cutLog(dataDir, logFile)) log(`${LOG_FILE} was full: what was in it is in ${LOG_FILE}.1`); } catch (e) { log(`${LOG_FILE} could not be cut: ${e.message}`); }
@@ -103,6 +144,10 @@ export function startUpkeep({ db, dataDir, look = null, log = () => {}, everyMs 
         const n = await trimJobs(db, { stopped: () => stopped });
         if (n) log(`took away ${n} rows of finished jobs that were run again since, from more than 30 days ago`);
       } catch (e) { if (!stopped) log(`finished jobs could not be trimmed: ${e.message}`); }
+    }
+    if (kept && !stopped && Date.now() >= keptAt) {
+      keptAt = Date.now() + keptEveryMs;
+      try { await kept(); } catch (e) { if (!stopped) log(`what is kept of the films could not be compared: ${e.message}`); }
     }
     arm();
   };

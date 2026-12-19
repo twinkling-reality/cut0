@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { forgettable, found, keptEvents } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 
@@ -39,7 +40,7 @@ const OBS_TO_LAYER = Object.freeze({
   'vlm.shot': 'vlm',
 });
 
-const coverageCache = new WeakMap();
+const coverageCache = forgettable();
 
 function watermarkOf(store, project) {
   const head = store.head?.()?.hash ?? '0';
@@ -78,6 +79,9 @@ export function sourceOfVideo(asset, camera, container) {
   return { key, camera: cam, codec, container: cont, interlaced };
 }
 
+// Every path a file of the project was ever found at, in the order of the events.
+const pathsEver = keptEvents('the paths of the files', "SELECT about_asset AS asset, json_extract(payload, '$.path') AS p FROM events WHERE id > ? AND project = ? AND kind = 'asset-path' AND about_asset IS NOT NULL ORDER BY id");
+
 function buildCoverageSnapshot(store, project) {
   const db = store.db;
   const wm = watermarkOf(store, project);
@@ -91,10 +95,7 @@ function buildCoverageSnapshot(store, project) {
 
   // Collect all basenames per asset (for the general prefix filter and the container, never
   // leaking raw paths).
-  const stemRows = db.prepare(`
-    SELECT about_asset AS asset, json_extract(payload, '$.path') AS p
-    FROM events WHERE project = ? AND kind = 'asset-path' AND about_asset IS NOT NULL
-  `).all(project);
+  const stemRows = pathsEver(store, project);
   const stemsByAsset = new Map();
   const extByAsset = new Map();
   for (const r of stemRows) {
@@ -146,25 +147,17 @@ function buildCoverageSnapshot(store, project) {
 
   const byId = new Map(videos.map((v) => [v.id, v]));
 
-  const obsRows = db.prepare(`
-    SELECT asset, name, COUNT(*) AS n
-    FROM observations
-    WHERE project = ? AND asset IS NOT NULL
-    GROUP BY asset, name
-  `).all(project);
-  for (const r of obsRows) {
-    const v = byId.get(r.asset);
+  for (const [asset, names] of found(store, project).names) {
+    const v = byId.get(asset);
     if (!v) continue;
-    const layer = OBS_TO_LAYER[r.name];
-    if (layer) v.layers.add(layer);
+    for (const name of names) if (OBS_TO_LAYER[name]) v.layers.add(OBS_TO_LAYER[name]);
   }
 
   // Distinguish VLM cloud vs local via events actor_tool.
   const vlmRows = db.prepare(`
-    SELECT DISTINCT about_asset AS asset, actor_tool
-    FROM events
-    WHERE project = ? AND kind = 'observation' AND about_asset IS NOT NULL
-      AND json_extract(payload, '$.name') = 'vlm.shot'
+    SELECT DISTINCT o.asset, e.actor_tool
+    FROM observations o JOIN events e ON e.id = o.event
+    WHERE o.project = ? AND o.name = 'vlm.shot' AND o.asset IS NOT NULL
   `).all(project);
   for (const r of vlmRows) {
     const v = byId.get(r.asset);

@@ -48,6 +48,7 @@ import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs
 import { folderProgress } from './ingest/owner.mjs';
 import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
+import { byRun, fileLinks, found, keptTurn } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
@@ -114,8 +115,10 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       const r = db.prepare(sql).get(...args);
       return `${r?.m ?? 0}:${r?.c ?? 0}`;
     };
+    const { last, count } = found(store, project);
     return [
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ?', project),
+      `${last}:${count}`,
+      keptTurn(),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM runs WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets'),
@@ -139,17 +142,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       db.prepare("SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
         .all(project).map((r) => r.asset),
     );
-    const libToFile = new Map();
-    const seen = new Set();
-    for (const r of db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
-      if (!r.asset || seen.has(r.asset)) continue;
-      seen.add(r.asset);
-      try {
-        const target = JSON.parse(r.value)?.asset;
-        if (typeof target === 'string' && ingested.has(target)) libToFile.set(r.asset, target);
-      } catch { /* ignore */ }
-    }
-    return { ingested, libToFile };
+    return { ingested, libToFile: new Map([...fileLinks(store, project).newest].filter(([, file]) => ingested.has(file))) };
   }
 
   // Folders of a project: registered roots and distinct parent directories of local non-sequence media.
@@ -220,11 +213,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       if (!details.has(r.asset)) details.set(r.asset, {});
       details.get(r.asset)[r.name.slice(5)] = JSON.parse(r.value);
     }
-    const names = new Map();
-    for (const r of db.prepare('SELECT DISTINCT asset, name FROM observations WHERE project = ? AND asset IS NOT NULL').all(project)) {
-      if (!names.has(r.asset)) names.set(r.asset, []);
-      names.get(r.asset).push(r.name);
-    }
+    const names = new Map([...found(store, project).names].map(([asset, list]) => [asset, [...list]]));
     // Derive "music.timing" in `has` whenever the newest music.beats run has beats, or marks/sections exist without an empty newer beats run.
     const latestBeats = new Map();
     for (const r of db.prepare("SELECT asset, run, value FROM observations WHERE project = ? AND name = 'music.beats' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC").all(project)) {
@@ -245,7 +234,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
     const uses = new Map();
     if (runs.length) {
-      const rows = db.prepare(`SELECT asset, json_extract(value, '$.sequence') AS seq, count(*) AS n FROM observations
+      const rows = db.prepare(`SELECT asset, json_extract(value, '$.sequence') AS seq, count(*) AS n FROM observations ${byRun(db)}
         WHERE project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset, seq`).all(project, ...runs);
       for (const r of rows) {
         if (!uses.has(r.asset)) uses.set(r.asset, { n: 0, sequences: [] });
@@ -448,7 +437,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const observations = store.listObservations({ project, asset: id, full: true, limit: 5000 });
     const detail = (n) => observations.find((o) => o.name === `meta.${n}`)?.value ?? null;
     const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
-    const library = runs.length ? db.prepare(`SELECT asset FROM observations WHERE project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
+    const library = runs.length ? db.prepare(`SELECT asset FROM observations ${byRun(db)} WHERE project = ? AND name = 'fcp.file' AND json_extract(value, '$.asset') = ?
       AND run IN (${runs.map(() => '?').join(',')})`).all(project, id, ...runs).map((r) => r.asset) : [];
     const posts = db.prepare("SELECT DISTINCT post FROM media WHERE json_extract(data, '$.asset') = ?").all(id).map((r) => store.getPost(r.post)).filter((p) => p && p.project === project)
       .map((p) => ({ id: p.id, kind: p.kind, title: p.title, lane: p.lane, status: p.status, time: p.time }));

@@ -50,7 +50,7 @@ export function createProjectContext(store, project, reader) {
   const muted = mutedBy(store);
 
   // Every fcp.file mapping (library media asset id <-> ingested file content asset id).
-  const { fileOf: fcpFileMap, links: aliasAdj } = fileLinks(store.db, project);
+  const { fileOf: fcpFileMap, links: aliasAdj } = fileLinks(store, project);
 
   // All bidirectional fcp.file aliases of an asset (including itself).
   const aliasesOf = once((assetId) => {

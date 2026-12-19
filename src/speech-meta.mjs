@@ -10,9 +10,10 @@ import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const speechMetaCache = new WeakMap();
+const speechMetaCache = forgettable();
 
 // Capitalised words that are not names in any film: pronouns, interjections, the days and the
 // months. Nothing about one place is here: the words that name places come at run time from the

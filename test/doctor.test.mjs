@@ -195,6 +195,7 @@ const ABSENT = [
   ['backups', (w) => { const b = path.join(w.data, 'backups'); fs.chmodSync(b, 0o000); closing.push(() => fs.chmodSync(b, 0o700)); }, 'missing', false, /backups cannot be read \(EACCES\)/, /^chmod 700 /],
   ['backups', (w) => { fs.rmSync(w.lastBackup); for (const f of fs.readdirSync(w.data)) if (f.startsWith('cut0.db')) fs.rmSync(path.join(w.data, f)); fs.rmSync(path.join(w.keys, 'log.key')); }, 'not_needed', false, /nothing in the log to back up/, /backs up the database every night/],
   ['backups', (w) => { w.deps.volumeOf = async () => 1; fs.rmSync(w.lastBackup); w.backup(75, 2); }, 'missing', false, /3 days ago; 1 event was written since\. That is the disk the data folder is on, so these backups do not survive it: start cut0 with --backups <folder on another disk>/, /cut0\.mjs backup/],
+  ['kept', (w) => { put(path.join(w.data, 'kept.json'), JSON.stringify({ time: '2031-02-03T04:05:06.000Z', compared: 7, differed: ['made up', 'made up too'], last: null })); }, 'missing', false, /^Compared with a full read at 2031-02-03 04:05 UTC, and not the same: made up, made up too\. cut0 emptied it and reads it anew\./, /^Nothing to do for the films\./],
   ['lead-token', (w) => { fs.rmSync(path.join(w.data, 'lead.token')); }, 'not_needed', false, /mints it at the first start/, /dev\.zsh start/],
   ['lead-token', (w) => { fs.chmodSync(path.join(w.data, 'lead.token'), 0o044); }, 'missing', false, /other users of this Mac can read it/, /^chmod 600 /],
   ['claude-chats', (w) => { w.opts.claudeProjects = path.join(w.dir, 'nowhere'); }, 'not_needed', false, /is not there/, /--claude-projects/],
@@ -536,6 +537,25 @@ test('the owner reads the same list from the daemon, guarded like every board re
   const next = await startTestDaemon('doctor-owner', { dataDir, binDir: path.join(w.dir, 'bin'), claudeProjects: w.chats });
   await next.stop();
   assert.equal(fs.statSync(dataDir).mode & 0o777, 0o700);
+});
+
+test('what cut0 keeps of the films: the doctor says what the cut0 that runs found last, and that one compares when asked', async () => {
+  const w = world('kept');
+  assert.equal((await w.check('kept')).c, undefined, 'nothing was compared yet, so nothing is said');
+  const last = { time: '2031-02-01T01:02:03.000Z', what: ['made up'] };
+  put(path.join(w.data, 'kept.json'), JSON.stringify({ time: '2031-02-03T04:05:06.000Z', compared: 7, differed: [], last }));
+  const { r, c } = await w.check('kept');
+  assert.equal(c.state, 'ready');
+  assert.equal(c.line, 'Compared with a full read at 2031-02-03 04:05 UTC: the same. It was not at 2031-02-01 01:02 UTC (made up), and was emptied then.');
+  assert.match(doctorText(r), /What cut0 keeps of the films: Compared with a full read/);
+  let asked = 0;
+  w.opts.kept = async () => { asked++; return { time: '2031-03-03T04:05:06.000Z', compared: 7, differed: ['made up too'], last: null }; };
+  const live = await w.check('kept');
+  assert.equal(asked, 1);
+  assert.match(live.c.line, /2031-03-03 04:05 UTC, and not the same: made up too\./);
+  assert.equal(live.r.ok, true, 'it does not stop a start');
+  w.opts.kept = async () => null;
+  assert.equal((await w.check('kept')).c.state, 'ready');
 });
 
 test('the owner\'s read is kept for a while, and callers that arrive together share one run', async () => {

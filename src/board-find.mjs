@@ -8,6 +8,9 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { OWNER } from './store.mjs';
 import { HIDDEN, shownIn, runWaits } from './reasons.mjs';
+import { forgettable, keptEvents } from './newest.mjs';
+
+const holdWords = keptEvents('what was said of held versions', "SELECT id, time, actor, ref, payload FROM events WHERE id > ? AND project = ? AND kind = 'version_hold' ORDER BY id");
 
 const MAX_QUERY = 400;
 const MAX_PHRASINGS = 10;
@@ -78,7 +81,7 @@ function matchText(text, lower, queries) {
 }
 
 // Per-store memoized search corpus, invalidated automatically on any log event or runner call.
-const corpusCache = new WeakMap();
+const corpusCache = forgettable();
 
 function buildCorpus(store, project) {
   const head = store.head().hash;
@@ -186,7 +189,7 @@ function buildCorpus(store, project) {
       by: w.author === 'owner' ? { owner: true } : byOf(w.author), time: w.time,
     });
   }
-  for (const r of store.db.prepare("SELECT id, time, actor, ref, payload FROM events WHERE project = ? AND kind = 'version_hold' ORDER BY id").all(project)) {
+  for (const r of holdWords(store, project)) {
     let p;
     try { p = JSON.parse(r.payload); } catch { continue; }
     const text = [p.text, p.option_label ? `option ${p.option}: ${p.option_label}` : null, p.held_was ? `(hold: ${p.held_was})` : null].filter(Boolean).join(' | ');

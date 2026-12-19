@@ -17,9 +17,10 @@ import { createProjectContext, filmForReader, resolveRef, expandSegments } from 
 import { copyIndexOf } from './copies.mjs';
 import { underHold } from './holds.mjs';
 import { rateFor } from './frame-rate.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const shotsCache = new WeakMap();
+const shotsCache = forgettable();
 const TARGET_ASPECT = 16 / 9;
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));

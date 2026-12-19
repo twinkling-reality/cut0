@@ -50,6 +50,7 @@ import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
 import { filmOf as filmAsPlayed, madeOf } from './scene-tree.mjs';
 import { requestMeta } from './store.mjs';
+import { keptTurn } from './newest.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const TEXT_MAX = 500;
@@ -171,7 +172,7 @@ export function createOwnerRules({ store }) {
   // One reading a log head.
   let held = { hash: null, by: new Map() };
   function once(key, fn) {
-    const { hash } = store.head();
+    const hash = `${store.head().hash}\0${keptTurn()}`;
     if (held.hash !== hash) held = { hash, by: new Map() };
     if (!held.by.has(key)) held.by.set(key, fn());
     return held.by.get(key);

@@ -16,8 +16,9 @@ import {
 import { projectClipProfiles } from './profile-cache.mjs';
 import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
 import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
+import { forgettable } from '../newest.mjs';
 
-const queryFootageCache = new WeakMap();
+const queryFootageCache = forgettable();
 
 export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null } = {}) {
   checkProjectId(project, 'project');

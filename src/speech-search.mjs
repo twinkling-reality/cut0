@@ -10,6 +10,7 @@ import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { notSearched } from './not-searched.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SPEECH_WITHHELD = 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project';
@@ -52,7 +53,7 @@ function canSeeSpeech(reader, project, cls = 'P') {
   return !!reader.seen?.(project, cls);
 }
 
-const speechCache = new WeakMap();
+const speechCache = forgettable();
 
 function buildSpeechCorpus(store, project, reader) {
   const isOwner = !!reader.owner;

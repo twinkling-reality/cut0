@@ -15,10 +15,11 @@ import { Q, seconds } from './time.mjs';
 import { createProjectContext, filmForReader, resolveRef, expandSegments } from './compare.mjs';
 import { MAX_RANGE_S } from './preview-plan.mjs';
 import { projectFrameRate } from './frame-rate.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const resolveTimelineCache = new WeakMap();
+const resolveTimelineCache = forgettable();
 
 // Parse t as seconds: number, decimal/integer string, exact rational ("25/2"), MM:SS(.fff),
 // HH:MM:SS(.fff), or HH:MM:SS:FF / HH:MM:SS;FF (frames converted at `rate`: the version's, else

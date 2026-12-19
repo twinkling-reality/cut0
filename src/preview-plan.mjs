@@ -18,6 +18,7 @@
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid, readTv } from './time.mjs';
 import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime, round6 } from './records.mjs';
+import { fileLinks } from './newest.mjs';
 
 export const PLAN_VERSION = 3;
 export const CARD_KINDS = new Set(['generator', 'title']);
@@ -232,16 +233,7 @@ export function sequenceVersion(store, project, sequence, run, opts = {}) {
       const fbKey = `\u0000fallbackFiles\u0000${project}`;
       fallbackFiles = cache.get(fbKey);
       if (!fallbackFiles) {
-        fallbackFiles = new Map();
-        const seen = new Set();
-        for (const r of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
-          if (!r.asset || seen.has(r.asset)) continue;
-          seen.add(r.asset);
-          try {
-            const target = JSON.parse(r.value)?.asset;
-            if (typeof target === 'string' && ASSET_ID.test(target)) fallbackFiles.set(r.asset, target);
-          } catch { /* ignore */ }
-        }
+        fallbackFiles = new Map([...fileLinks(store, project).newest].filter(([, file]) => file !== null && ASSET_ID.test(file)));
         cache.set(fbKey, fallbackFiles);
       }
     }

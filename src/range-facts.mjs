@@ -14,6 +14,7 @@ import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } 
 import { scopeOf } from './scene-work.mjs';
 import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage-analysis.mjs';
 import { vlmSearchText } from './vlm.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
@@ -160,7 +161,7 @@ export function parseFactsQuery(q) {
   return { asset, kind, label, q: text, source, checked, from_s: fromS, to_s: toS, include_measured: includeMeasured, analyzer, version, run, include_history: includeHistory, limit };
 }
 
-const factsCache = new WeakMap();
+const factsCache = forgettable();
 const shownIds = new WeakMap();
 let nextShownId = 1;
 const shownKey = (fn) => {

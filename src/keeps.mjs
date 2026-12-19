@@ -45,6 +45,7 @@ import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.m
 import { filmOf, madeOf } from './scene-tree.mjs';
 import { createShotBack } from './shot-back.mjs';
 import { KEPT, LOCKED, KEEP_MEASURES } from './learning.mjs';
+import { keptTurn } from './newest.mjs';
 
 export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 // How far two ranges may be apart and still be the same when no frame rate is known.
@@ -141,7 +142,7 @@ export function createKeeps({ store }) {
   // moves on.
   let held = { key: null };
   function now(project) {
-    const key = `${store.head().hash}\0${followed?.story.version() ?? 0}`;
+    const key = `${store.head().hash}\0${followed?.story.version() ?? 0}\0${keptTurn()}`;
     if (held.key !== key) held = { key, projects: new Map() };
     let p = held.projects.get(project);
     if (!p) {

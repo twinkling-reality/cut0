@@ -14,9 +14,10 @@ import { FILM } from '../scenes.mjs';
 import { frameRate } from '../scene-tree.mjs';
 import { fpsOfRate } from '../frame-rate.mjs';
 import { readerKey } from '../reader-key.mjs';
+import { forgettable } from '../newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const readbackCache = new WeakMap();
+const readbackCache = forgettable();
 
 // Compare two ordered lists of shot descriptors: intended vs actual (stored in FCP copy).
 // Catches even 1-frame anchor drift, speed/conform mismatches, and audio level mismatches!

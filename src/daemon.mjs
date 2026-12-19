@@ -98,7 +98,7 @@ import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } f
 import { chainBreak } from './log-check.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
 import { startMeter } from './start-progress.mjs';
-import { startUpkeep } from './upkeep.mjs';
+import { createKeptCheck, startUpkeep } from './upkeep.mjs';
 
 export { defaultKeyDir };
 export const DEFAULT_PORT = 4756;
@@ -475,8 +475,9 @@ async function start(opts, hold, say = () => {}) {
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
+  const keptCheck = createKeptCheck({ store, dataDir: realData, log });
   const doctorOptions = () => ({
-    dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
+    kept: keptCheck, dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
     ...(agent.command ? { agent: agent.command[0], freeAgent: opts.agent?.free === true } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
     ...(opts.doctor?.options ?? {}),
@@ -1113,7 +1114,7 @@ async function start(opts, hold, say = () => {}) {
     if (opts.workFolders !== false) workFolders.start();
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, whole: chainBroken, onBroken: () => store.verifyChain(), log });
-    upkeep = startUpkeep({ db: store.db, dataDir: realData, look: () => store.verifyChain({ incremental: true }), log });
+    upkeep = startUpkeep({ db: store.db, dataDir: realData, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
   } catch (e) {
     await cleanup().catch(() => {});
     throw e;

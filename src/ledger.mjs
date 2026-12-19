@@ -15,10 +15,11 @@ import { createProjectContext, filmForReader, expandSegments, resolveRef } from 
 import { ZERO } from './scene-tree.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { rankMoments } from './moments.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const VIEWS = new Set(['all', 'unused', 'duplicates', 'version', 'claims']);
-const ledgerCache = new WeakMap();
+const ledgerCache = forgettable();
 
 export function parseLedgerQuery(q) {
   const allowed = new Set(['project', 'view', 'version', 'part', 'min_score', 'limit', 'include_claimed']);

@@ -24,40 +24,154 @@ export function newestRuns(db) {
   return (project, asset, name) => find.get(project, asset, name, project, asset, name)?.run ?? null;
 }
 
+// ---------- what is kept of a film ----------
+
+// The kinds of event whose effect on every thing kept below was thought through: either its next() reads them
+// or they change nothing in it. After an event of any other kind all of it is read in full again. So a new
+// kind is safe without a word here and only slow, and is added once it is known to be harmless or is read.
+// Left out with intent: chain and log_format, after which the log may mean something else.
+const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold passkey check asset_tag project_title project_premise precedent practice
+  concept_link branch version_state version_hold connector identity outlet placement lift override arc series reference fact setup payoff run_decision
+  allow role_merge scene thread prior_route scene_work listen_decision connect disconnect batch range_fact range_fact_check note_status agent_ask
+  person_name place_name asset_label project folder claim post checkpoint export token revoke decision concept step action guide lift_proposal conflict
+  check_proposal scene_proposal film_parts agent_ask_reply run observation asset asset-path asset-media asset-hash post-media export_download role
+  role_join batch_state version_result`.split(/\s+/));
+
+// Something made of all the events of a project, kept from one read to the next and brought up to date by the
+// events since, so one new measurement costs what it says and not what was ever measured.
+//   make(store, project)               gives it in full
+//   next(store, project, value, since) gives it with the events after `since`, or nothing where that takes
+//                                      making it in full again
+//   also(store, project)               what it depends on that is not in the log: another answer makes it anew
+//   say(value)                         the same in plain lists, to hold it beside a full read (compareKept)
+const things = [];
+export function kept(name, make, next, { also = () => '', say = (v) => v } = {}) {
+  const all = new WeakMap();
+  const read = (store, project) => {
+    const { db } = store;
+    let of = all.get(db);
+    if (!of) {
+      all.set(db, (of = {
+        head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'), hashAt: db.prepare('SELECT hash FROM events WHERE id = ?'),
+        kinds: db.prepare('SELECT DISTINCT kind FROM events WHERE id > ?'), films: new Map(),
+      }));
+    }
+    const { id, hash } = of.head.get() ?? { id: 0, hash: null };
+    const beside = also(store, project);
+    const was = of.films.get(project);
+    if (was && was.id === id && was.hash === hash && was.beside === beside) return was.value;
+    of.films.delete(project);
+    // Events that were undone, as after a failed write, leave their numbers to others: then it starts again.
+    const on = was && was.beside === beside && was.id <= id && (was.id === 0 || of.hashAt.get(was.id)?.hash === was.hash)
+      && of.kinds.all(was.id).every((e) => KNOWN.has(e.kind));
+    const value = (on ? next(store, project, was.value, was.id) : null) ?? make(store, project);
+    of.films.set(project, { id, hash, beside, value });
+    return value;
+  };
+  things.push({ name, read, make, say, films: (db) => all.get(db)?.films ?? new Map() });
+  return read;
+}
+
+// A place for answers made from what is kept above, one for each store: a WeakMap, emptied where something kept
+// was found wrong. Most of them hold until the next event, and some until one that they know of. keptTurn()
+// is for those that go by a mark: another number after each time.
+const answers = [];
+let turn = 0;
+export const keptTurn = () => turn;
+export function forgettable() {
+  let all = new WeakMap();
+  answers.push(() => { all = new WeakMap(); });
+  return { get: (k) => all.get(k), has: (k) => all.has(k), set: (k, v) => { all.set(k, v); }, delete: (k) => all.delete(k) };
+}
+
+const plain = (key, v) => (v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v);
+
+// Each thing kept of the films of this store, held beside a full read. What is not the same is emptied, with
+// the answers made from it, and told: [{ what, project }]. One thing of one film at a time: between two of them others are answered.
+export async function compareKept(store, { between = () => new Promise((r) => { setImmediate(r); }) } = {}) {
+  const differed = [];
+  let compared = 0;
+  for (const t of things) {
+    for (const project of [...t.films(store.db).keys()]) {
+      const [now, full] = [t.read(store, project), t.make(store, project)].map((v) => JSON.stringify(t.say(v), plain));
+      compared++;
+      if (now !== full) {
+        differed.push({ what: t.name, project });
+        t.films(store.db).delete(project);
+        turn++;
+        for (const empty of answers) empty();
+      }
+      await between();
+    }
+  }
+  return { compared, differed };
+}
+
+// The events a query asks for, in their order, kept the same way: for the few of a kind among very many. The
+// query's first question mark is the event to start after, its second, if it has one, the project.
+export function keptEvents(name, sql) {
+  const read = (store, project, since) => store.db.prepare(sql).all(...[since, project].slice(0, sql.split('?').length - 1));
+  return kept(name, (store, project) => read(store, project, 0), (store, project, was, since) => was.concat(read(store, project, since)));
+}
+
 // Which file is which clip of a library, as its reads say: { fileOf: Map of a library clip to its file,
-const known = new WeakMap();
-export function fileLinks(db, project) {
-  let of = known.get(db);
-  if (!of) known.set(db, (of = { head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'), hashAt: db.prepare('SELECT hash FROM events WHERE id = ?'), films: new Map() }));
-  const head = of.head.get() ?? { id: 0, hash: null };
-  const was = of.films.get(project);
-  if (was && was.id === head.id && was.hash === head.hash) return was;
-  // Events that were undone, as after a failed write, leave their numbers to others: then it starts again.
-  const on = was && was.id <= head.id && (was.id === 0 || of.hashAt.get(was.id)?.hash === was.hash) ? was : null;
-  const rows = on
-    ? db.prepare("SELECT about_asset AS asset, json_extract(payload, '$.value') AS value FROM events WHERE id > ? AND kind = 'observation' AND project = ? AND json_extract(payload, '$.name') = 'fcp.file' ORDER BY id").all(on.id, project)
-    : db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event").all(project);
+// links: Map of either to the Set of all it was ever said to be, newest: Map of a library clip to the file
+// its newest record names, or null where that one names none }. What it gives is never changed afterwards:
+// news makes new Maps.
+const FILE = "name = 'fcp.file'";
+export const fileLinks = kept('which file is which clip',
+  (store, project) => withFiles({ fileOf: new Map(), links: new Map(), newest: new Map() }, store.db.prepare(`SELECT asset, value FROM observations WHERE project = ? AND ${FILE} ORDER BY event`).all(project), true),
+  (store, project, was, since) => withFiles(was, store.db.prepare(`SELECT about_asset AS asset, json_extract(payload, '$.value') AS value FROM events
+    WHERE id > ? AND kind = 'observation' AND project = ? AND json_extract(payload, '$.name') = 'fcp.file' ORDER BY id`).all(since, project), false),
+);
+function withFiles(was, rows, own) {
   const last = new Map();
-  let fileOf = on?.fileOf ?? new Map();
-  let links = on?.links ?? new Map();
-  let own = !on;
+  let { fileOf, links, newest } = was;
   for (const { asset, value } of rows) {
     // Most reads say again what the read before said.
     if (!asset || last.get(asset) === value) continue;
     last.set(asset, value);
     let file = null;
     try { file = JSON.parse(value)?.asset; } catch { /* a malformed record says nothing */ }
-    if (!(typeof file === 'string' && ASSET_ID.test(file)) || (fileOf.get(asset) === file && (asset === file || links.get(asset)?.has(file)))) continue;
+    const named = typeof file === 'string' ? file : null;
+    const real = named !== null && ASSET_ID.test(named);
+    if (newest.get(asset) === named && (!real || (fileOf.get(asset) === named && (asset === named || links.get(asset)?.has(named))))) continue;
     if (!own) {
       fileOf = new Map(fileOf);
+      newest = new Map(newest);
       links = new Map([...links].map(([k, v]) => [k, new Set(v)]));
       own = true;
     }
-    fileOf.set(asset, file);
-    if (asset === file) continue;
-    for (const [a, b] of [[asset, file], [file, asset]]) links.set(a, (links.get(a) ?? new Set()).add(b));
+    newest.set(asset, named);
+    if (!real) continue;
+    fileOf.set(asset, named);
+    if (asset === named) continue;
+    for (const [a, b] of [[asset, named], [named, asset]]) links.set(a, (links.get(a) ?? new Set()).add(b));
   }
-  const now = { id: head.id, hash: head.hash, fileOf, links };
-  of.films.set(project, now);
-  return now;
+  return { fileOf, links, newest };
+}
+
+// What was found in a project's clips, by name only: { last: the event of the newest record, count: how many
+// records, names: Map of a clip to the sorted names of what was found in it }. For a glance: it changes with
+// the next record.
+export const found = kept('what was found in each clip',
+  (store, project) => counted({ last: 0, count: 0, names: new Map() }, store.db.prepare('SELECT asset, name, count(*) AS n, max(event) AS last FROM observations WHERE project = ? GROUP BY asset, name').all(project)),
+  (store, project, was, since) => counted(was, store.db.prepare(`SELECT about_asset AS asset, json_extract(payload, '$.name') AS name, count(*) AS n, max(id) AS last FROM events
+    WHERE id > ? AND kind = 'observation' AND project = ? GROUP BY 1, 2`).all(since, project)),
+);
+function counted(was, rows) {
+  const clips = was.names.size;
+  for (const r of rows) {
+    was.count += r.n;
+    was.last = Math.max(was.last, r.last);
+    if (!r.asset) continue;
+    const names = was.names.get(r.asset) ?? [];
+    if (names.includes(r.name)) continue;
+    const at = names.findIndex((n) => n > r.name);
+    names.splice(at < 0 ? names.length : at, 0, r.name);
+    was.names.set(r.asset, names);
+  }
+  // The clips in the order of a full read, also when one is new.
+  if (was.names.size > clips) was.names = new Map([...was.names].sort(([a], [b]) => (a < b ? -1 : 1)));
+  return was;
 }

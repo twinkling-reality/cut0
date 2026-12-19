@@ -13,6 +13,7 @@ import { createProjectContext, filmForReader, expandSegments, resolveRef } from 
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MUSIC_LABEL_RE = /music|singing|song|guitar|piano|drum|percussion|synth|orchestra|band|melody|beat/i;
@@ -316,7 +317,7 @@ function measureOpenAndEnd({ boundaries, durationS, loudness, soundWindows }) {
   };
 }
 
-const refMetricsCache = new WeakMap();
+const refMetricsCache = forgettable();
 
 // Compute full editing metrics for a single reference video asset from its observations.
 export function measureReferenceAsset(store, project, assetId, { reader = OWNER_READER } = {}) {

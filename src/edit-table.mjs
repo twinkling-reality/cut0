@@ -25,9 +25,10 @@ import { copyIndexOf } from './copies.mjs';
 import { FILM } from './scenes.mjs';
 import { continuesAcross, fpsOfRate } from './frame-rate.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const editTableCache = new WeakMap();
+const editTableCache = forgettable();
 
 export const EDIT_TABLE_COLUMNS = Object.freeze([
   'kind', 'row', 'media', 'file', 'src_in', 'src_out', 'rec_in', 'rec_out', 'lane',

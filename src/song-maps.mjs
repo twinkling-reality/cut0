@@ -12,9 +12,10 @@ import { createProjectContext, filmForReader, expandSegments } from './compare.m
 import { ZERO } from './scene-tree.mjs';
 import { rateFor, continuesAcross } from './frame-rate.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const songMapsCache = new WeakMap();
+const songMapsCache = forgettable();
 const VOICE_RE = /\b(?:singing|voice|vocal|speech|choir|chant|rap|humming)\b/i;
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
@@ -290,7 +291,7 @@ export function projectSongMaps(store, project, opts = {}, reader = OWNER_READER
     const db = store.db;
     const musicAssets = store.listAssets(project).filter((a) => a.type === 'audio' && (isOwner || store.heldOf(a.id) !== true));
     // Include any asset that has music.tempo / music.beats observations (even if container was video/m4a)
-    const obsAssets = new Set(db.prepare("SELECT DISTINCT asset FROM observations WHERE project = ? AND name IN ('music.tempo','music.beats') AND asset IS NOT NULL").all(project).map((r) => r.asset));
+    const obsAssets = new Set(db.prepare("SELECT asset FROM observations WHERE project = ? AND name IN ('music.tempo','music.beats') AND asset IS NOT NULL").all(project).map((r) => r.asset));
     const allSongs = new Map();
     for (const a of musicAssets) {
       if (obsAssets.has(a.id) || (Number(a.duration) || 0) >= 30) allSongs.set(a.id, a);

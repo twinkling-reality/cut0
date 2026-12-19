@@ -1,6 +1,6 @@
 // Shared constants, span utilities, reader gates, and run metadata indexing for footage analysis.
 import { round6 } from '../records.mjs';
-import { byRun } from '../newest.mjs';
+import { byRun, kept } from '../newest.mjs';
 
 export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 export const DERIVED_ANALYZER_VERSION = '1.0.0';
@@ -110,13 +110,31 @@ export function safeJson(s) {
   try { return JSON.parse(s); } catch { return null; }
 }
 
-export function loadRunsIndex(store, project) {
-  const rows = store.db.prepare(
-    "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor <> 'cut0.vlm-sent' ORDER BY event ASC",
-  ).all(project);
-  const byId = new Map();
-  const byAssetExtractor = new Map();
-  const byExtractor = new Map();
+// All runs of a project: Map<runId, runMeta> plus per-(asset, extractor) run history. The records of stills
+export const loadRunsIndex = kept('which run touched which clip', readRunsIndex, addToRunsIndex, {
+  say: ({ byId, byExtractor, direct, batch }) => [[...byId.values()], ...[byExtractor, direct, batch].map((m) => [...m].map(([k, runs]) => [k, runs.map((r) => r.id)]))],
+});
+
+const RUNS = "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor <> 'cut0.vlm-sent'";
+const byEvent = (a, b) => a.event - b.event;
+
+// The history of an (asset, extractor) is in `direct` where a run was started for that asset, in `batch`
+// where only runs over many touched it. Lists made from all of them go through the first before the second.
+function indexOfRuns() {
+  const direct = new Map();
+  const batch = new Map();
+  return {
+    byId: new Map(),
+    byExtractor: new Map(),
+    direct,
+    batch,
+    history: (asset, extractor) => direct.get(`${asset}\0${extractor}`) ?? batch.get(`${asset}\0${extractor}`),
+    get byAssetExtractor() { return new Map([...direct, ...batch]); },
+  };
+}
+
+// Puts runs into the index by their own rows; gives the ids of those that were started for no one asset.
+function indexRuns({ byId, byExtractor, direct, batch }, rows) {
   const batchRunIds = [];
   for (const r of rows) {
     const rec = {
@@ -133,8 +151,12 @@ export function loadRunsIndex(store, project) {
     byId.set(r.id, rec);
     if (r.asset) {
       const k = `${r.asset}\0${r.extractor}`;
-      let arr = byAssetExtractor.get(k);
-      if (!arr) { arr = []; byAssetExtractor.set(k, arr); }
+      let arr = direct.get(k);
+      if (!arr) {
+        arr = batch.get(k) ?? [];
+        batch.delete(k);
+        direct.set(k, arr);
+      }
       arr.push(rec);
     } else {
       batchRunIds.push(r.id);
@@ -143,9 +165,39 @@ export function loadRunsIndex(store, project) {
     if (!eArr) { eArr = []; byExtractor.set(r.extractor, eArr); }
     eArr.push(rec);
   }
+  return batchRunIds;
+}
+
+// The index with the runs and records since: null where a run over many touched a clip in a way that may move
+// its place in the lists, which only a full read tells: its extractor had not touched it before, or touched it
+// in a later run already, or others over many touched it too (they stand by the names of what each found).
+function addToRunsIndex(store, project, ix, since) {
+  indexRuns(ix, store.db.prepare(`${RUNS} AND event > ? ORDER BY event ASC`).all(project, since));
+  const links = store.db.prepare(`SELECT DISTINCT about_asset AS asset, run FROM events
+    WHERE id > ? AND kind = 'observation' AND project = ? AND about_asset IS NOT NULL ORDER BY about_asset`).all(since, project);
+  const grown = new Set();
+  for (const { asset, run } of links) {
+    const rec = ix.byId.get(run);
+    if (!rec || rec.asset) continue;
+    if ([...ix.byExtractor.keys()].filter((x) => ix.batch.has(`${asset}\0${x}`)).length > 1) return null;
+    if (rec.assets.has(asset)) continue;
+    const arr = ix.history(asset, rec.extractor);
+    if (!arr || arr.at(-1).event > rec.event) return null;
+    arr.push(rec);
+    rec.assets.add(asset);
+    grown.add(rec);
+  }
+  for (const rec of grown) rec.assets = new Set([...rec.assets].sort());
+  return ix;
+}
+
+function readRunsIndex(store, project) {
+  const ix = indexOfRuns();
+  const { byId, direct, batch } = ix;
+  const batchRunIds = indexRuns(ix, store.db.prepare(`${RUNS} ORDER BY event ASC`).all(project));
   if (batchRunIds.length) {
     let first = null;
-    const firstIn = (run, asset) => (first ??= store.db.prepare('SELECT name, event FROM observations WHERE run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1')).get(run, asset, project);
+    const firstIn = (run, asset) => (first ??= store.db.prepare(`SELECT name, event FROM observations ${byRun(store.db)} WHERE run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1`)).get(run, asset, project);
     for (let i = 0; i < batchRunIds.length; i += 500) {
       const chunk = batchRunIds.slice(i, i + 500);
       const links = store.db.prepare(
@@ -167,18 +219,17 @@ export function loadRunsIndex(store, project) {
         }
         for (const rec of recs) {
           rec.assets.add(asset);
-          const k = `${asset}\0${rec.extractor}`;
-          let arr = byAssetExtractor.get(k);
-          if (!arr) { arr = []; byAssetExtractor.set(k, arr); }
+          let arr = ix.history(asset, rec.extractor);
+          if (!arr) batch.set(`${asset}\0${rec.extractor}`, (arr = []));
           arr.push(rec);
         }
       }
     }
-    for (const arr of byAssetExtractor.values()) {
-      if (arr.length > 1) arr.sort((a, b) => a.event - b.event);
+    for (const arr of [...direct.values(), ...batch.values()]) {
+      if (arr.length > 1) arr.sort(byEvent);
     }
   }
-  return { byId, byAssetExtractor, byExtractor };
+  return ix;
 }
 
 export function analyzerMetaOfRun(run, fallbackName = null, derivedVersion = null) {

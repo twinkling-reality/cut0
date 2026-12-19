@@ -1143,6 +1143,18 @@ export function openStore(file, {
       return r ? { id: r.id, time: r.time, project: r.project, extractor: r.extractor, tool: r.tool, version: r.version, params: json(r.params), asset: r.asset } : null;
     },
     listObservations({ project, asset, name, prefix, run, overlap, latest = true, full = false, limit = 5000 } = {}) {
+      // The newest run of each name on each clip is looked up once, not once for each record: a clip's
+      // records grow with every read of a library, and that search would grow with their square.
+      const newestOf = (p, a, n) => {
+        const at = newestRun(p, a, n);
+        return at && (!LATEST_WITH[n] || newestRun(p, a, LATEST_WITH[n]) === at) ? at : null;
+      };
+      if (latest && project && asset && name) {
+        const at = newestOf(project, asset, name);
+        if (!at || (run && run !== at)) return [];
+        run = at;
+        latest = false;
+      }
       const where = [];
       const args = [];
       if (project) { where.push('o.project = ?'); args.push(project); }
@@ -1154,14 +1166,8 @@ export function openStore(file, {
       const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
       let rows;
       if (latest) {
-        // The newest run of each name on each clip is looked up once, not once for each record: a clip's
-        // records grow with every read of a library, and that search would grow with their square.
-        const kinds = project && asset && name ? [{ project, asset, name }] : db.prepare(`SELECT DISTINCT o.project, o.asset, o.name FROM observations o ${filter}`).all(...args);
-        const newest = [];
-        for (const k of kinds) {
-          const at = newestRun(k.project, k.asset, k.name);
-          if (at && (!LATEST_WITH[k.name] || newestRun(k.project, k.asset, LATEST_WITH[k.name]) === at)) newest.push([k.project, k.asset, k.name, at]);
-        }
+        const newest = db.prepare(`SELECT DISTINCT o.project, o.asset, o.name FROM observations o ${filter}`).all(...args)
+          .map((k) => [k.project, k.asset, k.name, newestOf(k.project, k.asset, k.name)]).filter((k) => k[3]);
         rows = newest.length ? db.prepare(`SELECT o.* FROM json_each(?) n CROSS JOIN observations o ${byRun(db)}
           ON o.run = n.value ->> 3 AND o.asset IS n.value ->> 1 AND o.project = n.value ->> 0 AND o.name = n.value ->> 2
           ${filter} ORDER BY o.asset, o.in_s, o.event LIMIT ?`).all(JSON.stringify(newest), ...args, limit) : [];

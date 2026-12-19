@@ -13,6 +13,7 @@ import { createProjectContext, filmForReader, expandSegments, resolveRef } from 
 import { decodeFacePrint, clusterFaceDetections, sampleStillForRange, AURAFACE_THRESHOLD, AURAFACE_TRACK_THRESHOLD } from './faces.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const VISION_HALF_WINDOW_S = 0.5;
@@ -474,7 +475,7 @@ function expandToPresence(items, signals, ctx, { isOwner = false, trackUsed = nu
   return acc;
 }
 
-const presenceMemo = new WeakMap();
+const presenceMemo = forgettable();
 
 export function presenceOfProject(store, project, { version = null, scene = null, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');

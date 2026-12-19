@@ -115,14 +115,14 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost, upkeep] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
     import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./store-chain.mjs'),
-    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'),
+    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'), import('./upkeep.mjs'),
   ]);
   return {
-    defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, eventsLeft: keys.eventsLeft, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, markOf: backup.markOf, DEFAULT_PORT: daemon.DEFAULT_PORT,
+    defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, eventsLeft: keys.eventsLeft, newerLog: check.newerLog, keptSaid: upkeep.keptSaid, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, markOf: backup.markOf, DEFAULT_PORT: daemon.DEFAULT_PORT,
     SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
     LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
     FREE_LINE: cost.FREE_LINE, RUN_LIMIT: `${cost.usd(cost.DEFAULT_COST_MAX_USD)} unless you set another limit for a film (${cost.COST_SETTING})`,
@@ -177,6 +177,7 @@ async function limited(def, ms) {
 //       Ask and Agent runs), separate (the separation model's folder, or the command the daemon
 //       was given for it) and separateDevice, agentsDir (where the service's file would be),
 //       running (true when the daemon asks about itself: the port is its own), broken (what that
+//       daemon knows to be wrong with its log), kept (the daemon's comparison of what it keeps of the films), fireworks (true when that daemon holds a key), only: 'start'
 //       (only what stops a start) or 'steps' (only what the steps of ingest need: STEP_NEEDS).
 // deps: the lookups, for tests: nodeVersion, platform, env, which, run, probePort, statfs, volumeOf, realpath,
 //       python, uid, limitMs, toolsLimitMs, packageFile, parts (any of the engine's names).
@@ -679,6 +680,21 @@ export async function runDoctor(opts = {}, deps = {}) {
       }
       return parts.backupsSeen({ dir: backups, all: mine, newest, bad: newest === mine[0] ? null : bad, others: all.length - mine.length, log: l?.why ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
     });
+
+    // What the cut0 that runs keeps in memory of the films. It compares by itself; asked from outside, what it
+    // found last is said. Nothing to say before the first time.
+    const before = () => { try { return parts.keptSaid(at(realData)); } catch { return null; } };
+    const said = opts.kept ? null : before();
+    if (opts.kept || said) {
+      add('kept', 'What cut0 keeps of the films', 'the films', 'main', async () => {
+        const r = opts.kept ? await opts.kept() : said;
+        if (!r) return { ok: true, line: 'Nothing is kept yet: it is compared with a full read once a film was opened.' };
+        const of = `${r.time.slice(0, 16).replace('T', ' ')} UTC`;
+        const things = (what) => what.join(', ');
+        if (r.differed.length) return { ok: false, line: `Compared with a full read at ${of}, and not the same: ${things(r.differed)}. cut0 emptied it and reads it anew. The record itself was not wrong.`, fix: 'Nothing to do for the films. Pass this line on to whoever works on cut0: an event was missed there.' };
+        return { ok: true, line: `Compared with a full read at ${of}: the same.${r.last ? ` It was not at ${r.last.time.slice(0, 16).replace('T', ' ')} UTC (${things(r.last.what)}), and was emptied then.` : ''}` };
+      });
+    }
 
     // ---------- the rest ----------
     add('lead-token', 'Lead token', 'agent chats', 'main', async () => {

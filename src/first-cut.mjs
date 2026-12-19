@@ -29,6 +29,7 @@ import { rangeOf, MAX_RANGE_S, MAX_EXPANDED_ITEMS } from './preview-plan.mjs';
 import { seconds, onGrid, frameAtOrBefore, nearestFrame } from './time.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO, filmOf, segsOf, splitAt, sumOf } from './scene-tree.mjs';
+import { fileLinks } from './newest.mjs';
 
 export { MAX_EXPANDED_ITEMS };
 
@@ -234,16 +235,7 @@ export function sceneRanges(store, project, scene, reader, { maxExpandedItems = 
   const fallbackForRun = (run) => {
     if (!run) return null;
     if (!projectLibToFile) {
-      projectLibToFile = new Map();
-      const seen = new Set();
-      for (const row of store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project)) {
-        if (!row.asset || seen.has(row.asset)) continue;
-        seen.add(row.asset);
-        try {
-          const target = JSON.parse(row.value)?.asset;
-          if (typeof target === 'string') projectLibToFile.set(row.asset, target);
-        } catch { /* ignore */ }
-      }
+      projectLibToFile = new Map([...fileLinks(store, project).newest].filter(([, file]) => file !== null));
     }
     return projectLibToFile;
   };

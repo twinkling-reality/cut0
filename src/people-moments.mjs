@@ -14,9 +14,10 @@ import { facesOfProject } from './faces.mjs';
 import { rankMoments } from './moments.mjs';
 import { overlaps } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
+import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const peopleMomentsCache = new WeakMap();
+const peopleMomentsCache = forgettable();
 
 export function parsePeopleMomentsQuery(q) {
   const allowed = new Set(['project', 'asset', 'strangers', 'me_alone', 'person', 'limit']);

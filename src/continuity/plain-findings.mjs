@@ -2,7 +2,7 @@
 import { Refusal, checkProjectId } from '../refusal.mjs';
 import { PRIVATE } from '../graph.mjs';
 import { round6 } from '../records.mjs';
-import { byRun, newestRuns } from '../newest.mjs';
+import { byRun, forgettable, newestRuns } from '../newest.mjs';
 import { overlaps } from '../holds.mjs';
 import { FILM, SCENE_ID } from '../scenes.mjs';
 import { ZERO, finalCut } from '../scene-tree.mjs';
@@ -530,7 +530,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
 
 // Compact issue counts for agent brief (structured + markdown.brief), strictly filtered for holds and Class P.
 // Memoized per log head hash and effective reader visibility/scope (same invalidation model as reasons.mjs).
-const summaryCache = new WeakMap();
+const summaryCache = forgettable();
 const SUMMARY_CACHE_MAX = 500;
 export function continuitySummary(store, project, { scene = null, reader, allowedScenes = null } = {}) {
   if (!reader) throw new Error('continuityOf needs a reader');
@@ -576,7 +576,7 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
 
 // Per-version findings lookup for story reads, sharing one project context and film across all
 // versions in the project and memoized by log head hash + reader visibility.
-const versionChecksCache = new WeakMap();
+const versionChecksCache = forgettable();
 function dbReadStore(store) {
   return Object.assign(Object.create(store), {
     listObservations({ project, asset, name, run, latest = true, full = false, limit = 500 } = {}) {
@@ -600,7 +600,7 @@ function dbReadStore(store) {
   });
 }
 const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'vision.faces', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
-const storyChecksCache = new WeakMap();
+const storyChecksCache = forgettable();
 
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
 // the exact same number of SQL statements and asset lookups as checking 6 versions, and repeated

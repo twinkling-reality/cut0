@@ -41,6 +41,9 @@ import { PRIVATE } from './graph/schema.mjs';
 import { HIDDEN } from './reasons.mjs';
 import { diskFull } from './sqlite-safe.mjs';
 import { filmOf } from './scene-tree.mjs';
+import { keptEvents } from './newest.mjs';
+
+const retirements = keptEvents('when a rule was taken back', "SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE id > ? AND kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL ORDER BY id");
 
 export const RESULT = 'version_result';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -372,7 +375,7 @@ export function createVersionResults({ store }) {
     store.needProject(project);
     const records = q.ofProject.all(project).map(outOf);
     const all = db.prepare(`SELECT * FROM checks WHERE ${RULES_ONLY} ORDER BY event`).all().filter((c) => reaches(db, project, c));
-    const retiredAt = new Map(db.prepare("SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL").all().map((r) => [r.id, r.time]));
+    const retiredAt = new Map(retirements(store, project).map((r) => [r.id, r.time]));
     const timeOf = new Map(all.map((c) => [c.id, c.time]));
     const endOf = (c) => retiredAt.get(c.id) ?? (c.superseded_by ? timeOf.get(c.superseded_by) ?? null : null);
     const stoodAt = (c, t) => c.time < t && (c.status === 'standing' || (endOf(c) ?? '\uffff') > t);
