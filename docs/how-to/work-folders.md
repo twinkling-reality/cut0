@@ -171,8 +171,15 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
 - **A version of its part.** The part is matched by name to a part of the film, ignoring case,
   spaces and dashes (`act-two` is `Act Two`). The version is the same record a version proposed
   through the door is, so the story, the shots read and everything built on them show it.
-- **Never a guess.** A version whose part matches no part of the film is listed in the story's
-  `unplaced` list with its name, and waits. Once a part of that name exists it is placed there.
+- **A part the film does not have.** The version is shown all the same: in a new part of the name the
+  file gives, after the others. Nothing plays in it, your parts stay as you arranged them, and what cut0
+  counts of the film leaves it out until you pick from it or give it its place. When versions of that
+  name are in the film already, under a part you have since named anew, it goes to them. The agent is
+  told where its version is and which parts the film has. Once its file names one of those, the version
+  moves there, and the new part goes when nothing is left in it; it stays if you have said anything on it.
+- **Old files.** In a film that has parts, a file last saved more than a day before cut0 first read it
+  makes none: the version is listed in the story's `unplaced` list with its name, until a part of that
+  name exists or the file is saved again. The same holds once a film has 40 parts made like this.
 - **Who made it.** The Claude Code session that wrote the file, when you follow that session too
   ([Follow Claude Code sessions](claude-code-sessions.md)) and its write was kept: its lane,
   `claude-code:<session>`. Otherwise the work folder itself, `work-folder-<n>`.
@@ -510,8 +517,8 @@ changed, and a no to it is no longer held against exports.
 
 A file that looks like a version and cannot be used is listed under `problems` in
 `/api/board/work-folders`, with a plain reason and an `id`: it is not valid JSON, it has no
-shots, none of its shots can be used (with the first fault), its part matches no part of the
-film, or cut0 could not keep it as a version at all (with what it refused). A file that held a
+shots, none of its shots can be used (with the first fault), it waits for a part of its
+name, or cut0 could not keep it as a version at all (with what it refused). A file that held a
 version and is empty now, or holds no version now, is listed too, and so is a followed folder that
 is gone. Nothing is skipped in silence.
 

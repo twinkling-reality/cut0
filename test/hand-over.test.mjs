@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { startTestDaemon, tool } from './helpers.mjs';
+import { makeMedia, startTestDaemon, tmpDir, tool } from './helpers.mjs';
 import { madeFilm, claudeCode, cut0, freePort, ok, CLIPS, P } from './loop-made.mjs';
 import { askFor } from '../src/claude-code/hooks.mjs';
 
@@ -47,6 +47,21 @@ test('three openings: one line with one address as the turn ends, once, and no w
   await cc.wrote(f.write('opening-v3', f.cut(['boat', 0, 5], ['gull', 1, 4])));
   assert.equal(line(await cc.stop()), `A new version of Opening is ready to look at: ${origin()}/#/see/${d}`);
   nothing(await cc.stop());
+});
+
+test('a version of a piece cut0 does not hold, its movie saved a moment before the turn ends: handed over with the others', async () => {
+  const cc = claudeCode({ settings: settings(), cwd: f.work, session: 'hand-movie' });
+  await cc.start();
+  const movie = (await makeMedia(tmpDir('hand-movie'), ['clip30.mp4']))['clip30.mp4'];
+  for (const n of [7, 8]) fs.copyFileSync(movie, path.join(f.work, `evening-v${n}-preview.mp4`));
+  for (const n of [7, 8, 9]) await cc.wrote(f.write(`evening-v${n}`, f.cut([n === 7 ? 'boat' : 'a title', 0, n])));
+  const [a, b, none] = [7, 8, 9].map((n) => f.branch(`evening-v${n}`));
+  assert.deepEqual([a, b, none].map((x) => f.d.store.getBranch(x).state), ['done', 'not built', 'not built']);
+  assert.equal(line(await cc.stop()), `Two versions of Evening are ready to compare: ${origin()}/#/see/${a}-${b}`, 'and nothing of the one with no movie');
+  await f.look();
+  assert.equal(f.d.store.getBranch(b).state, 'done');
+  nothing(await cc.stop(), 'once');
+  fs.rmSync(f.file('evening-v9'));
 });
 
 test('several things are one line, the part named as it is, and a question among them', async () => {

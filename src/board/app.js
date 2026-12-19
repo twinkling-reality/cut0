@@ -65,7 +65,7 @@ const st = {
 };
 
 // A part has a picture to come when its preview names one that did not fail.
-const hasPic = (it) => { const p = previewOf(it); return !!p?.id && p.status !== 'failed'; };
+const hasPic = (it) => { const p = previewOf(it); return !!p?.id && (p.status !== 'failed' || !!p.still); };
 const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)); rewait(parts); st.row = filmMap(parts, innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
 
 // What waits, from the reads as they stand, on the parts drawn.
@@ -339,6 +339,8 @@ function ranged(q) {
   const y = secondsOf(tOut);
   return Number.isFinite(x) && Number.isFinite(y) && y > x;
 }
+// What its still is asked by: the request of the preview, else (a finished movie cut0 did not make) its own.
+const stillAsk = (p) => p.ask ?? p.still ?? null;
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
   const vrow = versionsRow(st, chosenOf(st), innerWidth).filter((x) => !x.empty).map((x) => previewOf(x.it));
@@ -350,7 +352,7 @@ async function askStills() {
   // When each still in sight is next due: now for one not asked for, later for one waiting or
   // with none, and two minutes before a URL expires.
   const when = (p) => {
-    if (!p?.id || !p.ask || !ranged(p.ask)) return Infinity;
+    if (!p?.id || !stillAsk(p) || !ranged(stillAsk(p))) return Infinity;
     const s = st.stills.get(p.id);
     const again = stillLater.get(p.id) ?? 0;
     return s?.status === 'ready' ? Math.max(again, s.exp ? s.exp * 1000 - 120000 : Infinity) : again;
@@ -368,7 +370,7 @@ async function askStills() {
   stillsBusy = true;
   for (const p of ask) stillLater.set(p.id, now + 2000);
   // A part whose start had no picture is asked further in, one step at a time.
-  const askOf = (p) => (deeper.get(p.id) ? p.later[deeper.get(p.id) - 1] : p.ask);
+  const askOf = (p) => (deeper.get(p.id) ? p.later[deeper.get(p.id) - 1] : stillAsk(p));
   try {
     // One refused ask refuses the whole call: then each is asked alone, so one cannot blank the film.
     let answers;

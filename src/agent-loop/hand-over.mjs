@@ -3,6 +3,9 @@
 // nobody has to know of the board, or remember to look at it.
 //
 // Once for each thing, one address a turn: what was handed over is kept (told.mjs shown) with its state,
+// and a version whose file says another thing since is a new thing. Nothing for a version being built, or
+// with nothing to play yet, one its own maker replaced, and one another version of the same turn was made
+// from; and nothing for a helper, whose work the chat that started it hands over.
 import { FILM } from '../scenes.mjs';
 import { MOST_LINKED, linkTo } from '../links.mjs';
 import { MOST_TITLE, listed, safeWords } from './words.mjs';
@@ -12,8 +15,11 @@ const count = (n) => WORDS[n] ?? String(n);
 const first = (t) => t[0].toUpperCase() + t.slice(1);
 const NOT_YET = new Set(['building', 'not built', 'superseded']);
 
-export function createHandOver({ store, told, origin, carries = () => false }) {
+export function createHandOver({ store, follows = null, told, origin, carries = () => false }) {
   const { plain, quoted } = safeWords(carries);
+  // A version cut0 cannot play from its own clips is there to be looked at once its movie is beside its file:
+  // while cut0 still reads that movie, the page says so and then plays it.
+  const notYet = (b) => NOT_YET.has(b?.state) && !(b.state === 'not built' && ['pending', 'ready'].includes(follows?.said?.(b.project, b.id)?.preview));
   const db = store.db;
   const q = {
     branches: db.prepare('SELECT id, event FROM branches WHERE project = ? AND author = ? AND event > ? ORDER BY event DESC LIMIT 200'),
@@ -22,6 +28,8 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
     held: db.prepare('SELECT branch, held_time FROM branch_states WHERE project = ? AND held IS NOT NULL AND held_by = ?'),
     at: db.prepare('SELECT time FROM events WHERE id = ?'),
     scene: db.prepare('SELECT name, author FROM scenes WHERE project = ? AND id = ?'),
+    others: db.prepare("SELECT id FROM scenes WHERE project = ? AND id <> ? AND status = 'live'"),
+    inPart: db.prepare('SELECT id, parent FROM branches WHERE project = ? AND scene = ?'),
   };
   function partName(project, scene) {
     if (!scene || scene === FILM) return 'the film';
@@ -31,6 +39,16 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
     return s.author === 'owner' && [...name].length <= MOST_TITLE ? name : quoted(s.name, MOST_TITLE);
   }
 
+  // Whether a part was made for these versions, in a film that has parts of its own: the person has not
+  // seen it before.
+  function isNew(project, scene, refs) {
+    const forFiles = store.scenesForFiles(project);
+    if (!forFiles.has(scene) || !q.others.all(project, scene).some((x) => x.id !== FILM && !forFiles.has(x.id))) return false;
+    const rows = q.inPart.all(project, scene);
+    const before = new Set(rows.map((r) => r.parent));
+    return rows.every((r) => refs.includes(r.id) || before.has(r.id) || store.getBranch(r.id)?.state === 'superseded');
+  }
+
   // What there is to look at that this chat has not handed over: [{ ref, kind, scene, state, event }],
   // the oldest first. files: the versions its files made, [{ branch, state }], which are in nobody's name.
   function fresh({ project, lane, since: began, files = [] }) {
@@ -38,7 +56,7 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
     const states = new Map(files.map((v) => [v.branch, v.state]));
     const rows = q.branches.all(project, lane, since);
     for (const v of files) if (!rows.some((r) => r.id === v.branch)) rows.push({ id: v.branch, event: v.state });
-    const made = rows.map((r) => ({ ...r, b: store.getBranch(r.id) })).filter(({ b }) => b && b.project === project && !NOT_YET.has(b.state));
+    const made = rows.map((r) => ({ ...r, b: store.getBranch(r.id) })).filter(({ b }) => b && b.project === project && !notYet(b));
     const before = new Set(made.map(({ b }) => b.parent).filter(Boolean));
     const out = [];
     const add = (x) => { if (!told.shownOnce(lane, x.ref, x.state)) out.push(x); };
@@ -58,13 +76,15 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
   // "Three versions of Opening are ready to compare", "Two versions of Opening and one of Market are ready
   function sentence(project, things) {
     const parts = new Map();
-    for (const x of things) if (x.kind === 'version') parts.set(x.scene, (parts.get(x.scene) ?? 0) + 1);
+    const versions = things.filter((x) => x.kind === 'version');
+    for (const x of versions) parts.set(x.scene, (parts.get(x.scene) ?? 0) + 1);
+    const nameOf = (scene) => `${isNew(project, scene, versions.map((x) => x.ref)) ? 'the new part ' : ''}${partName(project, scene)}`;
     const asks = things.filter((x) => x.kind === 'question').length;
     const total = things.length - asks;
     const said = [];
     if (parts.size) {
-      const of = [...parts].map(([scene, n], i) => `${count(n)}${i ? '' : ` version${n === 1 ? '' : 's'}`} of ${partName(project, scene)}`);
-      const one = total === 1 && `a new version of ${partName(project, [...parts.keys()][0])}`;
+      const of = [...parts].map(([scene, n], i) => `${count(n)}${i ? '' : ` version${n === 1 ? '' : 's'}`} of ${nameOf(scene)}`);
+      const one = total === 1 && `a new version of ${nameOf([...parts.keys()][0])}`;
       said.push(`${one || listed(of.length > 4 ? [...of.slice(0, 3), `${count(of.length - 3)} more parts`] : of)} ${total === 1 ? 'is ready to look at' : parts.size === 1 ? 'are ready to compare' : 'are ready to look at'}`);
     }
     if (asks) said.push(`${count(asks)} question${asks === 1 ? ' needs' : 's need'} your answer`);
@@ -79,7 +99,7 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
   function standing(things) {
     const of = new Map(things.filter((x) => x.kind === 'version').map((x) => [x.ref, store.getBranch(x.ref)]));
     const before = new Set([...of.values()].map((b) => b?.parent).filter(Boolean));
-    return things.filter((x) => !of.has(x.ref) || (!before.has(x.ref) && !NOT_YET.has(of.get(x.ref)?.state))).slice(-MOST_LINKED);
+    return things.filter((x) => !of.has(x.ref) || (!before.has(x.ref) && !notYet(of.get(x.ref)))).slice(-MOST_LINKED);
   }
 
   return { fresh, give, standing };

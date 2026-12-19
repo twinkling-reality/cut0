@@ -67,7 +67,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const aside = createAside(log);
   const faults = createFaults({ store, graph, follows, news, carries, aside });
   const brief = createBrief({ store, graph, follows, news, carries, aside });
-  const hands = createHandOver({ store, told, origin, carries });
+  const hands = createHandOver({ store, follows, told, origin, carries });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
@@ -213,7 +213,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };
   }
 
-  const saved = (w, cwd) => mine(w, follows?.changedSince?.(w.project, w.began, cwd) ?? []).filter((v) => {
+  // What counts as made by this agent: since its session began, or since the chat was connected.
+  const sinceOf = (w) => (w.session ? w.began : Math.min(w.began, keyMade.get(w.lane)?.event ?? 0));
+  // The versions saved since then, by it or by a helper of its, or by nobody cut0 can name.
+  const saved = (w, cwd) => mine(w, follows?.changedSince?.(w.project, sinceOf(w), cwd) ?? []).filter((v) => {
     const t = told.toldOf(w.lane, w.agent, v.branch, v.state);
     return !(w.helper ? t.anyone && !t.mine : t.anyone && !t.chat);
   });
@@ -229,7 +232,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const LEAD = { alone: 'New for the person to look at. Say only this line to them now', after: 'Then end your answer to the person with this line, and say before it what you left as it is' };
   function handOver(w, { files = [], said = [], after = false } = {}) {
     if (w.helper || /^run-/.test(w.lane)) return null;
-    const things = hands.fresh({ project: w.project, lane: w.lane, since: w.session ? w.began : Math.min(w.began, keyMade.get(w.lane)?.event ?? 0), files });
+    const things = hands.fresh({ project: w.project, lane: w.lane, since: sinceOf(w), files });
     const given = things.filter((x) => said.includes(x.ref));
     const rest = things.filter((x) => !said.includes(x.ref));
     if (given.length) store.atomic(() => told.show(w.lane, randomUUID(), given));
@@ -257,6 +260,22 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     turn.things = hands.standing([...turn.things.filter((x) => !fresh.some((y) => y.ref === x.ref)), ...fresh]);
     store.atomic(() => told.show(lane, turn.hand, fresh));
     return { for_person: { ...hands.give(project, turn.things), say: SAY } };
+  }
+  // That versions stand in a part made for them: said to an agent once for each such part.
+  const toldApart = new Map(); // an agent: those parts
+  function apart(w, branches, asked = false) {
+    const key = `${keyOf(w)}\0${w.agent}`;
+    const had = toldApart.get(key) ?? new Set();
+    const r = faults.apart(w.project, branches.filter((b) => asked || !had.has(store.getBranch(b)?.scene)));
+    return {
+      text: r?.text ?? '',
+      heard() {
+        if (!r) return;
+        toldApart.delete(key);
+        toldApart.set(key, new Set([...had, ...r.parts].slice(-MOST_HELD)));
+        if (toldApart.size > MOST_HELD) toldApart.delete(toldApart.keys().next().value);
+      },
+    };
   }
   // Two chats may work in one folder, and cut0 cannot see which of them a script's file came from. The
   // one whose step names the file is its writer. A version nobody named is told to a chat that is alone
@@ -325,7 +344,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (!a.at) {
         if (a.version) named.push(a.version);
         const c = checked(w, named, { asked: true });
-        const none = !c.text && !wrong.length;
+        wrong.push(apart(w, named, true).text);
+        const none = !c.text && !wrong.some(Boolean);
         return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text), c.heard);
       }
       // A chat cut0 was joined to while it ran, and a helper nobody briefed: what it starts with, now.
@@ -334,7 +354,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (w.session && !briefed) {
         const b = briefOf(w);
         const c = checked(w, named, { gave });
-        return answer(w, join(b.text, ...wrong, c.text), () => { b.heard(); c.heard(); }, [BRIEF, ...c.gave]);
+        const own = apart(w, named);
+        return answer(w, join(b.text, ...wrong, own.text, c.text), () => { b.heard(); c.heard(); own.heard(); }, [BRIEF, ...c.gave]);
       }
       if (a.at !== 'step') {
         works(w, a.cwd, named);
@@ -342,9 +363,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         if (a.at === 'end') turns.delete(w.lane);
         const files = saved(w, a.cwd);
         const c = checked(w, newestOf(files), { end: true });
+        const own = apart(w, files.map((v) => v.branch));
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!c.text }) : null;
-        return c.text || given ? answer(w, join(c.text, given?.text), () => { c.heard(); given?.heard(); }) : QUIET;
+        return own.text || c.text || given ? answer(w, join(own.text, c.text, given?.text), () => { own.heard(); c.heard(); given?.heard(); }) : QUIET;
       }
       works(w, a.cwd, named);
       const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
@@ -354,10 +376,11 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       for (const v of changed) if (!named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat) named.push(v.branch);
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
       const c = checked(w, named.slice(-MOST_VERSIONS), { gave });
+      const own = apart(w, named);
       // The brief says it all: the step that was handed it tells it.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
-      const out = join(...wrong, c.text, n?.text);
-      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); };
+      const out = join(...wrong, own.text, c.text, n?.text);
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); own.heard(); };
       if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
       if (n || saves > w.saves) store.atomic(heard);
       return QUIET;

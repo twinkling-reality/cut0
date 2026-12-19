@@ -371,7 +371,7 @@ export function createBranchStore(ctx, h) {
   function branchOut(row, kids = null, st = undefined, made = null) {
     if (!row) return null;
     // Its scene as the view resolved it, not as its payload named it (an id, a name, or a part).
-    const { part: _p, part_label: _l, scene_name: _n, scene: _s, scene_ref: _sr, request: _req, owner: _own, ...b } = JSON.parse(row.data);
+    const { part: _p, part_label: _l, scene_name: _n, scene: _s, scene_ref: _sr, new_part: _np, left: _lf, request: _req, owner: _own, ...b } = JSON.parse(row.data);
     const children = kids ?? all('SELECT id FROM branches WHERE parent = ? ORDER BY event', row.id).map((r) => r.id);
     const stateRow = st === undefined ? (get('SELECT * FROM branch_states WHERE branch = ?', row.id) ?? null) : st;
     const state = stateRow ? stateRow.state : (b.state ?? null);
@@ -445,7 +445,7 @@ export function createBranchStore(ctx, h) {
         return { id: append({ ...env, project, ref: (id) => `b${id}`, class: b.class, about: about ? { asset: about.asset, in: about.in, out: about.out } : undefined, derived: b.payload.parent ? [b.payload.parent] : [] }, 'branch', b.payload).ref, duplicate: false };
       });
     },
-    branchDraft(env, project, input) {
+    branchDraft(env, project, input, { newPart = false, left = null } = {}) {
       needProject(project);
       if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Refusal({ field: 'version', fix: 'version is {"project", "scene", "label"?, "direction"?, "parent"?, "state"?, "planned_s"?, "ranges"?}.' });
@@ -454,11 +454,12 @@ export function createBranchStore(ctx, h) {
         throw new Refusal({ field: 'scene', fix: 'add scene: a live scene id or key in this project.' });
       }
       const sc = ctx.sceneFor(project, input.scene, 'scene');
-      if (!sc?.id) {
+      if (!sc?.id && !(newPart && sc?.name)) {
         throw new Refusal({ field: 'scene', fix: `no scene ${JSON.stringify(input.scene)} in project ${project}.` }, 404);
       }
-      const sceneId = sc.id;
+      const sceneId = sc.id ?? null;
       const checkLeaf = () => {
+        if (!sceneId) return;
         const live = sceneId === FILM || !!get("SELECT 1 FROM scenes WHERE project = ? AND id = ? AND status = 'live'", project, sceneId);
         if (!live) throw new Refusal({ field: 'scene', fix: `scene ${sceneId} is no longer live in project ${project}.` }, 409);
         const child = sceneId === FILM
@@ -476,7 +477,7 @@ export function createBranchStore(ctx, h) {
         : `Version ${existingCount + 1}`;
       const normalized = {
         ...input,
-        scene: sceneId,
+        scene: sceneId ?? sc.name,
         label: input.label !== undefined && input.label !== null ? input.label : defaultLabel,
         state: input.state !== undefined ? input.state : (hasRanges ? 'done' : 'not built'),
       };
@@ -486,7 +487,7 @@ export function createBranchStore(ctx, h) {
         kind: 'branch', project, ref_prefix: 'b',
         about: about ? { asset: about.asset, in: about.in, out: about.out } : null,
         derived: b.payload.parent ? [b.payload.parent] : [],
-        class: b.class, payload: b.payload, check: checkLeaf,
+        class: b.class, payload: { ...b.payload, ...(sceneId ? {} : { new_part: true }), ...(left ? { left } : {}) }, check: checkLeaf,
       };
     },
     getBranch: (id) => branchOut(get('SELECT * FROM branches WHERE id = ?', id)),

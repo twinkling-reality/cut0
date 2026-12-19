@@ -161,11 +161,30 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     return aside(project, 'Who and what stands out in a version', () => outstanding(store, project, branch, graph.reader(), { safe: plain }).map((x) => x.text).join(' ')) || null;
   }
 
-  function unplaced(project) {
+  // The names of the film's own parts a version can stand in: none that was made for a file, and none
+  // made of other parts.
+  function ownNames(project) {
     const reader = graph.reader();
-    const parts = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM && reader.seen(project, r.class)).map((r) => quoted(r.name, 40));
-    return `The file holds a version, but the part it names is not a part of this film, so it is not in the film yet.${parts.length ? ` Its parts are named ${listed(parts.length > 8 ? [...parts.slice(0, 8), `${parts.length - 8} more (cut0://story/${project})`] : parts)}.` : ' The film has no parts yet.'}`;
+    const rows = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM);
+    const forFiles = store.scenesForFiles(project);
+    const names = rows.filter((r) => reader.seen(project, r.class) && !forFiles.has(r.id) && !rows.some((x) => x.parent === r.id)).map((r) => quoted(r.name, 40));
+    return names.length ? listed(names.length > 8 ? [...names.slice(0, 8), `${names.length - 8} more (cut0://story/${project})`] : names) : '';
+  }
+  // A file that holds a version whose part is not one of the film's, and that got none made for it: the
+  function unplaced(project) {
+    const names = ownNames(project);
+    return `The file holds a version, but the part it names is not a part of this film, so it is not in the film yet.${names ? ` Its parts are named ${names}.` : ''}`;
+  }
+  // Those of these versions that stand in a part made for them, beside the parts the film has: where they
+  // are shown, and how they get into another. Null where nothing is to be said. part: the parts it is about.
+  function apart(project, branches) {
+    const at = [...new Set(branches.map((b) => store.getBranch(b)?.scene))].map((id) => id && store.sceneRow(project, id)).filter((r) => r?.status === 'live' && store.sceneForFiles(project, r.id));
+    const names = at.length ? ownNames(project) : '';
+    return names ? {
+      parts: at.map((r) => r.id),
+      text: `No part of the film can take the version by the name in your file, so cut0 shows it in a new one, ${listed(at.map((r) => quoted(r.name, 40)))}, after the others. If it belongs in one the film has, name that one in the file, save it, and it moves there: ${names}.`,
+    } : null;
   }
 
-  return { of, seen, unplaced };
+  return { of, seen, unplaced, apart };
 }

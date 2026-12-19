@@ -108,6 +108,22 @@ function ensureFilm(db, project, ev) {
     VALUES (?, 'film', ?, ?, ?, NULL, 0, '', 'film', 'film', 'D', 'live', NULL, 'film')`).run(project, ev.id, ev.time, ev.actor);
 }
 
+// Whether a part was made for a version file that named none of the film's. The record of that version says
+// so, which the folders cut0 follows alone write (work-folders/own-parts.mjs): no tool takes the field.
+const MADE_FOR = `SELECT s.id FROM scenes s JOIN events e ON e.id = s.event
+  WHERE s.project = ? AND s.made = 'named' AND e.kind = 'branch' AND json_extract(e.payload, '$.new_part') = 1`;
+export const forFiles = (db, project, id) => !!db.prepare(`${MADE_FOR} AND s.id = ?`).get(project, id);
+// All of them in a film, in one read.
+export const allForFiles = (db, project) => new Set(db.prepare(MADE_FOR).all(project).map((r) => r.id));
+// Such a part, left by a version for another one: it goes with the last of them, and says where they went.
+export function leaveScene(db, ev, from, to) {
+  if (from === to || !forFiles(db, ev.project, from) || rowsOf(db, ev.project, "AND parent = ? AND status = 'live'", from).length) return;
+  if (db.prepare(`SELECT 1 FROM branches b LEFT JOIN branch_states s ON s.branch = b.id
+    WHERE b.project = ? AND b.scene = ? AND COALESCE(s.state, '') <> 'superseded' LIMIT 1`).get(ev.project, from)) return;
+  db.prepare("UPDATE scenes SET status = 'ended', ended = ? WHERE project = ? AND id = ? AND status = 'live'")
+    .run(JSON.stringify({ action: 'name', event: ev.id, time: ev.time, into: [to] }), ev.project, from);
+}
+
 // The live scene a record names, as it is applied: by id, by its name's key, or a new scene made
 // by naming it; "film" for the film as a whole ("film" or "whole-film"), null when none is named.
 export function placeScene(db, project, ev, given) {
@@ -139,10 +155,14 @@ export function placeScene(db, project, ev, given) {
   const sid = newSceneId(ev.id);
   const cls = ev.class === 'P' ? 'P' : 'D';
   // Inside the live scene whose key its own extends the most, as deep as the tree allows; never
-  const around = rowsOf(db, project, "AND status = 'live' AND id <> 'film' AND cut IS NULL").filter((r) => key.startsWith(`${r.name_key}-`)).sort((a, b) => b.name_key.length - a.name_key.length);
+  // inside a scene with a cut, which has no scenes inside it until the owner divides it, nor inside one
+  // made for a version file. Such a one stands by itself (given.alone): no part of the owner's is made one
+  // of others by it, and none goes into it.
+  const around = given.alone ? [] : rowsOf(db, project, "AND status = 'live' AND id <> 'film' AND cut IS NULL").filter((r) => key.startsWith(`${r.name_key}-`) && !forFiles(db, project, r.id)).sort((a, b) => b.name_key.length - a.name_key.length);
   const parent = around.find((r) => depthOf(db, project, r.id) < MAX_DEPTH)?.id ?? FILM;
   db.prepare(`INSERT INTO scenes (project, id, event, time, author, parent, position, planned_after, name, key, name_key, class, status, cut, made)
     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'live', NULL, 'named')`).run(project, sid, ev.id, ev.time, ev.actor, parent, plannedAfter !== sid ? plannedAfter : null, name, keyFor(sid, name, cls), key, cls);
+  if (given.alone) return sid;
   // Scenes named before it whose keys extend its own, not yet placed by the owner, move inside it.
   const depth = depthOf(db, project, sid);
   for (const r of rowsOf(db, project, "AND status = 'live' AND made = 'named' AND position IS NULL AND parent = ? AND id <> ?", parent, sid)) {
@@ -311,7 +331,7 @@ export function sceneGiven(p) {
     return { ref: p.scene_ref, ...pa };
   }
   const name = p.scene_name ?? p.part_label ?? p.part;
-  return name ? { name, ...pa } : null;
+  return name ? { name, ...pa, ...(p.new_part === true ? { alone: true } : {}) } : null;
 }
 
 // Whether owner authority has locked the scenes of `project` against an agent's film_parts write:
@@ -435,6 +455,8 @@ export function sceneStore({ db, tx, append }) {
     scenesBefore: before,
     sceneRows: (project) => rowsOf(db, project, 'ORDER BY event, id').map(sceneOut),
     sceneRow: (project, id) => sceneOut(get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, id)),
+    sceneForFiles: (project, id) => forFiles(db, project, id),
+    scenesForFiles: (project) => allForFiles(db, project),
     scenesUnder: under,
     scenesAround: around,
     // Runs fn as a reader that may read class P names where seesPrivate(project) says so.

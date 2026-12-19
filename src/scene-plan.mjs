@@ -42,7 +42,7 @@ import { requestMeta } from './store.mjs';
 import { readTime, round6, checkSceneRole, checkSceneLine } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
-import { MAX_SCENES, planFilmParts, planFilmPatch } from './film-parts.mjs';
+import { MAX_SCENES, giveNames, planFilmParts, planFilmPatch } from './film-parts.mjs';
 
 export { MAX_SCENES, planFilmParts, planFilmPatch };
 export const REASON_MAX = 2000;
@@ -87,7 +87,9 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
   // A reader that may not read class P names never meets one: to it they are no scene's (the
   // owner's accept works the change out again as the owner, and refuses a clash there).
   const seesP = store.seesPrivateNames(project);
-  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
+  const ofFiles = action === 'film' ? store.scenesForFiles(project) : new Set();
+  const forFiles = [...nodes.values()].filter((n) => ofFiles.has(n.id) && !n.children.length);
+  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && !forFiles.includes(n) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
   const named = [];
   // What makes a name no scene's to have, or null.
   function badName(field, name) {
@@ -384,6 +386,7 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
         n: k + 1, parent: FILM, position: k, name: names[k], class: named.find((x) => x.name === names[k])?.cls ?? 'D',
         cut: { pieces: [{ kind: 'final-cut', sequence, in: 'start', out: 'end' }] }, made: 'final-cut', from: [],
       }));
+      giveNames(patch, forFiles, keptKids);
       patch.move.push(...keptKids.map((id, i) => ({ id, parent: FILM, position: seqs.length + i })));
       Object.assign(fields, { sequences: seqs, names });
       break;

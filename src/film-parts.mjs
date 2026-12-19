@@ -12,6 +12,16 @@ export const MAX_SCENES = 200;
 const MAX_SECTIONS = 50;
 const under = (n) => [n, ...n.children.flatMap(under)];
 const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, status); };
+// The parts made for version files whose names the film grouped anew gives to parts of its own: each goes
+// into that one, where the folders cut0 follows take its versions (work-folders/own-parts.mjs).
+export function giveNames(patch, forFiles, kept) {
+  for (const n of forFiles) {
+    const to = patch.create.find((c) => sceneKey(c.name) === sceneKey(n.row.name));
+    if (!to || patch.end.some((e) => e.id === n.id)) continue;
+    patch.end.push({ id: n.id, into: [`new:${to.n}`] });
+    if (kept.includes(n.id)) kept.splice(kept.indexOf(n.id), 1);
+  }
+}
 // Group Final Cut projects into ordered parts (scenes) and their versions (branches), with
 // optional scene roles. Used by both owner op `film` (with `parts`) and agent tool `film_parts`.
 export function planFilmParts(store, project, input, { owner = true } = {}) {
@@ -64,7 +74,10 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   }
 
   const seesP = owner ? true : store.seesPrivateNames(project);
-  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
+  // A part made for a version file gives its name to one of that name in the new film, with its versions.
+  const ofFiles = store.scenesForFiles(project);
+  const forFiles = [...nodes.values()].filter((n) => ofFiles.has(n.id) && !ending.has(n.id) && !n.children.length);
+  const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && !forFiles.includes(n) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
   const named = [];
   function badName(field, name) {
     const key = sceneKey(name);
@@ -295,6 +308,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       ...(owner && role ? { role, role_class: roleCls } : {}),
       ...(owner && line ? { line, line_class: lineCls } : {}),
     });
+    giveNames(patch, forFiles, keptKids);
     if (!owner && role) roles.push({ partIndex: i, text: role, class: roleCls });
     if (!owner && line) lines.push({ partIndex: i, text: line, class: lineCls });
     partsSummary.push({

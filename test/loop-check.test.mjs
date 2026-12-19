@@ -82,8 +82,7 @@ test('the files it could not use, the part it does not know, and one it may not 
   assert.match(await step({ files: [f.file('opening-v9')] }), /^cut0 cannot use the version in that file: the file is not valid JSON/);
   f.write('harbor-v1', f.cut(['boat', 0, 3]));
   const text = await step({ files: [f.file('harbor-v1')] });
-  assert.match(text, /the part it names is not a part of this film, so it is not in the film yet\. Its parts are named "Opening", "Market"/);
-  assert.doesNotMatch(text, /harbor/, 'the file\'s own words are not said');
+  assert.match(text, /No part of the film can take the version by the name in your file, so cut0 shows it in a new one, "harbor", after the others\. .* it moves there: "Opening", "Market"/);
   for (const n of ['opening-v9', 'harbor-v1']) fs.rmSync(f.file(n));
 
   // Outside a followed folder, whatever is there: the same words as for a file that is not there.

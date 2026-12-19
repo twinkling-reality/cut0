@@ -77,7 +77,8 @@ Three versions of Opening are ready to compare: http://localhost:4756/#/see/b3-b
 
 The address opens cut0 on exactly that ([what it opens](../reference/board.md#the-address-a-chat-gives)).
 Each thing is told once: new versions, a version that was saved again, a question only you can settle.
-Several are one line. A turn with nothing new to look at has no such line, and neither has a version
+Several are one line. Versions of a part your film did not have stand in
+[a new one](work-folders.md#what-a-file-becomes), and the line says so. A turn with nothing new to look at has no such line, and neither has a version
 that is still being made, or that the chat replaced itself before its turn was over. A helper tells the
 chat that started it, and only that chat tells you.
 

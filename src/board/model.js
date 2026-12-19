@@ -72,7 +72,8 @@ function previewOf(p, made) {
     const fresh = m?.status === 'ready' ? local(m.url) : null;
     url = ours && fresh ? ((expOf(fresh) ?? Infinity) > (expOf(ours) ?? Infinity) ? fresh : ours) : ours ?? fresh;
   }
-  return { id, status, url, exp: expOf(url), ask: obj(o.request) };
+  // A finished movie cut0 did not make has no request; its still is asked by its first shot.
+  return { id, status, url, exp: expOf(url), ask: obj(o.request), still: obj(o.still) };
 }
 
 function versionOf(o, made) {

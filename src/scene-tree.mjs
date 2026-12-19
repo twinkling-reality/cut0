@@ -13,7 +13,7 @@
 // says so. Times are exact seconds on the material's own grid.
 import { gridOf, snap, rangeUri } from './records.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
-import { FILM } from './scenes.mjs';
+import { FILM, allForFiles } from './scenes.mjs';
 import { ZERO, finalCut, frameRate } from './final-cut.mjs';
 import { ruledWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 
@@ -150,12 +150,13 @@ export function standingOf(top, newestOf, scenes = null) {
     const kids = n.children.flatMap(of);
     if (kids.length || !open) return kids;
     if (!n.children.length && n.segs.length) return it(true);
-    const own = newestOf(n.id);
+    const own = n.beside && !scenes ? null : newestOf(n.id);
     return own ? it(false, own) : [];
   };
   return of(top);
 }
 
+// but for a part beside the film (filmOf).
 // Each is { scene, branch, ref }. `ref` is what its shots are read by (shots.mjs shotsOfVersion): the
 // version, or the scene itself where the film does not play what the version plays now: a pick that is
 // no version cut0 keeps (`branch` null), or one whose file changed since, which then has `pinned` (the
@@ -168,7 +169,7 @@ export function madeOf(film, newestOf) {
       return [pinned ? { scene: n.id, branch, ref: n.id, pinned, since } : { scene: n.id, branch, ref: branch ?? n.id }];
     }
     const kids = n.children.flatMap(of);
-    const own = kids.length ? null : newestOf(n.id);
+    const own = kids.length || n.beside ? null : newestOf(n.id);
     return own ? [{ scene: n.id, branch: own, ref: own }] : kids;
   };
   return of(film.root);
@@ -177,6 +178,8 @@ export function madeOf(film, newestOf) {
 // The film now: { root, nodes (live scenes by id), ended (rows), fc }. Each node: { id, row,
 // parent, children, depth, pick, plays, covered_by, segs (what it plays when not covered),
 // pieces and cutLength (its cut as read now), length, film_in, chosen (the version the owner picked when cut0
+// cannot play it: { branch, pinned }), beside (a part made for version files that name none of the film's,
+// where it has parts of its own: what is in it is there to be looked at, and of the film once the owner
 export function filmOf(store, project, { decisions = store.listDecisions({ project }), branches = store.listBranches({ project }), precedents = null } = {}) {
   const fc = finalCut(store, project);
   const rows = store.sceneRows(project);
@@ -186,6 +189,9 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
   }
   const root = nodes.get(FILM);
   for (const n of nodes.values()) if (n !== root) (nodes.get(n.row.parent) ?? root).children.push(n);
+  const forFiles = allForFiles(store.db, project);
+  const beside = [...nodes.values()].filter((n) => n.row.position === null && forFiles.has(n.id));
+  if (beside.length < nodes.size - 1) for (const n of beside) n.beside = true;
   const endedRows = rows.filter((r) => r.status !== 'live');
   const endedById = new Map(endedRows.map((r) => [r.id, r]));
   const liveTargets = (id, seen = new Set()) => {

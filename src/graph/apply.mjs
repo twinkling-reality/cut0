@@ -1,6 +1,6 @@
 // Deterministic SQLite view projection for all story graph event kinds.
 import { precedentLevel } from '../levels.mjs';
-import { FILM, placeScene, sceneGiven } from '../scenes.mjs';
+import { FILM, leaveScene, placeScene, sceneGiven } from '../scenes.mjs';
 import { RULINGS, json, terms, branchLabels } from './schema.mjs';
 
 export function applyGraph(ctx, ev, p) {
@@ -90,6 +90,7 @@ export function applyGraph(ctx, ev, p) {
       }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
+      if (p.left) leaveScene(db, ev, p.left, scene);
       break;
     case 'version_state': {
       const cur = get('SELECT * FROM branch_states WHERE branch = ?', p.branch);
