@@ -13,6 +13,7 @@ import { FILM } from '../scenes.mjs';
 import { reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { eventClass } from '../private-source.mjs';
+import { notJustNow } from '../sqlite-safe.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
@@ -33,7 +34,7 @@ export const reachOf = (level) => (level === 'person' ? ', for every film of the
 // The version a pick or a no names, or null.
 export const versionPicked = (x) => [x?.id, x?.label].find((v) => /^b\d+$/.test(v ?? '')) ?? null;
 
-export function createNews({ store, graph, carries }) {
+export function createNews({ store, graph, carries, log = () => {} }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const q = {
@@ -93,6 +94,21 @@ export function createNews({ store, graph, carries }) {
   }
   const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
 
+  // One act, or one report, that cannot be told never keeps the rest from a chat: it is left out, the place
+  // moves on past it, and the log says which it was, once, by its number, its kind and where it went wrong.
+  // The words of the fault are not there, as they may repeat his. A database that cannot be read just now is
+  // no fault of the act: that goes up, and all of it is asked for again.
+  const leftOut = new Set();
+  function apart(event, kind, lane, tell) {
+    try { tell(); } catch (e) {
+      if (notJustNow(e)) throw e;
+      if (leftOut.has(event)) return;
+      leftOut.add(event);
+      const at = /^ {4}at .*?([\w-]+\.mjs:\d+):\d+\)?$/m.exec(e?.stack ?? '')?.[1];
+      log(`${lane} was not told of event ${event} (${kind}): it could not be read (${e?.name ?? 'fault'}${at ? ` at ${at}` : ''}). The rest is told.`);
+    }
+  }
+
   // Everything decided in (after, upto] that concerns the lane on this film: { items, read }, each item
   // { ref, event, from, also, group, text }, the ones that matter most first. from: the first event it is
   // holds. heard: whether this agent was told of an event after its place, which is then left out. short:
@@ -116,9 +132,7 @@ export function createNews({ store, graph, carries }) {
 
     let read = upto;
     let last = after;
-    for (const e of q.owner.iterate(after, upto, project)) {
-      if (fresh >= MOST_READ) { read = last; break; }
-      last = e.id;
+    const tell = (e) => {
       const p = parse(e.payload) ?? {};
       const cls = eventClass(db, e.id, e.class);
       const at = `${clock(e.time)}: the owner`;
@@ -237,6 +251,11 @@ export function createNews({ store, graph, carries }) {
           break;
         default:
       }
+    };
+    for (const e of q.owner.iterate(after, upto, project)) {
+      if (fresh >= MOST_READ) { read = last; break; }
+      last = e.id;
+      apart(e.id, e.kind, lane, () => tell(e));
     }
     if (counts.claimsAt) {
       const { confirmed, rejected, claimsAt: e } = counts;
@@ -262,19 +281,21 @@ export function createNews({ store, graph, carries }) {
 
     // What agents reported the owner said, never as the owner's own act.
     const some = (rows) => { if (rows.length > MOST_REPORTS) { rows.pop(); read = rows.at(-1).event; } return rows; };
-    for (const r of some(q.reported.all(project, after, read, MOST_REPORTS + 1))) {
+    const reported = (r) => {
       const t = reader.seen(r.project, r.class) ? store.getPrecedent(r.id) : null;
-      if (!t || t.relayed_by === lane || !['standing', 'open'].includes(t.status) || !mine(t.scene)) continue;
+      if (!t || t.relayed_by === lane || !['standing', 'open'].includes(t.status) || !mine(t.scene)) return;
       const [group, what] = ruling(t, say);
-      if (short && !['rule', 'no'].includes(group)) continue;
+      if (short && !['rule', 'no'].includes(group)) return;
       add('reported', t.id, r.event, `${t.id}, ${clock(t.time)}: the agent ${plain(t.relayed_by ?? 'of another chat')} reports that the owner ${what}. Its report${t.words ? ` reads ${quoted(t.words.text)}` : ' gives no words'}; the owner has not confirmed it on the board.`);
-    }
+    };
+    for (const r of some(q.reported.all(project, after, read, MOST_REPORTS + 1))) apart(r.event, 'report', lane, () => reported(r));
     if (!short) {
-      for (const r of some(q.passed.all(lane, project, after, read, MOST_REPORTS + 1))) {
+      const passed = (r) => {
         const p = parse(r.data) ?? {};
-        if (p.relayed_by === lane) continue;
+        if (p.relayed_by === lane) return;
         add('reported', r.post, r.event, `${r.post}, ${clock(r.time)}: the agent ${plain(p.relayed_by ?? 'of another chat')} reports an answer of the owner's to your post${p.option !== undefined ? `, option ${plain(p.option)}` : ''}${p.text ? `, as ${quoted(p.text)}` : ''}; the owner has not confirmed it on the board.`);
-      }
+      };
+      for (const r of some(q.passed.all(lane, project, after, read, MOST_REPORTS + 1))) apart(r.event, 'report', lane, () => passed(r));
     }
     items.sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group) || b.event - a.event);
     return { items: items.filter((x) => !x.known), read };

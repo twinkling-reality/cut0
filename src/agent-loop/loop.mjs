@@ -61,7 +61,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
   const told = store.atomic(() => createTold({ db: store.db, now }));
-  const news = createNews({ store, graph, carries });
+  const news = createNews({ store, graph, carries, log });
   const faults = createFaults({ store, graph, follows, news, carries });
   const brief = createBrief({ store, graph, follows, news, carries });
   const hands = createHandOver({ store, told, origin, carries });

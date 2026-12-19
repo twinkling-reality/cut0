@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { tool } from './helpers.mjs';
 import { madeFilm, claudeCode, ok, CLIPS, P } from './loop-made.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
+import { createWakes } from '../src/agent-loop/wakes.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -252,4 +253,44 @@ test('connected again, a chat is woken only once the owner says so anew', async 
   assert.deepEqual(ok(await tool(f.d, token, 'turn_news', { session: 'one', wait: true })), { text: '', off: true });
   await f.owned('chat_wakes', { lane: c.lane, on: true });
   assert.equal((await of(c)).wakes, true);
+});
+
+test('an act that cannot be read is left out alone: the others are told, and the log names it without its words', async () => {
+  const c = await f.chat();
+  const S = { session: 'one' };
+  await f.hear(c.token, 'session_brief', S);
+  await f.owned('chat_wakes', { lane: c.lane, on: true });
+  const bad = await rule('The heron stays');
+  const { getPrecedent } = f.d.store;
+  // The fault repeats his words, as one of JSON.parse does.
+  f.d.store.getPrecedent = (id, ...more) => (id === bad ? JSON.parse('The heron stays') : getPrecedent(id, ...more));
+  try {
+    await rule('The tide goes out');
+    const told = await f.hear(c.token, 'turn_news', S);
+    assert.match(told, /The tide goes out/);
+    assert.doesNotMatch(told, /heron/);
+    assert.equal(await f.hear(c.token, 'turn_news', S), '', 'the place moved on');
+    const waiting = waits(c, 'one');
+    await rule('The tide comes in');
+    assert.match((await waiting).text, /The tide comes in/);
+  } finally { f.d.store.getPrecedent = getPrecedent; }
+  const lines = logged.filter((l) => l.includes(`event ${bad.slice(1)} `));
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], new RegExp(`${c.lane} was not told of event ${bad.slice(1)} \\(precedent\\): it could not be read \\(SyntaxError at test\\.mjs:\\d+\\)\\. The rest is told\\.$`));
+  assert.doesNotMatch(logged.join('\n'), /heron/);
+});
+
+test('what is new cannot be read for a moment: the chat waits on, cut0 goes on, and it is woken after', async () => {
+  const c = await f.chat();
+  await f.owned('chat_wakes', { lane: c.lane, on: true });
+  const said = [];
+  const w = createWakes({ store: { db: f.d.store.db, ownerOp() {}, tokens: () => [] }, log: (l) => said.push(l), settleMs: 0, settleMostMs: 0, holdMs: 5000 });
+  let looks = 0;
+  const news = { items: [{ group: 'rule', event: 2 }], after: 1 };
+  const look = () => { looks += 1; if (looks === 1) throw Object.assign(new Error('his words'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }); return news; };
+  const waiting = w.wait(c.lane, 'one', { look, alive: () => true, spent: () => 0, take: () => true });
+  assert.equal(looks, 1);
+  w.moved();
+  assert.deepEqual(await waiting, { news });
+  assert.deepEqual(said, [`what is new for ${c.lane} could not be read (ERR_SQLITE_ERROR): it goes on waiting, and hears at its next turn`]);
 });

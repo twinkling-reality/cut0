@@ -17,6 +17,10 @@ export function noRoomAt(dir, free = (at) => { const s = fs.statfsSync(at); retu
 }
 const UNOPENED = new Set([10, 14]);
 export const unopened = (e) => UNOPENED.has((e?.errcode ?? 0) & 0xff);
+// Whether the database could not be used at this moment: held by another, no memory, stopped, a disk that
+// fails or is full, a file that does not open. The same may work a moment later.
+const JUST_NOW = new Set([5, 6, 7, 9, 10, 13, 14]);
+export const notJustNow = (e) => JUST_NOW.has((e?.errcode ?? 0) & 0xff);
 // Said to whoever sent what could not be written.
 export const FULL_LINE = 'Not saved: the disk cut0 keeps its data on is full. Make room on it, then send this again.';
 

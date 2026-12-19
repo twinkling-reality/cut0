@@ -18,6 +18,8 @@ import { writeScopeOf } from '../scene-work.mjs';
 export const SOURCE = 'chat-wakes';
 export const DAILY = 5;
 const MOST_DAILY = 50;
+// How long until what could not be read is looked for again.
+const AGAIN_MS = 5000;
 const WAKING = new Set(['pick', 'no', 'rule', 'ask']);
 
 export function createWakes({ store, log = () => {}, now = () => Date.now(), settleMs = 20000, settleMostMs = 120000, holdMs = 50000 }) {
@@ -99,12 +101,22 @@ export function createWakes({ store, log = () => {}, now = () => Date.now(), set
         let quiet = 0;
         let first = 0;
         let timer = null;
+        let failed = false;
         const me = { alive, end(r) { clearTimeout(timer); if (waiting.get(key) === me) waiting.delete(key); resolve(r); } };
         // Whoever makes it look, it reads as the agent that waits.
         me.look = AsyncResource.bind(() => {
           clearTimeout(timer);
           if (stopped || !switchOf(lane).on || !alive()) { me.end({ off: true }); return; }
-          const news = look();
+          // What cannot be read just now is looked for again: a chat goes on waiting, and so does cut0, which a
+          // fault out of a timer would end.
+          let news;
+          try { news = look(); } catch (e) {
+            if (!failed) log(`what is new for ${lane} could not be read (${e?.code ?? e?.name ?? 'fault'}): it goes on waiting, and hears at its next turn`);
+            failed = true;
+            const left = began + holdMs - now();
+            if (left <= 0) me.end({ again: true }); else { timer = setTimeout(me.look, Math.min(left, AGAIN_MS)); timer.unref?.(); }
+            return;
+          }
           const late = news.items.filter((x) => x.event > news.after);
           const worth = late.some((x) => WAKING.has(x.group));
           const last = late.reduce((n, x) => Math.max(n, x.event), 0);
