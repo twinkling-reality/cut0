@@ -124,7 +124,7 @@ test('a part exported again while the phone copy is made: that copy is not kept,
   asked = () => {};
   assert.ok(swapped);
   assert.equal(v.phone ?? null, null, 'no phone copy is left that mixes the two');
-  assert.match(v.failed, /^Part B was exported again while the phone copy was being made, so that copy was not kept\. The film file itself is made\.$/);
+  assert.match(v.failed, /^Part B was exported again while the phone copy was being made, so that copy was not kept: ask for it again\. The film file itself is made\.$/);
   assert.equal(v.film.parts.length, 3);
   assert.deepEqual(fs.readdirSync(out), ['Film phoned.mp4']);
   const again = await makeIt(d, 'phoned', { files, phone_mb: 2 });

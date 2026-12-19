@@ -482,7 +482,7 @@ export function createDeliver({
       if (other >= 0) {
         for (const f of [tmp, path.join(piecesDir(project), names[other])]) fs.rmSync(f, { force: true });
         const { name, file: own } = using[other];
-        throw fail(`${markOf(own) ? `${name} was exported again` : `The file of ${name} went away`} while the phone copy was being made, so that copy was not kept. The film file itself is made.`);
+        throw fail(`${markOf(own) ? `${name} was exported again` : `The file of ${name} went away`} while the phone copy was being made, so that copy was not kept: ask for it again. The film file itself is made.`);
       }
       heldNow(project, a);
       for (const x of names) used.add(x);
