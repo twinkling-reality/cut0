@@ -121,7 +121,6 @@ export function createKeeps({ store }) {
     standing: db.prepare("SELECT * FROM checks WHERE project = ? AND status = 'standing' AND measure IN (?, ?) ORDER BY event"),
     one: db.prepare('SELECT * FROM checks WHERE id = ?'),
     event: db.prepare('SELECT payload FROM events WHERE id = ?'),
-    path: db.prepare('SELECT path FROM asset_paths WHERE project = ? AND asset = ? ORDER BY event DESC LIMIT 1'),
   };
   // The work folders (work-folders/follower.mjs), whose versions are read from files; or null.
   let followed = null;
@@ -483,9 +482,8 @@ export function createKeeps({ store }) {
       const a = store.getAsset(c.asset);
       if (!a) return null;
       labels ??= loadProjectLabelContext(store, project, { isOwner: !!reader.owner, seen: reader.seen, speechSeen: reader.speechSeen ?? (() => false) });
-      const file = reader.owner ? q.path.get(project, c.asset)?.path?.split('/').pop() ?? null : null;
-      const l = labels.forAsset({ id: a.id, type: a.type }, { fileName: file });
-      return l.label_source === 'filename' ? file : l.label;
+      const l = labels.forAsset(a);
+      return l.label_source !== 'filename' ? l.label : reader.owner && l.file_name !== a.id ? l.file_name : null;
     }
     const quote = (c) => { const w = words(c); return typeof w === 'string' ? ` The owner's words: "${w}"` : ''; };
     // Of the version's other shots an agent gets numbers: a followed file's clips and ranges are the

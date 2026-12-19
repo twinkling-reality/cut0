@@ -3,6 +3,11 @@
 // The faces found on this Mac (faces.mjs) are grouped into people once for a project, so that "Person 3"
 // is the same person wherever it is said, to the owner and to an agent alike. Held footage is left out
 //
+// A name, a "these two are one" and a "this is somebody else" are kept with the face they were said of (a
+// clip, a second and a place in the picture), never with a number, and are laid over the grouping each time
+// it is made, in the order he said them. They so hold for footage that comes later, and a name cannot move
+// to another person.
+//
 // A group is not a fact. Of each clip in one cut0 says whether the person in it is so near to the rest of the
 // group, and so far from anybody else, that it is sure of them (sureTracks), or whether it is only likely,
 // so that a group which took in somebody else does not read as one person.
@@ -93,7 +98,8 @@ function facesFound(store, project, ctx, { extractor = null } = {}) {
 // said: [{ event, act: 'name' | 'join' | 'part' | 'later', key, faces, row?, with?, out? }], in order.
 function arrangeBy(said, { threshold, canonical }) {
   return (groups) => {
-    const list = groups.map((tracks) => ({ tracks: new Set(tracks), names: new Map() }));
+    const list = groups.map((tracks, i) => ({ tracks: new Set(tracks), names: new Map(), number: i + 1 }));
+    let last = list.length;
     const byAsset = new Map();
     for (const g of groups) for (const t of g) byAsset.set(t.asset, [...(byAsset.get(t.asset) ?? []), t]);
     const trackOf = (face) => {
@@ -147,7 +153,7 @@ function arrangeBy(said, { threshold, canonical }) {
         const d = l2Distance(centroidOf([...x.tracks]), c);
         if (d <= far) { near = x; far = d; }
       }
-      if (near) for (const t of gone) near.tracks.add(t); else list.push(made);
+      if (near) for (const t of gone) near.tracks.add(t); else list.push({ ...made, number: ++last });
     }
 
     for (const s of said) {
@@ -169,6 +175,7 @@ function arrangeBy(said, { threshold, canonical }) {
         for (const t of gb.tracks) ga.tracks.add(t);
         for (const [k, n] of gb.names) if (!ga.names.size) ga.names.set(k, n);
         for (let i = apart.length - 1; i >= 0; i--) if (ga.tracks.has(apart[i][0]) && ga.tracks.has(apart[i][1])) apart.splice(i, 1);
+        ga.number = Math.min(ga.number, gb.number);
         ga.joined = true;
         ga.asked ||= gb.asked;
         list.splice(list.indexOf(gb), 1);
@@ -186,7 +193,7 @@ function arrangeBy(said, { threshold, canonical }) {
     }
     return list.filter((g) => g.tracks.size).map((g) => {
       const named = [...g.names.values()].sort((a, b) => b.event - a.event)[0] ?? null;
-      return { tracks: [...g.tracks], said: { tracks: [...g.tracks], name: named?.row ?? null, key: named?.key ?? null, joined: !!g.joined, pieces: g.pieces ?? null, asked: !!g.asked } };
+      return { tracks: [...g.tracks], number: g.number, said: { tracks: [...g.tracks], name: named?.row ?? null, key: named?.key ?? null, joined: !!g.joined, pieces: g.pieces ?? null, asked: !!g.asked } };
     });
   };
 }
@@ -242,7 +249,7 @@ function likelyClips(tracks, sure) {
 // ---------- the people of a project ----------
 
 const kept = forgettable();
-const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), at: () => null, since: 0 });
+const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], at: () => null, since: 0 });
 
 function mark(store, project) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
@@ -334,6 +341,11 @@ export function peopleOf(store, project, { extractor = null } = {}) {
       const maybe = people.filter((q) => q !== p && q.tracks.length === 1 && !(q.name && p.name)
         && apartBy(dot(q.tracks[0].centroid, core)) <= MAYBE * threshold && !q.tracks[0].items.some((x) => looks.has(`${x.asset}:${x.t}`)));
       return { likely: likelyClips(p.tracks, sure), maybe };
+    },
+    inClip(asset) {
+      const id = ctx.canonicalAsset(asset);
+      return people.flatMap((p) => p.clips.filter((c) => c.asset === id).map((c) => ({ id: p.id, name: p.name?.name ?? null, seconds: c.seconds, ...(c.likely ? { likely: true } : {}) })))
+        .sort((a, b) => b.seconds - a.seconds);
     },
     at: (face) => people.find((p) => p.tracks.some((t) => t.asset === ctx.canonicalAsset(face.asset) && t.items.some((x) => isFace(x, face)))) ?? null,
   };

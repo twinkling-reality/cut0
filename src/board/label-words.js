@@ -73,5 +73,8 @@ export const plainLabels = (labels) => [...new Set(labels.map(plainLabel))].filt
 // The ways somebody says it aloud: a double word by each of its halves.
 const DOUBLE = new Set([...LABEL_WORDS.values()].filter((w) => w.includes(' or ')));
 export const sayings = (label) => (DOUBLE.has(label) ? label.split(/, | or /) : [label]);
+// What somebody in the footage is called: the name given to them, else "Person 3", by the number they have
+// (src/people.mjs). The views and what an agent reads say the same one.
+export const whoIs = (row) => row.name ?? (/^person-\d+$/.test(row.id) ? `Person ${row.id.slice(7)}` : row.label);
 // What tells one thing from another: the names with the same word are one thing.
 export const labelKey = (label) => named(plainLabel(label));

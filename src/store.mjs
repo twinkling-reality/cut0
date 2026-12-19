@@ -33,7 +33,8 @@ import { eventList, createActivity } from './activity.mjs';
 import { keyIn, keyRefusal } from './own-keys.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
-import { forgetAll, newestRuns } from './newest.mjs';
+import { copyIndexOf } from './copies.mjs';
+import { fileLinks, forgetAll, newestRuns } from './newest.mjs';
 import { STAYS, anyOut, hide, moves, outAgain, rowsByRun, settle } from './clips-out.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
 import { classFrom, eventClass } from './private-source.mjs';
@@ -165,7 +166,7 @@ export function openStore(file, {
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
     job: db.prepare('SELECT * FROM main.jobs WHERE id = ?'),
     lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
-    projectAssetCounts: db.prepare('SELECT a.type, count(DISTINCT a.id) AS n FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.type'),
+    projectAssetKinds: db.prepare("SELECT a.id, a.type, max(p.path NOT LIKE 'fcp://%') AS file FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.id"),
     progGet: db.prepare('SELECT * FROM live_progress WHERE scope = ? AND key = ?'),
     progUpsert: db.prepare(`INSERT INTO live_progress (
       scope, key, project, done, total, failed, skipped, active, rate_per_min, eta_s, cost_usd, started_at, updated_at, note, extra
@@ -200,6 +201,34 @@ export function openStore(file, {
   const settingsCache = new Map();
   // heldOf's answers since the last event (head is a new object after each).
   const heldMemo = { at: null, of: new Map() };
+  // What a film holds by kind, kept until the next event: the one count of its clips, each clip once.
+  // Final Cut's own entry for a clip whose file is here is that clip and no second one, and so are the
+  // other files of a clip (copies.mjs). `no_file`: the entries among them whose file cut0 does not have,
+  // so that no view can show them.
+  const holdsMemo = { at: null, of: new Map() };
+  function holdsOf(project) {
+    if (holdsMemo.at !== head) { holdsMemo.at = head; holdsMemo.of.clear(); }
+    if (!holdsMemo.of.has(project)) {
+      const rows = q.projectAssetKinds.all(project);
+      const files = new Set(rows.filter((r) => r.file).map((r) => r.id));
+      const { newest } = fileLinks(store, project);
+      const { siblingsOf } = copyIndexOf(store, project);
+      const counted = new Set();
+      const assets = {};
+      const no_file = {};
+      for (const r of rows) {
+        if (counted.has(r.id)) continue;
+        for (const id of siblingsOf.get(r.id) ?? []) if (id !== r.id) counted.add(id);
+        if (!r.file && r.type !== 'sequence') {
+          if (files.has(newest.get(r.id))) continue;
+          no_file[r.type] = (no_file[r.type] ?? 0) + 1;
+        }
+        assets[r.type] = (assets[r.type] ?? 0) + 1;
+      }
+      holdsMemo.of.set(project, Object.keys(no_file).length ? { assets, no_file } : { assets });
+    }
+    return holdsMemo.of.get(project);
+  }
   function authApply(ev) {
     if (!AUTH_KINDS.includes(ev.kind)) return;
     if (ev.kind === 'token' || ev.kind === 'revoke') auth.at++;
@@ -1033,10 +1062,15 @@ export function openStore(file, {
     getProject(id) {
       const row = q.project.get(id);
       if (!row) return null;
-      const counts = Object.fromEntries(q.projectAssetCounts.all(id).map((r) => [r.type, r.n]));
       const times = [row.last_worked, store.activity?.lastProjectTime?.(id) ?? null, q.lastJob.get(id)?.time ?? null].filter(Boolean);
       const last_worked = times.length ? times.reduce((a, b) => (a > b ? a : b)) : null;
-      return { id: row.id, title: row.title, actor: row.actor, time: row.time, last_worked, assets: counts, settings: settingsOf(id) };
+      // What it holds is counted when it is asked for: most who ask want its title.
+      return {
+        id: row.id, title: row.title, actor: row.actor, time: row.time, last_worked,
+        get assets() { return { ...holdsOf(id).assets }; },
+        get no_file() { const { no_file } = holdsOf(id); return no_file && { ...no_file }; },
+        settings: settingsOf(id),
+      };
     },
     listProjects() { return db.prepare('SELECT id FROM projects ORDER BY event').all().map((r) => store.getProject(r.id)); },
     getProjectPremise(id) {

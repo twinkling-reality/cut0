@@ -8,6 +8,7 @@ import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture } from './picture.js';
 import { clipsById } from './clips.js';
+import { nameOf } from './clip-name.js';
 import { createRules, isRule, versionName, NEW, QUIET_MS } from './rules.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
@@ -57,9 +58,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '')); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null; };
 const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
 const cap = (s) => { const t = String(s ?? ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+// A clip's shape, as the Library has it.
 const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
-const labelOf = (c) => (c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
-const nameOf = (c) => labelOf(c) ?? c?.file_name ?? c?.name ?? null;
 
 // `closed` is called once it has gone.
 export async function openTechniques({ api, project, title, rule = null, closed = () => {} }) {
@@ -218,7 +218,7 @@ function shotsNow() {
   // The same version can be there twice: as he picked it, and as its file is now. A shot kept in no
   // version has its clip's name alone.
   const key = (s) => (s.changed_since ? `${s.version}:now` : s.version ?? s.clip);
-  const shot = (s, id, under) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id, version: key(s), of: s.version ? versionName(s) : nameOf(T.clips.get(s.clip)) ?? 'One clip', under, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot });
+  const shot = (s, id, under) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id, version: key(s), of: s.version ? versionName(s) : (nameOf(T.clips.get(s.clip)) || 'One clip'), under, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot });
   const breaks = would ? 'Shots that would break this rule' : 'Shots that break this rule';
   return [...acted.map((s, i) => shot(s, `${s.act}:${key(s)}:${s.shot ?? i}`, s.under)), ...shots.map((s) => shot(s, `${key(s)}:${s.shot}`, s.in_film ? breaks : 'In other versions'))];
 }

@@ -14,7 +14,7 @@ import { presenceOfProject } from './presence.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { facesOfProject } from './faces.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
-import { spaced as plain } from './board/label-words.js';
+import { spaced as plain, whoIs } from './board/label-words.js';
 
 const KINDS = ['people', 'objects', 'places'];
 const SIDES = ['film', 'unused'];
@@ -54,6 +54,10 @@ function placesIn(places) {
   }
   return [...by.values()];
 }
+
+// A place cut0 knows by its coordinates alone has no name yet, as a person nobody named.
+const COORDINATES = /^(geo:)?\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/;
+const wordFor = (o) => (COORDINATES.test(String(o.label ?? o.id ?? '')) ? null : o.label);
 
 // ---------- the lists ----------
 
@@ -161,7 +165,7 @@ export function breakdownOf({ presence: p, clips, places }) {
     const gps = here.filter((e) => e.has_gps).length;
     const near = here.filter((e) => e.inferred).length;
     return {
-      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null } : { label: o.label }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0),
+      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null } : { label: wordFor(o) }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0),
       ...(inFilm ? { film: { seconds: inFilm.seconds, share: inFilm.share, parts: inParts.get(kind).get(inFilm.id) ?? [] } } : {}),
       ...(notUsed ? { unused: notUsed.seconds } : {}),
       ...(here.length ? { placed: [here.length, gps, near] } : {}),
@@ -176,7 +180,7 @@ export function breakdownOf({ presence: p, clips, places }) {
     const by = new Map();
     for (const side of [p.film, p.unused]) for (const kind of ['objects', 'places']) for (const o of side?.[kind] ?? []) {
       const k = word(o.label);
-      if (!k) continue;
+      if (!k || !wordFor(o)) continue;
       const e = by.get(k) ?? { label: plain(o.label), seconds: 0 };
       e.seconds += Number(o.seconds) || 0;
       by.set(k, e);
@@ -214,7 +218,7 @@ export function breakdownOf({ presence: p, clips, places }) {
       const [side, kind] = name.split(':');
       const pictured = kind ? once(`pictured ${name}`, () => all.some((o) => Object.keys(pictureOf(side, kind, o)).length > 0)) : undefined;
       // The longest names of a list longer than one page: how high a page's rows stand goes by them.
-      const names = kind && all.length > limit ? once(`names ${name}`, () => [...new Set(all.map((o) => (kind === 'people' ? called.get(o.id) : plain(o.label) || o.id)).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, LONGEST)) : undefined;
+      const names = kind && all.length > limit ? once(`names ${name}`, () => [...new Set(all.map((o) => (kind === 'people' ? whoIs({ id: o.id, name: called.get(o.id) }) : wordFor(o) && (plain(o.label) || o.id))).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, LONGEST)) : undefined;
       return { total: all.length, ...(kind ? { pictured } : {}), ...(names ? { names } : {}), items: all.slice(offset, offset + limit).map((o) => (kind ? itemOf(side, kind, o) : o)) };
     },
     clip: (id) => byId.get(id) ?? null,

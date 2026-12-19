@@ -2,9 +2,11 @@
 // optional owner rename via hash-chained asset_label events.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, boardGet, ownerPost, tool, waitFor } from './helpers.mjs';
 import { extractorActor } from '../src/refusal.mjs';
+import { loadProjectLabelContext } from '../src/clip-labels.mjs';
 
 let d;
 let dir;
@@ -16,6 +18,8 @@ const vec = (a, b) => [a, b, 0, 0, 0, 0, 0, 0];
 before(async () => {
   dir = tmpDir('clip-labels');
   await makeMedia(path.join(dir, 'footage'), ['clip30.mp4', 'late.mp4']);
+  // A name as a camera gives one.
+  fs.renameSync(path.join(dir, 'footage', 'late.mp4'), path.join(dir, 'footage', 'IMG_0002.mp4'));
   d = await startTestDaemon('clip-labels', { dataDir: path.join(dir, 'data') });
   const ing = await tool(d, d.leadToken, 'ingest', { project: 'proj', folder: path.join(dir, 'footage') });
   assert.equal(ing.status, 200, ing.text);
@@ -57,9 +61,9 @@ test('plain clip labels derive from local analysis, keep file_name detail, and s
   assert.equal(rowA.label, 'Guitar at South Cove, Alex, Mar 14 morning');
 
   // Unanalyzed clip falls back cleanly to its file name.
-  assert.equal(rowB.file_name, 'late.mp4');
+  assert.equal(rowB.file_name, 'IMG_0002.mp4');
   assert.equal(rowB.label_source, 'filename');
-  assert.equal(rowB.label, 'late.mp4');
+  assert.equal(rowB.label, 'IMG_0002.mp4');
 
   // Record view returns the same label and file_name detail.
   const rec1 = await boardGet(d, `/api/board/asset/${clipA}/record?project=proj`);
@@ -111,4 +115,27 @@ test('plain clip labels derive from local analysis, keep file_name detail, and s
 
   assert.equal(d.store.verifyChain().ok, true);
   assert.deepEqual(d.store.rebuildViews().changed, []);
+});
+
+test('a file somebody named keeps that name in every view of the owner, and an agent never hears it', async () => {
+  // The same two clips in another film, the first in a file somebody named; macOS saw glass in it, a third sure.
+  const folder = path.join(dir, 'second');
+  await makeMedia(folder, ['clip30.mp4']);
+  fs.renameSync(path.join(folder, 'clip30.mp4'), path.join(folder, 'door shut.mp4'));
+  assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'two', folder })).status, 200);
+  await waitFor(() => d.store.listAssets('two').length === 1);
+  const id = d.store.listAssets('two')[0].id;
+  const unsure = [0, 1, 2].map((t) => ({ t, labels: [['material', 0.34], ['raw_glass', 0.33]] }));
+  d.store.observe(d.store.startRun(extractorActor('vision', 'test', '1'), 'two', { asset: id, params: {} }), [
+    { name: 'vision.frames', value: { frames: unsure } },
+    { name: 'vision.labels', value: { labels: [['material', 0.5], ['raw_glass', 0.5]] } },
+    { name: 'vision.people', value: { max: 1, frames_with_people: 2, frames: 3 } },
+  ]);
+  const row = (await boardGet(d, '/api/board/media?project=two')).json.assets[0];
+  const record = (await boardGet(d, `/api/board/asset/${id}/record?project=two`)).json;
+  const mine = loadProjectLabelContext(d.store, 'two').forAsset(d.store.getAsset(id));
+  for (const x of [row, record, mine]) assert.deepEqual([x.label, x.label_source, x.file_name], ['door shut', 'given', 'door shut.mp4']);
+  const heard = loadProjectLabelContext(d.store, 'two', { isOwner: false, seen: () => true }).forAsset(d.store.getAsset(id));
+  assert.deepEqual([heard.label, heard.label_source], ['1 person', 'analysis']);
+  assert.doesNotMatch(JSON.stringify(heard), /door|shut|glass/);
 });

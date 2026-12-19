@@ -50,6 +50,8 @@ import { folderProgress } from './ingest/owner.mjs';
 import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
 import { fileLinks, found, keptTurn } from './newest.mjs';
+import { toldApart } from './board/clip-name.js';
+import { peopleOf } from './people.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -186,8 +188,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   // Folders of a project: registered roots and distinct parent directories of local non-sequence media.
   function foldersFor(project) {
     const localPaths = new Map();
-    for (const r of db.prepare("SELECT p.asset, p.path FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path LIKE '/%' ORDER BY p.event").all(project)) {
-      if (!localPaths.has(r.asset)) localPaths.set(r.asset, path.resolve(r.path));
+    const types = new Map();
+    for (const r of db.prepare("SELECT p.asset, p.path, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path LIKE '/%' ORDER BY p.event").all(project)) {
+      if (!localPaths.has(r.asset)) { localPaths.set(r.asset, path.resolve(r.path)); types.set(r.asset, r.type); }
     }
     const dirSet = new Set();
     for (const f of store.folders(project)) {
@@ -201,8 +204,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const dirs = [...dirSet].sort((a, b) => a.localeCompare(b));
     const list = dirs.map((dir) => {
       let count = 0;
-      for (const file of localPaths.values()) if (inFolder(file, dir)) count++;
-      return { id: folderIdOf(dir), path: dir, name: path.basename(dir) || dir, count };
+      const kinds = {};
+      for (const [asset, file] of localPaths) if (inFolder(file, dir)) { count++; kinds[types.get(asset)] = (kinds[types.get(asset)] ?? 0) + 1; }
+      return { id: folderIdOf(dir), path: dir, name: path.basename(dir) || dir, count, kinds };
     });
     return { list, localPaths };
   }
@@ -283,11 +287,20 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     }
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
     const profiles = projectClipProfiles(store, project, OWNER_READER);
+    // What each is called where there is little room. An entry of Final Cut's and its file are one clip,
+    // and so are all its files.
+    const told = (rows) => {
+      const { canonicalOf } = copyIndexOf(store, project);
+      const clip = (r) => { const id = r.file ?? r.asset.id; return `${canonicalOf.get(id) ?? id} ${r.label}`; };
+      const short = toldApart([...new Map(rows.map((r) => [clip(r), { ...r, id: clip(r) }])).values()]);
+      for (const r of rows) r.label_short = r.label_source === 'filename' ? null : short.get(clip(r)) ?? null;
+      return rows;
+    };
     return {
       folderList,
       people: profiles.people,
       faceClustering: profiles.faceClustering,
-      rows: store.listAssets(project).filter((a) => a.type !== 'sequence').flatMap((a) => {
+      rows: told(store.listAssets(project).filter((a) => a.type !== 'sequence').flatMap((a) => {
         const p = firstPath.get(a.id) ?? '';
         const library = p.startsWith('fcp://');
         if ((sources === 'files' && library) || (sources === 'library' && !library)) return [];
@@ -297,17 +310,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
           ? (p ? path.basename(p) : a.id)
           : (fcpMediaNames.get(a.id) ?? (localPath ? path.basename(localPath) : (p ? path.basename(p) : a.id)));
         const d = details.get(a.id) ?? (fileId ? details.get(fileId) ?? {} : {});
-        const labelInfo = labelCtx.forAsset(fileId && fileId !== a.id ? (store.getAsset(fileId) ?? a) : a, {
-          fileName: name,
-          place: d.place ?? null,
-          taken: d.taken ?? a.taken ?? null,
-        });
-        const directOwnerLabel = store.getAssetLabel?.(project, a.id)?.label ?? null;
-        if (directOwnerLabel && labelInfo.owner_label !== directOwnerLabel) {
-          labelInfo.label = directOwnerLabel;
-          labelInfo.label_source = 'owner';
-          labelInfo.owner_label = directOwnerLabel;
-        }
+        const labelInfo = labelCtx.forAsset(a, { fileName: name });
         const hold = store.holdOf(a.id, p || null);
         const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
         const u = uses.get(a.id) ?? { n: 0, sequences: [] };
@@ -337,7 +340,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
           moments: prof?.moments ?? [],
           analyzers: prof?.analyzers ?? {},
         }];
-      }),
+      })),
     };
   }
   // One facet's values for a row (some facets have several).
@@ -385,6 +388,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       ...(soundStatus ? { sound_status: soundStatus } : {}),
       ...(note ? { note } : {}),
       file: row.file, name: row.name, label: row.label, label_source: row.label_source, label_parts: row.label_parts, file_name: row.file_name, ...(row.owner_label ? { owner_label: row.owner_label } : {}),
+      ...(row.label_short ? { label_short: row.label_short } : {}),
       day: row.day, device: row.device, place: row.place, held: row.held,
       uses: row.uses, sequences: row.sequences, library: row.library, has: row.has,
       film: row.film, folder: row.folder, tags: row.tags,
@@ -517,17 +521,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const film = filmUses.get(id) ?? (file ? filmUses.get(file) ?? null : null);
     const tags = store.assetTags(project, id);
     const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
-    const labelInfo = labelCtx.forAsset(file && file !== id ? (store.getAsset(file) ?? asset) : asset, {
-      fileName: name,
-      place: detail('place'),
-      taken: detail('taken') ?? asset.taken ?? null,
-    });
-    const directOwnerLabel = store.getAssetLabel?.(project, id)?.label ?? null;
-    if (directOwnerLabel && labelInfo.owner_label !== directOwnerLabel) {
-      labelInfo.label = directOwnerLabel;
-      labelInfo.label_source = 'owner';
-      labelInfo.owner_label = directOwnerLabel;
-    }
+    const labelInfo = labelCtx.forAsset(asset, { fileName: name });
     const profiles = projectClipProfiles(store, project, OWNER_READER);
     const prof = profiles.clips.get(id) ?? (file ? profiles.clips.get(file) ?? null : null);
     const targetAsset = file ?? id;
@@ -537,7 +531,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       project, asset: { ...card(asset, project), ...(soundStatus ? { sound_status: soundStatus } : {}), ...(note ? { note } : {}), details: asset },
       file, name, label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, ...(labelInfo.owner_label ? { owner_label: labelInfo.owner_label } : {}),
       film, tags, paths, hold: store.holdOf(id, paths[0]?.path ?? null),
-      camera: detail('camera'), taken: detail('taken'), place: detail('place'),
+      camera: detail('camera'), taken: detail('taken'), place: detail('place'), who: peopleOf(store, project).inClip(targetAsset),
       analysis: prof ? {
         seen: prof.seen,
         people: prof.people,

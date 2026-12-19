@@ -1,6 +1,8 @@
 // The clips a view shows, asked of the media read by their ids and only for what the view shows of
 // them (src/owner-views.mjs, board-slim.mjs): a view never waits for everything found in all the
 // footage there is.
+import { calledOf } from './clip-name.js';
+
 const IDS_MOST = 120;
 
 // What is known of each clip named, by its id; one cut0 does not list is not in it. Throws as the read does.
@@ -12,6 +14,9 @@ export async function clipsById(api, project, ids, fields, more = {}) {
   return new Map((await Promise.all(asks)).flatMap((r) => (Array.isArray(r?.assets) ? r.assets : [])).map((c) => [c.id, c]));
 }
 
+// What a view says a clip is called, by the clip's id (clip-name.js); null when only the camera named it.
+// `want(ids)` asks those not asked yet and calls `changed` when they have come; `known(id)` says
+// whether it has come. One that cannot be read is not asked again, and says nothing.
 export function clipLabels({ api, project, changed }) {
   const asked = new Set();
   const labels = new Map();
@@ -21,7 +26,8 @@ export function clipLabels({ api, project, changed }) {
       if (!now.length) return;
       for (const id of now) asked.add(id);
       clipsById(api, project, now, 'label,label_source', { kind: 'video' }).then((found) => {
-        for (const id of now) labels.set(id, labelOf(found.get(id)));
+        // Undefined for a clip the project does not list.
+        for (const id of now) labels.set(id, found.has(id) ? calledOf(found.get(id)) : undefined);
         changed();
       }, () => {});
     },
@@ -30,5 +36,3 @@ export function clipLabels({ api, project, changed }) {
     get: (id) => labels.get(id) ?? null,
   };
 }
-// Undefined for a clip the project does not list.
-const labelOf = (c) => (!c ? undefined : c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);

@@ -76,7 +76,7 @@
 /* The chosen clip: large at its own shape; its words under or beside it. */
 .library .lib-large { position: absolute; }
 .library .lib-words { display: flex; flex-direction: column; overflow: hidden; }
-.library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library .lib-clip-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .library .lib-moments { display: flex; gap: 6px; margin-top: var(--gap); flex-wrap: nowrap; overflow: hidden; padding-bottom: 6px; }
 .library .lib-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
@@ -92,5 +92,5 @@
 .library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }
 .library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .library .lib-part:hover { text-decoration-color: var(--ink); }
-.library .lib-rename { width: 100%; margin: -3px 0; }
+.library .lib-rename { flex: none; width: 100%; margin: -3px 0; }
 

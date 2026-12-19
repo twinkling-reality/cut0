@@ -487,7 +487,10 @@ const wordOf = (rows) => rows.find((x) => x.word)?.word ?? null;
 function groupsOf() {
   const p = projectOf();
   const st = S.d.state;
-  const counts = p?.assets ?? {};
+  // What the film holds by kind, each clip once, and of those only what is here as a file: what the Library
+  // shows. Final Cut's entries with no file here are said apart.
+  const only = p?.no_file ?? {};
+  const counts = Object.fromEntries(Object.entries(p?.assets ?? {}).map(([k, n]) => [k, n - (only[k] ?? 0)]));
   const jobs = st?.jobs?.by_kind ?? {};
 
   // Film: its title, its premise, its Final Cut projects, its clips.
@@ -508,7 +511,8 @@ function groupsOf() {
   const found = f?.projects?.length ?? 0;
   const chosen = f?.chosen?.length ?? 0;
   film.push({ key: 'fcp', name: 'Final Cut projects', value: f ? (found ? `${chosen || 'None'} of ${found} in the film` : 'None found') : unread('film') ?? '', absent: !found });
-  const also = [counts.image ? plural(counts.image, 'still') : null, counts.audio ? plural(counts.audio, 'sound') : null].filter(Boolean);
+  const kindsOf = (x) => [x.image ? plural(x.image, 'still') : null, x.audio ? plural(x.audio, 'sound') : null].filter(Boolean);
+  const also = [...kindsOf(counts), only.video ? `${only.video} only in Final Cut` : null].filter(Boolean);
   film.push({ key: 'clips', name: 'Clips', value: st ? [String(counts.video ?? 0), ...also].join(', ') : '' });
 
   // Footage: the folders the clips come from, the layers analysed.
@@ -518,7 +522,9 @@ function groupsOf() {
   const notIn = (x) => !!x.ingest && x.ingest.state !== 'done';
   const moving = (x) => MOVING.has(x.ingest?.state);
   const leftOut = (x) => (x.ingest?.problems ?? []).filter((p) => !p.fault).reduce((s, p) => s + (p.files ?? 0), 0);
-  const isIn = (x) => [plural(x.count ?? 0, 'clip'), leftOut(x) ? `${leftOut(x)} not read` : null].filter(Boolean).join(', ');
+  // A folder's clips, and beside them its stills and sounds.
+  const holds = (x) => (x.kinds && kindsOf(x.kinds).length ? [x.kinds.video ? plural(x.kinds.video, 'clip') : null, ...kindsOf(x.kinds)] : [plural(x.count ?? 0, 'clip')]);
+  const isIn = (x) => [...holds(x), leftOut(x) ? `${leftOut(x)} not read` : null].filter(Boolean).join(', ');
   // What is wrong in it, in a word for the left list: steps that failed, or files that were not read.
   const wrongIn = (x) => { const p = x.ingest?.problems?.[0]; return notIn(x) && !moving(x) && p?.ready !== true ? { fault: true, word: p?.steps ? 'Failed' : 'Not read' } : {}; };
   const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a))).map((x) => ({
@@ -543,19 +549,21 @@ function groupsOf() {
     if (!made.length && !going && !broke) continue;
     const none = !!broke && !made.length && !going;
     const total = types.reduce((s, t) => s + (counts[t] ?? 0), 0);
+    // What it counts: clips, or files where stills or sounds are among them.
+    const inFiles = (n) => plural(n, types.some((t) => t !== 'video' && counts[t]) ? 'file' : 'clip');
     const now = made[0];
     // What it looked at and when; never the analysing program's name or version.
     const facts = [];
     if (now) facts.push(['Last run', [dayOf(now.last_time), now.runs ? plural(now.runs, 'run') : null].filter(Boolean).join(', ')]);
-    if (broke) facts.push(none ? null : ['Failed', plural(broke.clips, 'clip')], broke.reason ? ['Reason', bare(broke.reason)] : null, broke.fix ? ['Fix', bare(broke.fix)] : broke.now ? ['Now', broke.now] : null);
+    if (broke) facts.push(none ? null : ['Failed', inFiles(broke.clips)], broke.reason ? ['Reason', bare(broke.reason)] : null, broke.fix ? ['Fix', bare(broke.fix)] : broke.now ? ['Now', broke.now] : null);
     const earlier = broke ? 3 : 4;
-    for (const g of made.slice(1, earlier)) facts.push(['Earlier', [plural(g.assets, 'clip'), dayOf(g.last_time)].filter(Boolean).join(', ')]);
+    for (const g of made.slice(1, earlier)) facts.push(['Earlier', [inFiles(g.assets), dayOf(g.last_time)].filter(Boolean).join(', ')]);
     if (made.length > earlier) facts.push(['Earlier', `and ${made.length - earlier} more`]);
-    if (going) facts.push(['Now', `Analysing ${plural(going, 'clip')}${j.running ? `, ${j.running} at work` : ''}`]);
+    if (going) facts.push(['Now', `Analysing ${inFiles(going)}${j.running ? `, ${j.running} at work` : ''}`]);
     const share = shareOf(S.d.coverage?.layers?.[layer]);
     const fault = none && !broke.ready && !folders.some((x) => x.fault) && !layers.some((x) => x.fault && x.why === broke.why);
     layers.push({
-      key: `layer:${layer}`, layer, name: word, value: none ? `${plural(broke.clips, 'clip')} failed` : share ?? (now ? `${now.assets} of ${plural(total, 'clip')}` : 'Not yet'), absent: !none && (share ? share === 'None' : !now),
+      key: `layer:${layer}`, layer, name: word, value: none ? `${inFiles(broke.clips)} failed` : share ?? (now ? `${now.assets} of ${inFiles(total)}` : 'Not yet'), absent: !none && (share ? share === 'None' : !now),
       fault, word: fault ? 'Failed' : null, why: broke?.why, fresh: !made.length, facts: facts.filter(Boolean),
       blocked: layer === 'faces' && settingOf('vision.faces') !== true ? 'Find faces is off, so faces are not looked for again.' : null,
     });
@@ -665,7 +673,7 @@ function groupsOf() {
     alone('runs', 'Runs', runs),
     { key: 'footage', title: 'Footage', parts: [
       { key: 'folders', name: 'Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
-      { key: 'analysed', name: 'Analysed', read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') },
+      { key: 'analysed', name: 'Analysed', uncounted: true, read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') },
     ] },
     { key: 'connected', title: 'Connections', parts: [
       { key: 'chats', name: 'Chats', read: 'chats', ...chats },
@@ -751,15 +759,19 @@ function draw() {
   frameBar(P.commands, lay.fr, commandsOf(cur), command);
 }
 
+// The groups as the left list takes them (groups.js): each a heading, its parts set in under it, each with
+// the number of things it names, counted once its read is in. A heading has no number: what is under it
+// is of several kinds, and how many settings there are tells nobody anything. A group of one part is its
+// heading alone.
 // What is wrong is said by the part, in its own word; its heading says only that there is a fault.
 // A part with no rows and nothing to add is pale, and the keys pass over it.
 const countOf = (x) => (x.read && !S.d[x.read] ? null : x.rows.length);
 function groupsData() {
   const sections = S.groups.map((g) => {
     const counts = g.parts.map(countOf);
-    const strip = { key: g.key, heading: g.title, count: counts.includes(null) ? null : counts.reduce((a, b) => a + b, 0), fault: g.parts.some((x) => x.word) ? 'Fault' : null };
+    const strip = { key: g.key, heading: g.title, fault: g.parts.some((x) => x.word) ? 'Fault' : null };
     if (g.parts.length === 1) return { ...strip, alone: true };
-    return { ...strip, rows: g.parts.map((x, i) => ({ key: x.key, text: x.name, count: counts[i], fault: x.word, pale: counts[i] === 0 && !x.last, skip: counts[i] === 0 && !x.last })) };
+    return { ...strip, rows: g.parts.map((x, i) => ({ key: x.key, text: x.name, count: x.uncounted ? null : counts[i], fault: x.word, pale: counts[i] === 0 && !x.last, skip: counts[i] === 0 && !x.last })) };
   });
   return { sections, open: groupOf(S.open)?.key ?? null, chosen: S.open };
 }

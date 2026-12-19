@@ -1,7 +1,10 @@
 // What the numbers of a version say in words: how long somebody, a place or a thing is in it beside the
 // version before, and what stands out in it. Numbers alone, never whether that is good: that is for the
 // agent and the owner to think about.
+import { whoIs } from './board/label-words.js';
 import { GENERIC_VISION } from './clip-labels.mjs';
+
+export { whoIs };
 
 const MOST_PEOPLE = 6;
 const MOST_OTHER = 3;
@@ -16,7 +19,6 @@ export function lasting(s) {
   return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min${n % 60 ? ` ${n % 60} s` : ''}`;
 }
 const clock = (s) => `${Math.floor(Math.floor(s) / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
-export const whoIs = (row) => row.name ?? (/^person-\d+$/.test(row.id) ? `Person ${row.id.slice(7)}` : row.label);
 // Words the picture reader has for nearly everything: true, and no news to anybody.
 const NO_NEWS = new Set([...GENERIC_VISION, 'clothing', 'land', 'liquid', 'material', 'wood_processed']);
 const news = (row) => !NO_NEWS.has(String(row.id).replaceAll('-', '_'));

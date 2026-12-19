@@ -1439,15 +1439,7 @@ export function explainClip(store, project, { clip, version = null, reader = OWN
   if (reader.owner && !detail.withheld && detail.asset) {
     const aObj = store.getAsset(detail.asset);
     if (aObj) {
-      const pRow = store.assetPaths(detail.asset, project)[0]?.path ?? null;
-      const fName = pRow ? pRow.split('/').pop() : detail.asset;
-      const obsPlace = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.place' ORDER BY event DESC LIMIT 1").get(project, detail.asset);
-      const obsTaken = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1").get(project, detail.asset);
-      let place = null; let taken = aObj.taken ?? null;
-      try { if (obsPlace?.value) place = JSON.parse(obsPlace.value); } catch { /* ignore */ }
-      try { if (obsTaken?.value) taken = JSON.parse(obsTaken.value); } catch { /* ignore */ }
-      const labelCtx = loadProjectLabelContext(store, project, { isOwner: true });
-      const info = labelCtx.forAsset(aObj, { fileName: fName, place, taken });
+      const info = loadProjectLabelContext(store, project, { isOwner: true }).forAsset(aObj);
       enriched = { ...detail, label: info.label, label_source: info.label_source, label_parts: info.label_parts, file_name: info.file_name };
     }
   }

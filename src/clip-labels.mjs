@@ -1,8 +1,14 @@
+// What a clip is called, made in one place for every view and for what an agent hears: the owner's own
+// name for it (hash-chained `asset_label` events), else the name somebody gave its file, else what is
+// in it, where, who and when, from words cut0 was sure of, else the camera's file name. What a name
+// looks like and how a view shortens one is in board/clip-name.js. Strictly local.
 import { singleLine } from './refusal.mjs';
 import { partOfDay } from './local-time.mjs';
 import { underHold } from './holds.mjs';
 import { peopleOf, namesFor } from './people.mjs';
 import { labelKey, plainLabel, plainLabels } from './board/label-words.js';
+import { givenName, nameOfParts } from './board/clip-name.js';
+import { fileLinks, forgettable } from './newest.mjs';
 import {
   CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, LABEL_MAX,
   checkAssetLabelInput, applyAssetLabels, clipLabelStore,
@@ -12,9 +18,9 @@ export { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, checkAssetLabelI
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const GENERIC_VISION = new Set([
-  'adult', 'blue', 'day', 'daylight', 'environment', 'event', 'human', 'indoor', 'interior',
-  'landscape', 'light', 'nature', 'object', 'outdoor', 'people', 'person', 'scene', 'scenery',
-  'sky', 'structure', 'view',
+  'adult', 'blue', 'clothing', 'conveyance', 'day', 'daylight', 'daytime', 'environment', 'event', 'human',
+  'indoor', 'interior', 'land', 'landscape', 'light', 'material', 'nature', 'object', 'outdoor', 'people',
+  'person', 'portal', 'scene', 'scenery', 'sky', 'structure', 'view',
 ]);
 const PLACE_VISION = new Set([
   'airport', 'backyard', 'balcony', 'bar', 'barn', 'bathroom', 'bay', 'beach', 'bedroom', 'bridge',
@@ -30,11 +36,39 @@ const PLACE_VISION = new Set([
   'terrace', 'theater', 'town', 'trail', 'train_station', 'tunnel', 'valley', 'village', 'volcano',
   'waterfall', 'waterfront', 'woods', 'yard',
 ]);
+// Words for what is around a thing rather than the thing, and words that are a whole drawer of things:
+// said only where nothing nearer is seen. Those in GENERIC_VISION are never said alone.
+const WIDE_VISION = new Set([
+  'animal', 'automobile', 'blue_sky', 'canine', 'cloud', 'cloudy', 'consumer_electronics', 'container', 'drink', 'feline',
+  'food', 'footwear', 'furniture', 'headgear', 'machine', 'mammal', 'musical_instrument', 'optical_equipment', 'plant',
+  'sport', 'sun', 'tool', 'vehicle', 'water',
+]);
 const PERSON_FACT_KINDS = new Set(['person', 'people', 'character', 'subject', 'speaker']);
 const PLACE_FACT_KINDS = new Set(['place', 'location', 'setting', 'venue', 'scene_place', 'landmark']);
 const WHAT_FACT_KINDS = new Set(['moment', 'action', 'event', 'object', 'prop', 'payoff', 'peak']);
 
-const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+// Sure of a word: more likely right than not in the pictures that show it, and in enough of the clip's
+// pictures (one is read each second) to be what the clip is of.
+const SURE = 0.5;
+const ENOUGH = 0.2;
+// Pictures as read (vision.frames, each with labels [word, how sure]) -> the words cut0 is sure of,
+// [[word, how sure]], those that fill the clip most first. A word counts once for its two names.
+export function sureOf(frames) {
+  const list = Array.isArray(frames) ? frames : [];
+  const by = new Map();
+  for (const f of list) {
+    const here = new Map();
+    for (const l of Array.isArray(f?.labels) ? f.labels : []) {
+      const [word, sure] = Array.isArray(l) ? l : [l?.label, l?.score];
+      if (typeof word !== 'string' || !word.trim() || !Number.isFinite(Number(sure))) continue;
+      const key = labelKey(word);
+      here.set(key, Math.max(here.get(key) ?? 0, Number(sure)));
+    }
+    for (const [key, sure] of here) { const e = by.get(key) ?? { n: 0, sum: 0 }; e.n++; e.sum += sure; by.set(key, e); }
+  }
+  return [...by].filter(([, e]) => e.sum / e.n >= SURE && e.n / list.length >= ENOUGH)
+    .sort((a, b) => b[1].sum - a[1].sum || a[0].localeCompare(b[0])).map(([key, e]) => [key, Math.round((e.sum / e.n) * 1000) / 1000]);
+}
 
 export function formatTakenWhen(taken) {
   const raw = typeof taken === 'string' ? taken : (typeof taken?.time === 'string' ? taken.time : (typeof taken?.day === 'string' ? taken.day : null));
@@ -63,22 +97,24 @@ export function buildClipLabel({
   taken = null,
   ownerLabel = null,
   fileName = null,
+  otherNames = [],
   assetId = null,
 } = {}) {
   const file_name = fileName || assetId || '';
+  // What was seen, the most of it first: [[word, how sure], ...] (sureOf) or [{label, score}, ...]. What
+  // is not sure is no name.
   const normVis = [];
   for (const item of Array.isArray(visionLabels) ? visionLabels : []) {
     const raw = Array.isArray(item) ? item[0] : item?.label;
     const score = Array.isArray(item) ? Number(item[1]) : Number(item?.score ?? 1);
     if (typeof raw !== 'string' || !raw.trim()) continue;
-    if (Number.isFinite(score) && score < 0.3) continue;
+    if (Number.isFinite(score) && score < SURE) continue;
     const key = labelKey(raw);
     const twin = normVis.find((v) => v.key === key); // two names for one thing
     const s = Number.isFinite(score) ? score : 1;
     if (twin) twin.score = Math.max(twin.score, s);
     else normVis.push({ key, text: plainLabel(key), score: s });
   }
-  normVis.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 
   // Where: explicit place fact -> owner place_name -> meta.place name/label -> top Vision place label.
   let where = null;
@@ -101,16 +137,15 @@ export function buildClipLabel({
   if (typeof whatFact === 'string' && whatFact.trim()) {
     what = singleLine(whatFact, 60);
   } else {
-    const specific = normVis.filter((v) => v.key !== whereKey && !PLACE_VISION.has(v.key) && !GENERIC_VISION.has(v.key));
+    const telling = normVis.filter((v) => v.key !== whereKey && !PLACE_VISION.has(v.key) && !GENERIC_VISION.has(v.key));
+    const near = telling.filter((v) => !WIDE_VISION.has(v.key));
+    const specific = near.length ? near : telling.slice(0, 1);
     if (specific.length) {
       what = specific.slice(0, 2).map((v) => v.text).join(' and ');
     } else if (typeof speechSnippet === 'string' && speechSnippet.trim()) {
       what = `"${singleLine(speechSnippet, 48)}"`;
     } else if (type === 'audio' && Array.isArray(soundEvents) && soundEvents.length) {
       what = plainLabels(soundEvents).slice(0, 2).join(' and ');
-    } else if (!where && normVis.length) {
-      const nonPlace = normVis.find((v) => !PLACE_VISION.has(v.key));
-      if (nonPlace) what = nonPlace.text;
     }
   }
 
@@ -138,26 +173,12 @@ export function buildClipLabel({
     };
   }
 
-  const segments = [];
-  if (what && where && what.toLowerCase() !== where.toLowerCase()) {
-    segments.push(`${capFirst(what)} at ${where}`);
-  } else if (what) {
-    segments.push(capFirst(what));
-  } else if (where) {
-    segments.push(capFirst(where));
-  }
-  if (who) segments.push(segments.length ? who : capFirst(who));
-  if (when) segments.push(when);
+  // The name somebody gave the file says it better than anything cut0 sees in it.
+  const given = [fileName, ...otherNames].map(givenName).find(Boolean);
+  if (given) return { label: singleLine(given, LABEL_MAX), label_source: 'given', label_parts, file_name, owner_label: null };
 
-  if (segments.length) {
-    return {
-      label: singleLine(segments.join(', '), LABEL_MAX),
-      label_source: 'analysis',
-      label_parts,
-      file_name,
-      owner_label: null,
-    };
-  }
+  const seen = nameOfParts(label_parts);
+  if (seen) return { label: singleLine(seen, LABEL_MAX), label_source: 'analysis', label_parts, file_name, owner_label: null };
 
   return {
     label: file_name || (type === 'image' ? 'Still' : type === 'audio' ? 'Audio' : 'Clip'),
@@ -177,23 +198,54 @@ function cleanSpeechSnippet(raw) {
   return (sp > 20 ? cut.slice(0, sp) : cut).trim();
 }
 
+// The words cut0 is sure of, by the observation they come from: what was seen once is not read again.
+const sure = forgettable();
+
+// What the clips of a project are called, for one reader: everything a name is made of is read here, so
+// that whoever asks gets the same name. `forAsset` takes a clip, or Final Cut's entry for one, which is
+// called as its file is. An agent's names leave out what it may not know: a file's name, where the
 export function loadProjectLabelContext(store, project, { isOwner = true, seen = () => true, speechSeen = () => false } = {}) {
   const reader = { owner: isOwner, seen };
   const db = store.db;
-  const obsNames = ['vision.labels', 'vision.people', 'sound.windows'];
+  const obsNames = ['vision.labels', 'vision.people', 'sound.windows', ...(isOwner ? ['fcp.name', 'meta.place'] : []), 'meta.taken'];
   const facesEnabled = store.settingOf(project, 'vision.faces') === true;
   const allowSpeech = isOwner || speechSeen(project);
   const qs = obsNames.map(() => '?').join(', ');
   const obsByAsset = new Map();
-  for (const r of db.prepare(`SELECT asset, name, value FROM observations
+  for (const r of db.prepare(`SELECT asset, name, value, class FROM observations
     WHERE project = ? AND asset IS NOT NULL AND name IN (${qs})
     ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC`).all(project, ...obsNames)) {
+    if (!isOwner && !seen(project, r.class)) continue;
     let m = obsByAsset.get(r.asset);
     if (!m) { m = new Map(); obsByAsset.set(r.asset, m); }
     if (!m.has(r.name)) {
       try { m.set(r.name, JSON.parse(r.value)); } catch { /* ignore */ }
     }
   }
+
+  // Which picture-by-picture reading is the newest of each clip, and what it was sure of.
+  const framesOf = new Map();
+  for (const r of db.prepare(`SELECT asset, id FROM observations WHERE project = ? AND asset IS NOT NULL AND name = 'vision.frames'
+    ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC`).all(project)) if (!framesOf.has(r.asset)) framesOf.set(r.asset, r.id);
+  const framesAt = db.prepare('SELECT value FROM observations WHERE id = ?');
+  if (!sure.has(db)) sure.set(db, new Map());
+  const seenIn = (asset, hold) => {
+    const id = framesOf.get(asset);
+    if (!id) return null;
+    const read = () => { try { return JSON.parse(framesAt.get(id)?.value ?? 'null')?.frames ?? []; } catch { return []; } };
+    if (hold) return sureOf(underHold({ name: 'vision.frames', about: null, value: { frames: read() } }, hold)?.value?.frames ?? []);
+    const known = sure.get(db);
+    if (!known.has(id)) known.set(id, sureOf(read()));
+    return known.get(id);
+  };
+
+  // Every clip's file, and for the owner the names it goes by there and in Final Cut Pro.
+  const fileAt = new Map();
+  for (const r of db.prepare("SELECT asset, path FROM asset_paths WHERE project = ? AND path NOT LIKE 'fcp://%' ORDER BY event").all(project)) if (!fileAt.has(r.asset)) fileAt.set(r.asset, r.path);
+  const { newest: fileOfEntry } = fileLinks(store, project);
+  const entriesOf = new Map();
+  if (isOwner) for (const [entry, file] of fileOfEntry) if (file && file !== entry) entriesOf.set(file, [...(entriesOf.get(file) ?? []), entry]);
+  const inFinalCut = (id) => { const n = obsByAsset.get(id)?.get('fcp.name'); return (n?.of ?? 'media') === 'media' && typeof n?.name === 'string' && n.name ? n.name.split('/').pop() : null; };
 
   // First clean spoken line per asset from newest speech.text run (hold-safe).
   const speechByAsset = new Map();
@@ -223,6 +275,8 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
   const personNames = namesFor(store, project, reader);
   const placeNames = store.placeNameMap?.(project) ?? new Map();
 
+  // Named people by asset from vision.faces (when enabled and person names exist), of the clips that are
+  // surely theirs.
   const peopleByAsset = new Map();
   const addPerson = (assetId, name) => {
     if (!name) return;
@@ -231,7 +285,7 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
     if (!arr.includes(name)) arr.push(name);
   };
   if (facesEnabled && personNames.size > 0) {
-    for (const p of peopleOf(store, project).seenBy(reader)) for (const aid of p.assets) addPerson(aid, personNames.get(p.id)?.name);
+    for (const p of peopleOf(store, project).seenBy(reader)) for (const c of p.clips) if (!c.likely) addPerson(c.asset, personNames.get(p.id)?.name);
   }
 
   // Active range facts enrich who/where/what.
@@ -257,12 +311,19 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
   }
 
   return {
-    forAsset(asset, { fileName = null, place = null, taken = null } = {}) {
-      const aid = asset?.id ?? asset;
+    forAsset(asset, { fileName = null } = {}) {
+      const asked = asset?.id ?? asset;
+      const file = fileAt.has(asked) ? null : fileOfEntry.get(asked);
+      const aid = file && fileAt.has(file) ? file : asked;
       const am = obsByAsset.get(aid);
-      const vl = am?.get('vision.labels')?.labels ?? [];
+      const hold = isOwner ? null : store.heldOf?.(aid) ?? null;
+      const vl = seenIn(aid, hold) ?? am?.get('vision.labels')?.labels ?? [];
       const vp = am?.get('vision.people')?.max ?? 0;
       const sw = am?.get('sound.windows');
+      const place = isOwner ? am?.get('meta.place') ?? null : null;
+      const taken = am?.get('meta.taken') ?? (aid === asked ? asset?.taken : null) ?? store.getAsset(aid)?.taken ?? null;
+      const onDisk = isOwner && fileAt.has(aid) ? fileAt.get(aid).split('/').pop() : null;
+      const names = isOwner ? [onDisk, ...[asked, ...(entriesOf.get(aid) ?? [])].map(inFinalCut)].filter(Boolean) : [];
       const soundEvents = [];
       if (sw && Array.isArray(sw.windows)) {
         const counts = new Map();
@@ -272,7 +333,8 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
         }
         for (const [k] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 2)) soundEvents.push(k);
       }
-      const ol = ownerLabels.get(aid);
+      // A name the owner gave the entry itself is the entry's.
+      const ol = ownerLabels.get(asked) ?? ownerLabels.get(aid);
       const ownerLabel = ol && (isOwner || seen(project, ol.class)) ? ol.label : null;
       const cell = place && Number.isFinite(place.lat) && Number.isFinite(place.lon)
         ? `${place.lat.toFixed(1)},${place.lon.toFixed(1)}`
@@ -290,10 +352,11 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
         placeName,
         placeFact: placeFactByAsset.get(aid) ?? null,
         whatFact: whatFactByAsset.get(aid) ?? null,
-        taken: taken ?? asset?.taken ?? null,
+        taken,
         ownerLabel,
-        fileName,
-        assetId: aid,
+        fileName: fileName ?? names[0] ?? null,
+        otherNames: names,
+        assetId: asked,
       });
     },
   };

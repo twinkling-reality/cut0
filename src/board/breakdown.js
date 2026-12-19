@@ -36,7 +36,8 @@ import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 import { clipsById } from './clips.js';
-import { spaced as words } from './label-words.js';
+import { calledOf, withoutEnding } from './clip-name.js';
+import { spaced as words, whoIs } from './label-words.js'; // labels come from the daemon in plain words
 
 // The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
 // pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
@@ -85,7 +86,7 @@ const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
 const shaped = (x) => x?.[0] > 0 && x?.[1] > 0;
 const shapeOf = (x) => (shaped(x) ? x[0] / x[1] : 16 / 9);
 // The two sides and the three kinds as the presence read names them, and as the screen says them.
-const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not in the film' }];
+const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not used' }];
 const KINDS = [
   { kind: 'people', title: 'People', many: 'people' },
   { kind: 'objects', title: 'Things', many: 'things' },
@@ -215,8 +216,7 @@ async function readSongs(me) {
     const names = new Map();
     try {
       for (const [id, c] of await clipsById(me.api, me.project, [...by.keys()], 'label,label_source,file_name,name')) {
-        const own = c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' ? c.label.trim() : '';
-        names.set(id, own || String(c.file_name ?? c.name ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').trim());
+        names.set(id, calledOf(c) ?? withoutEnding(c.file_name ?? c.name));
       }
     } catch { /* named by their numbers */ }
     me.songs = [...by.values()].map((x, i) => Object.assign(x, { label: names.get(x.id) || `Song ${i + 1}` }));
@@ -233,7 +233,9 @@ function styled() {
 
 // ---------- the read, as the view uses it ----------
 
-const nameOf = (kind, item) => (kind === 'people' ? item.name ?? null : words(item.label) || item.id);
+// What one is called: a person's given name, or "Person 3" until there is one, as an agent says it; a
+// thing's or place's word (none for a place known by its coordinates alone).
+const nameOf = (kind, item) => (kind === 'people' ? whoIs(item) ?? null : item.label === null ? null : words(item.label) || item.id);
 
 // The six lists, each with how many it has and its members by time on screen, most first, where they are
 // read. After the film's places, its songs in film order, when the daemon names any.
@@ -417,7 +419,7 @@ function draw() {
 // one he opened.
 function groupsData() {
   const sections = SIDES.map(({ side, title }) => ({ key: side, heading: title, lists: B.lists.filter((x) => x.side === side) })).filter((x) => x.lists.length)
-    .map(({ key, heading, lists }) => ({ key, heading, count: lists.length, rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
+    .map(({ key, heading, lists }) => ({ key, heading, count: lists.reduce((n, l) => n + l.count, 0), rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
   return { sections, open: B.side === undefined ? B.list?.side ?? null : B.side, chosen: B.list?.key ?? null };
 }
 function pressGroups(next) {
@@ -511,6 +513,8 @@ function drawGrid() {
       el.addEventListener('click', () => choose(B.list.items.findIndex((x) => x?.id === item.id)));
       B.cells.set(item.id, el);
     }
+    // Under the picture of a place with no name there is only its time: that it has none is said once, on
+    // the right.
     const name = nameOf(list.kind, item);
     const [nameEl, timeEl] = tiles ? el.lastChild.children : el.children;
     nameEl.textContent = name ?? (tiles ? '' : NO_NAME);
@@ -596,9 +600,12 @@ function drawChosen(lay, H) {
   const ww = uph ? rw - uph * src.shape - 32 : rw;
   // The words: the name, the moments, the label and value rows, then the film's parts. The field a
   // name is typed in is kept from one drawing to the next, so what is typed stays.
-  const asks = kind === 'people' && !name && item.who_is === true;
-  if (B.renaming?.id === item.id) B.renaming.el ??= h('input', { class: 'field in-row bd-rename', type: 'text', value: B.renaming.typed ?? name ?? '', placeholder: asks ? WHO : 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' });
-  const kids = [B.renaming?.id === item.id ? B.renaming.el : asks ? h('button', { class: 'field in-row bd-who', type: 'button', text: WHO, onclick: startName }) : h('p', { class: `bd-name${name ? '' : ' bd-pale'}`, text: name ?? NO_NAME })];
+  const asks = kind === 'people' && !item.name && item.who_is === true;
+  const typing = B.renaming?.id === item.id;
+  if (typing) B.renaming.el ??= h('input', { class: 'field in-row bd-rename', type: 'text', value: B.renaming.typed ?? item.name ?? '', placeholder: asks ? WHO : 'Name', maxlength: '160', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' });
+  const kids = typing && !asks ? [B.renaming.el] : [h('p', { class: `bd-name${name ? '' : ' bd-pale'}`, text: name ?? NO_NAME })];
+  // Asked under what they are called until then; there the name is typed too.
+  if (asks) kids.push(typing ? B.renaming.el : h('button', { class: 'field in-row bd-who', type: 'button', text: WHO, onclick: startName }));
   // Names he gave that are on nobody yet (people.mjs openNames): one press says it is them.
   if (asks && !B.renaming?.alike && B.sum.names_open?.length) kids.push(h('div', { class: 'bd-offers', 'aria-label': 'Names you gave before' }, ...B.sum.names_open.slice(0, OFFERED).map((x) => h('button', { type: 'button', text: x, onclick: () => { startName(); B.renaming.typed = x; saveName(x); } }))));
   if (n) {

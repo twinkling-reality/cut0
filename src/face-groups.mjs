@@ -264,6 +264,7 @@ export const faceRules = (finer) => (finer
 // (using box-size and capture-quality weighting) so head turns do not shatter one shot into many
 // people. Stage 2 clusters tracks across clips with a same-frame cannot-link constraint so two
 // spansOf(asset, times): the seconds of a clip that looks at these times stand for (seen-spans.mjs).
+// The number it gives a group is the cluster's; without one it is the cluster's place.
 export function clusterFaceDetections(detections, {
   threshold = DEFAULT_THRESHOLD,
   trackGapS = TRACK_GAP_S,
@@ -324,7 +325,7 @@ export function clusterFaceDetections(detections, {
     || String(a.asset).localeCompare(String(b.asset))
     || ((a.items[0]?.t ?? 0) - (b.items[0]?.t ?? 0))
   ));
-  const groups = groupTracks(tracks, { threshold, average });
+  const groups = mostSeen(groupTracks(tracks, { threshold, average }), (of) => of.flatMap((tr) => tr.items));
 
   const enriched = (arrange?.(groups) ?? groups.map((of) => ({ tracks: of }))).map(({ tracks: of, ...more }) => {
     const cl = { tracks: of, items: of.flatMap((tr) => tr.items), centroid: centroidOf(of) };
@@ -362,17 +363,17 @@ export function clusterFaceDetections(detections, {
       clips,
       appearances,
       ...more,
-      _first: `${appearances[0]?.asset ?? ''}:${String(appearances[0]?.t ?? 0).padStart(10, '0')}`,
     };
   });
-  enriched.sort((a, b) => (
-    b.asset_count - a.asset_count
-    || b.appearance_count - a.appearance_count
-    || a._first.localeCompare(b._first)
-  ));
+  return mostSeen(enriched, (cl) => cl.appearances).map(({ number, ...cl }, idx) => ({ id: `person-${number ?? idx + 1}`, ...cl }));
+}
 
-  return enriched.map((cl, idx) => {
-    const { _first, ...rest } = cl;
-    return { id: `person-${idx + 1}`, ...rest };
+// Those in the most clips first, then those seen most often, then by the first clip and time.
+function mostSeen(list, looksOf) {
+  const before = (a, b) => String(a.asset).localeCompare(String(b.asset)) || a.t - b.t;
+  const ranked = list.map((x) => {
+    const looks = looksOf(x);
+    return { x, clips: new Set(looks.map((l) => l.asset)).size, looks: looks.length, first: looks.reduce((a, b) => (before(b, a) < 0 ? b : a)) };
   });
+  return ranked.sort((a, b) => b.clips - a.clips || b.looks - a.looks || before(a.first, b.first)).map((r) => r.x);
 }

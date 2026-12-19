@@ -148,6 +148,27 @@ test('two the owner gave two names are never one, whatever comes in between them
   f.store.close();
 });
 
+test('nobody else gets another number when somebody is named, joined or parted', () => {
+  const f = film('numbers');
+  const twin = face(1, 0.55);
+  const [a, b, c, d] = [f.clip(Array(6).fill([ANN])), f.clip(Array(4).fill([BEN])), f.clip(Array(3).fill([CAS])), f.clip([[face(0, 0, 0, 1)], [face(0, 0, 0, 1)]])];
+  const e = f.clip([[twin]]);
+  const numbers = () => Object.fromEntries(people(f).map((p) => [p.id, p.assets]));
+  assert.deepEqual(numbers(), { 'person-1': [a, e], 'person-2': [b], 'person-3': [c], 'person-4': [d] });
+  f.do('name_person', { person: 'person-3', name: 'Cas' });
+  assert.deepEqual(Object.keys(numbers()), ['person-1', 'person-2', 'person-3', 'person-4']);
+  // Cas is seen more than Ben now, and Ben stays the second. The higher number is nobody's.
+  f.do('join_people', { person: 'person-4', with: 'person-3' });
+  assert.deepEqual(numbers(), { 'person-1': [a, e], 'person-3': [c, d], 'person-2': [b] });
+  // Somebody taken out of the first is a new one, after all there were.
+  f.do('part_person', { person: 'person-1', asset: e });
+  assert.deepEqual(numbers(), { 'person-1': [a], 'person-3': [c, d], 'person-2': [b], 'person-5': [e] });
+  // Every read says the same one.
+  const agents = presenceOfProject(f.store, 'film', { reader: other }).unused.people.map((p) => p.id);
+  assert.deepEqual(agents.sort(), ['person-1', 'person-2', 'person-3', 'person-5']);
+  f.store.close();
+});
+
 test('a number that is no longer anybody is refused, and a name whose face is held goes with it', () => {
   const f = film('gone');
   const a = f.clip([[ANN], [ANN]]);
@@ -290,7 +311,8 @@ test('a name somebody has already is asked back once: the same person, or two of
   assert.throws(() => f.do('name_person', { person: 'person-2', name: 'ann ' }), /somebody in this film already/);
   f.do('name_person', { person: 'person-2', name: 'ann', same: true });
   assert.deepEqual(called(f), { Ann: [a, b] });
-  f.do('name_person', { person: 'person-2', name: 'Ann', same: false });
+  // The third is still the third.
+  f.do('name_person', { person: 'person-3', name: 'Ann', same: false });
   assert.deepEqual(people(f).map((p) => [p.name?.name, p.assets]), [['Ann', [a, b]], ['Ann', [c]]]);
   f.store.close();
 });

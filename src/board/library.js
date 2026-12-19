@@ -21,7 +21,8 @@ import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 import { clipsById } from './clips.js';
-import { plainLabels, spaced as words } from './label-words.js';
+import { calledOf, nameIn, nameOf } from './clip-name.js';
+import { plainLabels, spaced as words, whoIs } from './label-words.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
@@ -60,8 +61,6 @@ const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '
 
 // A clip's shape, width over height, from the media read; 16 by 9 when it is not given.
 const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
-const labelOf = (c) => (c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
-const nameOf = (c) => (c?.told === false ? '' : labelOf(c) ?? c?.file_name ?? c?.name ?? c?.id ?? '');
 const usedOf = (c) => !!c?.used;
 const has = (c, name) => !!c.has?.includes(name);
 
@@ -71,7 +70,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   if (L || !project) return;
   L = {
     api, project, title, film, goPart, closed,
-    clips: [], byId: new Map(), total: 0, needs: new Map(), told: false, sum: null, people: [], said: '',
+    clips: [], byId: new Map(), needs: new Map(), told: false, sum: null, people: [], said: '',
     open: 'seen', narrow: {}, seen: [], sound: null, best: null, delivery: null,
     list: [], chosen: 0, focus: 'grid', gcur: null, rowAt: new Map(), unfolded: null,
     q: '', results: null, rchosen: 0, searching: false,
@@ -101,7 +100,6 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     me.byId = new Map(clips.map((c) => [c.id, c]));
     // Another file of a clip is found by its own id and shown as the clip.
     for (const c of clips) for (const id of other.get(c.id) ?? []) me.byId.set(id, c);
-    me.total = clips.length;
     refilter();
     // The first clips drawn are drawn whole.
     me.lay = layoutOf(innerWidth, innerHeight);
@@ -182,7 +180,7 @@ function clipsIn(r, files) {
 // What is shown of a clip beyond its place in the list (its name, its length, its pictures) is asked when
 // it comes into view, with some rows on each side of it, one read at a time and at most TOLD_MOST in it;
 // until it is told a clip stands at its own shape, waiting for its picture.
-const TOLD = 'label,label_source,file_name,name,url,poster,duration,day,device,film,width,height';
+const TOLD = 'label,label_source,label_short,file_name,name,url,poster,duration,day,device,film,width,height';
 const TOLD_MOST = 120;
 const AHEAD = 4;
 const FAR = 8;
@@ -198,7 +196,8 @@ async function tell(me) {
   me.needs.clear();
   try {
     const known = await clipsById(me.api, me.project, batch.map((c) => c.id), TOLD);
-    for (const c of batch) Object.assign(c, known.get(c.id), { told: true });
+    // A name given or taken back since is the whole of it, shorter forms too.
+    for (const c of batch) Object.assign(c, { label_short: null }, known.get(c.id), { told: true }, known.has(c.id) ? { labeled: !!calledOf(known.get(c.id)) } : {});
   } finally { me.telling = false; }
 }
 // After a drawing: what it found wanting is asked, and drawn when it comes.
@@ -263,6 +262,9 @@ async function searchIds(q, kind) {
 
 // ---------- the groups: ways to narrow ----------
 
+// Each group's rows, each with its number and what it counts: a time on screen, or clips, those with the
+// other groups' narrowing applied.
+const inClips = (n) => plural(n, 'clip');
 function groupsOf() {
   const n = L.narrow;
   const others = (key) => L.clips.filter((c) => keep(c, key));
@@ -276,22 +278,24 @@ function groupsOf() {
     rows: L.seen.map((s) => ({ key: s.label, text: s.label, count: span(s.seconds), on: n.seen?.key === s.label,
       pick: async () => { s.ids ??= await searchIds(s.label, 'vision').catch(() => null); return s.ids && { key: s.label, ids: s.ids }; } })),
   });
+  // PEOPLE: each face cut0 holds, its still and its time on screen, and its name ("Person 3" until one is
+  // given); R names the one in hand. How many, and how many named, said once under the title.
   const people = L.people;
   const named = L.sum?.named ?? 0;
   groups.push({
     key: 'people', title: 'People',
     empty: !L.sum ? null : !L.sum.vision_faces_enabled ? 'Find faces is off' : people.length ? null : 'Not analysed yet',
     head: people.length ? (named ? `${named} named` : 'None named yet') : null,
-    rows: Array.from(people, (p, i) => (p ? { key: p.id, person: p, text: p.name ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true })),
+    rows: Array.from(people, (p, i) => (p ? { key: p.id, person: p, text: whoIs(p) ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true })),
   });
   groups.push({
     key: 'said', title: 'Said',
     empty: L.clips.length && !analysed('speech.text') ? 'Not analysed yet' : null,
     rows: [
-      { key: 'with', text: 'With speech', count: count('said', (c) => has(c, 'speech.text')), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
-      { key: 'without', text: 'Without speech', count: count('said', (c) => !has(c, 'speech.text')), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: (c) => !has(c, 'speech.text') }) },
+      { key: 'with', text: 'With speech', count: inClips(count('said', (c) => has(c, 'speech.text'))), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
+      { key: 'without', text: 'Without speech', count: inClips(count('said', (c) => !has(c, 'speech.text'))), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: (c) => !has(c, 'speech.text') }) },
       // Said to the camera, and in the background (speech-meta.mjs: timings only, no words).
-      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: count('said', (c) => inAny(c, L.delivery[key])), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
+      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: inClips(count('said', (c) => inAny(c, L.delivery[key]))), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
     ],
   });
   // SOUND: music heard, from the sound search. Listed only once it can narrow (or to say it is not
@@ -300,7 +304,7 @@ function groupsOf() {
   if (soundEmpty || L.sound?.size) {
     groups.push({
       key: 'sound', title: 'Sound', empty: soundEmpty,
-      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: L.clips.filter((c) => inAny(c, L.sound)).length, on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
+      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: inClips(count('sound', (c) => inAny(c, L.sound))), on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
     });
   }
   // TAKEN: by day, in date order, for the clips whose date taken cut0 read (a clip's day in the
@@ -310,7 +314,7 @@ function groupsOf() {
   groups.push({
     key: 'taken', title: 'Taken',
     empty: L.clips.length && !days.size && !n.taken ? 'Not analysed yet' : null,
-    rows: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => ({ key: d, text: dayName(d) ?? d, count: k, on: n.taken?.key === d, pick: () => ({ key: d, test: (c) => c.day === d && has(c, 'meta.taken') }) })),
+    rows: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => ({ key: d, text: dayName(d) ?? d, count: inClips(k), on: n.taken?.key === d, pick: () => ({ key: d, test: (c) => c.day === d && has(c, 'meta.taken') }) })),
   });
   // IN THE FILM: used, not used, and last the best unused: the clips whose strongest moments no
   // version uses (when the ledger read answers); chosen, each clip stands at its peak.
@@ -318,9 +322,9 @@ function groupsOf() {
   groups.push({
     key: 'film', title: 'In the film',
     rows: [
-      { key: 'used', text: 'Used', count: count('film', usedOf), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
-      { key: 'unused', text: 'Not used', count: count('film', (c) => !usedOf(c)), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
-      ...(best ? [{ key: 'best', text: 'Best unused', count: count('film', (c) => inAny(c, best)), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
+      { key: 'used', text: 'Used', count: inClips(count('film', usedOf)), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
+      { key: 'unused', text: 'Not used', count: inClips(count('film', (c) => !usedOf(c))), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
+      ...(best ? [{ key: 'best', text: 'Best unused', count: inClips(count('film', (c) => inAny(c, best))), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
     ],
   });
   return groups;
@@ -550,7 +554,7 @@ function draw() {
   const P = L.parts;
   // Top line: the film's name small, LIBRARY, and pale how many clips.
   const n = L.list.length;
-  const count = !L.clips.length ? '' : n === L.clips.length ? plural(L.total || n, 'clip') : `${n} of ${plural(L.total || L.clips.length, 'clip')}`;
+  const count = !L.clips.length ? '' : n === L.clips.length ? plural(n, 'clip') : `${n} of ${plural(L.clips.length, 'clip')}`;
   // The film's name as on the film, then the Library's count; the row of views says where he is.
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: L.title ?? '' }), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
   Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
@@ -576,7 +580,6 @@ function groupsData() {
   if (L.open !== L.unfolded) L.unfolded = null;
   const sections = groups.map((g) => ({
     key: g.key, heading: g.title, empty: g.empty, head: g.head, fold: ROWS_IN_GROUP, unfolded: L.unfolded === g.key,
-    count: g.empty || !g.rows.length ? null : g.rows.length,
     rows: g.rows.map((r, i) => {
       const key = `${g.key}:${r.key}`;
       L.rowAt.set(key, { g, r });
@@ -680,8 +683,10 @@ function drawGrid() {
     // At its own shape, its foot on the row's line, in the middle of its place.
     Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
     el.style.height = `${rowH - GAP}px`;
+    // Under it only a name that says something, cut down to what tells it apart where the whole of it has
+    // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right).
     const name = el.lastChild;
-    const label = labelOf(c) ?? '';
+    const label = c.told && calledOf(c) ? nameIn(c, (t) => !twoLines(t, cw).at(-1)?.endsWith('…')) : '';
     const lines = label ? twoLines(label, cw) : [];
     if (name.dataset.text !== `${label}|${cw}`) { name.replaceChildren(...lines.map((t) => h('span', { text: t }))); name.dataset.text = `${label}|${cw}`; }
     name.style.top = `${cw + 6}px`;
@@ -750,12 +755,15 @@ async function runSearch(q) {
       for (const g of r?.groups ?? []) {
         const id = g.asset?.id;
         if (!id) continue;
-        const clip = me.byId.get(id) ?? { ...g.asset, told: true, files: [id] };
+        const clip = me.byId.get(id) ?? { ...g.asset, told: false, files: [id] };
         // Found in two files of one clip: it is one result, where it was found first.
         if (me.results.rows.some((x) => x.clip === clip)) { me.results.twice = (me.results.twice ?? 0) + 1; continue; }
         me.results.rows.push({ clip, m: g.moments?.[0] ?? null });
       }
-      me.results.total = r?.assets == null ? me.results.rows.length : r.assets - (me.results.twice ?? 0);
+      // Clips are clips and sounds are sounds, also among what was found.
+      const sounds = me.results.rows.filter((x) => x.clip.type === 'audio').length;
+      const rest = (r?.assets == null ? me.results.rows.length : r.assets - (me.results.twice ?? 0)) - sounds;
+      me.results.total = [rest ? plural(rest, 'clip') : null, sounds ? plural(sounds, 'sound') : null].filter(Boolean).join(' and ');
       draw();
       if (!r?.groups?.length || offset + PAGE >= (r.assets ?? 0)) break;
     }
@@ -800,7 +808,7 @@ function drawResults() {
   const space = box.firstChild;
   const rows = L.results.rows;
   const head = space.querySelector(':scope > .lib-results-head') ?? space.appendChild(h('p', { class: 'lib-results-head' }));
-  head.textContent = L.results.said ?? (L.results.total == null ? 'Searching' : L.results.total ? `${plural(L.results.total, 'clip')} for "${L.results.q}"` : `Nothing seen or said matches "${L.results.q}"`);
+  head.textContent = L.results.said ?? (L.results.total == null ? 'Searching' : L.results.total ? `${L.results.total} for "${L.results.q}"` : `Nothing seen or said matches "${L.results.q}"`);
   space.style.height = `${rows.length * RESULT_H + 40}px`;
   const top = 30;
   const from = Math.max(0, Math.floor((box.scrollTop - top) / RESULT_H) - 1);
@@ -832,13 +840,22 @@ function drawResults() {
     const got = m?.at ? foundPicture('list', 'result', c, m.at.in_s, inView) : clipPicture('result', c, startOf(c));
     const pic = el.firstChild.firstChild;
     setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under);
-    const name = el.querySelector('.lib-result-name');
-    name.textContent = nameOf(c);
     el.querySelector('.lib-why').replaceChildren(...whyOf(m));
     el.querySelector('.lib-result-at').textContent = foundAt(c, m?.at);
     el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
     el.classList.toggle('chosen-band', i === L.rchosen && L.focus === 'results');
     if (el.parentNode !== space) space.append(el);
+    // Its name as the grid says it, in the room of its line; measured at the chosen row's weight, so that
+    // it stays the same when it is chosen.
+    const name = el.querySelector('.lib-result-name');
+    const now = `${c.told ? nameOf(c) : ''}|${w}`;
+    if (name.dataset.text !== now) {
+      name.style.fontWeight = '600';
+      const said = c.told ? nameIn(c, (t) => { name.textContent = t; return name.scrollWidth <= name.clientWidth; }) : '';
+      name.style.fontWeight = '';
+      name.textContent = said;
+      name.dataset.text = now;
+    }
   }
   for (const [i, el] of L.rows) if (!want.has(i)) { el.remove(); L.rows.delete(i); }
   fadeHead(box);
@@ -850,6 +867,8 @@ function chosenClip() {
   if (L.results) return L.results.rows[L.rchosen]?.clip ?? null;
   return L.list[L.chosen] ?? null;
 }
+// How many of those in a clip are said one by one.
+const WHO_SAID = 4;
 // What of a clip's record is shown: these observations, and not its history nor what it is made of.
 const SHOWN = ['segment.moment', 'vision.labels', 'vision.people', 'vision.faces', 'speech.text', 'sound.labels', 'loudness.summary', 'motion.summary', 'meta.taken', 'meta.camera'];
 const UNSHOWN = 'frames,.asset,.analysis,.analyzer_history,.paths,.claims,.owner_words,.steps,.links,.posts,.uses,.library,.jobs';
@@ -859,7 +878,7 @@ function recordOf(c) {
   if (r !== undefined) return r;
   L.records.set(c.id, null);
   const me = L;
-  me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), fields: 'name,about,value', without: UNSHOWN })}`)
+  me.api.read(`/api/board/asset/${encodeURIComponent(c.id)}/record?${new URLSearchParams({ project: me.project, names: SHOWN.join(','), fields: 'id,name,about,value,likely', without: UNSHOWN })}`)
     .then((rec) => { if (L === me) { me.records.set(c.id, rec ?? false); drawSoon(); } }, () => { if (L === me) { me.records.set(c.id, false); drawSoon(); } });
   return null;
 }
@@ -890,21 +909,23 @@ function stepMoment(d) {
   const before = (rec ? momentsOf(rec) : []).filter((x) => x.in <= (foundIn() ?? 0)).length;
   L.moment = d > 0 ? before : before - 1;
 }
+// The analysis as label and value rows, only those with a value, in this order: Held back and Also when he
+// holds it, Seen, People, Said, Sound, Motion, Camera, Taken, Used in, Also when there are other files of
 function rowsOf(c, rec) {
   const o = obsOf(rec);
   const rows = [];
-  const label = labelOf(rec ?? c) ?? labelOf(c);
-  rows.push(['Label', label, label ? null : 'No label yet', 'label']);
   const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
   if (seen.length) rows.push(['Seen', seen.join(', '), null, 'seen']);
   const people = o.one('vision.people');
   const faces = o.one('vision.faces');
-  if (people || faces) {
+  const who = (rec?.who ?? []).slice().sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
+  if (people || faces || who.length) {
     const most = Number(people?.max) || 0;
     const fc = Number(faces?.count) || 0;
     const parts = [most ? `Up to ${plural(most, 'person', 'people')} at once` : 'No one seen'];
     if (fc) parts.push(`${plural(fc, 'face')}, unnamed`);
-    rows.push(['People', parts.join(', '), null, 'people']);
+    const said = [...who.slice(0, WHO_SAID), ...(who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : [])].join(', ');
+    rows.push(['People', !said ? parts.join(', ') : most > 1 ? `${said}; up to ${most} at once` : said, null, 'people']);
   }
   const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
   if (lines.length) rows.push(['Said', L.factsOpen ? lines.slice(0, 2) : lines.slice(0, 1), L.factsOpen && lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
@@ -925,7 +946,7 @@ function rowsOf(c, rec) {
   const others = c.files.length - 1;
   const also = others > 0 ? [['Also', plural(others, 'copy', 'copies'), null, 'copies']] : [];
   const held = rec?.hold === true ? 'The whole clip' : Array.isArray(rec?.hold) ? rec.hold.map(([a, b]) => `${time(a)} to ${time(Math.ceil(b))}`).join(', ') : null;
-  if (held) rows.splice(1, 0, ['Held back', held, null, 'held'], ...also);
+  if (held) rows.unshift(['Held back', held, null, 'held'], ...also);
   else rows.push(...also);
   return rows;
 }
@@ -961,7 +982,7 @@ function drawChosen(lay, W, H) {
   const m = ownMoment(moments);
   const t = atBest(c) && found == null ? atOf(c) : m ? m.in : found ?? startOf(c);
   // The words: name, a small line, the moments, then the rows.
-  const kids = [h('p', { class: 'lib-clip-name', text: nameOf(c) })];
+  const kids = [L.renaming?.kind === 'clip' && L.renaming.id === c.id ? renameBox(calledOf(c) ?? '') : h('p', { class: 'lib-clip-name', text: nameOf(c) })];
   const sub = [time(c.duration)];
   if (m) sub.push(`moment ${L.moment + 1} of ${moments.length}`);
   kids.push(h('p', { class: 'lib-clip-sub', text: sub.join(', ') }));
@@ -991,8 +1012,7 @@ function drawChosen(lay, W, H) {
   L.factsMore = all.length - shown.length;
   for (const [k, v, pale, id] of shown) {
     let dd;
-    if (id === 'label' && L.renaming?.kind === 'clip' && L.renaming.id === c.id) dd = h('dd', {}, renameBox(v ?? ''));
-    else if (id === 'said') dd = h('dd', {}, ...v.map((line) => h('span', { class: 'lib-said-line', text: line })), pale ? h('span', { class: 'lib-pale', text: pale }) : null);
+    if (id === 'said') dd = h('dd', {}, ...v.map((line) => h('span', { class: 'lib-said-line', text: line })), pale ? h('span', { class: 'lib-pale', text: pale }) : null);
     else if (id === 'used') dd = h('dd', {}, ...v.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
     else dd = h('dd', { class: v ? '' : 'lib-pale', text: v ?? pale });
     dd.dataset.row = id;
@@ -1076,11 +1096,15 @@ async function saveRename(text) {
     return;
   }
   if (L !== me) return;
+  // Read again what changed: the clip's name, shown at once as typed, or the people.
   if (r.kind === 'clip') {
-    me.records.delete(r.id);
     const c = me.byId.get(r.id);
-    if (c) Object.assign(c, { label: next ?? c.file_name, label_source: next ? 'owner' : 'filename', labeled: !!next });
-  } else await readPeople(me, me.allPeople);
+    if (c && next) Object.assign(c, { label: next, label_source: 'owner', label_short: null, labeled: true });
+    if (c) { c.told = !!next; me.needs.set(c.id, c); await tell(me).catch(() => {}); }
+  } else {
+    for (const rec of me.records.values()) for (const x of rec?.who ?? []) if (x.id === r.id) x.name = next;
+    await readPeople(me, me.allPeople);
+  }
   if (L === me) draw();
 }
 
@@ -1126,7 +1150,7 @@ function twoLines(text, room) {
   const fits = (t) => { probe.textContent = t; return probe.getBoundingClientRect().width <= room; };
   const lines = [];
   let line = '';
-  const chars = [...String(text).replace(/\s+/g, ' ').trim()];
+  const chars = [...String(text).replace(/[^\S\u00a0]+/g, ' ').trim()];
   let i = 0;
   while (i < chars.length && lines.length < 2) {
     let j = i;

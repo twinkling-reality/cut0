@@ -83,8 +83,9 @@
 /* Naming: the house field (the Library's search field) at the height of a row: the key cap grey,
    the hair grey while typing, a squircle of half its height, no border. */
 .breakdown .bd-rename, .breakdown .bd-who { flex: none; width: 100%; margin: -3px 0; }
-
+/* Who somebody is, asked under what they are called until then: the field before it is typed in. */
 .breakdown .bd-who { color: var(--ink-3); text-align: left; cursor: text; }
+.breakdown .bd-name + .bd-who, .breakdown .bd-name + .bd-rename { margin-top: 5px; }
 .breakdown .bd-offers { display: flex; flex-wrap: wrap; gap: 2px var(--block); flex: none; margin: 8px 0 0; }
 .breakdown .bd-offers button { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); cursor: pointer; }
 .breakdown .bd-offers button:hover { color: var(--ink); }

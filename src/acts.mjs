@@ -28,7 +28,7 @@ import { ACT_KINDS, FEWEST_ACTS, actsIn, lengthsOf } from './act-records.mjs';
 import { inPlaceOf, keepsOf, holdingOf, OWNER_READER } from './keeps.mjs';
 import { matchShots, changesOf, removedOf } from './work-folders/changes.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
-import { buildClipLabel } from './clip-labels.mjs';
+import { buildClipLabel, sureOf } from './clip-labels.mjs';
 import { canSeeClass, canSeeSpeech, cleanLabel, SOUND_EVENT_FLOOR, VISION_LABEL_FLOOR } from './footage/common.mjs';
 
 export const ACTS_DEFAULT = 20;
@@ -292,7 +292,8 @@ function createActs({ store }) {
       const of = (name) => observed(e.project, a.asset, name, hold)[0]?.value;
       const counts = new Map();
       for (const w of of('sound.windows')?.windows ?? []) { const x = w.top?.[0]?.[0]; if (x && x !== 'silence') counts.set(x, (counts.get(x) ?? 0) + 1); }
-      const was = buildClipLabel({ type: q.type.get(a.asset)?.type ?? 'video', visionLabels: of('vision.labels')?.labels ?? [], visionPeopleMax: of('vision.people')?.max ?? 0, soundEvents: top(counts, 2) });
+      const pictures = of('vision.frames');
+      const was = buildClipLabel({ type: q.type.get(a.asset)?.type ?? 'video', visionLabels: pictures ? sureOf(pictures.frames) : of('vision.labels')?.labels ?? [], visionPeopleMax: of('vision.people')?.max ?? 0, soundEvents: top(counts, 2) });
       const before = was.label_source === 'analysis' ? was.label : null;
       return { clip: a.asset, label: a.label, beside: some({ label_by_cut0: before }), line: `Named a clip "${a.label}"${before ? `; cut0 called it "${before}"` : ''}.` };
     },

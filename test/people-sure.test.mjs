@@ -7,6 +7,7 @@ import { tmpDir } from './helpers.mjs';
 import { openStore, DAEMON, extractorActor, agentActor } from '../src/store.mjs';
 import { centroidOf, clusterFaceDetections, faceRules } from '../src/face-groups.mjs';
 import { facesOfProject } from '../src/faces.mjs';
+import { loadProjectLabelContext } from '../src/clip-labels.mjs';
 import { peopleOf, sureTracks } from '../src/people.mjs';
 import { filmSaid, presenceOfProject } from '../src/presence.mjs';
 import { queryFootage } from '../src/footage/query.mjs';
@@ -93,6 +94,10 @@ test('asked by a clip: who it is, the clips that are surely theirs and those onl
   // Every other answer about a person says it of the same clip.
   assert.deepEqual(facesOfProject(f.store, 'film').clusters[0].clips.filter((x) => x.likely).map((x) => x.asset), [c]);
   assert.equal(presenceOfProject(f.store, 'film').unused.people.find((p) => p.id === 'person-1').only_likely_s, 2);
+  assert.deepEqual(peopleOf(f.store, 'film').inClip(c).map((x) => [x.id, x.name, x.likely]), [['person-1', 'Ann', true]]);
+  // And no clip is called by somebody who is only likely in it.
+  const names = loadProjectLabelContext(f.store, 'film', { isOwner: true });
+  assert.deepEqual([b, c].map((id) => names.forAsset(id).label_parts.who ?? null), ['Ann', null]);
   const hits = queryFootage(f.store, 'film', { person: 'person-1' }, agent).matches;
   assert.deepEqual(hits.filter((h) => h.people?.some((p) => p.likely)).map((h) => h.asset), [c]);
   f.store.close();

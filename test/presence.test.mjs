@@ -124,6 +124,13 @@ test('presence computes seconds per named person, place, and object across film,
   assert.equal(facesOwner.json.clusters.find((c) => c.id === 'person-1').name, 'Speaker Alpha');
   assert.equal(facesOwner.json.clusters.find((c) => c.id === 'person-2').name, 'Speaker Beta');
 
+  // Who is in a clip stands in its record by the same numbers and names.
+  const inClip = facesOwner.json.clusters.find((c) => c.id === 'person-1').assets[0];
+  const rec = await boardGet(d, `/api/board/asset/${inClip}/record?project=proj`);
+  const there = facesOwner.json.clusters.filter((c) => c.assets.includes(inClip)).map((c) => [c.id, c.name ?? null]);
+  assert.ok(there.length);
+  assert.deepEqual(rec.json.who.map((x) => [x.id, x.name]).sort(), there.sort());
+
   // Owner board presence read.
   const res = await boardGet(d, '/api/board/presence?project=proj');
   assert.equal(res.status, 200, res.text);
