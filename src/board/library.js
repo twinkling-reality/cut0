@@ -1307,6 +1307,8 @@ function twoLines(text, room) {
 
 // ---------- commands and keys ----------
 
+// At most four commands, the way out among them. Where what is in hand has more, the arrows give way,
+// the groups' first, and keep working, as on the storyboard.
 function drawCommands(lay) {
   const playing = !!L.play && !L.play.el.paused;
   const renaming = !!L.renaming;
@@ -1328,6 +1330,7 @@ function drawCommands(lay) {
           : [chosenClip() && { id: 'rename', keys: ['R'], label: 'Rename' }, chosenClip()?.told && { id: 'hold', keys: ['H'], label: heldBack(chosenClip()) ? 'Let go' : 'Hold back' }]),
         (L.play || L.results) && { id: 'back', keys: ['Esc'], label: 'Back' },
       ].filter(Boolean);
+  for (const id of ['groups', 'clips']) if (cmds.length > 4) cmds.splice(cmds.findIndex((c) => c.id === id), 1);
   frameBar(L.parts.commands, lay.fr, cmds, command);
 }
 function command(id) {

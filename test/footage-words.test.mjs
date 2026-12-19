@@ -96,10 +96,14 @@ test('a question that finds nothing says why and what there is', async () => {
   assert.deepEqual(names(await ask('q=submarine%20harbour')), ['walksIn']);
 });
 
-test('the person\'s own read searches the same way', async () => {
-  const r = await boardGet(d, '/api/board/footage?project=film&q=sea&people=none');
-  assert.equal(r.status, 200, r.text);
-  assert.ok(names(r.json).includes('held'), 'their own clips are all there');
+test('the person\'s own read searches the same way, and a clip they hold back is found by nothing in it', async () => {
+  const own = async () => { const r = await boardGet(d, '/api/board/footage?project=film&q=sea&people=none'); assert.equal(r.status, 200, r.text); return [...new Set(names(r.json))].sort(); };
+  const act = async (op, also) => { const r = await ownerPost(d, op, { project: 'film', asset: id(10), ...also }); assert.equal(r.status, 201, r.text); };
+  assert.deepEqual(await own(), ['empty', 'untimed', 'walksIn']);
+  await act('release');
+  assert.deepEqual(await own(), ['empty', 'held', 'untimed', 'walksIn'], 'there again once it is let go');
+  await act('hold', { hold: true });
+  assert.deepEqual(await own(), ['empty', 'untimed', 'walksIn']);
 });
 
 test('words, and pictures counted one by one', () => {
