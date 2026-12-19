@@ -14,7 +14,7 @@ import { scopeOf, writeScopeOf } from '../scene-work.mjs';
 import { createTold, agentOf } from './told.mjs';
 import { createNews } from './news.mjs';
 import { createAside } from './left-out.mjs';
-import { createFaults } from './faults.mjs';
+import { createFaults, TO_KNOW } from './faults.mjs';
 import { createBrief } from './brief.mjs';
 import { createWakes } from './wakes.mjs';
 import { createHandOver } from './hand-over.mjs';
@@ -174,6 +174,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
       const key = `${w.lane}\0${w.agent}\0${id}`;
       const last = before.get(key);
+      const wrong = r.faults.some((f) => !TO_KNOW.has(f.key));
+      // It was told of something here before: that it is right now is worth a line, once.
+      const right = !asked && ((last?.wrong && !wrong) || (last?.some && !r.faults.length));
+      const put = `cut0 checked ${r.head}: what it found before is put right.`;
       // Who and what stands out in it is said once for a state, and not again while it stays as it was: after
       const counted = asked || !had.mine?.has(SEEN) ? faults.seen(w.project, id) : null;
       const says = counted && (asked || !last?.has(counted)) ? `Counted in ${r.head}: ${counted}` : null;
@@ -187,13 +191,12 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       heard.push(() => {
         if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
         before.delete(key);
-        before.set(key, Object.assign(new Set([...r.faults.map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong: r.faults.length > 0 }));
+        before.set(key, Object.assign(new Set([...r.faults.map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong, some: r.faults.length > 0 }));
         if (before.size > MOST_HELD) before.delete(before.keys().next().value);
       });
       if (!list.length) {
         if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.`);
-        // It was told of something here before: that it is right now is worth a line, once.
-        else if (last?.wrong && !r.faults.length) blocks.push(`cut0 checked ${r.head}: what it found before is put right.`);
+        else if (right) blocks.push(put);
         count();
         continue;
       }
@@ -202,7 +205,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const { lines, left } = fitting(fresh.map((f) => `- ${f.text}`), asked ? MOST_ASKED : room);
       room = Math.max(0, room - lines.join('\n').length);
       blocks.push([
-        `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
+        right ? `${put}${fresh.length ? ' What it finds now:' : ''}` : `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
         ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
       ].join('\n'));
       count();

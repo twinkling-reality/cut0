@@ -23,6 +23,9 @@ import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } 
 const MOST_PLACES = 4;
 // The most one check of the film is told of, worst first, the rest counted.
 const MOST_FOUND = 2;
+// What the checks of the film find is a thing to know, by these names: with nothing else left, what was
+// wrong is put right.
+export const TO_KNOW = new Set(['twice', 'word', 'near', 'level']);
 
 const spanOf = (r) => ({ from: r.source_in_s, to: r.source_out_s });
 const bySame = {
