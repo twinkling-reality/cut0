@@ -76,7 +76,7 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
-  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'place_name', 'asset_label') AND NEW.actor_type <> 'owner'
+  WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'person_link', 'place_name', 'asset_label') AND NEW.actor_type <> 'owner'
   BEGIN SELECT RAISE(ABORT, 'only the owner gives verdicts, settings, comments, tags, titles, hold answers and batches, and enrols passkeys'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_voice BEFORE INSERT ON events
   WHEN NEW.kind IN ('answer', 'owner_words') AND NEW.actor NOT IN ('owner', 'relayed')
@@ -410,6 +410,7 @@ export function ensureSchema(db, onStep = null) {
         if (!hasCol('range_facts', col)) db.exec(`ALTER TABLE range_facts ADD COLUMN ${col} ${def}`);
       }
     }
+    if (hadPersonNames && !hasCol('person_names', 'faces')) db.exec('ALTER TABLE person_names ADD COLUMN faces TEXT');
     if (hadAgentAsks && !hasCol('agent_asks', 'answers')) refillAsks(db);
     if (hadBatches) {
       if (!hasCol('batches', 'shard')) db.exec('ALTER TABLE batches ADD COLUMN shard TEXT');

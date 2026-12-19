@@ -1,0 +1,332 @@
+// Who is in the footage: one answer for every read of cut0.
+//
+// The faces found on this Mac (faces.mjs) are grouped into people once for a project, so that "Person 3"
+// is the same person wherever it is said, to the owner and to an agent alike. Held footage is left out
+//
+// Where his words and the grouping disagree his words win: two people he named differently, and two he
+// parted, are never one. A face that is no longer found takes its words with it: no name is better than
+// a wrong one.
+import crypto from 'node:crypto';
+import { Refusal } from './refusal.mjs';
+import { overlaps } from './holds.mjs';
+import { forgettable } from './newest.mjs';
+import { createProjectContext } from './timeline-expand.mjs';
+import { seenSpans, stepOf } from './seen-spans.mjs';
+import {
+  decodeFacePrint, clusterFaceDetections, centroidOf, l2Distance, faceRules, AURAFACE_MIN_DET_SCORE, AURAFACE_MIN_BOX_H,
+} from './faces.mjs';
+
+const FINER = 'vision.faces_reid';
+const PLAIN = 'vision.faces';
+// A hold covers what was seen this near to it.
+const HOLD_PAD_S = 0.5;
+const SAME_FACE_S = 1.05;
+const SAME_FACE_AWAY = 0.3;
+// How many faces stand for a person, the clearest of a clip each.
+const MOST_FACES = 6;
+const RANK_ID = /^person-\d+$/;
+
+const keyOfFace = (f, more = '') => `pk_${crypto.createHash('sha256').update(`${f.asset}:${Math.round((Number(f.t) || 0) * 10)}${more}`).digest('hex').slice(0, 10)}`;
+const middle = (box) => (Array.isArray(box) && box.length >= 4 ? [box[0] + box[2] / 2, box[1] + box[3] / 2] : null);
+const clearest = (a, b) => (Number(b.capture_quality) || 0) - (Number(a.capture_quality) || 0) || String(a.asset).localeCompare(String(b.asset)) || (Number(a.t) || 0) - (Number(b.t) || 0);
+const faceOf = (x) => ({ asset: x.asset, t: Math.round(x.t * 1000) / 1000, ...(Array.isArray(x.box) ? { box: x.box } : { face: x.face_index ?? 0 }) });
+
+// ---------- what was found ----------
+
+// Gives { source, detections, spansOf }.
+function facesFound(store, project, ctx, { extractor = null } = {}) {
+  const has = (name) => !!store.db.prepare(`SELECT 1 FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL LIMIT 1`).get(project, name);
+  const source = extractor === 'cut0.faces-reid' || (extractor === null && has(FINER)) ? FINER : PLAIN;
+  const rows = store.db.prepare(`SELECT o.asset AS asset, o.value AS value, o.class AS class, r.params AS params FROM observations o LEFT JOIN runs r ON r.id = o.run
+    WHERE o.project = ? AND o.name = ? AND o.asset IS NOT NULL ORDER BY CAST(substr(o.run, 2) AS INTEGER) DESC, o.event DESC`).all(project, source);
+  const seen = new Set();
+  const detections = [];
+  const clips = new Map();
+  for (const r of rows) {
+    const asset = ctx.canonicalAsset(r.asset);
+    if (seen.has(asset)) continue;
+    seen.add(asset);
+    const hold = ctx.mergedHoldOf(asset);
+    if (hold === true) continue;
+    let value;
+    let params;
+    try { value = JSON.parse(r.value); params = JSON.parse(r.params ?? 'null'); } catch { continue; }
+    const media = ctx.assetOf(asset);
+    const still = media?.type === 'image';
+    const duration = Number(media?.duration) > 0 ? Number(media.duration) : null;
+    clips.set(asset, { class: r.class, still, duration, step: stepOf(params, { duration, held: hold }) });
+    for (const frame of Array.isArray(value?.frames) ? value.frames : []) {
+      const t = Number(frame?.t ?? 0);
+      if (!Number.isFinite(t)) continue;
+      if (Array.isArray(hold) && overlaps(Math.max(0, t - HOLD_PAD_S), t + HOLD_PAD_S, hold)) continue;
+      (Array.isArray(frame.faces) ? frame.faces : []).forEach((f, i) => {
+        if (source === FINER && ((typeof f?.det_score === 'number' && f.det_score < AURAFACE_MIN_DET_SCORE) || (Array.isArray(f?.box) && f.box[3] < AURAFACE_MIN_BOX_H))) return;
+        const vec = decodeFacePrint(f);
+        if (vec) detections.push({ asset, t: still ? 0 : t, is_still: still, face_index: i, box: Array.isArray(f.box) ? f.box : null, capture_quality: Number.isFinite(f.capture_quality) ? f.capture_quality : null, vec });
+      });
+    }
+  }
+  const spansOf = (asset, times) => {
+    const c = clips.get(asset);
+    return c?.still ? [[0, 1]] : seenSpans(times, { step: c?.step ?? 1, duration: c?.duration ?? null });
+  };
+  return { source, detections, spansOf, clips };
+}
+
+// ---------- what the owner said, laid over the grouping ----------
+
+function arrangeBy(said, { threshold, canonical }) {
+  return (groups) => {
+    const list = groups.map((tracks) => ({ tracks: new Set(tracks), names: new Map() }));
+    const byAsset = new Map();
+    for (const g of groups) for (const t of g) byAsset.set(t.asset, [...(byAsset.get(t.asset) ?? []), t]);
+    const trackOf = (face) => {
+      let best = null;
+      let far = Infinity;
+      for (const t of byAsset.get(canonical(face.asset)) ?? []) {
+        for (const x of t.items) {
+          const dt = x.is_still ? 0 : Math.abs(x.t - face.t);
+          if (dt > SAME_FACE_S) continue;
+          const [a, b] = [middle(face.box), middle(x.box)];
+          const away = a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : a || b ? 0 : (x.face_index ?? 0) === (face.face ?? 0) ? 0 : Infinity;
+          if (away <= SAME_FACE_AWAY && dt + 2 * away < far) { best = t; far = dt + 2 * away; }
+        }
+      }
+      return best;
+    };
+    const first = (faces) => { for (const f of faces ?? []) { const t = trackOf(f); if (t) return t; } return null; };
+    const groupOf = (track) => list.find((g) => g.tracks.has(track));
+    const apart = []; // pairs of tracks the owner set apart
+    const mustPart = (a, b) => apart.some(([x, y]) => (a.tracks.has(x) && b.tracks.has(y)) || (a.tracks.has(y) && b.tracks.has(x)));
+    const framesOf = (tracks) => new Set([...tracks].flatMap((t) => t.items.map((x) => `${x.asset}:${x.t}`)));
+    const clash = (a, frames) => a.items.some((x) => frames.has(`${x.asset}:${x.t}`));
+
+    // Part a group in two: these tracks are somebody else than that one. The rest goes with whichever it
+    // is more like. Those taken out may be somebody who has a group already.
+    function split(g, mine, theirs) {
+      for (const t of theirs) apart.push([mine, t]);
+      const out = new Set(theirs);
+      const rest = [...g.tracks].filter((t) => t !== mine && !out.has(t));
+      let keep = [mine, ...rest];
+      let gone = [...out];
+      for (let round = 0; round < 5; round++) {
+        const [a, b] = [centroidOf(round ? keep : [mine, ...keep]), centroidOf(gone)];
+        const [fa, fb] = [framesOf([mine]), framesOf(out)];
+        const to = rest.filter((t) => !clash(t, fb) && (clash(t, fa) || l2Distance(t.centroid, b) < l2Distance(t.centroid, a) - 0.01));
+        const next = [...out, ...to];
+        if (next.length === gone.length && next.every((t) => gone.includes(t))) break;
+        gone = next;
+        keep = [mine, ...rest.filter((t) => !to.includes(t))];
+      }
+      g.tracks = new Set(keep);
+      const made = { tracks: new Set(gone), names: new Map() };
+      const [c, frames] = [centroidOf(gone), framesOf(gone)];
+      let near = null;
+      let far = threshold;
+      for (const x of list) {
+        if (x === g || mustPart(x, made) || [...x.tracks].some((t) => clash(t, frames))) continue;
+        const d = l2Distance(centroidOf([...x.tracks]), c);
+        if (d <= far) { near = x; far = d; }
+      }
+      if (near) for (const t of gone) near.tracks.add(t); else list.push(made);
+    }
+
+    for (const s of said) {
+      if (s.act === 'name') {
+        const track = first(s.faces);
+        if (!track) continue;
+        const g = groupOf(track);
+        // Two people he gave two names to were taken for one since: they are two.
+        const other = [...g.names.values()].find((n) => n.key !== s.key && n.track !== track);
+        if (other) split(g, other.track, [track]);
+        const now = groupOf(track);
+        now.names.set(s.key, { key: s.key, track, row: s.row, event: s.event });
+      } else if (s.act === 'join') {
+        const [a, b] = [first(s.faces), first(s.with)];
+        const [ga, gb] = [a && groupOf(a), b && groupOf(b)];
+        if (!ga || !gb || ga === gb) continue;
+        for (const t of gb.tracks) ga.tracks.add(t);
+        for (const [k, n] of gb.names) if (!ga.names.size) ga.names.set(k, n);
+        for (let i = apart.length - 1; i >= 0; i--) if (ga.tracks.has(apart[i][0]) && ga.tracks.has(apart[i][1])) apart.splice(i, 1);
+        ga.joined = true;
+        list.splice(list.indexOf(gb), 1);
+      } else if (s.act === 'part') {
+        const mine = first(s.faces);
+        const theirs = [...new Set((s.out ?? []).map(trackOf).filter((t) => t && t !== mine))];
+        const g = mine && groupOf(mine);
+        const inIt = g ? theirs.filter((t) => g.tracks.has(t)) : [];
+        for (const t of theirs) if (g && !g.tracks.has(t)) apart.push([mine, t]);
+        if (inIt.length) split(g, mine, inIt);
+      }
+    }
+    return list.filter((g) => g.tracks.size).map((g) => {
+      const named = [...g.names.values()].sort((a, b) => b.event - a.event)[0] ?? null;
+      return { tracks: [...g.tracks], said: { tracks: [...g.tracks], name: named?.row ?? null, key: named?.key ?? null, joined: !!g.joined } };
+    });
+  };
+}
+
+// ---------- the people of a project ----------
+
+const kept = forgettable();
+const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, at: () => null, since: 0 });
+
+function mark(store, project) {
+  const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
+  return [
+    of("SELECT MAX(event) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')", project),
+    of('SELECT MAX(event) AS m, COUNT(*) AS c FROM holds'), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM assets'),
+    of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project), of('SELECT MAX(event) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project),
+  ].join('|');
+}
+
+function group(store, project, found, said, ctx) {
+  const rules = faceRules(found.source === FINER);
+  const clusters = clusterFaceDetections(found.detections, { ...rules.how, spansOf: found.spansOf, arrange: arrangeBy(said, { threshold: rules.how.threshold, canonical: ctx.canonicalAsset }) });
+  const taken = new Set();
+  return clusters.map(({ said: s, ...cl }) => {
+    const best = [...cl.appearances].sort(clearest)[0];
+    let key = s.key ?? keyOfFace(best);
+    if (taken.has(key)) key = keyOfFace(best, JSON.stringify(best.box ?? cl.id));
+    taken.add(key);
+    return { ...cl, person_key: key, name: s.name, joined: s.joined, tracks: s.tracks };
+  });
+}
+
+// extractor: one of the two face readers by name, for holding them side by side; null takes the finer
+// where it ran. Gives { enabled, source, rules, people, seenBy(reader), named(reader), byKey(key),
+export function peopleOf(store, project, { extractor = null } = {}) {
+  if (store.settingOf(project, 'vision.faces') !== true) return NOBODY;
+  let all = kept.get(store.db);
+  if (!all) kept.set(store.db, (all = new Map()));
+  const k = `${project}\0${extractor ?? ''}`;
+  const now = mark(store, project);
+  const was = all.get(k);
+  if (was?.now === now) return was.value;
+
+  const ctx = createProjectContext(store, project, { owner: true, seen: () => true, shown: () => true });
+  const found = facesFound(store, project, ctx, { extractor });
+  const people = group(store, project, found, saidOf(store, project), ctx);
+  let keys = null;
+  const value = {
+    enabled: true, source: found.source, rules: faceRules(found.source === FINER), people,
+    since: store.db.prepare("SELECT MAX((SELECT COALESCE(MAX(event), 0) FROM observations WHERE project = ?1 AND name IN ('vision.faces', 'vision.faces_reid')), (SELECT COALESCE(MAX(event), 0) FROM holds), (SELECT COALESCE(MAX(event), 0) FROM person_links WHERE project = ?1)) AS e").get(project).e,
+    // The people a reader may be told of, less the clips whose faces are the owner's alone.
+    seenBy(reader) {
+      const closed = reader.owner ? [] : [...found.clips].filter(([, c]) => !reader.seen(project, c.class)).map(([a]) => a);
+      if (!closed.length) return people;
+      const open = (x) => !closed.includes(x.asset ?? x);
+      return people.filter((p) => p.assets.some(open)).map((p) => {
+        const clips = p.clips.filter(open);
+        return { ...p, assets: p.assets.filter(open), asset_count: clips.length, clips, appearances: p.appearances.filter(open), total_seconds: Math.round(clips.reduce((n, c) => n + c.seconds, 0) * 100) / 100 };
+      });
+    },
+    named: (reader) => new Map(people.filter((p) => p.name && (reader.owner || reader.seen(project, p.name.class))).map((p) => [p.id, p.name])),
+    // The person a key stands for: one the owner named, or the one whose face the key was made of.
+    byKey(key) {
+      const hit = people.find((p) => p.person_key === key);
+      if (hit) return hit;
+      if (!keys) { keys = new Map(); for (const p of people) for (const a of p.appearances) { const x = keyOfFace(a); keys.set(x, keys.has(x) ? null : p); } }
+      return keys.get(key) ?? null;
+    },
+    at: (face) => people.find((p) => p.tracks.some((t) => t.asset === ctx.canonicalAsset(face.asset) && t.items.some((x) => isFace(x, face)))) ?? null,
+  };
+  if (all.size >= 16) all.clear();
+  all.set(k, { now, value });
+  return value;
+}
+// The names a reader may read, by what a person is called in other reads: the number of one whose face was
+// found, or the word a name was given to where there is no face to go by.
+export function namesFor(store, project, reader) {
+  const out = new Map();
+  const people = peopleOf(store, project);
+  for (const [person, row] of store.personNameMap(project)) {
+    if (people.people.length && (row.faces || onNobody(row))) continue;
+    if (reader.owner || reader.seen(project, row.class)) out.set(person, row);
+  }
+  for (const [id, row] of people.named(reader)) out.set(id, row);
+  return out;
+}
+
+const isFace = (x, f) => {
+  const [a, b] = [middle(f.box), middle(x.box)];
+  return (x.is_still || Math.abs(x.t - f.t) <= 0.051) && (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.02 : f.face === undefined || (x.face_index ?? 0) === f.face);
+};
+
+// A name from before cut0 kept the face it was given to says a number alone, and who had that number then
+// is not known for sure: it is laid on nobody, and offered when he is asked who somebody is.
+const onNobody = (row) => !row.faces && RANK_ID.test(row.person);
+export function openNames(store, project) {
+  const people = peopleOf(store, project);
+  if (!people.people.length) return [];
+  const given = new Set(people.people.map((p) => p.name?.name.trim().toLowerCase()));
+  const open = [...store.personNameMap(project).values()].filter((row) => onNobody(row) && !given.has(row.name.trim().toLowerCase()));
+  return [...new Set(open.sort((x, y) => x.event - y.event).map((row) => row.name))];
+}
+
+function saidOf(store, project) {
+  const names = [...store.personNameMap(project).values()].filter((row) => row.faces?.length).map((row) => ({ event: row.event, act: 'name', key: row.person, row, faces: row.faces }));
+  return [...names, ...store.personLinks(project)].sort((a, b) => a.event - b.event);
+}
+
+// The faces that stand for a person, the one shown for them first and then the clearest of other clips.
+// asset: only of this clip, one of each time they are in it; but: of any clip but this one.
+export function facesFor(person, { asset = null, but = null } = {}) {
+  const clear = (t) => [...t.items].sort(clearest)[0];
+  const tracks = person.tracks.filter((t) => (!asset || t.asset === asset) && t.asset !== but);
+  const list = tracks.map(clear).sort((a, b) => clearest(a, b));
+  if (asset) return list.map(faceOf);
+  const seen = new Set();
+  const one = list.filter((x) => !seen.has(x.asset) && seen.add(x.asset));
+  const shown = but ? null : shownFace(person);
+  return [...(shown ? [shown] : []), ...one.map(faceOf).filter((f) => !shown || f.asset !== shown.asset)].slice(0, MOST_FACES);
+}
+// The face cut0 shows for a person.
+export function shownFace(person) {
+  const best = person.appearances.find((x) => !x.still) ?? person.appearances[0];
+  if (!best) return null;
+  for (const t of person.tracks) for (const x of t.items) if (x.asset === best.asset && Math.abs(x.t - best.t) < 0.002 && (!best.box || best.box === x.box)) return faceOf(x);
+  return null;
+}
+
+// ---------- what the owner may say ----------
+
+const NONE_YET = 'cut0 has found no such person in this film: read the people again, the numbers move when footage comes in.';
+function personOf(people, input, field) {
+  const raw = input?.[field];
+  const id = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const p = people.people.find((x) => x.id === id) ?? people.byKey(id);
+  if (!p) throw new Refusal({ field, fix: NONE_YET }, 404);
+  return p;
+}
+
+// A name for a person as it is kept: with the face it was said of. Null where cut0 has no faces to go by,
+// and the name is then kept for the id alone, as a word in the footage's own labels may carry one.
+export function namedFace(store, project, { person, face = null }) {
+  const people = peopleOf(store, project);
+  if (!people.enabled || !people.people.length) return null;
+  const p = face ? people.at(face) : people.people.find((x) => x.id === person) ?? people.byKey(person);
+  if (!p) {
+    if (face || RANK_ID.test(person) || person.startsWith('pk_')) throw new Refusal({ field: face ? 'face' : 'person', fix: NONE_YET }, 404);
+    return null;
+  }
+  return { key: p.name?.person ?? p.person_key, faces: facesFor(p) };
+}
+
+export function joinedFaces(store, project, input) {
+  const people = peopleOf(store, project);
+  const [a, b] = [personOf(people, input, 'person'), personOf(people, input, 'with')];
+  if (a === b) throw new Refusal({ field: 'with', fix: 'that is one person already.' }, 409);
+  // The name that stays is the named one's; with two names, that of the first.
+  const [into, from] = !a.name && b.name ? [b, a] : [a, b];
+  return { key: into.person_key, faces: facesFor(into), with: facesFor(from) };
+}
+
+export function partedFaces(store, project, input) {
+  const people = peopleOf(store, project);
+  const p = personOf(people, input, 'person');
+  const clip = p.clips.find((c) => c.asset === input.asset);
+  if (!clip) throw new Refusal({ field: 'asset', fix: `${p.id} is not seen in that clip.` }, 404);
+  if (p.clips.length < 2) throw new Refusal({ field: 'asset', fix: 'this is the only clip they are seen in, so there is nobody to part them from.' }, 409);
+  return { key: p.person_key, faces: facesFor(p, { but: clip.asset }), out: facesFor(p, { asset: clip.asset }) };
+}

@@ -41,6 +41,7 @@ const MOST_HELD = 500;
 // and is told: tools that run at the same time end together.
 const HANDED_MS = 5000;
 const BRIEF = 'brief';
+const SEEN = 'seen';
 const QUIET = Object.freeze({ text: '' });
 const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -171,16 +172,27 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
       const key = `${w.lane}\0${w.agent}\0${id}`;
       const last = before.get(key);
+      // Who and what stands out in it is said once for a state, and not again while it stays as it was: after
+      const counted = asked || !had.mine?.has(SEEN) ? faults.seen(w.project, id) : null;
+      const says = counted && (asked || !last?.has(counted)) ? `Counted in ${r.head}: ${counted}` : null;
+      let later = false;
+      const count = () => {
+        if (!says) return;
+        if (!asked && says.length > room) { later = true; return; }
+        room -= asked ? 0 : says.length;
+        blocks.push(says);
+      };
       heard.push(() => {
-        if (!asked || list.length) told.looked(w.lane, w.agent, id, r.state, list.map((f) => f.key));
+        if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
         before.delete(key);
-        before.set(key, new Set(r.faults.map((f) => f.text)));
+        before.set(key, Object.assign(new Set([...r.faults.map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong: r.faults.length > 0 }));
         if (before.size > MOST_HELD) before.delete(before.keys().next().value);
       });
       if (!list.length) {
         if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.`);
         // It was told of something here before: that it is right now is worth a line, once.
-        else if (last?.size && !r.faults.length) blocks.push(`cut0 checked ${r.head}: what it found before is put right.`);
+        else if (last?.wrong && !r.faults.length) blocks.push(`cut0 checked ${r.head}: what it found before is put right.`);
+        count();
         continue;
       }
       const same = asked || had.mine ? [] : list.filter((f) => last?.has(f.text));
@@ -191,6 +203,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
         ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
       ].join('\n'));
+      count();
     }
     return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };
   }

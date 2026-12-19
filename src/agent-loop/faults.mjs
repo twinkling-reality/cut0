@@ -15,6 +15,7 @@ import { shotsOfVersion } from '../shots.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
 import { sharedMoment } from '../continuity/duplicates.mjs';
+import { outstanding } from '../presence.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
 
@@ -149,11 +150,17 @@ export function createFaults({ store, graph, follows, news, carries }) {
     };
   }
 
+  // Who and what stands out in a version (presence.mjs): counted, no fault. Null when nothing does, or the
+  // owner has it off.
+  function seen(project, branch) {
+    try { return outstanding(store, project, branch, graph.reader(), { safe: plain }).map((x) => x.text).join(' ') || null; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+  }
+
   function unplaced(project) {
     const reader = graph.reader();
     const parts = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM && reader.seen(project, r.class)).map((r) => quoted(r.name, 40));
     return `The file holds a version, but the part it names is not a part of this film, so it is not in the film yet.${parts.length ? ` Its parts are named ${listed(parts.length > 8 ? [...parts.slice(0, 8), `${parts.length - 8} more (cut0://story/${project})`] : parts)}.` : ' The film has no parts yet.'}`;
   }
 
-  return { of, unplaced };
+  return { of, seen, unplaced };
 }

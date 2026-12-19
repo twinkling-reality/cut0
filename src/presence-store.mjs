@@ -2,9 +2,12 @@
 // in range facts, and GPS place cells (`37.8,-122.4`). Stored as owner-only hash-chained
 // `person_name` and `place_name` events (default class P so names stay with the owner unless
 // share.private is explicitly enabled). Zero hardcoded people or places.
+//
+// A name of somebody whose face was found is kept with that face (people.mjs) under a key of its own:
+// the number of a person moves as footage comes in. `person_link` is what the owner said of two people
 import { Refusal, isStr, singleLine } from './refusal.mjs';
 
-export const PERSON_NAME_KINDS = Object.freeze({ owner: ['person_name', 'place_name'] });
+export const PERSON_NAME_KINDS = Object.freeze({ owner: ['person_name', 'place_name', 'person_link'] });
 export const PERSON_NAME_VIEWS = `
 CREATE TABLE IF NOT EXISTS person_names (
   project TEXT NOT NULL,
@@ -14,7 +17,14 @@ CREATE TABLE IF NOT EXISTS person_names (
   by TEXT NOT NULL,
   time TEXT NOT NULL,
   event INTEGER NOT NULL,
+  faces TEXT,
   PRIMARY KEY (project, person)
+);
+CREATE TABLE IF NOT EXISTS person_links (
+  event INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  time TEXT NOT NULL,
+  data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS place_names (
   project TEXT NOT NULL,
@@ -27,11 +37,20 @@ CREATE TABLE IF NOT EXISTS place_names (
   PRIMARY KEY (project, cell)
 );
 `;
-export const PERSON_NAME_TABLES = ['person_names', 'place_names'];
+export const PERSON_NAME_TABLES = ['person_names', 'place_names', 'person_links'];
 
 const PERSON_KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const CELL_KEY = /^-?\d{1,3}\.\d,-?\d{1,3}\.\d$/;
 const NAME_MAX = 120;
+
+// The face somebody was shown by: { asset, t, box }, as a read gives it. Null when none is given.
+function checkFace(v) {
+  if (v === undefined || v === null) return null;
+  const bad = () => { throw new Refusal({ field: 'face', fix: 'face is the one you saw, as the read gave it: {"asset", "t", "box"?}.' }); };
+  if (typeof v !== 'object' || Array.isArray(v) || !/^a[0-9a-f]{16}$/.test(v.asset) || !Number.isFinite(v.t) || v.t < 0) bad();
+  if (v.box !== undefined && v.box !== null && !(Array.isArray(v.box) && v.box.length === 4 && v.box.every(Number.isFinite))) bad();
+  return { asset: v.asset, t: v.t, ...(v.box ? { box: v.box } : {}) };
+}
 
 export function checkPersonNameInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -52,7 +71,7 @@ export function checkPersonNameInput(input) {
   if (cls !== 'P' && cls !== 'D') {
     throw new Refusal({ field: 'class', fix: 'class is "P" (private to owner unless share.private is on) or "D".' });
   }
-  return { person: rawPerson, name, cls };
+  return { person: rawPerson, name, cls, face: checkFace(input.face) };
 }
 
 export function checkPlaceNameInput(input) {
@@ -84,9 +103,14 @@ export function checkPlaceNameInput(input) {
 
 export function applyPersonNames(db, ev, p) {
   if (ev.kind === 'person_name') {
-    db.prepare(`INSERT OR REPLACE INTO person_names (project, person, name, class, by, time, event)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(ev.project, p.person, p.name ?? null, ev.class, ev.actor, ev.time, ev.id);
+    db.prepare(`INSERT OR REPLACE INTO person_names (project, person, name, class, by, time, event, faces)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(ev.project, p.person, p.name ?? null, ev.class, ev.actor, ev.time, ev.id, p.faces ? JSON.stringify(p.faces) : null);
+    return true;
+  }
+  if (ev.kind === 'person_link') {
+    const { request, ...said } = p;
+    db.prepare('INSERT OR REPLACE INTO person_links (event, project, time, data) VALUES (?, ?, ?, ?)').run(ev.id, ev.project, ev.time, JSON.stringify(said));
     return true;
   }
   if (ev.kind === 'place_name') {
@@ -99,7 +123,8 @@ export function applyPersonNames(db, ev, p) {
 }
 
 export function personNameStore({ db }) {
-  const qByProject = db.prepare('SELECT project, person, name, class, by, time, event FROM person_names WHERE project = ? AND name IS NOT NULL ORDER BY person');
+  const qLinks = db.prepare('SELECT event, data FROM person_links WHERE project = ? ORDER BY event');
+  const qByProject = db.prepare('SELECT project, person, name, class, by, time, event, faces FROM person_names WHERE project = ? AND name IS NOT NULL ORDER BY person');
   const qPlacesByProject = db.prepare('SELECT project, cell, name, class, by, time, event FROM place_names WHERE project = ? AND name IS NOT NULL ORDER BY cell');
   return {
     personNames(project) {
@@ -114,9 +139,10 @@ export function personNameStore({ db }) {
     },
     personNameMap(project) {
       const m = new Map();
-      for (const r of qByProject.all(project)) m.set(r.person, r);
+      for (const r of qByProject.all(project)) m.set(r.person, { ...r, faces: r.faces ? JSON.parse(r.faces) : null });
       return m;
     },
+    personLinks: (project) => qLinks.all(project).map((r) => ({ event: r.event, ...JSON.parse(r.data) })),
     placeNames(project) {
       return qPlacesByProject.all(project).map((r) => ({
         cell: r.cell,

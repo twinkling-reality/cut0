@@ -11,7 +11,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { seconds } from '../time.mjs';
 import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from '../compare.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
-import { clusterFaceDetections, decodeFacePrint } from '../faces.mjs';
+import { peopleOf } from '../people.mjs';
 import {
   DEFAULT_LOUDNESS_LU, OWNER_READER, speechAllowed, checkLoudnessThreshold,
   createCheckHelpers, continuityFullCache, contShownKey,
@@ -340,7 +340,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const { song_mid_phrase_cut, segLoudness, PHRASE_TOL_S } = checkSongMidPhraseCut({ musicSegments, helpers, ctx, pinAt, sceneNameOf, targetVersion, findings });
   const { join_level_jump, songJoinLevelJumps } = checkJoinLevelJump({ loudness_jumps, musicSegments, segLoudness, threshold, pinAt, targetVersion, findings });
   const clipped_before_payoff = checkClippedBeforePayoff({ store, project, preloaded, mediaActive, isOwner, reader, ctx, pinAt, sceneNameOf, targetVersion, findings });
-  const outside_group_face = checkOutsideGroupFace({ store, project, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings });
+  const outside_group_face = checkOutsideGroupFace({ store, project, reader, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings });
   const song_joins = buildSongJoins({ musicSegments, helpers, joinDialogueSpans, activeItems, allAudio, isOwner, pinAt, segLoudness, PHRASE_TOL_S });
 
   // A shot of a part the film does not play yet has no film time: it is pinned to its part and its clip.
@@ -606,7 +606,7 @@ function dbReadStore(store) {
     },
   });
 }
-const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'vision.faces', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
+const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
 const storyChecksCache = forgettable();
 
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
@@ -704,29 +704,7 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
     includeCrossProject: true,
   });
   const visionFacesEnabled = readStore.settingOf(project, 'vision.faces') === true;
-  let faceClusters = [];
-  if (visionFacesEnabled) {
-    const faceDetections = [];
-    for (const [lk, arr] of latestByKey) {
-      if (!lk.endsWith('\u0000vision.faces')) continue;
-      const rawAsset = lk.slice(0, -'\u0000vision.faces'.length);
-      const can = ctx.canonicalAsset(rawAsset);
-      const hold = ctx.mergedHoldOf(can);
-      if (!isOwner && hold === true) continue;
-      for (const obs of arr) {
-        for (const fr of obs.value?.frames ?? []) {
-          const t = Number(fr?.t);
-          if (!Number.isFinite(t) || t < 0) continue;
-          if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
-          (fr.faces ?? []).forEach((f, faceIdx) => {
-            const vec = decodeFacePrint(f);
-            if (vec) faceDetections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
-          });
-        }
-      }
-    }
-    if (faceDetections.length) faceClusters = clusterFaceDetections(faceDetections);
-  }
+  const faceClusters = peopleOf(rawStore, project).seenBy(reader);
   const parts = filmParts(ctx, bulkFilm, { scenes: scope ? scope.scenes : null });
   const preloaded = { ctx, film: bulkFilm, helpers, scope, parts, guidanceByAsset, visionFacesEnabled, faceClusters };
   const memo = new Map();

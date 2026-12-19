@@ -66,7 +66,7 @@ export const RELAY_WRITES = Object.freeze({
   agent_ask_reply: { reach: false, why: 'records that a lane answered an owner ask' },
 });
 // The owner's alone (the store refuses them from any other voice): what they change is the owner's.
-export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'scene_work', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'place_name', 'asset_label']);
+export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'scene_work', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'person_link', 'place_name', 'asset_label']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
   precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',

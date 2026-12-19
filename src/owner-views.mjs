@@ -126,6 +126,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_tags WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_labels WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project),
+      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM folders WHERE project = ?', project),
       qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project),

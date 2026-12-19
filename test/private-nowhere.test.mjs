@@ -29,7 +29,7 @@ before(async () => {
   const dir = tempDir('private-nowhere');
   const start = async (name) => {
     const on = await startTestDaemon(name, { dataDir: path.join(dir, name, 'data'), keyDir: path.join(dir, name, 'keys'), claudeProjects: path.join(dir, 'none') });
-    const made = await makePrivateFilm(on, dir, { twin: name === 'twin' }).catch(async (e) => { await on.stop(); throw e; });
+    const made = await makePrivateFilm(on, dir, { twin: name === 'twin', faces: true }).catch(async (e) => { await on.stop(); throw e; });
     // Another film shares everything: that says nothing of this one.
     await share(on, 'other', true, true);
     return { ...made, d: on };
@@ -66,7 +66,9 @@ test('nothing private is in any answer to an agent it was not shared with, and n
     const other = await given(twin.d, key(twin.d, lane, project), uris, asks);
     assert.ok([...answers.values()].filter((x) => !/"error":"refused"/.test(x)).length > 200, `${who} read too little`);
     // The chat's own program is answered in words, so what it is not told is kept, not unasked.
-    if (lane === 'chat') for (const [ask, says] of [['session_brief {"session":"one"}', /cut0 keeps the record of this film/], [`version_faults {"version":"${film.v1}"}`, /cut0 (checked|finds)/], ['turn_news {}', /Decided since/]]) assert.match(answers.get(ask), says, ask);
+    if (lane === 'chat') for (const [ask, says] of [['session_brief {"session":"one"}', /cut0 keeps the record of this film/], [`version_faults {"version":"${film.v1}"}`, /cut0 (checked|finds)/], ['turn_news {}', /Decided since/],
+      // A name the owner gives somebody is his: the chat has a number.
+      ['session_brief {"session":"one"}', /\nCounted in [^\n]*Person \d in /]]) assert.match(answers.get(ask), says, ask);
     const words = found(answers);
     if (lane === 'maker') for (const w of film.reasons) words.delete(w);
     const own = (text) => (lane === 'maker' ? text.replace(/spoken (loudly|quietly)/g, '') : text);

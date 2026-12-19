@@ -5,13 +5,14 @@
 //
 //   GET /api/board/faces?project=<id>[&version=<ref>][&end_s=<n>]   owner board read
 //   read("cut0://faces/<project>[?version=<ref>&end_s=<n>]")        agent door read
-import crypto from 'node:crypto';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
-import { overlaps } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { seenSpans } from './seen-spans.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
+import { onScreen, seenIn } from './on-screen.mjs';
+import { peopleOf } from './people.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 
@@ -22,7 +23,6 @@ const TRACK_VEC_THRESHOLD = 0.70;
 const TRACK_SPATIAL_FALLBACK = 0.48;
 const DEFAULT_END_S = 10;
 const TIME_MATCH_PAD_S = 0.5;
-const FACE_SPAN_MERGE_GAP_S = 1.6;
 export const FACE_CLUSTERING_VERSION = 'track-first-v2';
 export const FACE_CLUSTERING_REID_VERSION = 'track-first-v2-auraface-512d';
 export const AURAFACE_THRESHOLD = 1.18;
@@ -50,7 +50,7 @@ function boxCenterDist(a, b) {
   return Math.hypot((a[0] + a[2] / 2) - (b[0] + b[2] / 2), (a[1] + a[3] / 2) - (b[1] + b[3] / 2));
 }
 
-function mergeAppearanceRanges(appearances) {
+function mergeAppearanceRanges(appearances, spansOf) {
   const byAsset = new Map();
   for (const ap of appearances) {
     let arr = byAsset.get(ap.asset);
@@ -60,19 +60,13 @@ function mergeAppearanceRanges(appearances) {
   const clips = [];
   for (const [asset, list] of [...byAsset.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     list.sort((a, b) => a.t - b.t);
-    const spans = [];
+    const spans = spansOf(asset, list.map((ap) => ap.t));
     let bhSum = 0;
     let bhCount = 0;
     for (const ap of list) {
       if (Array.isArray(ap.box) && Number.isFinite(ap.box[3])) {
         bhSum += ap.box[3];
         bhCount += 1;
-      }
-      const prev = spans[spans.length - 1];
-      if (prev && ap.t <= prev[1] + FACE_SPAN_MERGE_GAP_S) {
-        prev[1] = round3(Math.max(prev[1], ap.t + 0.5));
-      } else {
-        spans.push([round3(Math.max(0, ap.t - 0.5)), round3(ap.t + 0.5)]);
       }
     }
     const seconds = round2(spans.reduce((s, [a, b]) => s + Math.max(0, b - a), 0));
@@ -117,7 +111,7 @@ export function decodeFacePrint(face) {
   return arr;
 }
 
-function l2Distance(a, b) {
+export function l2Distance(a, b) {
   if (!a || !b || a.length !== b.length) return Infinity;
   let s = 0;
   for (let i = 0; i < a.length; i++) {
@@ -127,15 +121,172 @@ function l2Distance(a, b) {
   return Math.sqrt(s);
 }
 
+// The same distance when it is at most max, else Infinity. Two faces of different people are told apart
+// by a part of their numbers, so the rest is not added up.
+function distanceWithin(a, b, max) {
+  if (!a || !b || a.length !== b.length) return Infinity;
+  const stop = max * max * (1 + 1e-9);
+  let s = 0;
+  for (let i = 0; i < a.length;) {
+    for (const end = Math.min(i + 8, a.length); i < end; i++) {
+      const d = a[i] - b[i];
+      s += d * d;
+    }
+    if (s > stop) return Infinity;
+  }
+  return Math.sqrt(s);
+}
+
+// The middle of several tracks, a longer one counting for more.
+export function centroidOf(tracks) {
+  const sum = new Float32Array(tracks[0].centroid.length);
+  for (const tr of tracks) {
+    const w = Math.sqrt(tr.items.length);
+    for (let k = 0; k < sum.length; k++) sum[k] += tr.centroid[k] * w;
+  }
+  let n2 = 0;
+  for (let k = 0; k < sum.length; k++) n2 += sum[k] * sum[k];
+  const inv = n2 > 1e-12 ? 1 / Math.sqrt(n2) : 0;
+  for (let k = 0; k < sum.length; k++) sum[k] *= inv;
+  return sum;
+}
+
+// The middle of the faces of a track, a large and clear one counting for more.
+function middleOf(items) {
+  const sum = new Float32Array(items[0].vec.length);
+  for (const it of items) {
+    const bh = Array.isArray(it.box) && Number.isFinite(it.box[3]) ? Math.max(0.05, Math.min(1, it.box[3])) : 0.2;
+    const cq = Number.isFinite(it.capture_quality) ? Math.max(0.2, it.capture_quality) : 0.6;
+    for (let k = 0; k < sum.length; k++) sum[k] += it.vec[k] * bh * cq;
+  }
+  let n2 = 0;
+  for (let k = 0; k < sum.length; k++) n2 += sum[k] * sum[k];
+  const inv = n2 > 1e-12 ? 1 / Math.sqrt(n2) : 0;
+  for (let k = 0; k < sum.length; k++) sum[k] *= inv;
+  return sum;
+}
+
+// A track that went over from one person to another standing close by is two: cut where the faces before
+// and after lie further apart, all against all, than two looks in a row at one person may.
+function untangle(items, trackThreshold) {
+  if (items.length < 4) return [items];
+  const dims = items[0].vec.length;
+  const [before, after] = [new Float64Array(dims), new Float64Array(dims)];
+  for (const it of items) for (let k = 0; k < dims; k++) after[k] += it.vec[k];
+  let at = 0;
+  let least = 1 - (trackThreshold * trackThreshold) / 2;
+  for (let n = 1; n < items.length; n++) {
+    let dot = 0;
+    for (let k = 0; k < dims; k++) { const v = items[n - 1].vec[k]; before[k] += v; after[k] -= v; dot += before[k] * after[k]; }
+    const mean = dot / (n * (items.length - n));
+    if (n >= 2 && items.length - n >= 2 && mean < least) { least = mean; at = n; }
+  }
+  return at ? [...untangle(items.slice(0, at), trackThreshold), ...untangle(items.slice(at), trackThreshold)] : [items];
+}
+
+// The tracks of one person in all clips. Each goes to the group it is nearest to, the longest first, and
+// makes one of its own where none is near enough. A group that has grown says better who is in it, so
+// then each is looked at again, and two groups that lie as near together as one person does are one. No
+//
+// average: how near a track is to a group is the mean over all in it, and not how near it is to their
+// middle. The middle of many faces lies nearer to everybody than any of them does, which with the loose
+// measure of the finer reader makes one person of two who look alike. The plain reader's measure is
+// tight, and there the middle is what keeps one person from falling into two.
+const ROUNDS = 3;
+function groupTracks(tracks, { threshold, average }) {
+  const limit = 1 - (threshold * threshold) / 2;
+  const keysOf = new Map(tracks.map((t) => [t, t.items.map((x) => `${x.asset}:${round3(x.t)}`)]));
+  const list = [];
+  const home = new Map();
+  const settle = (g) => {
+    let n2 = 0;
+    for (let k = 0; k < g.sum.length; k++) n2 += g.sum[k] * g.sum[k];
+    const n = Math.sqrt(n2);
+    for (let k = 0; k < g.sum.length; k++) g.middle[k] = n > 1e-6 ? g.sum[k] / n : 0;
+    g.tight = average && g.weight > 0 ? n / g.weight : 1;
+  };
+  const change = (g, of, sign) => {
+    for (const t of of) {
+      const w = Math.sqrt(t.items.length) * sign;
+      for (let k = 0; k < g.sum.length; k++) g.sum[k] += t.centroid[k] * w;
+      g.weight += w;
+      for (const k of keysOf.get(t)) { const n = (g.frames.get(k) ?? 0) + sign; if (n > 0) g.frames.set(k, n); else g.frames.delete(k); }
+      if (sign > 0) { g.tracks.add(t); home.set(t, g); } else g.tracks.delete(t);
+    }
+    settle(g);
+  };
+  const start = (t) => { const n = t.centroid.length; const g = { tracks: new Set(), sum: new Float64Array(n), middle: new Float32Array(n), weight: 0, tight: 1, frames: new Map() }; list.push(g); return g; };
+  // How alike, from 1 down; below what is asked, -1.
+  const alike = (g, middle, tight, least) => {
+    const d = distanceWithin(middle, g.middle, Math.sqrt(Math.max(0, 2 - (2 * least) / (g.tight * tight))));
+    return d === Infinity ? -1 : g.tight * tight * (1 - (d * d) / 2);
+  };
+  const nearest = (t, among) => {
+    let best = null;
+    let least = limit;
+    for (const g of among) {
+      if (!g.tracks.size) continue;
+      const c = alike(g, t.centroid, 1, least);
+      if (c < least || (best && c === least) || keysOf.get(t).some((k) => g.frames.has(k))) continue;
+      best = g;
+      least = c;
+    }
+    return best;
+  };
+  for (const t of tracks) change(nearest(t, list) ?? start(t), [t], 1);
+
+  for (let round = 0; round < ROUNDS; round++) {
+    let moved = 0;
+    const grown = list.filter((g) => g.tracks.size > 1);
+    for (const t of tracks) {
+      const was = home.get(t);
+      change(was, [t], -1);
+      const to = nearest(t, grown) ?? (was.tracks.size ? start(t) : was);
+      change(to, [t], 1);
+      if (to !== was) moved++;
+    }
+    const live = list.filter((g) => g.tracks.size);
+    const pairs = [];
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const [a, b] = [live[i], live[j]];
+        if (a.tracks.size < 2 && b.tracks.size < 2) continue;
+        const c = alike(a, b.middle, b.tight, limit);
+        if (c >= limit) pairs.push({ a, b, c });
+      }
+    }
+    const touched = new Set();
+    for (const { a, b } of pairs.sort((x, y) => y.c - x.c)) {
+      if (touched.has(a) || touched.has(b) || [...b.frames.keys()].some((k) => a.frames.has(k))) continue;
+      touched.add(a).add(b);
+      const of = [...b.tracks];
+      change(b, of, -1);
+      change(a, of, 1);
+      moved++;
+    }
+    list.splice(0, list.length, ...list.filter((g) => g.tracks.size));
+    if (!moved) break;
+  }
+  return list.map((g) => [...g.tracks]);
+}
+
+export const faceRules = (finer) => (finer
+  ? { algorithm: FACE_CLUSTERING_REID_VERSION, source: 'cut0.faces-reid', dim: 512, how: { threshold: AURAFACE_THRESHOLD, trackThreshold: AURAFACE_TRACK_THRESHOLD, average: true } }
+  : { algorithm: FACE_CLUSTERING_VERSION, source: 'cut0.faces', dim: null, how: { threshold: DEFAULT_THRESHOLD, trackThreshold: TRACK_VEC_THRESHOLD, average: false } });
+
 // Deterministic two-stage local clustering of normalized face embeddings into strictly unnamed
 // clusters (`person-1`, `person-2`, ...):
 // Stage 1 links temporally adjacent, spatially coherent detections within each clip into tracks
 // (using box-size and capture-quality weighting) so head turns do not shatter one shot into many
 // people. Stage 2 clusters tracks across clips with a same-frame cannot-link constraint so two
+// spansOf(asset, times): the seconds of a clip that looks at these times stand for (seen-spans.mjs).
 export function clusterFaceDetections(detections, {
   threshold = DEFAULT_THRESHOLD,
   trackGapS = TRACK_GAP_S,
   trackThreshold = TRACK_VEC_THRESHOLD,
+  average = false,
+  spansOf = (asset, times) => seenSpans(times),
+  arrange = null,
 } = {}) {
   const valid = [];
   for (const d of detections ?? []) {
@@ -179,76 +330,20 @@ export function clusterFaceDetections(detections, {
         open.push({ asset, items: [d], lastT: d.t, lastBox: d.box, lastVec: d.vec });
       }
     }
-    for (const tr of open) {
-      const dims = tr.items[0].vec.length;
-      const sum = new Float32Array(dims);
-      for (const it of tr.items) {
-        const bh = Array.isArray(it.box) && Number.isFinite(it.box[3]) ? Math.max(0.05, Math.min(1, it.box[3])) : 0.2;
-        const cq = Number.isFinite(it.capture_quality) ? Math.max(0.2, it.capture_quality) : 0.6;
-        const w = bh * cq;
-        for (let k = 0; k < dims; k++) sum[k] += it.vec[k] * w;
-      }
-      let n2 = 0;
-      for (let k = 0; k < dims; k++) n2 += sum[k] * sum[k];
-      const inv = n2 > 1e-12 ? 1 / Math.sqrt(n2) : 0;
-      const centroid = new Float32Array(dims);
-      for (let k = 0; k < dims; k++) centroid[k] = sum[k] * inv;
-      tracks.push({ asset, items: tr.items, centroid });
-    }
+    for (const tr of open) for (const items of untangle(tr.items, trackThreshold)) tracks.push({ asset, items, centroid: middleOf(items) });
   }
 
+  // Stage 2: cluster tracks across clips (longest multi-frame tracks seed clusters first) with
   // same-frame cannot-link enforcement.
   tracks.sort((a, b) => (
     b.items.length - a.items.length
     || String(a.asset).localeCompare(String(b.asset))
     || ((a.items[0]?.t ?? 0) - (b.items[0]?.t ?? 0))
   ));
+  const groups = groupTracks(tracks, { threshold, average });
 
-  const raw = [];
-  for (const tr of tracks) {
-    const trKeys = new Set(tr.items.map((x) => `${x.asset}:${round3(x.t)}`));
-    let bestIdx = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < raw.length; i++) {
-      const cl = raw[i];
-      let clash = false;
-      for (const k of trKeys) {
-        if (cl.frameKeys.has(k)) { clash = true; break; }
-      }
-      if (clash) continue;
-      const dist = l2Distance(tr.centroid, cl.centroid);
-      if (dist <= threshold && dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-      }
-    }
-    const w = Math.sqrt(tr.items.length);
-    if (bestIdx >= 0) {
-      const cl = raw[bestIdx];
-      cl.tracks.push(tr);
-      for (const it of tr.items) cl.items.push(it);
-      for (const k of trKeys) cl.frameKeys.add(k);
-      let normSq = 0;
-      for (let k = 0; k < cl.sum.length; k++) {
-        cl.sum[k] += tr.centroid[k] * w;
-        normSq += cl.sum[k] * cl.sum[k];
-      }
-      const inv = normSq > 1e-12 ? 1 / Math.sqrt(normSq) : 0;
-      for (let k = 0; k < cl.centroid.length; k++) cl.centroid[k] = cl.sum[k] * inv;
-    } else {
-      const sum = new Float32Array(tr.centroid.length);
-      for (let k = 0; k < sum.length; k++) sum[k] = tr.centroid[k] * w;
-      raw.push({
-        sum,
-        centroid: Float32Array.from(tr.centroid),
-        tracks: [tr],
-        items: [...tr.items],
-        frameKeys: new Set(trKeys),
-      });
-    }
-  }
-
-  const enriched = raw.map((cl) => {
+  const enriched = (arrange?.(groups) ?? groups.map((of) => ({ tracks: of }))).map(({ tracks: of, ...more }) => {
+    const cl = { tracks: of, items: of.flatMap((tr) => tr.items), centroid: centroidOf(of) };
     cl.items.sort((a, b) => String(a.asset).localeCompare(String(b.asset)) || (a.t - b.t) || ((a.face_index ?? 0) - (b.face_index ?? 0)));
     const assets = [...new Set(cl.items.map((x) => x.asset))].sort();
     let distSum = 0;
@@ -267,7 +362,7 @@ export function clusterFaceDetections(detections, {
         ...(Number.isFinite(x.capture_quality) ? { capture_quality: round3(x.capture_quality) } : {}),
       };
     });
-    const clips = mergeAppearanceRanges(appearances);
+    const clips = mergeAppearanceRanges(appearances, spansOf);
     const totalSeconds = round2(clips.reduce((s, c) => s + c.seconds, 0));
     const meanDist = appearances.length ? distSum / appearances.length : 0;
     return {
@@ -282,6 +377,7 @@ export function clusterFaceDetections(detections, {
       ...(cqCount ? { capture_quality_mean: round3(cqSum / cqCount) } : {}),
       clips,
       appearances,
+      ...more,
       _first: `${appearances[0]?.asset ?? ''}:${String(appearances[0]?.t ?? 0).padStart(10, '0')}`,
     };
   });
@@ -306,6 +402,7 @@ function timelineItemsFor(store, project, versionRef, reader) {
   const ref = versionRef || FILM;
 
   let items = [];
+  let overlays = [];
   let durationS = 0;
 
   if (ref === FILM || /^sc\d+$/.test(ref)) {
@@ -327,16 +424,18 @@ function timelineItemsFor(store, project, versionRef, reader) {
       const startAt = top.id === FILM ? (n.film_in ?? cursor) : cursor;
       const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
       items.push(...exp.items);
+      overlays.push(...exp.overlays);
       cursor = startAt.add(exp.duration);
     }
     durationS = round6(cursor.toNumber());
   } else {
     const resolved = resolveRef(ctx, film, ref, 'version', { scope });
     items = resolved.items;
+    overlays = resolved.overlays;
     durationS = round6(resolved.duration.toNumber());
   }
 
-  return { ctx, items, durationS, ref };
+  return { ctx, items, overlays, durationS, ref };
 }
 
 const facesMemo = new WeakMap();
@@ -346,9 +445,10 @@ function facesDomainWatermark(store, project, version) {
   const obs = db.prepare("SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')").get(project);
   const holds = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds').get();
   const names = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?').get(project);
+  const links = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?').get(project);
   const assets = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets').get();
   const meSetting = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${assets.m}:${assets.c}|${meSetting}`;
+  const base = `${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${links.m}:${links.c}|${assets.m}:${assets.c}|${meSetting}`;
   if (!version) return base;
   return `${base}|${store.head?.()?.hash ?? ''}`;
 }
@@ -364,6 +464,14 @@ export function sampleStillForRange(project, assetObj, t = 0) {
   let from = Math.max(0, round3(Math.min(center - 0.5, to - 0.5)));
   if (to <= from) { from = 0; to = end; }
   return { project, recipe: 'range', of: { asset: assetObj.id, in: from, out: to } };
+}
+
+// The picture a person is shown by: the still to ask for and where their face is in it.
+export function sampleOf(store, project, person) {
+  const app = person.appearances?.find((x) => x?.asset && store.getAsset(x.asset)?.type === 'video') ?? person.appearances?.[0];
+  if (!app?.asset) return { sample: null, box: null };
+  const sample = sampleStillForRange(project, store.getAsset(app.asset), app.t ?? 0);
+  return { sample, box: sample && Array.isArray(app.box) ? app.box : null };
 }
 
 export function facesOfProject(store, project, { version = null, endS = DEFAULT_END_S, extractor = null, reader = OWNER_READER } = {}) {
@@ -391,89 +499,20 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   const cacheKey = `${project}\0${version ?? ''}\0${endWindowS}\0${extractor ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${isOwner ? '1' : (reader.seen?.(project, 'P') ? '1' : '0')}`;
   const prev = cache.byKey.get(cacheKey);
   if (prev && prev.wm === wm) return prev.value;
-  const ctx = createProjectContext(store, project, reader);
 
-  const hasReid = extractor !== 'cut0.faces' && !!store.db.prepare(
-    "SELECT 1 FROM observations WHERE project = ? AND name = 'vision.faces_reid' AND asset IS NOT NULL LIMIT 1",
-  ).get(project);
-  const useReid = extractor === 'cut0.faces-reid' || (extractor === null && hasReid);
-  const obsName = useReid ? 'vision.faces_reid' : 'vision.faces';
-
-  const rows = store.db.prepare(
-    'SELECT id, asset, run, value FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC',
-  ).all(project, obsName);
-  const seenRun = new Set();
-  const detections = [];
-
-  for (const r of rows) {
-    const can = ctx.canonicalAsset(r.asset);
-    if (seenRun.has(can)) continue;
-    seenRun.add(can);
-    const hold = ctx.mergedHoldOf(can);
-    if (hold === true) continue;
-    let val;
-    try { val = JSON.parse(r.value); } catch { continue; }
-    const frames = Array.isArray(val?.frames) ? val.frames : [];
-    const assetObj = ctx.assetOf(can);
-    const isStill = assetObj?.type === 'image';
-    for (const fr of frames) {
-      const t = Number(fr?.t ?? 0);
-      if (!Number.isFinite(t)) continue;
-      if (Array.isArray(hold) && overlaps(Math.max(0, t - TIME_MATCH_PAD_S), t + TIME_MATCH_PAD_S, hold)) continue;
-      const faces = Array.isArray(fr?.faces) ? fr.faces : [];
-      for (let fi = 0; fi < faces.length; fi++) {
-        const f = faces[fi];
-        if (useReid) {
-          if (typeof f?.det_score === 'number' && f.det_score < AURAFACE_MIN_DET_SCORE) continue;
-          if (Array.isArray(f?.box) && typeof f.box[3] === 'number' && f.box[3] < AURAFACE_MIN_BOX_H) continue;
-        }
-        const vec = decodeFacePrint(f);
-        if (!vec) continue;
-        detections.push({
-          asset: can,
-          t: isStill ? 0 : t,
-          is_still: isStill,
-          face_index: fi,
-          box: Array.isArray(faces[fi].box) ? faces[fi].box : null,
-          capture_quality: Number.isFinite(faces[fi].capture_quality) ? faces[fi].capture_quality : null,
-          vec,
-        });
-      }
-    }
-  }
-
-  const rawNameMap = store.personNameMap?.(project) ?? new Map();
-  const sampleInfoOf = (cl) => {
-    const app = cl.appearances?.find((x) => x?.asset && store.getAsset(x.asset)?.type === 'video') ?? cl.appearances?.[0];
-    if (!app?.asset) return { sample: null, box: null };
-    const sample = sampleStillForRange(project, store.getAsset(app.asset), app.t ?? 0);
-    const box = sample && Array.isArray(app.box) ? app.box : null;
-    return { sample, box };
-  };
-  const effThreshold = useReid ? AURAFACE_THRESHOLD : DEFAULT_THRESHOLD;
-  const effTrackThreshold = useReid ? AURAFACE_TRACK_THRESHOLD : TRACK_VEC_THRESHOLD;
-  const effAlgorithm = useReid ? FACE_CLUSTERING_REID_VERSION : FACE_CLUSTERING_VERSION;
+  // The finer reader's faces where it ran, unless the caller asks for one of the two by name, which
+  // keeps earlier Apple Vision runs intact for side-by-side comparison. Who is who is worked out once
+  // for every read (people.mjs), without held footage.
+  const found = peopleOf(store, project, { extractor });
+  const names = found.named(reader);
   const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const stablePersonKey = (cl) => {
-    const apps = [...(cl.appearances ?? [])].sort((a, b) =>
-      (Number(b.capture_quality) || 0) - (Number(a.capture_quality) || 0)
-      || String(a.asset).localeCompare(String(b.asset))
-      || (Number(a.t) || 0) - (Number(b.t) || 0)
-    );
-    const anchor = apps[0];
-    const seed = anchor ? `${anchor.asset}:${Math.round((Number(anchor.t) || 0) * 10)}` : cl.id;
-    return `pk_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 10)}`;
-  };
-  const clusters = clusterFaceDetections(detections, { threshold: effThreshold, trackThreshold: effTrackThreshold }).map((cl) => {
-    const personKey = stablePersonKey(cl);
-    const named = rawNameMap.get(cl.id) ?? rawNameMap.get(personKey);
-    const isMe = Boolean(rawMe) && (rawMe === personKey || rawMe === cl.id);
-    const { sample, box } = isOwner ? sampleInfoOf(cl) : { sample: null, box: null };
+  const me = rawMe ? found.byKey(rawMe) ?? found.people.find((p) => p.id === rawMe) ?? null : null;
+  const clusters = found.seenBy(reader).map(({ name: _name, joined: _joined, tracks: _tracks, ...cl }) => {
+    const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
     return {
       ...cl,
-      person_key: personKey,
-      is_me: isMe,
-      ...(named && (isOwner || reader.seen(project, named.class)) ? { name: named.name } : {}),
+      is_me: cl.id === me?.id,
+      ...(names.has(cl.id) ? { name: names.get(cl.id).name } : {}),
       ...(sample ? { sample_still: sample } : {}),
       ...(box ? { sample_box: box } : {}),
     };
@@ -485,23 +524,14 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   if (version || clusters.length > 0) {
     try {
       const tl = timelineItemsFor(store, project, version, reader);
-      const visible = tl.items.filter((it) => it.enabled !== false && it.kind !== 'gap' && it.kind !== 'transition' && (!it.held || isOwner));
-      const played = visible.map((it) => {
-        const can = ctx.canonicalAsset(it.asset ?? it.libAsset);
-        const aObj = can ? ctx.assetOf(can) : null;
-        const srcIn = it.sourceIn !== null && it.sourceIn !== undefined ? it.sourceIn.toNumber() : 0;
-        const dur = it.duration.toNumber();
-        const srcOut = it.sourceOut !== null && it.sourceOut !== undefined ? it.sourceOut.toNumber() : (srcIn + dur);
-        const atS = it.at.toNumber();
-        return { asset: can, isStill: aObj?.type === 'image', srcIn, srcOut, atS, endAtS: atS + dur, dur };
-      }).filter((x) => !!x.asset);
+      const played = onScreen(tl.ctx, tl, { isOwner }).filter((x) => x.asset)
+        .map((x) => ({ ...x, srcIn: x.from, srcOut: x.to, atS: x.at, endAtS: x.end, dur: x.end - x.at }));
 
       const peopleInItem = (item) => {
         const found = [];
         for (const cl of clusters) {
-          const hit = cl.appearances.some((ap) => {
+          const hit = item.way === 'some' ? cl.clips.some((c) => c.asset === item.asset && seenIn(c.ranges, item).length) : cl.appearances.some((ap) => {
             if (ap.asset !== item.asset) return false;
-            if (item.isStill) return true;
             return ap.t >= item.srcIn - TIME_MATCH_PAD_S && ap.t <= item.srcOut + TIME_MATCH_PAD_S;
           });
           if (hit) found.push(cl.id);
@@ -570,11 +600,11 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
     enabled: true,
     local_only: true,
     clustering: {
-      algorithm: effAlgorithm,
-      embedding_source: useReid ? 'cut0.faces-reid' : 'cut0.faces',
-      ...(useReid ? { embedding_dim: 512 } : {}),
-      threshold: effThreshold,
-      track_threshold: effTrackThreshold,
+      algorithm: found.rules.algorithm,
+      embedding_source: found.rules.source,
+      ...(found.rules.dim ? { embedding_dim: found.rules.dim } : {}),
+      threshold: found.rules.how.threshold,
+      track_threshold: found.rules.how.trackThreshold,
       cannot_link: true,
       recurring_people: recurringCount,
       singleton_clusters: clusters.length - recurringCount,

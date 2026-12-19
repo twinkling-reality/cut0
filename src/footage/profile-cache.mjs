@@ -56,6 +56,7 @@ function readProfileWatermarks(store, project, facesEnabled) {
   const assetPaths = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project);
   const assets = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets');
   const personNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project);
+  const personLinks = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project);
   const placeNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project);
   const scenes = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project);
   const sceneChanges = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scene_changes WHERE project = ?', project);
@@ -67,7 +68,7 @@ function readProfileWatermarks(store, project, facesEnabled) {
     runsKey: wmKey(runs),
     holdKey: wmKey(holds),
     assetKey: `${wmKey(assetPaths)}|${wmKey(assets)}`,
-    facesKey: `${facesEnabled ? 1 : 0}|${wmKey(faceObs)}|${wmKey(holds)}|${wmKey(personNames)}|${wmKey(assets)}`,
+    facesKey: `${facesEnabled ? 1 : 0}|${wmKey(faceObs)}|${wmKey(holds)}|${wmKey(personNames)}|${wmKey(personLinks)}|${wmKey(assets)}`,
     placeNamesKey: wmKey(placeNames),
     filmUsesKey: `${wmKey(scenes)}|${wmKey(sceneChanges)}|${wmKey(branches)}|${wmKey(picks)}|${wmKey(obs)}|${wmKey(holds)}`,
   };
@@ -204,12 +205,10 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
 
   if (cold || pc.facesKey !== wm.facesKey) {
     const faceOut = facesEnabled ? facesOfProject(store, project, { reader }) : { enabled: false, clusters: [] };
-    const personNameMap = store.personNameMap?.(project) ?? new Map();
     const peopleByAsset = new Map();
     const peopleIndex = [];
     for (const cl of faceOut.clusters ?? []) {
-      const namedRow = personNameMap.get(cl.id) ?? null;
-      const visibleName = namedRow && (isOwner || reader.seen?.(project, namedRow.class)) ? namedRow.name : null;
+      const visibleName = cl.name ?? null;
       const clipsList = (cl.clips ?? []).filter((c) => {
         const hold = heldOf(c.asset);
         return isOwner || hold !== true;

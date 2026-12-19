@@ -271,9 +271,13 @@ function resolveMulticamAngles(v, refInfo, refRead) {
 }
 
 // Expand a list of segments [{ asset, in: Q, out: Q, rate }] starting at `startAt` on the timeline clock.
+// Produces { items (primary storyline clips + gaps), audioTracks, overlays (what is connected over the
+// primary storyline and seen, titles among them), transitions, duration, rate }.
 export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, opsCounter = null } = {}) {
   const items = [];
   const audioTracks = [];
+  const overlays = [];
+  const transitions = [];
   let cursor = startAt;
   let rate = null;
   const counter = opsCounter ?? { count: 0 };
@@ -572,6 +576,13 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
             roles: Array.isArray(v.roles) ? v.roles : [],
             splitAudio: hasSplitAudio,
           });
+        } else if (v.kind === 'transition') {
+          transitions.push({ at: tlFrom, end: tlTo, lane: effLane, item: effItem, sequence: seg.asset, run: pctx.run, held });
+        } else if (effEnabled && effLane > 0 && pctx.isVideoAngle && v.kind !== 'gap') {
+          overlays.push({
+            at: tlFrom, end: tlTo, kind: String(v.kind ?? 'clip'), lane: effLane, asset, libAsset, sourceIn, sourceOut,
+            held, retimed: effRetimed, item: effItem, sequence: seg.asset, run: pctx.run,
+          });
         }
 
         // Track audio spans (both primary and connected clips) for beat sync and loudness.
@@ -705,7 +716,7 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
     }
   }
 
-  return { items, audioTracks, duration: cursor.sub(startAt), rate };
+  return { items, audioTracks, overlays, transitions, duration: cursor.sub(startAt), rate };
 }
 
 // ---------- What a version shows of cut0's clips ----------
@@ -1068,6 +1079,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       duration,
       items: expanded.items,
       audioTracks: expanded.audioTracks,
+      overlays: expanded.overlays,
+      transitions: expanded.transitions,
       songs,
     };
   }
@@ -1160,6 +1173,7 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       });
     }
     const songs = [];
+    const overlays = [];
     for (const c of Array.isArray(x.connected) ? x.connected : []) {
       const at = readTv(c.at);
       const dur = readTv(c.duration);
@@ -1180,7 +1194,7 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
         if (!held && (c.role === 'music' || ctx.assetOf(asset)?.type === 'audio')) {
           songs.push({ asset, songIn: sourceIn, filmIn: at, filmOut: end });
         }
-      }
+      } else if (c.lane > 0) overlays.push({ at, end, kind: 'clip', lane: c.lane, asset, libAsset, sourceIn, sourceOut, held, retimed: false, item: null });
     }
     return {
       ref: x.id,
@@ -1193,6 +1207,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       duration: totalDur,
       items,
       audioTracks,
+      overlays,
+      transitions: [],
       songs,
       ...(Array.isArray(x.transition_ats) ? { transition_ats: x.transition_ats } : {}),
     };
@@ -1228,6 +1244,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
       duration: expanded.duration,
       items: expanded.items,
       audioTracks: expanded.audioTracks,
+      overlays: expanded.overlays,
+      transitions: expanded.transitions,
       songs,
     };
   }
@@ -1258,6 +1276,8 @@ export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => f
     duration: expanded.duration,
     items: expanded.items,
     audioTracks: expanded.audioTracks,
+    overlays: expanded.overlays,
+    transitions: expanded.transitions,
     songs: [],
   };
 }

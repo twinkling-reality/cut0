@@ -3,7 +3,7 @@ import { round6 } from '../records.mjs';
 import { overlaps } from '../holds.mjs';
 import { seconds } from '../time.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
-import { clusterFaceDetections, decodeFacePrint } from '../faces.mjs';
+import { peopleOf } from '../people.mjs';
 import {
   FLASH_FRAME_LIMIT, FALLBACK_VIDEO_RATE, WORD_CUT_MARGIN_S, SPLIT_BRIDGE_MIN_S,
   framesCount, rangeEntry,
@@ -230,39 +230,11 @@ export function checkClippedBeforePayoff({ store, project, preloaded, mediaActiv
   return clipped_before_payoff;
 }
 
-export function checkOutsideGroupFace({ store, project, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings }) {
+export function checkOutsideGroupFace({ store, project, reader, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings }) {
   const outside_group_face = [];
   const visionFacesOn = preloaded ? preloaded.visionFacesEnabled : (store.settingOf(project, 'vision.faces') === true);
   if (visionFacesOn) {
-    let clusters = preloaded ? preloaded.faceClusters : null;
-    if (!clusters) {
-      const faceRows = store.db.prepare(
-        "SELECT asset, run, value FROM observations WHERE project = ? AND name = 'vision.faces' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
-      ).all(project);
-      const topFaceRun = new Map();
-      const detections = [];
-      for (const r of faceRows) {
-        const can = ctx.canonicalAsset(r.asset);
-        const rn = Number(String(r.run).slice(1));
-        const cur = topFaceRun.get(can);
-        if (cur === undefined) topFaceRun.set(can, rn);
-        else if (rn !== cur) continue;
-        const hold = ctx.mergedHoldOf(can);
-        if (!isOwner && hold === true) continue;
-        let val;
-        try { val = JSON.parse(r.value); } catch { continue; }
-        for (const fr of val?.frames ?? []) {
-          const t = Number(fr?.t);
-          if (!Number.isFinite(t) || t < 0) continue;
-          if (!isOwner && Array.isArray(hold) && overlaps(Math.max(0, t - 0.5), t + 0.5, hold)) continue;
-          (fr.faces ?? []).forEach((f, faceIdx) => {
-            const vec = decodeFacePrint(f);
-            if (vec) detections.push({ asset: can, t, face_index: faceIdx, vec, box: Array.isArray(f.box) ? f.box : null });
-          });
-        }
-      }
-      clusters = detections.length ? clusterFaceDetections(detections) : [];
-    }
+    const clusters = preloaded ? preloaded.faceClusters : peopleOf(store, project).seenBy(reader);
     if (clusters.length) {
       const recurring = clusters.filter((c) => c.asset_count >= 2);
       const outliers = clusters.filter((c) => c.asset_count === 1);

@@ -5,6 +5,8 @@
 import { FILM } from '../scenes.mjs';
 import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
 import { keepsOf } from '../keeps.mjs';
+import { filmSaid } from '../presence.mjs';
+import { Refusal } from '../refusal.mjs';
 import { versionPicked } from './news.mjs';
 import { MOST_TITLE, clock, plural, round2, safeWords } from './words.mjs';
 
@@ -82,6 +84,10 @@ export function createBrief({ store, graph, follows, news, carries }) {
     return { lines, kept: kept.length, locked: locked.length };
   }
 
+  function counted(project, reader, scenes) {
+    try { return filmSaid(store, project, reader, { safe: plain, scenes }); } catch (e) { if (e instanceof Refusal) return []; throw e; }
+  }
+
   // { text, told }: told, the owner's decisions it puts in words ({ ref, event }).
   function of({ project, lane, scene = null, scope = null, helper = false, fresh = [] }) {
     const share = helper ? HELPER : SHARE;
@@ -139,8 +145,11 @@ export function createBrief({ store, graph, follows, news, carries }) {
     if (waits.length) out.push(`Your own questions the owner has not answered: ${waits.slice(0, 5).join(', ')}${waits.length > 5 ? ' and more' : ''}.`);
     const last = store.lastCheckpoint(lane);
     if (last?.next) out.push(`This chat's own last note, ${clock(last.time)}: next, ${quoted(typeof last.next === 'string' ? last.next : JSON.stringify(last.next), 120)}`);
-    out.push(`${follows?.follows?.(project) ? 'A version file saved in a folder cut0 follows is measured against all this as it is saved. ' : 'cut0 follows no folder of this film: a version reaches it through the propose tool. '}The film's parts and versions: cut0://story/${project}. Everything above in full: ${everything}.`);
-    return { text: out.join('\n'), told, left };
+    const where = `${follows?.follows?.(project) ? 'A version file saved in a folder cut0 follows is measured against all this as it is saved. ' : 'cut0 follows no folder of this film: a version reaches it through the propose tool. '}The film's parts and versions: cut0://story/${project}. Everything above in full: ${everything}.`;
+    // fits, or not at all.
+    const room = MOST_BRIEF - wordsIn([...out, where].join('\n'));
+    const seen = counted(project, reader, scope?.scenes ?? null).find((l) => wordsIn(l) <= room);
+    return { text: [...out, ...(seen ? [seen] : []), where].join('\n'), told, left };
   }
   return { of };
 }

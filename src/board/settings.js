@@ -41,13 +41,13 @@ export const ALLOWED = {
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
   'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
-  'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 },
+  'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.route': 'anthropic', 'run.versions_max': 4, 'run.cost_max_usd': 5,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'vision.faces': false, 'agent.film_parts': false,
   'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
-  'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120,
+  'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
 // one for each number key.
@@ -137,6 +137,7 @@ const SETTING = {
   'run.critic': { label: 'Check versions before showing them', value: SWITCH },
   'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
   'reasons.before_pick': { label: 'Show agents\' reasons before I pick', value: SWITCH },
+  'presence.say': { label: 'Tell agents who and what is in a version', value: SWITCH },
 };
 const ON_OFF = [[true, 'On'], [false, 'Off']];
 // The three switches of a Claude Code folder, and what is said with the second and the third.
@@ -519,7 +520,7 @@ function groupsOf() {
   // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
   const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
     { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow()];
-  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
+  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick', 'presence.say'].map((n) => settingRow(n))];
 
   // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;

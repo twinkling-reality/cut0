@@ -43,6 +43,7 @@ import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
 import { noteStateStore } from './notes-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
+import { joinedFaces, namedFace, partedFaces } from './people.mjs';
 import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
 import { formatOf, noteFormat } from './log-format.mjs';
@@ -621,6 +622,8 @@ export function openStore(file, {
     if (env.relayed_by) payload.relayed_by = env.relayed_by;
     return { kind: 'owner_words', project, ref_prefix: 'w', about: s?.about ?? null, class: w.class, payload };
   }
+  // What the owner says of who is who, besides a name: with the faces he said it of (people.mjs).
+  const linkOf = (project, { key, ...said }, act, request) => ({ kind: 'person_link', project, ref: key, about: null, class: 'P', payload: { act, ...said, request: requestMeta(request) } });
   const own = {
     verdict(input, request) {
       const v = validateVerdict(input || {});
@@ -846,11 +849,25 @@ export function openStore(file, {
       const { project } = input ?? {};
       checkProjectId(project, 'project');
       needProject(project);
-      const { person, name, cls } = checkPersonNameInput(input);
+      const { person, name, cls, face } = checkPersonNameInput(input);
+      const known = namedFace(store, project, { person, face });
       return {
-        kind: 'person_name', project, ref: person, about: null, class: cls,
-        payload: { person, name, request: requestMeta(request) },
+        kind: 'person_name', project, ref: known?.key ?? person, about: null, class: cls,
+        payload: { person: known?.key ?? person, name, ...(known ? { faces: known.faces } : {}), request: requestMeta(request) },
       };
+    },
+    // Two people of the film are one, and somebody in a clip is not who they were taken for (people.mjs).
+    join_people(input, request) {
+      const { project } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      return linkOf(project, joinedFaces(store, project, input), 'join', request);
+    },
+    part_person(input, request) {
+      const { project } = input ?? {};
+      checkProjectId(project, 'project');
+      needProject(project);
+      return linkOf(project, partedFaces(store, project, input), 'part', request);
     },
     name_place(input, request) {
       const { project } = input ?? {};

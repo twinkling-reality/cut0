@@ -30,6 +30,7 @@ import { ASK_AFTER } from './rulings.mjs';
 import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
+import { outstanding } from './presence.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './read-budget.mjs';
 import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
@@ -90,11 +91,18 @@ function stillOpen(store, ids) {
 }
 // The versions a propose made or changed, measured against the owner's standing rules: what they
 // break rides back as warnings, never a refusal (version-results.mjs).
+const MOST_COUNTED = 4;
 function measuredReply(store, project, reader, records = {}) {
   const list = [...(records.branches ?? []), ...(records.version_states ?? [])].filter((id) => typeof id === 'string' && /^b\d+$/.test(id));
   if (!list.length) return { reply: {}, line: '' };
   let reply = {};
   try { reply = versionResultsOf(store).replyFor(versionResultsOf(store).measureMany(list.map((branch) => ({ project, branch }))), reader); } catch { /* advisory: a write is never refused for it */ }
+  // Who and what stands out in them, counted: told by itself, in two lines at most, where the owner has it on.
+  const seen = [];
+  for (const id of [...new Set(list)].slice(-MOST_COUNTED)) {
+    try { for (const x of outstanding(store, project, id, reader)) if (!seen.some((y) => y.text === x.text)) seen.push({ version: id, text: x.text }); } catch { /* advisory */ }
+  }
+  if (seen.length) reply = { ...reply, counted: seen.slice(0, 2) };
   const n = reply.warnings?.length ?? 0;
   return { reply, line: n ? ` ${plural(n, 'rule')} of the owner's broken in what you made, listed in warnings (advisory, nothing refused).` : '' };
 }

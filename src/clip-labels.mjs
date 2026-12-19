@@ -1,7 +1,7 @@
 import { singleLine } from './refusal.mjs';
 import { partOfDay } from './local-time.mjs';
 import { underHold } from './holds.mjs';
-import { decodeFacePrint, clusterFaceDetections } from './faces.mjs';
+import { peopleOf, namesFor } from './people.mjs';
 import {
   CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, LABEL_MAX,
   checkAssetLabelInput, applyAssetLabels, clipLabelStore,
@@ -10,7 +10,7 @@ import {
 export { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, checkAssetLabelInput, applyAssetLabels, clipLabelStore };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const GENERIC_VISION = new Set([
+export const GENERIC_VISION = new Set([
   'adult', 'blue', 'day', 'daylight', 'environment', 'event', 'human', 'indoor', 'interior',
   'landscape', 'light', 'nature', 'object', 'outdoor', 'people', 'person', 'scene', 'scenery',
   'sky', 'structure', 'view',
@@ -175,10 +175,10 @@ function cleanSpeechSnippet(raw) {
 }
 
 export function loadProjectLabelContext(store, project, { isOwner = true, seen = () => true, speechSeen = () => false } = {}) {
+  const reader = { owner: isOwner, seen };
   const db = store.db;
   const obsNames = ['vision.labels', 'vision.people', 'sound.windows'];
   const facesEnabled = store.settingOf(project, 'vision.faces') === true;
-  if (facesEnabled) obsNames.push('vision.faces');
   const allowSpeech = isOwner || speechSeen(project);
   const qs = obsNames.map(() => '?').join(', ');
   const obsByAsset = new Map();
@@ -217,7 +217,7 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
   }
 
   const ownerLabels = store.assetLabels?.(project) ?? new Map();
-  const personNames = store.personNameMap?.(project) ?? new Map();
+  const personNames = namesFor(store, project, reader);
   const placeNames = store.placeNameMap?.(project) ?? new Map();
 
   const peopleByAsset = new Map();
@@ -228,27 +228,7 @@ export function loadProjectLabelContext(store, project, { isOwner = true, seen =
     if (!arr.includes(name)) arr.push(name);
   };
   if (facesEnabled && personNames.size > 0) {
-    const detections = [];
-    for (const [assetId, am] of obsByAsset) {
-      const fv = am.get('vision.faces');
-      const frames = Array.isArray(fv?.frames) ? fv.frames : [];
-      for (const fr of frames) {
-        const t = Number(fr?.t);
-        if (!Number.isFinite(t)) continue;
-        const list = Array.isArray(fr.faces) ? fr.faces : [];
-        for (let fi = 0; fi < list.length; fi++) {
-          const vec = decodeFacePrint(list[fi]);
-          if (vec) detections.push({ asset: assetId, t, face_index: fi, vec });
-        }
-      }
-    }
-    if (detections.length) {
-      for (const cl of clusterFaceDetections(detections)) {
-        const named = personNames.get(cl.id);
-        if (!named || (!isOwner && !seen(project, named.class))) continue;
-        for (const aid of cl.assets) addPerson(aid, named.name);
-      }
-    }
+    for (const p of peopleOf(store, project).seenBy(reader)) for (const aid of p.assets) addPerson(aid, personNames.get(p.id)?.name);
   }
 
   // Active range facts enrich who/where/what.
