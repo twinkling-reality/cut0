@@ -104,6 +104,11 @@ Cut backups that were on when the backup was made again, from their files on thi
 twice. A version comes back as its file is now. What you had turned off, and typed words you dropped, stay
 out of what is read again. A folder you turned on after the backup is off again: turn it on once more.
 
+A cut0 from before this kept no list of what you had turned off or dropped. Where the data is from one,
+the versions and calls come back, but typed words from that time stay out: cut0 does not guess which of
+them you did not want kept. `cut0 restore` says from when to when, and cut0 says once in its log how many
+it left out. They are still in the chat files on this Mac.
+
 ## Restore by hand
 
 Use `cut0 restore` when you can: it checks the backup first. These steps do the same with no checks,

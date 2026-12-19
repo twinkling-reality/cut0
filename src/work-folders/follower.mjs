@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal.mjs';
 import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
-import { marksOf } from '../read-marks.mjs';
+import { marksOf, signedText, whole } from '../read-marks.mjs';
 import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
 import { pathField } from '../redact.mjs';
 import { keyIn } from '../own-keys.mjs';
@@ -119,7 +119,7 @@ export function createWorkFolders({
   try {
     const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     if (s && s.v === 1 && s.files && typeof s.files === 'object') {
-      again = !marks.fits(s.mark);
+      again = !whole(s) || !marks.fits(s.mark);
       state = { v: 1, files: again ? {} : s.files, previews: s.previews && typeof s.previews === 'object' ? s.previews : {} };
     }
   } catch { /* none yet, or unreadable: rebuilt from the folders and the log */ }
@@ -134,7 +134,7 @@ export function createWorkFolders({
   function save() {
     if (!dirty) return;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    marks.write((mark) => writeFileAtomic(stateFile, JSON.stringify({ ...state, mark }), { mode: 0o600 }));
+    marks.write((mark) => writeFileAtomic(stateFile, signedText({ ...state, mark }), { mode: 0o600 }));
     dirty = false;
   }
   // Before every file is read once more, as after an older backup was put in the place of the

@@ -6,11 +6,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { startTestDaemon, boardGet, ownerPost, makeMedia, waitFor } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { restore } from '../src/restore.mjs';
 import { createFcpWatch, readWatches } from '../src/fcp/watch.mjs';
+import { signed } from '../src/read-marks.mjs';
 
 const CHAT = '-made-up-harbour';
 const S1 = 'aa11bb22-0000-4000-8000-000000000001';
@@ -26,9 +28,9 @@ async function made(t, tag, more = {}) {
   w.start = async (extra = {}) => { w.d = await startTestDaemon('follow', { ...o, ...extra }); };
   await w.start();
   t.after(() => w.d.stop().catch(() => {}));
-  let clock = Date.now() - 3600 * 1000;
+  let clock = 0;
   let n = 0;
-  const base = (session, extra) => ({ sessionId: session, version: '9.9.9-test', cwd: '/srv/made-up/harbour', isSidechain: false, uuid: `made-up-${++n}`, timestamp: new Date(clock += 1000).toISOString(), ...extra });
+  const base = (session, extra) => ({ sessionId: session, version: '9.9.9-test', cwd: '/srv/made-up/harbour', isSidechain: false, uuid: `made-up-${++n}`, timestamp: new Date(clock = Math.max(clock + 1, Date.now())).toISOString(), ...extra });
   w.typed = (text, extra = {}, session = S1) => ({ ...base(session, extra), type: 'user', message: { role: 'user', content: text } });
   w.use = (id, name = 'Bash', input = { command: 'echo hi' }, session = S1) => ({ ...base(session), type: 'assistant', message: { id: `msg_${id}`, role: 'assistant', model: 'model-test-1', usage: { input_tokens: 10, output_tokens: 3 }, content: [{ type: 'tool_use', id, name, input }] } });
   w.result = (id, session = S1) => ({ ...base(session), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } });
@@ -53,7 +55,6 @@ async function made(t, tag, more = {}) {
   await w.owner('scene', { project: 'harbour', action: 'add', name: 'pier' });
   await w.owner('work_folder', { project: 'harbour', folder: w.work, on: true });
   await w.owner('connector', { source: 'claude-code', folder: CHAT, on: true, project: 'harbour', heard: true });
-  clock = Date.now();
   w.save('pier-v1');
   w.say(w.typed('open on the water'), w.use('toolu_1'), w.result('toolu_1'));
   await w.look();
@@ -76,8 +77,41 @@ async function made(t, tag, more = {}) {
     fs.copyFileSync(path.join(o.dataDir, 'backups', w.b.name), path.join(o.dataDir, 'cut0.db'));
     fs.chmodSync(path.join(o.dataDir, 'cut0.db'), 0o600);
   };
+  // What a cut0 from before the marks leaves: no mark and no list of what was off in its state files,
+  // and no table of marks in the database that is there.
+  w.older = () => {
+    for (const f of ['work-folders', 'claude-code']) {
+      const p = path.join(o.dataDir, f, 'state.json');
+      const { mark: _mark, out: _out, left: _left, sum: _sum, was: _was, ...s } = JSON.parse(fs.readFileSync(p, 'utf8'));
+      fs.writeFileSync(p, JSON.stringify(s));
+    }
+    const db = new DatabaseSync(path.join(o.dataDir, 'cut0.db'));
+    db.exec('DROP TABLE IF EXISTS read_marks');
+    db.close();
+  };
+  // Put back by hand, and accepted by that cut0: the head in the key folder is the backup's, and
+  // nothing says that the log went back.
+  w.setBackByOlder = async (older = w.older) => {
+    await w.byHand();
+    const db = new DatabaseSync(path.join(o.dataDir, 'cut0.db'));
+    const head = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get();
+    db.close();
+    fs.writeFileSync(path.join(o.keyDir, 'head.json'), JSON.stringify(head));
+    older();
+  };
+  // What the daemon writes to its log of the chats while fn runs.
+  w.logged = async (fn) => {
+    const lines = [];
+    const had = console.log;
+    console.log = (...a) => { const l = a.join(' '); if (l.includes('claude-code: ')) lines.push(l.slice(l.indexOf('claude-code: '))); };
+    try { await fn(); } finally { console.log = had; }
+    return lines;
+  };
+  w.status = () => w.ok(boardGet(w.d, '/api/board/claude-code'));
   return w;
 }
+const nowAt = () => ({ timestamp: new Date().toISOString() });
+const pause = () => new Promise((r) => setTimeout(r, 15));
 
 // What both ways of putting a backup back must bring in again, once each.
 async function backAgain(w) {
@@ -145,7 +179,7 @@ test('calls and words come back also when the log itself had no event after the 
   assert.deepEqual([w.calls().length, await w.heard()], [2, ['hold the last frame', 'open on the water']]);
 });
 
-test('a state that is not of this database is not believed: an old one, one from another cut0, one with no mark', async (t) => {
+test('a state that is not of this database is not believed: an old one, one from another cut0', async (t) => {
   const w = await made(t, 'state');
   const files = ['work-folders', 'claude-code'].map((f) => path.join(w.o.dataDir, f, 'state.json'));
   await w.d.stop();
@@ -181,12 +215,212 @@ test('a state that is not of this database is not believed: an old one, one from
       }
       const marked = JSON.parse(now[files.indexOf(f)]);
       for (const k of Object.keys(s)) if (!['v', 'files', 'heard', 'previews', 'pending', 'stats'].includes(k)) { if (unmarked) delete s[k]; else if (Object.hasOwn(marked, k)) s[k] = marked[k]; }
-      fs.writeFileSync(path.join(x.o.dataDir, path.basename(path.dirname(f)), 'state.json'), JSON.stringify(s));
+      fs.writeFileSync(path.join(x.o.dataDir, path.basename(path.dirname(f)), 'state.json'), JSON.stringify(unmarked ? s : signed(s)));
     }
     await x.start();
     await x.look();
-    assert.deepEqual([await x.names(), x.branches(), x.calls().length, await x.heard()], [['pier-v1.json', 'pier-v2.json'], 2, 2, ['hold the last frame', 'open on the water']], unmarked ? 'no mark' : 'another mark');
+    // With no mark nothing says what that other one left out, so the chats are not read again for it.
+    const chats = unmarked ? [1, ['open on the water']] : [2, ['hold the last frame', 'open on the water']];
+    assert.deepEqual([await x.names(), x.branches(), x.calls().length, await x.heard()], [['pier-v1.json', 'pier-v2.json'], 2, ...chats], unmarked ? 'no mark' : 'another mark');
     await x.d.stop();
+  }
+});
+
+test('data of an earlier cut0 whose log was never set back: the chats go on, the folders are read once more, and nothing is written', async (t) => {
+  const w = await made(t, 'older');
+  await since(w);
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: false });
+  await pause();
+  w.say(w.typed('typed while words were off', nowAt()));
+  await pause();
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: true });
+  const dropped = (await w.ok(boardGet(w.d, '/api/board/heard?project=harbour'))).items.find((i) => i.text === 'open on the water').id;
+  await w.owner('heard', { id: dropped, drop: true });
+  await w.look();
+  const all = async () => [await w.names(), w.branches(), w.calls().length, await w.heard(), await w.usage()];
+  const right = await all();
+  assert.deepEqual(right[3], ['dropped', 'hold the last frame']);
+  await w.d.stop();
+  w.older();
+  const said = await w.logged(async () => {
+    await w.start({ quiet: false });
+    const events = w.d.store.head().id;
+    assert.equal(w.d.claudeCode.tick().read, 0, 'no chat is read again');
+    await w.look();
+    assert.deepEqual([await all(), w.d.store.head().id], [right, events]);
+  });
+  assert.deepEqual(said, [], 'nothing is missing, so nothing is said');
+  assert.equal((await w.status()).left_out, undefined);
+  await pause();
+  w.say(w.typed('typed after the update', nowAt()));
+  await w.look();
+  assert.deepEqual(await w.heard(), ['dropped', 'hold the last frame', 'typed after the update']);
+});
+
+test('data of an earlier cut0 whose log that cut0 had set back: versions come back, and what stays out of the chats is said once', async (t) => {
+  for (const off of [false, true]) {
+    const w = await made(t, `set-back-${off}`);
+    await since(w);
+    if (off) {
+      await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: false });
+      await pause();
+      w.say(w.typed('typed while words were off', nowAt()));
+      await w.look();
+    }
+    await w.setBackByOlder();
+    const said = await w.logged(async () => {
+      for (let i = 0; i < 2; i++) {
+        await w.start({ quiet: false });
+        await w.look();
+        await w.look();
+        assert.deepEqual([await w.names(), w.calls().length, await w.heard()], [['pier-v1.json', 'pier-v2.json'], 2, ['open on the water']]);
+        const now = await w.status();
+        assert.deepEqual(now.left_out, { words: off ? 2 : 1, from: null, to: null });
+        assert.match(now.line, /(1 typed message|2 typed messages) of the chats you follow stays? out of this log: nothing in it says/);
+        if (!i) await w.d.stop();
+      }
+    });
+    assert.equal(said.length, 1, said.join('\n'));
+    assert.match(said[0], /^claude-code: (1 typed message|2 typed messages) .*still in the chat files on this Mac\.$/);
+    // What is said from now on is taken in, and comes back after a later restore. The rest stays out.
+    await pause();
+    w.say(w.typed('typed after the update', nowAt()));
+    await w.look();
+    assert.deepEqual(await w.heard(), ['open on the water', 'typed after the update']);
+    await w.putBack();
+    await w.start();
+    await w.look();
+    assert.deepEqual([await w.heard(), w.calls().length], [['open on the water', 'typed after the update'], 2]);
+    const { from, to, words } = (await w.status()).left_out;
+    assert.deepEqual([words, off ? from < to : from === to], [off ? 2 : 1, true], 'counted, and from when to when');
+  }
+});
+
+test('words that were off or dropped in the time the log lost stay out whatever file they are found in, and calls come back', async (t) => {
+  const w = await made(t, 'copied-chat');
+  w.backup();
+  w.say(w.typed('drop these words'), w.use('toolu_2'), w.result('toolu_2'));
+  await w.look();
+  const id = async (text) => (await w.ok(boardGet(w.d, '/api/board/heard?project=harbour'))).items.find((i) => i.text === text).id;
+  await w.owner('heard', { id: await id('drop these words'), drop: true });
+  await pause();
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: false });
+  await pause();
+  w.say(w.typed('typed while words were off'));
+  await w.look();
+  await pause();
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: true });
+  await w.look();
+  assert.deepEqual(await w.heard(), ['dropped', 'open on the water']);
+  await w.setBackByOlder();
+  // The whole chat once more under another name, as it was and as another session, in this folder and
+  // in one that is turned on later; and a call that only the copy has.
+  const text = fs.readFileSync(w.chat, 'utf8');
+  const other = path.join(w.dir, 'chats', '-made-up-quay');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(path.dirname(w.chat), `${S2}.jsonl`), text);
+  fs.writeFileSync(path.join(path.dirname(w.chat), 'ee55ff66-0000-4000-8000-000000000003.jsonl'), text.replaceAll(S1, 'ee55ff66-0000-4000-8000-000000000003'));
+  fs.writeFileSync(path.join(other, `${S1}.jsonl`), text);
+  await w.start();
+  await w.owner('connector', { source: 'claude-code', folder: '-made-up-quay', on: true, project: 'harbour', heard: true });
+  await w.look();
+  assert.deepEqual([await w.heard(), w.calls().length], [['open on the water'], 2]);
+  await pause();
+  fs.appendFileSync(path.join(other, `${S1}.jsonl`), jsonl(w.typed('typed after the update')));
+  await w.look();
+  assert.deepEqual(await w.heard(), ['open on the water', 'typed after the update']);
+  await w.d.stop();
+  await w.start();
+  await w.look();
+  assert.deepEqual(await w.heard(), ['open on the water', 'typed after the update']);
+});
+
+test('this cut0, then an earlier one that carries its marks along and sets the log back, then this one: the loss is seen', async (t) => {
+  const w = await made(t, 'between');
+  const file = path.join(w.o.dataDir, 'claude-code', 'state.json');
+  const watches = path.join(w.o.dataDir, 'fcp-watch.json');
+  const list = (n) => () => [{ finished: true, bundle: 'made-up', inode: 1, lastWriteMs: n }];
+  const watch = (n = 5) => createFcpWatch({ store: w.d.store, dataDir: w.o.dataDir, list: list(n) });
+  watch().set({ project: 'harbour' });
+  watch().tick();
+  await w.d.stop();
+  const [was, watched] = [file, watches].map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+  await w.start();
+  w.backup();
+  // The earlier one's days.
+  w.say(w.typed('drop these words'), w.use('toolu_2'), w.result('toolu_2'));
+  await w.look();
+  await w.owner('heard', { id: (await w.ok(boardGet(w.d, '/api/board/heard?project=harbour'))).items.find((i) => i.text === 'drop these words').id, drop: true });
+  watch(6).tick();
+  await w.setBackByOlder(() => {
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), mark: was.mark, out: was.out, sum: was.sum }));
+    fs.writeFileSync(watches, JSON.stringify(JSON.parse(fs.readFileSync(watches, 'utf8')).map((x) => ({ ...x, mark: watched[0].mark, sum: watched[0].sum }))));
+  });
+  const db = new DatabaseSync(path.join(w.o.dataDir, 'cut0.db'));
+  assert.equal(db.prepare("SELECT count(*) AS n FROM read_marks WHERE mark IN (?, ?)").get(was.mark, watched[0].mark).n, 2, 'the marks fit');
+  db.close();
+  await w.start();
+  await w.look();
+  assert.deepEqual([await w.heard(), w.calls().length, watch(6).tick().length], [['open on the water'], 2, 1]);
+  assert.equal((await w.status()).left_out.words, 1);
+});
+
+test('what was counted of a chat does not fall when its file is gone or its folder is off', async (t) => {
+  for (const older of [false, true]) {
+    const w = await made(t, `counts-${older}`);
+    await w.owner('connector', { source: 'claude-code', folder: '-made-up-quay', on: true, project: 'harbour' });
+    const other = path.join(w.dir, 'chats', '-made-up-quay', `${S2}.jsonl`);
+    fs.mkdirSync(path.dirname(other));
+    fs.writeFileSync(other, jsonl(w.use('toolu_3', 'Bash', { command: 'echo two' }, S2), w.result('toolu_3', S2)));
+    await w.look();
+    await w.owner('connector', { source: 'claude-code', folder: '-made-up-quay', on: false });
+    w.backup();
+    w.say(w.use('toolu_2'), w.result('toolu_2'));
+    await w.look();
+    const counts = async () => {
+      const list = (await w.ok(boardGet(w.d, '/api/board/claude-code/sessions?folder=-made-up-quay'))).sessions;
+      return [await w.usage(), await w.usage(S2), list.map((s) => s.calls), (await w.status()).folders.map((f) => f.calls)];
+    };
+    const right = await counts();
+    assert.deepEqual([right[0].input_tokens, right[1].input_tokens, right[2], right[3]], [20, 10, [1], [2, 1]]);
+    if (older) await w.setBackByOlder(); else await w.putBack();
+    fs.rmSync(w.chat);
+    for (let i = 0; i < 2; i++) {
+      await w.start();
+      await w.look();
+      assert.deepEqual(await counts(), right);
+      await w.d.stop();
+    }
+  }
+});
+
+test('data of an earlier cut0 that this one sets back: the lost time stays out of the typed words, and restore says so', async (t) => {
+  for (const hand of [false, true]) {
+    const w = await made(t, `set-back-now-${hand}`);
+    w.backup();
+    w.save('pier-v2', { after: 'v1' });
+    w.say({ ...w.use('toolu_2', 'Read', { file_path: '/srv/made-up/harbour/a.txt' }), ...nowAt() }, { ...w.result('toolu_2'), ...nowAt() }, w.typed('hold the last frame', nowAt()));
+    await w.look();
+    await w.owner('connector', { source: 'claude-code', folder: CHAT, on: false, heard: false });
+    await pause();
+    // Never read by that cut0, since the folder was off.
+    w.say(w.typed('typed while all was off', nowAt()));
+    await w.d.stop();
+    w.older();
+    if (hand) await w.byHand();
+    else {
+      const said = await w.putBack();
+      assert.match(said, /comes back by itself once it runs.*: versions saved since then in the work folders you follow, and calls made in the chats you follow\. /);
+      assert.match(said, /Words typed in those chats from .* to now do not come back/);
+    }
+    await w.start(hand ? { acceptLog: true } : {});
+    await w.look();
+    assert.deepEqual([await w.names(), w.calls().length, await w.heard()], [['pier-v1.json', 'pier-v2.json'], 2, ['open on the water']]);
+    assert.equal((await w.status()).left_out.words, 2);
+    await pause();
+    w.say(w.typed('typed after the restore', nowAt()));
+    await w.look();
+    assert.deepEqual(await w.heard(), ['open on the water', 'typed after the restore']);
   }
 });
 
@@ -331,6 +565,10 @@ test('a Final Cut library read after the backup is read again', async (t) => {
   assert.equal(watch().tick().length, 1, 'the log has no read of it any more');
   assert.equal(watch().tick().length, 0);
   assert.equal(readWatches(w.o.dataDir).length, 1);
+  // A watch from a cut0 before the marks: its newest backup is read once more, and then not again.
+  const file = path.join(w.o.dataDir, 'fcp-watch.json');
+  fs.writeFileSync(file, JSON.stringify(readWatches(w.o.dataDir).map(({ mark: _mark, sum: _sum, ...x }) => x)));
+  assert.deepEqual([watch().tick().length, watch().tick().length], [1, 0]);
 });
 
 test('a chat whose key works again after a restore is not shown as refused', async (t) => {

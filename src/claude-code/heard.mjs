@@ -153,6 +153,11 @@ export function sync(db) {
   if (dropped || owed.has(db)) forget(db);
 }
 
+export function heardCount(db) { ensure(db); return db.prepare('SELECT count(*) AS n FROM heard').get().n; }
+// Whether the database holds this message, or had it and the owner dropped it: by its key, or by its time
+// when it stands in a copy of the chat under another session.
+export function hasHeard(db, key, time) { ensure(db); return !!db.prepare('SELECT 1 FROM heard WHERE key = ? OR time = ?').get(key, time); }
+export function heardPlaces(db) { ensure(db); return db.prepare('SELECT DISTINCT folder, session FROM heard').all(); }
 // The keys of the records the owner dropped (a session and a line, no words).
 export function droppedKeys(db) {
   ensure(db);

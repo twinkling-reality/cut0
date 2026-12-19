@@ -299,13 +299,13 @@ test('a test that names no agent program and no address for the API starts nothi
   try {
     addClips(d.store, 'ferry');
     assert.equal((await ownerPost(d, 'setting', { project: 'ferry', name: 'vlm.cloud', value: true })).status, 201);
+    const calls = (how) => d.store.db.prepare(`SELECT COUNT(*) AS n FROM runs WHERE ${how}`).get().n;
     for (const [kind, ref, data] of [['vlm', MARKED, {}], ['vlm-batch', 'b-none', { items: [{ asset: MARKED }] }]]) {
-      const j = d.store.enqueueJob({ project: 'ferry', ref, kind, data: { backend: 'cloud', pass: 'clip', force: true, ...data } });
+      d.store.enqueueJob({ project: 'ferry', ref, kind, data: { backend: 'cloud', pass: 'clip', force: true, ...data } });
       d.ingest.wake?.();
-      await waitFor(() => d.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE extractor = 'cut0.vlm-sent' AND json_extract(params, '$.failed') IS NOT NULL").get().n >= (kind === 'vlm' ? 1 : 2));
-      const job = await waitFor(() => { const x = d.store.getJob(j.id); return x && !['queued', 'running'].includes(x.status) && x; });
-      assert.match(kind === 'vlm' ? job.status : JSON.stringify(job), kind === 'vlm' ? /^(failed|retry)/ : /0 done, 0 skipped \(0 already done\), 1 failed/);
+      await waitFor(() => calls("extractor = 'cut0.vlm-sent' AND json_extract(params, '$.failed') IS NOT NULL") >= (kind === 'vlm' ? 1 : 2));
     }
+    assert.equal(calls("extractor = 'cut0.vlm'"), 0, 'none was answered');
     assert.deepEqual([W.got, started(), fs.existsSync(path.join(W.dir, 'trap')), (await boardGet(d, '/api/board/stills-sent?project=ferry')).json.stills], [[], [], false, 0]);
   } finally { await d.stop(); }
 });

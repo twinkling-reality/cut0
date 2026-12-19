@@ -83,6 +83,10 @@ Each folder in `GET /api/board/claude-code` has its `name`, whether it is `on`, 
 `skipped` on a folder cut0 never reads, and `has_path`: true when cut0 knows where that folder
 is on this Mac, false when it does not. The path itself is not in the read.
 
+`left_out` is there only when typed words stay out because nothing in the log says whether you had turned
+them off or dropped them (see [Restore a backup](back-up-and-restore.md#restore-a-backup)): how many
+`words` (messages), and `from` when `to` when, or null when that is not known.
+
 ## Where a folder is
 
 Claude Code names a folder by its working folder's path with every character that is not a letter

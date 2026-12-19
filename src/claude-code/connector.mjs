@@ -37,6 +37,9 @@
 // is kept in the data folder, so a restart goes on where it stopped; each call is kept once, by its
 // tool call id. After an older backup was put in the place of the database, that file does not fit it
 // (../read-marks.mjs): the transcripts are read again from their start, what is not kept is kept, and
+// what the owner had turned off or dropped is left out again (left-out.mjs). A file from a cut0 before
+// those marks has no list of that: it is gone on with where it stopped, and typed words of its time
+// that the database does not hold stay out, whatever file they are found in.
 //
 // Where a folder is on this Mac (places.mjs) is learned the same way and kept in the same state: the
 // newest cwd on the lines of a folder that is on, when its dashed form is the folder's name. It is
@@ -51,12 +54,13 @@ import { redactInput, redactText, textField, textHash } from '../redact.mjs';
 import { parseLine, itemsOf, outputOf, endingOf, titleOfRecord, usageOfRecord, typedOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from './settings.mjs';
-import { keepHeard, lineKey, heardDraft, heardBoard } from './heard.mjs';
+import { keepHeard, lineKey, heardDraft, heardBoard, heardCount, hasHeard, heardPlaces } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
 import { folderNameOf, placeFor } from './places.mjs';
 import { leftOut } from './left-out.mjs';
 import { diskFull } from '../sqlite-safe.mjs';
-import { marksOf } from '../read-marks.mjs';
+import { marksOf, signedText, whole } from '../read-marks.mjs';
+import { day } from '../local-time.mjs';
 
 export { folderNameOf };
 
@@ -133,6 +137,10 @@ function writeFile(file, text) {
   fs.writeFileSync(tmp, text, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
+// Of two counts of the same chat, the higher one.
+const tokens = (u) => (u ? (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_tokens ?? 0) : -1);
+const mostOf = (a, b) => (tokens(b) > tokens(a) ? b : a) ?? {};
+const callsOf = (f) => Math.max(f?.calls ?? 0, f?.had ?? 0);
 const fresh = () => ({
   v: 1, files: {}, pending: {}, tasks: {}, agents: {}, prompts: {}, metas: {}, titles: {}, usage: {}, heard: {}, places: {},
   stats: { lines: 0, not_json: 0, calls: 0, orphans: 0, skipped_lines: 0, restarts: 0, no_result: 0, while_off: 0, linked: 0, errors: 0, heard: 0, heard_while_off: 0 },
@@ -145,10 +153,12 @@ export function createClaudeCode({
   const dir = path.join(dataDir, 'claude-code');
   const stateFile = path.join(dir, 'state.json');
   const switches = { folders: new Map(), sessions: new Map(), last: 0 };
-  let out;
+  let left;
   const marks = marksOf(store.db, 'claude-code');
   let state = load();
+  // Whether the last look read every followed transcript to its end, for calls and for typed words.
   let caughtUp = false;
+  let wordsUp = false;
   // The owner's drops and corrections of heard records.
   store.ownerOp?.('heard', (input, request) => heardDraft(store.db, input, request));
   let dirty = false;
@@ -161,15 +171,51 @@ export function createClaudeCode({
   // What was read, and what to leave out of it (left-out.mjs). A state that is not of this database
   // (read-marks.mjs) says nothing of what is kept here: every transcript is read again from its
   // start. Only what it says of the files themselves goes on, and what the owner had off or dropped.
+  // One a cut0 without those marks wrote last is gone on with as that cut0 would have. Its calls are
+  // read again only when the log was set back under it, and what it left out stays out by left-out.mjs.
   function load() {
     let s = null;
     try { s = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* none yet, or unreadable: start over; calls kept before are not kept twice */ }
     if (!(s?.v === 1 && s.files && s.pending)) s = null;
     const object = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
     const fits = s !== null && marks.fits(s.mark);
-    out = leftOut(store.db, s?.out, fits ? null : iso(now()));
-    if (fits) return { ...fresh(), ...s, places: object(s.places), stats: { ...fresh().stats, ...s.stats } };
-    return { ...fresh(), ...(s ? { places: object(s.places), titles: object(s.titles), metas: object(s.metas), agents: object(s.agents), prompts: object(s.prompts) } : {}) };
+    const at = iso(now());
+    const lost = store.lostSpan?.() ?? null;
+    if (s === null) { left = leftOut(store.db, null, { at, lost }); return fresh(); }
+    const known = { ...fresh(), ...s, places: object(s.places), stats: { ...fresh().stats, ...s.stats } };
+    if (whole(s) && fits) { left = leftOut(store.db, s.out); return known; }
+    if (whole(s)) {
+      left = leftOut(store.db, s.out, { at, lost });
+      return { ...fresh(), places: known.places, titles: object(s.titles), metas: object(s.metas), agents: object(s.agents), prompts: object(s.prompts), ...(left.mine ? fromStart(s) : {}) };
+    }
+    // More than the database ever held, or a mark it does not know: it was set back under that cut0,
+    // and nothing says when.
+    const calls = store.activity.externalCount(keyOf(''));
+    const words = heardCount(store.db);
+    const gone = Math.max(0, known.stats.heard - words);
+    const back = known.stats.calls > calls || gone > 0 || (typeof s.mark === 'string' && !fits) || (lost !== null && !s.out);
+    const until = back ? at : iso(fs.statSync(stateFile).mtimeMs);
+    const heard = heardPlaces(store.db);
+    const followed = Object.keys(object(s.heard)).map((k) => [k.slice(0, k.indexOf('/')), k.slice(k.indexOf('/') + 1).replace(/\.jsonl$/, '')]);
+    left = leftOut(store.db, s.out, {
+      at: until, lost,
+      older: { until, folders: new Set([...followed.map(([name]) => name), ...heard.map((h) => h.folder).filter(Boolean)]), sessions: new Set([...followed.map(([, id]) => id), ...heard.map((h) => h.session)]) },
+    });
+    Object.assign(known.stats, { calls, heard: words });
+    known.left = gone ? { words: gone, from: null, to: null, told: false } : null;
+    return back ? { ...known, ...fromStart(s) } : known;
+  }
+  // The same transcripts, to be read from their start. What was counted of each stays its least count,
+  // so that none falls when its file is gone or its folder is off.
+  function fromStart(s) {
+    const files = {};
+    for (const [k, f] of Object.entries(s.files)) files[k] = { folder: f.folder, rel: f.rel, session: f.session, agent: f.agent, calls: 0, had: callsOf(f) };
+    const was = {};
+    for (const lane of new Set([...Object.keys(s.was ?? {}), ...Object.keys(s.usage ?? {})])) {
+      const { msgs: _, ...u } = mostOf(s.usage?.[lane], s.was?.[lane]);
+      was[lane] = u;
+    }
+    return { files, usage: {}, was };
   }
   // What is known of subagents is kept for the newest ones only.
   const newest = (o, n) => (Object.keys(o).length > n ? Object.fromEntries(Object.entries(o).slice(-n)) : o);
@@ -180,11 +226,12 @@ export function createClaudeCode({
     state.metas = newest(state.metas, KNOWN_MAX);
     state.titles = newest(state.titles, KNOWN_MAX);
     state.usage = newest(state.usage, KNOWN_MAX);
+    if (state.was) state.was = newest(state.was, KNOWN_MAX);
     state.tasks = newest(state.tasks, KNOWN_MAX / 10);
     state.places = newest(state.places, PLACES_MAX);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    state.out = out.note(switches);
-    marks.write((mark) => writeFile(stateFile, JSON.stringify({ ...state, mark })));
+    state.out = left.note(switches);
+    marks.write((mark) => writeFile(stateFile, signedText({ ...state, mark })));
     dirty = false;
   }
   // The key of the path tags: made at first use, kept in the data folder (mode 600).
@@ -270,7 +317,7 @@ export function createClaudeCode({
     const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
     if (!Number.isFinite(t)) return;
     const time = iso(t);
-    if (whileOff(folder, time) || out.off(name, time)) return;
+    if (whileOff(folder, time) || left.off(name, time)) return;
     const had = Object.hasOwn(state.places, name) ? state.places[name] : null;
     if (had && typeof had.time === 'string' && had.time > time) return;
     if (had?.cwd === cwd && had.time === time) return;
@@ -490,7 +537,7 @@ export function createClaudeCode({
     for (const it of itemsOf(o)) {
       const agent = file.agent ?? (it.sidechain ? it.agent ?? 'sidechain' : null);
       const lane = laneOf(file.session, agent);
-      const off = whileOff(folder, it.time) || out.off(file.folder, it.time);
+      const off = whileOff(folder, it.time) || left.off(file.folder, it.time);
       if (it.kind === 'prompt') {
         file.turns = { ...file.turns, [lane]: (file.turns?.[lane] ?? 0) + 1 };
         // A subagent's first prompt: the hash that ties it to its parent's call.
@@ -505,7 +552,7 @@ export function createClaudeCode({
           if (had.lane === lane) { file.calls = (file.calls ?? 0) + 1; dirty = true; }
           continue;
         }
-        const full = switches.sessions.get(file.session)?.full_text === true && !out.textOff(file.session, it.time);
+        const full = switches.sessions.get(file.session)?.full_text === true && !left.textOff(file.session, it.time);
         const args = redactInput(it.name, it.input, { full, key: tagKey() });
         if (TASK_TOOLS.has(it.name)) {
           const list = state.tasks[file.session] ?? [];
@@ -608,10 +655,14 @@ export function createClaudeCode({
     if (!folder.heard || !folder.project) return 0;
     let read = 0;
     for (const t of transcripts(folderDir)) {
-      if (t.agent || budget - read <= 0) continue;
+      if (t.agent) continue;
+      if (budget - read <= 0) { wordsUp = false; continue; }
       const fileKey = `${name}/${t.rel}`;
+      const placed = Object.hasOwn(state.heard, fileKey);
       const had = state.heard[fileKey] ?? {};
-      const r = readNew(path.join(folderDir, t.rel), had, { maxBytes: Math.max(64 * 1024, Math.min(READ_MAX, budget - read)) });
+      const most = Math.max(64 * 1024, Math.min(READ_MAX, budget - read));
+      const r = readNew(path.join(folderDir, t.rel), had, { maxBytes: most });
+      if (r.bytes >= most) wordsUp = false;
       if (r.gone) { if (state.heard[fileKey]) { delete state.heard[fileKey]; dirty = true; } continue; }
       read += r.bytes;
       for (const line of r.lines) {
@@ -621,10 +672,11 @@ export function createClaudeCode({
         if (!text) continue;
         const time = typeof o.timestamp === 'string' && Number.isFinite(Date.parse(o.timestamp)) ? new Date(Date.parse(o.timestamp)).toISOString() : null;
         // A message with no time cannot be placed against the switches: not kept.
-        if (!time || whileOff(folder, time) || whileHeardOff(folder, time) || out.off(name, time) || out.heardOff(name, time)) { state.stats.heard_while_off++; continue; }
+        if (!time || whileOff(folder, time) || whileHeardOff(folder, time) || left.off(name, time) || left.heardOff(name, time)) { state.stats.heard_while_off++; continue; }
         const session = typeof o.sessionId === 'string' && SESSION.test(o.sessionId) ? o.sessionId : t.session;
         const key = lineKey(session, o, line);
-        if (out.dropped(key)) continue;
+        if (left.dropped(key)) continue;
+        if (left.lost(name, session, time) || left.lost(name, t.session, time)) { if (!hasHeard(store.db, key, time)) leave(time, placed); continue; }
         if (keepHeard(store.db, { key, project: folder.project, folder: name, session, time, text, now: iso(now()) })) state.stats.heard++;
       }
       if (r.state.offset !== had.offset || r.state.ino !== had.ino || r.state.skipping !== had.skipping) dirty = true;
@@ -632,6 +684,21 @@ export function createClaudeCode({
     }
     return read;
   }
+
+  // A typed message that stays out, since nothing says whether it was off or dropped. One in a file
+  // that was not read before may be one of those counted already.
+  function leave(time, placed) {
+    const l = state.left ??= { words: 0, from: null, to: null, told: false };
+    if (l.words > 0 && l.from === null && !placed) return;
+    // From when to when is known only when it is for all of them.
+    if (l.words === 0) l.from = l.to = time;
+    else if (l.from !== null) { if (time < l.from) l.from = time; if (time > l.to) l.to = time; }
+    l.words++;
+    dirty = true;
+  }
+  const leftLine = ({ words: n, from, to }) => `${n} typed message${n === 1 ? '' : 's'} of the chats you follow${from ? (day(from) === day(to) ? `, from ${day(from)},` : `, from ${day(from)} to ${day(to)},`) : ''} ${n === 1 ? 'stays' : 'stay'} out of this log: nothing in it says ${n === 1 ? 'whether you had turned it off or dropped it then. It is' : 'which of them you had turned off or dropped then. They are'} still in the chat files on this Mac.`;
+  const usageOf = (lane) => mostOf(state.usage?.[lane], state.was?.[lane]);
+  const leftNow = () => (state.left?.words > 0 ? state.left : null);
 
   // The switches, as the log says them now. A change of them is written with what was read (out).
   function look() {
@@ -646,6 +713,7 @@ export function createClaudeCode({
     look();
     const on = onFolders();
     caughtUp = true;
+    wordsUp = true;
     let read = 0;
     const before = state.stats.calls;
     if (on.length) {
@@ -671,7 +739,7 @@ export function createClaudeCode({
       stale(new Set(on.map(([name]) => name)));
       let heardBudget = os.loadavg()[0] > loadLimit ? BUSY_BYTES : tickBytes;
       for (const [name, folder] of on) {
-        if (heardBudget <= 0) break;
+        if (heardBudget <= 0) { wordsUp = false; break; }
         const fp = folderPath(real, name);
         if (!fp) continue;
         try {
@@ -688,6 +756,12 @@ export function createClaudeCode({
     const shown = JSON.stringify(running());
     if (shown !== lastShown) { lastShown = shown; store.activity.changed?.(); }
     lastTick = iso(now());
+    // Said once, when all of it is known.
+    if (on.length && caughtUp && wordsUp && leftNow() && !state.left.told) {
+      log(`claude-code: ${leftLine(state.left)}`);
+      state.left.told = true;
+      dirty = true;
+    }
     save();
     return { read, calls: state.stats.calls - before, on: on.length };
   }
@@ -748,13 +822,14 @@ export function createClaudeCode({
         heard: !!sw?.heard, heard_since: sw?.heard ? sw.heard_since : null,
         // Whether cut0 knows where this folder is on this Mac. The path itself is in no read.
         has_path: placeOf(name) !== null,
-        followed: mine.length, calls: mine.reduce((s, f) => s + (f.calls ?? 0), 0), off_times: sw?.gaps?.length ?? 0,
+        followed: mine.length, calls: mine.reduce((s, f) => s + callsOf(f), 0), off_times: sw?.gaps?.length ?? 0,
         ...(skipped(name) ? { skipped: 'cut0 runs agents here itself; their own stream is the record of those runs' } : {}),
       };
     });
     return {
       source: SOURCE, found: !!real, folders, running: running(), last_tick: lastTick, stats: { ...state.stats, pending: Object.keys(state.pending).length },
-      line: `${folders.filter((f) => f.on && !f.skipped).length} of ${folders.length} Claude Code folders are on. Every folder is off until the owner turns it on; full text is off for every session until the owner turns it on for that session; heard (keeping what the person types) is off for every folder until the owner turns it on for that folder.`,
+      ...(leftNow() ? { left_out: { words: state.left.words, from: state.left.from, to: state.left.to } } : {}),
+      line: `${folders.filter((f) => f.on && !f.skipped).length} of ${folders.length} Claude Code folders are on. Every folder is off until the owner turns it on; full text is off for every session until the owner turns it on for that session; heard (keeping what the person types) is off for every folder until the owner turns it on for that folder.${leftNow() ? ` ${leftLine(state.left)}` : ''}`,
     };
   }
 
@@ -770,7 +845,7 @@ export function createClaudeCode({
       const f = state.files[`${name}/${t.rel}`];
       return {
         session: t.session, ...(t.agent ? (({ id, ...about }) => ({ agent: id, ...about }))(agentOf(t.session, t.agent)) : {}), lane: laneOf(t.session, t.agent), bytes: st?.size ?? null,
-        modified: st ? iso(st.mtimeMs) : null, followed: !!f, read_to: f?.offset ?? 0, calls: f?.calls ?? 0,
+        modified: st ? iso(st.mtimeMs) : null, followed: !!f, read_to: f?.offset ?? 0, calls: callsOf(f),
         full_text: switches.sessions.get(t.session)?.full_text === true,
       };
     }).sort((a, b) => String(b.modified ?? '').localeCompare(String(a.modified ?? '')));
@@ -811,7 +886,7 @@ export function createClaudeCode({
       // Finished: as its meta.json says, else whether its parent's call has its result.
       const call = id ? state.agents[`${session}:${id}`]?.call : null;
       const t = tally.get(lane);
-      const u = state.usage?.[lane] ?? null;
+      const u = usageOf(lane);
       const wRow = store.activeWorkOf?.(lane) ?? store.workOf?.(lane);
       const scName = wRow?.scene_name ?? (wRow?.scene ? store.sceneRow?.(wRow.project, wRow.scene)?.name ?? null : null);
       const work = wRow && (wRow.scene || wRow.thread)

@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { listBackups, DEFAULT_ROOT } from './backups.mjs';
 import { Refusal } from '../refusal.mjs';
 import { writeFileAtomic } from '../io-safe.mjs';
-import { marksOf } from '../read-marks.mjs';
+import { marksOf, signed, whole } from '../read-marks.mjs';
 
 const FILE = 'fcp-watch.json';
 export const WATCH_EVERY_MS = 2 * 60 * 1000;
@@ -35,10 +35,10 @@ export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs
   let timer = null;
   const marks = marksOf(store.db, 'fcp-watch');
   let fits = false;
-  const write = (all) => marks.write((mark) => writeFileAtomic(path.join(dataDir, FILE), JSON.stringify(all.map((w) => ({ ...w, mark })), null, 1), { mode: 0o600, fsync: false }));
+  const write = (all) => marks.write((mark) => writeFileAtomic(path.join(dataDir, FILE), JSON.stringify(all.map((w) => signed({ ...w, mark })), null, 1), { mode: 0o600, fsync: false }));
   function watches() {
     const all = readWatches(dataDir);
-    if (!fits && all.some((w) => !marks.fits(w.mark))) {
+    if (!fits && all.some((w) => !whole(w) || !marks.fits(w.mark))) {
       for (const w of all) delete w.seen;
       write(all);
     }

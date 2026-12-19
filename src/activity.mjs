@@ -994,6 +994,8 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     // The same with the lane it was kept for: { lane }, null once its row was pruned; or null for a
     // call that was never kept.
     externalOf(key) { return laneOfKey.get(key) ?? null; },
+    // How many were ever kept whose keys begin with this; a pruned row keeps its key.
+    externalCount(prefix) { return db.prepare('SELECT count(*) AS n FROM call_keys WHERE substr(key, 1, ?) = ?').get(prefix.length, prefix).n; },
 
     // One call seen from both sides: the door's row and a connector's row. Both stay; each shows
     // the other as its link, and the calls list shows the pair once. A row is linked at most once,

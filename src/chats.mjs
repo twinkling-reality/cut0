@@ -109,7 +109,7 @@ export function createChats({ store, dataDir, log = () => {}, now = () => Date.n
       const film = writeScopeOf(store, lane)?.project ?? null;
       if (!film) continue;
       // Calls refused before an older backup was put back, with a key that works again since.
-      const since = store.wentBackAt?.() ?? null;
+      const since = store.lostSpan?.()?.to ?? null;
       const refused = k?.refused && !(live && since && k.refused.last <= since) ? { ...k.refused } : null;
       const work = store.workOfLane(lane);
       const named = { lane, title: work?.title ?? null, role: work && work.name !== lane ? work.name : null };

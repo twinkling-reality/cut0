@@ -1334,7 +1334,8 @@ export function openStore(file, {
 
     // The last time an older log was put in the place of a longer one, { end, time }, or null.
     wentBack(at) { back = at ?? null; },
-    wentBackAt: () => back?.time ?? null,
+    // The time that is in no log since: from its last event then to when it was put back.
+    lostSpan: () => (back ? { from: db.prepare('SELECT time FROM events WHERE id <= ? ORDER BY id DESC LIMIT 1').get(back.end)?.time ?? '', to: back.time } : null),
     // Where a lane goes on in its inbox: { from }, and with line when the log went back since it last
     // read it. after: the place it names, or its last checkpoint's. A place from before that is not
     // one in this log: the events after the end it was put back to are others now.

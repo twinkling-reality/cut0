@@ -24,6 +24,8 @@ import { readWhole } from './new-chain.mjs';
 import { holdToWrite } from './in-use.mjs';
 import { diskFull } from './sqlite-safe.mjs';
 import { quoted } from './doctor-probes.mjs';
+import { wordsStayOut } from './claude-code/left-out.mjs';
+import { day } from './local-time.mjs';
 
 const SIDES = ['-wal', '-shm'];
 // With less free than this, SQLite cannot open the database that is there, and says so in other words.
@@ -31,7 +33,6 @@ const LEAST_ROOM = 4 * 1024 * 1024;
 const num = (n) => n.toLocaleString('en-US');
 const events = (n) => `${num(n)} ${n === 1 ? 'event' : 'events'}`;
 // A time as a person reads it, on this Mac's clock.
-const day = (time) => { const d = new Date(time); return Number.isNaN(d.getTime()) ? 'an unknown time' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const stampOf = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const syncDir = (dir) => { const fd = fs.openSync(dir, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
@@ -277,7 +278,9 @@ function tell({ dataDir, given, nights, root, read, dir, from, aside, end, sourc
   if (aside) lines.push(`The database it replaced is kept as ${aside}. Once you are sure you do not need it, delete that file${SIDES.some((s) => exists(aside + s)) ? ' and the ones beside it that begin with its name' : ''}.`);
   lines.push('A backup holds the database only: the log, and what is built from it. It does not hold proxies, posters, previews, exports, the copies of Final Cut libraries, the lead token or the key folder.'
     + (missing.length ? ` This data folder has no ${missing.join(' or ')}: copy them from the old data folder if you can.` : ''));
-  lines.push('Versions saved since then in the work folders you follow, and calls made and words typed in the chats you follow, come back by themselves once cut0 runs: it reads them again from their files on this Mac. A folder you turned on since then is off, so turn it on again.');
+  const out = wordsStayOut(dataDir, { log: read.ends.first.hash, time: end.time });
+  lines.push(`What cut0 only follows comes back by itself once it runs, read again from its files on this Mac: versions saved since then in the work folders you follow, and calls made${out === null ? ' and words typed' : ''} in the chats you follow. A folder you turned on since then is off, so turn it on again.`);
+  if (out !== null) lines.push(`Words typed in those chats from ${day(end.time)} to ${out ? day(out) : 'now'} do not come back: an earlier cut0 read them, and nothing says which of them you had turned off or dropped. They are still in the chat files on this Mac.`);
   const whole = read.verdict.state === 'whole';
   if (from && whole) {
     lines.push(from === dir ? `Its key is in ${dir}.` : `Its key was found in ${from} and copied into ${dir}.`);
