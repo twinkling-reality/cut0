@@ -36,6 +36,7 @@ export async function callTool(a, [tool, json], { keysOf, readJson, out = consol
   const port = lastPort(keyDir);
   const r = await askAsLead(port ? `http://127.0.0.1:${port}` : key.api, key.token, { method: 'POST', route: `/api/tools/${tool}`, body: args, lane });
   if (r.why === 'none') throw new Said('cut0 is not running: run cut0 use here, which says how to start it.', 1);
+  if (r.why === 'starting') throw new Said(`${r.line} Nothing was asked. Run this again when it is up.`, 1);
   if (r.why || r.status === 401) throw new Said(`cut0 does not know the key of ${lane} any more: the person disconnected it, or another cut0 runs now.`);
   if (r.status > 299) throw new Said(`Refused. ${r.out?.line ?? JSON.stringify(r.out)}`);
   out(JSON.stringify(r.out));

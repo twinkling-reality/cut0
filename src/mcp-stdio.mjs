@@ -72,7 +72,8 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     const port = lastPort(keyDir);
     const api = port ? `http://127.0.0.1:${port}` : key.api;
     const r = await ask(api, key.token, { method: 'POST', route: '/mcp', body: msg, lane, waitMs, headers: headersOf(msg) });
-    if (r.why === 'none') return { why: 'none', sent: r.sent === true };
+    // One that says it is still starting (starting-page.mjs) was sent nothing: the same wait is for it.
+    if (r.why === 'none' || r.why === 'starting') return { why: 'none', sent: r.sent === true, starting: r.why === 'starting' };
     if (r.why === 'unknown' || r.status === 401) return { why: 'ended', line: SAID.ended(lane) };
     if (r.why) return { why: r.why, line: SAID.other(api) };
     if (r.out?.jsonrpc === '2.0') return { body: r.out, headers: r.headers };
@@ -87,11 +88,11 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     while (r.why === 'none') {
       if (lost && (!onlyReads(msg) || lost > 1)) return { line: SAID.lost };
       const has = await holder();
-      const there = ['starting', 'up'].includes(has?.state);
+      const there = r.starting || ['starting', 'up'].includes(has?.state);
       if (Date.now() - began >= (there ? limits.starting : Date.now() < restUntil ? 0 : limits.gone)) {
         if (!there) restUntil = Date.now() + limits.rest;
         watch();
-        return { line: !there ? SAID.gone(startLine(keyDir)) : has.state === 'up' ? SAID.busy : SAID.starting(has.doing) };
+        return { line: !there ? SAID.gone(startLine(keyDir)) : !r.starting && has.state === 'up' ? SAID.busy : SAID.starting(has?.doing) };
       }
       await sleep(limits.every);
       if (w.dropped || ended) return {};

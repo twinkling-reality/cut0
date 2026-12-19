@@ -15,6 +15,7 @@ import { mcpAdd } from '../src/agent-loop/lines.mjs';
 import { proofForLane } from '../src/lead-door.mjs';
 import { holdFolder } from '../src/folder-lock.mjs';
 import { keepRecord } from '../src/key-folder.mjs';
+import { startingAnswer } from '../src/starting-page.mjs';
 
 const OPEN = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'made-up', version: '1' } };
 const VIEWS = { ...OPEN, capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } };
@@ -194,6 +195,36 @@ test('a cut0 that is starting is waited for longer, and the line says how far it
     hold.say({ state: 'up', doing: null });
     assert.match(textOf(await a.call('find')), /^cut0 runs on this Mac and did not answer/);
   } finally { hold.release(); }
+});
+
+// What has the port while a long log is read (starting-page.mjs): it knows no key and is sent none.
+async function starts(port) {
+  const s = http.createServer(startingAnswer({ at: () => ['check', 10, 20], files: '/nowhere', headers: {}, port }));
+  await new Promise((res) => { s.listen(port, '127.0.0.1', res); });
+  const gone = () => new Promise((res) => { s.close(res); s.closeAllConnections(); });
+  extra.push({ stop: gone });
+  return { gone };
+}
+
+test('a cut0 that answers that it is starting is waited for too, and the chat goes on with it', async () => {
+  const a = await made({ ...FAST, starting: 1500, gone: 10000 });
+  const s = await starts(a.port);
+  assert.match((await a.ask('initialize', VIEWS)).result.instructions, /lane_resume/, 'the chat opens');
+  assert.ok((await a.ask('tools/list')).result.tools.length, 'with its tools');
+  const r = await a.call('propose');
+  assert.ok(r.ms >= 1500 && r.ms < 10000, `${r.ms} ms`);
+  assert.match(textOf(r), /^cut0 is still starting on this Mac, so nothing was asked and nothing was written\./);
+  const waits = a.call('propose');
+  await pause(100);
+  await s.gone();
+  const up = await standIn(a.port);
+  assert.equal(textOf(await waits), 'done');
+  assert.equal(up.of('tools/call').length, 1, 'written once');
+  await waitFor(() => a.told().length, { timeoutMs: 3000 });
+  const { callTool } = await import('../src/setup/call.mjs');
+  await up.gone();
+  await starts(a.port);
+  await assert.rejects(callTool({ lane: 'chat-1' }, ['find', '{}'], { keysOf: async () => a.keyDir, out: () => {} }), /cut0 is still starting\. It checks that its log is whole: 10 of 20 events\. Nothing was asked\. Run this again when it is up\.$/);
 });
 
 test('the key goes to the cut0 that knows it and to nothing else, and is read anew for each question', async () => {
