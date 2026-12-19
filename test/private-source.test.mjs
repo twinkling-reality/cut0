@@ -12,6 +12,7 @@ import { boardGet, startTestDaemon, tool, request, bearer, tmpDir } from './help
 import { madeActs, FILM, OTHER } from './acts-made.mjs';
 import { hashEvent } from '../src/store-chain.mjs';
 import { COLS, ZERO } from '../src/store-schema.mjs';
+import { classFrom } from '../src/private-source.mjs';
 
 const FILMS = [FILM, OTHER];
 
@@ -280,4 +281,34 @@ test('nor from a log written before cut0 saw to it, and the log stays as it was 
     all.push(await reads(w.m, w.chats));
   }
   same(worlds, all);
+});
+
+test('his words are read once, however much agents wrote beside them, and never from a write that was undone', async () => {
+  const m = await madeActs('private-source-many', { measure: false });
+  try {
+    const { db } = m.d.store;
+    await m.share('share.private', true);
+    for (let i = 0; i < 40; i++) await m.owned('precedent', { kind: 'note', scope: 'item', text: `Morning number ${i} by the quay`, topics: ['quay'], ...(i % 2 ? {} : { class: 'P' }) });
+    let rows = 0;
+    const counted = { prepare(sql) { const q = db.prepare(sql); return { get: (...a) => q.get(...a), all: (...a) => q.all(...a), * iterate(...a) { for (const r of q.iterate(...a)) { rows += 1; yield r; } } }; } };
+    const classOf = (quote) => classFrom(counted, { kind: 'check_proposal', project: FILM, type: 'agent', class: 'D', payload: { quote } });
+    for (let i = 0; i < 40; i++) assert.equal(classOf(`morning number ${i} by the quay`), i % 2 ? 'D' : 'P', String(i));
+    assert.ok(rows <= 60, `${rows} rows read for 40 quotes beside 40 words of his`);
+
+    const last = db.prepare(`SELECT ${COLS.join(', ')} FROM events WHERE kind = 'precedent' ORDER BY id DESC LIMIT 1`).get();
+    const cols = [...COLS, 'prev', 'hash'];
+    const insert = db.prepare(`INSERT INTO events (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+    const write = (text, cls) => {
+      const row = { ...last, id: m.d.store.head().id + 1, class: cls, prev: ZERO, hash: crypto.randomUUID(), payload: JSON.stringify({ ...JSON.parse(last.payload), text }) };
+      insert.run(...cols.map((c) => row[c]));
+    };
+    db.exec('BEGIN');
+    write('The lantern stays dark', 'P');
+    assert.equal(classOf('the lantern stays dark'), 'P');
+    db.exec('ROLLBACK');
+    db.exec('BEGIN');
+    write('Another thing altogether', 'D');
+    assert.equal(classOf('the lantern stays dark'), 'D');
+    db.exec('ROLLBACK');
+  } finally { await m.stop(); }
 });

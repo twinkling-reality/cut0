@@ -49,9 +49,12 @@ function ask(db) {
       kept: db.prepare('SELECT class FROM kept_private WHERE event = ?'),
       beside: db.prepare("SELECT class FROM precedents WHERE project = ? AND event < ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1"),
       shared: db.prepare("SELECT project FROM settings WHERE name = 'share.private' AND value = 'true'"),
-      his: db.prepare(`SELECT id, class, payload FROM events WHERE actor_type = 'owner' AND project = ? AND id < ?
+      his: db.prepare(`SELECT id, class, payload FROM events WHERE actor_type = 'owner' AND project = ? AND id > ?
         AND kind IN ('precedent', 'owner_words', 'check', 'verdict', 'version_state', 'version_hold', 'override', 'lift', 'agent_ask', 'answer', 'comment', 'note_status', 'project_premise') ORDER BY id`),
-      passed: db.prepare("SELECT event AS id, class, data AS payload FROM precedents WHERE author = 'relayed' AND project = ? AND event < ? ORDER BY event"),
+      passed: db.prepare("SELECT event AS id, class, data AS payload FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? ORDER BY event"),
+      head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
+      hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
+      words: new Map(),
     });
   }
   return statements.get(db);
@@ -68,21 +71,44 @@ export function recordClass(db, id) {
 }
 
 const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-// The same words: equal, or one inside the other when it is long enough to say something.
-const repeats = (a, b) => { const [x, y] = [a, b].sort((p, q) => p.length - q.length); return !!x && (x === y || (x.length >= 8 && ` ${y} `.includes(` ${x} `))); };
-const wordsIn = (p) => [p?.text, p?.note, p?.reason, p?.kind_of, p?.question, p?.context, p?.premise, p?.verdict?.text, ...listed(p?.rejected).map((r) => r?.reason)].filter((x) => typeof x === 'string').map(plain).filter(Boolean);
+const wordsIn = (p) => [p?.text, p?.note, p?.reason, p?.kind_of, p?.question, p?.context, p?.premise, p?.verdict?.text, ...listed(p?.rejected).map((r) => r?.reason)].filter((x) => typeof x === 'string').map(plain).filter(Boolean).map((x) => ` ${x} `);
+// His words in a film, and those passed on for him: [{ id, class, words }]. Each is read from the log once, as
+// a start reads a log of days anew and holds all that agents wrote in it against them. The hash of the newest
+// event there was says whether they are the log's still: a write that is undone leaves its number to another.
+function saidIn(db, project) {
+  const q = ask(db);
+  let s = q.words.get(project);
+  if (!s || q.hash.get(s.upto)?.hash !== s.hash) q.words.set(project, s = { upto: 0, hash: undefined, passed: 0, list: [] });
+  const head = q.head.get();
+  const add = (r) => { const words = wordsIn(parse(r.payload)); if (words.length) s.list.push({ id: r.id, class: r.class, words }); };
+  if (head && head.id !== s.upto) { for (const r of q.his.iterate(project, s.upto)) add(r); s.upto = head.id; s.hash = head.hash; }
+  for (const r of q.passed.iterate(project, s.passed)) { add(r); s.passed = r.id; }
+  return s.list;
+}
 // Whether an agent repeats words of his that it could read only as he shared his private ones, and that he
 // wrote nowhere in the open. With sharing off no agent has them: what it says then, it has from elsewhere.
+// The same words: equal, or one inside the other when it is long enough to say something.
 function copied(db, at, texts) {
-  const mine = texts.filter((t) => typeof t === 'string').map(plain).filter(Boolean);
+  const mine = texts.filter((t) => typeof t === 'string').map(plain).filter(Boolean).map((t) => ` ${t} `);
   if (!mine.length) return false;
-  const q = ask(db);
-  const open = [];
-  const kept = [];
-  for (const { project } of q.shared.all()) {
-    for (const r of [...q.his.iterate(project, at), ...q.passed.iterate(project, at)]) (eventClass(db, r.id, r.class) === 'D' ? open : kept).push(...wordsIn(parse(r.payload)));
-  }
-  return mine.some((t) => kept.some((k) => repeats(t, k)) && !open.some((o) => o === t || ` ${o} `.includes(` ${t} `)));
+  const said = ask(db).shared.all().map(({ project }) => saidIn(db, project));
+  return mine.some((t) => {
+    let kept = false;
+    for (const list of said) {
+      for (const { id, class: own, words } of list) {
+        if (id >= at) continue;
+        for (const w of words) {
+          const whole = w.includes(t);
+          const same = whole ? w === t || t.length >= 10 : w.length >= 10 && t.includes(w);
+          if (!whole && !same) continue;
+          const open = eventClass(db, id, own) === 'D';
+          if (open && whole) return false;
+          if (!open && same) kept = true;
+        }
+      }
+    }
+    return kept;
+  });
 }
 
 // The class to write or read an event with: { id (none before it is written), kind, project, actor, type,
