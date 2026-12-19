@@ -77,14 +77,17 @@ const subjectSchema = {
   ],
 };
 const songProps = { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } };
+// What an answer plays, and what a question is about (question-media.mjs): a shot, never the whole
+// project or a scene, which have no one range to play.
+const shotSchema = { type: ['object', 'string'], description: '{asset, in, out} in seconds, or cut0://range/<asset>/<in>-<out>' };
 const answerPlays = {
-  media: { type: 'array', maxItems: MOST_MEDIA_ITEMS, items: subjectSchema, description: 'the shots this answer plays' },
+  media: { type: 'array', maxItems: MOST_MEDIA_ITEMS, items: shotSchema, description: 'the shots this answer plays' },
   song: {
     type: 'object', properties: { ...songProps, at: { type: ['number', 'string'], description: 'seconds into the pictures where the song starts' } }, required: ['asset'], additionalProperties: false,
     description: 'the song this answer plays, heard under the pictures the question is about',
   },
 };
-const aboutSchema = { type: 'array', maxItems: MOST_ABOUT, items: subjectSchema, description: 'the shot, or the few, the question itself is about: he plays them with Space' };
+const aboutSchema = { type: 'array', maxItems: MOST_ABOUT, items: shotSchema, description: 'the shot, or the few, the question itself is about: he plays them with Space' };
 const heldAboutSchema = { ...aboutSchema, type: ['array', 'null'] };
 const heldOptionsSchema = {
   type: ['array', 'null'], minItems: 2, maxItems: 12,
