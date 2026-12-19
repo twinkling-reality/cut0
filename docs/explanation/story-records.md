@@ -338,7 +338,8 @@ An agent joins with the role it is given: the role named when its lane is minted
 by default), the role a run starts with, or a Claude Code subagent's type. cut0 keeps no list of
 roles. Each new role gets a mark, a shape and a colour it keeps, and a history of its work: the
 records it changed and the precedents pushed to it. `brief` lists the known roles, so the same job
-keeps its role. The owner can merge two roles, and both histories stay.
+keeps its role, with the titles of their work in the film briefed; a chat of another film that was given
+no role, and what any chat there works on, are not in it. The owner can merge two roles, and both histories stay.
 
 ## Editing concepts
 

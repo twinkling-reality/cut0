@@ -143,6 +143,8 @@ const CLASS_N = Object.freeze({ withheld: 'class N' });
 export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
+  // Whether a lane is one of a film's agents: one given work in another film is not, whatever that film
+  const ofFilm = (lane, project) => { const film = lane ? writeScopeOf(store, lane)?.project : null; return !film || film === project; };
   // May a record go out: class D always, class P when the owner shares it, class N never.
   const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
   const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.speech')));
@@ -1102,6 +1104,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(hm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'heard address is cut0://heard/<project>.' }); }
       store.needProject(proj);
+      if (!ofFilm(calling.getStore(), proj)) throw new Refusal({ field: 'uri', fix: `what the owner typed in the chats of a film is read by the agents of that film alone: your work is in project ${writeScopeOf(store, calling.getStore()).project}.` }, 403);
       return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P'), lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://taste/')) {
@@ -1475,5 +1478,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, reader, openAsks: openAsksOf, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, ofFilm, reader, openAsks: openAsksOf, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

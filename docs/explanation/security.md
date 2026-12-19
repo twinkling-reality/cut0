@@ -73,6 +73,10 @@ look like `d` and `w`, are folded first, with the lookalikes of `c` and `v` too)
 the `tokens` scope cannot grant itself more, multiply itself without bound, pass as the lead, cut
 the lead off, or take over another agent's lane, its inbox and checkpoints.
 
+An agent given work in one film reads the others too: their names, their parts and versions, and what the
+owner asks there. It writes only in its own. Two things stay with their film: what the owner typed in the
+chats cut0 follows, and, in `brief`, which chats work on it and on what.
+
 ## Keys in a text
 
 The log cannot be edited, and what is in it is read by every agent of the film. So a text with a key to
@@ -96,7 +100,9 @@ Every event has a class:
   agents only when the owner turns on `share.speech` for a project, and the other class P records,
   such as private story records, library names, marker text, and owner-chosen Final Cut template or
   custom effect names, only when the owner turns on `share.private`. Custom template and effect
-  parameter names are never stored in class D observations.
+  parameter names are never stored in class D observations. What the owner typed in the chats cut0
+  follows is class P with a rule of its own: the agents of that film read it, and an agent whose work is in
+  another film never does.
 - **N**, never: file paths, file names and proxies never leave the Mac through the door.
 
 File paths, file names and held material never appear in anything an agent receives: a field that

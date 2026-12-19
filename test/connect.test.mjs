@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { tmpDir, startTestDaemon, request, bearer, ownerPost, board, boardGet, forged, ROOT } from './helpers.mjs';
+import { tmpDir, startTestDaemon, request, bearer, tool, ownerPost, board, boardGet, forged, ROOT } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
 
 let d;
@@ -41,6 +41,30 @@ before(async () => {
   d.store.createProject(DAEMON, { id: 'reel', title: 'Reel' });
 });
 after(async () => { await d?.stop(); });
+
+test('the brief of a film names the chats of that film, and none of another', async () => {
+  d.store.createProject(DAEMON, { id: 'coast', title: 'The coast' });
+  d.store.createProject(DAEMON, { id: 'hills', title: 'The hills' });
+  const chat = async (project, title, role) => {
+    const r = await ownerPost(d, 'connect', { project, title, ...(role ? { role } : {}) });
+    assert.equal(r.status, 201, r.text);
+    return { lane: r.json.connect.lane, token: r.json.connect.mcp_json.mcpServers.cut0.headers.Authorization.slice(7) };
+  };
+  const a = await chat('coast', 'Cut the harbour');
+  const b = await chat('hills', 'Letter from the valley');
+  const a2 = await chat('coast', 'Waves under the voice', 'Sound');
+  const b2 = await chat('hills', 'Bells before the snow', 'Sound');
+  for (const [who, project, mine, others] of [[a, 'coast', ['Cut the harbour', 'Waves under the voice', a.lane], ['Letter from the valley', 'Bells before the snow', b.lane]], [b, 'hills', ['Letter from the valley', 'Bells before the snow', b.lane], ['Cut the harbour', 'Waves under the voice', a.lane]],
+    [a2, 'coast', ['Waves under the voice'], ['Bells before the snow']], [b2, 'hills', ['Bells before the snow'], ['Waves under the voice']]]) {
+    const r = await tool(d, who.token, 'brief', { project });
+    assert.equal(r.status, 200, r.text);
+    for (const w of mine) assert.ok(r.text.includes(w), `${project}: ${w}`);
+    for (const w of others) assert.ok(!r.text.includes(`"${w}"`) && !r.json.roles.line.includes(w), `${project} names ${w}`);
+  }
+  // A job is known in every film by its name, and only its work here is told.
+  const known = (await tool(d, a.token, 'brief', { project: 'coast' })).json.roles.known;
+  assert.deepEqual(known.filter((r) => r.name === 'Sound').map((r) => r.recent), [['Waves under the voice']]);
+});
 
 test('connect prints one claude mcp add line with the token, then at most two sentences', async () => {
   const r = await cli(['connect', '--lane', 'film', '--title', 'The reel film', '--project', 'reel', '--data', d.dataDir]);

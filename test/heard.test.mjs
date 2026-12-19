@@ -297,6 +297,32 @@ test('agents read them at the door; a run\'s token and a token capped to class D
   }
 });
 
+test('the agents of another film do not get the words, nor hear that there are any; the film\'s own do', async () => {
+  const worker = async (name, project) => {
+    const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: name, project }, headers: bearer(d.leadToken) });
+    assert.equal(r.status, 201, r.text);
+    return r.json.token;
+  };
+  const here = await worker('heard-here', 'film');
+  const there = await worker('heard-there', 'other');
+  const brief = async (token) => (await tool(d, token, 'brief', { project: 'film' })).json;
+  assert.ok((await brief(here)).heard.count > 0);
+  const told = await brief(there);
+  assert.deepEqual([told.heard, /typed/.test(told.roles.line)], [undefined, false]);
+  for (const r of [await readUri(there, 'cut0://heard/film'), await tool(d, there, 'read', { uri: 'cut0://heard/film' })]) {
+    assert.equal(r.status, 403, r.text);
+    assert.match(r.json.line, /read by the agents of that film alone/);
+    assert.ok(!r.text.includes('zebra'));
+  }
+  // Shared or not: what he typed to the agents of one film is not the other film's.
+  assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: true })).status, 201);
+  assert.equal((await readUri(there, 'cut0://heard/film')).status, 403);
+  assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.private', value: false })).status, 201);
+  const own = await readUri(here, 'cut0://heard/film');
+  assert.ok(own.status === 200 && own.json.heard.some((x) => x.text?.startsWith('zebra')));
+  assert.deepEqual((await readUri(there, 'cut0://heard/other')).json.heard, []);
+});
+
 test('a dropped record leaves no copy of its words in any file of the data folder', async () => {
   const phrase = 'quokka-lantern-7f3c unique made-up words';
   // Long enough to take pages of its own, and short ones beside it.

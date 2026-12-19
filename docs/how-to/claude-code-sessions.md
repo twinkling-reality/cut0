@@ -52,7 +52,9 @@ session's title as before (its own title, or a short redacted start of its first
 The owner reads them at `GET /api/board/heard?project=<id>`, drops one with
 `{"op": "heard", "id": "hd12", "drop": true}` (the text goes, with no copy left in any file of
 the data folder; a marker stays, and it is not kept again), and says which version one is about with `{"op": "heard", "id": "hd12", "about": "b3"}`.
-Agents read them at `cut0://heard/<project>`; a run of cut0's own (its token is bound to a project)
+That film's agents read them at `cut0://heard/<project>`. An agent whose work is in another film is
+refused, whatever the film shares, and is not told there are any; one given no film (the lead's own lane,
+or one it made without a project) reads them. A run of cut0's own (its token is bound to a project)
 is refused, and a token capped to class D sees each one withheld, so they never reach a model
 through cut0's runner or a cloud route. A rule suggestion or a ruling that quotes one names it as
 `heard`, and cut0 marks whether the quote is really in it (`quote_verified`).

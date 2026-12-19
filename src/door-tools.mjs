@@ -242,7 +242,7 @@ export function createDoorTools({
   const lastFilm = store.db.prepare('SELECT project FROM calls WHERE lane = ? AND project IS NOT NULL AND status < 400 ORDER BY id DESC LIMIT 1');
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
   // may not read it (a run's, or one capped to class D).
-  const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') ? null : heardNew(store.db, project, ctx.lane));
+  const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') || !graph.ofFilm(ctx.lane, project) ? null : heardNew(store.db, project, ctx.lane));
   function readUri(uri, bound = null) {
     if (typeof uri !== 'string' || !uri.startsWith('cut0://')) throw new Refusal({ field: 'uri', fix: 'uri is a cut0:// address, e.g. "cut0://projects", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", "cut0://claim/<id>".' });
     gate.uri(uri, bound);
@@ -527,7 +527,7 @@ export function createDoorTools({
       need(ctx, 'read');
       const { res, prefixBuf, pushedIds, standingById } = graph.briefCached(a);
       const heard = heardOf(ctx, a.project);
-      const rolesPart = guard({ ...graph.roles(ctx.lane, boundOf(ctx), standingById), ...(heard ? { heard } : {}) });
+      const rolesPart = guard({ ...graph.roles(ctx.lane, boundOf(ctx), standingById, a.project), ...(heard ? { heard } : {}) });
       const out = { ...res, standing: [...res.standing], ...rolesPart };
       const rolesJson = JSON.stringify(rolesPart);
       if (prefixBuf && rolesJson.length > 2 && rolesJson.startsWith('{')) {

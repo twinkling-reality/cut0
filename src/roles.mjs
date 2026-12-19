@@ -83,6 +83,9 @@ function reservedOf(name) {
   const key = roleKey([...cleanText(name, NAME_MAX).replace(/\p{Default_Ignorable_Code_Point}/gu, '')].map((c) => LOOKS.get(c) ?? c).join('')).replace(/cl/g, 'd').replace(/vv/g, 'w');
   return Object.hasOwn(RESERVED, key) ? key : null;
 }
+// Whether a work is one of a film's: one in no film may be, and with no film asked for every one is.
+const ofFilm = (work, film) => !film || !work.project || work.project === film;
+
 // A role name given at mint or run start.
 export function checkRole(name, field = 'role') {
   const fix = `${field} is the job in plain words, up to ${NAME_MAX} characters, e.g. "Sound" or "Picks". When the job is a known role's (brief lists them), give that name.`;
@@ -316,8 +319,11 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
   // Every role that is not merged into another, with its mark, the names merged into it, its
   // newest title and team, its state (running a call now, active in the last ten minutes, or idle),
   // what it is doing, when it was last seen and its recent titles. Newest first, running first.
-  function roleRoster() {
+  // film: for that film's brief. A job is known in every film; a chat of another film, and what any
+  // chat there works on, are named in that film's brief alone.
+  function roleRoster({ film = null } = {}) {
     const t = now();
+    const here = (j) => ofFilm(j, film);
     const runningNow = running();
     const runningLanes = new Set(runningNow.map((r) => r.lane));
     const current = new Map(qCurrentLanes.all().map((r) => [r.lane, r.role]));
@@ -326,6 +332,8 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
       const group = groupOf(r.key);
       const qs = group.map(() => '?').join(', ');
       const joins = all(`SELECT * FROM role_joins WHERE role IN (${qs}) ORDER BY event DESC`, ...group);
+      // A chat given no role is known by its lane's name.
+      if (!joins.some(here) && r.key === roleKey(joins[0]?.lane ?? '')) return null;
       const lanes = [...current].filter(([, k]) => group.includes(k)).map(([l]) => l);
       let last = null;
       for (const lane of lanes) {
@@ -361,9 +369,9 @@ export function roleStore({ db, tx, append, daemon, running = () => [], now = ()
         lane: joins[0]?.lane ?? null, source: joins[0]?.source ?? null, works: joins.length, last_seen: seen,
         work: primaryWork,
         scenes: laneWorks,
-        recent: titled.slice(0, 10).map((j) => ({ title: j.title, time: j.at, project: j.project, class: j.class })),
+        recent: titled.filter(here).slice(0, 10).map((j) => ({ title: j.title, time: j.at, project: j.project, class: j.class })),
       };
-    });
+    }).filter(Boolean);
     const rank = { running: 0, active: 1, idle: 2 };
     agents.sort((a, b) => rank[a.state] - rank[b.state] || String(b.last_seen).localeCompare(String(a.last_seen)));
     return { time: new Date(t).toISOString(), marks: MARKS, agents };
@@ -558,13 +566,14 @@ export function roleViews({ store, seen, precedent }) {
   return {
     // The brief's part: the known roles with their recent titles, and the caller's own role with
     // what it did before (its earlier works, the precedents pushed to it, the records it changed).
-    brief(lane, bound = null, standingById = null) {
-      const known = knownOf(store.roleRoster(), bound).slice(0, 30);
+    // film: the one briefed (roleRoster).
+    brief(lane, bound = null, standingById = null, film = null) {
+      const known = knownOf(store.roleRoster({ film }), bound).slice(0, 30);
       const mine = store.roleOfLane(lane);
       const h = mine ? history(mine.role, { lane, limit: 20, bound, maxPushed: 10, standingById }) : null;
       const you = mine && h ? {
         role: mine.role, name: mine.name, mark: mine.mark,
-        before: [...new Set(h.works.filter((w) => !w.you && w.title).map((w) => w.title))].slice(0, 5),
+        before: [...new Set(h.works.filter((w) => !w.you && w.title && ofFilm(w, film)).map((w) => w.title))].slice(0, 5),
         pushed: h.pushed.slice(0, 10), touched: h.touched.slice(0, 10),
       } : null;
       const names = known.slice(0, 8).map((r) => `${r.name} (${r.works} work${r.works === 1 ? '' : 's'})`);
