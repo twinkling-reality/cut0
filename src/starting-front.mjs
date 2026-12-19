@@ -23,6 +23,7 @@ process.on('message', (m, door) => {
     doors.forEach((d, i) => process.send({ back: i }, d, () => { if (++n === doors.length) shut(); }));
   } else at = m.at;
 });
-process.on('disconnect', () => { over = true; shut(); setTimeout(() => process.exit(0), 1000); end(); });
+// A browser may keep a connection open that it never asks on: that one is not waited for.
+process.on('disconnect', () => { over = true; shut(); setTimeout(() => process.exit(0), 250); end(); });
 setInterval(() => { if (process.ppid !== Number(process.argv[2])) process.exit(0); }, 500).unref();
 process.send('awake');

@@ -1223,8 +1223,10 @@ async function startOn(servers, opts, hold, say = () => {}) {
         try { if (res.headersSent) res.destroy(); else sendJson(res, 500, { error: 'server error' }); } catch { res.destroy(); }
       });
     };
-    for (const s of servers) { if (starting) s.off('request', starting); s.on('request', answer); }
+    // First the port, then the board's answers: whoever is told that cut0 is up finds a start that is as
+    // good as through, which a stop ends as it should.
     await servers.apart?.back();
+    for (const s of servers) { if (starting) s.off('request', starting); s.on('request', answer); }
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
     batches.start();

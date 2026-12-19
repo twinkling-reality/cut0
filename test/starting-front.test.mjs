@@ -147,6 +147,19 @@ test('the second process gone, for whatever reason: cut0 comes up on its port al
   assert.equal(await w.stop(c), 0);
 });
 
+test('a stop right after the first answer of the board is a stop, also when somebody still has a connection to the second process', async () => {
+  const { w, port } = await used('front-soon');
+  for (let n = 0; n < 5; n++) {
+    const c = begin(w, port);
+    await waitFor(async () => await asks(port) === 503, { timeoutMs: 20000, everyMs: 5 });
+    const sock = net.connect(port, '127.0.0.1').on('error', () => {});
+    await waitFor(async () => c.over() || await isUp(port), { timeoutMs: 30000, everyMs: 1 });
+    assert.equal(await w.stop(c), 0, `round ${n}`);
+    sock.destroy();
+    await none(`round ${n}`);
+  }
+});
+
 test('should the line to cut0 stay open after it is gone, the second process sees that its parent is another', async () => {
   const c = fork(FRONT, ['1'], { env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const late = setTimeout(() => c.kill('SIGKILL'), 5000);
