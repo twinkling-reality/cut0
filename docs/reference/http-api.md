@@ -14,7 +14,9 @@ There are three kinds of caller:
 
 Errors are JSON. A refusal says which field to fix and how, in `line` or in its fields. JSON
 request bodies are capped at 1 MiB (413 when larger) and 64 levels of container nesting (400 when
-deeper).
+deeper). A body that is not a JSON object, and an address that cannot be read, get 400. A text with a key
+to cut0 in it, or with the link that opens the board, is refused whole (422,
+[why](../explanation/security.md#keys-in-a-text)).
 
 ## Agent and lead routes (bearer token)
 
