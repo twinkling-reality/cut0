@@ -11,6 +11,10 @@ const execFileP = promisify(execFile);
 export const ROOT = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 // One build of the Swift extractor for every test file.
 export const BIN_DIR = path.join(os.tmpdir(), 'cut0-test-bin');
+// No test reaches the person's own Claude Code or their keys, by any road: a stand-in that refuses is the
+// first claude on the PATH, here and in every command a test starts with this environment.
+process.env.PATH = [path.join(ROOT, 'test', 'fixtures', 'no-agent'), process.env.PATH].filter(Boolean).join(path.delimiter);
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CUT0_FIREWORKS_KEY']) delete process.env[k];
 // Stand-ins for the listen capture tool and the separation model (test/fixtures).
 export const STUB_CAPTURE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-capture.mjs')];
 // A name lookup that answers every name with a public documentation-free address, so no test asks DNS.
@@ -59,7 +63,8 @@ export async function startTestDaemon(name, opts = {}) {
   const { startDaemon } = await import('../src/daemon.mjs');
   const dataDir = opts.dataDir ?? tmpDir(name);
   // Keys of a test daemon sit beside its data folder, never in the owner's Library. The load gate
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts, agent: { command: [process.execPath, '-e', 'process.exit(1)'], ...opts.agent } });
+  // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs.
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands first on the PATH of every test (helpers.mjs), so one that asks for Claude Code by its name
+# never reaches the person's own, which would spend their money.
+echo 'a test asked for the real claude: name a made-up agent instead (agent.command, test/fixtures/stub-agent.mjs)' >&2
+exit 97

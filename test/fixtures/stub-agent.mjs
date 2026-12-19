@@ -12,6 +12,8 @@
 // the witness is <name>.plan.witness.json.
 //
 // Usage: node stub-agent.mjs <scripts folder> <claude flags...>
+// Or on its own, as one path (`cut0 serve --agent test/fixtures/stub-agent.mjs`): with no folder before
+// the flags it answers every request with one made-up line, or plan, and writes no witness.
 // Script lines besides stream-json events:
 //   {"stub": "sleep", "ms": 200}          wait
 //   {"stub": "hang", "ignoreTerm": true}  wait until killed (optionally ignoring SIGTERM)
@@ -27,7 +29,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 
-const [dir, ...flags] = process.argv.slice(2);
+const given = process.argv.slice(2);
+const alone = !given.length || given[0].startsWith('-');
+const [dir, ...flags] = alone ? [null, ...given] : given;
 const flag = (name) => { const i = flags.indexOf(name); return i >= 0 ? flags[i + 1] : undefined; };
 const allowed = (flag('--allowedTools') ?? '').split(/[,\s]+/).filter(Boolean);
 const configFile = flag('--mcp-config');
@@ -38,7 +42,7 @@ const prompt = await new Promise((resolve) => {
   process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
 });
 const base = /\[script:([a-z0-9-]+)\]/.exec(prompt)?.[1] ?? 'missing';
-const name = /^Phase: plan$/m.test(prompt) && fs.existsSync(path.join(dir, `${base}.plan.jsonl`)) ? `${base}.plan` : base;
+const name = !alone && /^Phase: plan$/m.test(prompt) && fs.existsSync(path.join(dir, `${base}.plan.jsonl`)) ? `${base}.plan` : base;
 const config = configFile ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : null;
 const configDir = process.env.CLAUDE_CONFIG_DIR;
 const witnessed = {
@@ -47,7 +51,7 @@ const witnessed = {
   configDir: configDir ?? null, configEmpty: configDir ? fs.existsSync(configDir) && fs.readdirSync(configDir).length === 0 : null, results: [],
   configMode: configFile ? (fs.statSync(configFile).mode & 0o777).toString(8) : null, config,
 };
-const witness = () => fs.writeFileSync(path.join(dir, `${name}.witness.json`), JSON.stringify(witnessed));
+const witness = () => alone || fs.writeFileSync(path.join(dir, `${name}.witness.json`), JSON.stringify(witnessed));
 witness();
 
 // Each line is handed to the pipe before the next step, as the CLI writes an event before it runs the tool.
@@ -86,7 +90,13 @@ async function call(serverName, tool, args) {
 }
 
 const denials = [];
-const lines = fs.readFileSync(path.join(dir, `${name}.jsonl`), 'utf8').split('\n').filter((l) => l.trim());
+const SAID = /^Phase: plan$/m.test(prompt) ? 'A made-up plan from the stand-in agent: nothing was asked of Claude.' : 'A made-up answer from the stand-in agent: nothing was asked of Claude.';
+const MADE = [
+  { type: 'system', subtype: 'init', session_id: 'stub-session', tools: '$allowed', mcp_servers: '$mcp', model: 'claude-stub-1', permissionMode: 'dontAsk', apiKeySource: 'none', served_by_anthropic: true },
+  { type: 'assistant', message: { id: 'msg_stub', type: 'message', role: 'assistant', model: 'claude-stub-1', content: [{ type: 'text', text: SAID }], stop_reason: 'end_turn', usage: { input_tokens: 0, output_tokens: 0 } }, session_id: 'stub-session' },
+  { type: 'result', subtype: 'success', is_error: false, result: SAID, num_turns: 1, duration_ms: 1, total_cost_usd: 0, session_id: 'stub-session', permission_denials: '$denials', usage: { input_tokens: 0, output_tokens: 0 } },
+].map((ev) => JSON.stringify(ev));
+const lines = alone ? MADE : fs.readFileSync(path.join(dir, `${name}.jsonl`), 'utf8').split('\n').filter((l) => l.trim());
 for (const text of lines) {
   const ev = JSON.parse(text);
   if (ev.stub === 'sleep') { await sleep(ev.ms); continue; }

@@ -18,6 +18,7 @@ import { parseSubject } from './records.mjs';
 import { lineFor } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
+import { agentCommand } from './agent-program.mjs';
 import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
@@ -190,9 +191,11 @@ export function agentArgs({ mode, phase = null, config, model = null, maxBudgetU
 export const DEFAULT_BATCH_MAX_RUNS = 4;
 
 export function createRunner({
-  store, door, api, dataDir, log = () => {}, command = ['claude'], maxRuns: rawMaxRuns, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
+  store, door, api, dataDir, log = () => {}, command = null, why = null, maxRuns: rawMaxRuns, limits = {}, model = null, maxBudgetUsd = null, envKeep = ENV_KEEP,
   managedSettings = MANAGED_SETTINGS, fireworksKey = fireworksKeyOf(), onLiveChange = () => {},
 }) {
+  // The program is named by whoever starts the daemon, or there is none and no run starts (agent-program.mjs).
+  const agent = { command, why };
   const explicitMaxRuns = rawMaxRuns !== undefined && rawMaxRuns !== null;
   const parsedMaxRuns = Math.floor(Number(rawMaxRuns));
   const maxRuns = explicitMaxRuns && Number.isInteger(parsedMaxRuns) && parsedMaxRuns >= 1 ? Math.min(32, parsedMaxRuns) : 1;
@@ -928,6 +931,7 @@ export function createRunner({
   }
 
   function launch(r, phase) {
+    agentCommand(agent);
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
     const parentBranch = typeof r.branch === 'string' ? r.branch : r.branch?.id ?? null;
@@ -970,7 +974,8 @@ export function createRunner({
 
   function spawnAgent(run, args, prompt) {
     try {
-      run.child = spawn(command[0], [...command.slice(1), ...args], { cwd: run.dir, env: childEnv(run.provider?.route, run.dir), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      const [program, ...first] = agentCommand(agent);
+      run.child = spawn(program, [...first, ...args], { cwd: run.dir, env: childEnv(run.provider?.route, run.dir), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       run.spawnError = e.code ?? 'error';
       finish(run);
@@ -1012,6 +1017,7 @@ export function createRunner({
 
   function start(body, internal = {}) {
     const r = check(body);
+    agentCommand(agent);
     const slotCap = Number.isInteger(internal?.maxConcurrent)
       ? Math.max(maxRuns, Math.min(internal.maxConcurrent, batchMaxRuns))
       : maxRuns;
@@ -1030,7 +1036,7 @@ export function createRunner({
     const name = roster?.name ?? `${MODES[r.mode]} ${n}`;
     const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
-      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(command[0]), flags: shown },
+      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(agentCommand(agent)[0]), flags: shown },
       team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),

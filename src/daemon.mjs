@@ -22,6 +22,7 @@ import { sameText as same, keyRefusal } from './own-keys.mjs';
 import { logText } from './log-text.mjs';
 import { proofFor, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
+import { agentLine, agentProgram } from './agent-program.mjs';
 import { createIngest } from './ingest.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { createExtractor } from './extract.mjs';
@@ -317,7 +318,10 @@ async function start(opts, hold) {
     workDir: path.join(realData, 'work'),
     log,
   });
+  // The one agent program this daemon may start, if any.
+  const agent = agentProgram({ named: opts.agent?.command, usual: opts.agent?.usual === true, dataDir: realData });
   const ingest = createIngest({
+    agent,
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
@@ -401,7 +405,7 @@ async function start(opts, hold) {
   runner = createRunner({
     store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey, onLiveChange: syncKeepAwake,
     ...(opts.maxRuns !== undefined ? { maxRuns: opts.maxRuns } : {}),
-    ...(opts.agent ?? {}),
+    ...(opts.agent ?? {}), command: agent.command, why: agent.why,
   });
   // Durable unattended batches driven sequentially by the daemon (batches.mjs).
   batches = createBatches({ store, runner, previews, door, dataDir: realData, log, onActiveChange: syncKeepAwake, ...(opts.batches ?? {}) });
@@ -449,7 +453,7 @@ async function start(opts, hold) {
   const doctorOptions = () => ({
     dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
-    ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
+    ...(agent.command ? { agent: agent.command[0] } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
     ...(opts.doctor?.options ?? {}),
   });
   const doctorViews = createDoctorViews({ options: doctorOptions, deps: opts.doctor?.deps ?? {} });
@@ -1086,6 +1090,7 @@ async function start(opts, hold) {
     throw e;
   }
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
+  log(agentLine(agent));
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {

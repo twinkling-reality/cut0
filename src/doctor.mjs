@@ -551,6 +551,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     // The cloud pass (off unless the owner turns vlm.cloud on) calls Anthropic with the key in the
     // environment, else through Claude Code (vlm.mjs).
     add('describe-cloud', 'Anthropic', 'cloud clip descriptions', 'optional', async () => {
+      if (opts.noAgent) return { ok: false, line: `Clips cannot be described in the cloud: ${opts.noAgent}`, fix: 'Start cut0 with --agent claude; asking it can cost money.' };
       if (set('ANTHROPIC_API_KEY')) return { ok: true, line: 'ANTHROPIC_API_KEY is set here, and the cloud pass uses it once vlm.cloud is on.' };
       if (await which('claude')) return { ok: true, line: 'No ANTHROPIC_API_KEY here, so the cloud pass goes through Claude Code once vlm.cloud is on.' };
       return { ok: false, line: 'No ANTHROPIC_API_KEY here and no claude on your PATH, so clips cannot be described in the cloud.', fix: 'Install Claude Code (https://claude.com/claude-code) and sign in to it once: claude' };
@@ -609,6 +610,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     const agent = typeof opts.agent === 'string' && opts.agent ? opts.agent : 'claude';
     const agentFile = once(() => which(agent));
     add('runs.agent', 'Claude Code', 'Ask and Agent runs', 'optional', async () => {
+      if (opts.noAgent) return { ok: false, line: `No Ask or Agent run can start: ${opts.noAgent}`, fix: 'Start cut0 with --agent claude; its runs can cost money.' };
       const file = await agentFile();
       return file ? { ok: true, line: `${agent} is at ${file}.` }
         : { ok: false, line: `${agent} is not ${agent.includes('/') ? 'a program on this Mac' : 'on your PATH'}, so an Ask or Agent run cannot start.`, fix: 'Install Claude Code (https://claude.com/claude-code), or name the program: --agent <program>.' };

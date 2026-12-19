@@ -145,7 +145,9 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 ## The command
 
 The agent is `claude`, or the program `cut0 serve --agent <program>` names; `--agent-model
-<name>` picks its model. The request goes in on stdin, never on the command line. The token is in
+<name>` picks its model. Only `cut0 serve` has that default, and not with its data folder in a temp
+folder or when a test started it: there a run is refused (409, field `agent`) until a program is named,
+so a trial film never spends anyone's money. cut0 says at its start which program it uses. The request goes in on stdin, never on the command line. The token is in
 an MCP config file (mode 600) in the run's folder, deleted when the run ends.
 
 ```sh

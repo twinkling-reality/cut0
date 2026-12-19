@@ -456,6 +456,7 @@ async function main(argv) {
         claudeProjects: typeof a['claude-projects'] === 'string' ? a['claude-projects'] : undefined,
         claudeSkip: typeof a['claude-skip'] === 'string' ? a['claude-skip'] : undefined,
         agent: {
+          usual: true, // a person's own cut0: with none named it starts claude, but not in a trial (agent-program.mjs)
           ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}),
           ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}),
           ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
