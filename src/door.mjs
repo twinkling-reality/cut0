@@ -20,7 +20,7 @@ import { workFor, giveWork, writeScopeOf, scenesOfWork, checkPlaces } from './sc
 import { argsForLog } from './frame-lookup.mjs';
 import { listenArgsForLog } from './listen.mjs';
 import { createChecks } from './learning.mjs';
-import { checkRole, checkTitle } from './roles.mjs';
+import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
 import { createRulings } from './rulings.mjs';
 import { BOUND, boundGate } from './bound.mjs';
@@ -440,6 +440,8 @@ export function createDoor({
     const own = budgetOf(ctx.budget);
     const granted = Object.fromEntries(Object.entries(budgetOf(budget)).map(([k, v]) => [k, Math.min(v, own[k])]));
     const joining = { role: checkRole(role ?? lane), title: checkTitle(title), goal: checkTitle(goal, 'goal') };
+    // A chat the owner connects again keeps the name it had.
+    if (!replace) { if (joining.title) checkNotSaid(joining.title); if (role !== undefined && role !== null) checkNotSaid(joining.role, 'role'); }
     for (const [k, v] of Object.entries(joining)) checkShape(v, k);
     const work = workFor(store, project, { scene, thread });
     if (project !== undefined) store.needProject(project);

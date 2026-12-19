@@ -17,6 +17,7 @@
 // histories stay.
 import crypto from 'node:crypto';
 import { Refusal, singleLine } from './refusal.mjs';
+import { saidOfAChat } from './board/chat-words.js';
 import { lineFor } from './activity-lines.mjs';
 import { pendingPushedForDb } from './activity.mjs';
 
@@ -93,10 +94,18 @@ export function checkRole(name, field = 'role') {
   if (reservedOf(name)) throw new Refusal({ field, fix: `${RESERVED[reservedOf(name)]} ${fix}` }, 403);
   return cleanText(name, NAME_MAX);
 }
+// Whether a text shows anything: a letter, digit or mark that is not one Unicode gives no picture to.
+const shows = (text) => /[^\p{Default_Ignorable_Code_Point}\p{C}\p{Z}\p{M}\u{2800}]/u.test(text);
+// The name of a chat is never what the screen says about one (board/chat-words.js), nor a lookalike.
+export function checkNotSaid(text, field = 'title') {
+  const same = [...text].filter((c) => !/\p{Default_Ignorable_Code_Point}/u.test(c)).map((c) => LOOKS.get(c) ?? c).join('');
+  if (saidOfAChat(text) || saidOfAChat(same)) throw new Refusal({ field, fix: `that is what cut0 says about a chat, not a ${field}: give the work in a few plain words, e.g. "Trim the beach day to 90 seconds".` });
+  return text;
+}
 // The title of a piece of work, or a team's goal, given at mint.
 export function checkTitle(text, field = 'title') {
   if (text === undefined || text === null) return null;
-  if (typeof text !== 'string' || !cleanText(text, TITLE_MAX) || text.trim().length > TITLE_MAX) {
+  if (typeof text !== 'string' || !shows(cleanText(text, TITLE_MAX)) || text.trim().length > TITLE_MAX) {
     throw new Refusal({ field, fix: `${field} is a few plain words, up to ${TITLE_MAX} characters, e.g. "Trim the beach day to 90 seconds".` });
   }
   return cleanText(text, TITLE_MAX);

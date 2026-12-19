@@ -18,7 +18,7 @@ import { Refusal, checkLane, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
 import { isKey } from './own-keys.mjs';
 import { workFor, writeScopeOf } from './scene-work.mjs';
-import { checkRole, checkTitle } from './roles.mjs';
+import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
 
 const PLAIN_ADDRESS = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d{1,5})?(?:\/[a-z0-9._~/-]*)?$/i;
@@ -38,6 +38,8 @@ const CHAT = /^chat-(\d+)$/;
 // owner adds do (ingest/owner.mjs), and the lane's role and work say the owner gave them.
 export function createConnect({ store, door, chats, api, lead }) {
   const live = (t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now());
+  // A title from before one had to show something goes when the chat is connected again.
+  const titleOrNone = (t) => { try { return checkTitle(t); } catch { return null; } };
   const isLive = (lane) => store.tokens().some((t) => t.lane === lane && live(t));
   const asItWas = (project, asked) => {
     const lane = checkLane(asked, 'lane');
@@ -45,7 +47,7 @@ export function createConnect({ store, door, chats, api, lead }) {
     const scope = token && lane !== 'lead' && !/^run-/.test(lane) && treesOf(store).headOf(lane) === lane ? writeScopeOf(store, lane) : null;
     if (scope?.project !== project) throw new Refusal({ field: 'lane', fix: `${lane} is not a chat connected to ${project}: connect a new one.` }, 404);
     const work = store.workOfLane(lane);
-    return { lane, scopes: token.scopes, budget: token.budget, scene: scope.scene ?? undefined, thread: scope.thread ?? undefined, role: work?.name ?? null, title: work?.title ?? null };
+    return { lane, scopes: token.scopes, budget: token.budget, scene: scope.scene ?? undefined, thread: scope.thread ?? undefined, role: work?.name ?? null, title: titleOrNone(work?.title) };
   };
   const connectLanes = store.db.prepare("SELECT json_extract(payload, '$.lane') AS lane FROM events WHERE kind = 'connect'");
   const hasConnectLane = store.db.prepare("SELECT 1 FROM events WHERE kind = 'connect' AND json_extract(payload, '$.lane') = ? LIMIT 1");
@@ -74,6 +76,7 @@ export function createConnect({ store, door, chats, api, lead }) {
     }
     const cleanRole = role !== undefined && role !== null ? checkRole(role, 'role') : null;
     const cleanTitle = title !== undefined && title !== null ? checkTitle(title, 'title') : null;
+    if (!again) { if (cleanTitle) checkNotSaid(cleanTitle); if (cleanRole) checkNotSaid(cleanRole, 'role'); }
     let lane;
     if (again) lane = askedLane;
     else if (askedLane !== undefined && askedLane !== null) {

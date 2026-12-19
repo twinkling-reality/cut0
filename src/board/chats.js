@@ -1,20 +1,18 @@
 //
 //
 import { h } from './view.js';
+import { ADD, DISCONNECTED, NOT_YET, OLD_REFUSED, REFUSED, UNTITLED, heardWhen, numbered } from './chat-words.js';
 
 const FOLLOW_MS = 5000;
 const HEAD = 'Chats connected to this film';
 const PASTE = 'Paste it in Terminal, in the chat\'s folder, then restart the chat.';
 const TAKE_OUT = 'Paste it in Terminal, in the chat\'s folder, to take cut0 out of the chat.';
-const REFUSED = 'Key refused, connect again';
 const ENDED = 'Its key has ended and the chat still calls with it.';
-const OLD_REFUSED = 'Old key refused';
 const OLD_KEY = 'The chat still calls with its old key. If the new line is pasted, restart the chat. If not, connect it again.';
-const NOT_YET = 'Not heard from yet';
 const ENDS = 'Once disconnected, the chat cannot reach cut0 until you connect it again.';
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-const nameOf = (c) => c.title ?? (/^chat-\d+$/.test(c.lane) ? `Chat ${c.lane.slice(5)}` : c.role ?? 'Untitled chat');
+const nameOf = (c) => c.title ?? (/^chat-\d+$/.test(c.lane) ? numbered(c.lane.slice(5)) : c.role ?? UNTITLED);
 const isEnded = (c) => !!c.refused && !c.live;
 const isOld = (c) => !!c.refused && c.live && (!c.heard || c.refused.last > c.heard);
 
@@ -36,7 +34,7 @@ export function chatsPart(S, { row, when, of, none }) {
     const { model, client, work } = of(c.lane);
     return {
       key, name,
-      value: refused?.[0] ?? (c.heard ? `Heard ${when(c.heard)}` : NOT_YET), fault: !!refused, absent: !refused && !c.heard,
+      value: refused?.[0] ?? (c.heard ? heardWhen(when(c.heard)) : NOT_YET), fault: !!refused, absent: !refused && !c.heard,
       sentence: choosing && c.live ? `${ENDS}${c.agents ? ` The ${plural(c.agents, 'agent')} it connected ${c.agents === 1 ? 'is' : 'are'} disconnected too.` : ''}` : refused?.[1] ?? null,
       facts: [
         refused ? ['Refused', plural(c.refused.times, 'call')] : null, refused ? ['Last refused', when(c.refused.last)] : null, refused && c.heard ? ['Last heard', when(c.heard)] : null,
@@ -50,7 +48,7 @@ export function chatsPart(S, { row, when, of, none }) {
   });
   if (line && !rows.some((r) => r.key === line.key)) rows.splice(line.at, 0, { key: line.key, name: line.name, value: line.value, absent: true, facts: [] });
   S.chatRows = { keys: rows.map((r) => r.key), ended: list.filter(isEnded).length };
-  const last = row('chat-add', 'Connect a chat', () => ({ op: 'connect', project: S.project }), again, { kind: 'act', label: 'Connect', took });
+  const last = row('chat-add', ADD, () => ({ op: 'connect', project: S.project }), again, { kind: 'act', label: 'Connect', took });
   return { head: HEAD, rows, last };
 }
 
@@ -63,7 +61,7 @@ function showLine(S, a, r) {
   const at = S.chatRows.keys.indexOf(key);
   const words = c.line.split(' ').flatMap((w, i) => [i ? ' ' : '', h('span', { text: w })]);
   S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...words), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : PASTE }));
-  S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : nameOf(c), value: ended ? 'Disconnected' : NOT_YET, at: at >= 0 ? at : S.chatRows.ended };
+  S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : nameOf(c), value: ended ? DISCONNECTED : NOT_YET, at: at >= 0 ? at : S.chatRows.ended };
   S.open = 'connected';
   S.at[S.open] = { key, i: 0 };
 }

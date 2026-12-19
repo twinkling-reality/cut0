@@ -1,0 +1,20 @@
+// daemon reads the same words, so that no chat is given one of them as its title (src/roles.mjs).
+export const REFUSED = 'Key refused, connect again';
+export const OLD_REFUSED = 'Old key refused';
+export const NOT_YET = 'Not heard from yet';
+export const DISCONNECTED = 'Disconnected';
+export const UNTITLED = 'Untitled chat';
+export const ADD = 'Connect a chat';
+export const numbered = (n) => `Chat ${n}`;
+export const heardWhen = (when) => `Heard ${when}`;
+
+export const SAID = [REFUSED, OLD_REFUSED, NOT_YET, DISCONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];
+const key = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+const WHOLE = new Set(SAID.map(key));
+// With anything after them these still read as the state of a chat.
+const START = ['key-refused', 'old-key-refused', key(NOT_YET)];
+const HEARD = /^heard-(?:(?:just-)?now|today|yesterday|\d+-(?:(?:min|minutes?|h|hours?|days?)-ago|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))$/;
+export function saidOfAChat(text) {
+  const k = key(text);
+  return WHOLE.has(k) || START.some((s) => k === s || k.startsWith(`${s}-`)) || /^chat-\d+$/.test(k) || HEARD.test(k);
+}

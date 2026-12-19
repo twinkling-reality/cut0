@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { SAID } from '../src/board/chat-words.js';
 import { tmpDir, startTestDaemon, request, bearer, tool, ownerPost, board, boardGet, forged, ROOT } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
 
@@ -300,4 +301,23 @@ test('overlapping owner connect begins both succeed with distinct chat-<n> token
   const connectEvents = d.store.db.prepare("SELECT json_extract(payload, '$.lane') AS lane FROM events WHERE kind = 'connect'").all().map((r) => r.lane);
   const tokenLanes = new Set(d.store.tokens().map((t) => t.lane));
   for (const l of connectEvents) assert.ok(tokenLanes.has(l), `orphan connect event for ${l}`);
+});
+
+test('a chat\'s title shows something, and is none of the words the screen says about a chat', async () => {
+  const no = async (title, words) => {
+    for (const r of [await ownerPost(d, 'connect', { project: 'reel', title }), await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'a-title', title }, headers: bearer(d.leadToken) })]) {
+      assert.equal(r.status, 422, `${JSON.stringify(title)}: ${r.status}`);
+      assert.match(r.json.line, words);
+    }
+  };
+  // Letters that show nothing, however many.
+  for (const t of ['\u3164', '\u115f\u1160', '\u2800\u2800', '\u200b\u200d', '\u00a0', '\u034f', '\u0301', '\u{e0041}']) await no(t, /title is a few plain words/);
+  for (const t of [...SAID, ...SAID.map((w) => w.toUpperCase()), 'Key  refused', 'Key refused: connect again now', 'Key\u200b refused', 'Ke\u0443 refused, connect again', 'Chat 1', 'chat 12', 'Chat\u00a07', 'Chat #3', 'Heard just now', 'Heard 5 minutes ago']) await no(t, /is what cut0 says about a chat/);
+  const role = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: 'a-title', role: SAID[0] }, headers: bearer(d.leadToken) });
+  assert.equal(role.status, 422);
+  // What only sounds like it is a title.
+  for (const [i, title] of ['Chat with the skipper', 'The key to the harbour', 'Heard on the radio', '\u2665', '波', 'Connected islands', 'Disconnected voices under the storm'].entries()) {
+    const r = await request(`${d.api}/api/tokens`, { method: 'POST', body: { lane: `titled-${i}`, title, project: 'reel' }, headers: bearer(d.leadToken) });
+    assert.equal(r.status, 201, `${title}: ${r.text.replace(/cut0_\S+/, '(key)')}`);
+  }
 });
