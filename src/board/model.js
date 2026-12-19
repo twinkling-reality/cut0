@@ -182,6 +182,8 @@ function sceneOf(raw, parent, depth, ctx) {
 // daemon's line is never shown or rewritten: it is written for agents.
 const REFUSED_WHY = {
   secret: 'A key cut0 keeps secret was in the text. Take it out and send it again.',
+  own_key: 'A chat\'s key was in the text. Take it out and send it again. If anyone saw it, disconnect that chat and connect it again.',
+  own_link: 'A link that opens cut0 as you was in the text. Take it out and send it again.',
 };
 const REFUSED_STATUS = {
   409: 'It does not fit the story as it is now.',

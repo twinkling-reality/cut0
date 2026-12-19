@@ -7,6 +7,7 @@ import { Q, readTv } from './time.mjs';
 import { parseRef } from './preview-plan.mjs';
 import { lineFor, word } from './activity-lines.mjs';
 import { SECRET } from './redact.mjs';
+import { withoutKeys } from './own-keys.mjs';
 import { answerHidden } from './reasons.mjs';
 import { ASK_AFTER } from './rulings.mjs';
 import { treesOf } from './trees.mjs';
@@ -217,11 +218,10 @@ export const canon = (v) => {
   } catch { return null; }
 };
 
-export const unkeyText = (t, key) => (key ? t.split(key).join(SECRET) : t);
+export const unkeyText = (t, key) => withoutKeys(key ? t.split(key).join(SECRET) : t);
 
 // Every string in a parsed event, so a key escaped in its JSON is caught too (iterative, stack-safe).
 export function unkeyAll(root, key) {
-  if (!key) return root;
   if (typeof root === 'string') return unkeyText(root, key);
   if (!root || typeof root !== 'object') return root;
   const out = Array.isArray(root) ? new Array(root.length) : {};

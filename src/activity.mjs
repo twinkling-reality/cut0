@@ -36,6 +36,7 @@
 // flight says its calls changed (changed()): the live stream (stream.mjs) reads what is new then.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sha256 } from './redact.mjs';
+import { keyIn, withoutKeys } from './own-keys.mjs';
 import { treesOf } from './trees.mjs';
 import { jsonBufLength, getPushedIds } from './media.mjs';
 
@@ -375,8 +376,10 @@ function levelOf(sizes, need) {
 export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes = TOTAL_BYTES, clock = () => performance.now() } = {}) {
   // Keys cut0 keeps secret (the Fireworks key of runs): blanked in every row kept. A key holds only
   // letters, digits and _ . -, so it is the same in JSON text as in the value. Every statement of
+  // the log blanks them in each text it is given, so no column, now or added later, keeps one. cut0's
+  // own keys are blanked by their shape (own-keys.mjs).
   const secrets = new Set();
-  const unsecret = (text) => { let s = text; for (const k of secrets) s = s.split(k).join('[secret]'); return s; };
+  const unsecret = (text) => { let s = text; for (const k of secrets) s = s.split(k).join('[secret]'); return withoutKeys(s); };
   // Every string in a value (plain or class instance), blanked before anything cuts, sums up or
   // joins it: a key cut short would no longer be found.
   const deep = (v) => mapTree(v, { onString: unsecret, onKey: unsecret });
@@ -862,10 +865,11 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   };
 
   const activity = {
+    // A key to keep secret from here on, and what a text carries: 'kept' for one of those, 'key' or
+    // 'link' for cut0's own (keyIn), or null.
     secret(key) { if (typeof key === 'string' && key) secrets.add(key); },
-    hasSecrets: () => secrets.size > 0,
     unsecret: (text) => (typeof text === 'string' ? unsecret(text) : text),
-    carries: (text) => secrets.size > 0 && [...secrets].some((k) => String(text).includes(k)),
+    carries: (text) => ([...secrets].some((k) => String(text).includes(k)) ? 'kept' : keyIn(text)),
     // One call. blank: the door's filter for file paths and names.
     record({ time, ctx = {}, tool, args, result, error, events = [], ms, blank = (v) => v }) {
       if (secrets.size) {

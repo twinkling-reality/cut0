@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
+import { keyRefusal } from './own-keys.mjs';
 import { validatePost } from './posts.mjs';
 import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
@@ -1484,7 +1485,8 @@ export function createDoorTools({
       const text = JSON.stringify(a ?? {});
       let plain = text;
       for (let i = 0; i < 3; i++) { try { plain = decodeURIComponent(plain); } catch { plain = plain.replace(/%([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16))); } }
-      if (store.activity.carries?.(text) || store.activity.carries?.(plain)) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+      const key = store.activity.carries?.(text) || store.activity.carries?.(plain);
+      if (key) throw key === 'kept' ? new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' }) : keyRefusal(key, 'arguments');
       return listener.request(ctx, a);
     },
 

@@ -18,7 +18,7 @@ import { startHeld } from './folder-lock.mjs';
 import { quoted } from './doctor-probes.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
-import { sameText as same } from './own-keys.mjs';
+import { sameText as same, keyRefusal } from './own-keys.mjs';
 import { proofFor, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
@@ -252,8 +252,12 @@ async function start(opts, hold) {
     onHead: (h) => { writeHead(h); stream?.wake(); versionResults?.soon(); },
   });
   unsecret = (t) => store.activity.unsecret(t);
+  // The owner's own text is refused when it carries a key, cut0's own or one it keeps secret: the
+  // event log cannot be edited, so a pasted key must never reach it. The refusal is the same whatever
+  // part held it.
   const ownerText = (body) => {
-    if (store.activity.carries(JSON.stringify(body ?? null))) throw new Refusal({ field: 'text', why: 'secret', fix: 'a key cut0 keeps secret was in the text, so it was not saved: take the key out and send it again.' });
+    const key = store.activity.carries(JSON.stringify(body ?? null));
+    if (key) throw keyRefusal(key);
     return body;
   };
   let chain;
@@ -822,7 +826,7 @@ async function start(opts, hold) {
         }
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
         if (p === '/api/board/base') return sendJson(res, 201, await door.bases.take(checkProjectId(url.searchParams.get('project') ?? '', 'project'), await readBody(req, BASE_LIMIT, { raw: true }), { source: 'drop' }));
-        const a = await readJson(req);
+        const a = ownerText(await readJson(req));
         return sendJson(res, 201, door.bases.setFolder(checkProjectId(a.project, 'project'), a.folder ?? null));
       }
 
@@ -830,7 +834,7 @@ async function start(opts, hold) {
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        return sendJson(res, 200, batches.markSeen(await readJson(req)));
+        return sendJson(res, 200, batches.markSeen(ownerText(await readJson(req))));
       }
 
       // Local on-demand lyric alignment from owner-supplied lyric text ONLY: never logs or persists raw lyric text.

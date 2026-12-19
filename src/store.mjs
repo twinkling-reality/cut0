@@ -28,6 +28,7 @@ import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_
 import { b64u } from './owner/util.mjs';
 import { graphStore } from './graph.mjs';
 import { eventList, createActivity } from './activity.mjs';
+import { keyIn, keyRefusal } from './own-keys.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
@@ -261,6 +262,9 @@ export function openStore(file, {
       about_out: env.about?.out === undefined || env.about?.out === null ? null : String(env.about.out),
       derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
     };
+    // The last door before the log, for what the owner or an agent wrote, whichever way it came.
+    const held = env.type === 'owner' || env.type === 'agent' ? keyIn(row.payload) : null;
+    if (held) throw keyRefusal(held);
     const hash = hashEvent(head.hash, row, hmacKey);
     q.insertEvent.run(...COLS.map((c) => row[c]), head.hash, hash);
     head = { id, hash };

@@ -73,6 +73,20 @@ look like `d` and `w`, are folded first, with the lookalikes of `c` and `v` too)
 the `tokens` scope cannot grant itself more, multiply itself without bound, pass as the lead, cut
 the lead off, or take over another agent's lane, its inbox and checkpoints.
 
+## Keys in a text
+
+The log cannot be edited, and what is in it is read by every agent of the film. So a text with a key to
+cut0 in it, or with the one-time link that opens the board, is refused before anything of it is kept: in
+what the owner types anywhere on the board, in every argument of every tool, in the name a client gives
+itself, and in a version file in a followed folder, which then makes no version. The refusal says what it
+was and what to do, and never repeats it. A key is known by its shape alone (`cut0_` and 32 letters), so
+one of another cut0 is refused too. Where cut0 keeps what it did not ask for (a refused call in the
+activity log, what a run or a Claude Code chat prints, its own log lines) the key is blanked. One written
+with a space in it or in another encoding is not recognised.
+
+If a key was shown to anyone, disconnect the chat it belongs to and connect it again: the old key is then
+worth nothing.
+
 ## Data classes
 
 Every event has a class:

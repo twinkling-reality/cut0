@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal, checkLane, isStr } from './refusal.mjs';
+import { isKey, keyRefusal } from './own-keys.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { ASSET_ID } from './records.mjs';
 import { onThread } from './fcp/export-job.mjs';
@@ -358,6 +359,12 @@ export function createDoor({
 
   // ---------- the activity log ----------
 
+  // Nothing an agent sends is kept, or read, with a key in it: cut0's own or one it keeps secret.
+  const noKeys = (args) => {
+    const key = store.activity.carries?.(JSON.stringify(args ?? {}));
+    if (key) throw key === 'kept' ? new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' }) : keyRefusal(key, 'arguments');
+  };
+
   function track(ctx, tool, args, fn) {
     admit(ctx);
     const t0 = performance.now();
@@ -369,7 +376,9 @@ export function createDoor({
       } catch (e) { log(`activity log: ${e.message}`); }
     };
     const run = () => {
-      if ((store.activity.hasSecrets?.() ?? true) && store.activity.carries?.(JSON.stringify(args ?? {}) + JSON.stringify(ctx?.client ?? null))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+      // A token is revoked by naming it, and that is the one place for one.
+      noKeys(tool === 'token_revoke' && isKey(args?.token) ? { ...args, token: null } : args);
+      noKeys(ctx?.client);
       return fn();
     };
     let out;
@@ -475,7 +484,7 @@ export function createDoor({
           throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; ${name} is not allowed.` }, 403);
         }
         if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) throw new Refusal({ field: 'arguments', fix: `${name} takes an object.` });
-        if (store.activity.carries?.(JSON.stringify(args ?? {}))) throw new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' });
+        noKeys(args);
         if (bound && args?.project !== undefined && args.project !== bound) throw new Refusal({ field: 'project', fix: `this token works in project ${bound} alone.` }, 403);
         try {
           if (TOOL_KINDS[name] === 'write') landsOf(ctx, name, args ?? {});

@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT } from './media.mjs';
+import { withoutKeys } from './own-keys.mjs';
 
 export const SECRET = '[secret]';
 export const PATH = '<path>';
@@ -75,6 +76,7 @@ export function noSecrets(text) {
   s = s.replace(AUTH_HEADER, (_, name, sep) => `${name}${sep}${SECRET}`);
   s = s.replace(AUTH_SCHEME, (_, scheme) => `${scheme} ${SECRET}`);
   s = s.replace(URL_CREDENTIALS, (_, scheme) => `${scheme}${SECRET}@`);
+  s = withoutKeys(s);
   for (const re of SECRET_SHAPES) s = s.replace(re, SECRET);
   s = s.replace(ASSIGNED, (all, name, sep, value) => (PLAIN_VALUE.test(value.replace(/^["']|["']$/g, '')) ? all : `${name}${sep}${SECRET}`));
   return s.replace(RANDOM_LOOKING, SECRET);

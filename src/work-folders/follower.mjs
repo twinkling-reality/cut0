@@ -33,6 +33,7 @@ import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal
 import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
 import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
 import { pathField } from '../redact.mjs';
+import { keyIn } from '../own-keys.mjs';
 import { FILM } from '../scenes.mjs';
 import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
 import { shownIn, HIDDEN } from '../reasons.mjs';
@@ -279,6 +280,7 @@ export function createWorkFolders({
       && !here.has(path.join(root, x.file))).sort((a, b) => b.event - a.event)[0]?.id ?? null;
   }
 
+  const KEY_IN_FILE = 'a key to cut0, or a link that opens the board as the owner, is in the file, so cut0 keeps nothing of it: take it out and save the file again';
   function readFile(sw, root, f, st, here) {
     let raw;
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
@@ -291,6 +293,7 @@ export function createWorkFolders({
     // A file that held a version and holds none now is said, and its version stays as last read.
     if (!r) state.files[f.file] = { ...st, hash, r: READER, ...(versions.has(id) ? { id, problem: raw.trim() ? 'the file holds no version now: the version stays as it was last read' : 'the file is empty: the version stays as it was last read' } : {}) };
     else if (r.problem) state.files[f.file] = { ...st, hash, r: READER, id, problem: r.problem };
+    else if (keyIn(JSON.stringify(r.version))) state.files[f.file] = { ...st, hash, r: READER, id, problem: KEY_IN_FILE };
     else {
       const problem = record(sw, root, f.file, f.rel, id, r.version, hash);
       state.files[f.file] = { ...st, hash, r: READER, id, ...(problem ? { problem } : {}) };

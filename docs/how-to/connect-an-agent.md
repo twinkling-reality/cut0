@@ -21,7 +21,9 @@ folder. Restart the chat, or open `/mcp` in it, to see cut0. `claude mcp list`, 
 folder, checks that it connects.
 
 The token is printed once, on your terminal. cut0 keeps only its hash, and its logs blank it.
-The pasted line stays in the terminal's history; `cut0 disconnect` (below) makes the token worthless.
+The pasted line stays in the terminal's history, and while it runs the token is in the list of running
+programs; `cut0 disconnect` (below) makes the token worthless. Paste the line nowhere else: cut0 refuses
+any text with a token in it, in an ask or a title too.
 
 The chat needs no telling what to do. cut0's answer to `initialize` tells it to call `lane_resume`
 first, then `brief` for its project; that it proposes and the owner decides, and never edits the
