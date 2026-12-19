@@ -87,6 +87,31 @@ test('words nobody printed are told again, and what is made and taken back in be
   await quiet();
 });
 
+test('a rule made to hold for more films is told once, and every chat it reaches goes on hearing', { timeout: 60000 }, async () => {
+  const m = await madeFilm('news-lift', { follow: false, loopTiming: { stepMs: 0, settleMs: 50, settleMostMs: 200, holdMs: 5000 } });
+  try {
+    const c = await m.chat();
+    await m.hear(c.token, 'session_brief', S);
+    const rule = (await m.owned('rule', { text: 'Never a crane shot', level: 'work' })).ref;
+    assert.match(await m.hear(c.token, 'turn_news', S), /Never a crane shot/);
+    await m.owned('chat_wakes', { lane: c.lane, on: true, most_a_day: 5 });
+    const waits = tool(m.d, c.token, 'turn_news', { ...S, wait: true });
+    await new Promise((on) => setTimeout(on, 100));
+    await m.owned('rule', { rule, level: 'person' });
+    const woken = ok(await waits);
+    assert.match(woken.text, new RegExp(`- ${rule}, \\d\\d:\\d\\d: the owner made an earlier ruling reach further, for every film of theirs\\. In their words: "Never a crane shot"$`));
+    assert.equal(woken.text.split('\n').length, 2, woken.text);
+    ok(await tool(m.d, c.token, 'turn_news', { heard: woken.heard }));
+    assert.equal(await m.hear(c.token, 'turn_news', S), '', 'once');
+    await m.owned('rule', { text: 'Never a night shot', level: 'work' });
+    const next = await m.hear(c.token, 'turn_news', S);
+    assert.match(next, /Never a night shot/);
+    assert.doesNotMatch(next, /crane/);
+    assert.match(await m.hear(c.token, 'session_brief', { session: 'another' }), /Never a crane shot/);
+    assert.equal(await m.hear(c.token, 'version_faults', { ...S, at: 'end' }), '');
+  } finally { await m.d.stop(); }
+});
+
 test('a new session of the chat goes on from where the last one was, and starts with the brief', async () => {
   const no = (await f.owned('precedent', { kind: 'rejection', scene: 'whole film', scope: 'rule', text: 'no music under the bell' })).ref;
   const first = await turn(chat, { session: 'session-two' });

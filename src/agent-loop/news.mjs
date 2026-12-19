@@ -170,7 +170,7 @@ export function createNews({ store, graph, carries }) {
         }
         case 'lift': {
           const t = p.declined ? null : store.getPrecedent(p.precedent);
-          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(t.event) || !reaches(db, project, t)) break;
+          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(Number(t.id.slice(1))) || !reaches(db, project, t)) break;
           add('rule', t.id, e.id, `${t.id}, ${at} made an earlier ruling reach further${reachOf(p.level)}.${wordsOf(t)}`);
           break;
         }
