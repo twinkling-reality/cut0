@@ -320,6 +320,17 @@ test('a moment that comes back on purpose is quiet: in a stretch its file lists 
   assert.deepEqual(await at(v5), [null]);
 });
 
+test('a shot kept by its clip and its seconds, of no version and no part, takes no check of the film away', async () => {
+  const f = await film(['Opening', 'Market']);
+  ok(await ownerPost(d, 'keep', { project: f.project, asset: C.lamp, in: 1, out: 3 }));
+  ok(await ownerPost(d, 'keep', { project: f.project, asset: C.boat, in: 10, out: 13 }));
+  await f.save('Opening', 'v1', cut(['gull', 1, 3], ['boat', 10, 13]));
+  const id = await f.save('Market', 'v1', cut(['boat', 10, 13], ['net', 1, 3]));
+  assert.deepEqual(plain((await f.twice()).continuity), [['boat', 10, 13, 'Opening', 'Market']], 'to keep it is not to want it twice');
+  const agent = /Bearer (\S+?)"/.exec(ok(await ownerPost(d, 'connect', { project: f.project })).connect.line)[1];
+  assert.match(ok(await tool(d, agent, 'version_faults', { session: 'kept', version: id })).text, /^- Shown twice: 10 to 13 s of /m);
+});
+
 test('a moment shown five times is one finding with its five places, in every read; shown once more in the next version, it is new', async () => {
   const f = await film(['Opening', 'Market']);
   const list = [['boat', 1, 4], ['gull', 1, 3], ['boat', 1, 4], ['net', 1, 3], ['lamp', 1, 3], ['rope', 1, 3], ['boat', 1, 4]];
