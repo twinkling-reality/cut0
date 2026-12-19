@@ -209,7 +209,8 @@ picture again when the first file is smaller than what they read. The library sh
 how many copies of it there are.
 
 Clips taken in before cut0 did this are looked at once, after the next start and when nothing else
-is waiting: those with a clip of the same length beside them. Their analysis stays as it is.
+is waiting: those with a clip of the same length beside them. Their analysis stays as it is. For over a
+thousand made-up 4K videos that took half an hour on a Mac busy with other work, one clip at a time.
 
 To have a copy measured by itself, ask for that step again on that clip alone.
 
