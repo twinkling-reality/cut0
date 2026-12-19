@@ -139,6 +139,29 @@ test('one changed after the finish and before it is read in: nothing of the othe
   assert.equal(assets('film'), had + 1);
 });
 
+test('one changed while it is being read in: what is not in the folder is left out, and said', async () => {
+  const folder = path.join(dir, 'fog', 'one');
+  await makeMedia(folder, ['clip25.mov', 'hlg.mov']);
+  const other = path.join(home, 'other');
+  fs.mkdirSync(other);
+  // The other folder has clips by the same names.
+  fs.copyFileSync(path.join(home, 'clips', 'held.mp4'), path.join(other, 'clip25.mov'));
+  fs.copyFileSync(path.join(at.one, 'clip30.mp4'), path.join(other, 'hlg.mov'));
+  const had = assets('film');
+  const probe = fs.promises.realpath;
+  let back = null;
+  // The moment after the folder was listed and before its first clip is opened.
+  fs.promises.realpath = async (p, ...more) => { if (!back && String(p).startsWith(`${folder}/`)) back = swap(folder, other); return probe(p, ...more); };
+  try {
+    ok(await ownerPost(d, 'ingest', { project: 'film', folder }));
+    await waitFor(() => d.store.jobFor('scan', folder, 'film')?.status === 'done', { timeoutMs: 60000, everyMs: 20 });
+    assert.ok(back, 'it was changed on the way');
+    const scan = d.store.jobFor('scan', folder, 'film');
+    assert.deepEqual([scan.data.added, scan.data.failed, scan.data.left.map((x) => x.why)], [0, 2, ['link', 'link']]);
+    assert.equal(assets('film'), had);
+  } finally { fs.promises.realpath = probe; back?.(); }
+});
+
 test('a followed folder whose place another takes is not read', async () => {
   const folder = path.join(dir, 'night', 'versions');
   const other = path.join(dir, 'day', 'versions');

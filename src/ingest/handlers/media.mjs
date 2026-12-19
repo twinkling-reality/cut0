@@ -4,7 +4,7 @@ import path from 'node:path';
 import {
   contentId, fullHash, inspect, makeProxy, makePoster, withHold, inputOf,
   probeOf, resolveAsset, remuxable, makeRemux, run, nicedCmd, metaOfTags,
-  soundInfoOf, decodableCodec, isNoDecoderError,
+  soundInfoOf, decodableCodec, isNoDecoderError, inside,
 } from '../../media.mjs';
 import { extractorActor } from '../../store.mjs';
 import {
@@ -63,11 +63,13 @@ export function createMediaHandlers(ctx) {
     const closed = [];
     const unread = [];
     let files;
+    let top;
     // A folder that went since it was added, or one cut0 may not read, fails the scan with why: it is
     // never read as an empty one. A folder inside it that cannot be read is counted and named.
     // Nor is another folder a link put in its place since.
     try {
       if (shutWhy(folder, { dir: true }) === 'link') throw Object.assign(new Error('a link'), { code: 'ELOOP' });
+      top = await fsp.realpath(folder);
       files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed, unread });
     } catch (e) { throw scanRefusal(e); }
     const report = progress(job);
@@ -85,6 +87,8 @@ export function createMediaHandlers(ctx) {
       report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`, { done: i, total: files.length });
       try {
         const real = await fsp.realpath(file);
+        // The folder, or one in it, was made a link while its clips were read in.
+        if (!inside(real, [top])) throw Object.assign(new Error('a link out of the folder: it is not read'), { why: 'link' });
         const sampled = (await contentId(real)).id;
         if (store.assetPaths(sampled, job.project).some((p) => p.path === real)) continue;
         const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
