@@ -330,6 +330,7 @@ function costRow() {
   if (c?.paid?.account) facts.push(['Paid from', `Your ${c.paid.account} account`]);
   if (n) facts.push(['Runs counted', `${n.runs}, in all your films`], ...(n.runs > 1 ? [['Half of them cost', `${dollars(n.middle_usd)} or less`]] : []), [n.runs > 1 ? 'The dearest cost' : 'It cost', dollars(n.highest_usd)]);
   else if (c) facts.push(['Runs counted', 'None yet', true]);
+  if (c?.not_known) facts.push(['Cost not known', `${c.not_known} more`]);
   return settingRow('run.cost_max_usd', facts);
 }
 

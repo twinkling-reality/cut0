@@ -10,7 +10,7 @@ import {
 } from './schema.mjs';
 import {
   defaultRetryDelayMs, defaultPowerStatus, standingNoRulingsInRun,
-  detectTransientFailure, hasDispatchConflict, checkBatchCeilings,
+  detectTransientFailure, hasDispatchConflict, checkBatchCeilings, unsaidCosts,
 } from './limits.mjs';
 import { createBatchViews, batchMetricsOf, taskCountsOf, elapsedSecondsOf } from './digest.mjs';
 import { diskFull, waitsForRoom } from '../sqlite-safe.mjs';
@@ -255,13 +255,9 @@ export function createBatches({
     }
   }
 
-  function runCostOf(runId) {
-    const planRow = q.newestCall.get(runId, 'run_plan');
-    const endRow = q.newestCall.get(runId, 'run_end');
-    const pCost = planRow ? json(planRow.args)?.cost_usd : null;
-    const eCost = endRow ? json(endRow.args)?.cost_usd : null;
-    return round6((typeof pCost === 'number' && Number.isFinite(pCost) ? pCost : 0) + (typeof eCost === 'number' && Number.isFinite(eCost) ? eCost : 0));
-  }
+  const runCostOf = (runId) => runner.costOf(runId).usd;
+  const unsaidOf = unsaidCosts({ store, runner });
+  const countsOf = (b) => round6(b.reported_cost_usd + unsaidOf(b).counts_usd);
 
   function buildMilestone(runId) {
     const planRow = q.newestCall.get(runId, 'run_plan');
@@ -748,6 +744,7 @@ export function createBatches({
           const gate = await checkBatchCeilings({
             store,
             batch,
+            countsOf,
             inFlightCount,
             dataDir,
             statfs,

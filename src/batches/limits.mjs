@@ -80,12 +80,23 @@ export function hasDispatchConflict(project, task, activeEntries) {
   return false;
 }
 
+// The runs of a batch that did not say what they cost, every try of every task: how many, and what they
+// count as against its limit, which is all each was given (run-cost.mjs costOfRows).
+export function unsaidCosts({ store, runner }) {
+  const runsOf = store.db.prepare(`SELECT lane FROM calls WHERE via = 'runner' AND tool = 'run_start' AND project = ? AND time >= ? AND json_extract(args, '$.batch_id') = ?`);
+  return (b) => {
+    const list = runsOf.all(b.project, b.started_at, b.id).map((r) => runner.costOf(r.lane)).filter((c) => !c.known);
+    return { runs: list.length, counts_usd: Math.round(list.reduce((sum, c) => sum + c.counts - c.usd, 0) * 1e6) / 1e6 };
+  };
+}
+
 // Evaluate all hard ceilings and battery/disk gates safely under parallel dispatch.
 // When inFlightCount > 0 and a ceiling is hit, defers stopping the batch (and blocks any new
 // dispatch) until in-flight runs reconcile cleanly, so completed work is never dropped.
 export async function checkBatchCeilings({
   store,
   batch,
+  countsOf = (b) => b.reported_cost_usd,
   inFlightCount = 0,
   dataDir,
   statfs,
@@ -110,7 +121,7 @@ export async function checkBatchCeilings({
   const elapsedMin = (nowMs - Date.parse(b.started_at)) / 60000;
   if (elapsedMin >= limits.max_minutes) return hitCeiling('max_minutes');
   if (b.runs_count >= limits.max_runs) return hitCeiling('max_runs');
-  if (b.reported_cost_usd >= limits.max_cost_usd) return hitCeiling('max_cost_usd');
+  if (countsOf(b) >= limits.max_cost_usd) return hitCeiling('max_cost_usd');
   if (b.versions_count >= limits.max_versions) return hitCeiling('max_versions');
   if (b.consecutive_failures >= limits.max_consecutive_failures) return hitCeiling('max_consecutive_failures');
 

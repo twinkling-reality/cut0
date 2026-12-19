@@ -47,11 +47,11 @@ events of kind `passkey` in the log, read from it at every start; only the owner
 See [Enrol and manage passkeys](../how-to/passkeys.md).
 
 A few actions stay session actions even with a passkey enrolled because they write nothing to the
-log of record: starting a run (`POST /api/owner/run`, which spends money up to its limit only and is visible
-to the owner and stoppable at once), stopping a running run (`POST /api/owner/run/stop` on a live
+log of record: starting a run (`POST /api/owner/run`, which spends money up to the saved limit only, refuses
+a higher one, and is visible to the owner and stoppable at once), stopping a running run (`POST /api/owner/run/stop` on a live
 run), holding an auto-starting plan (`POST /api/owner/run/hold`), and revealing hidden reasons
-(`reveal`). Agreeing to a plan (`run_go`), declining a waiting plan (`run_decline`), and picking a
-version (`run_pick`) write `run_decision` events to the log and require the passkey once enrolled.
+(`reveal`). Agreeing to a plan (`run_go`, also with a higher limit), declining a waiting plan
+(`run_decline`), picking a version (`run_pick`), and asking again with a higher limit (`run_again`) write `run_decision` events to the log and require the passkey once enrolled.
 
 ## What this does not cover
 
@@ -133,7 +133,7 @@ the lead's token in the data folder, which opens more. A program of another user
 neither.
 
 Before one of those commands sends the key, what answers at cut0's address has to prove that it knows
-the key's hash ([how](../reference/http-api.md#the-question-before-the-leads-token)). What the commands
+the key itself ([how](../reference/http-api.md#the-question-before-the-leads-token)). What the commands
 bring back is what the same key gets through the tools: a private note or the words of a clip held back
 there are held back here.
 
@@ -183,8 +183,8 @@ What a program on this Mac could still do:
   before the view takes it, within its 20 seconds, gives it that showing's clips, and the view then says it
   could not open them.
 - One that has the chat's key, which Claude Code keeps in its settings, can ask for a showing of its own
-  while the switch is on, and so get small copies of any clip of that film that is not held. Turn
-  the switch off, or disconnect the chat, to end that.
+  while the switch is on, and so get small copies of any clip of that film that is not held, with the words spoken in what it
+  shows, also while `share.speech` is off. Turn the switch off, or disconnect the chat, to end that.
 - One that can read the key folder or the footage itself needs none of this.
 
 **What the agent sees** (`look_at_frames`, switch `share.frames`). These pictures do leave the Mac: the

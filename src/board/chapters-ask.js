@@ -91,7 +91,7 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
     return {
       key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
       who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: { name: OWN }, since: r.time,
-      ...(spentOut(r) ? { limit: r.limit_usd, most: r.again?.body?.cost_max_usd ?? null } : {}),
+      ...(spentOut(r) ? { limit: r.limit_usd, most: r.again?.op?.cost_max_usd ?? null } : {}),
     };
   });
   const list = [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));

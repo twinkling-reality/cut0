@@ -376,7 +376,7 @@ test('the owner stops a run: the token is refused at once, the process ends, and
   assert.equal((await tool(d, token, 'find', { project: 'demo', type: 'asset' })).status, 401);
   const v = await ended(run);
   assert.equal(v.status, 'stopped');
-  assert.equal(v.steps.at(-1).line, 'Stopped by the owner');
+  assert.equal(v.steps.at(-1).line, 'Stopped by the owner. Its cost is not known');
   // The door's rows no step links (the token used by hand above) show as steps of their own.
   assert.equal(v.steps.filter((s) => s.kind === 'door').length, 3);
   assert.equal((await owner('run/stop', { run })).status, 409);
@@ -403,7 +403,7 @@ test('a run past its time limit is stopped, and one that ignores SIGTERM is kill
     const run = await started({ mode: 'ask', project: 'demo', text: script('stubborn', [init(), { stub: 'hang', ignoreTerm: true }]) });
     const v = await ended(run);
     assert.equal(v.status, 'timeout');
-    assert.equal(v.steps.at(-1).line, 'Stopped at the time limit');
+    assert.equal(v.steps.at(-1).line, 'Stopped at the time limit. Its cost is not known');
     assert.equal(v.steps.at(-1).args.signal, 'SIGKILL');
     assert.ok(Date.now() - t0 >= 3500, 'SIGKILL followed SIGTERM after three seconds');
   } finally { d.runner.limits.ask = 20; }
@@ -462,13 +462,13 @@ test('a run that was going when the daemon stopped is noted as interrupted, and 
   const run = await started({ mode: 'ask', project: 'demo', text: script('hang2', [init(), { stub: 'hang' }]) });
   await waitFor(() => d.store.activity.list({ lane: run, tool: 'run_ready' }).items.length === 1);
   await d.runner.stopAll();
-  assert.equal((await ended(run)).steps.at(-1).line, 'Interrupted: the daemon stopped during the run');
+  assert.equal((await ended(run)).steps.at(-1).line, 'Interrupted: the daemon stopped during the run. Its cost is not known');
   // A start with no end (the daemon was killed) is closed by the next runner, and its token revoked.
   d.store.mintToken(DAEMON, { lane: 'run-777', scopes: ['read'], expires: new Date(Date.now() + 60000).toISOString() });
   d.store.activity.external({ key: 'test:run-777', time: new Date().toISOString(), lane: 'run-777', via: 'runner', tool: 'run_start', project: 'demo', args: { run: 'run-777', project: 'demo', mode: 'agent' }, result: { line: 'x' } });
   createRunner({ store: d.store, door: d.door, api: d.api, dataDir: d.dataDir, command: ['unused'] });
   const v = await boardGet(d, '/api/board/runs/run-777');
-  assert.deepEqual([v.json.status, v.json.steps.at(-1).line], ['interrupted', 'Interrupted: the daemon stopped during the run']);
+  assert.deepEqual([v.json.status, v.json.steps.at(-1).line], ['interrupted', 'Interrupted: the daemon stopped during the run. Its cost is not known']);
   assert.ok(d.store.tokens().filter((t) => t.lane === 'run-777').every((t) => t.revoked));
 });
 

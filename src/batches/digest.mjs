@@ -3,6 +3,7 @@ import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
 import { round6 } from '../records.mjs';
 import { runWaits, shownIn } from '../reasons.mjs';
 import { json, fail, clampLimit } from './schema.mjs';
+import { unsaidCosts } from './limits.mjs';
 
 export function elapsedSecondsOf(b, now = () => Date.now()) {
   const t0 = Date.parse(b.started_at);
@@ -95,6 +96,8 @@ export function batchMetricsOf(store, b, tasks, { liveRunCount = null, now = () 
 
 export function createBatchViews({ store, runner, previews, door, q, liveTasks, now }) {
   const elapsedOf = (b) => elapsedSecondsOf(b, now);
+  const unsaidOf = unsaidCosts({ store, runner });
+  const notKnown = (b) => { const u = unsaidOf(b); return u.runs ? { cost_not_known: u } : {}; };
 
   function batchSummary(b, { tasks = null, seen = null } = {}) {
     const list = tasks ?? store.listBatchTasks(b.id);
@@ -114,6 +117,7 @@ export function createBatchViews({ store, runner, previews, door, q, liveTasks, 
       updated_at: b.updated_at,
       elapsed_s: elapsedOf(b),
       reported_cost_usd: b.reported_cost_usd,
+      ...notKnown(b),
       limits: b.limits,
       policy: b.policy,
       ...(b.shard ? { shard: b.shard } : {}),
@@ -343,6 +347,7 @@ export function createBatchViews({ store, runner, previews, door, q, liveTasks, 
       updated_at: b.updated_at,
       elapsed_s: elapsedOf(b),
       reported_cost_usd: b.reported_cost_usd,
+      ...notKnown(b),
       limits: b.limits,
       policy: b.policy,
       ...(b.shard ? { shard: b.shard } : {}),

@@ -108,7 +108,7 @@ test('a run its limit ended says so and goes on one way: the same again with mor
   const chrome = await launchChrome();
   // As the runs read gives one (runner.mjs): the question asked of the first part, or a change to it.
   const ended = (mode, n = 0) => ({ run: `run-${n + 3}`, mode, phase: mode === 'ask' ? null : 'make', project: 'film', scene: 'p1', request: 'Does the opening hold?', status: 'incomplete', state: 'ended', stopped_by: 'cost', cost_usd: 5.04, limit_usd: 5, model: 'claude-sonnet-4-5', time: agoIso(0.2 - n * 0.1), ended: agoIso(0.05 - n * 0.01),
-    again: { to: '/api/owner/run', least_usd: 6, most_usd: 100, body: { mode, project: 'film', text: 'Does the opening hold?', thread: 'r3', cost_max_usd: 10 } } });
+    again: { op: { op: 'run_again', run: `run-${n + 3}`, cost_max_usd: 10 }, to: '/api/owner/run', least_usd: 6, most_usd: 100, body: { mode, project: 'film', text: 'Does the opening hold?', thread: 'r3', cost_max_usd: 10 } } });
   try {
     for (const size of SIZES) for (const mode of ['ask', 'agent']) {
       const at = `${size.join(' by ')}, ${mode}`;
@@ -128,10 +128,10 @@ test('a run its limit ended says so and goes on one way: the same again with mor
       const before = d.acts.length;
       await p.key('1', 60);
       await p.key('1', 500);
-      assert.deepEqual(d.acts.slice(before), [{ run: f.runs[0].again.body }], `${at}: pressed twice, asked again once, as cut0 gave it`);
+      assert.deepEqual(d.acts.slice(before), [{ ...f.runs[0].again.op }], `${at}: pressed twice, asked again once, as cut0 gave it`);
       assert.deepEqual([(await panel()).by, (await panel()).choices], ['Waiting for cut0\'s own agent', []], at);
       // The new one ended as well: it is the newest, and the one before it offers nothing more.
-      f.runs.push({ ...ended(mode, 4), cost_usd: 10.2, limit_usd: 10, again: { ...ended(mode).again, body: { ...ended(mode).again.body, cost_max_usd: 20 } } });
+      f.runs.push({ ...ended(mode, 4), cost_usd: 10.2, limit_usd: 10, again: { ...ended(mode).again, op: { op: 'run_again', run: 'run-7', cost_max_usd: 20 } } });
       await p.key('Esc', 300);
       await p.tab.send('Page.reload');
       await p.ready();

@@ -20,7 +20,7 @@ import { lineFor } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { agentCommand } from './agent-program.mjs';
-import { COST_RANGE, COST_SETTING, DEFAULT_COST_MAX_USD, checkRunLimit, costLimit, costsOf, leftFor, paidBy, round as roundUsd } from './run-cost.mjs';
+import { COST_RANGE, COST_SETTING, DEFAULT_COST_MAX_USD, checkRunLimit, costLimit, costOfRows, costsOf, leftFor, paidBy, round as roundUsd, usd } from './run-cost.mjs';
 import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
@@ -235,8 +235,8 @@ export function createRunner({
     stepsMs: db.prepare(`SELECT COALESCE(SUM(ms), 0) AS ms FROM calls WHERE lane = ? AND ${R} AND substr(tool, 1, 4) <> 'run_'`),
     makeTimes: db.prepare(`SELECT json_extract(args, '$.phase_ms') AS ms FROM calls WHERE tool = 'run_end' AND ${R}
       AND json_extract(args, '$.phase') = 'make' AND json_extract(args, '$.status') IN ('done', 'choose') ORDER BY id DESC LIMIT 20`),
-    costs: db.prepare(`SELECT json_extract(args, '$.mode') AS mode, COALESCE(json_extract(args, '$.spent_usd'), json_extract(args, '$.cost_usd')) AS usd FROM calls
-      WHERE tool = 'run_end' AND ${R} ORDER BY id DESC LIMIT 1000`),
+    // The newest runs that ended, whatever their program said of the cost.
+    ends: db.prepare(`SELECT lane, json_extract(args, '$.mode') AS mode FROM calls WHERE tool = 'run_end' AND ${R} ORDER BY id DESC LIMIT 1000`),
     open: db.prepare(`SELECT s.lane FROM calls s WHERE s.tool = 'run_start' AND s.${R}
       AND NOT EXISTS (SELECT 1 FROM calls e WHERE e.lane = s.lane AND e.tool = 'run_end' AND e.${R})`),
     choosing: db.prepare(`SELECT e.lane FROM calls e WHERE e.tool = 'run_end' AND e.${R} AND json_extract(e.args, '$.status') = 'choose'
@@ -570,7 +570,8 @@ export function createRunner({
     await guideOf({ id: row.lane, project }, version, store.listExports(project).filter((x) => x.author === row.lane).map((x) => x.id));
   }
 
-  const spentOf = (run) => (typeof run.result?.cost === 'number' ? roundUsd(run.spentUsd + run.result.cost) : run.spentUsd || null);
+  // What the run has cost, its plan and this phase, or null when the program did not say it of both.
+  const spentOf = (run) => (typeof run.result?.cost === 'number' && run.spentKnown ? roundUsd(run.spentUsd + run.result.cost) : null);
 
   async function finish(run, { code = null, signal = null } = {}) {
     if (run.finished) return;
@@ -708,7 +709,7 @@ export function createRunner({
       ...(criticReport ? { critic_held: status === 'held', ...(criticReport.reason ? { critic_reason: criticReport.reason } : {}), critic: { verdict: criticReport.verdict, held_versions: criticReport.held_versions, passed_versions: criticReport.passed_versions, reason: criticReport.reason } } : {}),
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
-      exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, spent_usd: spentOf(run), limit_usd: run.limitUsd, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
+      exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, spent_usd: spentOf(run), ...(run.spentKnown ? {} : { plan_counts_usd: run.spentUsd }), limit_usd: run.limitUsd, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
       denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, models: run.models, ...(turn ? { api_status: turn.status ?? null } : {}), ...(stderr ? { stderr } : {}),
     }, { key: `${run.id}:end`, ms: phaseMs });
     log(`run ${run.id} ${status}: ${line}`);
@@ -939,7 +940,7 @@ export function createRunner({
 
   function launch(r, phase) {
     agentCommand(agent);
-    leftFor(r.id, r.limitUsd, r.spentUsd ?? 0);
+    const leftUsd = leftFor(r.id, r.limitUsd, r.spentUsd ?? 0, r.spentKnown);
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
     const parentBranch = typeof r.branch === 'string' ? r.branch : r.branch?.id ?? null;
@@ -964,7 +965,7 @@ export function createRunner({
       forget({ dir, config });
       throw e;
     }
-    const args = agentArgs({ mode: r.mode, phase, config, model: r.model ?? routeOf(r.provider?.route).model, maxBudgetUsd: leftFor(r.id, r.limitUsd, r.spentUsd ?? 0) });
+    const args = agentArgs({ mode: r.mode, phase, config, model: r.model ?? routeOf(r.provider?.route).model, maxBudgetUsd: leftUsd });
     let resolve;
     const done = new Promise((res) => { resolve = res; });
     const run = {
@@ -972,7 +973,7 @@ export function createRunner({
       exports: Number.isInteger(r.exports) ? r.exports : null,
       critic: r.critic === true,
       managedAutoGo: r.managedAutoGo === true,
-      limitUsd: r.limitUsd, spentUsd: r.spentUsd ?? 0,
+      limitUsd: r.limitUsd, spentUsd: r.spentUsd ?? 0, spentKnown: r.spentKnown ?? true,
       seq: 0, client: null, agentModel: null, requestedModel: r.model ?? null, models: [], since: q.maxId.get().id ?? 0,
       pending: [], pendingBytes: 0, pendingParent: null, uses: new Map(), seenUses: 0, matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
@@ -1026,6 +1027,11 @@ export function createRunner({
 
   function start(body, internal = {}) {
     const r = check(body);
+    // The session alone starts a run within the saved limit, and nothing above it: raising that one is signed too.
+    const saved = costLimit(store.settingsOf(r.project));
+    if (r.ownLimit > saved && internal?.agreed !== true && store.hasPasskey()) {
+      throw new Refusal({ field: 'cost_max_usd', code: 'passkey-required', fix: `a passkey is enrolled, and ${usd(r.ownLimit)} is above the saved limit of ${usd(saved)}: leave cost_max_usd out, or save a higher ${COST_SETTING} with the passkey. To ask again after a run its limit ended, send {"op": "run_again", "run": ..., "cost_max_usd": ${r.ownLimit}} through POST /api/owner/begin, sign the challenge with the passkey, then POST /api/owner/finish.` }, 401);
+    }
     agentCommand(agent);
     const slotCap = Number.isInteger(internal?.maxConcurrent)
       ? Math.max(maxRuns, Math.min(internal.maxConcurrent, batchMaxRuns))
@@ -1120,21 +1126,33 @@ export function createRunner({
     return decline(body, request);
   }
 
-  const planCost = (id) => { const c = argsOf(q.newest.get(id, 'run_plan')).cost_usd; return typeof c === 'number' && Number.isFinite(c) ? c : 0; };
+  // What a run cost: what its program said, whether it said it of every phase, and what it counts as.
+  function costOf(id) {
+    const row = q.start.get(id);
+    const of = (tool) => { const r = q.newest.get(id, tool); return r ? argsOf(r) : null; };
+    return costOfRows({ start: argsOf(row), plan: of('run_plan'), go: of('run_go'), end: of('run_end'), limit: costLimit(store.settingsOf(row.project)) });
+  }
   // The limit a planned run has now: the one given for that run alone, else the project's as it stands.
   const limitNow = (startRow) => { const a = argsOf(startRow); return a.limit_by === 'run' ? a.limit_usd : costLimit(store.settingsOf(startRow.project)); };
+  // Looked at as an act is begun and again as it is written: in between, another window may have answered.
+  // The daemon applies a written act before it takes the next request.
+  const stillPlanned = (id) => { const s = stateOf(id); if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409); return s; };
+  const onceOf = (id, look) => (before = []) => {
+    if (before.some((d) => d.kind === 'run_decision' && d.ref === id)) throw new Refusal({ field: 'run', fix: `one answer for ${id} at a time.` }, 409);
+    look();
+  };
   function goDraft(input, request) {
     const id = input?.run;
     const startRow = needRun(id);
-    const s = stateOf(id);
-    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
+    const s = stillPlanned(id);
     let plan;
     if (input.plan !== undefined && input.plan !== null) {
       if (!isStr(input.plan) || input.plan.length > PLAN_MAX) throw new Refusal({ field: 'plan', fix: `plan is the plan in your own words, up to ${PLAN_MAX} characters, or leave it out to agree to the agent's.` });
       plan = door.scrub(input.plan.trim());
     }
     const limitUsd = checkRunLimit(input.cost_max_usd);
-    leftFor(id, limitUsd ?? limitNow(startRow), planCost(id));
+    const spent = costOf(id);
+    leftFor(id, limitUsd ?? limitNow(startRow), spent.counts, spent.known);
     const ceiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
     const versions = input.versions;
     if (versions !== undefined && !(Number.isInteger(versions) && versions >= 1 && versions <= ceiling)) {
@@ -1142,24 +1160,47 @@ export function createRunner({
     }
     busy();
     madeWherePlanned(id, startRow, providerFor(startRow.project));
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), ...(limitUsd ? { cost_max_usd: limitUsd } : {}), request: requestMeta(request) } };
+    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), ...(limitUsd ? { cost_max_usd: limitUsd } : {}), request: requestMeta(request) }, check: onceOf(id, () => stillPlanned(id)) };
   }
   function declineDraft(input, request) {
     const id = input?.run;
     const startRow = needRun(id);
-    const s = stateOf(id);
-    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'decline', run: id, request: requestMeta(request) } };
+    stillPlanned(id);
+    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'decline', run: id, request: requestMeta(request) }, check: onceOf(id, () => stillPlanned(id)) };
   }
   function pickDraft(input, request) {
     const id = input?.run;
     const startRow = needRun(id);
-    const s = stateOf(id);
-    if (s.end?.status !== 'choose') throw new Refusal({ field: 'run', fix: `${id} has no versions to choose from.` }, 409);
-    if (s.pick) throw new Refusal({ field: 'run', fix: `${id}: ${s.pick.version} was picked already.` }, 409);
+    const still = () => {
+      const now = stateOf(id);
+      if (now.end?.status !== 'choose') throw new Refusal({ field: 'run', fix: `${id} has no versions to choose from.` }, 409);
+      if (now.pick || picking.has(id)) throw new Refusal({ field: 'run', fix: `${id}: ${now.pick?.version ?? 'a version'} was picked already.` }, 409);
+      return now;
+    };
+    const s = still();
     const o = s.end.options.find((x) => x.version === input.version || x.key === input.version);
     if (!o) throw new Refusal({ field: 'version', fix: `version is one of ${s.end.options.map((x) => `${x.version} (${x.label})`).join(' or ')}.` });
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) } };
+    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) }, check: onceOf(id, still) };
+  }
+  // A run that its limit ended, asked again with a higher limit for the new run: an act, so that the
+  function againDraft(input, request) {
+    const id = input?.run;
+    const startRow = needRun(id);
+    const still = () => {
+      const s = stateOf(id);
+      if (s.status !== 'incomplete' || s.end?.reason !== 'cost') throw new Refusal({ field: 'run', fix: `${id} was not ended by its limit: ask again with POST /api/owner/run.` }, 409);
+      busy();
+    };
+    still();
+    const { least_usd, most_usd, op } = againWith(startRow, argsOf(startRow), costOf(id).counts, limitOfRun(startRow));
+    const limitUsd = checkRunLimit(input.cost_max_usd) ?? op.cost_max_usd;
+    if (limitUsd < least_usd) throw new Refusal({ field: 'cost_max_usd', fix: `cost_max_usd is from ${least_usd} to ${most_usd} here: ${id} used up its limit of ${usd(limitOfRun(startRow))}.` });
+    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'again', run: id, cost_max_usd: limitUsd, request: requestMeta(request) }, check: onceOf(id, still) };
+  }
+  function applyAgain(p) {
+    const row = q.start.get(p.run);
+    const { body } = againWith(row, argsOf(row), costOf(p.run).counts, limitOfRun(row));
+    return start({ ...body, cost_max_usd: p.cost_max_usd }, { agreed: true });
   }
   function allowDraft(input, request) {
     const { ruling, run: id, for: until, text } = input ?? {};
@@ -1185,6 +1226,7 @@ export function createRunner({
   store.ownerOp?.('run_go', goDraft);
   store.ownerOp?.('run_decline', declineDraft);
   store.ownerOp?.('run_pick', pickDraft);
+  store.ownerOp?.('run_again', againDraft);
   store.ownerOp?.('allow', allowDraft);
 
   function autoGo(id, { parkOnConflict = true, versionsMax = null, maxConcurrent = null } = {}) {
@@ -1223,7 +1265,7 @@ export function createRunner({
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
-      limitUsd: limitNow(startRow), spentUsd: planCost(id),
+      limitUsd: limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -1253,7 +1295,7 @@ export function createRunner({
     const r = {
       id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
-      limitUsd: p.cost_max_usd ?? limitNow(startRow), spentUsd: planCost(id),
+      limitUsd: p.cost_max_usd ?? limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
     madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
@@ -1305,7 +1347,7 @@ export function createRunner({
       if (row?.kind !== 'run_decision') continue;
       const p = json(row.payload);
       const ev = { id: row.id, signed: p.owner?.proof?.type ?? null };
-      try { out.push(p.action === 'go' ? applyGo(p, ev) : p.action === 'decline' ? applyDecline(p, ev) : await applyPick(p, ev)); } catch (e) {
+      try { out.push(p.action === 'go' ? applyGo(p, ev) : p.action === 'decline' ? applyDecline(p, ev) : p.action === 'again' ? applyAgain(p) : await applyPick(p, ev)); } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         out.push({ run: p.run, refused: e.problems, status: e.status, line: e.problems?.[0]?.fix ?? 'refused' });
       }
@@ -1337,15 +1379,20 @@ export function createRunner({
   };
   const downloadedOf = (id) => (id ? store.getExport(id)?.downloaded ?? null : null);
 
+  // The limit a run had: of its change once that was agreed to, else of its start.
+  const limitOfRun = (row) => argsOf(q.newest.get(row.lane, 'run_go')).limit_usd ?? argsOf(row).limit_usd ?? null;
   // A run that its limit ended does not go on by itself: cut0 keeps no session of the agent. What was asked
+  // can be asked again in one step, in the same team and the same talk, with a higher limit for that run: op
+  // is that step as an owner's act, which the passkey signs where one is enrolled; body is the same request
   function againWith(row, a, spent, limit) {
     const least = Math.min(COST_RANGE.max, Math.max(limit ?? 0, Math.ceil(spent ?? 0)) + 1);
+    const most = Math.min(COST_RANGE.max, Math.max(least, (limit ?? 0) * 2));
     return {
-      to: '/api/owner/run', least_usd: least, most_usd: COST_RANGE.max,
+      op: { op: 'run_again', run: row.lane, cost_max_usd: most }, to: '/api/owner/run', least_usd: least, most_usd: COST_RANGE.max,
       body: {
         mode: a.mode, project: row.project, text: a.request, ...(a.range ? { range: a.range } : {}), ...(a.model ? { model: a.model } : {}), ...(a.team?.id ? { team: a.team.id } : {}),
         ...(a.agent?.role ? { role: a.agent.role } : {}), ...(a.ask_thread ? { thread: a.ask_thread } : a.work?.scene ? { scene: a.work.scene } : a.work?.thread ? { thread: a.work.thread } : {}),
-        ...(a.branch ? { branch: a.branch } : a.version ? { version: a.version } : {}), ...(a.critic ? { critic: true } : {}), cost_max_usd: Math.min(COST_RANGE.max, Math.max(least, (limit ?? 0) * 2)),
+        ...(a.branch ? { branch: a.branch } : a.version ? { version: a.version } : {}), ...(a.critic ? { critic: true } : {}), cost_max_usd: most,
       },
     };
   }
@@ -1357,13 +1404,15 @@ export function createRunner({
     store.needProject(project);
     const settings = store.settingsOf(project);
     const limit_usd = costLimit(settings);
-    const ended = q.costs.all();
-    const of = (mode) => costsOf(ended.filter((r) => !mode || r.mode === mode).map((r) => r.usd));
+    const ended = q.ends.all().map((r) => ({ mode: r.mode, ...costOf(r.lane) }));
+    const of = (mode) => costsOf(ended.filter((r) => r.known && (!mode || r.mode === mode)).map((r) => r.usd));
     const all = of(null);
     return {
       project, limit: { setting: COST_SETTING, usd: limit_usd, by: Object.hasOwn(settings, COST_SETTING) ? 'owner' : 'cut0', default_usd: DEFAULT_COST_MAX_USD, min_usd: COST_RANGE.min, max_usd: COST_RANGE.max },
       can_start: !!command, ...(command ? { paid: paidOf({ route: settings['run.route'] ?? 'anthropic' }, limit_usd) } : { why: why ?? null }),
       so_far: all ? { ...all, ask: of('ask'), agent: of('agent') } : null,
+      // Ended runs that did not say what they cost, as one stopped on its way: in none of the figures above.
+      not_known: ended.filter((r) => !r.known).length,
     };
   }
 
@@ -1398,10 +1447,11 @@ export function createRunner({
     const addOpt = (x, y) => (typeof x === 'number' && Number.isFinite(x) ? x : 0) + (typeof y === 'number' && Number.isFinite(y) ? y : 0);
     const hasNum = (x) => typeof x === 'number' && Number.isFinite(x);
     const turns = hasNum(e.turns) || hasNum(planArgs.turns) ? addOpt(e.turns, planArgs.turns) : null;
-    const costUsd = hasNum(e.cost_usd) || hasNum(planArgs.cost_usd) ? Math.round(addOpt(e.cost_usd, planArgs.cost_usd) * 1e6) / 1e6 : null;
+    const cost = costOf(row.lane);
+    const costUsd = cost.known && (hasNum(e.cost_usd) || hasNum(planArgs.cost_usd)) ? cost.usd : null;
     const agentMs = hasNum(e.agent_ms) || hasNum(planArgs.agent_ms) ? Math.round(addOpt(e.agent_ms, planArgs.agent_ms)) : null;
     const endedRow = q.newest.get(row.lane, 'run_end');
-    const limitUsd = s.status === 'planned' ? limitNow(row) : argsOf(q.newest.get(row.lane, 'run_go')).limit_usd ?? a.limit_usd ?? null;
+    const limitUsd = s.status === 'planned' ? limitNow(row) : limitOfRun(row);
     const stoppedByLimit = s.status === 'incomplete' && e.reason === 'cost';
     const endedTime = endedRow?.time ?? null;
     const startMs = Date.parse(row.time);
@@ -1451,7 +1501,7 @@ export function createRunner({
           };
         }),
       } : {}),
-      turns, cost_usd: costUsd, limit_usd: limitUsd, ...(stoppedByLimit ? { stopped_by: 'cost', again: againWith(row, a, costUsd, limitUsd) } : {}), agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
+      turns, cost_usd: costUsd, ...(cost.known ? {} : { cost_known: false }), limit_usd: limitUsd, ...(stoppedByLimit ? { stopped_by: 'cost', again: againWith(row, a, cost.counts, limitUsd) } : {}), agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
       provider: ready.provider ?? a.provider ?? null,
       served: formatServed(ready.provider, planArgs.models, e.models, ready.model ?? a.model),
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: endedTime,
@@ -1572,7 +1622,7 @@ export function createRunner({
       plan: pa ? {
         lines: pa.plan, versions: goArgs?.versions ?? pa.versions ?? 1, ...(goArgs ? { versions_by: goArgs.versions_by ?? 'plan' } : {}), estimate: pa.estimate,
         rulings: planRulings(startRow.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0,
-        ...(s.status === 'planned' && command ? { paid: paidOf(sum.provider, sum.limit_usd, { plan: true, spent_usd: pa.cost_usd ?? null }) } : {}),
+        ...(s.status === 'planned' && command ? { paid: paidOf(sum.provider, sum.limit_usd, { plan: true, spent_usd: pa.cost_usd ?? null, counts_usd: costOf(lane).counts }) } : {}),
       } : null,
       reply: aa ? {
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
@@ -1608,7 +1658,7 @@ export function createRunner({
   }
 
   return {
-    start, stop, stopLive, hold, go, autoGo, decline, pick, view, stateOf, live, maxRuns, batchMaxRuns, limits: limitsS, guideAgain,
+    start, stop, stopLive, hold, go, autoGo, decline, pick, view, stateOf, costOf, live, maxRuns, batchMaxRuns, limits: limitsS, guideAgain,
     async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };

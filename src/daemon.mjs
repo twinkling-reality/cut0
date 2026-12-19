@@ -837,6 +837,9 @@ async function start(opts, hold, say = () => {}) {
         if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
         if (what === 'finish') {
           const written = store.ownerFinish(body, passkeys.proof(body));
+          // Applied at once, before anything waits, so that the same act from another window finds it done.
+          const ran = runner.written(written);
+          ran.catch(() => { /* answered below */ });
           const holdActions = [];
           for (const ev of body.events) {
             if (ev.kind === 'version_hold') {
@@ -860,7 +863,7 @@ async function start(opts, hold, say = () => {}) {
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;

@@ -55,8 +55,8 @@ test('the figures: what is left, what runs cost, and words that are true with a 
   // The one line the board has room for, before a run and at its plan.
   const short = (more) => paidBy({ program: 'claude', limit_usd: 5, ...more }).short;
   assert.deepEqual([short({ route: 'fireworks' }), short({ program: 'my-agent' }), short({ free: true })], ['Fireworks answers, on your account, at most $5', 'my-agent answers, on the account it uses, at most $5', 'The example film\'s stand-in answers, at no cost']);
-  assert.deepEqual([0.42, null, 5.2].map((spent_usd) => short({ plan: true, spent_usd })), ['The plan cost $0.42, at most $4.58 more', 'At most $5, the plan included', 'The plan cost $5.20, nothing is left']);
-  assert.deepEqual([0.42, null, 5.2].map((spent_usd) => paidBy({ program: 'claude', limit_usd: 5, plan: true, spent_usd }).go_usd), [undefined, undefined, 11]);
+  assert.deepEqual([0.42, null, 5.2].map((spent_usd) => short({ plan: true, spent_usd })), ['The plan cost $0.42, at most $4.58 more', 'The plan\'s cost is not known, nothing is left', 'The plan cost $5.20, nothing is left']);
+  assert.deepEqual([0.42, null, 5.2].map((spent_usd) => paidBy({ program: 'claude', limit_usd: 5, plan: true, spent_usd }).go_usd), [undefined, 10, 11]);
   assert.match(paidBy({ program: 'claude', route: 'fireworks', limit_usd: 5 }).line, /on your own Fireworks account, with claude/);
   assert.match(paidBy({ program: 'my-agent', limit_usd: 5 }).line, /^It runs with my-agent, on the account it is signed in to, and stops at \$5\./);
 });

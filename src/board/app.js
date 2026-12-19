@@ -862,10 +862,12 @@ on.runStop = async (run) => {
   reread();
 };
 // 1 beside a run that its money limit ended: the same asked again with more, as its read gives it
+// (runner.mjs againWith). It is a new run, in the same talk, and an act, which the passkey signs where
+// there is one.
 on.runAgain = (run) => {
   const r = st.runs.find((x) => x.run === run);
   const part = chosenOf(st)?.part?.id;
-  if (st.ask.on && part && r?.again?.to === '/api/owner/run') send(part, r.request ?? '', true, r.again.body, { again: run });
+  if (st.ask.on && part && r?.again?.op) send(part, r.request ?? '', true, r.again.op, { again: run });
 };
 // The newest step of the run the panel shows working: read only while the panel is open on it,
 // page by page from the last read (GET /api/board/runs/<run>), its call in flight first, as the
@@ -923,7 +925,8 @@ async function send(part, text, own, body, more = {}) {
   draw();
   try {
     if (own) {
-      const started = await api.post('/api/owner/run', body);
+      const started = more.again ? (await api.act([body])).runs?.[0] : await api.post('/api/owner/run', body);
+      if (started?.refused) throw new Refused(started.line, started.status, 'refused', started.refused);
       if (typeof started?.run === 'string') st.ask.sent.run = started.run;
     } else await api.act([body]);
   } catch (e) {

@@ -171,6 +171,8 @@ const FAILED = {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // A version's guide, or that cut0 could not make it.
 const guideWords = (a) => (word(a.guide) ? '; with a guide to make it in Final Cut Pro' : a.guides_not_made ? '; cut0 could not make its Final Cut Pro guide' : '');
+// A program says what it cost as it ends by itself; one that was stopped on its way did not.
+const unsaid = (a) => (Number.isFinite(a.cost_usd) ? '' : '. Its cost is not known');
 const END = {
   done: (a) => (a.mode === 'agent' ? 'Finished with a new version' : 'Finished with an answer'),
   incomplete: (a) => {
@@ -182,19 +184,20 @@ const END = {
       return `Finished incomplete: ${plural(Number.isInteger(a.refused) ? a.refused : 0, 'export')} refused for the owner's standing noes${ids.length ? ` (${ids.join(', ')})` : ''}. It asks the owner: allow a no for a run, or leave it.`;
     }
     if (a.reason === 'cost') {
-      const spent = Number.isFinite(a.spent_usd) ? a.spent_usd : a.cost_usd;
+      const spent = Number.isFinite(a.spent_usd) ? a.spent_usd : Number.isFinite(a.plan_counts_usd) ? null : a.cost_usd;
       const made = Array.isArray(a.exports) ? a.exports.length : 0;
       const kept = made ? `The ${made === 1 ? 'version' : `${made} versions`} it made ${made === 1 ? 'is' : 'are'} kept.` : a.mode !== 'agent' ? 'It gave no answer.' : a.phase === 'plan' ? 'It gave no plan.' : 'It made no version.';
-      return `Stopped by its limit: it cost ${Number.isFinite(spent) ? usd(spent) : 'an amount it did not say'} of the ${Number.isFinite(a.limit_usd) ? usd(a.limit_usd) : 'most'} it may. ${kept} To go on, ask again with a higher limit for that run.`;
+      const cost = Number.isFinite(spent) ? usd(spent) : Number.isFinite(a.plan_counts_usd) ? `${Number.isFinite(a.cost_usd) ? usd(a.cost_usd) : 'an amount it did not say'}, with a plan that did not say its cost and counts as ${usd(a.plan_counts_usd)},` : 'an amount it did not say';
+      return `Stopped by its limit: it cost ${cost} of the ${Number.isFinite(a.limit_usd) ? usd(a.limit_usd) : 'most'} it may. ${kept} To go on, ask again with a higher limit for that run.`;
     }
     return a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version';
   },
   choose: () => 'Finished with two versions to choose from',
   held: (a) => a.critic_reason || 'Held back by the critic stage',
   declined: () => 'Declined by the owner: the plan did not run',
-  stopped: () => 'Stopped by the owner',
-  timeout: () => 'Stopped at the time limit',
-  interrupted: () => 'Interrupted: the daemon stopped during the run',
+  stopped: (a) => `Stopped by the owner${unsaid(a)}`,
+  timeout: (a) => `Stopped at the time limit${unsaid(a)}`,
+  interrupted: (a) => `Interrupted: the daemon stopped during the run${unsaid(a)}`,
   failed: (a) => `Failed: ${Object.hasOwn(FAILED, a.reason) ? FAILED[a.reason](a) : 'the agent reported an error'}`,
 };
 // Models Fireworks serves, by the last part of their id, in their own names.

@@ -80,16 +80,18 @@ the dollars are what it would have cost.
   {"op": "setting", "project": "demo", "name": "run.cost_max_usd", "value": 10}
   ```
 
-- For one run alone, give `"cost_max_usd": 10` when you start it, or when you agree to its plan.
+- For one run alone, give `"cost_max_usd": 10` when you start it, or when you agree to its plan. Once you
+  have a passkey, a limit above the saved one needs it, so it goes with the plan or with asking again.
 
 A run its limit ends keeps the versions it made, and its line says what it cost and what it was allowed.
 It cannot go on from where it stopped. To have the rest, ask again with a higher limit: the run's
-`again.body` is that request, ready to send to `POST /api/owner/run`, in the same team or talk. An Agent
+`again.op` is that act, in the same team or talk. An Agent
 run then plans once more. On the film, press `/` at the part it was about: `1` there is "Ask again" with
 the higher limit. A plan that used up its limit has "Go ahead" with a higher one.
 
 The 5 dollars are a choice, not a measurement: set your own once you see what your runs cost. cut0 goes
-by what the agent program itself reports at the end of a plan or a change. It gives the
+by what the agent program itself reports at the end of a plan or a change. A plan that does not say what
+it cost counts as the whole limit, and a run you stop says that its cost is not known. cut0 gives the
 program the limit, and how closely a run keeps to it is up to the program: one that does not know
 `--max-budget-usd` can spend past it until it reports or until its time is up.
 

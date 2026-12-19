@@ -103,16 +103,22 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - Each phase gets `--max-budget-usd` with what is left: the limit, less what the plan reported
   (`cost_usd`), rounded down to a cent. With nothing left the go is refused (409, field `cost_max_usd`),
   nothing starts, and the plan still waits. A higher limit for that run goes with the go.
+- A phase that did not say what it cost counts as all it was given. A plan like that leaves nothing of
+  the run's limit, so the change starts only with a higher one.
+- Once a passkey is enrolled, `POST /api/owner/run` takes no `cost_max_usd` above the project's limit (401,
+  code `passkey-required`): the session alone would raise it. The acts `run_go` and `run_again` are signed.
 - cut0 adds up what the program reports (`total_cost_usd`). A run that the program ends for its budget
   (`error_max_budget_usd`), or that reports more than its limit and has not finished, ends `incomplete`
   with the reason `cost`, `spent_usd` and `limit_usd`, and its versions are kept, each with its Final Cut
   Pro guide. An answer or a change that was finished counts as done, also over the limit. Between two
   reports cut0 sees no cost.
-- A summary and a run's view carry `cost_usd` and `limit_usd`, and for such a run `stopped_by: "cost"`
-  and `again`: `to`, `body` (the same request in the same team or talk, with a higher `cost_max_usd`),
-  `least_usd` and `most_usd`. It is a new run: cut0 keeps no session of the agent (`--no-session-persistence`).
+- A summary and a run's view carry `cost_usd` (null, with `cost_known: false`, when a phase did not say it,
+  as one stopped on its way) and `limit_usd`, and for a run ended by its limit `stopped_by: "cost"` and
+  `again`: `op`, the owner's act that asks the same again in the same team or talk with a higher limit
+  (`run_again`), `to` and `body`, the same as a request without a passkey, `least_usd` and `most_usd`. It is a new run: cut0 keeps no session of the agent (`--no-session-persistence`).
 - A batch counts such a task as done when it left versions, and otherwise as failed (reason `cost`). It
-  does not try it again.
+  does not try it again. Against its own `max_cost_usd` it counts a run that did not say its cost as all that
+  run was given, and says so in `cost_not_known` (`runs`, `counts_usd`), beside `reported_cost_usd`.
 - `GET /api/board/run-cost?project=` (the owner's session) gives, before a run:
 
   | Field | What it is |
@@ -121,6 +127,7 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   | `can_start`, `why` | Whether a run can start, and when not, why in one line. |
   | `paid` | `account` (`"Claude"`, `"Fireworks"`, or null for another program), `program`, `limit_usd`, `line`, the same in words, and `short`, one line for the board. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`, and with `go_usd`, the higher limit to agree with, once nothing is left. In the example film it is `free: true`, with a line and no account, program or limit. |
   | `so_far` | What the ended runs of all projects cost, as their program reported it: `runs`, `middle_usd`, `highest_usd`, and the same for `ask` and `agent` alone. Null while there is none. |
+  | `not_known` | How many ended runs did not say what they cost. They are in none of those figures. |
 
 ## Unattended batches
 
