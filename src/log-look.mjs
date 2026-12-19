@@ -16,7 +16,10 @@ const DAMAGED = new Set([11, 26]);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const size = async (file) => { try { const st = await fsp.stat(file); return st.isFile() ? st.size : null; } catch { return null; } };
 
-async function read(file, at) {
+// The database open to look, changing nothing. With both of SQLite's side files there (a cut0 has it
+// open, or was killed) the newest events may be in cut0.db-wal, so it is opened read-only; otherwise as
+// an immutable file, which makes no side file and leaves out what waits in cut0.db-wal.
+export async function openToLook(file) {
   const { DatabaseSync } = await import('node:sqlite');
   const [wal, shm] = [await size(`${file}-wal`), await size(`${file}-shm`)];
   let location = file;
@@ -24,15 +27,21 @@ async function read(file, at) {
     location = pathToFileURL(file);
     location.searchParams.set('immutable', '1');
   }
+  return new DatabaseSync(location, { readOnly: true });
+}
+
+// One read. waits: events wait in cut0.db-wal that it did not see.
+async function read(file, at) {
+  const waits = (await size(`${file}-wal`)) > 0 && (await size(`${file}-shm`)) === null;
   let db;
   try {
-    db = new DatabaseSync(location, { readOnly: true });
+    db = await openToLook(file);
     const row = db.prepare('SELECT id, schema FROM events ORDER BY id DESC LIMIT 1').get();
     const hashAt = () => { try { return db.prepare('SELECT hash FROM events WHERE id = ?').get(at)?.hash ?? null; } catch { return null; } };
     const time = (order) => { try { return db.prepare(`SELECT time FROM events ORDER BY id ${order} LIMIT 1`).get()?.time ?? null; } catch { return null; } };
-    return { events: row?.id ?? 0, schema: row?.schema ?? null, waits: wal > 0 && shm === null, hash: at ? hashAt() : null, first: time('ASC'), last: time('DESC') };
+    return { events: row?.id ?? 0, schema: row?.schema ?? null, waits, hash: at ? hashAt() : null, first: time('ASC'), last: time('DESC') };
   } catch (e) {
-    if (/no such table/.test(String(e?.message))) return { events: 0, schema: null, waits: wal > 0 && shm === null, hash: null };
+    if (/no such table/.test(String(e?.message))) return { events: 0, schema: null, waits, hash: null };
     return { error: String(e?.message ?? e).split('\n')[0].slice(0, 200), errcode: (e?.errcode ?? 0) & 0xff };
   } finally {
     try { db?.close(); } catch { /* never opened */ }
