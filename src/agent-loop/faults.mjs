@@ -140,6 +140,10 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       out.push({ key: r.check, text: `${r.check}: ${what} is broken${r.shots.length ? ` at ${places(r.shots, at)}` : r.breaks > 1 ? ` ${r.breaks} times` : ''}.` });
     }
     const file = follows?.said?.(project, branch) ?? null;
+    if (file?.kept) {
+      const [at, asks] = [file.kept.at, file.kept.asks].map((id) => store.sceneRow(project, id)).map((r) => (reader.seen(project, r.class) ? quoted(r.name, 40) : null));
+      out.push({ key: 'kept', text: `It stays in ${at ? `the part ${at}` : 'its part'}, as the person has said something there: only they can put that together with ${asks ? `${asks}, ` : ''}the part its file names now.` });
+    }
     if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
     const finds = foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say);
     out.push(...finds.filter((f) => f.key !== 'words'));

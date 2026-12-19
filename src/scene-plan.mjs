@@ -42,7 +42,7 @@ import { requestMeta } from './store.mjs';
 import { readTime, round6, checkSceneRole, checkSceneLine } from './records.mjs';
 import { FILM, MAX_DEPTH, NAME_MAX, PROPOSAL_ID, SCENE_ACTIONS, SCENE_ID, sceneKey, cleanName } from './scenes.mjs';
 import { ZERO, filmOf, sumOf, snapInto, splitAt, piecesOf } from './scene-tree.mjs';
-import { MAX_SCENES, giveNames, planFilmParts, planFilmPatch } from './film-parts.mjs';
+import { MAX_SCENES, giveNames, partsForFiles, planFilmParts, planFilmPatch } from './film-parts.mjs';
 
 export { MAX_SCENES, planFilmParts, planFilmPatch };
 export const REASON_MAX = 2000;
@@ -87,8 +87,10 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
   // A reader that may not read class P names never meets one: to it they are no scene's (the
   // owner's accept works the change out again as the owner, and refuses a clash there).
   const seesP = store.seesPrivateNames(project);
-  const ofFiles = action === 'film' ? store.scenesForFiles(project) : new Set();
-  const forFiles = [...nodes.values()].filter((n) => ofFiles.has(n.id) && !n.children.length);
+  // A part made for a version file gives its name to one the owner adds, or names like that, and when the
+  // film is put together anew.
+  const forFiles = ['add', 'rename', 'film'].includes(action) ? partsForFiles(store, project, [...nodes.values()]) : [];
+  const giver = (name, not) => forFiles.find((n) => n !== not && sceneKey(n.row.name) === sceneKey(name));
   const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && !forFiles.includes(n) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
   const named = [];
   // What makes a name no scene's to have, or null.
@@ -174,7 +176,15 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
         if (at === 0) fail(afterField, `${a.id} is not inside ${parent.id}: name a scene of ${parent.id}, or "start".`);
       }
       const cls = classOf(input.class, 'D');
+      if (forFiles.includes(parent)) forFiles.splice(forFiles.indexOf(parent), 1);
       const name = nameOf('name', input.name, cls);
+      const gives = giver(name);
+      if (gives) {
+        const i = ids.indexOf(gives.id);
+        if (i >= 0) ids.splice(i, 1);
+        if (i >= 0 && i < at) at--;
+        patch.end.push({ id: gives.id, into: ['new:1'] });
+      }
       const line = input.line === undefined || input.line === null ? null : checkSceneLine(input.line, 'line');
       if (line !== null && cls === 'P') privatePlan = true;
       const after = at === 0 ? 'start' : ids[at - 1];
@@ -213,6 +223,8 @@ export function planScene(store, project, input, { actions = SCENE_ACTIONS } = {
       if (name === n.row.name && cls === n.row.class) fail('name', `${n.id} is named that already.`, 409);
       // The name it had is in the patch: a change asked for on an older name no longer fits.
       patch.set.push({ id: n.id, name, class: cls, was: n.row.name });
+      const gives = giver(name, n);
+      if (gives) patch.end.push({ id: gives.id, into: [n.id] });
       Object.assign(fields, { scene: n.id, name, class: cls });
       break;
     }

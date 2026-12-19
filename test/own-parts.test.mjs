@@ -123,6 +123,150 @@ test('a film with no parts: the same link, and not a word of parts', async () =>
   assert.deepEqual(names(x), ['Opening']);
 });
 
+test('an agent puts the version of such a file into a part of the film itself: it moves there, in the agent\'s own words', async () => {
+  const x = await made('own-taken');
+  const c = await x.chat();
+  const take = (n) => x.ask(c.token, 'propose', { project: P, branches: [{ scene: 'Evening', label: 'The shed at dusk', rationale: 'it is where the day ends', version_file: `${n}.json` }] });
+  const was = await x.save('shed-v1', x.cut(['boat', 0, 4]), { part: 'Shed' });
+  assert.deepEqual(names(x), ['Opening', 'Market', 'Evening', 'Shed']);
+  const [b] = (await take('shed-v1')).records.branches;
+  await x.look();
+  assert.deepEqual([x.branch('shed-v1'), at('shed-v1', x), names(x)], [b, 'Evening', ['Opening', 'Market', 'Evening']]);
+  assert.deepEqual([was, b].map((id) => x.d.store.getBranch(id)).map((v) => [v.label, v.state]), [['Shed v1', 'superseded'], ['The shed at dusk', null]]);
+  assert.deepEqual((await take('shed-v1')).named.map((n) => n.version), [b], 'it is there already');
+  // Saved again, it stays where the agent put it.
+  await x.save('shed-v1', x.cut(['gull', 0, 4]), { part: 'Shed' });
+  assert.deepEqual([x.branch('shed-v1'), names(x).length], [b, 3]);
+  // Once the owner has said something on the part, it is theirs.
+  const gate = await x.save('gate-v1', x.cut(['net', 0, 4]), { part: 'Gate' });
+  await x.owned('precedent', { kind: 'note', scene: x.d.store.getBranch(gate).scene, text: 'I like this one here' });
+  assert.deepEqual((await take('gate-v1')).named.map((n) => n.version), [gate]);
+  await x.look();
+  assert.deepEqual([x.branch('gate-v1'), names(x)], [gate, ['Opening', 'Market', 'Evening', 'Gate']]);
+});
+
+test('a version whose part went with the others comes back as its file is saved again', async () => {
+  const x = await made('own-gone');
+  const c = await x.chat();
+  const shed = (n, to) => x.save(`shed-v${n}`, x.cut(['boat', 0, n]), { part: to });
+  const first = await shed(1, 'Shed');
+  await shed(2, 'Shed');
+  // Its maker marks the first as replaced, and takes the second into a part of the film.
+  x.d.store.setVersionState({ actor: x.d.store.getBranch(first).author, type: 'agent', tool: 'test', version: '1' }, P, { branch: first, state: 'superseded' });
+  await shed(2, 'Market');
+  assert.deepEqual(names(x), ['Opening', 'Market', 'Evening']);
+  await x.look();
+  assert.equal(x.branch('shed-v1'), first, 'by itself it does not come back');
+  x.write('shed-v1', x.cut(['gull', 0, 5]), { part: 'Shed' });
+  const said = await x.hear(c.token, 'version_faults', { files: [x.file('shed-v1')] });
+  assert.match(said, /shows it in a new one, "Shed"/);
+  const again = x.branch('shed-v1');
+  assert.notEqual(again, first);
+  assert.deepEqual([x.d.store.getBranch(again).state, at('shed-v1', x), names(x)], ['done', 'Shed', ['Opening', 'Market', 'Evening', 'Shed']]);
+});
+
+test('what the owner said keeps a part and its versions: a pick, a note, an answer, a verdict; and the agent hears it', async () => {
+  const x = await made('own-said');
+  const c = await x.chat();
+  const asked = (scene) => x.ask(c.token, 'propose', { project: P, decisions: [{ choice: `light-${scene}`, scene, question: 'Which light?', options: [{ id: 'o1', label: 'Low sun' }, { id: 'o2', label: 'Lamp' }] }] });
+  const says = {
+    pick: (b, scene) => x.owned('story_pick', { choice: `versions:${scene}`, option: b }),
+    note: (b, scene) => x.owned('precedent', { kind: 'note', scene, text: 'I like this one here' }),
+    verdict: (b) => x.owned('verdict', { target: b, verdict: 'revise', note: 'slower' }),
+    answer: async (b, scene) => { const d = (await asked(scene)).records.decisions[0]; await x.owned('story_pick', { choice: d, option: 'o2' }); },
+  };
+  for (const [what, act] of Object.entries(says)) {
+    const b = await x.save(`${what}-v1`, x.cut(['boat', 0, 4]), { part: `A ${what}` });
+    if (what === 'pick') await x.save('pick-v2', x.cut(['gull', 0, 4]), { part: 'A pick' });
+    await act(b, x.d.store.getBranch(b).scene);
+    await x.save(`${what}-v1`, x.cut(['boat', 0, 5]), { part: 'Market' });
+    assert.deepEqual([x.branch(`${what}-v1`), at(`${what}-v1`, x), names(x).includes(`A ${what}`)], [b, `A ${what}`, true], what);
+    assert.match(await x.hear(c.token, 'version_faults', { files: [x.file(`${what}-v1`)] }), new RegExp(`It stays in the part "A ${what}", as the person has said something there: only they can put that together with "Market"`));
+  }
+  // Names the owner keeps to themselves are in no word of it.
+  const own = await x.save('hidden-v1', x.cut(['rope', 0, 4]), { part: 'A hidden one' });
+  await x.owned('scene', { action: 'rename', scene: x.d.store.getBranch(own).scene, name: 'Secret cove', class: 'P' });
+  await x.owned('scene', { action: 'rename', scene: x.S.Opening, name: 'Secret start', class: 'P' });
+  await x.save('hidden-v1', x.cut(['rope', 0, 5]), { part: 'Secret start' });
+  const quiet = await x.hear(c.token, 'version_faults', { files: [x.file('hidden-v1')] });
+  assert.match(quiet, /It stays in its part, as the person has said something there: only they can put that together with the part its file names now\./);
+  assert.doesNotMatch(quiet, /Secret/);
+  await x.owned('scene', { action: 'rename', scene: x.S.Opening, name: 'Opening', class: 'D' });
+  // A question nobody has answered yet holds no version, but it keeps its part.
+  const b = await x.save('wait-v1', x.cut(['net', 0, 4]), { part: 'A question' });
+  const scene = x.d.store.getBranch(b).scene;
+  const d = (await asked(scene)).records.decisions[0];
+  await x.save('wait-v1', x.cut(['net', 0, 5]), { part: 'Market' });
+  assert.deepEqual([at('wait-v1', x), names(x).includes('A question')], ['Market', true]);
+  await x.owned('story_pick', { choice: d, option: 'o1' });
+  assert.equal(x.d.store.getDecision(d).scene, scene);
+  // Put together by the owner after a pick: the film plays what was picked, and the version goes along.
+  const picked = x.branch('pick-v1');
+  await x.owned('scene', { action: 'merge', scenes: [x.S.Evening, x.d.store.getBranch(picked).scene].sort((m, n) => names(x).indexOf(m) - names(x).indexOf(n)), name: 'Evening' });
+  await x.look();
+  assert.deepEqual([at('pick-v1', x), names(x).includes('A pick')], ['Evening', false]);
+});
+
+test('a renamed file is the version it was, in the one part made for it', async () => {
+  const x = await made('own-renamed');
+  const b = await x.save('gate-v1', x.cut(['boat', 0, 4]), { part: 'Gate', version: 'v1' });
+  fs.renameSync(x.file('gate-v1'), x.file('gate-first'));
+  await x.look();
+  assert.deepEqual([x.branch('gate-first'), names(x), x.d.store.listBranches({ project: P }).length], [b, ['Opening', 'Market', 'Evening', 'Gate'], 1]);
+  await x.save('gate-first', x.cut(['boat', 0, 4]), { part: 'Market', version: 'v1' });
+  assert.deepEqual([at('gate-first', x), names(x)], ['Market', ['Opening', 'Market', 'Evening']]);
+});
+
+test('two files that name two new parts at once: both are there, said once, each with its link', async () => {
+  const x = await made('own-two');
+  const c = await x.chat();
+  await x.hear(c.token, 'session_brief', { session: 's-1' });
+  x.write('gate-v1', x.cut(['boat', 0, 4]), { part: 'Gate' });
+  x.write('shed-v1', x.cut(['gull', 0, 4]), { part: 'Shed' });
+  const said = await say({ at: 'step', files: [x.file('gate-v1'), x.file('shed-v1')] }, c, x);
+  assert.equal(said.split('shows it in a new one').length + said.split('shows them in new ones').length - 2, 1, said);
+  assert.match(said, /"Gate" and "Shed"/);
+  assert.deepEqual([names(x), at('gate-v1', x), at('shed-v1', x)], [['Opening', 'Market', 'Evening', 'Gate', 'Shed'], 'Gate', 'Shed']);
+  const end = await say({ at: 'end' }, c, x);
+  for (const n of ['gate-v1', 'shed-v1']) assert.match(end, new RegExp(`/#/see/\\S*${x.branch(n)}`));
+});
+
+test('the film gets a part of that name: it takes the versions, or leaves the part alone once the owner spoke on it', async () => {
+  const x = await made('own-real');
+  const save = (n, part, s = 4) => x.save(`${n}-v1`, x.cut(['boat', 0, s]), { part });
+  const b = await save('shed', 'Shed');
+  await save('gate', 'Gate');
+  await x.owned('scene', { action: 'add', name: 'Shed', after: 'start' });
+  await x.look();
+  assert.deepEqual([names(x), at('shed-v1', x), x.branch('shed-v1') === b], [['Shed', 'Opening', 'Market', 'Evening', 'Gate'], 'Shed', false]);
+  // Added in the place where it stands already, which is the end.
+  await save('loft', 'Loft');
+  await x.owned('scene', { action: 'add', name: 'Loft' });
+  await x.look();
+  assert.deepEqual([names(x), at('loft-v1', x)], [['Shed', 'Opening', 'Market', 'Evening', 'Gate', 'Loft'], 'Loft']);
+  assert.deepEqual([...x.d.store.scenesForFiles(P)].filter((id) => x.d.store.sceneRow(P, id).status === 'live').length, 1, 'the two are the owner\'s own now');
+  // One of the film's parts is named like it.
+  await x.owned('scene', { action: 'rename', scene: x.S.Evening, name: 'Gate' });
+  await x.look();
+  assert.deepEqual([names(x), x.d.store.getBranch(x.branch('gate-v1')).scene], [['Shed', 'Opening', 'Market', 'Gate', 'Loft'], x.S.Evening]);
+  // Once the owner has spoken on it, no other takes its name.
+  const pier = await save('pier', 'Pier');
+  await x.save('pier-v2', x.cut(['gull', 0, 4]), { part: 'Pier' });
+  await x.owned('story_pick', { choice: `versions:${x.d.store.getBranch(pier).scene}`, option: pier });
+  for (const act of [{ action: 'add', name: 'Pier' }, { action: 'rename', scene: x.S.Market, name: 'pier' }]) await assert.rejects(x.owned('scene', act), /is named pier already/);
+  const y = await made('own-real-first', { parts: [] });
+  const d = await y.chat();
+  const first = await y.save('opening-v1', y.cut(['boat', 0, 4]), { part: 'Opening' });
+  await y.save('opening-v2', y.cut(['gull', 0, 4]), { part: 'Opening' });
+  const { scene } = y.d.store.getBranch(first);
+  await y.owned('story_pick', { choice: `versions:${scene}`, option: first });
+  const anew = (args) => tool(y.d, d.token, 'film_parts', { project: P, ...args });
+  // An agent groups nothing anew over what the owner said; a file that names another part adds it.
+  for (const parts of [['Opening', 'Finish'], ['Finish']]) assert.equal((await anew({ replace: true, parts: parts.map((name) => ({ name, current: null })) })).status, 409);
+  await y.save('finish-v1', y.cut(['net', 0, 4]), { part: 'Finish' });
+  assert.deepEqual([names(y), y.branch('opening-v1'), y.d.store.getBranch(first).scene], [['Opening', 'Finish'], first, scene]);
+});
+
 test('files of long ago make no parts beside the film\'s own, until an agent names one or saves it again', async () => {
   const x = await made('own-old');
   const c = await x.chat();
@@ -193,9 +337,11 @@ test('a part the owner puts together with another takes the versions that come l
   assert.deepEqual([at('shed-v2', x), names(x)], ['Evening', ['Opening', 'Market', 'Evening']]);
 });
 
-test('the whole log read again gives the same parts', async () => {
-  const read = () => f.d.store.db.prepare('SELECT * FROM scenes WHERE project = ? ORDER BY event, id').all(P);
-  const was = read();
-  f.d.store.rebuild();
-  assert.deepEqual(read(), was);
+test('the whole log read again gives the same parts, in each of these films', async () => {
+  for (const x of films) {
+    const read = () => ['scenes', 'branches', 'branch_states', 'decisions'].map((t) => x.d.store.db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2, 3`).all());
+    const was = read();
+    x.d.store.rebuild();
+    assert.deepEqual(read(), was);
+  }
 });

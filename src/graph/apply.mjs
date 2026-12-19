@@ -90,7 +90,6 @@ export function applyGraph(ctx, ev, p) {
       }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
-      if (p.left) leaveScene(db, ev, p.left, scene);
       break;
     case 'version_state': {
       const b = p.why !== undefined ? get('SELECT data, scene, project FROM branches WHERE id = ?', p.branch) : null;
@@ -159,6 +158,7 @@ export function applyGraph(ctx, ev, p) {
       p.branch, ev.project, state, built_s, rowVal, heldVal, heldOpts, heldBy, heldTime, holdResponse, cur?.declined_event ?? null,
       rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time,
       versionDate, verdictVal, verdictClass, verdictOwnerEvent, exportRef, exportClass, heldAbout);
+      if (p.moved_to) leaveScene(db, ev, get('SELECT scene FROM branches WHERE id = ?', p.branch)?.scene, p.moved_to);
       break;
     }
     case 'version_hold': {

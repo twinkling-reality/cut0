@@ -11,6 +11,7 @@ import { Refusal } from './refusal.mjs';
 import { ASSET_ID, readTime } from './records.mjs';
 import { HELD } from './graph.mjs';
 import { looksLikeFile } from './door-filter.mjs';
+import { sceneKey } from './scenes.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { SOURCE } from './work-folders/settings.mjs';
 
@@ -149,11 +150,13 @@ export function createNamedClips({ store, workFolders = null, heldOf, shown }) {
         if (hit.more) return fail(`${hit.more} version files of ${project} have that name: give the path of yours inside the folder.`);
         if (hit.problem) return fail(`that file cannot be read as a version: ${hit.problem}.`);
         try {
-          if (hit.branch) { already.set(i, hit.branch); named.push({ at: field, version: hit.branch, ranges: plays.playing(hit.branch, project, {})?.ranges ?? [] }); return rest; }
+          // One that only stands where it does because its file names no part of the film goes where the agent says.
+          const goes = hit.stands && b.scene !== undefined && b.scene !== null && b.scene !== hit.stands.id && sceneKey(b.scene) !== sceneKey(hit.stands.name);
+          if (hit.branch && !goes) { already.set(i, hit.branch); named.push({ at: field, version: hit.branch, ranges: plays.playing(hit.branch, project, {})?.ranges ?? [] }); return rest; }
           const { ranges, ending } = rangesOf(project, hit.state, field);
           named.push({ at: field, ranges, ...(ending.length ? { other_ending: ending } : {}) });
           // The file goes on being followed as this version.
-          return { ...rest, ranges: ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out })), ...(rest.source === undefined ? { source: { system: SOURCE, id: hit.state.id } } : {}) };
+          return { ...rest, ranges: ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out })), ...(rest.source === undefined ? { source: { system: SOURCE, id: goes ? `${hit.state.id}:${hit.branch}` : hit.state.id } } : {}) };
         } catch (e) { if (!(e instanceof Refusal)) throw e; problems.push(...e.problems); return rest; }
       }) };
     }

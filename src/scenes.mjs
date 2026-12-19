@@ -116,10 +116,12 @@ export const forFiles = (db, project, id) => !!db.prepare(`${MADE_FOR} AND s.id 
 // All of them in a film, in one read.
 export const allForFiles = (db, project) => new Set(db.prepare(MADE_FOR).all(project).map((r) => r.id));
 // Such a part, left by a version for another one: it goes with the last of them, and says where they went.
+// Not while a question stands in it.
 export function leaveScene(db, ev, from, to) {
   if (from === to || !forFiles(db, ev.project, from) || rowsOf(db, ev.project, "AND parent = ? AND status = 'live'", from).length) return;
   if (db.prepare(`SELECT 1 FROM branches b LEFT JOIN branch_states s ON s.branch = b.id
     WHERE b.project = ? AND b.scene = ? AND COALESCE(s.state, '') <> 'superseded' LIMIT 1`).get(ev.project, from)) return;
+  if (db.prepare('SELECT 1 FROM decisions WHERE project = ? AND scene = ? AND superseded_by IS NULL LIMIT 1').get(ev.project, from)) return;
   db.prepare("UPDATE scenes SET status = 'ended', ended = ? WHERE project = ? AND id = ? AND status = 'live'")
     .run(JSON.stringify({ action: 'name', event: ev.id, time: ev.time, into: [to] }), ev.project, from);
 }
@@ -456,6 +458,15 @@ export function sceneStore({ db, tx, append }) {
     sceneRows: (project) => rowsOf(db, project, 'ORDER BY event, id').map(sceneOut),
     sceneRow: (project, id) => sceneOut(get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, id)),
     sceneForFiles: (project, id) => forFiles(db, project, id),
+    // Whether the owner said or did anything on a scene or a version in it since it was made: a pick, a
+    // note, a name. A change of other scenes that moves this one along, or names it to say where, is none.
+    ownerSpokeOn(project, id) {
+      const ids = [id, ...all('SELECT id FROM branches WHERE project = ? AND scene = ?', project, id).map((b) => b.id)];
+      const named = new RegExp(`(?<![A-Za-z0-9])(?:${ids.join('|')})(?![A-Za-z0-9-])`);
+      const of = ({ scene, scenes, children, parent, patch }) => JSON.stringify([scene, scenes, children, parent, [...patch.set ?? [], ...patch.end ?? []].map((x) => x.id)]);
+      return all("SELECT ref, payload FROM events WHERE project = ? AND actor_type = 'owner' AND id > (SELECT event FROM scenes WHERE project = ? AND id = ?)", project, project, id)
+        .some((e) => ids.includes(e.ref) || (named.test(e.payload) && (!e.payload.includes('"patch"') || !json(e.payload).patch || named.test(of(json(e.payload))))));
+    },
     scenesForFiles: (project) => allForFiles(db, project),
     scenesUnder: under,
     scenesAround: around,

@@ -214,8 +214,10 @@ export function createWorkFolders({
   // Whether a folder holds another one, or is inside it; any folder does where none is asked for.
   const near = (folder, under) => !under || folder === under || folder.startsWith(under + path.sep) || under.startsWith(folder + path.sep);
   // The part of the version an agent made of this file, when the file itself names no part of the film.
-  function madeOf(project, id) {
-    const made = db.prepare('SELECT scene FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${id}`);
+  // was: the version it was before, in a part made for it, when the agent took it out of there.
+  const srcOf = (id, was = null) => `${SOURCE}:${id}${was ? `:${was}` : ''}`;
+  function madeOf(project, id, was = null) {
+    const made = db.prepare('SELECT scene FROM branches WHERE project = ? AND src = ?').get(project, srcOf(id, was));
     const part = made && store.sceneRows(project).find((r) => r.id === made.scene && r.status === 'live');
     return part ? { id: part.id, name: part.name } : null;
   }
@@ -252,11 +254,12 @@ export function createWorkFolders({
 
   // The version as a branch on its part: { id, scene }. Refused (a Refusal) when the store refuses it.
   // scene: one of the film's, or only a name, for a part this version makes. source: what it is known by
-  function branchFor(project, id, v, shots, scene, tie, by, { source = id, left = null } = {}) {
-    const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${source}`);
-    if (seen) return store.getBranch(seen.id);
+  // there: its id, with what it was before once it stood in another part.
+  function branchFor(project, id, v, shots, scene, tie, by, source = id) {
     // Its title is read by every agent of the film, so a part's name the owner keeps private is not in it.
     const title = scene.id && store.sceneRow(project, scene.id)?.class === 'P' ? v.version : `${scene.name} ${v.version}`;
+    const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${source}`);
+    if (seen) return store.getBranch(seen.id);
     const env = { actor: by, type: 'agent', ...TOOL };
     // Tied to a Final Cut project, the version plays as that project (as a part made from the
     // library read does); else as its shots when cut0 has every clip; else it has nothing to play
@@ -274,7 +277,7 @@ export function createWorkFolders({
           scene: scene.id ?? scene.name, label: safeText(title).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
           state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || now.duration_s === null ? {} : { duration_s: now.duration_s }),
           ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id: source },
-        }, { newPart: !scene.id, left });
+        }, { newPart: !scene.id });
         break;
       } catch (e) {
         if (!(e instanceof Refusal) || i === tries.length - 1) throw e;
@@ -295,9 +298,10 @@ export function createWorkFolders({
     const project = sw.project;
     const prev = versions.get(id);
     const shots = v.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
-    const goes = parts.leaves(project, prev, v.part);
+    const taken = prev?.branch ? madeOf(project, id, prev.branch) : null;
+    const goes = !!taken || parts.leaves(project, prev, v.part);
     const stays = !!prev?.branch && !goes;
-    let scene = stays ? { id: prev.scene, name: prev.scene_name } : (goes ? null : madeOf(project, id)) ?? parts.partOf(project, v.part);
+    let scene = stays ? { id: prev.scene, name: prev.scene_name } : (goes ? taken ?? parts.wentTo(project, prev) : madeOf(project, id)) ?? parts.partOf(project, v.part);
     if (!scene.id) scene = parts.besideOf(project, v.part) ?? scene;
     const tie = tieOf(project, v);
     let branch = prev?.branch ?? null;
@@ -307,8 +311,9 @@ export function createWorkFolders({
       const writer = writerOf([file, ...(sw.given ? [path.join(sw.given, rel)] : [])]) ?? `${SOURCE}-${sw.first}`;
       try {
         const made = store.atomic(() => {
-          if (goes) parts.replaced(project, prev);
-          return branchFor(project, id, v, shots, scene.id ? scene : { name: parts.freeName(project, v.part) }, tie, writer, goes ? { source: `${id}:${prev.branch}`, left: prev.scene } : {});
+          const b = branchFor(project, id, v, shots, scene.id ? scene : { name: parts.freeName(project, v.part) }, tie, writer, goes ? `${id}:${prev.branch}` : id);
+          if (goes) parts.replaced(project, prev, b.scene);
+          return b;
         });
         [branch, by, scene] = [made.id, writer, { id: made.scene, name: store.sceneRow(project, made.scene).name }];
       } catch (e) {
@@ -444,6 +449,10 @@ export function createWorkFolders({
     } else if (pieceFiles.delete(v.id)) ver++;
   }
 
+  // A version whose part did not exist, whose part went as the film was put together anew, that an agent
+  // put into another part, or whose Final Cut project was not read yet, is looked at again when the log has
+  // moved: placed, or tied, by a new state of the version. One that was replaced comes back only with a new
+  // state of its file.
   let pendingHead = null;
   const looked = new Set(); // versions whose file was held against the reason their record gives
   function placePending() {
@@ -451,11 +460,12 @@ export function createWorkFolders({
     if (head === pendingHead) return;
     const gone = new Map();
     const goneIn = (project) => gone.get(project) ?? gone.set(project, new Set(store.sceneRows(project).filter((r) => r.status !== 'live').map((r) => r.id))).get(project);
+    const took = new Set(db.prepare('SELECT src FROM branches WHERE src GLOB ?').all(`${SOURCE}:*:b*`).map((r) => r.src));
     for (const v of [...versions.values()]) {
       const sw = switches.folders.get(v.folder);
       if (!sw?.on || sw.project !== v.project) continue;
       if (v.branch && !looked.has(v.id)) { looked.add(v.id); sayWhy(v.id); }
-      const lost = !!v.branch && goneIn(v.project).has(v.scene) && parts.leaves(v.project, v, v.part);
+      const lost = !!v.branch && (took.has(srcOf(v.id, v.branch)) || (goneIn(v.project).has(v.scene) && store.getBranch(v.branch)?.state !== 'superseded' && parts.leaves(v.project, v, v.part)));
       if (v.branch && v.fcp && !lost) continue;
       place(sw, v, lost);
     }
@@ -1338,6 +1348,7 @@ export function createWorkFolders({
     lookAgain() { if (!stopping && !busy) tick(true); },
     // The version file of a film an agent names, by its path or its name: { state, branch }, { problem }
     // when it cannot be read as a version, { more: n } when n files have the name, or null when none has.
+    // stands: the part it was given for want of one of its name, { id, name }, which it may still leave.
     fileCalled(project, name) {
       const said = String(name).trim().normalize('NFC');
       if (!said || said.includes('\0')) return null;
@@ -1351,7 +1362,7 @@ export function createWorkFolders({
       if (hits.length !== 1) return hits.length ? { more: hits.length } : null;
       const v = versions.get(hits[0].f.id);
       if (hits[0].f.problem || !v) return { problem: hits[0].f.problem ?? 'it holds no version' };
-      return { state: v, branch: v.branch ?? null };
+      return { state: v, branch: v.branch ?? null, ...(parts.free(project, v) ? { stands: { id: v.scene, name: store.sceneRow(project, v.scene).name } } : {}) };
     },
     // The versions of the film whose files say another thing since an event of the log, the oldest first.
     // under: only those in a folder that holds this one, or is inside it.
@@ -1376,6 +1387,7 @@ export function createWorkFolders({
         missing: matched(v).flatMap((s, i) => (!s.asset || s.unusable ? [i + 1] : [])),
         preview: state.previews[v.id]?.status ?? (beside() ? 'pending' : 'none'),
         movie: m && m.status !== 'pending' ? { findings: m.total ?? 0, kinds: m.kinds ?? {} } : null,
+        kept: parts.kept(project, v),
       };
     },
     unplaced(project) {

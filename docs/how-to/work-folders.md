@@ -175,8 +175,12 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
   file gives, after the others. Nothing plays in it, your parts stay as you arranged them, and what cut0
   counts of the film leaves it out until you pick from it or give it its place. When versions of that
   name are in the film already, under a part you have since named anew, it goes to them. The agent is
-  told where its version is and which parts the film has. Once its file names one of those, the version
-  moves there, and the new part goes when nothing is left in it; it stays if you have said anything on it.
+  told where its version is and which parts the film has. Once its file names one of those, or the agent
+  proposes the file by its name (`version_file`) with a part, the version moves there, and the new part goes
+  when nothing is left in it. If you have said anything on it (a pick, a note, a verdict, a name), it is
+  yours: it stays, its versions with it, and the agent is told so. Add a part of that name, or name one like
+  that, and a new part you said nothing on gives its versions to it. Put it together with another, and they
+  go along.
 - **Old files.** In a film that has parts, a file last saved more than a day before cut0 first read it
   makes none: the version is listed in the story's `unplaced` list with its name, until a part of that
   name exists or the file is saved again. The same holds once a film has 40 parts made like this. A

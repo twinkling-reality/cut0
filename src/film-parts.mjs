@@ -10,6 +10,7 @@ import { priorRouteChange } from './prior-routes.mjs';
 
 export const MAX_SCENES = 200;
 const MAX_SECTIONS = 50;
+const LOCKED = 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.';
 const under = (n) => [n, ...n.children.flatMap(under)];
 const fail = (field, fix, status = 422) => { throw new Refusal({ field, fix }, status); };
 // The parts made for version files whose names the film grouped anew gives to parts of its own: each goes
@@ -21,6 +22,11 @@ export function giveNames(patch, forFiles, kept) {
     patch.end.push({ id: n.id, into: [`new:${to.n}`] });
     if (kept.includes(n.id)) kept.splice(kept.indexOf(n.id), 1);
   }
+}
+// Those of the film's parts that may go like that: none the owner has spoken on since, and none made of others.
+export function partsForFiles(store, project, nodes) {
+  const ofFiles = store.scenesForFiles(project);
+  return ofFiles.size ? nodes.filter((n) => ofFiles.has(n.id) && !n.children.length && !store.ownerSpokeOn(project, n.id)) : [];
 }
 // Group Final Cut projects into ordered parts (scenes) and their versions (branches), with
 // optional scene roles. Used by both owner op `film` (with `parts`) and agent tool `film_parts`.
@@ -60,7 +66,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
   }
   if (!owner) {
     if (ownerSceneLock(store.db, project, [...ending])) {
-      fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
+      fail('project', LOCKED, 409);
     }
     if (fcScenes.length && input.replace !== true) {
       fail('parts', `the film parts are already grouped (${fcScenes[0].id} plays a Final Cut project): pass replace: true to regroup them, or propose scene changes.`, 409);
@@ -75,8 +81,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 
   const seesP = owner ? true : store.seesPrivateNames(project);
   // A part made for a version file gives its name to one of that name in the new film, with its versions.
-  const ofFiles = store.scenesForFiles(project);
-  const forFiles = [...nodes.values()].filter((n) => ofFiles.has(n.id) && !ending.has(n.id) && !n.children.length);
+  const forFiles = partsForFiles(store, project, [...nodes.values()].filter((n) => !ending.has(n.id)));
   const taken = (key) => [...nodes.values()].find((n) => n !== root && !ending.has(n.id) && !forFiles.includes(n) && (seesP || n.row.class !== 'P') && sceneKey(n.row.name) === key);
   const named = [];
   function badName(field, name) {
@@ -98,6 +103,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
     const bad = badName(field, name);
     if (bad) fail(field, bad);
     const other = taken(key);
+    if (!owner && other && store.sceneForFiles(project, other.id)) fail('project', LOCKED, 409);
     if (other) fail(field, `${other.id} is named ${key} already: give another name, or rename ${other.id} first.`, 409);
     if (named.some((x) => sceneKey(x.name) === key)) fail(field, `two scenes of this change would be named ${key}: give each its own name.`);
     named.push({ name, cls });
@@ -439,7 +445,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
     }
   }
   if (!owner && ownerSceneLock(store.db, project)) {
-    fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
+    fail('project', LOCKED, 409);
   }
 
   const film = filmOf(store, project);
@@ -994,7 +1000,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
   });
 
   if (!owner && ownerSceneLock(store.db, project, [...touched])) {
-    fail('project', 'the owner has already arranged or ruled on scenes in this project: propose scene changes or versions instead.', 409);
+    fail('project', LOCKED, 409);
   }
 
   // Ensure no two live parts share the same non-null current sequence.

@@ -7,6 +7,9 @@
 //     record of an agent's that names a new part makes it (scenes.mjs). Nothing plays in it and nothing
 //     the owner arranged is touched, so the person can look at what was made all the same.
 //
+// A file that names another part later takes its version there, as an agent does that puts the file's
+// version into one itself, and a part made for it that is left empty goes. Not once the owner has said
+// anything on that part: then it is the owner's, and stays.
 //
 // Old files make no parts in a film that has its own: they wait, as the story read lists them, until
 // their part is there or they are saved again.
@@ -39,6 +42,8 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     const rows = live(project);
     const same = [...versions.values()].filter((v) => v.project === project && v.branch && v.scene !== FILM && nameKey(v.part) === nameKey(part)).sort((a, b) => b.event - a.event);
     for (const v of same) {
+      // A part that went with the last of its versions is in none: they went by what their files say now.
+      if (store.sceneRow(project, v.scene)?.ended?.action === 'name') continue;
       const at = store.liveSpans(project, [{ scene: v.scene }]).map((x) => rows.find((r) => r.id === x.scene));
       if (at.length === 1 && at[0] && !holds(rows, at[0])) return { id: at[0].id, name: at[0].name };
     }
@@ -65,23 +70,42 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     return `${name} ${n}`;
   }
 
-  function spoken(project, row) {
-    const ids = [row.id, ...store.listBranches({ project, scene: row.id }).map((b) => b.id)];
-    const named = new RegExp(`(?<![A-Za-z0-9])(?:${ids.join('|')})(?![A-Za-z0-9-])`);
-    return store.db.prepare("SELECT ref, payload FROM events WHERE project = ? AND actor_type = 'owner' AND id > ?").all(project, row.event).some((e) => ids.includes(e.ref) || named.test(e.payload));
-  }
-
-  function leaves(project, v, part) {
+  // Whether a version stands in a part made for it that the owner has said nothing on, so that it may go
+  // to another; or in one that went: with the last of the others, or as its name or what is in it went to
+  // a part of the film.
+  function free(project, v) {
     if (!v?.branch || !made(project, v.scene)) return false;
     const row = store.sceneRow(project, v.scene);
-    if (row?.status !== 'live') return row?.ended?.action === 'film';
-    return nameKey(v.part) !== nameKey(part) && !spoken(project, row);
+    return row.status !== 'live' || !store.ownerSpokeOn(project, v.scene);
   }
 
-  function replaced(project, v) {
+  const leaves = (project, v, part) => free(project, v) && (store.sceneRow(project, v.scene).status !== 'live' || nameKey(v.part) !== nameKey(part));
+
+  // Where what was in its part is now, once the owner put that part together with another, or one of its
+  // name took it over: { id, name }, or null.
+  function wentTo(project, v) {
+    const { status, ended } = store.sceneRow(project, v.scene);
+    if (status === 'live' || ended?.action === 'name') return null;
+    const rows = live(project);
+    const at = store.liveSpans(project, [{ scene: v.scene }]).map((x) => rows.find((r) => r.id === x.scene));
+    return at.length === 1 && at[0] && !holds(rows, at[0]) ? { id: at[0].id, name: at[0].name } : null;
+  }
+
+  // The record of a version that went to another part, `to`, is replaced by the one there, unless the owner
+  // set how it stands.
+  function replaced(project, v, to) {
     if (store.branchStateRow(v.branch)?.owner_event) return;
-    store.setVersionState({ actor: store.getBranch(v.branch).author, type: 'agent', ...tool }, project, { branch: v.branch, state: 'superseded' });
+    const movedTo = free(project, v) ? to : null;
+    store.setVersionState({ actor: store.getBranch(v.branch).author, type: 'agent', ...tool }, project, { branch: v.branch, state: 'superseded' }, { movedTo });
   }
 
-  return { partOf, besideOf, may, freeName, leaves, replaced };
+  // The part of the film its file names now that it does not go to, as the owner spoke on the one made for
+  // it: { at, asks }, the ids of the two, or null.
+  function kept(project, v) {
+    if (!v?.branch || !made(project, v.scene)) return null;
+    const asks = partOf(project, v.part);
+    return asks.id && asks.id !== v.scene && !free(project, v) ? { at: v.scene, asks: asks.id } : null;
+  }
+
+  return { partOf, besideOf, may, freeName, free, leaves, wentTo, replaced, kept };
 }
