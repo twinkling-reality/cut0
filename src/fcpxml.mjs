@@ -546,7 +546,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     }
     const own = item.asset.type === 'video' ? a.grid : null;
     const conform = own && !own.eq(seq) ? conformName(own) : null;
-    const split = splitOf(item, i, { a, tIn, at, seq, frames });
+    const split = splitOf(item, i, { a, tIn, at, seq, frames, from: Q.of(item.in), to: Q.of(item.out) });
+    if (split) tIn = split.tIn;
     const tc = /;|,/.test(item.asset.timecode ?? '') ? 'DF' : 'NDF';
     const held = heldFrames(item.held, tIn, frames, seq);
     let k = 0n;
