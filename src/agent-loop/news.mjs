@@ -10,7 +10,7 @@
 // Only the owner's events are read, by the index the log has of them, so a million events of an analysis
 // between two turns cost nothing.
 import { FILM } from '../scenes.mjs';
-import { reaches } from '../levels.mjs';
+import { LEVELS, placementOf, reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { eventClass } from '../private-source.mjs';
 import { notJustNow } from '../sqlite-safe.mjs';
@@ -25,6 +25,7 @@ const MOST_IN = 4;
 // A rule's words and the check that measures it are written side by side in one press.
 const BESIDE = 8;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const NO_LONGER = 'it no longer holds for this film';
 const PUT_BACK = /^Put back shot \d+ of b\d+, which b\d+ (?:lost|cut short)\.$/;
 // What goes first when not everything fits.
 const ORDER = ['ask', 'work', 'rule', 'no', 'pick', 'keep', 'verdict', 'answer', 'other', 'reported'];
@@ -50,6 +51,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     claim: db.prepare('SELECT author, class FROM claims WHERE id = ?'),
     note: db.prepare('SELECT * FROM owner_words WHERE id = ?'),
     post: db.prepare('SELECT id, lane, title, kind, data FROM posts WHERE id = ?'),
+    lifts: db.prepare('SELECT event, from_level FROM lifts WHERE precedent = ? AND event > ? ORDER BY event'),
   };
 
   // The names used in the lines, for one look by one reader.
@@ -152,7 +154,16 @@ export function createNews({ store, graph, carries, log = () => {} }) {
         }
         case 'check': {
           const c = q.check.get(p.retire ?? e.ref);
-          if (!c || (!here && !reaches(db, project, { level: c.level, project: c.project, identity: c.identity, outlet: c.outlet }))) break;
+          const far = (x) => reaches(db, project, { level: x.level, project: x.project, identity: x.identity, outlet: x.outlet });
+          if (!c) break;
+          if (!here && !far(c)) {
+            // A rule known by its measure alone that reached this film until now: with words, the ruling says it.
+            const was = p.supersedes ? q.check.get(p.supersedes) : null;
+            if (!was || !far(was) || !knew(was.event) || items.some((x) => x.ref === c.precedent)) break;
+            const from = was.precedent ? store.getPrecedent(was.precedent) : null;
+            if (!from || reader.seen(from.project, from.class)) add('rule', was.id, e.id, `${was.id}, ${at} narrowed a rule: ${NO_LONGER}: ${plain(MEASURES[was.measure]?.says(parse(was.data)?.condition ?? {}) ?? was.measure)}.`);
+            break;
+          }
           const d = { ...(parse(c.data) ?? {}), ...((parse(c.data) ?? {}).condition ?? {}) };
           const kept = c.measure === KEPT;
           const locked = c.measure === LOCKED;
@@ -184,8 +195,18 @@ export function createNews({ store, graph, carries, log = () => {} }) {
         }
         case 'lift': {
           const t = p.declined ? null : store.getPrecedent(p.precedent);
-          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(Number(t.id.slice(1))) || !reaches(db, project, t)) break;
-          add('rule', t.id, e.id, `${t.id}, ${at} made an earlier ruling reach further${reachOf(p.level)}.${wordsOf(t)}`);
+          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(Number(t.id.slice(1)))) break;
+          // Moved more than once since the chat last heard: told once, from where it knew it to where it is now.
+          const moves = q.lifts.all(t.id, after).filter((x) => !heard(x.event));
+          if (moves.length && moves.at(-1).event !== e.id) break;
+          const [before, now] = [moves[0]?.from_level ?? p.from, t.level ?? 'work'];
+          const held = reaches(db, project, { level: before, project: t.project, ...placementOf(db, t.project) });
+          const holds = reaches(db, project, t);
+          if (!(held || holds) || now === before) break;
+          const did = !holds ? `narrowed an earlier ruling: ${NO_LONGER}`
+            : held && LEVELS.indexOf(now) < LEVELS.indexOf(before) ? `narrowed an earlier ruling: it holds ${reachOf(now).slice(2) || 'for this film alone'} now`
+              : `made an earlier ruling reach further${reachOf(now)}`;
+          add('rule', t.id, e.id, `${t.id}, ${at} ${did}.${wordsOf(t)}`);
           break;
         }
         case 'override':

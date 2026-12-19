@@ -112,6 +112,38 @@ test('a rule made to hold for more films is told once, and every chat it reaches
   } finally { await m.d.stop(); }
 });
 
+test('a rule made to hold for fewer films is told as that, in its own film and where it held until then', async () => {
+  const m = await madeFilm('news-narrow', { follow: false });
+  try {
+    m.d.store.createProject(DAEMON, { id: 'other', title: 'Another film' });
+    const here = await m.chat();
+    const there = { token: /Bearer (\S+?)"/.exec(ok(await ownerPost(m.d, 'connect', { project: 'other' }), 201).connect.line)[1] };
+    for (const c of [here, there]) await m.hear(c.token, 'session_brief', S);
+    const told = async () => [await m.hear(here.token, 'turn_news', S), await m.hear(there.token, 'turn_news', S)].map((x) => x.replace(/\d\d:\d\d/g, 'now').split('\n').slice(1));
+    const rule = (await m.owned('rule', { text: 'Never a crane shot', level: 'person' })).ref;
+    const only = (await m.owned('check', { measure: 'shot.length', min: 2, text: 'Nothing under 2 s', level: 'person' })).ref;
+    assert.deepEqual((await told()).map((x) => x.length), [2, 2]);
+
+    await m.owned('rule', { rule, level: 'work' });
+    assert.deepEqual(await told(), [
+      [`- ${rule}, now: the owner narrowed an earlier ruling: it holds for this film alone now. In their words: "Never a crane shot"`],
+      [`- ${rule}, now: the owner narrowed an earlier ruling: it no longer holds for this film. In their words: "Never a crane shot"`],
+    ]);
+    await m.owned('check', { measure: 'shot.length', min: 2, text: 'Nothing under 2 s', level: 'work', supersedes: only });
+    const [mine, theirs] = await told();
+    assert.match(mine.join(), /set a rule cut0 measures: /);
+    assert.equal(theirs.length, 1);
+    assert.match(theirs[0], new RegExp(`^- ${only}, now: the owner narrowed a rule: it no longer holds for this film: .*2`));
+
+    // Wider and narrower again before anybody asked is no news; wide and then less wide is told once.
+    await m.owned('rule', { rule, level: 'person' });
+    await m.owned('rule', { rule, level: 'work' });
+    assert.deepEqual(await told(), [[], []]);
+    await m.owned('rule', { rule, level: 'person' });
+    assert.deepEqual((await told()).map((x) => x.length === 1 && /reach further, for every film of theirs/.test(x[0])), [true, true]);
+  } finally { await m.d.stop(); }
+});
+
 test('a new session of the chat goes on from where the last one was, and starts with the brief', async () => {
   const no = (await f.owned('precedent', { kind: 'rejection', scene: 'whole film', scope: 'rule', text: 'no music under the bell' })).ref;
   const first = await turn(chat, { session: 'session-two' });
