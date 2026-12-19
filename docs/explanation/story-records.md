@@ -9,7 +9,8 @@ the owner rules.
 Agents propose:
 
 - **Decisions**: a question for the owner with two or more options, each with media and song
-  in-points. A new decision with the same `choice` key is its next version.
+  in-points, and the shots the question is about, so that the owner hears and sees it where it is
+  asked. A new decision with the same `choice` key is its next version.
 - **Branches**: a version of a scene as ordered ranges, with its parent and why it exists.
 - **Scene changes** and **threads**: a change to the film's scenes, kept as a proposal until the
   owner answers it, and a thread across scenes (see [The film as scenes](#the-film-as-scenes)).

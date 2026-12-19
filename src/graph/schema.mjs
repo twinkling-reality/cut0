@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS branches_parent ON branches (parent);
 CREATE TABLE IF NOT EXISTS branch_states (branch TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT, built_s REAL, row TEXT, held TEXT,
   held_options TEXT, held_by TEXT, held_time TEXT, hold_response TEXT, declined_event INTEGER,
   row_class TEXT, held_class TEXT, state_class TEXT NOT NULL DEFAULT 'D', author TEXT NOT NULL, owner_event INTEGER, event INTEGER NOT NULL, time TEXT NOT NULL,
-  version_date TEXT, verdict TEXT, verdict_class TEXT, verdict_owner_event INTEGER, export_ref TEXT, export_class TEXT);
+  version_date TEXT, verdict TEXT, verdict_class TEXT, verdict_owner_event INTEGER, export_ref TEXT, export_class TEXT, held_about TEXT);
 CREATE INDEX IF NOT EXISTS branch_states_project ON branch_states (project, branch);
 CREATE TABLE IF NOT EXISTS concepts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, label TEXT NOT NULL,
   digest TEXT NOT NULL, data TEXT NOT NULL);

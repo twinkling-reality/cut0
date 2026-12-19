@@ -594,8 +594,8 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
         const bdata = brow ? (() => { try { return JSON.parse(brow.data); } catch { return {}; } })() : {};
         const verdictObj = { status: p.verdict, text: p.note ?? null, by: 'owner', verified: true, at: ev.time, event: ev.id };
         const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? brow?.class ?? 'D');
-        db.prepare(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        db.prepare(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class, held_about)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           p.target, ev.project,
           cur ? cur.state : (bdata.state ?? null),
           cur ? cur.built_s : (bdata.built_s ?? null),
@@ -613,6 +613,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
           JSON.stringify(verdictObj), ev.class, ev.id,
           cur ? cur.export_ref : (bdata.export ? JSON.stringify(bdata.export) : null),
           cur ? cur.export_class : (bdata.export?.file ? 'N' : (bdata.export ? (brow?.class ?? 'D') : null)),
+          cur ? cur.held_about ?? null : (bdata.held !== undefined && bdata.held_about?.length ? JSON.stringify(bdata.held_about) : null),
         );
         break;
       }

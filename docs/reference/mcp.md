@@ -59,10 +59,15 @@ scene's.
 - `threads`: threads across scenes, each `{"action", ...}` as the owner's `thread` op takes it
   (see [Owner actions](owner-actions.md#threads)), including optional `kind` (`"song"`,
   `"clip sound"`, `"voice"`, `"look"`). A lane changes only the threads it made.
-- `version_states`: live updates to a version branch's `state`, `built_s`, `row`, `held`, or
-  `held_options` (`{"branch", "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "class"?}`,
-  `null` clears a field). `held_options` takes 2 to 12 options (`{id, label, note?, recommended?,
-  branch?}`) and requires an active `held`. A lane updates only branches it authored, within its
+- `decisions`: `about` names the shot the question is about, or up to four, as ranges
+  (`[{"asset", "in", "out"}]`). An option plays its `media`, or its `song` (`{"asset", "song_in",
+  "film_in", "at"}`) under what the question is about; `at` is the second of those pictures where the
+  song starts (see [What a question plays](story.md#what-a-question-plays)).
+- `version_states`: live updates to a version branch's `state`, `built_s`, `row`, `held`,
+  `held_options`, or `held_about` (`{"branch", "state"?, "built_s"?, "row"?, "held"?, "held_options"?,
+  "held_about"?, "class"?}`, `null` clears a field). `held_options` takes 2 to 12 options (`{id, label,
+  note?, recommended?, branch?, media?, song?}`), `held_about` the shots the question is about; both
+  require an active `held`, and a new `held` without them leaves the old ones behind. A lane updates only branches it authored, within its
   work scope, and never overwrites or clears a `version_state` set by the owner (403/409). After
   the owner runs `hold_answer` or `hold_lift`, the branch remains editable by the authoring lane.
 - `prior_routes`: earlier whole-film routes (`add`, `update`, `end`), as the owner's `prior_route`

@@ -36,6 +36,8 @@ const ON = ['SkipListAccountsWithoutGaiaCookies'];
 export function chromeFlags(proxyPort) {
   return [
     '--headless=new', '--remote-debugging-port=0',
+    // A test plays sounds and is never heard.
+    '--mute-audio',
     '--use-mock-keychain', '--password-store=basic',
     // No connection outside the Mac: everything that is not loopback goes to the recording
     // listener, and no name but localhost resolves.

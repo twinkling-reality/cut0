@@ -28,13 +28,13 @@ import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { sameText } from './own-keys.mjs';
-import { ASSET_ID, round6, rangeUri } from './records.mjs';
+import { ASSET_ID, round6, rangeUri, readTime } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import {
-  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
+  PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, songUnder, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
 import { RENDER_VERSION, frameBox, previewRate, bitRate, quantize, gapPart, renderArgs, timingOf } from './preview-render.mjs';
 import {
@@ -76,6 +76,7 @@ const sideSchema = {
     properties: {
       asset: { type: 'string' }, export: { type: 'string' }, run: { type: 'string' }, branch: { type: 'string' }, decision: { type: 'string' }, option: { type: 'string' },
       in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] },
+      song: { type: 'object', properties: { asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, at: { type: ['number', 'string'] } }, required: ['asset'], description: 'a song to hear under it: in seconds into the song, at seconds into the pictures where it starts' },
     },
   }],
 };
@@ -277,11 +278,17 @@ export function createPreviews({
   // A version is laid out once, however many sides and previews show it.
   function versionOf(project, side) {
     const { versions } = now();
-    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision ?? side.ranges, side.run ?? side.option ?? side.state ?? null, side.runs ?? null]);
+    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision ?? side.ranges, side.run ?? side.option ?? side.state ?? null, side.runs ?? null, side.song ?? null]);
     if (!versions.has(key)) versions.set(key, layOut(project, side));
     return versions.get(key);
   }
   function layOut(project, side) {
+    if (side.song) {
+      const { song, ...pictures } = side;
+      const version = versionOf(project, pictures);
+      const asset = assetOf(song.asset);
+      return version && asset ? songUnder(version, asset, { from: seconds(song.in), to: song.out ? seconds(song.out) : null, at: seconds(song.at) }, { playable }) : version;
+    }
     if (side.kind === 'export') return exportVersion(viewStore, store.getExport(side.export), { playable });
     if (side.kind === 'sequence') return sequenceVersion(viewStore, project, side.asset, side.run, { playable });
     // A range of a sequence in a list plays as the read the side pinned lays it out.
@@ -352,7 +359,18 @@ export function createPreviews({
     if (version.length.cmp(limit) <= 0) return version.length.toString();
     return (version.rate ? onGrid(frameAtOrBefore(limit, version.rate), version.rate) : limit).toString();
   };
-  // One side of a request, checked and pinned: { kind, asset | export, run?, in, out }.
+  // A song to play under a side: { asset, in, out?, at }, in and out in the song's own seconds, at on the
+  // clock of what it plays under.
+  function songOf(project, s, field) {
+    const fix = `${field} is {"asset": "<song asset id>", "in": seconds into the song, "at": seconds into the pictures where it starts}.`;
+    if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).some((k) => !['asset', 'in', 'out', 'at'].includes(k))) throw new Refusal({ field, fix });
+    const a = typeof s.asset === 'string' && ASSET_ID.test(s.asset) && inProjectOf(project, s.asset) ? assetOf(s.asset) : null;
+    if (!a || !['audio', 'video'].includes(a.type)) throw new Refusal({ field: `${field}.asset`, fix: `asset ${said(s.asset)} is not a sound or video asset of project ${project}.` }, 404);
+    const [from, to, at] = [readTime(s.in ?? 0), s.out === undefined ? null : readTime(s.out), readTime(s.at ?? 0)];
+    if (!from || !at || (s.out !== undefined && (!to || to.cmp(from) <= 0))) throw new Refusal({ field, fix });
+    return { asset: a.id, in: from.toString(), ...(to ? { out: to.toString() } : {}), at: at.toString() };
+  }
+  // One side of a request, checked and pinned: { kind, asset | export, run?, song?, in, out }.
   function sideOf(project, input, field, max) {
     let o = input;
     if (typeof o === 'string') {
@@ -394,6 +412,7 @@ export function createPreviews({
       version = versionOf(project, side);
     }
     if (!version) throw new Refusal({ field, fix: 'that version of the sequence has no placements to show.' }, 404);
+    if (o.song !== undefined) side = { ...side, song: songOf(project, o.song, `${field}.song`) };
     const [t0, t1] = windowOf(version, o.in, o.out, { field, max });
     return { ...side, in: t0.toString(), out: t1.toString() };
   }
@@ -497,7 +516,7 @@ export function createPreviews({
   const sideLabels = (spec) => (spec.recipe === 'range' ? ['range'] : spec.labels ? spec.labels.map((l, i) => `${CELLS[i]}: ${l}`)
     : spec.recipe === 'grid' ? CELLS.slice(0, spec.sides.length) : spec.recipe === 'change' ? ['before', 'after'] : ['left', 'right']);
   function describe(side) {
-    const span = { in_s: round6(seconds(side.in).toNumber()), out_s: round6(seconds(side.out).toNumber()) };
+    const span = { in_s: round6(seconds(side.in).toNumber()), out_s: round6(seconds(side.out).toNumber()), ...(side.song ? { song: { asset: side.song.asset, in_s: round6(seconds(side.song.in).toNumber()), at_s: round6(seconds(side.song.at).toNumber()) } } : {}) };
     if (side.kind === 'export') return { export: side.export, ...span };
     if (side.kind === 'sequence') return { sequence: side.asset, run: side.run, ...span };
     if (side.kind === 'branch') return { branch: side.branch, ...span };
@@ -847,6 +866,7 @@ export function createPreviews({
         const len = seconds(x.out).sub(seconds(x.in));
         if (len.cmp(seconds(0)) <= 0 || len.toNumber() > MAX_RANGE_S) return false;
       } catch { return false; }
+      if (x.song !== undefined && !(ASSET_ID.test(String(x.song?.asset)) && inProjectOf(project, x.song.asset))) return false;
       if (x.kind === 'asset' || x.kind === 'sequence') return ASSET_ID.test(String(x.asset)) && !!inProjectOf(project, x.asset);
       if (x.kind === 'export') return typeof x.export === 'string' && store.getExport(x.export)?.project === project;
       if (x.kind === 'branch') return typeof x.branch === 'string' && store.getBranch(x.branch)?.project === project;

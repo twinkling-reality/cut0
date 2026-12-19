@@ -6,20 +6,22 @@ import {
 } from '../records.mjs';
 import { FILM } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
+import { pointedRight } from '../question-fields.mjs';
 import { json, OPTION_ID, check } from './schema.mjs';
 
 export function createBranchStore(ctx, h) {
   const { tx, append, needProject } = ctx;
-  const { get, all, assetOf, sceneField, plannedAfterField, mediaList, song, sourceKey, liveDecision } = h;
+  const { get, all, assetOf, sceneField, plannedAfterField, mediaList, song, answerPlay, aboutList, sourceKey, liveDecision } = h;
+  const aboutOf = (project, list, field) => { const c = check(); const out = aboutList(project, list, field, c); c.done(); return out; };
 
   function checkBranch(env, project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'branch', fix: 'a branch is an object: {"scene", "label", "parent", "rationale", "ranges"}.' });
-    c.problems.push(...unknownFields(input, [
-      'scene', 'planned_after', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'planned_s',
+    c.problems.push(...pointedRight(unknownFields(input, [
+      'scene', 'planned_after', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'planned_s',
       'duration_s', 'parent', 'ranges', 'song', 'option', 'post', 'source', 'class',
       'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export',
-    ], { what: 'a branch', skip: ['part'] }));
+    ], { what: 'a branch', skip: ['part'] }), 'version'));
     if (input.scene === undefined || input.scene === null) c.fail('scene', 'add scene: the scene this is a version of: its id ("sc12"), its key, or a new scene\'s name, e.g. "Opening".');
     const scene = sceneField(project, input, c);
     const plannedAfter = plannedAfterField(project, input, scene, c);
@@ -37,7 +39,7 @@ export function createBranchStore(ctx, h) {
     const effectiveRationale = rationale ?? why;
     const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
     let vState = {};
-    try { vState = checkVersionState(input, '', { branchExists }); } catch (e) {
+    try { vState = checkVersionState(input, '', { branchExists, playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => aboutOf(project, x, f) }); } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       c.problems.push(...e.problems);
     }
@@ -213,11 +215,11 @@ export function createBranchStore(ctx, h) {
 
   function checkVersionStateInput(env, project, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
-      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "date"?, "verdict"?, "export"?}.' });
+      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "held_about"?, "date"?, "verdict"?, "export"?}.' });
     }
     if (env.type !== 'owner') {
-      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'date', 'verdict', 'export', 'class'], { what: 'version_state' });
-      if (bad.length) throw new Refusal(bad);
+      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'date', 'verdict', 'export', 'class'], { what: 'version_state' });
+      if (bad.length) throw new Refusal(pointedRight(bad, 'version'));
     }
     if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
       throw new Refusal({ field: 'branch', fix: 'branch is a version id ("b12"): read the story for its versions.' });
@@ -230,7 +232,7 @@ export function createBranchStore(ctx, h) {
     if (env.type !== 'owner') {
       const isDaemonCritic = env.type === 'daemon';
       const isCriticAgent = !isDaemonCritic
-        && Object.keys(input).every((k) => ['branch', 'held', 'held_options', 'class'].includes(k))
+        && Object.keys(input).every((k) => ['branch', 'held', 'held_options', 'held_about', 'class'].includes(k))
         && input.held !== null && input.held !== undefined
         && get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', env.actor)?.role === 'critic';
       if (!isDaemonCritic && !isCriticAgent && b.author !== env.actor) {
@@ -250,14 +252,14 @@ export function createBranchStore(ctx, h) {
     const exportExists = (id) => !!get('SELECT 1 FROM exports WHERE id = ? AND project = ?', id, project);
     const assetExists = (id) => !!assetOf(project)(id);
     const hasMeta = Object.hasOwn(input, 'date') || Object.hasOwn(input, 'verdict') || Object.hasOwn(input, 'export');
-    const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta, branchExists, currentlyHeld: bs?.held != null });
+    const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta, branchExists, playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => aboutOf(project, x, f), currentlyHeld: bs?.held != null });
     if (Object.hasOwn(input, 'date')) fields.date = checkVersionDate(input.date, 'date', { allowNull: true });
     if (Object.hasOwn(input, 'verdict')) fields.verdict = checkVersionVerdict(input.verdict, 'verdict', { allowNull: true });
     if (Object.hasOwn(input, 'export')) {
       fields.export = checkVersionExport(input.export, 'export', { allowNull: true, owner: env.type === 'owner', exportExists, assetExists });
     }
     if (!Object.keys(fields).length) {
-      throw new Refusal({ field: 'version_state', fix: 'give at least one of state, built_s, row, held, held_options, date, verdict or export.' });
+      throw new Refusal({ field: 'version_state', fix: 'give at least one of state, built_s, row, held, held_options, held_about, date, verdict or export.' });
     }
     return { branch: b.id, class: cls, payload: { branch: b.id, ...fields } };
   }
@@ -350,6 +352,7 @@ export function createBranchStore(ctx, h) {
     const rowText = stateRow ? stateRow.row : (b.row ?? null);
     const held = stateRow ? stateRow.held : (b.held ?? null);
     const held_options = stateRow ? json(stateRow.held_options) : (b.held_options ?? null);
+    const held_about = stateRow ? json(stateRow.held_about) : (b.held_about ?? null);
     const held_by = held !== null ? (stateRow?.held_by ?? stateRow?.author ?? row.author) : null;
     const held_time = held !== null ? (stateRow?.held_time ?? stateRow?.time ?? row.time) : null;
     const hold_response = stateRow ? json(stateRow.hold_response) : null;
@@ -369,6 +372,7 @@ export function createBranchStore(ctx, h) {
       verdict: since ? { ...verdict, changed_since: since } : verdict,
       export: exportRef,
       ...(held_options ? { held_options } : {}),
+      ...(held_about ? { held_about } : {}),
       ...(held_by ? { held_by, held_time } : {}),
       ...(hold_response ? { hold_response } : {}),
       ...(declined ? { declined: true } : {}),
@@ -377,6 +381,7 @@ export function createBranchStore(ctx, h) {
   }
 
   return {
+    aboutOf,
     checkBranch,
     checkVersionStateInput,
     checkVersionHoldInput,

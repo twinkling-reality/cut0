@@ -4,6 +4,7 @@ import { precedentLevel, precedentLevelOf, reaches } from '../levels.mjs';
 import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
+import { pointedRight } from '../question-fields.mjs';
 import { checkHeardQuote } from '../claude-code/heard.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
@@ -15,12 +16,12 @@ export const alwaysTold = (p) => p.kind === 'rejection' || p.lock === 'locked';
 
 export function createPrecedentStore(ctx, h) {
   const { db, tx, append, needProject } = ctx;
-  const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, sourceKey, liveDecision } = h;
+  const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, aboutList, sourceKey, liveDecision } = h;
 
   function checkDecision(project, input) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'decision', fix: 'a decision is an object: {"choice", "scene", "question", "options": [{"id", "label"}]}.' });
-    c.problems.push(...unknownFields(input, ['choice', 'question', 'scene', 'planned_after', 'topics', 'context', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }));
+    c.problems.push(...pointedRight(unknownFields(input, ['choice', 'question', 'scene', 'planned_after', 'topics', 'context', 'about', 'options', 'post', 'branch', 'source', 'class'], { what: 'decision', skip: ['part'] }), 'decision'));
     const choice = input.choice;
     if (!(typeof choice === 'string' && CHOICE.test(choice) && choice.length <= 120)) c.fail('choice', 'add choice: a stable key for this question across versions, dotted lowercase, e.g. "opening.song". A new decision with the same choice is its next version.');
     const question = c.text(input.question, 'question', { required: true, max: 1000, fix: 'add question: what the owner is asked, in one sentence.' });
@@ -28,6 +29,7 @@ export function createPrecedentStore(ctx, h) {
     const plannedAfter = plannedAfterField(project, input, scene, c);
     const topics = c.topics(input.topics);
     const context = c.text(input.context, 'context', { max: 4000 });
+    const about = aboutList(project, input.about, 'about', c);
     const options = c.list(input.options, 'options', { max: 12 });
     if (options.length < 2) c.fail('options', 'give at least two options, each {"id": "A", "label": "short text"}. For a yes or no question use ids "yes" and "no".');
     const ids = new Set();
@@ -35,7 +37,7 @@ export function createPrecedentStore(ctx, h) {
     const opts = options.map((o, i) => {
       const f = `options[${i}]`;
       if (!o || typeof o !== 'object' || Array.isArray(o)) return c.fail(f, 'each option is {"id", "label", "recommended", "media", "song", "branch", "version"}.');
-      c.problems.push(...unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'version', 'note'], { prefix: f, what: 'decision option' }));
+      c.problems.push(...pointedRight(unknownFields(o, ['id', 'label', 'recommended', 'media', 'song', 'branch', 'version', 'note'], { prefix: f, what: 'decision option' }), 'option'));
       if (!(typeof o.id === 'string' && OPTION_ID.test(o.id))) c.fail(`${f}.id`, 'id is short: letters, digits, dots, dashes, e.g. "A" or "warm-blue".');
       else if (ids.has(o.id)) c.fail(`${f}.id`, `option id ${o.id} is used twice.`);
       ids.add(o.id);
@@ -43,7 +45,7 @@ export function createPrecedentStore(ctx, h) {
       if (o.recommended !== undefined && !isBool(o.recommended)) c.fail(`${f}.recommended`, 'recommended is true or false.');
       if (o.recommended === true) recommended++;
       const media = mediaList(project, o.media, `${f}.media`, c).map((s) => s.subject);
-      const sg = song(project, o.song, `${f}.song`, c);
+      const sg = song(project, o.song, `${f}.song`, c, { under: true });
       let branch;
       if (o.branch !== undefined) {
         const b = typeof o.branch === 'string' ? get('SELECT id, project FROM branches WHERE id = ?', o.branch) : null;
@@ -85,7 +87,7 @@ export function createPrecedentStore(ctx, h) {
     const { source, src } = sourceKey(input.source, c);
     const cls = c.cls(input.class);
     c.done();
-    return { class: cls, payload: { choice, question, ...scene, ...plannedAfter, topics, options: opts, ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
+    return { class: cls, payload: { choice, question, ...scene, ...plannedAfter, topics, options: opts, ...(about.length ? { about } : {}), ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
   }
 
   function checkPrecedent(env, project, input) {
@@ -257,7 +259,7 @@ export function createPrecedentStore(ctx, h) {
       : live ? RULING_STATUS[live.kind] : rulings.some((p) => p.status === 'standing') ? 'answered' : 'open';
     return {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
-      choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, options: d.options,
+      choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, ...(d.about ? { about: d.about } : {}), options: d.options,
       context: d.context ?? null, post: d.post ?? null, branch: d.branch ?? null, source: d.source ?? null,
       superseded_by: row.superseded_by, status, ruling: live ? live.id : null, ...(live ? { model: live.model ?? null } : {}), precedents: rulings.map((p) => p.id),
     };

@@ -106,6 +106,7 @@ the single `divide` op that accepts all of a scene's suggested boundaries at onc
 | `by`, `time` | Who asked or most recently updated the choice (`{"owner": true}` or roster `{lane, role, name, mark}`), and the ISO timestamp when it was raised or last updated (class P safe). Present on every choice kind (`decision`, `versions`, `order`, `run`). |
 | `choice` | A decision's choice key. |
 | `run` | A run choice's run. |
+| `about` | For a decision that names the shots it is about: `{side, duration_s, preview}`, all of them in order as one preview. |
 | `question`, `context` | A decision's words, and a run's title as its question; null for the others. |
 | `status` | `open`, `picked`, `rejected`, `delegated`, `relayed` or `withheld`. |
 | `ruling` | The precedent that settled it (withheld when the reader may not see it), or null. |
@@ -123,7 +124,7 @@ holds the scene's current order and each agent's proposed order for it, and is a
 
 ### An option
 
-`{id, label, direction, why, by, time, branch, version?, parent, sequence?, current?, state, built_s, row, held, held_by, held_time, held_options, hold_response, side, duration_s, steps, preview, checks?, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`, or null), `built_s` (seconds built so far, or null), `row` (short string naming the row or step being built, or null), `held` (short string naming what the version waits on, or null), and `held_options` (2 to 12 structured choices `{id, label, note?, recommended?, branch?}`, with `note` and `recommended` hidden under blind audition until revealed) are set explicitly by the owner or the version's authoring lane and are never guessed by the daemon. While held, `held_by` (roster `{lane, role, name, mark}` or `{"owner": true}`) and `held_time` record who raised the hold and when (preserved even if `built_s` updates later); once answered, lifted, or declined via `hold_answer`/`hold_lift`/`hold_decline`, `hold_response` holds the owner's response (and `hold_decline` sets `status: "rejected"` without picking another option). When a `version_state` event is class P, `row`, `held`, and `held_options` read as withheld for agents until the owner turns on `share.private`; a class P version branch is withheld as a whole. `by` is who
+`{id, label, direction, why, by, time, branch, version?, parent, sequence?, current?, state, built_s, row, held, held_by, held_time, held_options, held_about?, hold_response, song?, side, duration_s, steps, preview, checks?, reasons, status}`. `direction` is one short line (1 to 8 words) from the maker describing what this version does differently, or null. `why` is the maker's reason when the choice is picked or revealed (or when read by its maker), and null while hidden. `state` (`"done"`, `"building"`, `"not built"`, `"superseded"`, or null), `built_s` (seconds built so far, or null), `row` (short string naming the row or step being built, or null), `held` (short string naming what the version waits on, or null), and `held_options` (2 to 12 structured choices `{id, label, note?, recommended?, branch?}`, with `note` and `recommended` hidden under blind audition until revealed) are set explicitly by the owner or the version's authoring lane and are never guessed by the daemon. While held, `held_by` (roster `{lane, role, name, mark}` or `{"owner": true}`) and `held_time` record who raised the hold and when (preserved even if `built_s` updates later); once answered, lifted, or declined via `hold_answer`/`hold_lift`/`hold_decline`, `hold_response` holds the owner's response (and `hold_decline` sets `status: "rejected"` without picking another option). When a `version_state` event is class P, `row`, `held`, and `held_options` read as withheld for agents until the owner turns on `share.private`; a class P version branch is withheld as a whole. `by` is who
 wrote the record: `{"owner": true}` for the owner's, else the lane's or the run's `{lane, role,
 name, mark}`, whatever it plays (a version of one range of the owner's timeline is still the lane's
 that made it). `branch` and `parent` come with a version; on a decision choice, options that reference a branch (explicitly via `options[].branch`/`version`, via `branch.option`, by matching `id` or media, or by unique visible label) also carry `branch` (or export `version`) and inherit its preview `side` and `checks` when omitted. `sequence` (the Final Cut sequence asset
@@ -137,6 +138,29 @@ until the owner picks or looks; a lane reads its own. `status` is `open`, `picke
 `side`, and its `id` is `current` or a proposal id. An option of a run has `version` (the export),
 `direction`, `why` (when picked or revealed, else null), and `downloaded` (the ISO timestamp when
 that export was first downloaded on the board, or null).
+
+### What a question plays
+
+A question about a song or a shot is heard and seen where it is asked. Nothing is made before the
+owner presses Space on it.
+
+- `about` on a decision, and `held_about` on an option that is a held version: the shots the question
+  is about, as `{side, duration_s, preview}`.
+- An answer with a song has `song: {asset, song_in_s, at_s}`, and its `side` and `preview` are the
+  pictures with the song under them, starting at `at_s` on their own clock. The pictures are the
+  answer's own (its version or `media`), else what the question is about, else the version it is asked
+  of, else what the scene plays now; they are the same for every answer that names none. With no
+  pictures at all the song plays alone, 30 s at most. The pictures keep their own sound.
+- `at` in the record places the song. Without it, `film_in` does where the scene's place in the film
+  is known; with neither, the song starts with the pictures.
+- Pictures longer than a preview play from 3 s before the song comes in.
+- An option whose `media` is one range of a sound file is read as a song.
+- Each entry of `held_options` with `media` or `song` has `side`, `duration_s`, `preview` and `song`
+  as a decision's option has.
+
+To an agent, a song or a shot about media the owner holds reads `{"withheld": ...}`, with no preview.
+In the owner's preview what is held is silent and unseen, as in any other. Answers that differ by
+their song have no grid (`compare`).
 
 ## A note
 

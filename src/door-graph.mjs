@@ -183,11 +183,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const reasons = (project) => agentShown(store, project, calling.getStore() ?? null, ['D', 'P'].filter((c) => seen(project, c)));
   const waiting = (keys) => Object.fromEntries(keys.map((k) => [k, HIDDEN]));
 
+  // What an answer plays, and what a question is about, as an agent may read it: anything the owner
+  // keeps private is held.
+  const unheld = (list) => list.map((u) => (shown(aboutOf(u)) ? u : HELD));
+  const played = (o) => ({ ...(o.media ? { media: unheld(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}) });
   // A decision as an agent sees it: a ruling this agent may not see is withheld, and so is the status
   // it gives (as in the story, story.mjs).
   function decisionView(d) {
     if (!d || !seen(d.project, d.class)) return null;
-    const media = (list) => list.map((u) => (shown(aboutOf(u)) ? u : HELD));
     const known = d.precedents.filter((id) => { const p = store.getPrecedent(id); return p && seen(p.project, p.class); });
     const hidden = d.ruling && !known.includes(d.ruling);
     const told = reasons(d.project).decision(d);
@@ -196,8 +199,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       precedents: known,
       ...(hidden ? { status: 'withheld', ruling: PRIVATE } : d.status === 'answered' && !known.length ? { status: 'open' } : {}),
       options: d.options.map((o) => ({
-        ...o, ...(told ? {} : waiting(['note', 'recommended'])), ...(o.media ? { media: media(o.media) } : {}), ...(o.song && heldOf(o.song.asset) ? { song: HELD } : {}),
+        ...o, ...(told ? {} : waiting(['note', 'recommended'])), ...played(o),
       })),
+      ...(d.about ? { about: unheld(d.about) } : {}),
     };
   }
   // A precedent names no ruling this reader may not see: not one it superseded, nor the one that
@@ -218,7 +222,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const told = reasons(b.project).branch(b);
     const heldOptsOut = !Array.isArray(b.held_options) ? undefined
       : seen(b.project, heldCls)
-        ? b.held_options.map((o) => ({ ...o, ...(told ? {} : waiting(['note', 'recommended'])) }))
+        ? b.held_options.map((o) => ({ ...o, ...(told ? {} : waiting(['note', 'recommended'])), ...played(o) }))
         : PRIVATE;
     const holdRes = b.hold_response
       ? (seen(b.project, b.hold_response.class ?? b.class) ? b.hold_response : PRIVATE)
@@ -242,6 +246,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       row: b.row === null || b.row === undefined ? null : (seen(b.project, rowCls) ? b.row : PRIVATE),
       held: b.held === null || b.held === undefined ? null : (seen(b.project, heldCls) ? b.held : PRIVATE),
       ...(heldOptsOut !== undefined ? { held_options: heldOptsOut } : {}),
+      ...(b.held_about ? { held_about: seen(b.project, heldCls) ? unheld(b.held_about) : PRIVATE } : {}),
       ...(holdRes !== undefined ? { hold_response: holdRes } : {}),
       ...(told ? {} : waiting(['rationale', 'why'])),
       ranges: b.ranges.map((r) => (shown({ asset: r.asset, in_s: secs(r.in), out_s: secs(r.out) }) ? r : HELD)),

@@ -78,6 +78,8 @@
 .chapters .reading-choice:active { transform: scale(0.97); transform-origin: 0 50%; }
 @media (prefers-reduced-motion: reduce) { .chapters .reading-choice { transition: none; } .chapters .reading-choice:active { transform: none; } }
 .chapters .reading-answer { min-width: 0; padding: 2px 0; }
+/* The answer whose picture is in hand, as that picture's own name. */
+.chapters .reading-answer.in-hand > span:first-child { font-weight: 600; }
 .chapters .reading-note { display: block; color: var(--ink-3); }
 .chapters .reading-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* What a post says is read, not only glanced at: more of it before W. */

@@ -190,6 +190,7 @@ const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 // What waits for him there (next.js) is the thing in hand: the one he went to with J, else the first
 // of the part's own in the same order; a held version's on the version itself. A thing about no part
 // on the line is read with no part chosen (`part` null). Once he has answered, his answer stands in
+// its place (`done`) until he goes elsewhere. A question in hand with pictures or answers to play has them in the row.
 export function chosenOf(st) {
   const c = st.chap;
   const loose = c.loose ? (st.waiting ?? []).find((x) => x.key === c.loose) ?? postThing(st, c.loose) : null;
@@ -197,12 +198,12 @@ export function chosenOf(st) {
     const key = `loose:${c.loose}`;
     const done = c.done ?? null;
     const thing = done ? null : loose;
-    const list = postPictures(loose);
+    const list = picturesOf(loose);
     const down = c.focus === 'versions' && list.length > 0;
     const pick = down ? clamp(c.pick, 0, list.length - 1) : 0;
     const version = down ? list[pick] : null;
     const preview = version?.preview ?? null;
-    return { part: null, index: -1, row: null, others: list, list, down, pick, version, inRow: false, thing, done, preview, playable: !!preview?.url, canUse: false, key: down ? `vrow:${version.id}` : key };
+    return { part: null, index: -1, row: null, others: list, list, down, pick, version, inRow: false, thing, done, preview, playable: canPlay(preview), canUse: false, key: down ? `vrow:${version.id}` : key };
   }
   const p = st.row.parts?.[c.chosen];
   if (!p) return null;
@@ -210,22 +211,33 @@ export function chosenOf(st) {
   const own = versionsOf(node);
   const here = (st.waiting ?? []).filter((x) => x.part === p.id && !x.version);
   const asked = here.find((x) => x.key === c.thing) ?? (c.thing ? postThing(st, c.thing) : null) ?? here.find((x) => !x.stale) ?? here[0] ?? null;
-  const pictures = postPictures(c.done ? postThing(st, c.done.key) : asked);
+  // His answer standing keeps the row it was given over. At a version that waits the row is the versions,
+  // and, once he goes down from it, what its question plays.
+  const atVersion = c.focus !== 'film' && ofVersion(c.done?.key ?? c.thing);
+  const held = c.focus === 'answers' && own.list.length && !c.done ? holdThing(st, own.list[clamp(c.pick, 0, own.list.length - 1)], p) : null;
+  const heldPlays = picturesOf(held);
+  const pictures = heldPlays.length ? heldPlays : atVersion ? [] : picturesOf(c.done ? postThing(st, c.done.key) ?? answeredThing(node, c.done.key) : asked);
   const { row, others, list } = pictures.length ? { row: null, others: pictures, list: pictures } : own;
-  const down = c.focus === 'versions' && list.length > 0;
-  const pick = down ? clamp(c.pick, 0, list.length - 1) : 0;
+  const down = c.focus !== 'film' && list.length > 0;
+  const pick = down ? clamp(heldPlays.length ? c.answer : c.pick, 0, list.length - 1) : 0;
   const version = down ? list[pick] : row ?? list[0] ?? null;
   const inRow = !!row && version === row;
   const key = down ? `vrow:${version.id}` : `part:${p.id}`;
   const done = c.done ?? null;
-  const thing = done ? null : down ? (pictures.length ? asked : holdThing(st, version, p)) : asked;
+  const thing = done ? null : heldPlays.length ? held : down ? (pictures.length ? asked : holdThing(st, version, p)) : asked;
   // What plays: the part as it plays in the film, else a version's own preview once built.
-  const preview = inRow ? (inFilm(node) ? node.preview ?? row.preview ?? null : null) : version && version.state !== 'not built' ? version.preview ?? null : null;
-  const playable = !!preview?.id && preview.status !== 'failed' && preview.status !== 'none' && (!!preview.ask || preview.status === 'ready');
+  // On the part itself, over the answers of a question, still the part.
+  const partPlays = inFilm(node) ? node.preview ?? own.row?.preview ?? null : null;
+  const preview = inRow || (!down && version?.asked) ? partPlays : version && version.state !== 'not built' ? version.preview ?? null : null;
+  const playable = canPlay(preview);
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
   const canUse = down && !inRow && !version.post && versionsChoice?.status === 'open' && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing;
-  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, thing, done, preview, playable, canUse, key };
+  // What Down leads to from a version that waits: what its question plays.
+  const below = down && !pictures.length && thing ? picturesOf(thing) : [];
+  return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, thing, done, preview, playable, canUse, key, below, ofHeld: heldPlays.length > 0 };
 }
+// Whether a thing in hand is of one version (next.js), by its key.
+export const ofVersion = (key) => /^(hold|kept|lock):/.test(key ?? '');
 // What waits at a version he is on: what it is held on, as it waits or as the version itself says; else
 // what it broke of his. The one he came for, when several do.
 function holdThing(st, version, p) {
@@ -243,7 +255,11 @@ export function postThing(st, key) {
   const part = partOf(st.film, st.row.parts ?? [], post.at);
   return { key, kind: 'post', act: 'read', part, scene: post.at ?? null, place: st.film.byId.get(part ?? post.at)?.name ?? st.title, version: null, who: post.by, time: post.time, stopped: false, stale: false, of: post };
 }
-function postPictures(x) {
+// What a question shows in the versions' place: the pictures and films a post carries, each named for the
+// answer it belongs to, else by its own label; or the answers of a decision that can be played.
+function picturesOf(x) {
+  if (x?.kind === 'question') return answerPictures(x.of.id, x.of.shot, x.of.versions);
+  if (x?.kind === 'hold') return answerPictures(x.version, x.of.waitsShot, x.of.waitsOptions);
   if (x?.kind !== 'post') return [];
   return x.of.media.filter((m) => m.poster && m.status !== 'held' && m.status !== 'gone').map((m) => {
     const id = `post:${x.of.id}:${m.n}`;
@@ -251,6 +267,30 @@ function postPictures(x) {
     return { id, post: x.of.id, n: m.n, label: x.of.options.find((o) => o.media.includes(m.n))?.label ?? m.label ?? x.of.title ?? '', branch: null, state: null, duration: m.duration, preview: { id, status: 'ready', url: film ? m.url : null, exp: null, ask: null } };
   });
 }
+
+// What a question plays, as the versions row shows a post's pictures (question-media.mjs): the shot it is
+// about, then each answer with something to play, under its own words. An answer with nothing to play
+// stands only under the question.
+const canPlay = (p) => !!p?.id && p.status !== 'failed' && p.status !== 'none' && (!!p.ask || p.status === 'ready');
+// One that could not be made keeps its place and says so.
+const shows = (p) => canPlay(p) || (!!p?.id && p.status === 'failed');
+function answerPictures(of, shot, answers) {
+  const picture = (id, label, x) => ({ id: `answer:${of}:${id}`, post: of, asked: true, label, branch: null, state: null, duration: x.duration, preview: x.preview, song: x.song ?? null });
+  return [
+    ...(shot && shows(shot.preview) ? [{ ...picture('', shot.several ? 'The shots' : 'The shot', shot), shot: true }] : []),
+    ...answers.filter((v) => !v.held && shows(v.preview)).map((v) => picture(v.id, v.label, v)),
+  ];
+}
+const clockWords = (t) => { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function playsWords(v, want) {
+  if (want && want === v.preview?.id && v.preview.status !== 'ready') return 'Plays once it is made';
+  if (v.preview?.status === 'failed') return 'Could not be made';
+  if (v.song) return v.song.at === null ? 'The song alone' : v.song.at > 0 ? `Song comes in at ${clockWords(v.song.at)}` : 'Song from the start';
+  return typeof v.duration === 'number' ? lengthWords(v.duration) : '';
+}
+const rowName = (list) => (!list[0].asked ? 'Pictures' : list.length === 1 && list[0].shot ? list[0].label : 'Answers');
+// A decision he has just answered, which no longer waits, so that its answers stay in the row.
+const answeredThing = (node, key) => { const of = /^question:/.test(key ?? '') ? node.choices.find((x) => x.id === key.slice(9)) : null; return of ? { key, kind: 'question', of } : null; };
 
 // The shots read's ask for the chosen version (shots.mjs): a version cut0 keeps by its branch, the
 // part as it plays now by the part; null for a version the read cannot name.
@@ -278,19 +318,23 @@ function commandsOf(st, ch, long) {
   const next = x && { id: 'next', keys: ['J'], label: nextLabel(x) };
   const most = next ? 3 : 4;
   const parts = { id: 'parts', keys: ['←', '→'], label: 'Parts' };
-  const down = !ch.down && ch.list.length > 0 && { id: 'down', keys: ['↓'], label: ch.list[0].post ? 'Pictures' : 'Versions' };
+  const down = !ch.down && ch.list.length > 0 && { id: 'down', keys: ['↓'], label: ch.list[0].post ? rowName(ch.list) : 'Versions' };
+  const below = ch.below?.length > 0 && { id: 'down', keys: ['↓'], label: rowName(ch.below) };
   const use = ch.canUse && { id: 'use', keys: ['U'], label: 'Use this version' };
   let want;
   if (ch.thing && (ch.thing.kind === 'kept' || ch.thing.kind === 'lock')) {
     want = [shots, use, play, long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : 'Why' }, { id: 'versions', keys: ['←', '→'], label: 'Versions' }, verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' }, newVersionTarget(ch) && { id: 'new', keys: ['N'], label: 'New version' }, ask];
   } else if (ch.thing) {
     const w = wordsHere(st, ch.thing);
+    const heard = ch.down && ch.version.asked;
+    const ways = !ch.down ? parts : ch.list.length > 1 || !heard ? { id: 'versions', keys: ['←', '→'], label: ch.version.post ? rowName(ch.list) : 'Versions' } : null;
     want = [
+      ...(heard ? [play, ways] : ch.down ? [below] : ch.list[0]?.asked ? [down] : []),
       w.words && { id: 'words', keys: ['/'], label: w.words === 'comment' ? 'Comment' : w.answers.length ? 'In your words' : 'Answer' },
       w.other.reasons && { id: 'reasons', keys: ['R'], label: 'Reasons' },
       long && { id: 'why', keys: ['W'], label: st.chap.why ? 'Close' : ch.thing.act === 'read' ? 'More' : 'Why' },
-      ch.down ? { id: 'versions', keys: ['←', '→'], label: ch.version.post ? 'Pictures' : 'Versions' } : parts,
-      ch.down ? play : down, shots, play, ask,
+      ways,
+      ch.down ? play : down, shots, play, !w.words && ask,
     ];
   } else if (ch.down) {
     const verdict = verdictTarget(ch) && { id: 'verdict', keys: ['V'], label: 'Verdict' };
@@ -565,7 +609,7 @@ export function renderChapters(root, st, on) {
     const ticked = r.v === ch.row && inFilm(ch.part?.node ?? null);
     const label = h('div', { class: `version-label${r.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
       h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
-      h('span', { class: `version-state${r.v.broke ? ' broke' : r.v.waits && !r.v.post ? ' waits' : ''}`, text: r.v.broke ? r.v.broke[brokeRoom(r) ? 0 : 1] : r.v.post ? '' : r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
+      h('span', { class: `version-state${r.v.broke ? ' broke' : r.v.waits && !r.v.post ? ' waits' : ''}`, text: r.v.broke ? r.v.broke[brokeRoom(r) ? 0 : 1] : r.v.asked ? playsWords(r.v, st.chap.want) : r.v.post ? '' : r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
     Object.assign(label.style, { left: `${r.x}px`, top: `${r.y + r.h + LOWER.under}px`, width: `${r.slot}px` });
     kids.push(label);
   }
@@ -578,11 +622,14 @@ export function renderChapters(root, st, on) {
   drawFork(top, st, ch, boxes, vrow);
   let large = top.querySelector(':scope > .chapter-large');
   const playing = ch && st.chap.play?.key === ch.key ? st.chap.play.el : null;
+  const beside = {};
   const sourceOf = (key) => { const el = st.media.get(`pic:${key}`); return el?.isConnected && el.style.display !== 'none' ? el.getBoundingClientRect() : null; };
   if (playing) {
     const r = ch.down ? vrow.find((x) => x.key === ch.key) : st.row.byKey.get(ch.key);
     const a = r && !r.empty ? shapeKnown(st, r.it) ?? 16 / 9 : 16 / 9;
-    const hh = Math.max(0, Math.min(band.lowEnd - st.row.vt, (band.right - band.left) / a));
+    const words = ch.version?.asked && column ? Math.min(colW, wordsWide(column)) + WORDS.beside : 0;
+    const hh = Math.max(0, Math.min(band.lowEnd - st.row.vt, (band.right - band.left - words) / a));
+    if (words) Object.assign(beside, { left: `${band.left + hh * a + WORDS.beside}px`, width: `${words - WORDS.beside}px` });
     const grows = !large;
     if (!large) large = top.appendChild(h('div', { class: 'chapter-large' }));
     large.dataset.key = ch.key;
@@ -629,7 +676,8 @@ export function renderChapters(root, st, on) {
   const cmds = commandsOf(st, ch, long);
   st.chap.shown = new Set([...cmds.map((c) => c.id), ...(cmds.hidden ?? [])]);
   const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
-  for (const x of [column, asked]) if (x) x.style.visibility = playing ? 'hidden' : '';
+  for (const x of [column, asked]) if (x) x.style.visibility = playing && !(beside.left && x === column) ? 'hidden' : '';
+  if (beside.left) Object.assign(column.style, beside, { top: `${st.row.vt}px`, maxHeight: `${Math.max(0, band.wordsBottom - st.row.vt)}px` });
   const length = st.film ? st.film.root.out - st.film.root.in : 0;
   const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
   fixed.replaceChildren(topLine, bar);
@@ -771,7 +819,7 @@ function waitingInk(line, waits) {
   return [pale && `${pale}${ink ? ' ' : ''}`, ink && h('span', { class: 'waits', text: ink })].filter(Boolean);
 }
 
-function askingOf(st, x, on) {
+function askingOf(st, x, on, inHand = null) {
   const w = wordsHere(st, x);
   const lines = [h('p', { class: 'reading-who', text: w.who }), h('p', { class: 'reading-question', text: w.question })];
   if (w.said) lines.push(h('p', { class: 'reading-his', text: x.act === 'read' ? `You: ${w.said}` : w.said }));
@@ -779,7 +827,7 @@ function askingOf(st, x, on) {
   const answers = [...w.answers.map((a, i) => ({ ...a, key: String(i + 1), id: `answer:${i + 1}` })), ...[['G', 'lift'], ['X', 'decline']].filter(([, id]) => w.other[id]).map(([key, id]) => ({ label: w.other[id].done, key, id }))];
   if (answers.length) lines.push(h('ol', { class: 'reading-answers' }, ...answers.map((a) => h('li', {},
     h('button', { class: 'reading-choice', type: 'button', 'data-answer': a.key, onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.(a.id) },
-      h('span', { class: 'frame-key', text: a.key }), h('span', { class: 'reading-answer' }, h('span', { text: a.label }), ...(a.note ? [h('span', { class: 'reading-note', text: a.note })] : [])))))));
+      h('span', { class: 'frame-key', text: a.key }), h('span', { class: `reading-answer${a.label === inHand ? ' in-hand' : ''}` }, h('span', { text: a.label }), ...(a.note ? [h('span', { class: 'reading-note', text: a.note })] : [])))))));
   if (w.more) lines.push(h('p', { class: `reading-context${x.act === 'read' ? ' whole' : ''}${st.chap.why ? ' open' : ''}`, text: w.more }));
   return lines;
 }
@@ -791,11 +839,11 @@ export function readingOf(st, ch, on = null) {
   const lines = [];
   if (st.said) lines.push(h('p', { class: 'reading-said', text: st.said }));
   const want = st.chap.want;
-  if (want && ch.preview?.id === want && ch.preview.status !== 'ready') lines.push(h('p', { class: 'reading-status', text: `Preview ${ch.preview.status}` }));
+  if (want && ch.preview?.id === want && ch.preview.status !== 'ready' && !ch.version?.asked) lines.push(h('p', { class: 'reading-status', text: ['failed', 'none'].includes(ch.preview.status) ? 'It could not be made' : 'Being made' }));
   if (ch.done) {
     lines.push(h('p', { class: 'reading-who', text: `You, ${agoOf(ch.done.time)}` }), h('p', { class: 'reading-question', text: ch.done.label }), h('p', { class: 'reading-asked', text: ch.done.question }));
   } else if (ch.thing) {
-    lines.push(...askingOf(st, ch.thing, on));
+    lines.push(...askingOf(st, ch.thing, on, ch.down && ch.version?.asked && !ch.version.shot ? ch.version.label : null));
   } else if (ch.version) {
     const v = ch.version;
     const state = stateOf(v, ch.part.node);

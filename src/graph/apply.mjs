@@ -70,7 +70,7 @@ export function applyGraph(ctx, ev, p) {
     case 'branch':
       run('INSERT INTO branches (id, event, time, project, author, scene, label, parent, class, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, scene ?? FILM, p.label, p.parent ?? null, ev.class, p.src ?? null, JSON.stringify(p));
-      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined || p.held_options !== undefined || p.date !== undefined || p.verdict !== undefined || p.export !== undefined) {
+      if (p.state !== undefined || p.built_s !== undefined || p.row !== undefined || p.held !== undefined || p.held_options !== undefined || p.held_about !== undefined || p.date !== undefined || p.verdict !== undefined || p.export !== undefined) {
         const rowVal = p.row ?? null;
         const heldVal = p.held ?? null;
         const heldOpts = heldVal !== null && Array.isArray(p.held_options) ? JSON.stringify(p.held_options) : null;
@@ -79,14 +79,14 @@ export function applyGraph(ctx, ev, p) {
           by: ev.actor, verified: ev.actor_type === 'owner', at: ev.time, event: ev.id,
         } : null;
         const exportClass = p.export ? (p.export.file ? 'N' : ev.class) : null;
-        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class, held_about)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ev.ref, ev.project, p.state ?? null, p.built_s ?? null, rowVal, heldVal, heldOpts,
         heldVal !== null ? ev.actor : null, heldVal !== null ? ev.time : null,
         rowVal === null ? null : ev.class, heldVal === null ? null : ev.class, ev.class, ev.actor, ev.id, ev.time,
         p.date ?? null, verdictObj ? JSON.stringify(verdictObj) : null, verdictObj ? ev.class : null,
         verdictObj && ev.actor_type === 'owner' ? ev.id : null,
-        p.export ? JSON.stringify(p.export) : null, exportClass);
+        p.export ? JSON.stringify(p.export) : null, exportClass, heldVal !== null && p.held_about?.length ? JSON.stringify(p.held_about) : null);
       }
       index(`${p.label}\n${p.direction ?? ''}\n${sceneWords}`, ev.ref, 'branch', ev.project, ev.class, p.ranges[0]?.asset ?? null);
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
@@ -120,6 +120,10 @@ export function applyGraph(ctx, ev, p) {
       } else if (Object.hasOwn(p, 'held_options')) {
         heldOpts = heldVal !== null && p.held_options ? JSON.stringify(p.held_options) : null;
       }
+      // What the question is about goes with its hold: a new reason without one leaves the old one's behind.
+      const aboutJson = (list) => (list?.length ? JSON.stringify(list) : null);
+      const heldAbout = heldVal === null ? null : Object.hasOwn(p, 'held_about') ? aboutJson(p.held_about)
+        : heldTouched && cur?.held !== p.held ? null : cur ? cur.held_about ?? null : aboutJson(bdata.held_about);
       const rowClass = Object.hasOwn(p, 'row') ? (p.row === null ? null : ev.class) : (cur?.row_class ?? null);
       const heldClass = heldTouched ? (p.held === null ? null : ev.class) : (cur?.held_class ?? null);
       const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? brow?.class ?? 'D');
@@ -140,11 +144,11 @@ export function applyGraph(ctx, ev, p) {
       const exportClass = exportTouched
         ? (p.export === null ? null : (p.export.file ? 'N' : ev.class))
         : (cur?.export_class ?? (bdata.export ? (bdata.export.file ? 'N' : (brow?.class ?? 'D')) : null));
-      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class, held_about)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       p.branch, ev.project, state, built_s, rowVal, heldVal, heldOpts, heldBy, heldTime, holdResponse, cur?.declined_event ?? null,
       rowClass, heldClass, stateClass, ev.actor, ownerEvent, ev.id, ev.time,
-      versionDate, verdictVal, verdictClass, verdictOwnerEvent, exportRef, exportClass);
+      versionDate, verdictVal, verdictClass, verdictOwnerEvent, exportRef, exportClass, heldAbout);
       break;
     }
     case 'version_hold': {
@@ -159,8 +163,8 @@ export function applyGraph(ctx, ev, p) {
       const ownerEvent = p.action === 'decline' ? ev.id : (cur?.owner_event ?? null);
       const declinedEvent = p.action === 'decline' ? ev.id : (cur?.declined_event ?? null);
       const stateClass = ev.class === 'P' ? 'P' : (cur?.state_class ?? 'D');
-      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class)
-        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      run(`INSERT OR REPLACE INTO branch_states (branch, project, state, built_s, row, held, held_options, held_by, held_time, hold_response, declined_event, row_class, held_class, state_class, author, owner_event, event, time, version_date, verdict, verdict_class, verdict_owner_event, export_ref, export_class, held_about)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       p.branch, ev.project, cur?.state ?? null, cur?.built_s ?? null, cur?.row ?? null,
       JSON.stringify(response), declinedEvent, cur?.row_class ?? null, stateClass, ev.actor, ownerEvent, ev.id, ev.time,
       cur?.version_date ?? null, cur?.verdict ?? null, cur?.verdict_class ?? null, cur?.verdict_owner_event ?? null,

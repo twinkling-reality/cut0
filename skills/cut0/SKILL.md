@@ -101,6 +101,10 @@ a `preview` lists those of the songs heard in it.
   ids of your evidence.
 - Decisions: a question for the owner with two or more options. A new decision with the same
   `choice` key is its next version.
+- Ask so that it can be seen and heard: name the shot the question is about in `about`, and give each
+  option its `media`, or its `song` (`{"asset", "song_in", "at"}`, `at` being the second of the shot or
+  version where it starts). The owner presses Space and hears each song under the same pictures. A version
+  you hold takes the same in `held_about` and `held_options`. You render nothing.
 - Branches: a version of a scene, as ranges in order, with its parent and why it exists. Name the
   scene by its id or key; a name no scene has makes a new, empty scene at the end of the film.
 - Links: from a range, asset or record to a concept (`example`, `uses`).

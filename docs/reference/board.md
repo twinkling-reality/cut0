@@ -63,6 +63,17 @@ version it is about, else of the version the part plays: its left edge on the pi
 the right margin lets it. Who asks and when stand over it, the answers under it on 1, 2, 3. After an
 answer nothing moves: the answer stands where the question was, and the corner names the next thing.
 
+A question about a song or a shot is heard and seen there. The shot it is about and each answer with
+something to play stand as pictures in the row under the part, with the line under each saying where
+its song starts or how long it plays. `J` opens the question on the first of them; Left and Right move
+between them and Space plays the one in hand: the same pictures with each song. The question stays beside what
+plays, with the answer that plays in bold; Left and Right then go on with the other one, and a number
+answers. A clip not made yet is
+made then, and the line says "Plays once it is made" until it plays. Up goes back to the part, or to the held
+version among the others, and Down to the answers again. An answer with nothing to play stands only
+under the question, and a question with none of these reads as before (see [What a question
+plays](story.md#what-a-question-plays)).
+
 The line under a part's name says what waits there ("question waiting") only for the part the owner is
 on and the one the corner names. The rest stand in the Agents view, under "Waiting for you". The same
 line says "Not in the film" of a part that plays nothing, while other parts are in the film.

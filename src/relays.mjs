@@ -132,7 +132,7 @@ export function relayGuard(store) {
       const bs = get('SELECT owner_event FROM branch_states WHERE branch = ?', p.branch);
       if (bs && bs.owner_event !== null) return `the state of version ${p.branch}`;
       if (b && b.author !== env.actor) {
-        const isCriticHold = Object.keys(p).every((k) => k === 'branch' || k === 'held' || k === 'held_options')
+        const isCriticHold = Object.keys(p).every((k) => k === 'branch' || k === 'held' || k === 'held_options' || k === 'held_about')
           && typeof p.held === 'string' && p.held.length > 0
           && get('SELECT role FROM role_joins WHERE lane = ? ORDER BY event DESC LIMIT 1', env.actor)?.role === 'critic';
         if (!isCriticHold) {

@@ -54,6 +54,7 @@ import { suggestionsFor } from './first-cut.mjs';
 import { createStoryChecks } from './continuity.mjs';
 import { keepsOf } from './keeps.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
+import { createQuestionPlays } from './question-media.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -195,6 +196,17 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       throw e;
     }
   }
+  // What a question plays where it is asked (question-media.mjs): an answer's song under the pictures
+  // the question is about, and those pictures. The pictures are a version's, or what a scene plays now.
+  const lengthOf = (list) => rangesVersion(readStore, list, { sequence: (id) => { const r = film.fc.read(id); return r ? { length: r.length, rate: film.fc.rateOf(id), size: null, items: [] } : null; } }).length;
+  const plays = createQuestionPlays({
+    owner: !!reader.owner, assetOf, lengthOf, shown: reader.shown, heldIn,
+    sideOf: (list, record) => { const one = timeline(list); return one ? { asset: one.asset, in: one.in.toString(), out: one.out.toString() } : record; },
+    previewOf: (of) => previewOf({ project, recipe: 'range', of }),
+  });
+  const filmInOf = (id) => film.nodes.get(id)?.film_in ?? null;
+  const ofVersion = (b) => (b && reader.seen(b.project, b.class) ? plays.pictures(b.ranges, { branch: b.id }, filmInOf(b.scene)) : null);
+  const ofScene = (n) => (n?.segs.length ? plays.pictures(n.segs.map((s) => rangeUri(s.asset, s.in, s.out)), n.pick ? { ...n.pick.version, ...(n.pick.pinned ? { at: n.pick.pinned } : {}) } : null, n.film_in) : null);
   // One option: { id, label, maker, list (its ranges or media), record (its preview side), branch, reasons },
   // its reasons all shown when `told`.
   function optionOut(o, told) {
@@ -242,6 +254,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       : heldOpts.map((ho) => ({
         id: ho.id, label: ho.label,
         ...(ho.branch ? { branch: ho.branch } : {}),
+        ...heldPlays(o.branch, ho),
         ...(told || mine(heldActor) ? { ...(ho.recommended === true ? { recommended: true } : {}), ...(ho.note ? { note: ho.note } : {}) } : {}),
       }));
     const holdRes = o.branch?.hold_response
@@ -300,6 +313,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       held: heldVal === null ? null : (reader.seen(project, heldCls) ? heldVal : PRIVATE),
       ...(heldBy ? { held_by: heldBy, held_time: heldTime } : {}),
       ...(heldOptsOut ? { held_options: heldOptsOut } : {}),
+      ...(heldVal !== null && o.branch.held_about && reader.seen(project, heldCls) ? { held_about: plays.ranges(o.branch.held_about) } : {}),
       ...(holdRes ? { hold_response: holdRes } : {}),
       side: held ? HELD : shownSide ? sideOf(o.list, o.record, MAX_SIDE_S) : null,
       duration_s: length === null ? null : round6(length),
@@ -311,7 +325,16 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       // he keeps reaches it.
       ...(kept ? { keeps: kept } : {}),
       reasons: o.reasons(steps, told),
+      ...(o.plays ?? {}),
     };
+  }
+  // What an answer of a held version plays: its media or its version, with its song under them, else its
+  // song under what the question is about, or under the held version itself.
+  function heldPlays(b, ho) {
+    const version = ho.branch ? ofVersion(branchById.get(ho.branch)) : null;
+    const own = version ?? (ho.media ? plays.pictures(ho.media) : null);
+    return plays.song(ho, { own, under: () => (b.held_about ? plays.pictures(b.held_about) : ofVersion(b)) })
+      ?? (ho.media ? plays.ranges(ho.media) : null) ?? {};
   }
   // A choice's options with their status and reasons, and a grid of 2 to 4 of them. A ruling this
   // reader may not see is withheld, and with it what it would show.
@@ -329,7 +352,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const since = st === 'picked' ? ruling.pick.changed_since : st === 'rejected' ? ruling?.rejected.find((x) => x.id === o.id)?.changed_since : null;
       return { ...out, status: st, ...(since ? { changed_since: sinceFor(since, reader) } : {}) };
     });
-    const cells = options.filter((o) => o.side && !o.side.withheld);
+    // Answers that differ by their song play one at a time, not side by side.
+    const cells = options.filter((o) => o.side && !o.side.withheld && !o.song);
     let compare = null;
     if (cells.length >= 2 && cells.length <= CELLS.length) {
       const labels = cells.map((o) => o.label.trim());
@@ -420,12 +444,13 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         branch: shown, linkedBranch: linked, exportRec,
         list, record,
         reasons: reasonsOf(o, shown, x.author), shown: revealed.decision(x.id) && (!shown || revealed.branch(shown.id)),
+        plays: plays.song(o, { own: list.length ? plays.pictures(list, record) : null, under: () => (x.about ? plays.pictures(x.about) : ofVersion(x.branch && branchById.get(x.branch)) ?? ofScene(film.nodes.get(x.scene))) }),
       };
     });
     const ruling = x.ruling ? store.getPrecedent(x.ruling) : null;
     const by = x.author === OWNER.actor ? { owner: true } : byOf(x.author);
     const parentBranch = x.branch && branchById.get(x.branch) && reader.seen(project, branchById.get(x.branch).class) ? x.branch : null;
-    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context, ...(parentBranch ? { branch: parentBranch } : {}), by, time: x.time ?? null }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
+    return choiceOut({ id: x.id, kind: 'decision', choice: x.choice, question: x.question, context: x.context, ...(x.about ? { about: plays.ranges(x.about) } : {}), ...(parentBranch ? { branch: parentBranch } : {}), by, time: x.time ?? null }, raw, ruling, x.status === 'answered' ? 'open' : x.status);
   }
   // The versions of a scene no decision's option shows; picked when the standing ruling compared them
   // all, or, past the most one pick compares, when it compared that many and every version left out

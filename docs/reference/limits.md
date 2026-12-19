@@ -112,6 +112,7 @@ what the server takes. An agent reads them with `read("cut0://limits")`.
 | --- | --- | --- | --- |
 | Ranges in one version (`branches[].ranges`, `MOST_MEDIA_ITEMS`) | 2,000 ranges | Proposal refused | Split the version into scenes, or propose it in parts. |
 | Media in one decision option (`decisions[].options[].media`, `MOST_MEDIA_ITEMS`) | 2,000 items | Proposal refused | Name fewer media in the option. |
+| Shots one question is about (`about`, `held_about`, `MOST_ABOUT`) | 4 ranges | Proposal refused | Name the shots the question turns on. |
 | Overlapping ranges in one clip | Allowed | Never refused | None needed. |
 | Ranges in one export (`export_fcpxml`, `MOST_RANGES`) | 2,000 ranges | Refusal (413) | Export in parts. |
 | Edits over a base in one export (`MOST_EDITS`) | 2,000 edits | Refusal (413) | Give a version (ranges) instead, or export in steps. |

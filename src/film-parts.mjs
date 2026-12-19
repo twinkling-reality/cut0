@@ -157,7 +157,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
       const v = isStr(entry) ? { sequence: entry } : entry;
       if (!v || typeof v !== 'object' || Array.isArray(v)) fail(vf, `${vf} is a sequence asset id or an object {sequence?, label?, direction?, why?, state?, built_s?, row?, held?}.`);
       if (!owner && !isStr(entry)) {
-        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'], { prefix: vf, what: 'a part version' });
+        const bad = unknownFields(v, ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'], { prefix: vf, what: 'a part version' });
         if (bad.length) throw new Refusal(bad);
       }
       const hasSeq = v.sequence !== undefined && v.sequence !== null;
@@ -204,7 +204,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
         if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
         if (v.rationale) rationale = v.rationale;
       }
-      const vState = checkVersionState(v, vf, { branchExists: (id) => !!store.db.prepare('SELECT 1 FROM branches WHERE id = ? AND project = ?').get(id, project) });
+      const vState = checkVersionState(v, vf, { branchExists: (id) => !!store.db.prepare('SELECT 1 FROM branches WHERE id = ? AND project = ?').get(id, project), ...store.questionChecks(project) });
       let plannedS;
       if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
       let explicitDur;
@@ -369,7 +369,7 @@ export function planFilmParts(store, project, input, { owner = true } = {}) {
 }
 
 const PATCH_OPS = ['upsert_part', 'add_version', 'set_current', 'reorder_parts'];
-const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'];
+const VERSION_FIELDS = ['sequence', 'label', 'direction', 'why', 'rationale', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'duration_s', 'planned_s', 'methods', 'concepts', 'answers_notes', 'reference', 'date', 'verdict', 'export', 'class'];
 
 // Incrementally patch film parts (scenes) and their version branches without wiping untouched
 // parts. Supports upsert_part, add_version, set_current and reorder_parts. Used by both owner
@@ -568,7 +568,7 @@ export function planFilmPatch(store, project, input, { owner = true } = {}) {
       if (!isStr(v.rationale) || v.rationale.length > 8000) fail(`${vf}.rationale`, `${vf}.rationale is text of up to 8000 characters.`);
       if (v.rationale) rationale = v.rationale;
     }
-    const vState = checkVersionState(v, vf, { branchExists: (id) => branchesById.has(id) });
+    const vState = checkVersionState(v, vf, { branchExists: (id) => branchesById.has(id), ...store.questionChecks(project) });
     let plannedS;
     if (v.planned_s !== undefined && v.planned_s !== null) plannedS = checkDurationSeconds(v.planned_s, `${vf}.planned_s`);
     let explicitDur;

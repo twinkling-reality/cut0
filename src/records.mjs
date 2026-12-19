@@ -5,6 +5,7 @@
 // its author's own earlier claim. Verdicts (accept, reject, pick, edit) and owner words are the
 // owner's alone. A claim's status comes from the owner's verdicts and from nothing else.
 import { Refusal, isStr, isNum, singleLine, unknownFields } from './refusal.mjs';
+import { pointedRight } from './question-fields.mjs';
 import { Q, seconds, nearestFrame, frameAtOrBefore, onGrid } from './time.mjs';
 
 // Events of schema 1 are chained with SHA-256; schema 2 with HMAC-SHA256 under the daemon's log key.
@@ -238,7 +239,10 @@ export function checkDurationSeconds(value, field = 'duration_s') {
   return round6(value);
 }
 
-export function checkHeldOptions(value, field = 'held_options', { branchExists = null } = {}) {
+// Structured answer options on a held version's reason: 2 to 12 { id, label, note?, recommended?, branch?,
+// media?, song? }. playOf(option, field) checks what an answer plays against the project
+// (graph/records.mjs); without it an answer plays nothing.
+export function checkHeldOptions(value, field = 'held_options', { branchExists = null, playOf = null } = {}) {
   const problems = [];
   if (!Array.isArray(value) || value.length < 2 || value.length > 12) {
     throw new Refusal({ field, fix: `${field} is a list of 2 to 12 options, each {"id": "A", "label": "short text"}.` });
@@ -248,10 +252,10 @@ export function checkHeldOptions(value, field = 'held_options', { branchExists =
   const out = value.map((o, i) => {
     const f = `${field}[${i}]`;
     if (!o || typeof o !== 'object' || Array.isArray(o)) {
-      problems.push({ field: f, fix: 'each hold option is {"id", "label", "note"?, "recommended"?, "branch"?}.' });
+      problems.push({ field: f, fix: 'each hold option is {"id", "label", "note"?, "recommended"?, "branch"?, "media"?, "song"?}.' });
       return null;
     }
-    problems.push(...unknownFields(o, ['id', 'label', 'note', 'recommended', 'branch'], { prefix: f, what: 'hold option' }));
+    problems.push(...pointedRight(unknownFields(o, ['id', 'label', 'note', 'recommended', 'branch', ...(playOf ? ['media', 'song'] : [])], { prefix: f, what: 'hold option' }), 'option'));
     if (!(typeof o.id === 'string' && HELD_OPTION_ID.test(o.id))) {
       problems.push({ field: `${f}.id`, fix: 'id is short: letters, digits, dots, dashes, e.g. "A" or "acoustic".' });
     } else if (ids.has(o.id)) {
@@ -291,7 +295,11 @@ export function checkHeldOptions(value, field = 'held_options', { branchExists =
         branch = o.branch;
       }
     }
-    return label ? { id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(note ? { note } : {}), ...(branch ? { branch } : {}) } : null;
+    let play = {};
+    if (playOf && (o.media !== undefined || o.song !== undefined)) {
+      try { play = playOf(o, f); } catch (e) { if (!(e instanceof Refusal)) throw e; problems.push(...e.problems); }
+    }
+    return label ? { id: o.id, label, ...(o.recommended === true ? { recommended: true } : {}), ...(note ? { note } : {}), ...(branch ? { branch } : {}), ...play } : null;
   }).filter(Boolean);
   if (recommended > 1) problems.push({ field, fix: 'recommend at most one option.' });
   if (problems.length) throw new Refusal(problems);
@@ -299,7 +307,7 @@ export function checkHeldOptions(value, field = 'held_options', { branchExists =
 }
 
 // Version build state fields (from agent or owner, never guessed): state, built_s, row, held, held_options.
-export function checkVersionState(input, prefix = '', { allowNull = false, requireOne = false, branchExists = null, currentlyHeld = false } = {}) {
+export function checkVersionState(input, prefix = '', { allowNull = false, requireOne = false, branchExists = null, playOf = null, aboutOf = null, currentlyHeld = false } = {}) {
   const f = (k) => (prefix ? `${prefix}.${k}` : k);
   const problems = [];
   const out = {};
@@ -356,7 +364,7 @@ export function checkVersionState(input, prefix = '', { allowNull = false, requi
           problems.push({ field: f('held_options'), fix: 'held_options goes with a held reason: set held too, or keep an existing hold.' });
         } else {
           try {
-            out.held_options = checkHeldOptions(input.held_options, f('held_options'), { branchExists });
+            out.held_options = checkHeldOptions(input.held_options, f('held_options'), { branchExists, playOf });
           } catch (e) {
             if (!(e instanceof Refusal)) throw e;
             problems.push(...e.problems);
@@ -365,8 +373,13 @@ export function checkVersionState(input, prefix = '', { allowNull = false, requi
       }
     }
   }
+  if (aboutOf && input?.held_about !== undefined && typeof input === 'object') {
+    if (input.held_about === null) { if (allowNull) out.held_about = null; }
+    else if (!(typeof out.held === 'string' || (out.held === undefined && currentlyHeld))) problems.push({ field: f('held_about'), fix: 'held_about goes with a held reason: set held too, or keep an existing hold.' });
+    else try { out.held_about = aboutOf(input.held_about, f('held_about')); } catch (e) { if (!(e instanceof Refusal)) throw e; problems.push(...e.problems); }
+  }
   if (requireOne && !problems.length && !Object.keys(out).length) {
-    problems.push({ field: prefix || 'version_state', fix: 'give at least one of state, built_s, row, held or held_options.' });
+    problems.push({ field: prefix || 'version_state', fix: 'give at least one of state, built_s, row, held, held_options or held_about.' });
   }
   if (problems.length) throw new Refusal(problems);
   return out;

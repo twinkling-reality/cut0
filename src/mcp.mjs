@@ -11,6 +11,7 @@ import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { MOST_MEDIA_ITEMS } from './limits.mjs';
+import { MOST_ABOUT } from './question-fields.mjs';
 import { LISTEN_TOOL } from './listen.mjs';
 import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
@@ -63,6 +64,16 @@ const subjectSchema = {
     { type: 'object', properties: { scene: { type: 'string' } }, required: ['scene'], additionalProperties: false },
   ],
 };
+const songProps = { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } };
+const answerPlays = {
+  media: { type: 'array', maxItems: MOST_MEDIA_ITEMS, items: subjectSchema, description: 'the shots this answer plays' },
+  song: {
+    type: 'object', properties: { ...songProps, at: { type: ['number', 'string'], description: 'seconds into the pictures where the song starts' } }, required: ['asset'], additionalProperties: false,
+    description: 'the song this answer plays, heard under the pictures the question is about',
+  },
+};
+const aboutSchema = { type: 'array', maxItems: MOST_ABOUT, items: subjectSchema, description: 'the shot, or the few, the question itself is about: he plays them with Space' };
+const heldAboutSchema = { ...aboutSchema, type: ['array', 'null'] };
 const heldOptionsSchema = {
   type: ['array', 'null'], minItems: 2, maxItems: 12,
   items: {
@@ -70,7 +81,7 @@ const heldOptionsSchema = {
     properties: {
       id: { type: 'string' }, label: { type: 'string', maxLength: 300 },
       note: { type: 'string', maxLength: 2000 }, recommended: { type: 'boolean' },
-      branch: { type: 'string' },
+      branch: { type: 'string' }, ...answerPlays,
     },
     required: ['id', 'label'],
     additionalProperties: false,
@@ -81,7 +92,7 @@ const methodRefSchema = { type: ['string', 'object'] };
 const refLinkSchema = { type: ['string', 'object'] };
 const songSchema = {
   type: 'object',
-  properties: { asset: { type: 'string' }, song_in: { type: ['number', 'string'] }, film_in: { type: ['number', 'string'] } },
+  properties: songProps,
   required: ['asset'],
   additionalProperties: false,
 };
@@ -278,7 +289,8 @@ export const TOOLS = [
     description: 'Add claims to a project: what you conclude about the project, an asset or a range. Each claim: subject, predicate (dotted lowercase, e.g. "pick", "story.role", "shot.type"), value, confidence 0 to 1, '
       + 'basis ("measured" from observations or "judged"), how (short text), evidence (ids it rests on), and supersedes (your own earlier claim with no verdict yet). '
       + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
-      + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, options: [{id, label, media, song: {asset, song_in, film_in}, recommended}], context}; '
+      + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, about, options: [{id, label, media, song: {asset, song_in, film_in, at}, recommended}], context}; '
+      + 'a question about a shot or a song names it, so that the owner sees and hears it with Space: about: [{asset, in, out}] is the shot, an option\'s song plays under it (or under the version) from second at, an option\'s media plays as it is; a held version takes the same in held_about and held_options; '
       + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges, song, option: {decision, option}}; '
       + 'version_states {branch, state?, built_s?, row?, held?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
@@ -306,15 +318,14 @@ export const TOOLS = [
             type: 'object',
             properties: {
               choice: { type: 'string' }, question: { type: 'string' }, scene: { type: 'string' }, planned_after: { type: ['string', 'null'] },
-              topics: { type: 'array', items: { type: 'string' } }, context: { type: 'string' },
+              topics: { type: 'array', items: { type: 'string' } }, context: { type: 'string' }, about: aboutSchema,
               options: {
                 type: 'array', minItems: 2, maxItems: 12,
                 items: {
                   type: 'object',
                   properties: {
                     id: { type: 'string' }, label: { type: 'string' }, recommended: { type: 'boolean' },
-                    media: { type: 'array', maxItems: MOST_MEDIA_ITEMS, items: subjectSchema },
-                    song: songSchema, branch: { type: 'string' }, version: { type: 'string' }, note: { type: 'string' },
+                    ...answerPlays, branch: { type: 'string' }, version: { type: 'string' }, note: { type: 'string' },
                   },
                   required: ['id', 'label'],
                   additionalProperties: false,
@@ -333,7 +344,7 @@ export const TOOLS = [
             properties: {
               scene: { type: 'string' }, planned_after: { type: ['string', 'null'] }, label: { type: 'string' }, direction: { type: 'string' }, why: { type: 'string' },
               rationale: { type: 'string' }, state: { type: 'string', enum: ['done', 'building', 'not built', 'superseded'] },
-              built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] }, held_options: heldOptionsSchema,
+              built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, held_about: heldAboutSchema,
               date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
               planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
               ranges: {
@@ -374,7 +385,7 @@ export const TOOLS = [
             properties: {
               branch: { type: 'string' }, state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
               built_s: { type: ['number', 'null'], minimum: 0 }, row: { type: ['string', 'integer', 'null'] },
-              held: { type: ['string', 'null'] }, held_options: heldOptionsSchema,
+              held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, held_about: heldAboutSchema,
               date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
               class: { type: 'string', enum: ['D', 'P'] },
             },
@@ -872,7 +883,7 @@ export const TOOLS = [
                         built_s: { type: 'number', minimum: 0 },
                         row: { type: ['string', 'integer'] },
                         held: { type: ['string', 'null'], maxLength: 500 },
-                        held_options: heldOptionsSchema,
+                        held_options: heldOptionsSchema, held_about: heldAboutSchema,
                         date: versionDateSchema,
                         verdict: versionVerdictSchema,
                         export: versionExportSchema,
@@ -927,7 +938,7 @@ export const TOOLS = [
                             built_s: { type: 'number', minimum: 0 },
                             row: { type: ['string', 'integer'] },
                             held: { type: ['string', 'null'], maxLength: 500 },
-                            held_options: heldOptionsSchema,
+                            held_options: heldOptionsSchema, held_about: heldAboutSchema,
                             date: versionDateSchema,
                             verdict: versionVerdictSchema,
                             export: versionExportSchema,
@@ -962,7 +973,7 @@ export const TOOLS = [
                   built_s: { type: 'number', minimum: 0 },
                   row: { type: ['string', 'integer'] },
                   held: { type: ['string', 'null'], maxLength: 500 },
-                  held_options: heldOptionsSchema,
+                  held_options: heldOptionsSchema, held_about: heldAboutSchema,
                   date: versionDateSchema,
                   verdict: versionVerdictSchema,
                   export: versionExportSchema,

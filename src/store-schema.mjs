@@ -393,6 +393,7 @@ export function ensureSchema(db, onStep = null) {
         ['verdict_owner_event', 'INTEGER'],
         ['export_ref', 'TEXT'],
         ['export_class', 'TEXT'],
+        ['held_about', 'TEXT'],
       ]) {
         if (!hasCol('branch_states', col)) db.exec(`ALTER TABLE branch_states ADD COLUMN ${col} ${def}`);
       }

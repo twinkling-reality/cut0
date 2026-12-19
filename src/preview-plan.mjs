@@ -34,6 +34,7 @@ export const LOOP_MAX_S = 10;
 export const LOOP_PAD_S = 1;
 
 const ZERO = new Q(0n);
+const OWN_SONG = 'the song under it,';
 const qmin = (a, b) => (a.cmp(b) <= 0 ? a : b);
 const qmax = (a, b) => (a.cmp(b) >= 0 ? a : b);
 const MEDIA_KINDS = new Set(['clip', 'component']);
@@ -178,8 +179,19 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
     }
     at = at.add(to.sub(from));
   });
-  if (song) notes.push(`the song under it, ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`);
+  if (song) notes.push(`${OWN_SONG} ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`);
   return { kind: 'ranges', rate, size, length: at, items, notes };
+}
+
+// A version with a song under it: from `from` in the song's file, coming in at `at` on the version's own
+// clock, to the song's end (or `to` in its file) or the version's. The version's own sound plays as it is.
+export function songUnder(version, asset, { from, to = null, at }, { playable = () => true } = {}) {
+  const notes = (version.notes ?? []).filter((l) => !l.startsWith(OWN_SONG));
+  const last = to ?? lengthOf(asset);
+  const end = last ? qmin(version.length, at.add(last.sub(from))) : version.length;
+  if (end.cmp(at) <= 0) return { ...version, notes: [...notes, `the song ${asset.id}: it would come in after these pictures end`] };
+  const item = { ...withFile(blankItem({ id: 'song', kind: 'component', lane: -1, at, end }), asset, from, { playable }), picture: false, still: false };
+  return { ...version, items: [...version.items, item], notes: [...notes, 'a mix of the song and the pictures\' own sound (each plays at its own level)'] };
 }
 
 // The items of a version inside [from, to), moved to start at at, their ids prefixed. A fade keeps

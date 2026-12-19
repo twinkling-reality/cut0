@@ -3,6 +3,7 @@ import { Refusal, isStr, isNum, unknownFields } from '../refusal.mjs';
 import { STEP_REQUIRED, ASSET_ID, parseSubject, readTime, round6 } from '../records.mjs';
 import { FILM } from '../scenes.mjs';
 import { MOST_MEDIA_ITEMS } from '../limits.mjs';
+import { MOST_ABOUT } from '../question-fields.mjs';
 import {
   LINK_RELATIONS, PRACTICE_STATES, FADES,
   sha, json, SLUG, REF, ISO, check, timeOn,
@@ -64,16 +65,33 @@ export function graphStore(ctx) {
       } catch (e) { c.problems.push(...e.problems); return null; }
     }).filter(Boolean);
   }
-  function song(project, s, field, c) {
+  // under: the song of an answer, which plays under pictures and may say where in them it starts (at).
+  function song(project, s, field, c, { under = false } = {}) {
     if (s === undefined || s === null) return undefined;
     if (typeof s !== 'object' || Array.isArray(s)) return c.fail(field, `${field} is {"asset": "<song asset id>", "song_in": seconds into the song, "film_in": seconds into the film}.`);
-    c.problems.push(...unknownFields(s, ['asset', 'song_in', 'film_in'], { prefix: field, what: 'song' }));
+    c.problems.push(...unknownFields(s, ['asset', 'song_in', 'film_in', ...(under ? ['at'] : [])], { prefix: field, what: 'song' }));
     const a = typeof s.asset === 'string' && ASSET_ID.test(s.asset) ? assetOf(project)(s.asset) : null;
     if (!a || !['audio', 'video'].includes(a.type)) return c.fail(`${field}.asset`, `asset ${JSON.stringify(s.asset)} is not a sound or video asset of project ${project}.`);
     const songIn = timeOn(a, s.song_in ?? 0, `${field}.song_in`, c);
     const filmIn = readTime(s.film_in ?? 0);
     if (!filmIn) c.fail(`${field}.film_in`, `${field}.film_in is seconds into the film, e.g. 6 or "12/5".`);
-    return songIn && filmIn ? { asset: a.id, song_in: songIn, film_in: filmIn.toString(), song_in_s: round6(readTime(songIn).toNumber()), film_in_s: round6(filmIn.toNumber()) } : undefined;
+    const at = under && s.at !== undefined && s.at !== null ? readTime(s.at) : null;
+    if (under && s.at !== undefined && s.at !== null && !at) c.fail(`${field}.at`, `${field}.at is seconds into the pictures it plays under, where it starts, e.g. 6 or "12/5".`);
+    return songIn && filmIn ? { asset: a.id, song_in: songIn, film_in: filmIn.toString(), song_in_s: round6(readTime(songIn).toNumber()), film_in_s: round6(filmIn.toNumber()), ...(at ? { at: at.toString(), at_s: round6(at.toNumber()) } : {}) } : undefined;
+  }
+  // What an answer plays (question-media.mjs): its media and its song, checked as a decision's options are.
+  function answerPlay(project, o, field) {
+    const c = check();
+    const media = mediaList(project, o.media, `${field}.media`, c).map((s) => s.subject);
+    const sg = song(project, o.song, `${field}.song`, c, { under: true });
+    c.done();
+    return { ...(media.length ? { media } : {}), ...(sg ? { song: sg } : {}) };
+  }
+  // What a question is about: a range, or a few, each an address.
+  function aboutList(project, list, field, c) {
+    if (list === undefined || list === null) return [];
+    if (Array.isArray(list) && list.length > MOST_ABOUT) return c.fail(field, `${field} is at most ${MOST_ABOUT} ranges: the shots the question is about.`) ?? [];
+    return mediaList(project, list, field, c).map((s) => s.subject);
   }
   function sourceKey(source, c, field = 'source') {
     if (source === undefined || source === null) return { source: undefined, src: null };
@@ -89,7 +107,7 @@ export function graphStore(ctx) {
     return { ...row, data: JSON.parse(row.data) };
   };
 
-  const h = { get, all, assetOf, decisionRow, conceptRow, conceptId, sceneField, plannedAfterField, mediaList, song, sourceKey, liveDecision };
+  const h = { get, all, assetOf, decisionRow, conceptRow, conceptId, sceneField, plannedAfterField, mediaList, song, answerPlay, aboutList, sourceKey, liveDecision };
   const prec = createPrecedentStore(ctx, h);
   const br = createBranchStore(ctx, h);
 
@@ -468,6 +486,8 @@ export function graphStore(ctx) {
     branchStateRow: br.branchStateRow,
     branchStateRows: br.branchStateRows,
     addBranch: br.addBranch,
+    // What a version's question plays, checked for the film tool as for the door (film-parts.mjs).
+    questionChecks: (project) => ({ playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => br.aboutOf(project, x, f) }),
     branchDraft: br.branchDraft,
     getBranch: br.getBranch,
     listBranches: br.listBranches,

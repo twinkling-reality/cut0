@@ -80,7 +80,7 @@ function versionOf(o, made) {
   const preview = held ? null : previewOf(o.preview, made);
   return {
     id: o.id, label: plain(o.label) ?? o.id, branch: str(o.branch) ?? o.id, owner: obj(o.by)?.owner === true,
-    duration: num(o.duration_s), status: str(o.status) ?? 'open', held, preview,
+    duration: num(o.duration_s), status: str(o.status) ?? 'open', held, preview, song: songOf(o.song),
     // Which way it takes the part, in a few words, when the read gives them.
     direction: plain(o.direction) ?? null,
     // Whether it is the version in the film now (on a part's Final Cut versions).
@@ -94,7 +94,8 @@ function versionOf(o, made) {
     waitsTime: str(o.held_time),
     // When it was made, as the read's exact time (its day is `date`).
     time: str(o.time),
-    waitsOptions: Array.isArray(o.held_options) ? o.held_options.map(obj).filter((x) => x && str(x.id) && plain(x.label)).map((x) => ({ id: x.id, label: plain(x.label), recommended: x.recommended === true })) : [],
+    waitsOptions: Array.isArray(o.held_options) ? o.held_options.map(obj).filter((x) => x && str(x.id) && plain(x.label)).map((x) => ({ id: x.id, label: plain(x.label), recommended: x.recommended === true, held: obj(x.side)?.withheld != null, preview: previewOf(x.preview, made), duration: num(x.duration_s), song: songOf(x.song) })) : [],
+    waitsShot: shotOf(o.held_about, made),
     // Why it was made, in its maker's words, when the read says (its reasons' why, else rationale,
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
@@ -109,6 +110,14 @@ function versionOf(o, made) {
     broke: brokeWords(o.keeps, str(o.branch) ?? o.id),
   };
 }
+// The shot a question is about, or the few, as one thing to play (question-media.mjs).
+function shotOf(x, made) {
+  const o = obj(x);
+  const preview = o && obj(o.side)?.withheld == null ? previewOf(o.preview, made) : null;
+  return preview ? { preview, duration: num(o.duration_s), several: list(obj(o.side)?.ranges).length > 1 } : null;
+}
+// The song an answer plays: where it starts under its pictures, in seconds, null for a song by itself.
+const songOf = (x) => { const o = obj(x); return o && str(o.asset) ? { at: num(o.at_s) } : null; };
 function verdictOf(v) {
   const o = obj(v);
   if (!o || o.withheld != null || !str(o.status)) return null;
@@ -154,7 +163,7 @@ function choiceOf(c, made) {
     // The question's background, and who asked when, as the read gives them (null when it does not);
     // the version it is about, when it names one; and, when an agent passed on his ruling from a chat,
     // who, when and his words: it waits for his own.
-    context: str(o.context), asker: askerOf(o.by), time: str(o.time), about: str(o.branch),
+    context: str(o.context), asker: askerOf(o.by), time: str(o.time), about: str(o.branch), shot: shotOf(o.about, made),
     relayed: str(o.status) === 'relayed' && passed ? { by: askerOf(passed.by), time: str(passed.time), text: plain(passed.text) } : null };
 }
 

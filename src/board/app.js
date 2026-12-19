@@ -7,7 +7,7 @@ import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, ref
 import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt } from './chapters.js';
+import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt, ofVersion } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
@@ -48,7 +48,7 @@ const st = {
   shots: new Map(),
   // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
   // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
-  chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
+  chap: { chosen: 0, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
   // The board's posts in this project by id, the pages cut0 may listen to once he says yes (the
   // stream's waiting state), all that waits in its one order, and what he has answered that the reads
   // do not say yet.
@@ -271,6 +271,8 @@ async function firstSend() {
 // The preview Play asked for is made when asked, and asked about again in a few seconds while it is
 // being made or waits.
 const SOON_S = 3;
+// The one he pressed Space for, while he waits for it.
+const WANTED_S = 0.5;
 const LATER_S = 15;
 const later = new Map();
 let asking = null;
@@ -278,7 +280,8 @@ function remember(id, answer) {
   if (!id) return;
   const status = typeof answer?.status === 'string' ? answer.status : 'waiting';
   st.made.set(id, { status, url: typeof answer?.url === 'string' ? answer.url : null });
-  later.set(id, Date.now() + 1000 * (status === 'pending' || status === 'waiting' || status === 'not made' ? SOON_S : LATER_S));
+  const soon = id === st.chap.want ? WANTED_S : SOON_S;
+  later.set(id, Date.now() + 1000 * (status === 'pending' || status === 'waiting' || status === 'not made' ? soon : LATER_S));
 }
 async function askPreviews() {
   clearTimeout(asking);
@@ -303,7 +306,7 @@ async function askPreviews() {
   if (changed) { setRead(st.read); draw(); chapterReady(); }
   const waits = wanted.filter((p) => p.status !== 'failed' && p.status !== 'ready').map((p) => (later.get(p.id) ?? now) - now);
   const next = Math.min(...waits);
-  if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000, next));
+  if (Number.isFinite(next)) asking = setTimeout(askPreviews, Math.max(1000 * WANTED_S, next));
 }
 
 // First frames: every part's picture (all are in the window), and the chosen part's versions.
@@ -452,7 +455,7 @@ const camera = createCamera(st, {
       const k = ch ? ch.list.findIndex((v) => `vrow:${v.id}` === key) : -1;
       if (k < 0) return;
       if (ch.down && k === ch.pick) { chapterDo('shots'); return; }
-      goTo({ focus: 'versions', pick: k }, true);
+      goTo(inRow(ch, k), true);
       pointerDraw();
       return;
     }
@@ -495,11 +498,13 @@ addEventListener('keydown', (ev) => {
 });
 // The chapters are laid out at the window's size, the same part chosen.
 addEventListener('resize', () => { if (!st.read) return; camera.hold(); st.cam = { x: 0, y: 0, k: 1 }; rowOut(); draw(); });
+// One place of the row he is in: a version, or what a held version's question plays.
+const inRow = (ch, i) => (ch.ofHeld ? { focus: 'answers', pick: st.chap.pick, answer: i } : { focus: 'versions', pick: i });
 // He goes somewhere on the film: what plays ends, and what he had open or had just answered stays
 // behind. `stay`: the same thing in hand (its versions, its pictures).
 function goTo(where, stay = false) {
   stopChapterPlay();
-  Object.assign(st.chap, { pick: 0, focus: 'film', why: false, want: null, done: null }, stay ? {} : { thing: null, loose: null }, where);
+  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null }, stay ? {} : { thing: null, loose: null }, where);
   st.said = '';
 }
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
@@ -547,7 +552,13 @@ function chapterDo(id) {
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
-  if (st.chap.play && ['left', 'right', 'up', 'down'].includes(id)) { stopChapterPlay(); draw(); return; }
+  if (st.chap.play && ['left', 'right', 'up', 'down'].includes(id)) {
+    const to = Math.min(ch.list.length - 1, Math.max(0, ch.pick + (id === 'left' ? -1 : id === 'right' ? 1 : 0)));
+    stopChapterPlay();
+    if (ch.down && ch.version.asked && to !== ch.pick) { goTo(inRow(ch, to), true); playChapter(); }
+    draw();
+    return;
+  }
   if (id === 'escape') {
     if (st.chap.play) stopChapterPlay();
     else if (st.chap.why) st.chap.why = false;
@@ -573,14 +584,15 @@ function chapterDo(id) {
     const d = id === 'left' ? -1 : 1;
     if (ch.down) {
       const pick = Math.min(ch.list.length - 1, Math.max(0, ch.pick + d));
-      if (pick !== ch.pick) { goTo({ focus: 'versions', pick }, true); draw(); }
+      if (pick !== ch.pick) { goTo(inRow(ch, pick), true); draw(); }
       // From the film's own words the arrows lead back to the part he was on.
     } else chooseChapter(st.chap.chosen + (ch.part ? d : 0));
     return;
   }
   // Down goes into the chosen part's versions, at the one in the film; Up goes back to the film.
-  if (id === 'down') { if (shown.has('down')) { goTo({ focus: 'versions' }, true); draw(); } return; }
-  if (id === 'up') { if (shown.has('up')) { goTo({}, true); draw(); } return; }
+  // From a version that waits, Down goes on to what its question plays, and Up comes back to it.
+  if (id === 'down') { if (shown.has('down')) { goTo(ch.down ? { focus: 'answers', pick: st.chap.pick } : { focus: 'versions' }, true); draw(); } return; }
+  if (id === 'up') { if (shown.has('up')) { goTo(ch.ofHeld ? { focus: 'versions', pick: st.chap.pick } : ofVersion(st.chap.thing) ? { thing: null } : {}, true); draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
   if (id === 'why') { if (shown.has('why')) { st.chap.why = !st.chap.why; draw(); } return; }
@@ -591,7 +603,7 @@ function chapterDo(id) {
   if (!ch.thing) return;
   const w = wordsHere(st, ch.thing);
   const a = id.startsWith('answer:') ? w.answers[Number(id.slice(7)) - 1] : id !== 'reasons' || shown.has(id) ? w.other[id] : null;
-  if (a) answer(ch.thing, w.question, a);
+  if (a) { stopChapterPlay(); answer(ch.thing, w.question, a); }
 }
 // One answer, sent once. At once it stands where the question was and the thing waits no more; a
 // refusal puts the question back with the daemon's words. Nothing else moves: the corner names the
@@ -661,9 +673,14 @@ function goThing(key, post = null, pointer = false) {
   if (i >= 0 && i !== st.chap.chosen && pointer) (st.motion ??= {}).forkAt = performance.now();
   goTo(i >= 0 ? { chosen: i, thing: key } : { loose: key });
   if (x?.version && i >= 0) {
+    st.chap.focus = 'versions';
     const k = chosenOf(st).list.findIndex((v) => v.branch === x.version);
-    if (k >= 0) Object.assign(st.chap, { focus: 'versions', pick: k });
+    Object.assign(st.chap, k >= 0 ? { pick: k } : { focus: 'film' });
   }
+  // A question with something to play opens on the first of it: Space plays it.
+  const ch = chosenOf(st);
+  if (ch?.below?.length) st.chap.focus = 'answers';
+  else if (x?.kind === 'question' && ch?.list[0]?.asked) st.chap.focus = 'versions';
   if (pointer) pointerDraw(); else draw();
   camera.show(`part:${at}`);
   // Its pictures' addresses run out: a post is read again as he comes to it.
