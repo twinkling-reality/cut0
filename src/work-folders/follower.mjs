@@ -79,7 +79,8 @@ const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
 // What a shot says about how it is cut against its neighbours.
 const BY_NEIGHBOURS = new Set(['method', 'join']);
 // The reader's own number: a file read by an older reader is read once more, so that what a newer
-export const READER = 6;
+// reader takes from it (a shot's liked, what is inside a rendered piece, its sound) reaches its version.
+export const READER = 7;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
