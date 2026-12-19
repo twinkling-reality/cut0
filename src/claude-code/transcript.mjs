@@ -4,7 +4,7 @@
 // Prompts, the agent's text and its thinking are never taken for the activity log. A line of any
 // other shape is skipped. typedOf gives a prompt's typed text, used only for the heard records
 // (heard.mjs) of a folder the owner turned heard on for.
-import { sha256, bytesOf, redactText } from '../redact.mjs';
+import { textHash, bytesOf, redactText } from '../redact.mjs';
 
 const str = (v, n = 200) => (typeof v === 'string' && v ? v.slice(0, n) : null);
 const timeOf = (t) => (typeof t === 'string' && Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t)).toISOString() : null);
@@ -54,8 +54,8 @@ export function itemsOf(o) {
         });
       }
       const texts = content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text);
-      if (!results.length && texts.some(isPromptText)) out.push({ kind: 'prompt', ...base, sha256: sha256(texts.join('\n')) });
-    } else if (isPromptText(content)) out.push({ kind: 'prompt', ...base, sha256: sha256(content) });
+      if (!results.length && texts.some(isPromptText)) out.push({ kind: 'prompt', ...base, sha256: textHash(texts.join('\n')) });
+    } else if (isPromptText(content)) out.push({ kind: 'prompt', ...base, sha256: textHash(content) });
   }
   return out;
 }
@@ -78,7 +78,7 @@ export function outputOf(content) {
     }
     text = parts.join('\n');
   }
-  return { text, bytes: bytesOf(text) + imageBytes, sha256: sha256(text), ...(images ? { images, image_bytes: imageBytes } : {}) };
+  return { text, bytes: bytesOf(text) + imageBytes, sha256: textHash(text), ...(images ? { images, image_bytes: imageBytes } : {}) };
 }
 
 // How a tool call ended, from Claude Code's own fixed words: declined by the person or a permission

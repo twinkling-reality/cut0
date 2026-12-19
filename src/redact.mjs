@@ -67,8 +67,11 @@ const isRelativePath = (s) => (/^\.{1,2}\//.test(s) || (s.match(/\//g) ?? []).le
 
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const bytesOf = (s) => Buffer.byteLength(String(s), 'utf8');
+// The hash a text is kept by. One with a key to cut0 in it is hashed without the key, as the door keeps
+// its own side of a call (link.mjs): the log knows a key by its hash, so that hash is never given.
+export const textHash = (s) => sha256(withoutKeys(String(s)));
 // Text as its size and hash: what is kept when full text is off.
-export const measure = (s) => ({ withheld: 'text', bytes: bytesOf(s), sha256: sha256(String(s)) });
+export const measure = (s) => ({ withheld: 'text', bytes: bytesOf(s), sha256: textHash(s) });
 
 // Secrets out of one text.
 export function noSecrets(text) {

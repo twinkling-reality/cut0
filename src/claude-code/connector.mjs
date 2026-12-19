@@ -46,7 +46,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId } from '../refusal.mjs';
 import { lineFor, stepLine, callLine, splitTool, word } from '../activity-lines.mjs';
-import { redactInput, redactText, textField, sha256 } from '../redact.mjs';
+import { redactInput, redactText, textField, textHash } from '../redact.mjs';
 import { parseLine, itemsOf, outputOf, endingOf, titleOfRecord, usageOfRecord, typedOf } from './transcript.mjs';
 import { readNew, READ_MAX } from './tail.mjs';
 import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from './settings.mjs';
@@ -486,7 +486,7 @@ export function createClaudeCode({
           const list = state.tasks[file.session] ?? [];
           list.push({
             id: it.id, type: word(it.input?.subagent_type) || null, description: typeof it.input?.description === 'string' ? redactText(it.input.description).slice(0, 120) : null,
-            prompt: typeof it.input?.prompt === 'string' ? sha256(it.input.prompt) : null,
+            prompt: typeof it.input?.prompt === 'string' ? textHash(it.input.prompt) : null,
           });
           state.tasks[file.session] = list.slice(-TASKS_MAX);
         }

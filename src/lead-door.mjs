@@ -17,7 +17,7 @@ const ANSWER_MS = 15000;
 // is not one the command line sends.
 export function proofFor(leadToken, number, { localAddress, localPort }) {
   if (!NUMBER.test(number ?? '')) return null;
-  return crypto.createHmac('sha256', crypto.createHash('sha256').update(leadToken).digest()).update(`cut0 lead\n${number}\n${localAddress}\n${localPort}`).digest('base64url');
+  return crypto.createHmac('sha256', leadToken).update(`cut0 lead\n${number}\n${localAddress}\n${localPort}`).digest('base64url');
 }
 
 const fault = (code) => Object.assign(new Error(code), { code });
