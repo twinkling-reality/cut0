@@ -33,6 +33,8 @@ a design.
   session's text.
 - [Follow a work folder](how-to/work-folders.md): turn a folder on, and the version files and
   preview movies an agent saves there become versions of their parts.
+- [Make the film file](how-to/film-file.md): the parts joined into one file at one loudness, looked at
+  at every join, with a small copy for a phone.
 - [Keep a shot, lock a part, ask for a shot back](how-to/keep-and-lock.md): tell every agent what
   has to stay, and be told when a version breaks it.
 - [Start Ask and Agent runs](how-to/runs.md): ask in plain words, agree to a plan, pick a version.

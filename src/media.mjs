@@ -2,6 +2,7 @@
 // poster frame, and serve either with HTTP Range. Sources are only ever read.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -74,6 +75,11 @@ const READ = READ_NOFOLLOW_FLAGS;
 // the bytes of that file and never reads its name (as an image sequence, a pattern or a protocol).
 class Input { constructor(file) { this.file = file; } }
 export const inputOf = (file) => [...SAFE_INPUT, '-i', new Input(file)];
+// Several local files read one after the other as one input of ffmpeg: [{ file, lines }], lines being
+// what its list says of each (inpoint, duration). ffmpeg gets the list and every file already open,
+// so it reads no name; and a file that is itself a list is refused, as it is by inputOf().
+class Listed { constructor(items) { this.items = items; } }
+export const inputList = (items) => ['-protocol_whitelist', 'file', '-format_whitelist', `concat,${FORMATS}`, '-f', 'concat', '-safe', '0', '-i', new Listed(items)];
 
 // Inside withReadCheck({ pathOf, roots }, fn) (ingest runs each job so), every file opened to read
 // must be, by the path the kernel gives its open descriptor (pathOf(fd, stat)), at the very path it
@@ -139,20 +145,38 @@ async function openToRead(file) {
     throw e;
   }
 }
+// A few lines of text as an open file with no name left on the disk, its offset at the start.
+async function unnamed(text) {
+  const file = path.join(os.tmpdir(), `cut0-list-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
+  const fh = await fsp.open(file, 'wx+', 0o600);
+  try {
+    await fsp.unlink(file);
+    await fh.write(Buffer.from(text), 0, Buffer.byteLength(text), 0);
+    return fh;
+  } catch (e) { await fh.close().catch(() => {}); throw e; }
+}
 // The inputs of a command opened, one open per input (opening /dev/fd/N shares the offset of N, so
 // two inputs never share one): the arguments with /dev/fd/N in their place, the descriptors for
 // the child's stdio from 3 on, and close() for after.
 async function withInputs(args) {
   const handles = [];
+  const given = [];
+  const at = (h) => `/dev/fd/${3 + handles.push(h) - 1}`;
   try {
-    for (const a of args) if (a instanceof Input) handles.push(await openToRead(a.file));
+    for (const a of args) {
+      if (a instanceof Input) given.push(at(await openToRead(a.file)));
+      else if (a instanceof Listed) {
+        const text = ['ffconcat version 1.0'];
+        for (const x of a.items) text.push(`file ${at(await openToRead(x.file))}`, `option format_whitelist ${FORMATS}`, ...x.lines);
+        given.push(at(await unnamed(`${text.join('\n')}\n`)));
+      } else given.push(a);
+    }
   } catch (e) {
     await Promise.all(handles.map((h) => h.close().catch(() => {})));
     throw e;
   }
-  let k = 0;
   return {
-    args: args.map((a) => (a instanceof Input ? `/dev/fd/${3 + k++}` : a)),
+    args: given,
     fds: handles.map((h) => h.fd),
     close: () => Promise.all(handles.map((h) => h.close().catch(() => {}))),
   };
@@ -361,7 +385,8 @@ export function toolFault(e, cmd, args = []) {
 // Run a command to its end: { stdout, stderr }, or an error with stderr (and, when it is the tool
 // that is at fault, which: toolFault). Inputs made by inputOf() are opened first and closed after.
 const OUT_MAX = 256 * 1024 * 1024;
-export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}) {
+// With onErr, what the tool says is handed over as it comes, for more of it than is kept.
+export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr } = {}) {
   const sig = signal ?? jobSignalNow();
   if (sig?.aborted) throw Object.assign(new Error(`${path.basename(cmd)} aborted`), { name: 'AbortError' });
   const io = await withInputs(args);
@@ -374,7 +399,7 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}
       let size = 0;
       let err = '';
       child.stdout.on('data', (d) => { size += d.length; if (size > OUT_MAX) child.kill(); else out.push(d); });
-      child.stderr.on('data', (d) => { err = (err + d).slice(-1024 * 1024); });
+      child.stderr.on('data', (d) => { onErr?.(String(d)); err = (err + d).slice(-1024 * 1024); });
       child.on('error', (e) => { doneAbort(); reject(toolFault(Object.assign(e, { stderr: err }), cmd, args)); });
       child.on('close', (code, signalName) => {
         doneAbort();

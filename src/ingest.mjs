@@ -125,6 +125,9 @@ export function createIngest({
     statusLine: scheduler.statusLine,
     waitNote: scheduler.waitNote,
     frames,
+    // Work of another kind in the same queue, such as a film file (deliver.mjs): named before start().
+    handle(kind, handler) { handlers[kind] = handler; },
+    wake: wakeAll,
     start() {
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
       const n = store.requeueRunning();

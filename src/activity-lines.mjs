@@ -135,6 +135,7 @@ const CUT0 = {
   listen: (a) => (a.id !== undefined && a.url === undefined ? 'Checked a listen'
     : `Asked to listen to a page on ${host(a.url)}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`),
   film_parts: () => 'Grouped the film into scenes and versions',
+  deliver: (a) => (a.action === 'status' ? 'Asked how the film file stands' : 'Asked for the film file'),
   token_mint: () => 'Minted a token for an agent',
   token_revoke: () => 'Revoked an agent\'s tokens',
   import_board: () => 'Imported an earlier board',

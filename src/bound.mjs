@@ -17,6 +17,8 @@ export const BOUND = Object.freeze({
     // Asks to listen in its project, and looks up its own listens of that project alone.
     listen: 'own',
     film_parts: 'own',
+    // Asks for the film file of its project, and how it stands.
+    deliver: 'own',
   },
   resources: {
     projects: 'own', project: 'own', asset: 'own', range: 'own', observation: 'own', claim: 'own', post: 'own', run: 'own',
@@ -60,7 +62,7 @@ export const BOUND = Object.freeze({
   // lands only inside its work (door.mjs LANDS, scene-work.mjs checkPlaces). Every other tool and
   // route of the agents' API reads. A preview is a write: it queues work.
   writes: {
-    tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts'],
+    tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts', 'deliver'],
     routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
   },
   mcp: {

@@ -1249,6 +1249,13 @@ export function createWorkFolders({
       const v = ofBranch(branch);
       return v && v.project === project ? linkOf(v).before?.branch ?? null : undefined;
     },
+    // For a film file (deliver/plan.mjs): the movie saved with a followed version as it is named now,
+    // and when the version's own file was last saved. Null for any other version.
+    movieFor(project, branch) {
+      const v = ofBranch(branch);
+      if (!v || v.project !== project) return null;
+      return { file: state.previews[v.id]?.file ?? null, saved: plainFile(path.join(v.folder, v.file))?.mtime ?? null, from_s: v.preview_from_s ?? 0 };
+    },
     // Why a shot of a followed version is there, as the owner may read it: { text }, text null when no
     // file says; undefined for any other version. The words are the owner's side alone.
     whyOf(project, branch, shot, was = null) {

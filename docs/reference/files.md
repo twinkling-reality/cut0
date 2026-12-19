@@ -19,6 +19,11 @@ with mode 700 and every file in it 600. It holds:
   whose mark is not the database's, as after a restore, is not believed, and cut0 reads again. Each also
   carries a sum of itself, which shows when an earlier cut0, one without these marks, wrote it last.
 - Proxies, posters, previews and exports.
+- `films/<project>/`: the [film files](../how-to/film-file.md) cut0 makes, unless you name another
+  folder for them. `deliver/<project>/`: what it keeps to make the next one faster (parts it had to
+  encode again, what it measured, the small parts of the phone copy) and `state.json`, how the film
+  stands. Deleting `deliver/<project>/` loses no film: the next one is made from the start, and the
+  parts you settled are asked about again.
 - The footage reader, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
 - `backups/`: the [backups](../how-to/back-up-and-restore.md), unless `--backups` names another folder.

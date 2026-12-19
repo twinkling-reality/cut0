@@ -375,6 +375,20 @@ function createVersionShots(store) {
     return f.past.rows.find((r) => r.cut === cut).event;
   }
 
+  // When a followed version played the cut it played at a moment (now, with none given): { cut, spans },
+  // each span { from, to, first }, to null while it still does, first when cut0 never saw it play
+  // anything before. cut is the event that first held it. Null for a version that is not followed.
+  function spansOf(branch, when = null) {
+    const f = filed(branch);
+    if (!f) return null;
+    const { rows } = f.past;
+    const { cut } = when ? rowAt(f.past, when) : rows.at(-1);
+    return {
+      cut: rows.find((r) => r.cut === cut).event,
+      spans: rows.flatMap((r, i) => (r.cut === cut ? [{ from: r.time, to: rows[i + 1]?.time ?? null, first: i === 0 }] : [])),
+    };
+  }
+
   // The version that answers an option of a decision: the one the option names, else the newest one
   // that names the option, else the version whose id or (one alone, on the same scene) name it has.
   let answers = { mark: -1, projects: new Map() };
@@ -501,6 +515,6 @@ function createVersionShots(store) {
     sync, versions, revision: () => revision,
     clipMatch, clipOf, matched, projectsOf, rateFor, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
-    playing, played, pinOf, filedAt, pastShots, changedSince, branchOfOption,
+    playing, played, pinOf, spansOf, filedAt, pastShots, changedSince, branchOfOption,
   };
 }

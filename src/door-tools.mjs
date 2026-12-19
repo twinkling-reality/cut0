@@ -16,6 +16,7 @@ import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '.
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
+import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv } from './time.mjs';
@@ -84,7 +85,7 @@ function measuredReply(store, project, reader, records = {}) {
 }
 
 export function createDoorTools({
-  store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
+  store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
 }) {
@@ -1223,6 +1224,7 @@ export function createDoorTools({
             note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : undefined,
             markers: checkMarkers(item.markers, `${f}.markers`),
             ...checkAudioOpts(item, f),
+            ...checkFraming({ ...item, asset }, f),
           };
           if (asset.type === 'image') {
             const dur = item.duration ?? (item.out !== undefined && item.in !== undefined ? Number(item.out) - Number(item.in) : null);
@@ -1248,10 +1250,12 @@ export function createDoorTools({
         const spine = cl.spine.map((item, i) => {
           const f = `cut_list.spine[${i}]`;
           if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each spine item is an object.' });
-          const bad = unknownFields(item, ['kind', 'asset', 'in', 'out', 'duration', 'label', 'note', 'name', 'role', 'audioStart', 'audioDuration', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'spine item' });
+          const bad = unknownFields(item, ['kind', 'asset', 'in', 'out', 'duration', 'label', 'note', 'name', 'role', 'audioStart', 'audioDuration', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers', ...FRAMING_FIELDS], { what: 'spine item' });
           if (bad.length) throw new Refusal(bad);
           const kind = item.kind ?? (item.asset ? 'clip' : 'gap');
           if (!['clip', 'gap', 'transition'].includes(kind)) throw new Refusal({ field: `${f}.kind`, fix: 'kind is clip, gap, or transition.' });
+          const framed = kind !== 'clip' && FRAMING_FIELDS.find((k) => item[k] !== undefined);
+          if (framed) throw new Refusal({ field: `${f}.${framed}`, fix: `a ${kind} has no picture to frame: leave the field out.` });
           if (kind === 'transition') {
             const dur = item.duration ?? 0.5;
             if (typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0 || dur > 10) {
@@ -1271,7 +1275,7 @@ export function createDoorTools({
         const connected = (cl.connected ?? []).map((item, i) => {
           const f = `cut_list.connected[${i}]`;
           if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each connected item is an object.' });
-          const bad = unknownFields(item, ['lane', 'at_s', 'asset', 'in', 'out', 'duration', 'label', 'note', 'role', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers'], { what: 'connected item' });
+          const bad = unknownFields(item, ['lane', 'at_s', 'asset', 'in', 'out', 'duration', 'label', 'note', 'role', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers', ...FRAMING_FIELDS], { what: 'connected item' });
           if (bad.length) throw new Refusal(bad);
           if (!Number.isInteger(item.lane) || item.lane === 0 || item.lane < -16 || item.lane > 16) {
             throw new Refusal({ field: `${f}.lane`, fix: 'lane is a non-zero whole number (-16 to -1 for audio/music, 1 to 16 for B-roll/photos).' });
@@ -1400,7 +1404,7 @@ export function createDoorTools({
       const most = ctx.budget?.exports;
       if (Number.isInteger(most)) {
         const mine = rulings.madeBy(ctx.lane);
-        const splits = (x) => ((x.clips ?? []).some((c) => c.audio) ? JSON.stringify(x.clips.map((c) => c.audio ?? null)) : '');
+        const splits = (x) => `${(x.clips ?? []).some((c) => c.audio) ? JSON.stringify(x.clips.map((c) => c.audio ?? null)) : ''}${x.framing ? JSON.stringify(x.framing.map((f) => f.line)) : ''}`;
         const same = mine.find((x) => x.project === a.project && x.info && splits(x.info) === splits(info) && rulings.samePlayed(info, x.info));
         if (same) {
           throw new Refusal({ field: 'ranges', code: 'same-version', fix: `${base ? 'this export makes' : 'these ranges make'} the same version as ${same.id}, which this run made already as "${same.name}". A version needs ranges of its own; if the change cannot be made with ranges alone, say so in your done line instead.` }, 409);
@@ -1421,14 +1425,20 @@ export function createDoorTools({
           fix: `${x.ruling}: the owner said no to this change, and that no stands. Leave the change out of this version, or end without exporting and say that the owner must allow ${x.ruling} for this run.${then}`,
         })), 409);
       }
+      // How each clip that asked for it sits in the frame, read from the file; and what the file cannot carry.
+      const framedAs = withCutList ? {
+        ...(info.framing ? { frame: `${info.frame.width} by ${info.frame.height}${info.frame.guessed ? ', a guess' : ''}`, framing: info.framing.map((x) => x.line) } : {}),
+        ...(info.not_carried ? { not_carried: info.not_carried } : {}),
+      } : {};
+      const lost = framedAs.not_carried?.length ? ` ${framedAs.not_carried.length === 1 ? 'One thing' : `${framedAs.not_carried.length} things`} Final Cut cannot take from this file: see not_carried.` : '';
       if (a.dry_run === true) {
         await turn();
         const checked = checks.run(a.project, ranges, { whole: true, ...over });
         const what = base ? `the owner's timeline (base ${base.id}) with ${plural(made.info.edits, 'edit')}` : `${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps`;
         return {
-          dry_run: true, written: false, name: a.name, format, ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings }),
+          dry_run: true, written: false, name: a.name, format, ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, ...framedAs }),
           ...(checked.checks ? { checks: checked } : {}),
-          line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${checks.line(checked)}`,
+          line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${lost}${checks.line(checked)}`,
         };
       }
       const dir = path.join(exportDir, a.project);
@@ -1462,9 +1472,9 @@ export function createDoorTools({
       return {
         id: ev.ref, name: a.name, format, ...(parentBranch ? { parent: parentBranch } : {}), rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length,
         ...(withCutList ? { connected: info.connected?.length ?? 0, transitions: info.transitions ?? 0, markers: info.markers ?? 0 } : {}),
-        warnings: info.warnings, sha256: sha,
+        warnings: info.warnings, ...framedAs, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
-        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${checks.line(checked)}`,
+        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${lost}${checks.line(checked)}`,
       };
     },
 
@@ -1488,6 +1498,12 @@ export function createDoorTools({
       const key = store.activity.carries?.(text) || store.activity.carries?.(plain);
       if (key) throw key === 'kept' ? new Refusal({ field: 'arguments', fix: 'the arguments carry a key cut0 keeps secret: leave it out.' }) : keyRefusal(key, 'arguments');
       return listener.request(ctx, a);
+    },
+
+    async deliver(ctx, a = {}) {
+      need(ctx, 'export');
+      if (!deliver) throw new Refusal({ field: 'tool', fix: 'film files are not set up on this daemon.' }, 404);
+      return deliver.request(ctx, a, { seen: (cls) => privateAllowed(cls, a.project) });
     },
 
     relay(ctx, a = {}) {

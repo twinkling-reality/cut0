@@ -12,6 +12,7 @@ import { PREVIEW_TOOL } from './previews.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { MOST_MEDIA_ITEMS } from './limits.mjs';
 import { LISTEN_TOOL } from './listen.mjs';
+import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
 import { WHYS } from './ingest/why.mjs';
 
@@ -33,7 +34,7 @@ export const INSTRUCTIONS = [
   'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
-  'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml. The lead starts ingest of a folder with ingest.',
+  'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml; ask for the film as one movie file to watch with deliver. The lead starts ingest of a folder with ingest.',
   'When the owner shows you a screenshot or a photo of the screen, frame_lookup finds the clip, the source time and where the film uses it, with a confidence.',
   'Show the owner a short clip (a range, before and after of a change, or two side by side) with preview: you get its id and what it does not show, never the clip.',
   'To measure the sound of a public video page (when music enters, its rise, its level under the voices), ask with listen: it runs once the owner says yes, and gives numbers only.',
@@ -760,7 +761,7 @@ export const TOOLS = [
   },
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
-    description: 'Write ranges, in order, as one FCPXML 1.14 sequence. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
+    description: 'For the editor: write ranges, in order, as one FCPXML 1.14 sequence to open in Final Cut Pro. For a movie to watch, use deliver. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
       + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board. '
       + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out. '
       + 'A run exports as many versions as the plan the owner agreed to, no more, and each different from the others. '
@@ -798,7 +799,11 @@ export const TOOLS = [
         base_version: { type: 'string', description: 'with edits: the base_version the listing gave' },
         cut_list: {
           type: 'object',
-          description: 'a full multi-lane editable timeline cut list (alternative to ranges/base): { spine: [clip (with optional audioStart, audioDuration, volume_db, volume_keyframes)|gap|transition], connected?: [{ lane, at_s, asset, in, out, duration?, role?, volume_db?, volume_keyframes?, fade_in_s?, fade_out_s?, label?, markers? }], markers?: [{ at_s, duration_s?, value, kind? }] }',
+          description: 'a full multi-lane editable timeline cut list (alternative to ranges/base): { spine: [clip (with optional audioStart, audioDuration, volume_db, volume_keyframes)|gap|transition], connected?: [{ lane, at_s, asset, in, out, duration?, role?, volume_db?, volume_keyframes?, fade_in_s?, fade_out_s?, label?, markers? }], markers?: [{ at_s, duration_s?, value, kind? }] }. '
+            + 'How a clip sits in the frame, on any clip with a picture, each optional; framing in the answer says what came out of it, not_carried what did not:\n'
+            + 'framing: "fit" (all of it, with bars), "fill" (frame full, the rest cut off) or "none" (own size), e.g. "fill"\n'
+            + 'transform: scale a factor, position [right, up] in percent of the frame\'s height, e.g. {"scale": 1.2, "position": [0, 10]}\n'
+            + 'crop: cut off each edge, in percent of the picture\'s own height, e.g. {"top": 10, "bottom": 5}',
           properties: {
             spine: { type: 'array', minItems: 1 },
             connected: { type: 'array' },
@@ -827,6 +832,7 @@ export const TOOLS = [
   },
   PREVIEW_TOOL,
   LISTEN_TOOL,
+  DELIVER_TOOL,
   {
     name: 'film_parts', title: 'Group Final Cut projects into parts and versions',
     description: 'Group Final Cut projects from the newest library read into ordered scenes (parts), setting each scene\'s current project and recording all versions as branches with optional labels, one-line direction (1 to 8 words), why, and scene role (1 to 3 words). '

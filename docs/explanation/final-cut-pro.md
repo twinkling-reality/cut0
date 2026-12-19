@@ -18,6 +18,35 @@ runs on after it. Each edge of the sound lands on the nearest frame of the seque
 refused, with why, when the media has no sound, when the sound would run outside its media, or
 when it would start before the timeline does. A field the export accepts always reaches the file.
 
+### How a clip sits in the frame
+
+A clip of a `cut_list` may say how its picture sits in the frame, with three fields, each optional:
+
+| Field | What it says | Written as |
+| --- | --- | --- |
+| `framing` | `"fit"` (all of the picture, with bars), `"fill"` (the frame is full, what stands over is cut off) or `"none"` (its own size) | `adjust-conform` |
+| `transform` | `scale`, a factor, 1 as it is; `position`, `[right, up]` in percent of the frame's height | `adjust-transform` |
+| `crop` | `left`, `right`, `top`, `bottom`: cut off each edge, in percent of the picture's own height, the rest staying where it is | `adjust-crop`, trimmed |
+
+An upright clip that fills a wide frame, showing a little below its middle:
+`{"asset": "a0123456789abcdef", "in": 0, "out": 4, "framing": "fill", "transform": {"position": [0, 25]}}`.
+
+The answer reads the file back and says for each such clip what came out of it: "fill, moved 25
+percent up. It shows all of its width and 42.1 to 73.7 percent of its height, from the top, and it
+covers the whole frame." A dry run says the same and writes nothing. `not_carried` names what the
+file does not hold or Final Cut Pro does not take, clip by clip, with what was asked and what the
+file holds:
+
+- any framing, when no one size is the commonest among the clips: the list then does not say what
+  frame the film has;
+- a `crop` of a clip stored turned, as phones store them, or of a still: the format does not say
+  whether the edges are counted before or after it is turned;
+- a volume over +12 dB, where Final Cut Pro's control ends. The file holds what was asked.
+
+This follows the format's own description, and cut0's tests read it back from the file. No such file
+has been opened in Final Cut Pro yet, so how the program frames it is not known until somebody
+looks. A preview in cut0 shows every clip fitted in the frame, whatever its framing.
+
 ### Export over the owner's timeline
 
 Without more, an export holds the ranges alone, and its answer says in one line that titles and

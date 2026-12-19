@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
+import { carryFraming, framingXml, framingRead, overVolume } from './fcpxml-framing.mjs';
 import { parseXml, find, findall } from './fcp/xml.mjs';
 import { Names, builtInEffect } from './fcp/reader.mjs';
 import {
@@ -369,6 +370,9 @@ function roleAttrs(role, assetType) {
 //   connected: connected items anchored at timeline time `at_s` on `lane` (> 0 B-roll/photos, < 0 music/SFX)
 //   markers: timeline-level markers { at_s, duration_s?, value, kind: 'standard'|'chapter'|'todo' }
 // Enforces owner holds (zero held frames ever laid), exact rational frame grids, mixed frame rates,
+// split edits, audio volume/fades, transitions, and DTD-ordered XML elements. A clip may say how it sits
+// in the frame (fcpxml-framing.mjs): info.framing says what came out of it, read from the text, and
+// info.not_carried names what the file cannot carry. A list without any of it gives the same text as before.
 export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], connected: connectedIn = [], markers: markersIn = [] }) {
   if (!Array.isArray(spineIn) || spineIn.length === 0) {
     throw new Refusal({ field: 'cut_list.spine', fix: 'cut_list.spine must contain at least one clip or gap.' });
@@ -406,6 +410,18 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
   }
   const [sw, sh] = ([...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '1920x1080').split('x').map(Number);
   const seqFormat = formatFor(sw, sh, seq, colorSpace({ primaries: 'bt709', transfer: 'bt709', matrix: 'bt709' }));
+  // The frame a framing is in: known only when one size is the commonest.
+  const most = [...sizes.values()].sort((a, b) => b - a);
+  const frame = most.length && most[0] !== most[1] ? { width: sw, height: sh } : null;
+  const framed = [];
+  const notCarried = [];
+  // The framing lines of one clip, once for each piece of it that is laid.
+  const framingOf = (item, field) => {
+    const { carries, rows } = carryFraming(item, field, frame);
+    notCarried.push(...rows, ...overVolume(item, field));
+    const asks = !!carries || rows.length > 0;
+    return { lines: (indent) => framingXml(carries, indent), laid: (lane, offset, duration) => { if (asks) framed.push({ item: field, asset: item.asset, lane, at: offset, duration }); } };
+  };
 
   const measure = (a) => {
     const grid = ownGrid(a);
@@ -465,6 +481,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     if (item.held === true) {
       throw new Refusal({ field: `cut_list.spine[${i}]`, fix: `${item.asset.id} is held by the owner; it is not exported.` }, 403);
     }
+    const sits = framingOf(item, `cut_list.spine[${i}]`);
     if (item.asset.type === 'image') {
       let frames = nearestFrame(seconds(item.duration), seq);
       if (frames < 1n) frames = 1n;
@@ -481,7 +498,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
         close: '        </video>',
         noteLine: item.note ? `          <note>${esc(item.note)}</note>` : null,
         timingLines: [],
-        adjustLines: [],
+        adjustLines: sits.lines('          '),
         anchors: [],
         markerLines: [],
       };
@@ -491,6 +508,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
       }
       entries.push(entry);
       laid.push({ asset: item.asset.id, in: '0', offset: tv(onGrid(at, seq)), start: '0s', duration: tv(onGrid(frames, seq)), frames: Number(frames), still: true });
+      sits.laid(0, tv(onGrid(at, seq)), tv(onGrid(frames, seq)));
       at += frames;
       continue;
     }
@@ -549,7 +567,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
             close: '        </asset-clip>',
             noteLine: item.note ? `          <note>${esc(item.note)}</note>` : null,
             timingLines: conform ? [`          <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`] : [],
-            adjustLines: volLine ? [volLine] : [],
+            adjustLines: [...sits.lines('          '), ...(volLine ? [volLine] : [])],
             anchors: [],
             markerLines: [],
           };
@@ -560,6 +578,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
             }
           }
           entries.push(entry);
+          sits.laid(0, tv(onGrid(off, seq)), tv(onGrid(n, seq)));
           laid.push({
             asset: item.asset.id, in: from.toString(), offset: tv(onGrid(off, seq)), start: tv(start),
             duration: tv(onGrid(n, seq)), frames: Number(n), conform,
@@ -604,6 +623,7 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     }
     const anchor = entryAtFrame(atFrame);
     const localOff = anchor.localStart.add(onGrid(atFrame - anchor.offFrames, seq));
+    const sits = framingOf(c, `cut_list.connected[${i}]`);
 
     if (c.asset.type === 'image') {
       let frames = nearestFrame(seconds(c.duration), seq);
@@ -611,6 +631,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
       const r = assetFor(c);
       const body = [];
       if (c.note) body.push(`            <note>${esc(c.note)}</note>`);
+      body.push(...sits.lines('            '));
+      sits.laid(c.lane, tv(onGrid(atFrame, seq)), tv(onGrid(frames, seq)));
       for (const m of c.markers ?? []) {
         const mF = nearestFrame(seconds(m.at_s ?? 0), seq);
         body.push(markerXml(m, onGrid(mF, seq), seq, '            '));
@@ -650,6 +672,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
     const body = [];
     if (c.note) body.push(`            <note>${esc(c.note)}</note>`);
     if (conform) body.push(`            <conform-rate${attrs({ scaleEnabled: '0', srcFrameRate: conform })}/>`);
+    body.push(...sits.lines('            '));
+    sits.laid(c.lane, tv(onGrid(atFrame, seq)), tv(onGrid(frames, seq)));
     const volLine = volumeXml(c, seq, '            ', start);
     if (volLine) body.push(volLine);
     for (const m of c.markers ?? []) {
@@ -756,6 +780,8 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
       ...(transitionAts.length ? { transition_ats: transitionAts } : {}),
       markers: markersIn.length,
       warnings,
+      ...(framed.length ? { frame: frame ?? { width: sw, height: sh, guessed: true }, framing: framingRead(readFcpxml(text), framed, frame) } : {}),
+      ...(notCarried.length ? { not_carried: notCarried } : {}),
     },
   };
 }

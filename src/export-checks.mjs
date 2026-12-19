@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { round6 } from './records.mjs';
-import { run } from './media.mjs';
+import { run, nicedCmd } from './media.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { continuityOf } from './continuity.mjs';
 import { createProjectContext, filmForReader, resolveRef } from './compare.mjs';
@@ -110,8 +110,26 @@ function parseEbur128(stderr) {
   return { integrated_lufs: integrated, lra_lu: lra, true_peak_dbtp: truePeak, windows: perSec };
 }
 
+// What a filter says on stderr, whole: for a long film it is more than a command's kept output.
+async function heard(filePath, args) {
+  let said = '';
+  let part = '';
+  // Only the lines the parsers read are kept, so that an hour takes no more than a few megabytes.
+  const keep = (l) => { if (/silence_|black_start|TARGET:|^\s*(I|LRA|Peak):/.test(l)) said += `${l}\n`; };
+  // A film takes time as it is long: three minutes at least, and at most twice its own length.
+  const given = ['-nostdin', '-hide_banner', '-nostats', '-i', filePath, ...args.filter, '-f', 'null', '-'];
+  await run(...(args.low ? nicedCmd('ffmpeg', given) : ['ffmpeg', given]), {
+    timeoutMs: Math.max(180000, args.seconds * 2000),
+    onErr: (d) => { const lines = (part + d).split(/[\r\n]/); part = lines.pop(); lines.forEach(keep); },
+  });
+  keep(part);
+  return said;
+}
+
 // Probe an actual export file on disk with ffmpeg (silent stretches, black frames, windowed loudness).
-export async function measureExportFile(filePath, { silenceDb = -48, silenceMinS = 1.5, blackMinS = 0.25 } = {}) {
+// looked: whether its sound and its picture were read to their end; what was not is never "nothing".
+// sound and picture: false leaves that pass out. low: at low priority, for work nobody waits for.
+export async function measureExportFile(filePath, { silenceDb = -48, silenceMinS = 1.5, blackMinS = 0.25, sound = true, picture = true, low = false } = {}) {
   if (!filePath || !fs.existsSync(filePath)) return null;
   // Probe streams so audio-only exports skip blackdetect cleanly.
   let hasVideo = false;
@@ -133,26 +151,28 @@ export async function measureExportFile(filePath, { silenceDb = -48, silenceMinS
   let loudness = { integrated_lufs: null, lra_lu: null, true_peak_dbtp: null, windows: [] };
   let blackFrames = [];
 
-  if (hasAudio) {
+  const looked = { sound: !hasAudio, picture: !hasVideo };
+  if (hasAudio && sound) {
     try {
-      const af = `silencedetect=n=${silenceDb}dB:d=${silenceMinS},ebur128=peak=true`;
-      const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', filePath, '-vn', '-af', af, '-f', 'null', '-'], { timeoutMs: 180000 });
+      const stderr = await heard(filePath, { low, seconds: durationS, filter: ['-vn', '-af', `silencedetect=n=${silenceDb}dB:d=${silenceMinS},ebur128=peak=true`] });
       silentStretches = parseSilenceDetect(stderr);
       loudness = parseEbur128(stderr);
-    } catch { /* fallback empty */ }
+      looked.sound = true;
+    } catch (e) { if (e.name === 'AbortError') throw e; /* said in looked */ }
   }
-  if (hasVideo) {
+  if (hasVideo && picture) {
     try {
-      const vf = `blackdetect=d=${blackMinS}:pix_th=0.10`;
-      const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', filePath, '-an', '-vf', vf, '-f', 'null', '-'], { timeoutMs: 180000 });
+      const stderr = await heard(filePath, { low, seconds: durationS, filter: ['-an', '-vf', `blackdetect=d=${blackMinS}:pix_th=0.10`] });
       blackFrames = parseBlackDetect(stderr);
-    } catch { /* fallback empty */ }
+      looked.picture = true;
+    } catch (e) { if (e.name === 'AbortError') throw e; /* said in looked */ }
   }
 
   return {
     duration_s: round6(durationS),
     has_video: hasVideo,
     has_audio: hasAudio,
+    looked,
     silent_stretches: silentStretches,
     black_frames: blackFrames,
     loudness,
@@ -246,7 +266,7 @@ function detectFadeInSpeech(store, project, resolvedItems, resolvedAudio, isOwne
 }
 
 // Detect music stopping early after a part join (either on timeline or in measured audio silence).
-function detectMusicEarlyStop(cont, measured, partsMeta) {
+export function detectMusicEarlyStop(cont, measured, partsMeta) {
   const out = [];
   const joins = cont?.song_joins ?? [];
   const silent = measured?.silent_stretches ?? [];

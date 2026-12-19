@@ -25,6 +25,7 @@ import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { agentLine, agentProgram } from './agent-program.mjs';
 import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.mjs';
 import { createIngest } from './ingest.mjs';
+import { createDeliver } from './deliver.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
@@ -380,12 +381,17 @@ async function start(opts, hold, say = () => {}) {
     store, dataDir: realData, keyDir: realKeys, previews, log, onChange: () => stream?.wake(['work_folders']), places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
+  // The film as one file, made of the movies exported of its parts (deliver.mjs).
+  const deliver = createDeliver({
+    store, dataDir: realData, keyDir: realKeys, ingest, log, movieFor: workFolders.movieFor, changed: () => store.activity.changed?.(),
+    footage: () => [...footage, ...workFolders.status().folders.filter((f) => f.on).map((f) => f.folder)], ...(opts.deliver ?? {}),
+  });
   // What the owner keeps (keeps.mjs), read in versions from followed files too.
   const keeps = keepsOf(store);
   keeps.follow(workFolders);
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
   const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
@@ -539,7 +545,9 @@ async function start(opts, hold, say = () => {}) {
   const pathOf = async (fd, st) => {
     const k = `${st.dev}:${st.ino}:${st.birthtimeMs}`;
     const hit = opened.get(k);
-    if (hit && Date.now() - hit.at < 60000) return hit.path;
+    // Only while that path still names the file: one that was given its name since is asked for again.
+    const named = hit && Date.now() - hit.at < 60000 ? fs.statSync(hit.path, { throwIfNoEntry: false }) : null;
+    if (named && named.dev === st.dev && named.ino === st.ino) return hit.path;
     const p = await extractor.fdPath(fd).catch(() => null);
     if (p) opened.set(k, { path: p, at: Date.now() });
     if (opened.size > 5000) opened.clear();
@@ -766,7 +774,7 @@ async function start(opts, hold, say = () => {}) {
         if (p === '/api/owner/frame-lookup') return sendJson(res, 200, await ingest.frames.forOwner(req, url.searchParams, { card: assetCard, footage }));
         const body = ownerText(await readJson(req));
         const what = p.slice('/api/owner/'.length);
-        const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req));
+        const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req)) ?? await deliver.owner(what, body);
         if (ran) return sendJson(res, ran.status, ran.body);
         // What failed in a folder tried again, once what stopped it is put right (ingest/again.mjs).
         // It writes nothing of the owner's: only jobs that failed are queued.
@@ -883,7 +891,7 @@ async function start(opts, hold, say = () => {}) {
         if (followedView !== undefined) return sendJson(res, 200, followedView);
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return sendJson(res, 200, rulesView);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        const view = deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());
@@ -1115,7 +1123,7 @@ async function start(opts, hold, say = () => {}) {
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     get ownerSession() { return session; }, backupDir, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
     backup: (o = {}) => backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken, ...o }),

@@ -58,7 +58,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', read_many: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', propose_many: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
-  preview: 'read', listen: 'propose', film_parts: 'propose',
+  preview: 'read', listen: 'propose', film_parts: 'propose', deliver: 'export',
 };
 
 // Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
@@ -70,7 +70,7 @@ export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filte
 export function createDoor({
   store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {},
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }), listener = null,
-  workFolders = null,
+  workFolders = null, deliver = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
@@ -273,6 +273,8 @@ export function createDoor({
     preview: (a) => (a.id !== undefined ? [] : [here(a)]),
     listen: (a) => (a.id !== undefined ? [] : [here(a)]),
     film_parts: (a) => [here(a), ...(isStr(a?.project) ? [{ project: a.project, scene: FILM, field: 'project' }] : [])],
+    // The film file is of the whole film; how it stands is a read.
+    deliver: (a) => (a?.action === 'status' ? [] : [here(a), ...(isStr(a?.project) ? [{ project: a.project, scene: FILM, field: 'project' }] : [])]),
     'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
     'POST /api/import/board': (b) => [here(b, 'the import')],
@@ -389,7 +391,7 @@ export function createDoor({
   }
 
   const { tools, readUri } = createDoorTools({
-    store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener,
+    store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
     exportDir, partOf, withHolds, wholly, baseShown, guard, markClean, redact,
   });
