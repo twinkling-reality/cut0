@@ -66,6 +66,7 @@ test('every place in cut0 that starts a program puts it in its job, or is known 
 // ffmpeg and the models join the job that is under way by themselves (media.mjs), if there is one. So
 // each file that asks for them is known with what opens the job it works in.
 const IN_JOB = {
+  'src/copy-look.mjs': 'ingest jobs (ingest/handlers/copy.mjs)',
   'src/deliver.mjs': 'names the tool only',
   'src/deliver/check.mjs': 'the film file (deliver.mjs)',
   'src/deliver/join.mjs': 'the film file (deliver.mjs)',

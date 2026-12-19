@@ -47,7 +47,7 @@ test('the same recording in another file is found', () => {
   const first = { move: moved(hand), sound: loud(talk) };
   for (const [name, copy] of Object.entries({
     'smaller, with its own grain': { move: moved((t) => 0.9 * hand(t), { seed: 5 }), sound: loud(talk, 5), width: 1280, height: 720 },
-    'at 25 pictures a second, louder': { move: moved((t) => 1.2 * hand(t), { rate: 25, seed: 6 }), sound: loud((t) => talk(t) + 6, 6) },
+    'at 25 pictures a second, each a little later, louder': { move: moved((t) => 1.2 * hand(t - 0.06), { rate: 25, seed: 6 }), sound: loud((t) => talk(t) + 6, 6) },
   })) assert.equal(judge([first, copy]).linked, 2, name);
   assert.equal(judge([{ move: moved(hand) }, { move: moved(hand, { seed: 5 }) }]).linked, 2, 'with no sound');
   assert.equal(judge([{ move: moved(hand), sound: loud(hum) }, { move: moved(hand, { seed: 5 }), sound: loud(hum, 5) }]).linked, 2, 'with a steady sound');

@@ -779,6 +779,30 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
   return computed;
 }
 
+// A moment of two files of one recording is one moment. It is said of the file cut0 prefers, at the place
+// in the list of the first of them, with the others named in also_in.
+function onePerRecording(all) {
+  const groups = new Map();
+  const out = [];
+  for (const m of all) {
+    const kept = m.copy_group ? groups.get(m.copy_group) ?? [] : null;
+    const same = kept?.find((k) => {
+      if (k.assets.has(m.asset)) return false;
+      const both = Math.min(k.m.out_s, m.out_s) - Math.max(k.m.in_s, m.in_s);
+      return both > 0.6 * (Math.max(k.m.out_s, m.out_s) - Math.min(k.m.in_s, m.in_s));
+    });
+    if (same) {
+      same.assets.add(m.asset);
+      const said = m.asset === m.canonical_asset ? m : same.m;
+      same.m = out[same.at] = { ...said, also_in: [...same.assets].filter((a) => a !== said.asset) };
+      continue;
+    }
+    if (kept) { groups.set(m.copy_group, kept); kept.push({ m, at: out.length, assets: new Set([m.asset]) }); }
+    out.push(m);
+  }
+  return out;
+}
+
 export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
@@ -826,8 +850,9 @@ export function rankMoments(store, project, opts = {}, reader = OWNER_READER) {
     all.sort((x, y) => x.duration_s - y.duration_s || y.score - x.score || x.asset.localeCompare(y.asset));
   }
 
-  const total = all.length;
-  const moments = all.slice(0, limit).map(({ _takenSort, _takenTime, ...rest }) => rest);
+  const told = onlyAsset ? all : onePerRecording(all);
+  const total = told.length;
+  const moments = told.slice(0, limit).map(({ _takenSort, _takenTime, ...rest }) => rest);
   return {
     project,
     sort,

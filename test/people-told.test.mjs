@@ -38,7 +38,9 @@ test('a saved file: who is in the footage and nowhere in the film, in one line, 
   const file = f.write('opening-v1', f.cut(['boat', 0, 10], ['net', 2, 5]));
   const said = await step(file);
   const id = f.branch('opening-v1');
-  assert.equal(said.replace(/saved \d\d:\d\d/, 'saved now'), `Counted in ${id} (an agent's title: "Opening v1", part ${f.S.Opening}), saved now: Person 2 is in 40 s of the footage, and in neither this version nor the film.`);
+  // After the first save a chat hears once how a file says where a sound starts, in front of it.
+  assert.match(said, /^cut0 checked b\d+ [^\n]*:\n- When a shot's sound starts before its picture [^\n]*\nCounted in [^\n]*$/);
+  assert.equal(said.split('\n').at(-1).replace(/saved \d\d:\d\d/, 'saved now'), `Counted in ${id} (an agent's title: "Opening v1", part ${f.S.Opening}), saved now: Person 2 is in 40 s of the footage, and in neither this version nor the film.`);
   assert.equal(await step(file), '', 'once for a state of a version');
   // Saved again with the same to say of it: not said again.
   f.write('opening-v1', f.cut(['boat', 0, 9], ['net', 2, 5]));

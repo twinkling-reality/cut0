@@ -15,6 +15,7 @@ import { HANDLED, handledBy, createBackfills } from './ingest/backfill.mjs';
 import { explain, problemSaid } from './ingest/why.mjs';
 import { createNeeds } from './ingest/needs.mjs';
 import { createTryAgain, problemsOf, waitsOnTool } from './ingest/again.mjs';
+import { createCopyHandlers } from './ingest/handlers/copy.mjs';
 import { createMediaHandlers } from './ingest/handlers/media.mjs';
 import { createAudioHandlers } from './ingest/handlers/audio.mjs';
 import { createVisionHandlers } from './ingest/handlers/vision.mjs';
@@ -32,7 +33,7 @@ export {
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
-  doctor = {}, agent = null, heavy = openGate,
+  doctor = {}, agent = null, heavy = openGate, sideBySide,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
@@ -51,6 +52,8 @@ export function createIngest({
   let scheduler = null;
   const wakeAll = () => scheduler?.wakeAll();
 
+  const copyH = createCopyHandlers(ctx, { sideBySide });
+  const { carried } = copyH;
   const mediaH = createMediaHandlers(ctx);
   const audioH = createAudioHandlers(ctx);
   const visionH = createVisionHandlers(ctx, frames);
@@ -61,19 +64,20 @@ export function createIngest({
 
   const handlers = {
     scan: mediaH.scan,
+    twin: copyH.twin,
     proxy: mediaH.proxy,
     loudness: audioH.loudness,
     motion: visionH.motion,
-    sound: audioH.sound,
-    speech: audioH.speech,
-    vision: visionH.vision,
-    faces: faceH.faces,
-    'faces-reid': faceH.facesReid,
-    vlm: vlmH.vlm,
+    sound: carried('sound', audioH.sound),
+    speech: carried('speech', audioH.speech),
+    vision: carried('vision', visionH.vision),
+    faces: carried('faces', faceH.faces),
+    'faces-reid': carried('faces-reid', faceH.facesReid),
+    vlm: carried('vlm', vlmH.vlm),
     'vlm-batch': vlmH.vlmBatch,
-    'visual-embed': embedH.visualEmbed,
-    music: audioH.music,
-    segment: audioH.segment,
+    'visual-embed': carried('visual-embed', embedH.visualEmbed),
+    music: carried('music', audioH.music),
+    segment: carried('segment', audioH.segment),
     hash: mediaH.hash,
     meta: mediaH.meta,
     prints: visionH.prints,
@@ -138,6 +142,8 @@ export function createIngest({
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfills.backfillPrints();
       if (fp) log(`queued the frame prints of ${fp} files ingested before`);
+      const co = backfills.backfillCopies();
+      if (co) log(`queued a look at ${co} videos ingested before: whether each is another file of one that is here`);
       const pi = backfills.backfillPictures();
       if (pi) log(`queued ${pi} files ingested before to be searched by picture, behind all other work`);
       const mu = backfills.backfillMusic();

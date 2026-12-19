@@ -218,7 +218,7 @@ analyzers, continuity, problems, places, people-moments and a project gives that
 | --- | --- |
 | `cut0://projects` | Every project. |
 | `cut0://project/<id>` | A project: assets (the edits and sounds first when the list is cut short; `?limit=` for that many), ingest progress, exports, open decisions. `ingest.scans` lists each folder scan that failed, found nothing or could not read something: `{job, status, line}`, with no folder named. `ingest.failures` lists the jobs that failed, one entry a [cause](../how-to/ingest-footage.md#see-what-failed-and-why): `{why, steps, clips?, line, fix?, ready?}`, with no file named, and `ingest.again` the command that tries them again. `ingest.failed` counts them; they are not in `ingest.finished`. |
-| `cut0://asset/<id>` | An asset: probe, observations, moments, claims. |
+| `cut0://asset/<id>` | An asset: probe, observations, moments, claims. `copy` when it is another file of a recording cut0 already held ([The same clip in another file](../how-to/ingest-footage.md#the-same-clip-in-another-file)): `of`, `offset_s` (how much later it shows the same) and a `line`. |
 | `cut0://range/<asset>/<in>-<out>` | What was measured and claimed in a range of exact seconds: loudness, motion, held frames, sound, Vision, camera motion, shot framing, visual quality, moments, speech, claims, owner words, and per-layer analyzer/version provenance. |
 | `cut0://observation/<id>` | One observation with its full series. |
 | `cut0://claim/<id>` | One claim with the owner's verdicts. |

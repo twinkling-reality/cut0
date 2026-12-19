@@ -81,6 +81,14 @@ test('a version a script wrote is heard of at the next step, and by the end of t
   assert.match(short, new RegExp(`- ${lock}: part ${f.S.Market}, named "Market", is locked as it stands in ${v3}; this version changes it: of its shots it `));
 });
 
+test('a script saves a version whose file names no part of the film: the next step says where it stands, and the end no more', async () => {
+  await f.save('slip-v1', f.cut(['boat', 0, 3]));
+  assert.match(await step(), /^No part of the film can take the version by the name in your file, so cut0 shows it in a new one, "slip"/);
+  assert.doesNotMatch(await end(), /No part of the film/);
+  fs.rmSync(f.file('slip-v1'));
+  await f.look();
+});
+
 test('the files it could not use, the part it does not know, and one it may not say a word about', async () => {
   fs.writeFileSync(f.file('opening-v9'), '{"shots": [');
   assert.match(await step({ files: [f.file('opening-v9')] }), /^cut0 cannot use the version in that file: the file is not valid JSON/);

@@ -409,7 +409,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const own = named.slice(-MOST_VERSIONS);
       const looks = [...own, ...others.slice(Math.max(0, others.length - MOST_VERSIONS + own.length))];
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
-      const stands = apart(w, named);
+      const stands = apart(w, [...named, ...others]);
       const c = checked(w, looks, { gave, taken: stands.text });
       // The brief says it all: the step that was handed it tells it.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });

@@ -260,6 +260,8 @@ CREATE INDEX IF NOT EXISTS live_progress_project ON live_progress (project, scop
 `;
 export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
+  // Whether a new clip is a copy of one that is here is known before any analysis of it begins.
+  twin: ['decode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], music: ['cpu', 2],
   motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], prints: ['decode', 2],
   'faces-reid': ['gpu', 2], 'visual-embed': ['gpu', 3],

@@ -23,6 +23,7 @@ import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv, readRangeUri } from './time.mjs';
+import { copyOf } from './copies.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { FILM } from './scenes.mjs';
@@ -188,6 +189,7 @@ export function createDoorTools({
       o = underHold(o, heldOf(o.about.asset), muted);
       if (!o) return null;
     }
+    if (o.name === 'copy.of') return null; // said as copy in the read of the clip
     if (o.name === 'fcp.placement' && placementHeld(o.value, heldOf)) return null;
     if (o.name === 'fcp.file' && typeof o.value?.asset === 'string' && heldOf(o.value.asset) === true) return null;
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
@@ -356,11 +358,12 @@ export function createDoorTools({
       if (!a) throw new Refusal({ field: 'uri', fix: `no asset ${m[1]}.` }, 404);
       const project = bound ?? store.assetPaths(a.id)[0]?.project;
       const hold = heldOf(a.id);
+      const copy = hold === true ? null : copyOf(store, project, a.id);
       const obs = store.listObservations({ asset: a.id, project, full: true }).map((o) => underHold(o, hold, muted)).filter(Boolean);
       const moments = obs.filter((o) => o.name === 'segment.moment').map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why, speech: o.value.speech, uri: `cut0://range/${a.id}/${o.about.in}-${o.about.out}` }));
       const speech = obs.filter((o) => o.name === 'speech.text').map((o) => observationView(o, { full: true })).filter(Boolean);
       return {
-        uri, project, asset: assetView(a, project),
+        uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
         moments, speech: speech.map((s) => (s.withheld ? { id: s.id, about: s.about, withheld: s.withheld } : { id: s.id, about: s.about, text: s.value.text })),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),
@@ -445,7 +448,9 @@ export function createDoorTools({
       const refused = refusedRecord(r);
       if (refused === 403) throw new Refusal({ field: 'uri', fix: `${m[1]} measured media the owner holds; it is not shared.` }, 403);
       if (refused) throw new Refusal({ field: 'uri', fix: `no run ${m[1]}.` }, 404);
-      return { uri, run: r };
+      // What was carried over from another file of the recording names that file, unless it is held since.
+      const { carried_from: from, ...params } = r.params ?? {};
+      return { uri, run: from && heldOf(from.asset) === true ? { ...r, params } : r };
     }
     if ((m = /^cut0:\/\/export\/(x\d+)$/.exec(uri))) {
       const x = store.getExport(m[1]);

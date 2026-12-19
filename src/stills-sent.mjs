@@ -45,7 +45,7 @@ function sums(store, project) {
     WITH c AS (
       SELECT id, asset, time, json_extract(params, '$.sent') AS ends, COALESCE(CAST(json_extract(params, '$.keyframes') AS INTEGER), 0) AS stills,
         json_extract(params, '$.cost_usd') AS cost, json_extract(params, '$.most_usd') AS most
-      FROM runs WHERE project = ? AND extractor IN ('cut0.vlm', '${SENT_EXTRACTOR}') AND json_extract(params, '$.backend') = 'cloud')
+      FROM runs WHERE project = ? AND extractor IN ('cut0.vlm', '${SENT_EXTRACTOR}') AND json_extract(params, '$.backend') = 'cloud' AND json_extract(params, '$.carried_from') IS NULL)
     SELECT COUNT(DISTINCT CASE WHEN stills > 0 THEN asset END) AS clips, COALESCE(SUM(stills), 0) AS stills,
       COALESCE(SUM(CAST(COALESCE(cost, most, 0) AS REAL)), 0) AS cost, COALESCE(SUM(cost IS NULL AND stills > 0), 0) AS unknown, MAX(CASE WHEN stills > 0 THEN time END) AS last
     FROM c WHERE id NOT IN (SELECT ends FROM c WHERE ends IS NOT NULL) AND id NOT IN (SELECT value FROM json_each(?))

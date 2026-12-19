@@ -152,6 +152,36 @@ again, and a folder that is looked through again takes in only the files that ar
 When a tool that was missing is there at the next start, or at the next `cut0 doctor`, cut0 says that
 the tasks can be tried again. It never starts them alone.
 
+## The same clip in another file
+
+A film often holds one recording twice: the camera's file, and the smaller or converted one an editor
+works with. cut0 tells as soon as the second file is taken in, before it analyses it. It looks at both
+files at a few places, at how the picture changes and at the sound itself, which takes a few seconds. Where
+they seem to be one recording it looks at them from end to end (over three minutes: at forty places).
+
+When they are the same recording from the first frame to the last:
+
+- the new file is not analysed again. What was found in the first one is written for it, at the same
+  moments on its own frames. Every such run names the clip and the run it comes from (`carried_from`),
+  and every record the one it was read from (`derived_from`);
+- a moment of both is listed once, under the file with the bigger picture, with the other in `also_in`;
+- a use of one counts as a use of both.
+
+Once the loudness and the movement of both are measured from end to end, they are held against each other
+once more. If they part ways, the link is undone and the clip is analysed on its own.
+
+A link is made only when the movement says yes and nothing says no. Where little moves, the sound has to
+say yes too; sound alone is never enough, because one song lies under many clips. Not linked: another take,
+a trimmed file, one at another speed, one with a title burnt in or with other sound, and a clip in which
+nothing moves, because nothing in its pictures tells one recording from the next. Two steps look at the
+picture again when the first file is smaller than what they read. A clip you hold back passes on nothing,
+and nothing is written to it from another.
+
+Clips taken in before cut0 did this are looked at once, after the next start and when nothing else
+is waiting: those with a clip of the same length beside them. Their analysis stays as it is.
+
+To have a copy measured by itself, ask for that step again on that clip alone.
+
 ## Tune how ingest uses the Mac
 
 These are options of `cut0 serve`:

@@ -1,5 +1,12 @@
 // Linked duplicate & lower-resolution copy detection across project assets.
 // Links exact byte-hash duplicates and transcoded/re-encoded copies (e.g. 1080p .mov vs 720p .mp4
+// from iCloud vs Google Photos). A new clip is looked at beside the ones of its length as it is taken in
+// (ingest/handlers/copy.mjs), and what that look says of two clips, yes or no, stands. Clips taken in
+// before that was done are told by what is kept of them: loudness contours, motion contours, and SigLIP 2
+// visual embeddings (zero media decoding). A clip taken for another is worse than a copy not found: sound
+// alone never makes two clips one, their pictures have to move alike. Prefers the highest-resolution /
+// bitrate copy as `canonical`, and exposes a fast bidirectional map so a use of any copy counts as a use
+// of every linked copy across moments, ledger, presence, media, and continuity reads.
 //
 //   GET /api/board/copies?project=<id>[&asset=<aid>]   owner board read
 //   read("cut0://copies/<project>[?asset=<aid>]")      agent door read
@@ -16,7 +23,7 @@ const buildCopyIndex = kept(
   'which clips are copies',
   readCopyIndex,
   (store, project, was, since) => (store.db.prepare(`SELECT 1 FROM events WHERE id > ? AND (kind IN ('asset', 'asset-path', 'asset-media', 'asset-hash')
-    OR (kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('loudness.momentary', 'motion.ydif'))) LIMIT 1`).get(since, project) ? null : was),
+    OR (kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('loudness.momentary', 'motion.ydif', 'copy.of'))) LIMIT 1`).get(since, project) ? null : was),
   { also: prints },
 );
 
@@ -132,13 +139,14 @@ function spread(list) {
   return s[Math.floor(s.length * 0.9)] - s[Math.floor(s.length * 0.1)];
 }
 
+// How much the pictures change in each SLOT of a clip, read shift seconds later. The first has none before it.
 const SLOT = 0.2; // seconds
-function slots(value, duration) {
+export function slots(value, duration, shift = 0) {
   const n = Math.max(1, Math.round(duration / SLOT));
   const sum = new Float64Array(n);
   const count = new Uint32Array(n);
   for (let i = 1; i < value.values.length; i++) {
-    const t = Number(value.times?.[i]);
+    const t = Number(value.times?.[i]) + shift;
     const k = Math.min(n - 1, Math.floor(t / SLOT));
     const x = Number(value.values[i]);
     if (k >= 0 && Number.isFinite(x)) { sum[k] += x; count[k]++; }
@@ -155,17 +163,34 @@ const MOVES = 0.95;
 const MOVES_ENOUGH = 0.5; // levels of 256 between the still and the moved parts
 const MOVES_OFTEN = 4; // times it goes from more than usual to less, or back
 const PARTS = 0.5; // how far such a stretch may be off, in shares of how much the whole clip varies
-function movesAlike(a = [], b = []) {
+// A file written at another picture rate shows the same a picture or two later: where the two nearly fit, the
+// second is moved by as much, and has to fit the better for it, or a clip that runs a little slower would.
+const MOVED = [-0.08, -0.06, -0.04, -0.02, 0.02, 0.04, 0.06, 0.08]; // seconds
+const NEARLY = 0.7;
+const MOVES_MOVED = 0.97;
+const PARTS_MOVED = 0.4;
+function movesAlike(a, b) {
+  if (!a || !b) return 0;
+  const fits = (m, alike, apart) => (m && m.alike >= alike && m.apart <= apart && m.least >= MOVES_ENOUGH && m.turns >= MOVES_OFTEN ? m.alike : 0);
+  const still = movement(a(0), b(0), NEARLY);
+  if (!still) return 0;
+  return fits(still, MOVES, PARTS) || Math.max(...MOVED.map((by) => fits(movement(a(0), b(by)), MOVES_MOVED, PARTS_MOVED)));
+}
+// Two clips' movement held against each other: how alike it is, how much the one that moves least and the
+// one that moves most vary, how often both go up and down, and how far their worst second is apart. null when
+// they have too little in common to say it of, or are less alike than least.
+export function movement(a, b, least = -1) {
   const both = a.map((v, k) => [v, b[k] ?? null]).filter(([x, y]) => x !== null && y !== null);
   const [x, y] = [both.map((p) => p[0]), both.map((p) => p[1])];
   const alike = pearson(x, y);
-  if (alike === null || alike < MOVES || spread(x) < MOVES_ENOUGH || spread(y) < MOVES_ENOUGH) return 0;
+  if (alike === null || alike < least) return null;
+  const varies = [spread(x), spread(y)];
   const [p, q] = [level(x), level(y)];
-  if (turns(p) < MOVES_OFTEN || turns(q) < MOVES_OFTEN) return 0;
   const off = p.map((v, k) => Math.abs(v - q[k]));
   const long = Math.round(1 / SLOT);
-  for (let k = 0; k + long <= off.length; k++) if (off.slice(k, k + long).reduce((sum, v) => sum + v, 0) / long > PARTS) return 0;
-  return alike;
+  let apart = 0;
+  for (let k = 0; k + long <= off.length; k++) apart = Math.max(apart, off.slice(k, k + long).reduce((sum, v) => sum + v, 0) / long);
+  return { alike, least: Math.min(...varies), most: Math.max(...varies), turns: Math.min(turns(p), turns(q)), apart };
 }
 // A list about its mean, in shares of how much it varies.
 function level(list) {
@@ -202,7 +227,11 @@ function loadContours(db, project, obsName, candidateIds, durations) {
       const v = JSON.parse(r.value);
       const raw = Array.isArray(v?.values) ? v.values : null;
       if (!raw || raw.length < 10) continue;
-      if (obsName === 'motion.ydif') { map.set(r.asset, slots(v, durations.get(r.asset))); continue; }
+      if (obsName === 'motion.ydif') {
+        const at = new Map();
+        map.set(r.asset, (by) => { if (!at.has(by)) at.set(by, slots(v, durations.get(r.asset), by)); return at.get(by); });
+        continue;
+      }
       const arr = new Float32Array(raw.length);
       for (let i = 0; i < raw.length; i++) {
         const x = Number(raw[i]);
@@ -212,6 +241,17 @@ function loadContours(db, project, obsName, candidateIds, durations) {
     } catch { /* ignore */ }
   }
   return map;
+}
+
+function looksOf(db, project) {
+  const seen = new Set();
+  const out = [];
+  for (const r of db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'copy.of' ORDER BY event DESC").all(project)) {
+    if (seen.has(r.asset)) continue;
+    seen.add(r.asset);
+    try { out.push({ asset: r.asset, value: JSON.parse(r.value) }); } catch { /* ignore */ }
+  }
+  return out;
 }
 
 function readCopyIndex(store, project) {
@@ -251,11 +291,24 @@ function readCopyIndex(store, project) {
   }
   const confirmedEdges = []; // { a, b, similarity, method }
   const seenPair = new Set();
+  const pairOf = (x, y) => (x < y ? `${x}\0${y}` : `${y}\0${x}`);
+
+  // What the look at two clips said, when the newer came in: a yes links them, a no is not asked again. Where
+  // it could say neither (nothing moved at the places it looked at), what is kept of both clips is asked.
+  const known = new Map(videos.map((v) => [v.id, v]));
+  for (const { asset, value } of looksOf(db, project)) {
+    if (!known.has(asset)) continue;
+    for (const x of value.looked ?? []) {
+      if (!known.has(x.asset)) continue;
+      const open = ['nothing', 'unsure'].includes(x.pictures) && x.sound !== 'other';
+      if (!open) seenPair.add(pairOf(asset, x.asset));
+      if (value.of === x.asset) confirmedEdges.push({ a: value.of, b: asset, similarity: value.numbers?.looks ?? 1, method: (value.by ?? ['pictures']).join('+') });
+    }
+  }
   for (const g of byHash.values()) {
     for (let i = 0; i < g.length; i++) {
       for (let j = i + 1; j < g.length; j++) {
-        const k = g[i].id < g[j].id ? `${g[i].id}\0${g[j].id}` : `${g[j].id}\0${g[i].id}`;
-        seenPair.add(k);
+        seenPair.add(pairOf(g[i].id, g[j].id));
         confirmedEdges.push({ a: g[i].id, b: g[j].id, similarity: 1, method: 'sha256' });
       }
     }
@@ -274,8 +327,7 @@ function readCopyIndex(store, project) {
         const rb = b.w / b.h;
         if (Math.abs(ra - rb) / Math.max(ra, rb) > 0.12) continue;
       }
-      const k = a.id < b.id ? `${a.id}\0${b.id}` : `${b.id}\0${a.id}`;
-      if (seenPair.has(k)) continue;
+      if (seenPair.has(pairOf(a.id, b.id))) continue;
       pairCandidates.push([a, b]);
       needFeatureIds.add(a.id);
       needFeatureIds.add(b.id);
@@ -406,6 +458,17 @@ function readCopyIndex(store, project) {
 
 export function copyIndexOf(store, project) {
   return buildCopyIndex(store, project);
+}
+
+// What the read of one clip says of its being a copy: which clip it is another file of, and how much
+export function copyOf(store, project, asset) {
+  const link = store.listObservations({ project, asset, name: 'copy.of', full: true })[0]?.value;
+  if (!link?.of || store.heldOf(link.of) === true) return null;
+  const off = link.offset_s ?? 0;
+  return {
+    of: link.of, offset_s: off,
+    line: `Another file of the recording in ${link.of}. What was found there stands here too, ${off ? `${Math.abs(off)} s ${off > 0 ? 'later' : 'earlier'}` : 'at the same times'}, and a use of one counts as a use of both.`,
+  };
 }
 
 export function parseCopiesQuery(q) {

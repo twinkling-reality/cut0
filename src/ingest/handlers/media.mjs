@@ -30,31 +30,34 @@ export function createMediaHandlers(ctx) {
 
   function queueAsset(project, asset, after, { reference = false } = {}) {
     const ref = asset.id;
+    // A clip of the length and shape of one that is here may be another file of it: that is looked at
+    // before anything is analysed (copy.mjs).
+    const first = asset.type === 'video' && ctx.candidates(project, asset).length ? store.enqueueJob({ project, ref, kind: 'twin', after: [after] }).id : after;
     if (canMeta(project, asset)) store.enqueueJob({ project, ref, kind: 'meta', after: [after] });
     const proxyJob = store.enqueueJob({ project, ref, kind: 'proxy', after: [after] });
     const ids = [proxyJob.id];
     const audio = asset.type === 'audio' || (asset.type === 'video' && asset.sound && asset.sound_status !== 'no decoder' && (!asset.sound.codec || decodableCodec(asset.sound.codec)));
     let sound = null;
     if (audio) {
-      ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [after] }).id);
-      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [after] });
+      ids.push(store.enqueueJob({ project, ref, kind: 'loudness', after: [first] }).id);
+      sound = store.enqueueJob({ project, ref, kind: 'sound', after: [first] });
       ids.push(sound.id);
       ids.push(store.enqueueJob({ project, ref, kind: 'speech', after: [sound.id] }).id);
     }
     const isRef = reference || store.assetPaths(ref, project).some((p) => p.reference);
     if (asset.type === 'audio' || (isRef && audio)) {
-      const mJob = store.enqueueJob({ project, ref, kind: 'music', after: sound ? [sound.id] : [after] });
+      const mJob = store.enqueueJob({ project, ref, kind: 'music', after: sound ? [sound.id] : [first] });
       if (isRef && asset.type === 'video') ids.push(mJob.id);
     }
-    if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
+    if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [first] }).id);
     if (asset.type === 'video' || asset.type === 'image') {
-      const seen = store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id] }).id;
+      const seen = store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id, first] }).id;
       ids.push(seen);
       // The frames that were looked at, made searchable by what is in the picture, where the model for it is here.
       if (siglipLooks(defaultSiglipModelsDir(dataDir))) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [seen] });
     }
     if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
-      store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id] });
+      store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id, first] });
     }
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
     if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxyJob.id] });

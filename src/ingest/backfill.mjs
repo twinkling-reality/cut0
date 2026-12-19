@@ -131,6 +131,22 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return rows.length;
   }
 
+  // Videos ingested before a new clip was looked at beside the ones of its length: look at those that have
+  // one, once, behind all other work (LATER_TIER). Their analysis is there, so nothing is carried over: what is
+  // won is that both count as one.
+  function backfillCopies() {
+    const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type = 'video'
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'twin' AND j.ref = p.asset AND j.project = p.project)`).all();
+    let n = 0;
+    for (const project of new Set(rows.map((r) => r.project))) {
+      const clips = store.listAssets(project, { type: 'video' }).map((a) => ({ id: a.id, duration: Number(a.duration) || 0 })).sort((x, y) => x.duration - y.duration);
+      const near = new Set(clips.filter((c, i) => [clips[i - 1], clips[i + 1]].some((x) => x && Math.abs(x.duration - c.duration) <= 0.25)).map((c) => c.id));
+      for (const r of rows) if (r.project === project && near.has(r.asset)) { store.enqueueJob({ project, ref: r.asset, kind: 'twin', later: true }); n++; }
+    }
+    return n;
+  }
+
   // Songs and transcripts whose newest run had other ranges silent than are held now: measure again.
   function remeasureHeard() {
     let n = 0;
@@ -171,6 +187,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       store.enqueueJob({ project, ref: r.asset, kind: 'faces', after: proxy ? [proxy.id] : [] });
       n++;
     }
+    for (const r of rows) ctx.waitForSource?.(project, r.asset, 'faces');
     if (n) wakeAll();
     return n;
   }
@@ -325,6 +342,8 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
           store.enqueueJob({ project, ref: a.id, kind: 'segment', after: [job.id] });
         }
       }
+      // A copy waits for the clip it is a copy of, and takes over what is found there.
+      for (const a of all) ctx.waitForSource?.(project, a.id, layer);
     });
     const progressKey = jobs.length >= 2 && trackLayerRun ? trackLayerRun({ project, layer, jobIds: jobs, skipped }) : null;
     if (jobs.length) wakeAll();
@@ -347,6 +366,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillPictures,
     backfillMusic,
     remeasureHeard,
+    backfillCopies,
     backfillFaces,
     retryFailed,
     reanalyseLayer,

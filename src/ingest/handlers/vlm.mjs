@@ -71,7 +71,17 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     const force = d.force === true;
     const maxConc = backend === 'cloud' ? 8 : 2;
     const concurrency = Math.max(1, Math.min(maxConc, Number(d.concurrency) || (backend === 'cloud' ? 4 : 1)));
-    const items = Array.isArray(d.items) ? d.items : [];
+    // Copies of clips that are in the batch come last, once those are done: what is said of the one is
+    // carried over to the other (copy.mjs).
+    const given = Array.isArray(d.items) ? d.items : [];
+    const idOf = (item) => (typeof item === 'string' ? item : item?.asset);
+    const named = new Set(given.map(idOf));
+    const isCopy = (item) => named.has(ctx.sourceFor?.(job.project, idOf(item))?.source.id);
+    const items = [...given.filter((x) => !isCopy(x)), ...given.filter(isCopy)];
+    const firsts = given.filter((x) => !isCopy(x)).length;
+    let firstsLeft = firsts;
+    let letCopiesGo;
+    const firstsDone = new Promise((r) => { letCopiesGo = r; });
     if (backend === 'cloud' && store.settingOf(job.project, 'vlm.cloud') !== true) {
       return { status: 'skipped', note: 'vlm.cloud is off for this project' };
     }
@@ -135,7 +145,8 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
         const idx = cursor++;
         if (idx >= items.length) break;
         const item = items[idx];
-        const aid = typeof item === 'string' ? item : item?.asset;
+        const aid = idOf(item);
+        if (idx >= firsts && firstsLeft > 0) await firstsDone;
         const momentRange = Array.isArray(item?.moment_range) ? item.moment_range : null;
         inFlight++;
         emitProgress(false);
@@ -152,7 +163,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
               const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
               const file = proxied && fs.existsSync(served) ? served : src;
               if (file === src) await checkInput(src, 'video');
-              const r = await analyseAssetVlm({
+              const r = ctx.carry?.('vlm', job.project, asset.id, { backend, pass, force, moment_range: momentRange }) ? { status: 'done' } : await analyseAssetVlm({
                 store,
                 project: job.project,
                 assetId: asset.id,
@@ -192,13 +203,14 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
           inFlight--;
           processed++;
           partDone();
+          if (idx < firsts && --firstsLeft === 0) letCopiesGo();
           emitProgress(processed >= items.length);
         }
       }
     };
 
     try {
-      await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, () => worker()));
+      await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, () => worker().finally(letCopiesGo)));
     } finally {
       if (managedServer) await managedServer.stop().catch(() => {});
     }

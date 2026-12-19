@@ -252,8 +252,8 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
     const { ctx, film } = filmNow(store, project, reader);
     const copyIdx = copyIndexOf(store, project);
     const sceneNames = new Map();
-    for (const r of store.db.prepare('SELECT id, name, key FROM scenes WHERE project = ?').all(project)) {
-      sceneNames.set(r.id, r.name ?? r.key ?? r.id);
+    for (const r of store.db.prepare('SELECT id, name, key, class FROM scenes WHERE project = ?').all(project)) {
+      sceneNames.set(r.id, isOwner || reader.seen(project, r.class) ? r.name ?? r.key ?? r.id : r.id);
     }
 
     let items = [];
