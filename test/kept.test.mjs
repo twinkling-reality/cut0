@@ -22,7 +22,10 @@ const SEEDS = process.env.CUT0_SEED ? [Number(process.env.CUT0_SEED)] : [1, 20, 
 const FILMS = ['made-up', 'made-up-too'];
 const clipId = (n) => `a${n.toString(16).padStart(16, '0')}`;
 
+// Two clips of one length whose pictures move alike, and that do not sound unlike, are copies: there are
+// three ways to do either, and two of them say enough.
 const CURVES = [(i) => -20 - i, (i) => -20 - (i % 3), (i) => -20 - ((i * 7) % 5)].map((f) => Array.from({ length: 14 }, (_, i) => f(i)));
+const TIMES = CURVES[0].map((_, i) => i / 5 + 0.1);
 
 // The same numbers for the same seed (mulberry32).
 function numbers(seed) {
@@ -107,7 +110,7 @@ async function live(seed) {
       if (!run) return;
       store.observe(run, Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => {
         const name = pick(['fcp.file', 'fcp.file', 'fcp.use', 'made.up', 'made.up.too', 'loudness.momentary', 'motion.ydif', 'vlm.shot', 'music.beats']);
-        const value = name === 'fcp.file' ? { asset: pick([clip(), clip(), clip(), null, 'no clip']) } : name === 'fcp.use' ? { sequence: clip() } : { values: pick(CURVES), beats: [1] };
+        const value = name === 'fcp.file' ? { asset: pick([clip(), clip(), clip(), null, 'no clip']) } : name === 'fcp.use' ? { sequence: clip() } : { values: pick(CURVES), times: TIMES, beats: [1] };
         return { name, about: { asset: clip() }, value };
       }));
     }],

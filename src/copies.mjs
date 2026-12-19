@@ -1,6 +1,5 @@
 // Linked duplicate & lower-resolution copy detection across project assets.
 // Links exact byte-hash duplicates and transcoded/re-encoded copies (e.g. 1080p .mov vs 720p .mp4
-// of every linked copy across moments, ledger, presence, media, and continuity reads.
 //
 //   GET /api/board/copies?project=<id>[&asset=<aid>]   owner board read
 //   read("cut0://copies/<project>[?asset=<aid>]")      agent door read
@@ -128,7 +127,66 @@ function loadSampledEmbeddings(db, project, candidateIds) {
   return map;
 }
 
-function loadContours(db, project, obsName, candidateIds) {
+function spread(list) {
+  const s = [...list].sort((x, y) => x - y);
+  return s[Math.floor(s.length * 0.9)] - s[Math.floor(s.length * 0.1)];
+}
+
+const SLOT = 0.2; // seconds
+function slots(value, duration) {
+  const n = Math.max(1, Math.round(duration / SLOT));
+  const sum = new Float64Array(n);
+  const count = new Uint32Array(n);
+  for (let i = 1; i < value.values.length; i++) {
+    const t = Number(value.times?.[i]);
+    const k = Math.min(n - 1, Math.floor(t / SLOT));
+    const x = Number(value.values[i]);
+    if (k >= 0 && Number.isFinite(x)) { sum[k] += x; count[k]++; }
+  }
+  return Array.from(sum, (x, k) => (count[k] ? x / count[k] : null));
+}
+
+// How alike the pictures of two clips move from end to end, 0 when that does not make them one recording. It
+// is the one thing kept of a clip that two recordings do not share, not even two takes of one scene, when
+// there is enough of it: a camera on a stand changes by its grain alone, and one that is shaken as it
+// starts and then held moves like the next one that is. Nor may a stretch of a second part ways: it may
+// come from another take.
+const MOVES = 0.95;
+const MOVES_ENOUGH = 0.5; // levels of 256 between the still and the moved parts
+const MOVES_OFTEN = 4; // times it goes from more than usual to less, or back
+const PARTS = 0.5; // how far such a stretch may be off, in shares of how much the whole clip varies
+function movesAlike(a = [], b = []) {
+  const both = a.map((v, k) => [v, b[k] ?? null]).filter(([x, y]) => x !== null && y !== null);
+  const [x, y] = [both.map((p) => p[0]), both.map((p) => p[1])];
+  const alike = pearson(x, y);
+  if (alike === null || alike < MOVES || spread(x) < MOVES_ENOUGH || spread(y) < MOVES_ENOUGH) return 0;
+  const [p, q] = [level(x), level(y)];
+  if (turns(p) < MOVES_OFTEN || turns(q) < MOVES_OFTEN) return 0;
+  const off = p.map((v, k) => Math.abs(v - q[k]));
+  const long = Math.round(1 / SLOT);
+  for (let k = 0; k + long <= off.length; k++) if (off.slice(k, k + long).reduce((sum, v) => sum + v, 0) / long > PARTS) return 0;
+  return alike;
+}
+// A list about its mean, in shares of how much it varies.
+function level(list) {
+  const mean = list.reduce((sum, v) => sum + v, 0) / list.length;
+  const dev = Math.sqrt(list.reduce((sum, v) => sum + (v - mean) ** 2, 0) / list.length);
+  return list.map((v) => (v - mean) / dev);
+}
+function turns(list) {
+  const sides = list.filter((v) => Math.abs(v) > 0.25).map(Math.sign);
+  return sides.filter((s, k) => k && s !== sides[k - 1]).length;
+}
+
+// Whether two clips sound alike: null when one has no sound, or both sound the same all along (a hum, a
+// room), which every such clip does.
+const LOUD_ENOUGH = 3; // LUFS between the quiet and the loud parts
+function soundsAlike(a, b) {
+  if (!a || !b || (spread(a) < LOUD_ENOUGH && spread(b) < LOUD_ENOUGH)) return null;
+  return pearson(a, b) ?? 0;
+}
+
+function loadContours(db, project, obsName, candidateIds, durations) {
   const map = new Map();
   if (!candidateIds.size) return map;
   const ids = [...candidateIds];
@@ -144,10 +202,11 @@ function loadContours(db, project, obsName, candidateIds) {
       const v = JSON.parse(r.value);
       const raw = Array.isArray(v?.values) ? v.values : null;
       if (!raw || raw.length < 10) continue;
+      if (obsName === 'motion.ydif') { map.set(r.asset, slots(v, durations.get(r.asset))); continue; }
       const arr = new Float32Array(raw.length);
       for (let i = 0; i < raw.length; i++) {
         const x = Number(raw[i]);
-        arr[i] = Number.isFinite(x) && (obsName !== 'loudness.momentary' || x > -120) ? x : -70;
+        arr[i] = Number.isFinite(x) && x > -120 ? x : -70;
       }
       map.set(r.asset, arr);
     } catch { /* ignore */ }
@@ -226,17 +285,14 @@ function readCopyIndex(store, project) {
   // Step 2: load loudness, motion, and visual embeddings ONLY for duration-matched candidates!
   if (pairCandidates.length) {
     const loudMap = loadContours(db, project, 'loudness.momentary', needFeatureIds);
-    const motionMap = loadContours(db, project, 'motion.ydif', needFeatureIds);
+    const motionMap = loadContours(db, project, 'motion.ydif', needFeatureIds, new Map(videos.map((v) => [v.id, v.duration])));
     const embMap = loadSampledEmbeddings(db, project, needFeatureIds);
 
     for (const [a, b] of pairCandidates) {
-      const la = loudMap.get(a.id);
-      const lb = loudMap.get(b.id);
-      const lCorr = (la && lb) ? pearson(la, lb) : null;
-
-      const ma = motionMap.get(a.id);
-      const mb = motionMap.get(b.id);
-      const mCorr = (ma && mb) ? pearson(ma, mb) : null;
+      const moves = movesAlike(motionMap.get(a.id), motionMap.get(b.id));
+      if (!moves) continue;
+      const sounds = soundsAlike(loudMap.get(a.id), loudMap.get(b.id));
+      if (sounds !== null && sounds < 0.90) continue;
 
       const va = embMap.get(a.id);
       const vb = embMap.get(b.id);
@@ -251,28 +307,13 @@ function readCopyIndex(store, project) {
         }
       }
 
-      const durDiff = Math.abs(a.duration - b.duration);
-      let matched = false;
-      let method = null;
-      let sim = 0;
+      if (vCos !== null && vCos < 0.85) continue;
 
-      if (lCorr !== null && lCorr >= 0.90 && (vCos === null || vCos >= 0.85)) {
-        matched = true;
-        method = vCos !== null ? 'audio+visual' : 'audio_loudness';
-        sim = vCos !== null ? Math.round(((lCorr + vCos) / 2) * 10000) / 10000 : Math.round(lCorr * 10000) / 10000;
-      } else if (lCorr === null && vCos !== null && vCos >= 0.975 && durDiff <= 0.08 && (mCorr === null || mCorr >= 0.88)) {
-        matched = true;
-        method = mCorr !== null ? 'visual+motion' : 'visual_embedding';
-        sim = Math.round(vCos * 10000) / 10000;
-      } else if (lCorr === null && vCos === null && mCorr !== null && mCorr >= 0.96 && durDiff <= 0.06) {
-        matched = true;
-        method = 'motion_contour';
-        sim = Math.round(mCorr * 10000) / 10000;
-      }
-
-      if (matched) {
-        confirmedEdges.push({ a: a.id, b: b.id, similarity: sim, method });
-      }
+      const by = [sounds, vCos, moves].filter((v) => v !== null);
+      confirmedEdges.push({
+        a: a.id, b: b.id, similarity: Math.round((by.reduce((x, v) => x + v, 0) / by.length) * 10000) / 10000,
+        method: [sounds !== null && 'audio', vCos !== null && 'visual', 'motion'].filter(Boolean).join('+'),
+      });
     }
   }
 
