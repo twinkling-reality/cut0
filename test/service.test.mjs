@@ -445,6 +445,19 @@ test('started by launchd: what passes is waited for, what does not is said once 
   assert.deepEqual([r.code, r.tries], [0, 1]);
   assert.match(r.out[0], /^cut0 did not start: a made-up fault of cut0 itself/);
   assert.match(r.err[0], /TypeError: a made-up fault[\s\S]* at /);
+
+  // A disk with no room: waited for as long as it takes, however SQLite says it, and said once. The same
+  // number on a disk with room is a file that does not open, which no waiting mends.
+  const sqlite = (errcode, words) => Object.assign(new Error(words), { code: 'ERR_SQLITE_ERROR', errcode });
+  const here = { port: 4902, data: path.join(ROOT, 'made-up-and-not-there'), named: [], check: async () => ({ checks: [] }) };
+  for (const [errcode, words] of [[14, 'unable to open database file'], [10, 'disk I/O error'], [13, 'database or disk is full']]) {
+    const began = Date.now();
+    r = await run(() => { if (Date.now() - began < 100) throw sqlite(errcode, words); return daemon; }, { at: { ...here, free: () => 1024 }, waitMs: 20 });
+    assert.deepEqual([r.code, r.out.length], [null, 1], `${errcode}: ${r.out.join(' / ')}`);
+    assert.match(r.out[0], /^cut0 waits to start: .*full.* It tries again until there is room\.$/);
+  }
+  r = await run(() => { throw sqlite(14, 'unable to open database file'); }, { at: { ...here, free: () => 1e12 } });
+  assert.deepEqual([r.code, r.tries], [0, 1]);
 });
 
 test('the command, whole: install starts cut0 from the file alone, status and doctor see it, uninstall stops it', async () => {

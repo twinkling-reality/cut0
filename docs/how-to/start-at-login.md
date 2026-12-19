@@ -68,6 +68,7 @@ now.
 | You stopped it, with `zsh scripts/dev.zsh stop` for example | Nothing until your next login. |
 | It cannot start, and waiting would not help: a folder that is gone, a log that does not match | Nothing until your next login. `service status` and `daemon.log` say why. |
 | The port is taken or the data folder's disk is not connected | Nothing. cut0 itself waits and tries again for ten minutes, then stops and says why. |
+| The disk with the data folder is full | Nothing. cut0 itself waits, says so once in its log, and starts when there is room. |
 | `node` or the clone is no longer there | Tries again every 30 seconds, for as long as it is installed. `service status` says what is gone. |
 
 To start it at once, run the install again. To stop it for good, uninstall it.
