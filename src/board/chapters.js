@@ -51,6 +51,7 @@ function measure(text, font, spacing = '0px') {
   ctx.letterSpacing = spacing;
   return ctx.measureText(text).width;
 }
+const brokeRoom = (r) => measure(r.v.broke[0], '400 11px Inter, system-ui, sans-serif', '-0.13px') <= r.slot;
 function fitLine(text, room, weight = 400) {
   const w = (t) => measure(t, `${weight} 13px Inter, system-ui, sans-serif`, '-0.13px');
   if (w(text) <= room) return text;
@@ -498,7 +499,7 @@ export function renderChapters(root, st, on) {
     const ticked = r.v === ch.row && inFilm(ch.part.node);
     const label = h('div', { class: `version-label${r.v.state === 'superseded' ? ' replaced' : ''}${chosen ? ' chosen' : ''}`, 'data-ver': r.key },
       h('span', { class: 'version-label-text' }, h('span', { text: fitLine(r.v.label ?? '', r.slot - (ticked ? 14 : 0), chosen ? 600 : 400) }), ...(ticked ? [h('span', { class: 'chapter-tick', text: ' ✓' })] : [])),
-      h('span', { class: 'version-state', text: r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
+      h('span', { class: `version-state${r.v.broke ? ' broke' : ''}`, text: r.v.broke ? r.v.broke[brokeRoom(r) ? 0 : 1] : r.v.waits ? 'Question waiting' : stateOf(r.v, ch.part.node) }));
     Object.assign(label.style, { left: `${r.x}px`, top: `${r.y + r.h + LOWER.under}px`, width: `${r.slot}px` });
     kids.push(label);
   }

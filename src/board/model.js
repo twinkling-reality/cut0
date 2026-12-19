@@ -4,6 +4,7 @@
 // network; the page draws what these return. This is the only module that knows the read's shape
 // and the ops' fields.
 
+import { brokeWords } from './kept.js';
 const MAX_DEPTH = 5; // the film and four levels under it
 
 export class CanvasRefusal extends Error {
@@ -92,6 +93,8 @@ function versionOf(o, made) {
     date: str(o.date),
     verdict: verdictOf(o.verdict),
     export: exportOf(o.export),
+    // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.
+    broke: brokeWords(o.keeps, str(o.branch) ?? o.id),
   };
 }
 function verdictOf(v) {

@@ -42,7 +42,7 @@ function rulesFor(store, project) {
 
 // The version as the measures read it: each shot with its people (face group keys), what the shot
 // is described as, whether a line is spoken, its moments, whether it is empty of people and its
-function filmOf(store, project, versionRef, reader) {
+export function filmOf(store, project, versionRef, reader) {
   const shotData = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
   const shots = shotData.shots.filter((s) => !s.withheld && s.clip);
   const faceRes = facesOfProject(store, project, { reader });

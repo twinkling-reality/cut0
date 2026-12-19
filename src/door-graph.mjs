@@ -413,8 +413,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function levelsView(project) {
     const l = store.levelsOf(project);
     const refs = l.references;
+    // A rule the owner took as a check alone is told here: what it measures, and his own words for it
+    const told = (c) => {
+      const p = JSON.parse(store.db.prepare('SELECT data FROM checks WHERE id = ?').get(c.id)?.data ?? '{}');
+      const from = p.precedent ? store.getPrecedent(p.precedent) : null;
+      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(p.text && (!from || seen(from.project, from.class)) ? { text: p.text } : {}) };
+    };
     return {
-      ...l, open_setups: l.open_setups.filter(rangeShown),
+      ...l, checks: l.checks.map(told), open_setups: l.open_setups.filter(rangeShown),
       references: { person: refs.person.map(refShown), identity: refs.identity.map(refShown), work: refs.work.map(refShown) },
     };
   }
@@ -798,6 +804,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s === null || x.duration_s === undefined ? 'unbuilt' : `${x.duration_s} s`}${x.parent ? `, from ${x.parent}` : ''}${verdictLine(x.verdict)}`) : ['None yet.']), '',
         '## Where this work sits', '', one(b.levels.line), '',
         ...(b.levels.arcs.length ? b.levels.arcs.map((x) => `- Arc **${x.id}** (identity): "${one(x.destination)}"`) : []),
+        ...b.levels.checks.filter((x) => !x.overridden_here).map((x) => `- Rule **${x.id}** (${x.level}), measured: ${one(x.text ?? x.says)}`),
         ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
         ...b.levels.conflicts.map((x) => `- Conflict: ${one(x.line)}`),
         ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here: "${one(x.reason)}"`), '',

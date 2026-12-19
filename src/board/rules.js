@@ -1,0 +1,459 @@
+// The owner's rules inside Techniques (techniques.js): what the left list's sections hold, what the
+// chosen rule says about itself, and the one panel where a suggestion is answered, a rule written,
+// and one that stands changed or dropped. techniques.js draws the list, the pictures of the shots
+// that break a rule and the commands; this module keeps what was read and what is being written.
+//
+// Reads, from this daemon only: /api/board/rules (his rules and what waits for his answer),
+// /api/board/rules/one (one of them with the shots that break it), /api/board/rules/reading (how
+// the words he is typing would be measured, and what they would catch now). It writes with one owner
+// action, `rule`: the reach he presses is the answer (src/owner-rules.mjs).
+//
+// A rule or a suggestion he drops keeps its row and its place while the page is open, and the key
+// that dropped it takes it back, as a kept shot is let go on the version page (shots.js).
+//
+// The page follows the log (follow): what an agent suggests comes into the list as it is said. What
+// he stands on is as he read it until he goes elsewhere.
+import { h } from './view.js';
+
+// A row of the list: "s:" a suggestion, "r:" a rule that stands, "new" the row that writes one.
+export const NEW = 'new';
+export const isRule = (key) => key === NEW || /^[rs]:/.test(key ?? '');
+// Up to this many rows stand whole; a longer section shows a window of SHOWN, and a line at each
+// end it was cut at with how many are past it.
+const WHOLE = 8;
+const SHOWN = 6;
+// The owner action's own limit on a rule's words (owner-rules.mjs TEXT_MAX).
+const MOST = 500;
+const READ_MS = 180;
+// Told of a change, the rules are read again this much later, once for all told in between.
+const FOLLOW_MS = 400;
+const FACTS = 8;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function day(t, year = false) {
+  const d = new Date(t ?? NaN);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year ? ` ${d.getFullYear()}` : ''}`;
+}
+const plain = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+// How far a rule reaches, as a fact of it; and the heading its section has in the left list.
+const REACH = { work: 'This film', person: 'All my work' };
+const reachName = (r) => REACH[r?.level] ?? r?.name ?? (r?.level === 'outlet' ? 'This channel' : 'This identity');
+const HEADINGS = { suggested: 'Suggested rules', person: 'My rules', work: 'Film rules' };
+const headingOf = (r) => HEADINGS[r?.level] ?? `${r?.name ?? (r?.level === 'outlet' ? 'Channel' : 'Identity')} rules`;
+// The answer that keeps a rule there.
+const keepFor = (r) => `Keep for ${REACH[r?.level] ? REACH[r.level].charAt(0).toLowerCase() + REACH[r.level].slice(1) : reachName(r)}`;
+
+export const versionName = (v) => (!v.part || plain(v.label).includes(plain(v.part)) ? v.label : `${v.part}, ${v.label}`);
+
+// Where a rule is checked, and how when its own words do not say it: never more than the engine
+// does. Null for one that nothing checks.
+function checkedOn(checked, text) {
+  if (!checked.length) return null;
+  const own = checked.length === 1 && plain(checked[0].says) === plain(text);
+  const where = checked.every((c) => c.on === 'exports') ? 'every export' : 'every version';
+  return own ? where : `${where}: ${checked.map((c) => c.says.charAt(0).toLowerCase() + c.says.slice(1)).join(', ')}`;
+}
+const checkedFact = (checked, text) => { const on = checkedOn(checked, text); return on ? `On ${on}` : 'No, agents are told it'; };
+// The same in the panel, of words not taken yet, or of a rule that already stands.
+const checkedLine = (checked, text, stands = false) => {
+  const on = checkedOn(checked, text);
+  return on ? `${stands ? 'Checked' : 'Will be checked'} on ${on}` : `Agents ${stands ? 'are' : 'will be'} told it. Nothing checks it.`;
+};
+// The measures a shot's own length decides: its length then stands with its name.
+export const byLength = (checked) => checked.some((c) => ['shot.length', 'hold.payoff'].includes(c.measure));
+
+// `changed` draws the page again; `went(key)` goes to a row after something was written.
+export function createRules({ api, project, changed, went }) {
+  const q = (o) => new URLSearchParams({ project, ...o }).toString();
+  const R = {
+    data: null, failed: false, one: new Map(), start: {}, panel: null,
+    // `chosen` the row he stands on; `read` what it was when he came to it, where the log has moved on
+    // since. `stays` the rows that are no longer there and keep their place: those he dropped, until
+    // the page is closed, and one answered somewhere else, until he goes elsewhere. `late` nothing
+    // waited when the list was last read, so a suggestion comes in under his rules and moves none.
+    chosen: null, read: null, stays: new Map(), late: false,
+    load, follow, find, sections, window: windowed, page, choose, evidence, facts, draw: drawPanel, close, write, edit, done, answer, choices,
+    busy: () => !!R.panel?.busy, typing: () => !!R.panel?.typing,
+  };
+  let gone = false;
+  let told = 0;
+  let turn = 0;
+  R.end = () => { gone = true; clearTimeout(reader); clearTimeout(told); };
+
+  const readRules = () => api.read(`/api/board/rules?${q()}`).catch(() => null);
+  function take(r) {
+    const some = Array.isArray(r.suggested) ? r.suggested : [];
+    const there = R.data?.suggested.length || [...R.stays.values()].some((x) => x.section === 'suggested');
+    R.late = !!R.data && (there ? R.late : true);
+    R.data = { rules: r.rules, suggested: some };
+    // Dropped here and taken back in another window: it is there again.
+    for (const key of [...R.stays.keys()]) if (inData(key)) R.stays.delete(key);
+  }
+  async function load() {
+    const mine = ++turn;
+    const r = await readRules();
+    if (mine !== turn) return;
+    R.failed = !Array.isArray(r?.rules);
+    if (R.failed) R.data = null; else take(r);
+    R.read = null;
+    R.one.clear();
+  }
+  // The page is told that the log moved on.
+  function follow() { if (!gone && !told) told = setTimeout(look, FOLLOW_MS); }
+  async function look() {
+    told = 0;
+    if (gone) return;
+    if (R.busy()) { follow(); return; }
+    // Not read when the page opened: read now.
+    if (!R.data) { if (R.failed) { await load(); if (!gone) changed(); } return; }
+    const mine = turn;
+    const r = await readRules();
+    if (gone || mine !== turn || R.busy() || !Array.isArray(r?.rules)) return;
+    const now = { rules: r.rules, suggested: Array.isArray(r.suggested) ? r.suggested : [] };
+    if (JSON.stringify(now) === JSON.stringify(R.data)) return;
+    const key = R.chosen;
+    const on = find(key);
+    const at = placeOf(key);
+    take(r);
+    if (on && !R.stays.has(key)) {
+      const fresh = inData(key);
+      if (!fresh) R.stays.set(key, { ...at, item: on.item });
+      else if (JSON.stringify(fresh) !== JSON.stringify(on.item)) R.read = { key, item: on.item };
+    }
+    for (const id of [...R.one.keys()]) if (id !== on?.item.id) R.one.delete(id);
+    changed();
+  }
+  const listOf = (key) => (key?.startsWith('s:') ? R.data?.suggested : key?.startsWith('r:') ? R.data?.rules : null) ?? [];
+  const inData = (key) => listOf(key).find((x) => x.id === key.slice(2)) ?? null;
+  // What a row is: { kind, item }, `kind` suggestion, rule or dropped.
+  function find(key) {
+    const stays = R.stays.get(key);
+    const item = stays?.item ?? (R.read?.key === key ? R.read.item : inData(key));
+    return item ? { kind: stays?.dropped ? 'dropped' : key.startsWith('s:') ? 'suggestion' : 'rule', item } : null;
+  }
+  // Where a row stands: its section, and how many rows are over it there.
+  function placeOf(key) {
+    for (const s of sections()) {
+      const at = s.rows.findIndex((r) => r.key === key && key !== NEW);
+      if (at >= 0) return { section: s.key, heading: s.heading, at };
+    }
+    return null;
+  }
+
+  // ---------- the left list ----------
+
+  function sections() {
+    if (R.failed) return [{ key: 'work', heading: HEADINGS.work, rows: [], empty: 'Your rules could not be read.' }];
+    if (!R.data) return [];
+    const add = { key: NEW, skip: true, node: h('span', { class: 'tq-new' }, h('span', { text: 'New rule' }), h('span', { class: 'frame-key', text: 'N' })) };
+    // A number and its unit stay on one line of the row.
+    const said = (t) => t.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
+    const row = (key) => {
+      const { kind, item } = find(key);
+      return { key, text: said(item.text), ...(kind === 'dropped' ? { pale: true, word: 'Dropped' } : kind === 'rule' ? { broken: brokenNow(item) } : {}) };
+    };
+    // Each section's rows in order, those that only keep their place among them.
+    const all = new Map([['suggested', { heading: HEADINGS.suggested, keys: [] }], ['person', { heading: HEADINGS.person, keys: [] }]]);
+    const put = (key, heading, k) => { if (!all.has(key)) all.set(key, { heading, keys: [] }); all.get(key).keys.push(k); };
+    for (const s of R.data.suggested) put('suggested', null, `s:${s.id}`);
+    for (const { id } of R.data.rules) {
+      const { reach } = find(`r:${id}`).item;
+      put(HEADINGS[reach.level] ? reach.level : `${reach.level}:${reachName(reach)}`, headingOf(reach), `r:${id}`);
+    }
+    for (const [key, x] of [...R.stays].sort((a, b) => a[1].at - b[1].at)) {
+      if (!all.has(x.section)) all.set(x.section, { heading: x.heading, keys: [] });
+      all.get(x.section).keys.splice(x.at, 0, key);
+    }
+    const here = all.get('work') ?? { heading: HEADINGS.work, keys: [] };
+    all.delete('work');
+    const out = [...all, ['work', here]].filter(([key, s]) => key === 'work' || s.keys.length)
+      .map(([key, s]) => ({ key, heading: s.heading, count: s.keys.filter(inData).length || null, rows: [...s.keys.map(row), ...(key === 'suggested' ? [] : [add])] }));
+    return R.late && out[0].key === 'suggested' ? [...out.slice(1), out[0]] : out;
+  }
+  function brokenNow(r) {
+    const now = r.broken.filter((b) => b.newest);
+    const shots = now.reduce((n, b) => n + b.shots, 0);
+    return now.length ? (shots ? count(shots, 'shot') : count(now.length, 'version')).replace(' ', '\u00a0') : null;
+  }
+  // What of a long section stands in the list: the window the chosen row is in, else where it was
+  function windowed(s, chosen) {
+    const rows = s.rows.filter((r) => r.key !== NEW);
+    if (rows.length <= WHOLE) return s;
+    const last = rows.length - SHOWN;
+    const at = rows.findIndex((r) => r.key === chosen);
+    let from = Math.min(last, R.start[s.key] ?? 0);
+    if (at >= 0 && R.seen !== chosen) {
+      if (at < from) from = at;
+      else if (at >= from + SHOWN) from = at - SHOWN + 1;
+    }
+    if (at >= 0) R.seen = chosen;
+    R.start[s.key] = from;
+    const line = (key, text) => ({ key, text, pale: true });
+    return { ...s, rows: [
+      ...(from ? [line(`up:${s.key}`, `${from} before`)] : []), ...rows.slice(from, from + SHOWN),
+      ...(from < last ? [line(`on:${s.key}`, `and ${last - from} more`)] : []), ...s.rows.filter((r) => r.key === NEW)] };
+  }
+  // One of those two lines pressed: the window a page on or back, the chosen rule left as it is.
+  function page(key) {
+    const m = /^(up|on):(.+)$/.exec(key ?? '');
+    if (!m) return false;
+    R.start[m[2]] = Math.max(0, (R.start[m[2]] ?? 0) + (m[1] === 'on' ? SHOWN : -SHOWN));
+    return true;
+  }
+
+  // ---------- the chosen one ----------
+
+  // A row chosen: what it holds is read, and a suggestion opens the panel, for the press that
+  // answers it.
+  function choose(key) {
+    if (key !== R.chosen) {
+      // Left behind, what was kept as he read it goes the way of the log.
+      const was = R.stays.get(R.chosen);
+      if (was && !was.dropped) R.stays.delete(R.chosen);
+      if (R.read) { R.one.delete(R.read.item.id); R.read = null; }
+      R.chosen = key;
+    }
+    const x = find(key);
+    R.panel = x?.kind === 'suggestion' ? panel('take', x.item) : x?.kind === 'dropped' ? panel('dropped', x.item) : key === NEW ? panel('new', null) : null;
+    if (x && x.kind !== 'dropped' && !R.one.has(x.item.id)) {
+      const { id } = x.item;
+      api.read(`/api/board/rules/one?${q({ rule: id })}`).then((r) => { R.one.set(id, r); }, () => { R.one.set(id, { shots: [] }); }).then(() => { if (!gone) changed(); });
+    }
+  }
+  const panel = (mode, item) => ({ mode, item, text: null, typing: mode === 'new', value: '', reading: null, line: null, busy: false });
+  // The shots to show for a row: those that break the rule, or, while nothing is taken yet, those
+  function evidence(key) {
+    const p = R.panel;
+    const x = find(key);
+    if (p?.text) return { would: true, shots: p.reading?.shots ?? (p.was ?? null), read: !!p.reading, lengths: byLength(p.reading?.checked ?? p.item?.checked ?? []) };
+    if (!x) return { would: true, shots: [], read: false };
+    if (x.kind === 'dropped') return { would: false, shots: [], read: true };
+    const one = R.one.get(x.item.id);
+    return { would: x.kind === 'suggestion', shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.checked) };
+  }
+  // What a standing rule says of itself, at most eight lines: [label, value, name, long].
+  function facts(r) {
+    const out = [];
+    const put = (k, v, id, long = false) => { if (v && out.length < FACTS) out.push([k, v, id, long]); };
+    put('You said', r.said ? `\u201c${r.said}\u201d` : null, 'said', true);
+    put('Suggested by', r.suggested ? r.suggested.by ?? 'An agent' : null, 'suggested');
+    put('Passed on', r.passed_on ? (r.passed_on.by ? `By ${r.passed_on.by}` : 'By an agent') : null, 'passed');
+    put('Since', day(r.time, true), 'since');
+    put('Reaches', `${reachName(r.reach)}${r.made_in ? `, from ${r.made_in}` : ''}`, 'reach');
+    put('Checked', checkedFact(r.checked, r.text), 'checked');
+    const [now, older] = [r.broken.filter((b) => b.newest), r.broken.filter((b) => !b.newest)];
+    const by = (list, what) => {
+      const shots = list.reduce((n, b) => n + b.shots, 0);
+      const where = list.length === 1 && !what ? versionName(list[0]) : count(list.length, what ?? 'version');
+      return shots ? `${count(shots, 'shot')} in ${where}` : where;
+    };
+    put('Broken by', [now.length && by(now), older.length && by(older, 'older version')].filter(Boolean).join(', and ') || null, 'broken');
+    put('Not broken in', r.kept ? count(r.kept, 'version') : null, 'kept');
+    put('Not read in', r.unread ? count(r.unread, 'version') : null, 'unread');
+    put('Set aside', r.aside, 'aside');
+    r.before.slice(0, 2).forEach((b, i) => put(i ? 'Earlier' : 'Before', `${b.text ?? reachName({ level: b.level })}, until ${day(b.until)}`, `before${i || ''}`));
+    return out;
+  }
+
+  // ---------- the panel ----------
+
+  // The answers as numbered: kept for this film, kept for all his work, dropped. A rule an agent asks
+  // to widen stays in this film or goes as far as it asks; it is not dropped from here. The key that
+  // dropped one takes it back.
+  function choices() {
+    const p = R.panel;
+    if (!p || (p.mode === 'new' && !p.text)) return [];
+    if (p.mode === 'dropped') return [{ n: 3, label: 'Take it back', back: true }];
+    const now = p.mode === 'change' && !p.text ? p.item.reach.level : null;
+    const to = p.mode === 'take' && p.item.from === 'lift' ? p.item.reach : { level: 'person' };
+    return [
+      { n: 1, label: keepFor({ level: 'work' }), level: 'work', on: now === 'work' },
+      { n: 2, label: keepFor(to), level: to.level, on: now === to.level },
+      ...(p.mode === 'new' || p.item?.from === 'lift' ? [] : [{ n: 3, label: 'Drop', drop: true }]),
+    ];
+  }
+  // The panel for a rule that stands (change) or for a new one; `at` the field takes the keys.
+  function write(key) {
+    const x = find(key);
+    R.panel = x ? panel('change', x.item) : panel('new', null);
+  }
+  function close() { R.panel = null; clearTimeout(reader); }
+  // The field takes the keys, holding the rule's words, chosen whole: typing replaces them.
+  function edit() {
+    const p = R.panel;
+    if (!p || p.busy) return;
+    if (!p.typing) { p.typing = true; p.value = p.text ?? p.item?.text ?? ''; p.whole = true; }
+    changed();
+  }
+  // Return, or the keys gone elsewhere: the words stand over the answers and the field is empty.
+  function done() {
+    const p = R.panel;
+    if (!p?.typing) return;
+    p.typing = false;
+    p.value = '';
+    changed();
+  }
+  let reader = 0;
+  function typed(value) {
+    const p = R.panel;
+    const was = p.text;
+    const text = tidy(value);
+    p.value = value;
+    p.line = null;
+    p.text = text && text !== p.item?.text ? text : null;
+    if (p.text === was) return;
+    clearTimeout(reader);
+    p.was = p.reading?.shots ?? p.was ?? R.one.get(p.item?.id)?.shots;
+    p.reading = null;
+    if (p.text) reader = setTimeout(async () => {
+      const r = await api.read(`/api/board/rules/reading?${q({ text: p.text, ...(p.item ? { rule: p.item.id } : {}) })}`).catch(() => null);
+      if (gone || R.panel !== p || p.text !== text) return;
+      p.reading = { checked: r?.checked ?? [], shots: r?.shots ?? [], failed: !r };
+      changed();
+    }, READ_MS);
+    changed();
+  }
+  // One press: the suggestion taken at that reach, in his words when he gave them; the rule changed,
+  // written or dropped; a drop taken back. What was written is read again, and the page goes to what
+  // it became, or to the next one waiting. After a drop it stays: the same key takes it back.
+  async function answer(n) {
+    const p = R.panel;
+    const c = choices().find((x) => x.n === n);
+    if (!p || p.busy || !c) return;
+    if (c.on) { close(); changed(); return; }
+    const { item } = p;
+    const key = R.chosen;
+    const op = { op: 'rule', project };
+    if (c.back) op.take_back = item.id;
+    else if (p.mode === 'take') op.suggestion = item.id;
+    else if (p.mode === 'change') op.rule = item.id;
+    if (c.drop) op.drop = true;
+    else if (!c.back) { op.level = c.level; if (p.text) op.text = p.text; }
+    Object.assign(p, { busy: true, typing: false, value: '', line: null });
+    const next = p.mode === 'take' && !c.drop ? nextWaiting(item.id) : null;
+    const at = item ? placeOf(key) : null;
+    changed();
+    let wrote;
+    try { wrote = await api.act([op]); } catch (e) {
+      if (gone) return;
+      p.busy = false;
+      if (e?.status === 404) await load();
+      if (gone) return;
+      // Taken back in another window: it stands again, and the page shows it.
+      if (c.back && find(key)?.kind !== 'dropped') { R.panel = null; went(key); return; }
+      p.line = e?.status === 404 ? 'It was answered somewhere else.' : e?.line ?? 'Nothing was changed.';
+      // Answered there, it keeps its place until he goes elsewhere.
+      if (item && !find(key)) R.stays.set(key, { ...at, item });
+      changed();
+      return;
+    }
+    if (c.drop) R.stays.set(key, { ...at, item, dropped: true });
+    await load();
+    if (gone) return;
+    if (!c.drop) R.stays.delete(key);
+    R.panel = null;
+    if (c.drop || c.back) { went(key); return; }
+    const refs = new Set((wrote?.events ?? []).map((e) => e.ref));
+    const made = R.data?.rules.find((r) => refs.has(r.id)) ?? R.data?.rules.find((r) => r.id === item?.id) ?? R.data?.rules.find((r) => r.text === (op.text ?? item?.text));
+    went(next && find(next) ? next : made ? `r:${made.id}` : null);
+  }
+  function nextWaiting(id) {
+    const list = R.data?.suggested ?? [];
+    const i = list.findIndex((s) => s.id === id);
+    const s = list[i + 1] ?? list[i - 1];
+    return s ? `s:${s.id}` : null;
+  }
+
+  function byLine(s) {
+    const when = day(s.time);
+    const why = s.why ? `: ${tidy(s.why)}` : '';
+    if (s.from === 'said') return `You said it ${s.times} times, last on ${day(s.last)}`;
+    if (s.from === 'lift') return `${s.by ?? 'An agent'} asks for it in ${s.reach.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}${why}`;
+    return `Suggested${s.by ? ` by ${s.by}` : ''}, ${when}${why}`;
+  }
+
+  function quote(e, text, p) {
+    const said = (t) => { e.textContent = `You said \u201c${t}\u201d`; };
+    const most = 2 * parseFloat(getComputedStyle(e).lineHeight) + 1;
+    said(text);
+    const long = e.scrollHeight > most;
+    e.classList.toggle('more', long);
+    e.onclick = long ? () => { p.all = !p.all; changed(); } : null;
+    if (!long || p.all) return;
+    const words = text.split(' ');
+    let [lo, hi] = [1, words.length - 1];
+    while (lo < hi) {
+      const n = Math.ceil((lo + hi) / 2);
+      said(`${words.slice(0, n).join(' ').replace(/[.,;:]+$/, '')}\u2026`);
+      if (e.scrollHeight > most) hi = n - 1; else lo = n;
+    }
+    said(`${words.slice(0, lo).join(' ').replace(/[.,;:]+$/, '')}\u2026`);
+  }
+
+  function drawPanel(box, { x, w, top, bottom, calm }) {
+    let el = box.querySelector(':scope > .tq-panel');
+    const p = R.panel;
+    if (!p) { el?.remove(); return 0; }
+    if (el && el.owner !== p) { el.remove(); el = null; }
+    const opened = !el;
+    if (!el) {
+      const field = h('input', { class: 'field tq-field', type: 'text', maxlength: String(MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
+      field.addEventListener('input', () => typed(field.value));
+      field.addEventListener('focus', () => { if (R.panel === p && !p.typing) edit(); });
+      field.addEventListener('blur', () => { if (R.panel === p && document.hasFocus()) done(); });
+      el = h('section', { class: 'tq-panel', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
+        h('div', { class: 'tq-panel-head' }, h('span', { class: 'tq-panel-name' }), h('span', { class: 'tq-panel-place' })),
+        h('p', { class: 'tq-panel-mine' }), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }),
+        h('div', { class: 'tq-choices' }), field);
+      el.owner = p;
+      box.append(el);
+    }
+    const [name, place, mine, by, rule, checked, row, field] = ['.tq-panel-name', '.tq-panel-place', '.tq-panel-mine', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
+    const set = (e, text) => { e.textContent = text ?? ''; e.hidden = !text; };
+    const s = p.mode === 'take' ? p.item : null;
+    const list = R.data?.suggested ?? [];
+    const at = s ? list.findIndex((y) => y.id === s.id) : -1;
+    el.dataset.mode = p.mode;
+    name.textContent = { take: 'Suggested rule', new: 'New rule', change: 'Change rule', dropped: 'Dropped rule' }[p.mode];
+    el.setAttribute('aria-label', name.textContent);
+    set(place, at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : null);
+    mine.hidden = !s?.quote;
+    set(by, p.line ?? (s ? (p.text ? 'In your own words' : byLine(s)) : null));
+    by.classList.toggle('said', !!p.line);
+    const words = p.text ?? (s || p.mode === 'dropped' ? p.item.text : null);
+    set(rule, words);
+    // While typed words are being read nothing is said of them.
+    const how = p.text ? p.reading && (p.reading.failed ? 'It could not be read whether this can be checked.' : checkedLine(p.reading.checked, p.text)) : s ? checkedLine(s.checked, s.text, s.from === 'lift') : null;
+    const hits = evidence(R.chosen);
+    checked.textContent = (how && /^Will be checked/.test(how) && hits.would && hits.shots?.length ? `${how}. Nothing is cut.` : how) || '\u00a0';
+    checked.hidden = !words || p.mode === 'dropped';
+    row.replaceChildren(...choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
+      h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))));
+    row.hidden = !row.childElementCount;
+    row.classList.toggle('typing', p.typing);
+    field.hidden = p.mode === 'dropped';
+    field.placeholder = p.mode === 'take' ? 'Or in your own words' : p.mode === 'new' ? 'Your rule, in your own words' : 'Other words';
+    field.disabled = p.busy;
+    if (field.value !== p.value) field.value = p.value;
+    if (p.typing && document.activeElement !== field) field.focus({ preventScroll: true });
+    else if (!p.typing && document.activeElement === field) field.blur();
+    if (p.whole) { p.whole = false; field.select(); }
+    Object.assign(el.style, { left: `${x}px`, width: `${w}px`, maxHeight: `${bottom - top}px`, top: '0px' });
+    // The answers on one line when they fit it, else one under another.
+    row.classList.remove('stood');
+    if (!row.hidden) row.classList.toggle('stood', row.scrollHeight > row.firstElementChild.offsetHeight + 1);
+    // Its height as laid out, whatever the opening has it at.
+    if (s?.quote) quote(mine, s.quote, p);
+    const tall = el.offsetHeight;
+    el.style.top = `${bottom - tall}px`;
+    if (opened && !calm) {
+      el.style.transformOrigin = '0 100%';
+      el.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    }
+    return tall;
+  }
+  return R;
+}

@@ -411,6 +411,7 @@ export function createRulings({ store, checks }) {
           continue;
         }
         const p = json(ev.payload);
+        if (p.gives_back) { needRebuild = true; break; }
         const mayAffect = new Set();
         for (const id of p.supersedes ?? []) if (S.noes.has(id)) mayAffect.add(id);
         if (p.decision && RULING_KINDS.has(p.kind)) {

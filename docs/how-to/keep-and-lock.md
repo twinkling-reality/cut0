@@ -3,6 +3,23 @@
 An agent that rebuilds a scene can drop a shot you like without knowing it. Tell cut0 once what has
 to stay, and every agent is told before it cuts, and every new version is checked when it appears.
 
+## On the version's page
+
+On the film choose a version and press `Return`. There:
+
+| In hand | Key | What it does |
+| --- | --- | --- |
+| A shot (`Left` and `Right` walk them) | `K` | Keeps the shot. "Kept" stands beside its time. `K` again lets it go. |
+| No shot | `K` | Locks the part as it stands in this version. "Locked" stands beside its name in the list. `K` again unlocks it. |
+| A shot that is gone | `B` | Shows what will be sent and who gets it. `Return` sends it, with your words if you type any. `B` again takes it back. |
+
+The command at the bottom right is the same act for the mouse. A press on the version's name puts the
+shot down. While the movie plays, `K` keeps the shot on the screen.
+
+A version that loses a kept shot shows it first, as "Gone, kept"; one that cuts it short says "Kept,
+shorter" under it; one that changes a locked part says so in the top line. On the film its one line
+says it too. The rest of this page is the same acts as an app or a script sends them.
+
 ## Keep a shot
 
 Keep it from the version it plays in, by the number of the shot:

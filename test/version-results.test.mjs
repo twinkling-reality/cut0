@@ -64,13 +64,16 @@ test('a version no rule reaches is measured once, with zero rules', async () => 
   assert.match(rs[0].line, /nothing to measure/);
 });
 
-test('a rule accepted later does not rewrite old results; the same state measured again writes nothing', async () => {
+test('a rule accepted later is measured on the newest version as it is; the same state measured again writes nothing', async () => {
   t.p1 = (await owned('precedent', { project: P, kind: 'rule', topics: ['pace'], text: 'no shots longer than 3 s' })).ref;
   t.q = (await owned('check', { project: P, measure: 'shot.length', max: 3, precedent: t.p1 })).ref;
   const head = d.store.head().id;
   versionResultsOf(d.store).measure(P, v.v1);
   assert.equal(d.store.head().id, head, 'no event');
-  assert.deepEqual(records(v.v1).map((x) => x.rule_count), [0]);
+  const rs = records(v.v1);
+  assert.deepEqual(rs.map((x) => [x.rule_count, x.breaks]), [[0, 0], [1, 1]], 'what was written stays, and the rule taken since has its own record');
+  assert.equal(rs[0].state, rs[1].state);
+  assert.deepEqual([rs[1].late, rs[1].rules[0].shots], [[t.q], [1]]);
 });
 
 test('a new version carries what it broke as warnings, never a refusal', async () => {
@@ -119,7 +122,7 @@ test('the history of a part, in one read: line, change, verdict, export, result'
   assert.deepEqual([two.verdict.status, two.verdict.text], ['revise', 'the second shot drags']);
   assert.ok(two.export);
   assert.deepEqual([two.result.rule_count, two.result.breaks, two.result.rules[0].shots], [1, 2, [1, 2]]);
-  assert.equal(h.versions[0].result.rule_count, 0, 'measured, nothing to measure');
+  assert.deepEqual([h.versions[0].result.rule_count, h.versions[0].result.breaks, h.versions[0].states_measured], [1, 1, 1], 'the rule taken since, on the same state');
   assert.equal(h.versions[3].states_measured, 2);
   // By name too.
   assert.equal((await boardGet(d, `/api/board/history?project=${P}&part=Opening`)).json.versions.length, 4);
@@ -155,9 +158,9 @@ test('the learning read: breaks per version falling over time, and what was said
   assert.equal(L.rules.length, 1);
   const rule = L.rules[0];
   assert.equal(rule.check, t.q);
-  assert.deepEqual(rule.series.map((x) => x.breaks), [2, 1, 1, 0], 'falling');
-  assert.deepEqual([rule.versions_measured, rule.versions_broke], [3, 3]);
-  assert.equal(L.measured.with_no_rule, 1);
+  assert.deepEqual(rule.series.map((x) => x.breaks), [1, 2, 1, 1, 0], 'falling, from the version that was there when he took it');
+  assert.deepEqual([rule.versions_measured, rule.versions_broke], [4, 4]);
+  assert.equal(L.measured.with_no_rule, 0);
   assert.equal(L.said_again.count, 2, JSON.stringify(L.said_again));
   assert.deepEqual(L.said_again.items.map((x) => [x.kind, x.quote, x.rule]), [['suggestion', 'cut the long holds', t.q], ['precedent', 'again: no shots longer than 3 s', t.q]]);
   assert.ok(L.said_again.items.every((x) => typeof x.time === 'string'));

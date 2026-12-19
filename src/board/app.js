@@ -12,10 +12,10 @@ import { createAgents, doingNow, words } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
-import { openTechniques, techniquesOpen, closeTechniques } from './techniques.js';
+import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } from './techniques.js';
 import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } from './agents-view.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
-import { openShots, shotsOpen, closeShots } from './shots.js';
+import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -117,6 +117,7 @@ async function reread() {
     st.explain = explain;
     setRead(story);
     draw();
+    storyShots(story);
     askPreviews();
   } catch (e) {
     if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
@@ -498,7 +499,7 @@ const VIEWS = {
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
-  shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, closed: draw }) },
+  shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, closed: (changed) => { draw(); if (changed) reread(); } }) },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
@@ -705,7 +706,7 @@ async function bootBoard() {
       return;
     }
     st.agents?.message(msg);
-    if (st.live.apply(msg).reread) rereadSoon();
+    if (st.live.apply(msg).reread) { rereadSoon(); techniquesChanged(); }
   });
 }
 async function start() {

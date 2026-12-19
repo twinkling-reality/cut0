@@ -39,7 +39,22 @@
   .shots-view .sv-tile:active .sv-pic { transform: none; }
 }
 
-.shots-view .sv-count .sv-fault, .shots-view .sv-tile .sv-tile-at.sv-fault, .shots-view .sv-rows dd.sv-fault, .shots-view .sv-sub.sv-fault { color: var(--fault); }
+.shots-view .sv-count .sv-fault, .shots-view .sv-tile .sv-tile-at.sv-fault, .shots-view .sv-tile .sv-tile-at .sv-fault, .shots-view .sv-rows dd.sv-fault, .shots-view .sv-sub.sv-fault { color: var(--fault); }
+/* What he decided (kept.js): "Kept" after a shot's time, in the strong weight; "Locked" beside the
+   name of the version its part is locked as, in the label size. A line too long for its picture's
+   place runs a little past it on both sides (14 each), where its neighbours have room. A fact that
+   holds a name or an agent's words takes two lines at most, then dots, as on the film. */
+.shots-view .sv-tile .sv-kept { font-weight: 600; color: var(--ink); }
+.shots-view .sv-tile .sv-tile-at.long { left: -14px; right: -14px; }
+.shots-view .sv-named { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.shots-view .sv-named .grp-text { flex: 0 1 auto; }
+.shots-view .sv-locked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); font-weight: 400; }
+.shots-view .sv-rows dd.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The one panel (chapters-ask.js, its look in chapters.css) in the right box. */
+.shots-view .sv-ask { inset: 0; pointer-events: none; }
+.shots-view .sv-ask .chapter-ask { pointer-events: auto; }
+/* Why an ask was refused is read whole. */
+.shots-view .sv-ask .ask-by { white-space: normal; overflow: visible; }
 /* The count of the gone shots folded away, in the last place of their row: Settings' line for
    the rest of a long stretch (settings.css .st-rest), centred where a picture would stand. */
 .shots-view .sv-rest { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }

@@ -174,6 +174,10 @@ is disconnected. Class N never goes out.
 | `/api/board/base?project=`, `/api/board/base/folder` | A project's newest base of each timeline, newest first; the folders cut0 looks in, with how many files each took and how many it refused or could not read. |
 | `/api/board/keeps?project=` | What the owner keeps in a film: `kept_shots` (each with `id`, `clip`, `in_s`, `out_s`, `scene`, `scene_name`, `what` it is, his `text`, `from` the version and shot it was kept from, and `broken_in`, the newest versions that lose it now) and `locked_parts` (each with `id`, `scene`, `scene_name`, `version`, `version_label`, `shots`, `text` and `changed_in`, the newest versions that change it). Let go or unlock one with its `id`. |
 | `/api/board/checks?project=`, `/api/board/suggestions?project=` | The owner's checks; rules or checks the board may offer the owner. |
+| `/api/board/rules?project=` | The owner's rules that reach the work, one entry a rule however many records hold it: `text` (`exact` true when they are his words), `said` (the words of his it rests on, when they are others), `suggested` (`by`, the role it came from) or `passed_on`, `time`, `reach`, `checked` (each measure with what it `says` and whether it is read on `versions` or `exports`; empty when nothing checks it), `broken` (per version: `label`, `part`, `breaks`, `shots`, `newest` when it is the newest of its part), `kept` and `unread` (counts of versions), `before` (its earlier words, numbers and reach, each `until` when) and `aside` (the reason, when he set it aside here). `suggested` lists what waits for his answer, the one waiting longest first, each with `from` (`check`, `lift` or `said`), `quote` (his words, null unless they are on record as his), `by` (null when no role is known) and `why`. |
+| `/api/board/rules/one?project=&rule=` | One rule, or one suggestion, by id, with the `shots` that broke it (up to 60: `version`, `label`, `part`, `shot`, `clip`, `in_s`, `out_s`, `at_s`), and for a suggestion what it `would` catch in the newest version of each part. |
+| `/api/board/rules/reading?project=&text=&rule=` | How words would be measured (`checked`) and what they `would` catch, with the `shots`, before anything is written. `rule` is the rule or suggestion the words stand in for, if any. |
+| `/api/board/rules/waiting?project=` | Whether a suggestion waits for the owner: `waiting` (how many), `since` and `next` (`id`, `text`). |
 | `/api/board/heard?project=` | What the person typed in followed chats where heard is on, newest first (at most 500): each record's `id`, `time`, `session`, `text` (redacted; `truncated` and `chars` past 8000 characters), `about` (`{version, label, scene, guess}` or null), `dropped` (the time) in place of the text for one the owner dropped, and `cited_by` (the rule suggestions and rulings naming it, each with `quote_verified`); with `kept`, `dropped`, counts per `days` and per `versions`. |
 | `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
 
@@ -188,12 +192,14 @@ each asset they name, and a Final Cut project's newest timeline) gets one record
 `breaks`, `line`, and `rules`, each with `check`, `measure`, `level`, `says`, `breaks`, `shots` (shot
 indexes) and, for range measures, `unmeasured` (`shots` is null when no rule reaches the work: nothing was laid out). The same state measured again writes nothing; a
 version no rule reaches gets a record with `rule_count: 0`, so "not measured" (no record) and
-"nothing to measure" differ. A rule made later does not rewrite old records; the next state of a
-version is measured against it. The owner's `finish` reply for an op that made or changed a version
-carries `measured` and, when a rule is broken, `warnings` (advisory, never a refusal), as `propose`
-does for agents. For a version followed from a work folder the state also covers the shots its file
-gives: saved again, it is measured on the shots it has now, against every rule. Put back to what it
-said before, it has the record already made of that state.
+"nothing to measure" differ. A rule taken later is measured as it is taken on the newest version of
+each part it reaches. That is the one case of a second record for a state: it names the rules it
+added in `late`, and reads then give it for that state. Older versions are left as they were, and
+the next state of any version is measured against every rule. The owner's `finish` reply for an op
+that made or changed a version carries `measured` and, when a rule is broken, `warnings` (advisory,
+never a refusal), as `propose` does for agents. For a version followed from a work folder the state
+also covers the shots its file gives: saved again, it is measured on the shots it has now, against
+every rule. Put back to what it said before, it has the record already made of that state.
 
 ### What the owner said of a version that changed since
 

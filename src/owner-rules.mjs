@@ -1,0 +1,664 @@
+// The owner's rules as he sees and changes them: one row a rule, however many records hold it.
+//
+// A rule is a precedent of his that reaches past one thing (graph/precedents.mjs), the checks that
+// measure it (learning.mjs), or both. A suggestion is a check a lane proposed, a lift a lane asked
+// one owner action `rule` writes the same events as `precedent`, `check` and `lift`, all that one
+// press means in one batch, so a rule in his words and the check that measures it are never apart.
+//
+//   take     { suggestion, level, text? }   a suggestion, as it stands or in his own words
+//   write    { text, level }                a new rule, in his words
+//   change   { rule, text?, level? }        other words, another reach, or both
+//   drop     { rule | suggestion, drop: true }
+//   take it back  { take_back }             a rule or a suggestion he dropped, as it was before
+//
+// A drop and the taking back of it both stay in the log.
+//
+// His words are measured only when they say something a detector here can measure, with its number
+// (readRule). Words that do not are kept as a rule all the same: agents are told it, and nothing
+// checks it, and every read says so.
+//
+//   GET /api/board/rules?project=                       his rules, what broke each, the suggestions
+//   GET /api/board/rules/one?project=&rule=             one of them, with the shots that broke it
+//   GET /api/board/rules/reading?project=&text=&rule=   how those words would be measured, and what
+//                                                       they would catch now
+//   GET /api/board/rules/waiting?project=               whether a suggestion waits, and since when
+//
+// A rule taken late reaches the versions that are there already: the newest version of each part is
+// measured against it as it is taken (written, below); older ones are left as they were.
+import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
+import { MEASURES, checkDraft, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
+import { LEVELS, reaches } from './levels.mjs';
+import { RESULT, versionResultsOf } from './version-results.mjs';
+import { shotsOfVersion } from './shots.mjs';
+import { filmOf } from './taste-rules.mjs';
+import { FILM } from './scenes.mjs';
+import { requestMeta } from './store.mjs';
+
+const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
+const TEXT_MAX = 500;
+const PICTURES = 60;
+const MAX_SHOTS = 200;
+// How long the press that takes a rule may spend measuring before the rest is left to the next ticks.
+const MEASURE_MS = 1500;
+const BATCH = 8;
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const plainWords = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const rank = (l) => LEVELS.indexOf(l ?? 'work');
+const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+// ---------- reading his words ----------
+
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const N = `(\\d+(?:\\.\\d+)?|${NUMBERS.join('|')})`;
+const S = '\\s*(?:s|secs?|seconds?)\\b';
+const value = (t) => { const i = NUMBERS.indexOf(String(t).toLowerCase()); return i < 0 ? Number(t) : i + 1; };
+// A rule with a condition on it ("except at the end") says more than a detector can hold.
+const EXCEPT = /\b(?:unless|except|without|but|only if|other than|apart from|instead)\b/i;
+const OVER = '(?:longer|more|over|above)(?:\\s+than)?';
+const UNDER = '(?:shorter|less|under|below)(?:\\s+than)?';
+const VERB = '(?:(?:is|are|be|goes|runs?|lasts?|stays?|held|for)\\s+)*';
+
+// What words say that a detector here can measure, as [{ measure, condition }]; none when they say
+// nothing of the kind, or only part of what their measure needs. `base`: the checks the words stand
+// in for, whose other numbers are kept when the words name the same measure.
+export function readRule(text, base = []) {
+  const t = String(text ?? '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  const of = (measure) => base.find((b) => b.measure === measure)?.condition ?? null;
+  // The words cut0 itself says a check in are read back as that check.
+  const own = base.find((b) => plainWords(MEASURES[b.measure]?.says(b.condition)) === plainWords(t));
+  if (own) return [{ measure: own.measure, condition: own.condition }];
+  const out = [];
+  const add = (measure, input) => {
+    let bad = false;
+    const condition = conditionOf(measure, input, () => { bad = true; });
+    if (bad || (['shot.length', 'export.duration'].includes(measure) && condition.min === undefined && condition.max === undefined)) return;
+    if (condition.min !== undefined && condition.max !== undefined && condition.min > condition.max) return;
+    out.push({ measure, condition });
+  };
+  const at = (re) => { const m = new RegExp(re, 'i').exec(t); return m ? value(m[1]) : undefined; };
+  const span = (thing) => {
+    const max = at(`\\b(?:no|never(?: an?| any)?|not an?)\\s+(?:single\\s+)?${thing}\\s+${VERB}${OVER}\\s+${N}${S}`)
+      ?? at(`\\b(?:every|each|all)\\s+${thing}\\s+${VERB}(?:at most|${UNDER})\\s+${N}${S}`) ?? at(`\\b${thing}\\s+${N}${S}\\s+or\\s+(?:shorter|less)`);
+    const min = at(`\\b(?:no|never(?: an?| any)?|not an?)\\s+(?:single\\s+)?${thing}\\s+${VERB}${UNDER}\\s+${N}${S}`)
+      ?? at(`\\b(?:every|each|all)\\s+${thing}\\s+${VERB}(?:at least|${OVER})\\s+${N}${S}`) ?? at(`\\b${thing}\\s+${N}${S}\\s+or\\s+(?:longer|more)`);
+    return min === undefined && max === undefined ? null : { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+  };
+  const paid = at(`\\b(?:no|never|nothing)\\b.*?\\bh[eo]ld\\b.*?\\b${OVER}\\s+${N}${S}.*\\bwithout\\b.*\\bpay-?off\\b`);
+  if (paid !== undefined) { if (of('hold.payoff')) add('hold.payoff', { ...of('hold.payoff'), max: paid }); return out; }
+  if (EXCEPT.test(t)) return out;
+  const shot = span('shots?');
+  if (shot) add('shot.length', shot);
+  const whole = span('(?:exports?|films?|videos?)');
+  if (whole) add('export.duration', whole);
+  const loud = /(?<!\b(?:not|never|no)\s)(-\d{1,2}(?:\.\d)?)\s*LUFS\b/i.exec(t);
+  if (loud) add('loudness.integrated', { ...(of('loudness.integrated') ?? {}), target: Number(loud[1]) });
+  if (/\b(?:no|never(?: an?| any)?)\s+(?:held|frozen) frames?\b|\bno\s+(?:frame )?stutter/i.test(t)) add('motion.held', { max: 0 });
+  const held = at(`\\bat most\\s+${N}\\s+held frames?`);
+  if (held !== undefined) add('motion.held', { max: held });
+  if (/\b(?:one|nobody|person|people|face|someone|anyone|anybody|friend)\b/i.test(t)) {
+    const run = at(`\\b(?:more than|over|at most|no more than|up to)\\s+${N}\\s+shots?\\s+(?:in a row|running|back to back)`);
+    if (run !== undefined) add('person.run', { max: run });
+  }
+  const views = '(?:empty\\s+|scenic\\s+|scenery\\s+)*(?:reveals?|views?)';
+  const seen = at(`\\b(?:more than|over|at most|no more than|only)\\s+${N}\\s+${views}\\s+(?:of|per|for)\\s+(?:(?:one|the same|each|every|a)\\s+)?place`) ?? at(`^${N}\\s+${views}\\s+(?:per|for each|of each)\\s+place`);
+  if (seen !== undefined) add('scenery.reveal', { max: seen });
+  const met = at(`\\bevery\\s+(?:recurring\\s+)?(?:person|friend)\\b.*\\bonce\\b.*?${N}\\s+shots?`);
+  if (met !== undefined) add('person.introduced', { min_shots: met });
+  return out;
+}
+
+const memo = new WeakMap();
+export function ownerRulesOf(store) {
+  let r = memo.get(store);
+  if (!r) { r = createOwnerRules({ store }); memo.set(store, r); }
+  return r;
+}
+
+export function createOwnerRules({ store }) {
+  const db = store.db;
+  const results = versionResultsOf(store);
+  const checks = createChecks({ store });
+  const PRECEDENT = 'SELECT p.*, l.level, l.identity, l.outlet FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id';
+  const q = {
+    precedent: db.prepare(`${PRECEDENT} WHERE p.id = ?`),
+    wide: db.prepare(`${PRECEDENT} WHERE p.status = 'standing' AND p.kind NOT IN ('reversal', 'question', 'ask')
+      AND ((p.project = ? AND (p.kind = 'rule' OR p.scope <> 'item')) OR COALESCE(l.level, 'work') <> 'work') ORDER BY p.event DESC`),
+    checks: db.prepare("SELECT * FROM checks WHERE status = 'standing' ORDER BY event DESC"),
+    check: db.prepare('SELECT * FROM checks WHERE id = ?'),
+    checkBefore: db.prepare('SELECT * FROM checks WHERE superseded_by = ? ORDER BY event DESC LIMIT 1'),
+    // The precedent written just before a check, in the same words: one press wrote both.
+    beside: db.prepare(`SELECT id FROM precedents WHERE project = ? AND event < ? AND event >= ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1`),
+    lifts: db.prepare('SELECT time, from_level FROM lifts WHERE precedent = ? ORDER BY event DESC'),
+    retired: db.prepare(`SELECT json_extract(payload, '$.retire') AS id, json_extract(payload, '$.rule') AS rule FROM events
+      WHERE kind = 'check' AND actor_type = 'owner' AND json_extract(payload, '$.retire') IS NOT NULL ORDER BY id`),
+    proposal: db.prepare('SELECT author FROM level_records WHERE id = ?'),
+    proposals: db.prepare("SELECT * FROM level_records WHERE kind = ? AND project = ? AND status = 'open' ORDER BY event"),
+    said: db.prepare(`SELECT kind, payload FROM events WHERE project = ? AND (actor_type = 'owner' OR actor = 'relayed')
+      AND kind IN ('precedent', 'answer', 'comment', 'owner_words', 'verdict', 'note') AND instr(payload, ?) > 0 ORDER BY id DESC LIMIT 50`),
+    title: db.prepare('SELECT title FROM projects WHERE id = ?'),
+    identity: db.prepare('SELECT title FROM identities WHERE id = ?'),
+    outlet: db.prepare('SELECT title FROM outlets WHERE id = ?'),
+    scenes: db.prepare('SELECT id, name FROM scenes WHERE project = ?'),
+    projects: db.prepare('SELECT id FROM projects ORDER BY event'),
+    written: db.prepare("SELECT project, ref, payload FROM events WHERE id = ? AND kind = 'check' AND actor_type = 'owner'"),
+  };
+  // One reading a log head.
+  let held = { hash: null, by: new Map() };
+  function once(key, fn) {
+    const { hash } = store.head();
+    if (held.hash !== hash) held = { hash, by: new Map() };
+    if (!held.by.has(key)) held.by.set(key, fn());
+    return held.by.get(key);
+  }
+
+  // ---------- the records behind a rule ----------
+
+  const measured = (r) => ({ row: r, measure: r.measure, condition: parse(r.data).condition, data: parse(r.data) });
+  const says = (m) => cap(MEASURES[m.measure].says(m.condition));
+  // A precedent's words: his own when he wrote them or they were passed on exactly.
+  function wordsOf(row) {
+    const p = parse(row.data);
+    if (p.text) return { text: p.text, exact: (p.words_kind ?? 'verbatim') === 'verbatim' };
+    const named = p.kind_of ? (p.kind === 'rejection' ? `No ${p.kind_of}` : p.kind_of) : null;
+    return named ? { text: cap(named), exact: false } : null;
+  }
+  // What stands now in place of a precedent that was put in other words; null when it was dropped.
+  function headOf(id) {
+    let r = q.precedent.get(id);
+    for (let i = 0; r?.status === 'superseded' && r.superseded_by && i < 1000; i++) r = q.precedent.get(r.superseded_by);
+    return r && ['standing', 'open'].includes(r.status) ? r.id : null;
+  }
+  // The precedent a check measures: the one written with it, else the one it says it came from.
+  function precedentOfCheck(c) {
+    const text = c.data.text;
+    const beside = text ? q.beside.get(c.row.project, c.row.event, c.row.event - BATCH, text)?.id : null;
+    return (beside && headOf(beside)) ?? (c.data.precedent ? headOf(c.data.precedent) : null);
+  }
+
+  // Every rule of his that reaches a work: { id, t (the precedent's row), qs (its checks), level }.
+  function standing(project) {
+    return once(`standing ${project}`, () => {
+      const list = q.wide.all(project).filter((t) => reaches(db, project, t) && wordsOf(t)).map((t) => ({ id: t.id, t, qs: [], level: t.level ?? 'work' }));
+      const by = new Map(list.map((r) => [r.id, r]));
+      for (const row of q.checks.all()) {
+        if (!MEASURES[row.measure] || !reaches(db, project, row)) continue;
+        const c = measured(row);
+        const t = precedentOfCheck(c);
+        if (t && by.has(t)) by.get(t).qs.push(c);
+        else { const r = { id: row.id, t: null, qs: [c], level: row.level ?? 'work' }; list.push(r); by.set(row.id, r); }
+      }
+      const eventOf = (r) => r.t?.event ?? r.qs[0].row.event;
+      return list.sort((a, b) => eventOf(b) - eventOf(a));
+    });
+  }
+  function ruleOf(project, id, field = 'rule') {
+    const r = typeof id === 'string' ? standing(project).find((x) => x.id === id) : null;
+    if (!r) throw new Refusal({ field, fix: `${JSON.stringify(id)} is no standing rule that reaches project ${project}: read the rules again.` }, 404);
+    return r;
+  }
+  const textOf = (r) => (r.t ? wordsOf(r.t).text : r.qs[0].data.text ?? says(r.qs[0]));
+  const homeOf = (r) => r.t?.project ?? r.qs[0].row.project;
+  const rowOf = (r) => r.t ?? r.qs[0].row;
+
+  // What a rule was before: other words, another reach, other numbers, newest first, each until when.
+  function beforeOf(r) {
+    const out = [];
+    const note = (until, what) => { if (until && !out.some((x) => x.until === until)) out.push({ until, ...what }); };
+    const earlier = (row) => {
+      const p = parse(row.data);
+      if (p.supersedes?.length) return { row: q.precedent.get(p.supersedes[0]), until: row.time };
+      const from = /^[tq]\d+$/.exec(p.origin ?? '')?.[0];
+      return from ? { row: from[0] === 't' ? q.precedent.get(from) : null, check: from[0] === 'q' ? q.check.get(from) : null, until: row.time } : null;
+    };
+    let t = r.t;
+    for (let i = 0; t && i < 50; i++) {
+      for (const l of q.lifts.all(t.id)) if (l.from_level !== (t.level ?? 'work')) note(l.time, { level: l.from_level });
+      const was = earlier(t);
+      if (!was) break;
+      if (was.row) { const w = wordsOf(was.row); if (w) note(was.until, { text: w.text }); }
+      if (was.check) { const c = measured(was.check); note(was.until, { text: c.data.text ?? says(c) }); }
+      t = was.row;
+    }
+    for (const c of r.qs) {
+      for (let x = q.checkBefore.get(c.row.id), next = c.row, i = 0; x && i < 50; next = x, x = q.checkBefore.get(x.id), i++) {
+        const m = measured(x);
+        if (!same(m.condition, parse(next.data).condition)) note(next.time, { text: says(m) });
+        else if ((x.level ?? 'work') !== (next.level ?? 'work')) note(next.time, { level: x.level ?? 'work' });
+      }
+    }
+    return out.sort((a, b) => (a.until < b.until ? 1 : -1));
+  }
+  // The check and the ones before it with the same numbers: what was measured for them was
+  // measured for it.
+  function idsOf(c) {
+    const ids = new Set([c.row.id]);
+    for (let x = q.checkBefore.get(c.row.id); x && same(parse(x.data).condition, c.condition) && ids.size < 50; x = q.checkBefore.get(x.id)) ids.add(x.id);
+    return ids;
+  }
+
+  // ---------- what broke it ----------
+
+  // The versions of a work with their names, and the newest of each part, newest first.
+  function versionsOf(project) {
+    return once(`versions ${project}`, () => {
+      const names = new Map(q.scenes.all(project).map((s) => [s.id, s.name]));
+      const all = store.listBranches({ project }).map((b, n) => ({ id: b.id, n, label: b.label, part: b.scene && b.scene !== FILM ? names.get(b.scene) ?? null : null, scene: b.scene ?? FILM, time: b.time }));
+      const parts = new Map(all.map((v) => [v.scene, v]));
+      return { by: new Map(all.map((v) => [v.id, v])), newest: [...parts.values()].sort((a, b) => b.n - a.n) };
+    });
+  }
+  const measuredIn = (project) => once(`results ${project}`, () => [...versionsOf(project).by.keys()].map((branch) => ({ branch, rules: results.latest(project, branch)?.rules ?? [] })));
+  function outcome(project, r) {
+    const ids = new Set(r.qs.filter((c) => c.measure !== 'export.duration').flatMap((c) => [...idsOf(c)]));
+    const { by } = versionsOf(project);
+    const broken = [];
+    let kept = 0;
+    let unread = 0;
+    for (const v of ids.size ? measuredIn(project) : []) {
+      const mine = v.rules.filter((x) => ids.has(x.check));
+      const version = by.get(v.branch);
+      if (!mine.length || !version) continue;
+      const breaks = mine.reduce((n, x) => n + x.breaks, 0);
+      if (breaks) broken.push({ version, breaks, shots: [...new Set(mine.flatMap((x) => x.shots ?? []))].sort((a, b) => a - b) });
+      else if (mine.some((x) => x.unmeasured)) unread++;
+      else kept++;
+    }
+    broken.sort((a, b) => b.version.n - a.version.n);
+    return { broken, kept, unread };
+  }
+  const brokenOut = (project, list) => {
+    const now = new Set(versionsOf(project).newest.map((v) => v.id));
+    return list.map(({ version: v, breaks, shots }) => ({ version: v.id, label: v.label, part: v.part, breaks, shots: shots.length, newest: now.has(v.id) }));
+  };
+  function picturesOf(project, list) {
+    const out = [];
+    for (const { version: v, shots } of list) {
+      if (out.length >= PICTURES || !shots.length) continue;
+      let all;
+      try { all = shotsOfVersion(store, project, v.id, { limit: 2000 }, READER).shots; } catch (e) { if (e instanceof Refusal) continue; throw e; }
+      const at = new Map(all.map((s) => [s.index, s]));
+      for (const n of shots) {
+        const s = at.get(n);
+        if (!s?.clip || out.length >= PICTURES) continue;
+        out.push({ version: v.id, label: v.label, part: v.part, shot: n, clip: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, at_s: s.action_frame_s ?? null });
+      }
+    }
+    return out;
+  }
+  function caught(project, branch, list) {
+    const out = new Map();
+    try {
+      const taste = list.filter((c) => MEASURES[c.measure].taste);
+      if (taste.length) {
+        const { film } = filmOf(store, project, branch, READER);
+        for (const c of taste) {
+          const at = [];
+          let breaks = 0;
+          MEASURES[c.measure].find(film, c.condition, (shot) => { breaks++; if (shot) at.push(shot.index); });
+          out.set(c.id, { breaks, shots: [...new Set(at)].slice(0, MAX_SHOTS) });
+        }
+      }
+      const other = list.filter((c) => !MEASURES[c.measure].taste);
+      if (other.length) {
+        const shots = shotsOfVersion(store, project, branch, { limit: 2000 }, READER).shots.filter((x) => !x.withheld && x.clip);
+        const run = checks.run(project, shots.map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` })), { only: other });
+        for (const c of other) {
+          const failed = run.failed.filter((f) => f.check === c.id);
+          const at = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter(Number.isInteger))];
+          out.set(c.id, { breaks: failed.length, shots: at.slice(0, MAX_SHOTS), unmeasured: run.unmeasured.filter((u) => u.check === c.id).length });
+        }
+      }
+    } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    return out;
+  }
+  function wouldCatch(project, list) {
+    const named = list.filter((c) => c.measure !== 'export.duration').map((c, i) => ({ id: `new${i}`, measure: c.measure, condition: c.condition }));
+    if (!named.length) return [];
+    return once(`would ${project} ${JSON.stringify(named)}`, () => versionsOf(project).newest.map((version) => {
+      const got = [...(caught(project, version.id, named)?.values() ?? [])];
+      return { version, breaks: got.reduce((n, x) => n + x.breaks, 0), shots: [...new Set(got.flatMap((x) => x.shots))].sort((a, b) => a - b) };
+    }).filter((x) => x.breaks));
+  }
+
+  // ---------- his words, exactly or not at all ----------
+
+  // Whether words a lane quoted are on record as his: matched in a followed chat, or in something he
+  // wrote or a lane passed on exactly. A quote found nowhere is not shown as his.
+  function onRecord(project, quote, p) {
+    if (p.quote_verified === true) return true;
+    if (p.heard) return false;
+    const needle = JSON.stringify(quote).slice(1, -1);
+    if (q.said.all(project, needle).some((e) => { const d = parse(e.payload); return !d.words_kind || d.words_kind === 'verbatim'; })) return true;
+    try { return !!db.prepare('SELECT 1 FROM heard WHERE project = ? AND text IS NOT NULL AND instr(text, ?) > 0 LIMIT 1').get(project, quote); } catch { return false; }
+  }
+  // Who made a record, by the name of the role a lane has; none for a lane whose role is only its own
+  // name again, which is the machine's word for an agent and no name.
+  const byOf = (lane) => { const name = store.roleOfLane?.(lane)?.name ?? null; return name && plainWords(name) !== plainWords(lane) ? name : null; };
+
+  // ---------- suggestions ----------
+
+  // What waits for his answer, the one that has waited longest first. `base`: what it would measure.
+  function suggested(project) {
+    return once(`suggested ${project}`, () => {
+      const out = [];
+      const now = standing(project);
+      for (const r of q.proposals.all('check_proposal', project)) {
+        const p = parse(r.data);
+        if (!MEASURES[p.measure] || now.some((x) => x.qs.some((c) => c.measure === p.measure && same(c.condition, p.condition)))) continue;
+        const base = [{ measure: p.measure, condition: p.condition }];
+        out.push({ id: r.id, from: 'check', time: r.time, text: says(base[0]), base, quote: p.quote && onRecord(project, p.quote, p) ? p.quote : null, by: byOf(r.author), why: p.why ?? null, level: 'person' });
+      }
+      for (const r of q.proposals.all('lift_proposal', project)) {
+        const p = parse(r.data);
+        const t = q.precedent.get(p.precedent);
+        const words = t && t.status === 'standing' ? wordsOf(t) : null;
+        if (!words || rank(t.level) >= rank(p.level)) continue;
+        out.push({ id: r.id, from: 'lift', time: r.time, text: words.text, base: now.find((x) => x.id === t.id)?.qs ?? [], quote: null, by: byOf(r.author), why: p.why ?? null, level: p.level, precedent: t.id });
+      }
+      const taken = [];
+      for (const s of suggestionsOf(db, project)) {
+        const list = s.precedents.map((x) => q.precedent.get(x.id)).map((row) => ({ row, words: wordsOf(row) }));
+        const own = list.filter((x) => x.words?.exact).reverse();
+        if (!own.length || taken.some((ids) => s.precedents.every((x) => ids.has(x.id)))) continue;
+        taken.push(new Set(s.precedents.map((x) => x.id)));
+        const base = s.check ? (({ op: _o, project: _p, precedent: _t, cites: _c, measure, ...input }) => [{ measure, condition: conditionOf(measure, input, () => {}) }])(s.check) : readRule(own[0].words.text);
+        const other = own.find((x) => plainWords(x.words.text) !== plainWords(own[0].words.text));
+        out.push({ id: s.key, from: 'said', time: list[2].row.time, text: own[0].words.text, base, quote: other?.words.text ?? null, by: null, times: s.count, last: own[0].row.time, why: null, level: 'person', cites: s.precedents.map((x) => x.id), topic: s.topic });
+      }
+      return out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    });
+  }
+  const suggestionOf = (project, id) => {
+    const s = typeof id === 'string' ? suggested(project).find((x) => x.id === id) : null;
+    if (!s) throw new Refusal({ field: 'suggestion', fix: `${JSON.stringify(id)} is no suggestion waiting in project ${project}: read the rules again.` }, 404);
+    return s;
+  };
+
+  // ---------- the owner's one action ----------
+
+  const precedent = (project, body) => store.precedentDraft(OWNER, project, body);
+  const check = (project, body) => ({ kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: checkDraft(db, project, body) });
+  const rule = (text, level, rest = {}) => ({ kind: 'rule', text, ...(level !== 'work' ? { level } : {}), ...rest });
+  const reversal = (t) => precedent(t.project, { kind: 'reversal', supersedes: [t.id], topics: parse(t.topics) ?? [], ...((t.level ?? 'work') !== 'work' ? { level: t.level } : {}) });
+  // A new rule in his words, with the checks its words (or the ones given) make.
+  const written = (project, text, level, list, rest = {}, on = {}) => [
+    precedent(project, rule(text, level, rest)),
+    ...list.map((m) => check(project, { measure: m.measure, ...m.condition, level, text, ...on })),
+  ];
+  // Each check that goes says which rule went with it, so that taking the drop back brings all of it.
+  const dropped = (r) => [...(r.t ? [reversal(r.t)] : []), ...r.qs.map((c) => { const d = check(c.row.project, { retire: c.row.id }); return { ...d, payload: { ...d.payload, rule: r.id } }; })];
+
+  // What he dropped and has not taken back, by the id it had: { t (the rule's precedent), qs (its
+  // checks) } or { suggestion }.
+  function droppedBy(project, id) {
+    const t = /^t\d+$/.test(id ?? '') ? q.precedent.get(id) : null;
+    const went = new Map(q.retired.all().map((e) => [e.id, e.rule]));
+    const qs = [...went].filter(([, rule]) => rule === id).map(([c]) => q.check.get(c)).filter((c) => c?.status === 'retired' && reaches(db, project, c));
+    if (t ? t.status === 'reversed' && reaches(db, project, t) : qs.length) return { t, qs };
+    if (droppedOf(db, project).some((d) => d.id === id)) return { suggestion: id, qs: [] };
+    throw new Refusal({ field: 'take_back', fix: `${JSON.stringify(id)} is no rule or suggestion the owner dropped in project ${project}: it stands, or it was taken back already.` }, 404);
+  }
+  function takenBack(project, id) {
+    const { t, qs, suggestion } = droppedBy(project, id);
+    const back = (on, what) => ({ kind: 'check', project: on, ref_prefix: 'q', about: null, class: 'D', payload: { take_back: what } });
+    if (suggestion) return [back(project, suggestion)];
+    const text = t ? wordsOf(t)?.text : textOf({ t: null, qs: qs.map(measured) });
+    if (standing(project).some((x) => plainWords(textOf(x)) === plainWords(text))) throw new Refusal({ field: 'take_back', fix: 'The same rule stands already.' }, 409);
+    const undone = t ? reversal(q.precedent.get(t.superseded_by)) : null;
+    return [...(undone ? [{ ...undone, payload: { ...undone.payload, gives_back: [t.id] } }] : []), ...qs.map((c) => back(c.project, c.id))];
+  }
+
+  function change(project, r, { text, level }) {
+    const reach = level ?? r.level;
+    const home = homeOf(r);
+    const words = text !== undefined && text !== textOf(r) ? text : null;
+    const list = words === null || plainWords(words) === plainWords(textOf(r)) ? r.qs.map((c) => ({ measure: c.measure, condition: c.condition })) : readRule(words, r.qs);
+    // A rule of another film, for this film alone: written here, and dropped for the rest.
+    if (reach === 'work' && home !== project) return [...written(project, words ?? textOf(r), 'work', list, { origin: r.id }), ...dropped(r)];
+    if (words === null && reach === r.level) throw new Refusal({ field: 'rule', fix: 'nothing to change: give other words (text) or another reach (level).' });
+    const out = [];
+    let under = r.t?.id;
+    if (words !== null) {
+      const cites = parse(r.t?.data)?.cites;
+      const topics = r.t ? parse(r.t.topics) ?? [] : [];
+      if (r.t && rank(reach) >= rank(r.level)) out.push(precedent(home, rule(words, reach, { supersedes: [r.t.id], topics, ...(cites ? { cites } : {}) })));
+      else { out.push(precedent(home, rule(words, reach, { topics, origin: r.id }))); if (r.t) out.push(reversal(r.t)); under = undefined; }
+    } else if (r.t) out.push(store.levelDraft(OWNER, 'lift', { precedent: r.t.id, level: reach }));
+    const old = [...r.qs];
+    for (const m of list) {
+      const i = old.findIndex((c) => c.measure === m.measure);
+      const c = i < 0 ? null : old.splice(i, 1)[0];
+      // The same numbers at the same reach, under words that stand in for the old: left as it is.
+      if (c && under && same(c.condition, m.condition) && (c.row.level ?? 'work') === reach) continue;
+      const on = words !== null ? { text: words } : c?.data.text ? { text: c.data.text } : {};
+      const from = under ?? (words === null ? c?.data.precedent : undefined);
+      out.push(check(c?.row.project ?? home, {
+        measure: m.measure, ...m.condition, level: reach, ...on, ...(from ? { precedent: from } : {}), ...(c?.data.asset ? { asset: c.data.asset } : {}),
+        ...(c ? { supersedes: c.row.id } : {}),
+      }));
+    }
+    for (const c of old) out.push(check(c.row.project, { retire: c.row.id }));
+    return out;
+  }
+
+  function answer(project, s, { text, level, drop }) {
+    if (drop) {
+      if (s.from === 'check') return [check(project, { decline: s.id })];
+      if (s.from === 'lift') return [store.levelDraft(OWNER, 'lift', { decline: s.id })];
+      return [{ kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { decline: s.id, cites: s.cites } }];
+    }
+    const words = text !== undefined && plainWords(text) !== plainWords(s.text) ? text : null;
+    const list = words === null ? s.base : readRule(words, s.base);
+    if (s.from === 'lift') {
+      const r = standing(project).find((x) => x.id === s.precedent) ?? { id: s.precedent, t: q.precedent.get(s.precedent), qs: [], level: q.precedent.get(s.precedent).level ?? 'work' };
+      const stays = level === r.level;
+      if (words !== null) return [store.levelDraft(OWNER, 'lift', { decline: s.id }), ...change(project, r, { text, level })];
+      if (stays) return [store.levelDraft(OWNER, 'lift', { decline: s.id })];
+      const [first, ...rest] = change(project, r, { level });
+      return [{ ...first, payload: { ...first.payload, proposal: s.id } }, ...rest];
+    }
+    if (s.from === 'check') {
+      // As it was offered: the check he accepts, on the words it quotes. In his own words: his rule,
+      // with the check when they still name its measure; when they do not, the offer is turned down
+      // and the rule stands unmeasured, or with what his words do say.
+      if (words === null) return [check(project, { proposal: s.id, level })];
+      const i = list.findIndex((m) => m.measure === s.base[0].measure);
+      const kept = i < 0 ? null : list.splice(i, 1)[0];
+      const [first, ...rest] = written(project, text, level, list);
+      return [first, check(project, kept ? { proposal: s.id, ...kept.condition, level, text } : { decline: s.id }), ...rest];
+    }
+    const { cites } = s;
+    return written(project, text ?? s.text, level, list, { cites, topics: [s.topic] }, { precedent: cites.at(-1), cites });
+  }
+
+  function drafts(input = {}) {
+    const { project } = input ?? {};
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    const problems = unknownFields(input, ['project', 'rule', 'suggestion', 'text', 'level', 'drop', 'take_back'], { what: 'rule' });
+    const fail = (field, fix) => problems.push({ field, fix });
+    if (input.take_back !== undefined) {
+      if (typeof input.take_back !== 'string' || Object.keys(input).some((k) => !['op', 'project', 'take_back'].includes(k))) fail('take_back', 'take_back is the id of the rule or the suggestion he dropped, and nothing else is given with it.');
+      if (problems.length) throw new Refusal(problems);
+      return takenBack(project, input.take_back);
+    }
+    const given = { level: input.level, drop: input.drop };
+    if (input.rule !== undefined && input.suggestion !== undefined) fail('rule', 'give rule or suggestion, not both.');
+    if (input.level !== undefined && !LEVELS.includes(input.level)) fail('level', `level is one of ${LEVELS.join(', ')}: work is this film, person is everything you make.`);
+    if (input.drop !== undefined && (input.drop !== true || (input.rule === undefined && input.suggestion === undefined))) fail('drop', 'drop is true, with the rule or the suggestion dropped.');
+    if (input.text !== undefined) {
+      given.text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim() : '';
+      if (!given.text || given.text.length > TEXT_MAX) fail('text', `text is the rule in the owner's own words, up to ${TEXT_MAX} characters.`);
+    }
+    if (!input.drop && input.rule === undefined && input.level === undefined) fail('level', 'level says how far the rule reaches: "work" for this film, "person" for everything you make.');
+    if (!input.drop && input.rule === undefined && input.suggestion === undefined && input.text === undefined) fail('text', 'a new rule is written in the owner\'s own words: give text.');
+    if (problems.length) throw new Refusal(problems);
+    if (input.suggestion !== undefined) return answer(project, suggestionOf(project, input.suggestion), given);
+    if (input.rule !== undefined) { const r = ruleOf(project, input.rule); return given.drop ? dropped(r) : change(project, r, given); }
+    return written(project, given.text, given.level, readRule(given.text));
+  }
+  store.ownerOp?.('rule', (input, request) => {
+    const list = drafts(input).map((d) => ({ ...d, payload: { ...d.payload, request: requestMeta(request) } }));
+    // Still there when it is written: another press may have answered or dropped it since.
+    const still = () => {
+      if (input.take_back !== undefined) droppedBy(input.project, input.take_back);
+      else if (input.suggestion !== undefined) suggestionOf(input.project, input.suggestion);
+      else if (input.rule !== undefined) ruleOf(input.project, input.rule);
+    };
+    list[0] = { ...list[0], check: ((before) => (earlier) => { still(); before?.(earlier); })(list[0].check) };
+    return list;
+  });
+
+  // ---------- a rule taken late ----------
+
+  // The newest version of a part measured against the rules it was never measured against: a newer
+  // record of the same state, holding what it had and them. Nothing when there are none.
+  function measureLate(project, branch) {
+    const r = results.measure(project, branch);
+    if (!r) return;
+    const now = checks.standing(project);
+    const had = new Set(r.rules.map((x) => x.check));
+    const missing = now.filter((c) => !had.has(c.id));
+    const got = missing.length ? caught(project, branch, missing) : null;
+    if (!got) return;
+    const stands = new Set(now.map((c) => c.id));
+    const rules = [...r.rules.filter((x) => !MEASURES[x.measure] || stands.has(x.check)),
+      ...missing.map((c) => ({ check: c.id, measure: c.measure, level: c.level ?? 'work', says: c.says, ...got.get(c.id) }))];
+    const broke = rules.filter((x) => x.breaks);
+    const { id: _i, measured_at: _m, ...was } = r;
+    store.appendEvents([{
+      env: { ...DAEMON, project, ref: (id) => `vr${id}`, class: 'D' }, kind: RESULT,
+      payload: {
+        ...was, rules, rule_count: rules.length, breaks: rules.reduce((n, x) => n + x.breaks, 0), late: missing.map((c) => c.id),
+        line: broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((x) => `${x.check} ${x.says}: ${plural(x.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured. Advisory: nothing is refused.`
+          : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.`,
+      },
+    }]);
+  }
+  let queue = [];
+  let timer = null;
+  let stopped = false;
+  function step() {
+    timer = null;
+    const x = queue.shift();
+    if (x && !stopped) { try { measureLate(x.project, x.branch); } catch { /* measured when it next changes */ } }
+    if (queue.length && !stopped) timer = setImmediate(step);
+  }
+  // The owner's finish: for each check he made or brought back, the newest version of each part it
+  // reaches, this work's own first and as it is taken, the rest in the ticks after.
+  function taken(events) {
+    const checkIn = (e) => { const p = parse(e.payload); return p?.measure ? e.ref : p?.take_back ?? null; };
+    const made = (events ?? []).map((e) => q.written.get(e?.id)).filter((e) => e && q.check.get(checkIn(e)));
+    if (!made.length) return {};
+    const levels = made.map((e) => q.check.get(checkIn(e))).filter((c) => MEASURES[c.measure]);
+    const all = q.projects.all().map((p) => p.id).filter((p) => levels.some((c) => reaches(db, p, c)));
+    all.sort((a, b) => Number(b === made[0].project) - Number(a === made[0].project));
+    const t0 = Date.now();
+    for (const project of all) {
+      for (const v of versionsOf(project).newest) {
+        if (project === made[0].project && Date.now() - t0 < MEASURE_MS) { try { measureLate(project, v.id); } catch { /* measured when it next changes */ } } else queue.push({ project, branch: v.id });
+      }
+    }
+    if (queue.length && !timer && !stopped) timer = setImmediate(step);
+    return {};
+  }
+  function stop() { stopped = true; if (timer) clearImmediate(timer); timer = null; queue = []; }
+
+  // ---------- reads ----------
+
+  const placeName = (row) => {
+    const level = row.level ?? 'work';
+    return { level, ...(level === 'identity' ? { name: q.identity.get(row.identity)?.title ?? null } : level === 'outlet' ? { name: q.outlet.get(row.outlet)?.title ?? null } : {}) };
+  };
+  // How a rule is measured, in plain words; a length of the whole film is read on exports alone.
+  const checkedBy = (list) => list.map((c) => ({ measure: c.measure, says: says(c), on: c.measure === 'export.duration' ? 'exports' : 'versions' }));
+  function ruleOut(project, r) {
+    const row = rowOf(r);
+    const words = r.t ? wordsOf(r.t) : null;
+    const p = r.t ? parse(r.t.data) : null;
+    const { broken, kept, unread } = outcome(project, r);
+    // The words behind it, when they are not the rule itself: a precedent it rests on, or a quote.
+    const cited = (p?.cites ?? []).map((id) => q.precedent.get(id)).filter(Boolean).map(wordsOf).filter((w) => w?.exact && plainWords(w.text) !== plainWords(words.text)).at(-1)?.text ?? null;
+    const quoted = () => {
+      for (const c of r.qs) for (let x = c.row, i = 0; x && i < 50; x = q.checkBefore.get(x.id), i++) { const d = parse(x.data); if (d.quote && onRecord(x.project, d.quote, d)) return d.quote; }
+      const t = r.qs[0]?.data.precedent ? q.precedent.get(r.qs[0].data.precedent) : null;
+      const w = t ? wordsOf(t) : null;
+      return w?.exact ? w.text : null;
+    };
+    // Whose suggestion he took, as it was offered; in his own words the rule is his alone.
+    const offered = () => {
+      for (const c of r.qs) for (let x = c.row, i = 0; x && i < 50; x = q.checkBefore.get(x.id), i++) { const y = parse(x.data).proposal; if (y) return { by: byOf(q.proposal.get(y)?.author) }; }
+      return null;
+    };
+    const suggestion = r.t ? null : offered();
+    const said = r.t ? cited : quoted();
+    const text = textOf(r);
+    const aside = [r.t?.id, ...r.qs.map((c) => c.row.id)].map((id) => store.overridesIn(project).get(id)).find(Boolean);
+    const relayed = r.t && r.t.author !== 'owner';
+    return {
+      id: r.id, text, exact: words ? words.exact : !!r.qs[0].data.text, reach: placeName(row), time: p?.said_at ?? row.time,
+      ...(said && plainWords(said) !== plainWords(text) ? { said } : {}),
+      ...(suggestion ? { suggested: suggestion } : {}),
+      ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
+      ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
+      checked: checkedBy(r.qs), before: beforeOf(r), broken: brokenOut(project, broken), kept, unread,
+      ...(aside ? { aside: aside.reason } : {}),
+    };
+  }
+  const suggestionOut = ({ base, cites: _c, topic: _t, precedent: _p, level, ...s }) => ({ ...s, checked: checkedBy(base), reach: level === 'person' ? { level } : placeName({ level, ...placed(s, level) }) });
+  // Where a lift would put a rule: the identity or outlet of the work it was made in.
+  function placed(s, level) {
+    const at = store.placementOf(q.precedent.get(parse(db.prepare('SELECT data FROM level_records WHERE id = ?').get(s.id).data).precedent).project);
+    return level === 'identity' ? { identity: at?.identity } : { outlet: at?.outlet };
+  }
+
+  function waiting(project) {
+    const list = suggested(project);
+    return { project, waiting: list.length, since: list[0]?.time ?? null, next: list[0] ? { id: list[0].id, text: list[0].text } : null };
+  }
+  function read(project) {
+    const list = standing(project).map((r) => ruleOut(project, r));
+    const unchecked = list.filter((r) => !r.checked.length).length;
+    const n = suggested(project).length;
+    return {
+      project, title: q.title.get(project)?.title ?? project, rules: list, suggested: suggested(project).map(suggestionOut), waiting: waiting(project),
+      line: `${plural(list.length, 'standing rule')}${list.length ? `, ${unchecked} of them told to agents and checked by nothing` : ''}; ${plural(n, 'suggestion')} waiting.`,
+    };
+  }
+  function one(project, id) {
+    const s = suggested(project).find((x) => x.id === id);
+    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(s), would: brokenOut(project, would), shots: picturesOf(project, would) }; }
+    const r = ruleOf(project, id);
+    return { project, rule: ruleOut(project, r), shots: picturesOf(project, outcome(project, r).broken) };
+  }
+  // How words would be measured as they are written, and what they would catch now.
+  function reading(project, text, id) {
+    const s = id ? suggested(project).find((x) => x.id === id) : null;
+    const r = id && !s ? ruleOf(project, id) : null;
+    const base = s?.base ?? r?.qs ?? [];
+    const t = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
+    const list = r && plainWords(t) === plainWords(textOf(r)) ? base : s && plainWords(t) === plainWords(s.text) ? base : readRule(t, base);
+    const would = wouldCatch(project, list);
+    return { project, text: t, checked: checkedBy(list), would: brokenOut(project, would), shots: picturesOf(project, would) };
+  }
+
+  function route(p, query) {
+    if (p !== '/api/board/rules' && !p.startsWith('/api/board/rules/')) return undefined;
+    const what = p.slice('/api/board/rules'.length);
+    const fields = { '': [], '/one': ['rule'], '/reading': ['text', 'rule'], '/waiting': [] }[what];
+    if (!fields) return undefined;
+    const bad = [...query.keys()].find((k) => !['project', ...fields].includes(k));
+    if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on rules${what}: give ${['project', ...fields].join(' and ')}.` });
+    const project = query.get('project');
+    checkProjectId(project, 'project');
+    store.needProject(project);
+    if (what === '/waiting') return waiting(project);
+    if (what === '/one') return one(project, query.get('rule'));
+    if (what === '/reading') return reading(project, query.get('text'), query.get('rule'));
+    return read(project);
+  }
+
+  return { read, one, reading, waiting, written: taken, measureLate, stop, route };
+}

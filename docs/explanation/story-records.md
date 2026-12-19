@@ -329,6 +329,15 @@ Each precedent counts, from events, how often it was pushed to a lane, followed,
 overridden. When three or more precedents of one kind and topic agree, the board offers the owner
 a rule or a check that cites them. Nothing changes until the owner writes it.
 
+In Techniques the owner sees these as one thing, his rules: My rules for all his work, Film rules for
+this film, and Suggested rules while one waits, which come into the open page as agents make them. A
+suggestion shows his words it rests on, word for word, only when they are on record as his; then who
+suggested it and when. He takes it for this film or for all his work, puts it in his own words, or
+drops it, and a suggestion he drops is not offered again from the same words of his. A rule whose words a detector can read is checked, and says how; any other is told to
+agents, and says that nothing checks it. A rule he takes late is measured at once on the newest
+version of each part; its row says how many shots break it, and they show as pictures under the name
+of their version. One he drops can be taken back for as long as the page is open.
+
 `node scripts/learning-eval.mjs --data <folder>` replays the owner's decisions in time order and
 reports how often earlier precedents would have found and agreed with each one.
 

@@ -37,6 +37,7 @@
    row is then a line higher, techniques.js), an ellipsis only past two. */
 .techniques .tq-cell-name { position: absolute; left: 0; right: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); }
 .techniques .tq-cell.chosen .tq-cell-name { color: var(--ink); }
+.techniques .tq-cell-name.left { text-align: left; }
 /* Where a name's width in one line is measured. */
 .techniques .tq-measure { visibility: hidden; left: -10000px; right: auto; top: 0; display: block; white-space: pre; }
 /* The pointer over a technique not chosen: its picture's corner marks at low strength; over an
@@ -57,6 +58,7 @@
 }
 /* The chosen mark: four thin ink corner marks, as in the Library. */
 .techniques .tq-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
+.techniques .tq-mark[hidden] { display: none; }
 .techniques .tq-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }
 .techniques .tq-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
 .techniques .tq-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
@@ -70,13 +72,19 @@
 .techniques .tq-more { display: block; height: 24px; margin: 0 8px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; white-space: nowrap; cursor: pointer; }
 /* Under a kind, the line with the count of the rest stands on the names' left edge. */
 .techniques .tq-col .tq-more { margin: 0; }
-.techniques .tq-lines { display: flex; flex-direction: column; margin: 8px 8px 0; }
 /* What a group with nothing in it says, in the grey of a value that is absent. */
 .techniques .tq-plain { margin: 8px 22px 0 8px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); }
-
-.techniques .tq-rule { display: flex; align-items: baseline; gap: var(--row); margin: 0; padding: 3px 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
-.techniques .tq-rule-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.techniques .tq-rule-pale { flex: none; color: var(--ink-3); }
+/* What a rule's shots are, over them: the label style of a kind's heading, on the pictures' edge. */
+.techniques .tq-space > .tq-kind { position: absolute; left: 8px; top: 8px; right: 0; margin: 0; }
+/* Over a version's shots, its name once. */
+.techniques .tq-of { position: absolute; left: 8px; right: 0; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* In the left list: at the end of a rule, how many shots break it as the film stands, in the colour
+   of a fault, or the word for one he dropped, in the style of a version's "Locked"; and the row that
+   writes a rule, its key at its end where a count stands. */
+.techniques .tq-broken, .techniques .tq-word { flex: none; margin-left: var(--row); font-size: var(--label-size); line-height: var(--text-line); font-weight: 400; color: var(--ink-2); }
+.techniques .tq-broken { color: var(--fault); }
+.techniques .tq-new { flex: 1; display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); }
+.techniques .grp-row:has(> .tq-new) { align-items: center; min-height: 28px; padding: 0 8px 0 16px; }
 
 /* The right box: the example in hand large at its own shape; under it (beside it when upright) the
    technique's name in the Library's name style, its one sentence, its examples as the Library's
@@ -92,3 +100,38 @@
 .techniques .tq-rows dt { color: var(--ink-3); }
 .techniques .tq-rows dd { margin: 0; min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 .techniques .tq-rows dd.tq-pale-v { color: var(--ink-3); }
+/* Under a rule's shot: which one it is, in the one line a picture has under it. */
+.techniques .tq-under { margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.techniques .tq-under[hidden] { display: none; }
+/* A rule's own words and the words of his it quotes stand whole; every other value is one line. */
+.techniques .tq-name.tq-long, .techniques .tq-rows dd.tq-long { white-space: normal; overflow-wrap: anywhere; }
+
+
+.techniques .tq-panel { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--page); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); }
+@supports (corner-shape: squircle) { .techniques .tq-panel { corner-shape: squircle; border-radius: 22px; } }
+.techniques .tq-panel p { margin: 0; }
+.techniques .tq-panel [hidden] { display: none; }
+.techniques .tq-panel-head { display: flex; align-items: baseline; gap: var(--gap); flex: none; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; }
+.techniques .tq-panel-name { flex: 1; min-width: 0; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.techniques .tq-panel-place { flex: none; color: var(--ink-3); }
+.techniques .tq-panel-mine { flex: none; text-align: right; color: var(--ink-3); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.techniques .tq-panel-mine.more { cursor: pointer; }
+.techniques .tq-panel-mine.more:hover { color: var(--ink-2); }
+.techniques .tq-panel-by, .techniques .tq-panel-checked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.techniques .tq-panel-by.said { color: var(--ink-2); }
+.techniques .tq-panel-rule { flex: 0 1 auto; min-height: var(--text-line); overflow-y: auto; scrollbar-width: none; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+
+.techniques .tq-panel .tq-panel-by:not([hidden]) + .tq-panel-rule, .techniques .tq-panel .tq-panel-rule + .tq-panel-checked { margin-top: -8px; }
+.techniques .tq-choices { display: flex; flex-wrap: wrap; flex: none; gap: var(--row) 18px; }
+.techniques .tq-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-2); cursor: pointer; }
+.techniques .tq-choice .frame-label { color: inherit; }
+.techniques .tq-choice:hover { color: var(--ink); }
+.techniques .tq-choice:hover .frame-key { background: var(--hair); }
+.techniques .tq-choice.on { color: var(--ink); }
+.techniques .tq-choice.on .frame-key { background: var(--ink); color: var(--page); }
+.techniques .tq-choice:disabled { color: var(--ink-3); cursor: default; }
+/* Where they do not fit one line: one under another, as a question's answers stand on the film. */
+.techniques .tq-choices.stood { flex-direction: column; align-items: flex-start; }
+/* While he types the number keys are the field's: their caps go quiet, the words still take a press. */
+.techniques .tq-choices.typing .frame-key { color: var(--ink-3); }
+.techniques .tq-field { flex: none; width: 100%; }

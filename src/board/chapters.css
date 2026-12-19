@@ -49,6 +49,8 @@
 .chapters .version-label.chosen .version-label-text { font-weight: 600; }
 .chapters .version-state { font-size: var(--label-size); color: var(--ink-3); }
 
+.chapters .version-state.broke { color: var(--fault); white-space: nowrap; }
+
 .chapters .chapter-large, .chapters .chapter-leaving { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; transform-origin: 0 0; }
 
 .chapters .chapter-leaving { pointer-events: none; }

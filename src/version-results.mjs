@@ -53,8 +53,10 @@ export function createVersionResults({ store }) {
   const keeps = keepsOf(store);
   const q = {
     any: db.prepare('SELECT 1 FROM version_results WHERE project = ? AND branch = ? AND state = ? LIMIT 1'),
-    ofBranch: db.prepare('SELECT id, event, time, data FROM version_results WHERE project = ? AND branch = ? ORDER BY event'),
-    ofProject: db.prepare('SELECT id, event, time, data FROM version_results WHERE project = ? ORDER BY event'),
+    // The newest record of each state. A rule the owner takes late is measured on the newest version
+    // of each part at once (owner-rules.mjs): a newer record of the same state, with that rule in it.
+    ofBranch: db.prepare('SELECT id, max(event) AS event, time, data FROM version_results WHERE project = ? AND branch = ? GROUP BY state ORDER BY event'),
+    ofProject: db.prepare('SELECT id, max(event) AS event, time, data FROM version_results WHERE project = ? GROUP BY branch, state ORDER BY event'),
     since: db.prepare(`SELECT id, kind, project, ref, about_asset, payload FROM events WHERE id > ? AND (kind IN ('branch', 'version_state')
       OR (kind = 'observation' AND (json_extract(payload, '$.name') = 'work_folder.version' OR json_extract(payload, '$.name') LIKE 'fcp.%'))) ORDER BY id LIMIT 5000`),
     usingAsset: db.prepare("SELECT id, project FROM branches WHERE EXISTS (SELECT 1 FROM json_each(data, '$.ranges') j WHERE json_extract(j.value, '$.asset') = ?)"),

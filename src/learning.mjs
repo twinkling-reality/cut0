@@ -242,7 +242,9 @@ export function checkDraft(db, project, input = {}) {
     if (!row || row.project !== project) fail(field, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
     return id;
   };
-  if (input.precedent === undefined && !proposal?.precedent && !proposal) fail('precedent', 'precedent is the precedent this check came from: the owner\'s words it enforces.');
+  // A check rests on the owner's words: a precedent, the words a proposal quoted and where he said
+  // them, his own words written with it (text), or what the check it replaces rests on.
+  if (input.precedent === undefined && !proposal && input.text === undefined && input.supersedes === undefined) fail('precedent', 'precedent is the precedent this check came from: the owner\'s words it enforces.');
   const precedent = input.precedent !== undefined ? precedentIn(input.precedent, 'precedent') : proposal?.precedent ?? null;
   if (input.cites !== undefined && (!Array.isArray(input.cites) || input.cites.length > 50)) fail('cites', 'cites lists up to 50 precedents the check also rests on.');
   const cites = [...new Set((input.cites ?? []).map((id, i) => precedentIn(id, `cites[${i}]`)))];
@@ -293,11 +295,13 @@ export function checkProposalDraft(db, project, input, fail) {
     const before = same(db.prepare("SELECT id, status, by, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'declined')").all(project, measure));
     if (before?.status === 'declined') {
       const reason = db.prepare("SELECT json_extract(payload, '$.reason') AS r FROM events WHERE id = ?").get(Number(String(before.by).slice(1)))?.r;
-      fail('measure', `the owner declined this as ${before.id}${reason ? ` ("${reason}")` : ''}: it is not offered again. Propose other numbers, or leave it.`);
+      fail('measure', `the owner declined this as ${before.id}${reason ? ` ("${reason}")` : ''}: it is not offered again. Leave it, or propose a rule from new words of his.`);
     } else if (before) fail('measure', `${before.id} proposes the same and is open: wait for the owner.`);
     const stands = db.prepare("SELECT id, level, project, identity, outlet, data FROM checks WHERE status = 'standing' AND measure = ?").all(measure)
       .find((q) => reaches(db, project, q) && sameCondition(JSON.parse(q.data).condition ?? {}, condition));
     if (stands) fail('measure', `the owner's check ${stands.id} at level ${stands.level} already holds this for the work.`);
+    const gone = before ? null : droppedOn(db, project, { measure, quote, heard: heard?.heard, precedent });
+    if (gone) fail('quote', `the owner dropped a suggestion that rests on the same words (${gone}): it is not offered again in other words or numbers. Leave it, or propose a rule from new words of his.`);
   }
   return { measure, condition, quote, said, ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(precedent ? { precedent } : {}), ...(why ? { why } : {}) };
 }
@@ -309,6 +313,13 @@ export function applyCheck(db, ev, p) {
   }
   if (p.decline) {
     db.prepare("UPDATE level_records SET status = 'declined', by = ? WHERE id = ? AND kind = 'check_proposal'").run(`e${ev.id}`, p.decline);
+    return;
+  }
+  // The owner took back his drop (owner-rules.mjs): the check stands again, or the proposal waits
+  // again. One made of his own precedents is no record: droppedOf leaves it out.
+  if (p.take_back) {
+    db.prepare("UPDATE checks SET status = 'standing' WHERE id = ? AND status = 'retired'").run(p.take_back);
+    db.prepare("UPDATE level_records SET status = 'open', by = NULL WHERE id = ? AND kind = 'check_proposal' AND status = 'declined'").run(p.take_back);
     return;
   }
   if (p.proposal) db.prepare("UPDATE level_records SET status = 'accepted', by = ? WHERE id = ? AND kind = 'check_proposal'").run(ev.ref, p.proposal);
@@ -597,6 +608,39 @@ export function countersOf(db, project) {
   return out;
 }
 
+// ---------- what the owner dropped ----------
+
+// The suggestions the owner turned down, and what each rested on: a lane's proposal (its quote, its
+// heard record, its precedent), or one made of several of his own precedents (suggestionsOf), which
+// is no record, so its drop is a check event that declines it by its key and cites them. A drop he
+// took back since is none of them.
+export function droppedOf(db, project) {
+  const out = db.prepare("SELECT id, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND status = 'declined'").all(project)
+    .map((r) => { const p = JSON.parse(r.data); return { id: r.id, measure: p.measure, quote: p.quote, heard: p.heard, precedents: p.precedent ? [p.precedent] : [] }; });
+  const said = new Map();
+  for (const r of db.prepare(`SELECT payload FROM events WHERE project = ? AND kind = 'check' AND actor_type = 'owner'
+    AND COALESCE(json_extract(payload, '$.decline'), json_extract(payload, '$.take_back')) LIKE '%:%' ORDER BY id`).all(project)) {
+    const p = JSON.parse(r.payload);
+    if (p.take_back) said.delete(p.take_back);
+    else said.set(p.decline, { id: p.decline, precedents: p.cites ?? [] });
+  }
+  return [...out, ...said.values()];
+}
+const plainWords = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// The same words: equal, or one inside the other when it is long enough to say something.
+const sameWords = (a, b) => { const [x, y] = [plainWords(a), plainWords(b)].sort((p, q) => p.length - q.length); return !!x && (x === y || (x.length >= 12 && ` ${y} `.includes(` ${x} `))); };
+// The dropped suggestion a new proposal rests on again, or null: the same words of his, or a rule of
+// the same measure from the same record of them.
+function droppedOn(db, project, { measure, quote, heard, precedent }) {
+  for (const d of droppedOf(db, project)) {
+    const texts = d.quote ? [d.quote] : d.precedents.map((id) => JSON.parse(db.prepare('SELECT data FROM precedents WHERE id = ?').get(id)?.data ?? '{}').text);
+    if (texts.some((t) => sameWords(t, quote))) return d.id;
+    if (d.precedents.includes(precedent) && (d.measure ?? measure) === measure) return d.id;
+    if (heard && d.heard === heard && d.measure === measure) return d.id;
+  }
+  return null;
+}
+
 // ---------- suggestions ----------
 
 const SUGGEST_KINDS = ['pick', 'rejection', 'correction', 'delegation', 'note'];
@@ -617,7 +661,8 @@ export function measurableIn(texts) {
 
 // Groups of three or more standing precedents of one kind sharing a topic, not yet all cited by a
 // standing rule or check: each offered as a rule (and a check when measurable) for the owner to
-// write in their own words. The suggestion is not a record.
+// write in their own words. The suggestion is not a record. Precedents a suggestion he dropped rested
+// on count toward none.
 export function suggestionsOf(db, project) {
   const rows = db.prepare("SELECT * FROM precedents WHERE project = ? AND status IN ('standing', 'open') ORDER BY event").all(project);
   const cited = new Set();
@@ -629,10 +674,11 @@ export function suggestionsOf(db, project) {
     cited.add(c.precedent);
     for (const id of JSON.parse(c.data).cites ?? []) cited.add(id);
   }
+  const gone = new Set(droppedOf(db, project).flatMap((d) => d.precedents));
   const groups = new Map();
   for (const r of rows) {
     const p = JSON.parse(r.data);
-    if (!SUGGEST_KINDS.includes(p.kind)) continue;
+    if (!SUGGEST_KINDS.includes(p.kind) || gone.has(r.id)) continue;
     for (const topic of p.topics ?? []) {
       const k = `${p.kind}\u0000${topic}`;
       if (!groups.has(k)) groups.set(k, { kind: p.kind, topic, list: [] });

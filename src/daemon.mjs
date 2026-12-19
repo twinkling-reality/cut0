@@ -65,6 +65,7 @@ import { createEditTableViews } from './edit-table.mjs';
 import { createTasteViews } from './taste-rules.mjs';
 import { createMovieCompareViews } from './movie-compare.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { ownerRulesOf } from './owner-rules.mjs';
 import { keepsOf } from './keeps.mjs';
 import { createReadbackViews } from './fcp/readback.mjs';
 import { createResolve } from './resolve.mjs';
@@ -425,6 +426,8 @@ async function start(opts, hold) {
   const movieCompareViews = createMovieCompareViews({ store });
   // Every version measured against the owner's standing rules when it appears or changes.
   versionResults = versionResultsOf(store);
+  // The owner's rules as he sees and changes them, and the suggestions that wait for his answer.
+  const ownerRules = ownerRulesOf(store);
   const readbackViews = createReadbackViews({ store });
   const resolve = createResolve({ store });
   const references = createReferenceViews({ store });
@@ -800,7 +803,7 @@ async function start(opts, hold) {
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
@@ -852,6 +855,8 @@ async function start(opts, hold) {
         if (!hasSession(req)) return noSession(res);
         const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
+        const rulesView = ownerRules.route(p, url.searchParams);
+        if (rulesView !== undefined) return sendJson(res, 200, rulesView);
         const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
@@ -1029,6 +1034,7 @@ async function start(opts, hold) {
   const cleanup = async () => {
     stream.stop();
     versionResults.stop();
+    ownerRules.stop();
     backups?.stop();
     upkeep?.stop();
     // A listen first: its page closes while its tap still holds the sound.

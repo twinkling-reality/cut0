@@ -39,6 +39,9 @@ export function applyGraph(ctx, ev, p) {
       for (const id of p.supersedes ?? []) {
         run('UPDATE precedents SET status = ?, superseded_by = ? WHERE id = ?', p.kind === 'reversal' ? 'reversed' : 'superseded', ev.ref, id);
       }
+      // The owner took back his drop of a rule (owner-rules.mjs): a reversal of that reversal, naming
+      // what stands again.
+      for (const id of p.gives_back ?? []) run("UPDATE precedents SET status = 'standing', superseded_by = NULL WHERE id = ? AND status = 'reversed'", id);
       let d = null;
       if (p.decision) {
         const row = get('SELECT * FROM decisions WHERE id = ?', p.decision);

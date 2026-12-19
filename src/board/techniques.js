@@ -6,8 +6,11 @@ import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture } from './picture.js';
+import { createRules, isRule, versionName, NEW } from './rules.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
+// under CELL_LEAST wide (a narrow window), 12 px between, a version's name over its shots as far from
+// them as between two pictures, a name 6 px under its picture on lines
 // of 14 (two at most), a line of words 24 high, a middle longer than its box fading out over its
 // last 32 px (techniques.css).
 const COLS = 4;
@@ -37,6 +40,12 @@ const STRIP_GAP = 6;
 const STRIP_SHOWN = 8;
 const STILLS_ASKED = 24;
 const MEDIA_PAGE = 1000;
+// The panel where a rule is answered or written: as wide as the film's. Under a shot and over it
+// the same space; a shot that would stand less high than this is left out.
+const PANEL_WIDE = 400;
+const SHOT_LEAST = 96;
+// The one line under that shot, and the space over it.
+const SHOT_LINE = NAME_TOP + NAME_LINE;
 
 let T = null;
 export const techniquesOpen = () => !!T;
@@ -51,16 +60,18 @@ const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 
 const labelOf = (c) => (c && c.label_source && c.label_source !== 'filename' && typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null);
 const nameOf = (c) => labelOf(c) ?? c?.file_name ?? c?.name ?? null;
 
-export async function openTechniques({ api, project, title, closed = () => {} }) {
+// `closed` is called once it has gone.
+export async function openTechniques({ api, project, title, rule = null, closed = () => {} }) {
   if (T || !project) return;
   T = {
     api, project, title, closed,
-    concepts: null, skills: [], arc: [], checks: null, suggestions: null, clips: new Map(), said: '',
-    lists: [], list: null, open: 'found', chosen: 0, cell: 0, focus: 'tiles', play: null,
+    concepts: null, skills: [], arc: [], rules: null, clips: new Map(), said: '',
+    lists: [], list: null, open: 'found', section: null, back: null, chosen: 0, cell: 0, shot: 0, held: true, focus: 'tiles', play: null,
     unfolded: false, open_kinds: new Set(), drawn: '', cells: new Map(), rows: [],
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
   };
   const me = T;
+  me.rules = createRules({ api, project, changed: () => { if (T === me) draw(); }, went: (key) => { if (T === me) goRule(key); } });
   await styled();
   if (T !== me) return;
   build();
@@ -70,27 +81,29 @@ export async function openTechniques({ api, project, title, closed = () => {} })
   const q = new URLSearchParams({ project }).toString();
   const soft = (p) => api.read(p).catch(() => null);
   // Drawn once, with everything read and the face loaded, so nothing jumps as a later read comes in.
-  const [concepts, skills, explain, checks, suggestions, clips] = await Promise.all([
+  const [concepts, skills, explain, clips] = await Promise.all([
     api.read(`/api/board/concepts?${q}`).catch((e) => ({ failed: e })),
-    soft('/api/board/skills'), soft(`/api/board/explain?${q}`), soft(`/api/board/checks?${q}`), soft(`/api/board/suggestions?${q}`),
-    clipsOf(api, project), document.fonts?.ready,
+    soft('/api/board/skills'), soft(`/api/board/explain?${q}`), clipsOf(api, project), me.rules.load(), document.fonts?.ready,
   ]);
   if (T !== me) return;
   if (concepts?.failed || !Array.isArray(concepts?.concepts)) me.said = `The techniques could not be read. ${concepts?.failed?.line ?? ''}`.trim();
   me.concepts = Array.isArray(concepts?.concepts) ? concepts.concepts : [];
   me.skills = Array.isArray(skills?.skills) ? skills.skills : [];
   me.arc = Array.isArray(explain?.film?.arc) ? explain.film.arc : [];
-  me.checks = Array.isArray(checks?.checks) ? checks.checks : null;
-  me.suggestions = Array.isArray(suggestions?.suggestions) ? suggestions.suggestions : null;
   me.clips = clips;
-  if (me.said) me.open = 'checks';
-  draw();
+  const sections = me.rules.sections();
+  const first = sections.flatMap((s) => s.rows).find((r) => !r.skip)?.key ?? null;
+  const asked = rule && ['s:', 'r:'].map((k) => k + rule).find((k) => me.rules.find(k));
+  if (sections.some((s) => s.key === 'suggested')) me.section = 'suggested';
+  if (asked || me.said) goRule(asked ?? first);
+  else draw();
 }
 
 export function closeTechniques() {
   if (!T) return;
   clearTimeout(again);
   stopPlay();
+  T.rules.end();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   T.el?.remove();
@@ -99,6 +112,9 @@ export function closeTechniques() {
   T = null;
   was.closed();
 }
+
+// The log moved on (app.js, from the live stream): the rules are read again (rules.js follow).
+export function techniquesChanged() { T?.rules.follow(); }
 
 function styled() {
   if (document.querySelector('link[data-techniques]')) return Promise.resolve();
@@ -166,12 +182,7 @@ function blocksOf(items) {
 }
 
 function listsOf() {
-  if (!T.concepts) return [];
-  const rules = [
-    { key: 'checks', title: 'Checks', rule: 'checks', count: T.checks ? String(T.checks.length) : '' },
-    { key: 'suggested', title: 'Suggested', rule: 'suggested', count: T.suggestions ? String(T.suggestions.length) : '' },
-  ];
-  if (T.said) return rules;
+  if (!T.concepts || T.said) return [];
   const all = techniquesOf();
   const met = T.skills.filter(metOf).map((s) => all.find((c) => c.id === s.concept) ?? { id: s.concept, prefLabel: s.label });
   const group = (key, title, items, none) => {
@@ -183,17 +194,25 @@ function listsOf() {
     group('found', 'In your footage', all.filter((c) => countOf(c) > 0), 'Nothing analysed yet'),
     group('met', 'Met', met, 'None met yet'),
     group('missing', 'Not found yet', all.filter((c) => !countOf(c)), 'None'),
-    ...rules,
   ];
 }
-const chosenConcept = () => (T.list && !T.list.rule ? T.list.items[T.chosen] ?? null : null);
+const chosenConcept = () => T.list?.items[T.chosen] ?? null;
 // Whether the open group's names rest folded: many, under no heading, and not yet unfolded.
 const folded = (list) => !T.unfolded && !list.pictures && list.items.length > WHOLE && list.blocks.length === 1 && !list.blocks[0].title;
 // Whether a kind's names rest folded, and the names of a block as they stand.
 const kindFolded = (b) => !!b.title && b.items.length > KIND_SHOWN && !T.open_kinds.has(b.kind);
 const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
+// The shots that break the chosen rule, or that the words in the panel would catch, as examples are
+function shotsNow() {
+  if (!isRule(T.open)) return null;
+  const { shots, lengths } = T.rules.evidence(T.open);
+  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${s.version}:${s.shot}`, version: s.version, of: versionName(s), length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
+}
+const seconds = (s) => `${Math.round(s * 10) / 10}\u00a0s`;
+// The example whose picture stands large: the one in hand, when it has a picture; of a rule, the
+// shot in hand.
 function shownExample() {
-  const ex = examplesOf(chosenConcept())[T.cell];
+  const ex = isRule(T.open) ? (T.held ? T.shots?.[T.shot] : null) : examplesOf(chosenConcept())[T.cell];
   return ex && pictured(ex) ? ex : null;
 }
 
@@ -304,11 +323,11 @@ function build() {
   const centre = h('div', { class: 'tq-centre scroll-fade' });
   centre.addEventListener('scroll', () => { drawTiles(); askStills(); }, { passive: true });
   el.append(h('header', { class: 'tq-top' }), h('div', { class: 'tq-groups scroll-fade' }), centre,
-    h('div', { class: 'tq-large' }), h('div', { class: 'tq-words' }), h('div', { class: 'tq-commands' }));
+    h('div', { class: 'tq-large' }), h('p', { class: 'tq-under', hidden: true }), h('div', { class: 'tq-words' }), h('div', { class: 'tq-commands' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   T.el = el;
-  T.parts = { top: el.querySelector('.tq-top'), groups: el.querySelector('.tq-groups'), centre, large: el.querySelector('.tq-large'), words: el.querySelector('.tq-words'), commands: el.querySelector('.tq-commands') };
+  T.parts = { top: el.querySelector('.tq-top'), groups: el.querySelector('.tq-groups'), centre, large: el.querySelector('.tq-large'), under: el.querySelector('.tq-under'), words: el.querySelector('.tq-words'), commands: el.querySelector('.tq-commands') };
 }
 
 function layoutOf(W, H) {
@@ -335,6 +354,8 @@ function draw() {
   T.touched = new Set();
   T.lists = listsOf();
   T.list = T.lists.find((l) => l.key === T.open) ?? null;
+  T.shots = shotsNow();
+  T.shot = clamp(T.shot, 0, Math.max(0, (T.shots?.length ?? 0) - 1));
   T.chosen = clamp(T.chosen, 0, Math.max(0, (T.list?.items?.length ?? 0) - 1));
   // The example in hand is one of those read; with fewer than two there is no strip to be in.
   const n = examplesOf(chosenConcept()).length;
@@ -353,31 +374,46 @@ function draw() {
 // A button that keeps the keys where they are when pressed with the pointer.
 const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
 
-function groupsData() {
-  const row = (l) => ({ key: l.key, text: l.title, count: l.count });
-  const at = T.lists.findIndex((l) => l.key === 'checks');
-  const loose = (at < 0 ? T.lists : T.lists.slice(0, at)).map(row);
-  const rules = at < 0 ? [] : T.lists.slice(at);
-  return { loose, sections: rules.length ? [{ key: 'rules', heading: 'Rules', rows: rules.map(row) }] : [], chosen: T.list?.key ?? null };
+function groupsData(whole = true) {
+  const loose = T.lists.map((l) => ({ key: l.key, text: l.title, count: l.count }));
+  const sections = T.concepts ? T.rules.sections() : [];
+  return { loose, sections: whole ? sections : sections.map((s) => (s.key === T.section || sections.length === 1 ? T.rules.window(s, T.open) : s)), open: T.section, chosen: T.open };
+}
+function pressGroup(next) {
+  if (T.rules.page(next.row)) { draw(); return; }
+  if (next.row === NEW) { writeRule(); return; }
+  if (next.row != null) { openGroup(next.row, next.open); return; }
+  if (next.open !== undefined) { T.section = next.open; draw(); }
 }
 function drawGroups(lay) {
   const box = T.parts.groups;
-  const list = groupsList(groupsData(), (next) => { if (next.row) openGroup(next.row); }, { label: 'Groups' });
+  const data = groupsData(false);
+  const list = groupsList(data, pressGroup, { label: 'Groups' });
+  // At the end of a rule's row: how many shots break it as the film stands, in the red-orange of a
+  // fault; or that he dropped it.
+  for (const r of data.sections.flatMap((s) => s.rows)) if (r.broken || r.word) list.querySelector(`.grp-row[data-row="${CSS.escape(r.key)}"]`)?.append(h('span', { class: r.broken ? 'tq-broken' : 'tq-word', text: r.broken ?? r.word }));
   if (T.said) list.prepend(h('p', { class: 'tq-said', text: T.said }));
+  const at = box.scrollTop;
   box.replaceChildren(list);
+  box.scrollTop = at;
   Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
 }
 
+// ---------- the middle: the open group's techniques, or the shots that break a rule ----------
 
 function drawCentre(lay) {
   const box = T.parts.centre;
   Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px` });
   const list = T.list;
-  const show = !list ? 'nothing' : list.rule ? 'rules' : !list.items.length ? 'none' : list.pictures ? 'tiles' : 'words';
+  const rule = isRule(T.open);
+  // While a rule's shots are being read the middle stays as it was.
+  if (rule && !T.shots && box.dataset.rule === T.open) return;
+  const show = rule ? (T.shots?.length ? 'tiles' : 'rule') : !list ? 'nothing' : !list.items.length ? 'none' : list.pictures ? 'tiles' : 'words';
+  if (rule) box.dataset.rule = T.open; else delete box.dataset.rule;
   // Another group, or another way of showing it: from the top, with nothing of the last.
-  const what = `${show} ${list?.key ?? ''}`;
+  const what = `${show} ${list?.key ?? T.open}`;
   if (T.drawn !== what) {
     T.drawn = what;
     T.cells.clear();
@@ -388,7 +424,8 @@ function drawCentre(lay) {
   if (show === 'tiles') drawTiles();
   else if (show === 'words') drawWords(box, list);
   else if (show === 'none') box.replaceChildren(h('p', { class: 'tq-plain', 'data-none': list.key, text: list.none }));
-  else if (show === 'rules') drawRules(box, list.rule);
+  else if (show === 'rule') drawNoShots(box);
+  else if (show === 'nothing') box.replaceChildren();
   // Longer than its box: it fades at its foot, with room under its last line to scroll it clear
   // of the fade (techniques.css). What fits is shown whole, with no fade.
   const last = box.lastElementChild;
@@ -396,10 +433,14 @@ function drawCentre(lay) {
   fadeHead(box);
 }
 
-function tileSize(c, cw) {
-  const ex = pictureExample(c);
-  return ex ? sizeIn(cw, shapeOf(T.clips.get(ex.asset))) : [cw, cw];
+// What the middle's pictures are: the open group's techniques, or the shots of the chosen rule
+function tilesNow() {
+  if (!isRule(T.open)) return { head: null, at: T.chosen, pick: choose, all: T.list.items.map((c) => ({ id: c.id, name: labelFor(c), ex: pictureExample(c) })) };
+  const { would } = T.rules.evidence(T.open);
+  return { head: would ? 'Shots that would break this rule' : 'Shots that break this rule', at: T.held ? T.shot : -1, pick: takeShot, all: T.shots.map((s) => ({ id: s.id, name: s.length, of: s.of, version: s.version, says: `Shot ${s.shot} of ${s.of}`, ex: pictured(s) ? s : null })) };
 }
+// A small picture: at the shape of the clip it comes from; the whole square place for one with none.
+const tileSize = (t, cw) => (t.ex ? sizeIn(cw, shapeOf(T.clips.get(t.ex.asset))) : [cw, cw]);
 // A name's width in one line as the page draws it under a picture: measured once in a hidden label
 // of the same style (techniques.css).
 const widths = new Map();
@@ -411,20 +452,31 @@ function widthOf(text) {
   widths.set(text, w);
   return w;
 }
-function rowsOf(items, cols, cw) {
+// The rows of pictures, each { i, n, top, y, tall, end }: its first item and how many, where its
+function rowsOf(items, cols, cw, from) {
   const rows = [];
-  let y = 8;
-  for (let i = 0; i < items.length; i += cols) {
-    const two = items.slice(i, i + cols).some((c) => widthOf(labelFor(c)) > cw);
-    const pitch = cw + GAP + NAME_TOP + NAME_LINE * (two ? 2 : 1);
-    rows.push({ y, pitch });
-    y += pitch;
+  let y = from;
+  for (let i = 0; i < items.length;) {
+    const { of, version } = items[i];
+    let n = 1;
+    while (n < cols && i + n < items.length && items[i + n].version === version) n++;
+    const row = items.slice(i, i + n);
+    const named = of && items[i - 1]?.version !== version;
+    const top = y;
+    if (named) y += (i ? GAP : 0) + NAME_LINE + GAP;
+    const tall = of ? Math.max(...row.map((t) => tileSize(t, cw)[1])) : cw;
+    const lines = row.some((t) => widthOf(t.name) > cw) ? 2 : row.some((t) => t.name) ? 1 : 0;
+    const end = y + tall + (lines ? NAME_TOP + NAME_LINE * lines : 0) + GAP;
+    rows.push({ i, n, of: named ? of : null, top, y, tall, end });
+    i += n;
+    y = end;
   }
   return rows;
 }
+const rowAt = (i) => T.rows.find((r) => i < r.i + r.n);
 // How far the middle is scrolled to rest on a whole row with `least` scrolled away: the first
 // row's start at or past it.
-const restAt = (rows, least) => (rows.find((r) => r.y - 8 >= least)?.y ?? least + 8) - 8;
+const restAt = (rows, least) => (rows.find((r) => r.top - 8 >= least)?.top ?? least + 8) - 8;
 
 // The techniques as the Breakdown draws its things: only the rows in view in the page (so only they
 // ask for a picture), each picture at its own shape with its foot on the row's line and its name
@@ -432,46 +484,61 @@ const restAt = (rows, least) => (rows.find((r) => r.y - 8 >= least)?.y ?? least 
 function drawTiles() {
   const box = T?.parts.centre;
   if (!box || box.dataset.show !== 'tiles') return;
-  const items = T.list.items;
+  const { head, at, all: items } = tilesNow();
   const { cols, cw } = T.lay;
+  // Under their version's name shots stand on its left edge; a technique in the middle of its place.
+  const inset = (t, pw) => (t.of ? 0 : (cw - pw) / 2);
   const space = box.firstChild ?? box.appendChild(h('div', { class: 'tq-space' }));
-  const rows = rowsOf(items, cols, cw);
+  let said = space.querySelector(':scope > .tq-kind');
+  if (head && !said) said = space.appendChild(h('p', { class: 'tq-kind' }));
+  if (said) said.textContent = head ?? '';
+  const rows = rowsOf(items, cols, cw, head ? 8 + KIND_H + GAP : 8);
   T.rows = rows;
+  T.tileAt = at;
   // As tall as its rows; taller than the box, as tall as lets the last row be scrolled clear of
   // the fade with a whole row at the top (the page adds FADE under it, techniques.css).
-  const tall = rows.at(-1).y + rows.at(-1).pitch - GAP;
+  const tall = rows.at(-1).end - GAP;
   space.style.height = `${tall > box.clientHeight ? restAt(rows, tall + FADE - box.clientHeight) + box.clientHeight - FADE : tall}px`;
   const want = new Set();
-  rows.forEach((row, r) => {
-    if (row.y + row.pitch <= box.scrollTop || row.y >= box.scrollTop + box.clientHeight) return;
-    for (let k = 0; k < cols; k++) {
-      const i = r * cols + k;
+  const names = [];
+  rows.forEach((row) => {
+    if (row.end <= box.scrollTop || row.top >= box.scrollTop + box.clientHeight) return;
+    if (row.of) names.push(h('p', { class: 'tq-of', style: { top: `${row.y - GAP - NAME_LINE}px` }, text: row.of }));
+    for (let k = 0; k < row.n; k++) {
+      const i = row.i + k;
       const c = items[i];
-      if (!c) break;
       want.add(c.id);
       let el = T.cells.get(c.id);
       if (!el) {
-        el = h('div', { class: 'tq-cell', 'data-id': c.id }, h('div', { class: 'tq-pic' }), h('span', { class: 'tq-cell-name', text: labelFor(c) }));
-        el.addEventListener('click', () => choose(T.list.items.findIndex((x) => x.id === c.id)));
+        el = h('div', { class: 'tq-cell', 'data-id': c.id, 'aria-label': c.says ?? null }, h('div', { class: 'tq-pic' }), h('span', { class: 'tq-cell-name', text: c.name }));
+        el.addEventListener('mousedown', (ev) => ev.preventDefault());
+        el.addEventListener('click', () => { const now = tilesNow(); now.pick(now.all.findIndex((x) => x.id === c.id)); });
         T.cells.set(c.id, el);
       }
-      Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${row.y}px)`, width: `${cw}px`, height: `${row.pitch - GAP}px` });
+      Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${row.y}px)`, width: `${cw}px`, height: `${row.end - GAP - row.y}px` });
       const [pic, name] = el.children;
       const [pw, ph] = tileSize(c, cw);
-      const got = examplePicture(`tile:${c.id}`, pictureExample(c), 'tiles');
+      const got = examplePicture(`tile:${c.id}`, c.ex, 'tiles');
       setPicture(pic, pw, ph, got.img, stillState(got.key));
-      Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-      name.style.top = `${cw + NAME_TOP}px`;
-      el.classList.toggle('chosen', i === T.chosen);
+      Object.assign(pic.style, { left: `${inset(c, pw)}px`, top: `${row.tall - ph}px` });
+      name.style.top = `${row.tall + NAME_TOP}px`;
+      if (name.textContent !== c.name) name.textContent = c.name;
+      name.classList.toggle('left', !!c.of);
+      el.classList.toggle('chosen', i === at);
       if (el.parentNode !== space) space.append(el);
     }
   });
   for (const [id, el] of T.cells) if (!want.has(id)) { el.remove(); T.cells.delete(id); }
+  for (const el of space.querySelectorAll(':scope > .tq-of')) el.remove();
+  space.append(...names);
   // The chosen mark: four corner marks round the chosen picture, as in the Library.
   const mark = space.querySelector(':scope > .tq-mark') ?? space.appendChild(h('div', { class: 'tq-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k }))));
-  const [pw, ph] = tileSize(items[T.chosen], cw);
-  const x = 8 + (T.chosen % cols) * (cw + GAP) + (cw - pw) / 2;
-  const y = rows[Math.floor(T.chosen / cols)].y + cw - ph;
+  mark.hidden = at < 0;
+  if (at < 0) return;
+  const [pw, ph] = tileSize(items[at], cw);
+  const row = rowAt(at);
+  const x = 8 + (at - row.i) * (cw + GAP) + inset(items[at], pw);
+  const y = row.y + row.tall - ph;
   Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
 }
 
@@ -525,10 +592,11 @@ function drawWords(box, list) {
 function reveal() {
   const box = T.parts.centre;
   if (box.dataset.show === 'tiles') {
-    const row = T.rows[Math.floor(T.chosen / T.lay.cols)];
-    const under = row.y + row.pitch - GAP + FADE - box.clientHeight;
+    if (T.tileAt < 0) return;
+    const row = rowAt(T.tileAt);
+    const under = row.end - GAP + FADE - box.clientHeight;
     // Clear of the fade at the head once scrolled; the first row at the top unscrolled.
-    if (row.y < box.scrollTop + FADE) box.scrollTop = row.y <= 8 ? 0 : row.y - FADE;
+    if (row.top < box.scrollTop + FADE) box.scrollTop = row === T.rows[0] ? 0 : row.top - FADE;
     else if (under > box.scrollTop) box.scrollTop = restAt(T.rows, under);
     return;
   }
@@ -547,25 +615,15 @@ function reveal() {
   }
 }
 
-const KIND_WORDS = { pick: 'picks', rejection: 'rejections', rule: 'rules', correction: 'corrections', reversal: 'reversals', note: 'notes' };
-function rulesOf(kind) {
-  if (kind === 'checks') {
-    if (!T.checks) return { lines: [], none: 'Your checks could not be read.' };
-    return {
-      lines: T.checks.map((c) => ({ text: c.text || cap(c.says), pale: c.status && c.status !== 'standing' ? (c.status === 'widened' ? 'widened' : 'retired') : null })),
-      none: 'No checks yet.',
-    };
-  }
-  if (!T.suggestions) return { lines: [], none: 'Suggestions could not be read.' };
-  return {
-    lines: T.suggestions.map((s) => ({ text: `${s.count} of your ${KIND_WORDS[s.kind] ?? 'choices'} on ${String(s.topic ?? '').replace(/[-_]/g, ' ')} agree`, pale: s.check ? 'could be a check' : null })),
-    none: 'No suggestions yet.',
-  };
-}
-function drawRules(box, kind) {
-  const { lines, none } = rulesOf(kind);
-  if (!lines.length) { box.replaceChildren(h('p', { class: 'tq-plain', 'data-none': kind, text: none })); return; }
-  box.replaceChildren(h('div', { class: 'tq-lines', style: { width: `${T.lay.grid.w}px` } }, ...lines.map((l) => h('p', { class: 'tq-rule' }, h('span', { class: 'tq-rule-text', text: l.text }), l.pale ? h('span', { class: 'tq-rule-pale', text: l.pale }) : null))));
+// A rule no shot breaks: one pale line in their place. One nothing has measured says nothing here;
+// its facts do.
+function drawNoShots(box) {
+  const x = T.rules.find(T.open);
+  const { would, shots, read } = T.rules.evidence(T.open);
+  const r = !would && x?.kind === 'rule' ? x.item : null;
+  const line = !shots || !read ? null
+    : r?.checked.length && !r.broken.length && r.kept ? 'No shot breaks it.' : null;
+  box.replaceChildren(...(line ? [h('p', { class: 'tq-plain', 'data-none': 'rule', text: line })] : []));
 }
 
 // ---------- the right box: the example large, then the technique ----------
@@ -587,8 +645,10 @@ function stripOf(exs, from, room, upright) {
 }
 
 function drawRight(lay, H) {
+  if (isRule(T.open)) return drawRule(lay);
+  T.rules.draw(T.el, {});
   const P = T.parts;
-  const list = T.list;
+  P.under.hidden = true;
   const c = chosenConcept();
   const exs = examplesOf(c);
   const ex = shownExample();
@@ -601,16 +661,8 @@ function drawRight(lay, H) {
   const ww = upright ? rw - uph * a - 32 : rw;
   const kids = [];
   const dl = h('dl', { class: 'tq-rows' });
-  const put = (k, v, id, pale = false) => dl.append(h('dt', { text: k }), h('dd', { class: pale ? 'tq-pale-v' : '', 'data-row': id, text: v }));
-  if (list?.rule) {
-    const rules = list.rule === 'checks' ? T.checks : T.suggestions;
-    if (list.rule === 'checks') {
-      const standing = (rules ?? []).filter((x) => x.status === 'standing').length;
-      put('Standing', rules ? String(standing) : 'Not read', 'standing', !rules);
-      put('Retired', rules ? String(rules.length - standing) : 'Not read', 'retired', !rules);
-    } else put('Waiting', rules ? String(rules.length) : 'Not read', 'waiting', !rules);
-    kids.push(h('p', { class: 'tq-name', text: list.title }), dl);
-  } else if (c) {
+  const put = (k, v, id) => dl.append(h('dt', { text: k }), h('dd', { 'data-row': id, text: v }));
+  if (c) {
     kids.push(h('p', { class: 'tq-name', text: labelFor(c) }));
     if (c.definition) kids.push(h('p', { class: 'tq-def', text: String(c.definition) }));
     if (exs.length) {
@@ -637,7 +689,7 @@ function drawRight(lay, H) {
     kids.push(dl);
   }
   P.words.replaceChildren(...kids);
-  P.words.dataset.id = list?.rule ? list.key : c?.id ?? '';
+  P.words.dataset.id = c?.id ?? '';
   // No example with a picture: the words start at the top of the box.
   if (!ex) {
     P.large.style.display = 'none';
@@ -656,14 +708,55 @@ function drawRight(lay, H) {
     wy = lay.top + ph + 24;
   }
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
-  P.large.style.display = '';
-  Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
+  drawLarge(lay, ex, ph * a, ph);
+}
+function drawLarge(lay, ex, w, ph, y = lay.top) {
+  const { large } = T.parts;
+  large.style.display = '';
+  Object.assign(large.style, { left: `${lay.right.x}px`, top: `${y}px` });
   const got = examplePicture('large', ex, 'strip');
-  setPicture(P.large, ph * a, ph, got.img, stillState(got.key));
+  setPicture(large, w, ph, got.img, stillState(got.key));
   // What plays stands over the picture.
   const video = T.play?.el;
-  if (video && video.parentNode !== P.large) P.large.append(video);
-  P.large.dataset.asset = ex.asset;
+  if (video && video.parentNode !== large) large.append(video);
+  large.dataset.asset = ex.asset;
+}
+
+// the same for every shot of the rule, so stepping through them moves no word.
+function drawRule(lay) {
+  const P = T.parts;
+  const x = T.rules.find(T.open);
+  const ex = shownExample();
+  const rw = lay.right.r - lay.right.x;
+  const r = x?.kind === 'rule' ? x.item : null;
+  const kids = [];
+  if (r) {
+    const dl = h('dl', { class: 'tq-rows' });
+    for (const [k, v, id, long] of T.rules.facts(r)) dl.append(h('dt', { text: k }), h('dd', { class: long ? 'tq-long' : '', 'data-row': id, text: v }));
+    kids.push(h('p', { class: 'tq-name tq-long', text: r.text }), dl);
+  }
+  P.words.replaceChildren(...kids);
+  P.words.dataset.id = T.open;
+  Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px`, maxHeight: '' });
+  const tall = T.rules.draw(T.el, { x: lay.right.x, w: Math.min(PANEL_WIDE, rw), top: lay.top, bottom: lay.bottom, calm: calmNow() });
+  const words = r ? P.words.scrollHeight : 0;
+  const room = lay.bottom - lay.top - (words ? words + 24 : 0) - (tall ? tall + 24 : 0) - SHOT_LINE;
+  const box = Math.min(room, (rw * 9) / 16);
+  const shown = !!ex && box >= SHOT_LEAST;
+  if (shown) {
+    const a = shapeOf(T.clips.get(ex.asset));
+    const ph = Math.min(box, rw / a);
+    const y = lay.top + (words ? words + 24 : 0);
+    drawLarge(lay, ex, ph * a, ph, y);
+    P.under.textContent = `Shot ${ex.shot} of ${ex.of}, ${seconds(ex.to_s - ex.from_s)}`;
+    Object.assign(P.under.style, { left: `${lay.right.x}px`, top: `${y + ph + NAME_TOP}px`, width: `${rw}px` });
+  } else {
+    P.large.style.display = 'none';
+    P.large.replaceChildren();
+    delete P.large.dataset.asset;
+  }
+  P.under.hidden = !shown;
+  P.words.style.maxHeight = `${Math.max(0, lay.bottom - lay.top - (tall ? tall + 24 : 0))}px`;
 }
 
 // ---------- play ----------
@@ -714,14 +807,28 @@ function take(i) {
   T.focus = 'strip';
   draw();
 }
+// A shot of the chosen rule taken in hand.
+function takeShot(i) {
+  if (i < 0 || !T.shots?.length) return;
+  if (i !== T.shot || !T.held) { T.shot = i; T.held = true; stopPlay(); }
+  draw();
+  reveal();
+}
 function step(d) {
+  if (isRule(T.open)) return takeShot(T.held ? clamp(T.shot + d, 0, (T.shots?.length ?? 1) - 1) : 0);
   if (T.focus === 'strip') return take(clamp(T.cell + d, 0, examplesOf(chosenConcept()).length - 1));
-  const n = T.list && !T.list.rule ? T.list.items.length : 0;
+  const n = T.list?.items.length ?? 0;
   if (n) choose(clamp(T.chosen + d, 0, n - 1));
 }
-function openGroup(key) {
-  if (key === T.open || !T.lists.some((l) => l.key === key)) return;
+// Another group opened in the middle, its first technique chosen; or a rule, its first shot in hand.
+function openGroup(key, section = T.section) {
+  if (key === T.open || !(T.lists.some((l) => l.key === key) || T.rules.find(key))) return;
   T.open = key;
+  T.section = section;
+  T.shot = 0;
+  // While something is to be answered no shot is in hand until he takes one: the panel stands alone.
+  T.held = !key.startsWith('s:');
+  T.rules.choose(isRule(key) ? key : null);
   T.chosen = 0;
   T.cell = 0;
   T.focus = 'tiles';
@@ -732,7 +839,39 @@ function openGroup(key) {
 }
 function stepGroup(d) {
   const to = groupsStep(groupsData(), d);
-  if (to) openGroup(to.row);
+  if (to) openGroup(to.row, to.open);
+}
+// The panel for a new rule, or for the rule that is chosen; what was chosen before is come back to.
+function writeRule() {
+  if (T.rules.busy()) return;
+  stopPlay();
+  if (T.open !== NEW) T.back = [T.open, T.section];
+  T.open = NEW;
+  T.focus = 'tiles';
+  T.shot = 0;
+  T.held = false;
+  T.rules.choose(NEW);
+  draw();
+}
+function changeRule() {
+  if (T.rules.find(T.open)?.kind !== 'rule') return;
+  T.rules.write(T.open);
+  draw();
+}
+// A panel that stands for as long as its row is chosen: a suggestion to answer, or one dropped.
+const standing = (panel) => panel?.mode === 'take' || panel?.mode === 'dropped';
+function leavePanel() {
+  T.rules.close();
+  if (T.open === NEW) goRule(T.back?.[0], T.back?.[1]);
+  else draw();
+}
+// To a rule, a suggestion or a group by its name, its section open; with none, to the first of the
+// techniques.
+function goRule(key, section) {
+  const to = key && (T.rules.find(key) || T.lists.some((l) => l.key === key)) ? key : 'found';
+  T.open = null;
+  openGroup(to, section ?? T.rules.sections().find((s) => s.rows.some((r) => r.key === to))?.key ?? T.section);
+  if (!T.open) { T.open = to; draw(); }
 }
 // Return steps into the strip, where there is more than one example to step through.
 function enter() {
@@ -741,7 +880,22 @@ function enter() {
 
 // ---------- commands and keys ----------
 
+// What can be done with a rule: while the field has the keys, only its own two.
+function ruleCommands() {
+  const { panel } = T.rules;
+  const x = T.rules.find(T.open);
+  if (panel?.typing) return [panel.text && { id: 'done', keys: ['Return'], label: 'Then 1 or 2' }, { id: 'back', keys: ['Esc'], label: 'Back' }];
+  const shots = T.shots?.length > (T.held ? 1 : 0) && { id: 'step', keys: ['←', '→'], label: 'Shots' };
+  const ex = shownExample();
+  const playing = ex && T.parts.large.style.display !== 'none' && T.clips.get(ex.asset)?.url && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
+  if (panel && !standing(panel)) return [shots, { id: 'words', keys: ['/'], label: panel.mode === 'new' ? 'Words' : 'Other words' }, { id: 'back', keys: ['Esc'], label: 'Back' }];
+  const rules = { id: 'groups', keys: ['↑', '↓'], label: 'Rules' };
+  if (panel?.mode === 'take') return [rules, shots, playing, { id: 'words', keys: ['/'], label: 'Your words' }];
+  if (panel) return [rules, { id: 'new', keys: ['N'], label: 'New rule' }];
+  return [rules, shots, x && { id: 'change', keys: ['Return'], label: 'Change or drop rule' }, playing || { id: 'new', keys: ['N'], label: 'New rule' }];
+}
 function drawCommands(lay) {
+  if (isRule(T.open)) { frameBar(T.parts.commands, lay.fr, ruleCommands().filter(Boolean), command); return; }
   const c = chosenConcept();
   const ex = shownExample();
   const playing = ex && T.clips.get(ex.asset)?.url && { id: 'play', keys: ['Space'], label: T.play ? 'Stop' : 'Play' };
@@ -752,7 +906,7 @@ function drawCommands(lay) {
       c && { id: 'step', keys: ['←', '→'], label: 'Techniques' },
       examplesOf(c).length > 1 && { id: 'examples', keys: ['Return'], label: 'Examples' },
       playing,
-      T.play && { id: 'back', keys: ['Esc'], label: 'Back' },
+      T.play ? { id: 'back', keys: ['Esc'], label: 'Back' } : !T.list?.pictures && { id: 'new', keys: ['N'], label: 'New rule' },
     ];
   frameBar(T.parts.commands, lay.fr, cmds.filter(Boolean), command);
 }
@@ -762,9 +916,17 @@ function command(id) {
   if (id === 'examples') return enter();
   if (id === 'play') return play();
   if (id === 'back') return escape();
+  if (id === 'new') return writeRule();
+  if (id === 'change') return changeRule();
+  if (id === 'words') return T.rules.edit();
+  if (id === 'done') return T.rules.done();
 }
 function escape() {
   if (T.play) { stopPlay(); draw(); return; }
+  if (T.rules.panel && (!standing(T.rules.panel) || T.rules.panel.typing || T.rules.panel.text)) {
+    if (standing(T.rules.panel)) { T.rules.choose(T.open); draw(); } else leavePanel();
+    return;
+  }
   if (T.focus === 'strip') { T.focus = 'tiles'; draw(); return; }
   closeTechniques();
 }
@@ -774,6 +936,16 @@ function onKey(ev) {
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
+  // While he types every key is the field's, but Return and Escape.
+  if (T.rules.typing()) {
+    if (ev.isComposing || !['Enter', 'Escape'].includes(k)) return;
+    ev.preventDefault();
+    if (k === 'Escape') escape(); else T.rules.done();
+    return;
+  }
+  if (k === '/' && isRule(T.open) && T.rules.panel?.mode !== 'dropped') { ev.preventDefault(); if (!T.rules.panel) T.rules.write(T.open); T.rules.edit(); return; }
+  if (T.rules.panel && /^[1-3]$/.test(k)) { ev.preventDefault(); if (!ev.repeat) T.rules.answer(Number(k)); return; }
+  if (k.toLowerCase() === 'n' && !ev.shiftKey && T.focus !== 'strip' && T.concepts && !T.rules.failed) { ev.preventDefault(); writeRule(); return; }
   if (!['Escape', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   ev.preventDefault();
   if (k === 'Escape') return escape();
@@ -784,5 +956,6 @@ function onKey(ev) {
   if (T.focus === 'strip') return;
   if (k === 'ArrowUp') return stepGroup(-1);
   if (k === 'ArrowDown') return stepGroup(1);
+  if (isRule(T.open)) return T.rules.panel ? undefined : changeRule();
   enter();
 }

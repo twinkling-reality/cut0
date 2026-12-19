@@ -57,6 +57,22 @@
 // was there, where it stood and how long. A shot of the film in hand says its change in the exact word. What he
 // version of cut0's own, one with no version before, and one where nothing changed are as they
 // always were.
+//
+// What he decides here (kept.js says how each is read and said), on a version cut0 keeps under an id
+// of its own ("b12"); nothing of it is on any other, and a film with none of it is as it was but for
+// the one new command. One key for "this stays", whatever is in hand, one press and no question back,
+// the same key undoes it:
+//   K, a shot of the film in hand   keeps it: the word "Kept" after its time; again lets it go
+//   K, no shot in hand              locks the part as it stands in this version: the word "Locked"
+//                                   beside the version's name in the left list; again unlocks it
+//   B, a gone shot in hand          opens the one panel (chapters-ask.js) with what will be sent;
+//                                   Return sends it, and until then nothing is; the shot's word is
+//                                   then "Gone, asked back" and B takes the ask back
+// Which shots hold a kept one is the engine's to say (owner_kept), and so is what a version breaks
+// (the read's `keeps`): a kept shot that is gone stands first among the gone, "Gone, kept"; one cut
+// An act is shown at once and sent; refused, the word goes away again and cut0's own line says why.
+// The live stream says nothing of a keep or a lock, so they are read again after each act, and when
+// the page comes back into view.
 import { h } from './view.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -64,6 +80,8 @@ import { fadeHead } from './fade.js';
 import { normalize, inFilm, currentOf } from './model.js';
 import { setPicture } from './picture.js';
 import { shotsAsk, dayOf } from './chapters.js';
+import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
+import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, lockWords, askFor, receiverOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
@@ -99,8 +117,11 @@ const span = (t) => {
 };
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 const NO_REASON = 'No reason recorded';
+// The facts whose value is cut after two lines: those that hold a name or an agent's words.
+const TWO_LINES = new Set(['lost', 'kept', 'asked', 'waits', 'answer', 'locked']);
 // Where a tile says its time, for a shot the read gives no time for.
 const NO_TIME = 'No time';
+const ASKED_BACK = 'Gone, asked back';
 // A shot the read places in the film: both of its times, the end not before the start.
 const timedShot = (x) => num(x?.film_in_s) != null && num(x?.film_out_s) != null && x.film_out_s >= x.film_in_s;
 // What the engine gives in place of a line or a reason it keeps back until the owner picks
@@ -168,7 +189,9 @@ function extrasOf(read) {
         // `time`: when the version was made, which the read gives on every version.
         // `by`: who made it, as the page names them: the role's name of the lane that made it,
         // else no one (story.mjs byOf: lane, role, name). A lane's own name is never shown: it
-        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: plain(o?.by?.name), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
+        // is the machine's word for an agent, not a name. `lane`: which chat that is, to tell
+        // whether it is still there to hear him; none for a version read from a folder.
+        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: plain(o?.by?.name), lane: f ? null : plain(o?.by?.lane), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
         for (const k of [o?.id, o?.branch, o?.version]) if (typeof k === 'string') by.set(k, x);
       }
     }
@@ -239,6 +262,18 @@ export async function openShots({ api, project, title, version = null, part = nu
     // The version's movie: its element by the preview's address, and whether it is on and paused.
     video: null, movie: null, raf: 0,
     labels: null, listed: false,
+    // What he keeps and has locked, and the shots he asked back that are still open, as last read;
+    // the chats there are, read when one is asked for; the name of each lane the story gives one.
+    keeps: { kept: [], locked: [] }, asks: [], lanes: null, names: new Map(), keptAsk: 0,
+    // His acts not landed yet, each shown as done, by what it is on; they are sent one after another.
+    doing: new Map(), acts: Promise.resolve(),
+    // Why the last act was not done, until he does or chooses something else. The name of the
+    // version a part was locked as before he locked it here, by its part, while the page is open.
+    refusal: null, moved: new Map(),
+    // The shots reads that an act of his may have changed since, and how often each was asked.
+    stale: new Set(), asked: new Map(),
+    // The panel (chapters-ask.js reads these names), and whether anything was changed here.
+    ask: { on: false, mode: 'ask', text: '', at: 0, line: null }, changed: false,
     // The stills asked and kept for this view (grid.js).
     k: stillsKeeper(api, () => draw()),
   };
@@ -248,12 +283,12 @@ export async function openShots({ api, project, title, version = null, part = nu
   build();
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
+  document.addEventListener('visibilitychange', onShown);
   draw();
+  readKept();
   const read = story ?? await api.read(`/api/board/story?${new URLSearchParams({ project })}`).catch(() => null);
   if (R !== me) return;
-  me.film = read ? normalize(read) : null;
-  me.extras = extrasOf(read);
-  me.parts = partsOf(me.film, read);
+  takeStory(read);
   const all = me.parts.flatMap((p) => p.rows);
   const asked = typeof version === 'string' && version ? all.find((r) => r.v.branch === version || r.v.id === version)
     : typeof part === 'string' ? me.parts.find((p) => p.node.id === part)?.rows.find((r) => r.film) : null;
@@ -261,9 +296,38 @@ export async function openShots({ api, project, title, version = null, part = nu
   if (first) pickRow(first.key);
   else draw();
 }
+function takeStory(read) {
+  R.film = read ? normalize(read) : null;
+  R.extras = extrasOf(read);
+  R.names = new Map([...R.extras.values()].filter((x) => x.lane && x.by).map((x) => [x.lane, x.by]));
+  R.parts = partsOf(R.film, read);
+}
+// The film's read, taken again while the page is open (the film screen has the live stream): a new
+// version stands in the list, and what is in hand stays in hand while the film still has it.
+export function storyShots(read) {
+  if (!R?.film || !read) return;
+  const was = here()?.node.id;
+  takeStory(read);
+  R.stale = new Set(R.reads.keys());
+  readKept();
+  if (here()) { readShots(here().ask); draw(); return; }
+  const all = R.parts.flatMap((p) => p.rows);
+  const to = all.find((r) => r.node.id === was && r.film) ?? all.find((r) => r.film) ?? all[0];
+  if (to) pickRow(to.key);
+  else draw();
+}
+// The page back in view: what he keeps, what waits, who is there and the version in hand, again.
+function onShown() {
+  if (document.hidden || !R) return;
+  R.stale = new Set(R.reads.keys());
+  R.lanes = null;
+  readKept();
+  readShots(here()?.ask);
+}
 
 export function closeShots() {
   if (!R) return;
+  R.ask.on = false;
   stopMovie();
   dropVideo();
   R.k.stop();
@@ -271,11 +335,12 @@ export function closeShots() {
   soon = 0;
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
+  document.removeEventListener('visibilitychange', onShown);
   R.el?.remove();
   document.getElementById('board')?.removeAttribute('aria-hidden');
   const was = R;
   R = null;
-  was.closed();
+  was.closed(was.changed);
 }
 
 function styled() {
@@ -300,11 +365,11 @@ function build() {
     else drawSoon();
   }, { passive: true });
   list.addEventListener('wheel', () => { if (R) R.fresh = 0; }, { passive: true });
-  el.append(h('header', { class: 'sv-top' }), h('div', { class: 'sv-groups scroll-fade' }), list, h('div', { class: 'sv-large' }), h('div', { class: 'sv-words' }), h('div', { class: 'sv-commands' }));
+  el.append(h('header', { class: 'sv-top' }), h('div', { class: 'sv-groups scroll-fade' }), list, h('div', { class: 'sv-large' }), h('div', { class: 'sv-words' }), h('div', { class: 'sv-commands' }), h('div', { class: 'chapters sv-ask' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   R.el = el;
-  R.parts_ = { top: el.querySelector('.sv-top'), groups: el.querySelector('.sv-groups'), list, large: el.querySelector('.sv-large'), words: el.querySelector('.sv-words'), commands: el.querySelector('.sv-commands') };
+  R.parts_ = { top: el.querySelector('.sv-top'), groups: el.querySelector('.sv-groups'), list, large: el.querySelector('.sv-large'), words: el.querySelector('.sv-words'), commands: el.querySelector('.sv-commands'), ask: el.querySelector('.sv-ask') };
 }
 
 // ---------- the shots read ----------
@@ -313,11 +378,16 @@ function build() {
 // the ones the read gives no time for, in the order the read lists them (the file's). Its count
 // and its length as the read says them; where it says no length, the length of its shots when
 // every one has a time, else none: it is not known.
+// Read again only where something he did may have changed it (R.stale); what was read stands until
+// the new answer is there, and stays when that read fails.
 function readShots(ask) {
-  if (!ask || R.reads.has(ask)) return;
-  R.reads.set(ask, null);
+  if (!ask || (R.reads.has(ask) && !R.stale.has(ask))) return Promise.resolve();
+  R.stale.delete(ask);
+  if (!R.reads.has(ask)) R.reads.set(ask, null);
   const me = R;
-  me.api.read(`/api/board/shots?${ask}`).then((s) => {
+  const n = (me.asked.get(ask) ?? 0) + 1;
+  me.asked.set(ask, n);
+  return me.api.read(`/api/board/shots?${ask}`).then((s) => {
     const all = (Array.isArray(s?.shots) ? s.shots : []).filter((x) => x && typeof x === 'object');
     const timed = all.filter(timedShot).sort((a, b) => a.film_in_s - b.film_in_s || (num(a.index) ?? 0) - (num(b.index) ?? 0));
     const list = [...timed, ...all.filter((x) => !timedShot(x))];
@@ -330,16 +400,48 @@ function readShots(ask) {
     // Where the version's first shot stands in its part and how far into the part its movie
     // begins, when the read says (a version picked up from a work folder, placed by its frames).
     const start = num(s?.start_s);
-    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since: sinceOf(s) };
-  }, () => false).then((x) => {
-    if (R !== me) return;
+    // What it breaks of what he keeps, on a version cut0 keeps under an id of its own: the gone
+    // shots with the kept ones first, the kept ones it cuts short, the locked part it changes.
+    const since = sinceOf(s);
+    const gone = goneOf(since?.removed ?? [], s?.keeps?.broken, since?.before.keys ?? [], likedOf);
+    const more = gone.length - (since?.removed.length ?? 0);
+    const counts = since ? { ...since.counts, gone: since.counts.gone + more } : { gone: more, new: 0, changed: 0 };
+    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since, gone, counts, shorter: shorterOf(s?.keeps?.broken), lock: lockBroken(s?.keeps) };
+  }, () => me.reads.get(ask) || false).then((x) => {
+    if (R !== me || me.asked.get(ask) !== n) return;
+    const mine = here()?.ask === ask;
+    const g = mine ? goneHere()[me.goneAt] : null;
     me.reads.set(ask, x);
+    // The shot in hand stays in hand: a shot by its number, a gone one by what it is.
+    if (mine && x) {
+      me.chosen = Math.min(me.chosen, x.list.length - 1);
+      if (g) me.goneAt = x.gone.findIndex((y) => y.clip === g.clip && y.shot === g.shot && y.source_in_s === g.source_in_s);
+    }
     draw();
   });
 }
+function readKept() {
+  const me = R;
+  const n = ++me.keptAsk;
+  const q = new URLSearchParams({ project: me.project });
+  return Promise.all([me.api.read(`/api/board/keeps?${q}`).catch(() => null), me.api.read(`/api/board/asks?${q}&status=open&limit=500`).catch(() => null)]).then(([k, a]) => {
+    if (R !== me || me.keptAsk !== n) return;
+    if (k) me.keeps = { kept: Array.isArray(k.kept_shots) ? k.kept_shots : [], locked: Array.isArray(k.locked_parts) ? k.locked_parts : [] };
+    if (Array.isArray(a?.asks)) me.asks = a.asks.filter((x) => x?.shot_back);
+    draw();
+  });
+}
+// The chats there are, read once when who hears him is first to be said (and again after the page
+// was out of view, and each time the panel opens).
+function readLanes() {
+  if (R.lanes) return;
+  const me = R;
+  me.lanes = { list: null };
+  me.api.read('/api/board/lanes').then((r) => { if (R === me && Array.isArray(r?.lanes)) { me.lanes = { list: r.lanes }; draw(); } }, () => {});
+}
 const readOf = (row) => (row?.ask ? R.reads.get(row.ask) ?? null : null);
 const shotsHere = () => readOf(here())?.list ?? [];
-const goneHere = () => readOf(here())?.since?.gone ?? [];
+const goneHere = () => readOf(here())?.gone ?? [];
 
 // What an agent's file reports the owner said he liked about a shot (follower.mjs likedOut: said,
 // when or where he said it, quote, his own words, when the file gives them, and reported_by, who
@@ -375,6 +477,7 @@ function changeOf(x, frame) {
   return null;
 }
 // What a followed version's shots read says against the version before it: that version, the
+// shots that are gone (in the order they had there; kept.js goneOf puts them in the page's), the
 // counts that are said, and the shots he liked that are gone or were cut (the engine's
 // lost_liked_shots: `how` removed, or trimmed, its range in its clip changed): how many of each,
 // and the cut ones, each with the shot it is now. null for a version of cut0's own, for one with
@@ -386,12 +489,11 @@ function sinceOf(s) {
   if (!before) return null;
   const n = (v) => Math.max(0, Math.round(num(v) ?? 0));
   const removed = (Array.isArray(s.removed_shots) ? s.removed_shots : []).filter((x) => x && typeof x === 'object');
-  const liked = removed.filter((x) => likedOf(x));
   const lost = (Array.isArray(s.lost_liked_shots) ? s.lost_liked_shots : []).filter((x) => x && typeof x === 'object');
   const cut = lost.filter((x) => x.how === 'trimmed');
   const counts = { gone: Math.max(n(s.removed), removed.length), new: n(s.new), changed: n(s.trimmed) + n(s.adjusted) + n(s.moved) };
   if (!Object.values(counts).some((v) => v > 0)) return null;
-  return { before, gone: [...liked, ...removed.filter((x) => !likedOf(x))], counts, liked: { gone: lost.filter((x) => x.how === 'removed').length, changed: cut.length }, cut };
+  return { before, removed, counts, liked: { gone: lost.filter((x) => x.how === 'removed').length, changed: cut.length }, cut };
 }
 
 function readLabels() {
@@ -420,10 +522,12 @@ function pickRow(key) {
   if (R.key !== key) {
     stopMovie();
     dropVideo();
+    closePanel();
     R.key = key;
     R.chosen = -1;
     R.goneAt = -1;
     R.goneOpen = false;
+    R.refusal = null;
     R.parts_.list.scrollTop = 0;
     R.fresh = performance.now();
   }
@@ -444,7 +548,8 @@ const ROWS_SHOWN = 8;
 function videoOf(row = here()) {
   const pv = ready(row);
   if (!pv) return null;
-  if (R.video?.url === pv.url) return R.video.el;
+  // The same movie under a new address, while it is on: it plays on.
+  if (R.video && (R.video.url === pv.url || (R.movie && pv.id && R.video.el.dataset.preview === pv.id))) return R.video.el;
   dropVideo();
   const el = h('video', { class: 'picture sv-video', playsinline: '', preload: 'auto', 'data-preview': pv.id ?? '' });
   el.src = pv.url;
@@ -518,6 +623,7 @@ function run(el) {
 }
 // Space: the movie from the shot in hand (from its start with the version in hand, or with a shot
 function play() {
+  closePanel();
   const el = shotsHere().length ? videoOf() : null;
   if (!el) return;
   // A gone shot is not in the movie: with one in hand the movie starts from the version's start.
@@ -536,6 +642,8 @@ function play() {
 // A shot chosen while the movie is on moves the movie to it. One with no time has no known place
 // in the movie: taking it in hand stops the movie, as taking a gone shot does.
 function choose(i) {
+  closePanel();
+  R.refusal = null;
   if (i >= 0 && R.movie && !inMovie(shotsHere()[i])) stopMovie();
   R.chosen = i;
   R.goneAt = -1;
@@ -547,12 +655,200 @@ function choose(i) {
 // (past the last one shown in the gone shots' one row) unfolds them all first, so the grid is
 // laid out with it before it is brought into view.
 function chooseGone(j) {
+  closePanel();
+  R.refusal = null;
   stopMovie();
   R.goneAt = j;
   R.chosen = -1;
   if (!R.goneOpen && R.tl && j >= R.tl.shown) { R.goneOpen = true; draw(); }
   reveal();
   draw();
+}
+
+// ---------- what he decides: keep, lock, ask back ----------
+
+// A version's row by its id in cut0, and its name on the page.
+const rowOfBranch = (b) => (b ? R.parts.flatMap((p) => p.rows).find((r) => branchOf(r.v) === b) ?? null : null);
+const nameOfBranch = (b) => {
+  const at = b && readOf(here())?.since?.before;
+  return rowOfBranch(b)?.name ?? (at && at.keys.includes(b) ? at.name : null);
+};
+const keptRecord = (id) => R.keeps.kept.find((c) => c.id === id) ?? null;
+// When he kept a shot this version lost or cut short; and that the version changed since, when it is
+// the one he kept the shot from.
+const keptWords = (row, id) => { const c = keptRecord(id); return byYou(c?.time, c?.from?.version === branchOf(row.v) ? c.from.changed_since : null); };
+// The keep on a shot of a version, with his act on its way counted as done: the ids of the keeps it
+// holds (the engine's owner_kept, or the one it cuts short), when the first was kept, and what is
+// lost of one cut short. null for none.
+const shotKey = (row, s) => `shot ${row.key} ${s.index}`;
+function keptHere(row, read, s) {
+  const act = R.doing.get(shotKey(row, s));
+  if (act) return act.on ? { ids: [], time: act.time, short: null } : null;
+  const short = read?.shorter?.get(s.index) ?? null;
+  const ids = Array.isArray(s.owner_kept) && s.owner_kept.length ? s.owner_kept : short ? [short.check] : [];
+  return ids.length ? { ids, time: keptRecord(ids[0])?.time ?? null, short: Array.isArray(s.owner_kept) && s.owner_kept.length ? null : short } : null;
+}
+// The lock on a part, with his act on its way counted as done: which version it is locked as, when,
+// and the lock's id once cut0 has it. null for none.
+function lockOf(node) {
+  const act = R.doing.get(`lock ${node.id}`);
+  if (act) return act.on ? { version: act.version, time: act.time, id: null } : null;
+  return R.keeps.locked.find((l) => l.scene === node.id) ?? null;
+}
+const lockedHere = (row) => { const l = lockOf(row.node); return !!l && l.version === branchOf(row.v); };
+// What a version does to its locked part, while it is locked as another version; null for nothing.
+const lockBrokenBy = (row) => { const l = lockOf(row.node); return l && !R.doing.has(`lock ${row.node.id}`) && !lockedHere(row) ? readOf(row)?.lock || null : null; };
+// The open ask for a gone shot, none while he takes it back.
+const askedBack = (row, g) => { const a = askFor(R.asks, g, row.node.id); return a && !R.doing.has(`ask ${a.id}`) ? a : null; };
+const goneWord = (row, g) => (askedBack(row, g) ? ASKED_BACK : g.kept ? 'Gone, kept' : likedOf(g) ? 'Gone, liked' : 'Gone');
+const hearer = (row, lane) => receiverOf({ lane, around: [row.node.id, R.film?.root?.id], lanes: R.lanes?.list ?? [], project: R.project, names: R.names });
+
+// What asking a gone shot back names: the keep it broke, or the version and the number it stood at;
+// and where it stood, for the sentence that is sent. null where cut0 could not tell the shot from
+// another (no clip, no range, no such version).
+function backOf(row, g) {
+  const lost = branchOf(row.v);
+  if (!lost || typeof g.clip !== 'string' || num(g.source_in_s) == null || num(g.source_out_s) == null) return null;
+  const stood = g.kept?.stood;
+  if (stood && num(stood.shot) != null) return { op: { version: lost, check: g.kept.check }, from: stood.version, shot: stood.shot, own: stood.changed === true };
+  const from = readOf(row)?.since?.before.keys.find((k) => /^b\d+$/.test(k));
+  return from && num(g.shot) != null ? { op: { version: lost, from, shot: g.shot }, from, shot: g.shot } : null;
+}
+// His one act on what is in hand: { id, key, label, run }, or null where there is none to take (a
+// version cut0 keeps under no id, a shot with no clip to name, a moment of the movie with no shot).
+function actHere() {
+  const row = here();
+  const read = readOf(row);
+  const version = row && branchOf(row.v);
+  if (!version || !read || !(read.list.length || read.gone.length)) return null;
+  const g = R.goneAt >= 0 ? read.gone[R.goneAt] : null;
+  if (g) {
+    const ask = askedBack(row, g);
+    if (ask) return { id: 'unask', key: 'B', label: 'Take it back', run: () => act(`ask ${ask.id}`, {}, () => [{ op: 'ask_agent', project: R.project, take_back: ask.id }]) };
+    return backOf(row, g) ? { id: 'askback', key: 'B', label: 'Ask for it back', run: openPanel } : null;
+  }
+  const s = R.chosen >= 0 ? read.list[R.chosen] : null;
+  if (s) {
+    const kept = keptHere(row, read, s);
+    const on = shotKey(row, s);
+    if (kept) return { id: 'letgo', key: 'K', label: 'Let go', run: () => act(on, { on: false }, () => kept.ids.map((id) => ({ op: 'keep', project: R.project, let_go: id }))) };
+    if (num(s.index) == null || typeof s.clip !== 'string' || num(s.source_in_s) == null || num(s.source_out_s) == null) return null;
+    return { id: 'keep', key: 'K', label: 'Keep', run: () => act(on, { on: true }, () => [{ op: 'keep', project: R.project, version, shot: s.index }]) };
+  }
+  if (R.movie || !read.list.length) return null;
+  const on = `lock ${row.node.id}`;
+  const lock = lockOf(row.node);
+  if (lockedHere(row)) return { id: 'unlock', key: 'K', label: 'Unlock', run: () => act(on, { on: false }, () => [{ op: 'lock', project: R.project, unlock: lock.id }], () => R.moved.delete(row.node.id)) };
+  const was = lock && nameOfBranch(lock.version);
+  return { id: 'lock', key: 'K', label: 'Lock', run: () => act(on, { on: true, version }, () => [{ op: 'lock', project: R.project, version }], () => { if (was) R.moved.set(row.node.id, was); else R.moved.delete(row.node.id); }) };
+}
+// One act: shown as done at once (`shown`, by what it is on), sent after the ones before it, and what
+// it changed read again. Refused, it is taken off the page and cut0's line says why. A second act on
+// the same thing waits for the first to land.
+function act(on, shown, ops, done = () => {}) {
+  if (R.doing.has(on)) return;
+  const me = R;
+  me.refusal = null;
+  me.doing.set(on, { ...shown, time: new Date().toISOString() });
+  draw();
+  me.acts = me.acts.then(async () => {
+    try {
+      await me.api.act(ops());
+      if (R !== me) return;
+      me.changed = true;
+      done();
+      await readAgain();
+    } catch (e) {
+      if (R !== me) return;
+      me.refusal = refusalLine(e, nameOfBranch);
+    }
+    me.doing.delete(on);
+    draw();
+  }).catch(() => {});
+}
+// After an act: what he keeps and what waits, and the version in hand; every other version's read is
+// taken again when it is next in hand.
+function readAgain() {
+  R.stale = new Set(R.reads.keys());
+  return Promise.all([readKept(), readShots(here()?.ask)]);
+}
+
+// The panel that asks for the gone shot in hand (chapters-ask.js; the sheet's one arrangement): its
+// heading is the shot, the only ink block the sentence that is sent, the field his own words if he
+// has any, saying who gets it. Nothing is sent before Return.
+function openPanel() {
+  R.refusal = null;
+  R.lanes = null;
+  R.ask = { on: true, mode: 'ask', text: '', at: 0, line: null };
+  readLanes();
+  draw();
+  R.parts_.ask.querySelector('.chapter-ask-field')?.focus();
+}
+// `byHand`: closed by him, not by a choice that draws the page anyway.
+function closePanel(byHand = false) {
+  if (!R.ask.on || R.ask.busy) return;
+  R.ask.on = false;
+  R.parts_.ask.querySelector('.chapter-ask-field')?.blur();
+  if (byHand) draw();
+}
+function askWords() {
+  const row = here();
+  const back = backOf(row, goneHere()[R.goneAt]);
+  return back && { op: back.op, text: backWords({ shot: back.shot, own: back.own, from: nameOfBranch(back.from) ?? 'the version before', lost: row.name }) };
+}
+function sendBack() {
+  const ask = R.ask;
+  const back = ask.on && !ask.busy && goneHere()[R.goneAt] ? askWords() : null;
+  if (!back) return;
+  const me = R;
+  ask.busy = true;
+  ask.line = null;
+  me.acts = me.acts.then(async () => {
+    try {
+      await me.api.act([{ op: 'ask_agent', project: me.project, shot_back: back.op, text: [back.text, plain(ask.text)].filter(Boolean).join(' ') }]);
+      if (R !== me) return;
+      me.changed = true;
+      await readAgain();
+      ask.busy = false;
+      closePanel(true);
+    } catch (e) {
+      if (R !== me) return;
+      ask.busy = false;
+      ask.line = refusalLine(e, nameOfBranch);
+      draw();
+      me.parts_.ask.querySelector('.chapter-ask-field')?.focus();
+    }
+  }).catch(() => {});
+}
+const PANEL_ON = {
+  askSend: () => sendBack(),
+  askCancel: () => { if (document.hasFocus()) closePanel(true); },
+  askRedraw: () => draw(),
+  askStep: () => {}, askTo: () => {}, verdictPick: () => {}, runStop: () => {},
+};
+// In the right box, its bottom edge over the commands and its left on the box's, so it opens in one
+// place whatever the shot's shape; beside the picture only where that one reaches down to it. Of
+// the words, only those that stand whole above it stay.
+function drawPanel(lay) {
+  const box = R.parts_.ask;
+  const g = R.ask.on ? goneHere()[R.goneAt] ?? null : null;
+  const say = g && here() ? askWords() : null;
+  if (!say) { R.ask.on = false; renderAskPanel(box, R, PANEL_ON, null, { calm: false }); return; }
+  const { x, y, w, foot = 0 } = R.wordsAt;
+  const at = (left, wide) => renderAskPanel(box, R, PANEL_ON, {}, { about: said(g.what) ?? (num(g.shot) != null ? `Shot ${g.shot}` : 'Shot'), to: { name: null }, calm: false,
+    place: { x: left, y: lay.top, w: Math.min(ASK_WIDE, wide), most: lay.bottom - lay.top }, exchanges: [{ state: 'answered', answer: say.text }] });
+  let panel = at(lay.right.x, lay.right.r - lay.right.x);
+  // Where it opened it stays: why it was refused may grow it a little over the picture's foot.
+  if (!R.ask.line) R.ask.beside = x > lay.right.x && parseFloat(panel.style.top) < foot + GAP;
+  if (R.ask.beside) panel = at(x, w);
+  panel.setAttribute('aria-label', 'Ask for it back');
+  const field = panel.querySelector('.chapter-ask-field');
+  const row = here();
+  field.placeholder = R.lanes?.list ? fieldWords(hearer(row, (R.extras.get(row.v.id) ?? R.extras.get(row.v.branch))?.lane ?? null)) : 'Add words';
+  field.setAttribute('aria-label', field.placeholder);
+  const room = parseFloat(panel.style.top) - GAP - y;
+  const words = R.parts_.words;
+  while (words.lastChild && words.scrollHeight > room) words.lastChild.remove();
 }
 
 // ---------- the pictures (as Review asks and keeps them: grid.js) ----------
@@ -609,12 +905,13 @@ function draw() {
   // The length, where the read can give one (not for a version with a shot that has no time).
   const length = read && read.list.length && read.dur != null ? [span(read.dur)] : [];
   const since = read ? read.since : null;
-  const words = since ? CHANGES.filter(([k]) => since.counts[k] > 0).map(([k, w, fault]) => ({ text: `${since.counts[k]} ${w.toLowerCase()}`, fault: !!fault })) : [];
+  const words = !read ? [] : [...(row && lockBrokenBy(row) ? [{ text: 'changes a locked part', fault: true }] : []), ...CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w, fault]) => ({ text: `${read.counts[k]} ${w.toLowerCase()}`, fault: !!fault }))];
   const title = h('span', { class: 'frame-title', text: R.title ?? '' });
   const count = h('span', { class: 'sv-count' });
   frameLine(P.top, lay.fr, [title, count], viewsRow('film'));
-  const fewer = words.length ? words.map((_, i) => words.slice(0, words.length - i)) : [[]];
-  const tries = [[name, ...counts, ...length, ...words], [row?.name ?? '', ...counts, ...length, ...words], ...(counts.length || words.length ? fewer.flatMap((w) => [[...counts, ...length, ...w], [...counts, ...w]]) : [])];
+  const stays = Math.max(1, words.filter((x) => x.fault).length);
+  const fewer = words.length ? words.map((_, i) => words.slice(0, words.length - i)).filter((w) => w.length >= stays) : [[]];
+  const tries = [[name, ...counts, ...length, ...words], [row?.name ?? '', ...counts, ...length, ...words], ...(counts.length || words.length ? fewer.flatMap((w) => [[...counts, ...length, ...w], [...counts, ...w]]) : []), ...(words[0]?.fault ? words.slice(0, stays).map((_, i) => words.slice(0, stays - i)) : [])];
   for (const t of tries) {
     count.replaceChildren();
     t.forEach((x, i) => count.append(i ? ', ' : '', typeof x === 'string' ? x : x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x.text));
@@ -623,12 +920,16 @@ function draw() {
   // Where a gone shot stood in the version before is read from that version's own shots.
   const from = since ? beforeRow(since.before) : null;
   if (from) readShots(from.ask);
+  // So is where a kept one stood that went from another version than that.
+  const held = goneHere()[R.goneAt];
+  if (held?.from) readShots(rowOfBranch(held.from)?.ask);
   R.k.wants.clear();
   drawGroups(lay);
   drawChosen(lay, innerHeight);
   drawTiles(lay);
   wantUnlisted(read ? read.list : []);
   drawCommands(lay);
+  drawPanel(lay);
   R.k.askSoon();
 }
 let soon = 0;
@@ -650,7 +951,10 @@ function groupsData() {
         // A version's shots are read once its row is on the page.
         if (open && i < shown) readShots(r.ask);
         const read = readOf(r);
-        return { key: gkey(r), text: r.name, count: read ? read.total : null, pale: !!read && !read.list.length,
+        const locked = lockedHere(r);
+        // The version its part is locked as: the word beside its name, in the room of its count.
+        return { key: gkey(r), text: r.name, count: read && !locked ? read.total : null, pale: !!read && !read.list.length,
+          node: locked ? h('span', { class: 'sv-named' }, h('span', { class: 'grp-text', text: r.name }), h('span', { class: 'sv-locked', text: 'Locked' })) : null,
           // The version in the film: a short line in the film's colour at the row's left.
           lead: r.film ? h('span', { class: 'sv-film', 'aria-hidden': 'true' }) : null };
       }),
@@ -661,7 +965,8 @@ function groupsData() {
 const rowOfKey = (k) => R.rows.find((r) => gkey(r) === k) ?? null;
 function pressGroups(next) {
   if (next.unfold) { R.unfolded = next.unfold; return draw(); }
-  if (next.row) { const r = rowOfKey(next.row); if (r) return pickRow(r.key); }
+  // A press on the version in hand puts the shot down, so the part itself can be acted on.
+  if (next.row) { const r = rowOfKey(next.row); if (r) { if (r.key === R.key && (R.chosen >= 0 || R.goneAt >= 0) && !R.movie) putDown(); return pickRow(r.key); } }
   R.open = next.open;
   R.unfolded = null;
   draw();
@@ -700,7 +1005,7 @@ function drawTiles(lay) {
   Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
   const read = readOf(here());
   const list = read ? read.list : [];
-  const gone = read?.since?.gone ?? [];
+  const gone = read?.gone ?? [];
   // Which version the pictures are of: drawn afresh when it changes.
   if (space.dataset.of !== (R.key ?? '')) { for (const el of R.els.values()) el.remove(); R.els.clear(); space.dataset.of = R.key ?? ''; }
   const t = tileLay(lay);
@@ -759,12 +1064,18 @@ function drawTiles(lay) {
       let el = R.els.get(key);
       if (!el) {
         el = lost
-          ? h('button', { class: 'sv-tile gone', type: 'button', 'data-gone': String(i), onclick: () => chooseGone(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at sv-fault', text: likedOf(s) ? 'Gone, liked' : 'Gone' }))
+          ? h('button', { class: 'sv-tile gone', type: 'button', 'data-gone': String(i), onclick: () => chooseGone(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at sv-fault' }))
           : h('button', { class: 'sv-tile', type: 'button', 'data-i': String(i), onclick: () => choose(i) }, h('span', { class: 'sv-pic' }),
-            timedShot(s) ? h('span', { class: 'sv-tile-at', text: stamp(s.film_in_s, read.fine) }) : h('span', { class: 'sv-tile-at pale', 'data-time': 'none', text: NO_TIME }));
+            timedShot(s) ? h('span', { class: 'sv-tile-at' }) : h('span', { class: 'sv-tile-at pale', 'data-time': 'none' }));
         R.els.set(key, el);
         space.append(el);
       }
+      const at = lost ? goneWord(here(), s) : timedShot(s) ? stamp(s.film_in_s, read.fine) : NO_TIME;
+      const his = lost ? null : keptHere(here(), read, s);
+      // "Kept, shorter" may run 8 past its place on each side, 4 beside another such line; where its
+      // time does not fit too, the time gives way.
+      const beside = his?.short && ((k > 0 && read.shorter.has(list[i - 1]?.index)) || (k < cols - 1 && read.shorter.has(list[i + 1]?.index)));
+      sayTile(el.lastChild, his?.short && lineWidth(`${at} Kept, shorter`) > cw + (beside ? 8 : 16) ? null : at, his);
       const chosen = i === (lost ? R.goneAt : R.chosen);
       el.classList.toggle('chosen', chosen);
       Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${yOf(r)}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
@@ -792,6 +1103,20 @@ function drawTiles(lay) {
     if (!m) m = space.appendChild(markEl());
     Object.assign(m.style, { transform: `translate(${mark.x - 4}px, ${mark.y - 4}px)`, width: `${mark.w + 8}px`, height: `${mark.h + 8}px` });
   } else m?.remove();
+}
+// A tile's line in the page's type, "Kept" in its strong weight counted as if all of it were.
+let ink = null;
+function lineWidth(text) {
+  if (!ink) { ink = document.createElement('canvas').getContext('2d'); ink.font = `500 11px ${getComputedStyle(document.documentElement).getPropertyValue('--face').trim() || 'sans-serif'}`; }
+  return ink.measureText(text).width;
+}
+// The one line under a picture: its time (or that it is gone), then "Kept", and "shorter" in the
+function sayTile(el, at, kept) {
+  const say = `${at ?? ''}|${kept ? (kept.short ? 'shorter' : 'kept') : ''}`;
+  if (el.dataset.say === say) return;
+  el.dataset.say = say;
+  el.classList.toggle('long', !!kept?.short || at === ASKED_BACK);
+  el.replaceChildren(...[at, at && kept && ' ', kept && h('span', { class: 'sv-kept', text: 'Kept' }), kept?.short && ', ', kept?.short && h('span', { class: 'sv-fault', text: 'shorter' })].filter(Boolean));
 }
 // Keeps the shot in hand in view, scrolling only as far as it must, to where a row of pictures
 // starts, so none is cut through at the top.
@@ -827,7 +1152,7 @@ const lengthOf = (s) => (timedShot(s) ? span(s.film_out_s - s.film_in_s) : num(s
 function wordsOf(row) {
   const read = readOf(row);
   const list = read ? read.list : [];
-  const g = R.goneAt >= 0 ? read?.since?.gone[R.goneAt] ?? null : null;
+  const g = R.goneAt >= 0 ? read?.gone[R.goneAt] ?? null : null;
   const s = !g && R.chosen >= 0 ? list[R.chosen] : null;
   const kids = [];
   const facts = [];
@@ -837,7 +1162,8 @@ function wordsOf(row) {
   let kept = false;
   let liked = null;
   if (g) {
-    const since = beforeName(read.since.before);
+    // Since the version before; for a kept one that went from another, since that one.
+    const since = g.own ? null : g.from ? nameOfBranch(g.from) : beforeName(read.since?.before);
     kids.push(h('p', { class: 'sv-name sv-what', text: said(g.what) ?? (num(g.shot) != null ? `Shot ${g.shot}` : 'Shot') }), h('p', { class: 'sv-fault sv-sub', 'data-gone': 'since', text: since ? `Gone since ${since}` : 'Gone' }));
     liked = likedWords(g.liked);
     // A reason kept back until he picks says so, as the version's own line does. A clip cut0 does
@@ -848,12 +1174,16 @@ function wordsOf(row) {
     if (!why && !kept && lost) absent = NOT_HELD;
     // Where it stood, from the shots of the version before when the page has that version; how
     // long it was, from its own range in its clip, else from its place there.
-    const was = readOf(beforeRow(read.since.before));
+    const was = g.own ? null : readOf(g.from ? rowOfBranch(g.from) : beforeRow(read.since?.before));
     const found = was && num(g.shot) != null ? was.list.find((x) => x.index === g.shot) ?? null : null;
     const old = found && timedShot(found) ? found : null;
     const [a, b] = [num(g.source_in_s), num(g.source_out_s)];
     const length = a != null && b != null && b >= a ? b - a : old ? old.film_out_s - old.film_in_s : null;
-    facts.push(['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
+    const ask = askedBack(row, g);
+    if (ask) readLanes();
+    facts.push(['Kept', g.kept ? keptWords(row, g.kept.check) : null, 'kept'],
+      ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits for', ask && R.lanes?.list ? waitsWords(hearer(row, ask.lane)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
+      ['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
       ['Liked', liked?.by, 'liked'], ['Clip', lost && (why || kept) ? NOT_HELD_FACT : null, 'clip']);
   } else if (s) {
     kids.push(h('p', { class: 'sv-name sv-what', text: said(s.what) ?? `Shot ${R.chosen + 1}` }), h('p', { class: 'sv-sub', text: `${R.chosen + 1} of ${read.total}` }));
@@ -868,7 +1198,12 @@ function wordsOf(row) {
     // A shot he liked that was cut: the engine lists it among the liked shots that are lost, with
     // the shot it is now.
     liked = likedWords(num(s.index) != null ? read.since?.cut.find((x) => x.now?.shot === s.index) : null);
-    facts.push(['Change', changeOf(s, read.frame), 'change'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
+    // A kept shot: who and when; one this version cuts short, how much and since which version, in
+    // place of the plain word for its change.
+    const his = keptHere(row, read, s);
+    const lose = his?.short ?? null;
+    facts.push(lose ? ['Lost', [lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `since ${nameOfBranch(lose.stood.version)}`].filter(Boolean).join(', '), 'lost', true] : ['Change', changeOf(s, read.frame), 'change'],
+      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
     const x = R.extras.get(v.id) ?? R.extras.get(v.branch) ?? {};
@@ -894,15 +1229,27 @@ function wordsOf(row) {
     // most, has no By row).
     // Saved: when a followed version's file last changed (a version not placed gives it as its
     // time), else the date an agent gave the version.
-    const since = read ? read.since : null;
-    facts.push([x.before?.order ? 'Against' : 'After', beforeName(x.before), 'after'],
-      ...(since ? CHANGES.filter(([k]) => since.counts[k] > 0).map(([k, label, fault]) => [label, `${since.counts[k]}${since.liked[k] ? `, ${since.liked[k]} liked` : ''}`, k, fault]) : []),
+    // How many of the gone he keeps stands before how many he liked; of the changed ones, how many
+    // Locked: when, on the version its part is locked as, and which version it was locked as before
+    // when he moved the lock here, or that its file plays something else since, in the read's own line;
+    const counts = read ? read.counts : {};
+    const liked = read?.since?.liked ?? {};
+    const short = read?.shorter?.size ?? 0;
+    const held = { gone: read ? read.gone.filter(({ kept }) => kept).length : 0, changed: short };
+    const changes = read ? CHANGES.filter(([k]) => counts[k] > 0 || held[k] > 0).map(([k, label, fault]) => [label, [counts[k] > 0 ? counts[k] : null, held[k] ? `${held[k]} kept${k === 'changed' ? ' shorter' : ''}` : null, liked[k] ? `${liked[k]} liked` : null].filter(Boolean).join(', '), k, fault || held[k] > 0]) : [];
+    const lock = lockedHere(row) ? lockOf(row.node) : null;
+    const broken = lockBrokenBy(row);
+    const moved = R.moved.get(row.node.id);
+    facts.push([x.before?.order ? 'Against' : 'After', beforeName(x.before), 'after'], ...changes,
+      ['Locked', lock ? (moved ? `Was locked as ${moved}` : byYou(lock.time, lock.changed_since)) : broken ? lockWords(broken) : null, 'locked', !!broken],
       ['By', v.owner ? 'You' : x.by ?? v.writer ?? null, 'by'], ['Saved', dayOf(x.saved ?? v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
   }
+  // Why his last act was not done, in cut0's own line.
+  if (R.refusal) kids.push(h('p', { class: 'sv-sentence', 'data-said': 'refused', text: R.refusal }));
   kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
   if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });
-  for (const [a, b, id, fault] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: fault ? 'sv-fault' : null, text: b }));
+  for (const [a, b, id, fault] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: [fault && 'sv-fault', TWO_LINES.has(id) && 'two'].filter(Boolean).join(' ') || null, text: b }));
   if (dl.childElementCount) kids.push(dl);
   return kids.filter(Boolean);
 }
@@ -930,6 +1277,7 @@ function drawChosen(lay, H) {
   P.large.classList.toggle('movie', !!movie);
   if (!pic) {
     Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px`, maxHeight: `${lay.bottom - lay.top}px` });
+    R.wordsAt = { x: lay.right.x, y: lay.top, w: rw };
     return;
   }
   const a = pic.img ? shapeOf(pic.img) : 16 / 9;
@@ -956,25 +1304,35 @@ function drawChosen(lay, H) {
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
   setPicture(P.large, pw, ph, pic.img);
+  R.wordsAt = { x: wx, y: wy, w: ww, foot: lay.top + ph };
 }
 
 // ---------- commands and keys ----------
 
 // At most four commands and the way out, in every view's order: the versions on the left (Up and
+// one act on what is in hand, Esc. Where that makes five, the versions' arrows give way and keep
+// working. While the panel has the keys, only Return and Esc, as on the film.
 function drawCommands(lay) {
+  if (R.ask.on) return frameBar(R.parts_.commands, lay.fr, [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }], command);
+  const own = actHere();
   const cmds = [
     R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Versions' },
     shotsHere().length + goneHere().length > 0 && { id: 'lines', keys: ['←', '→'], label: 'Shots' },
     ready(here()) && shotsHere().length > 0 && { id: 'play', keys: ['Space'], label: R.movie && !R.movie.paused ? 'Pause' : 'Play' },
+    own && { id: own.id, keys: [own.key], label: own.label },
     { id: 'film', keys: ['Esc'], label: 'Film' },
   ].filter(Boolean);
-  frameBar(R.parts_.commands, lay.fr, cmds, command);
+  frameBar(R.parts_.commands, lay.fr, cmds.length > 4 ? cmds.filter((c) => c.id !== 'rows') : cmds, command);
 }
 function command(id) {
   if (id === 'lines') return move(1);
   if (id === 'rows') return step(1);
   if (id === 'play') return play();
   if (id === 'film') return closeShots();
+  if (id === 'send') return sendBack();
+  if (id === 'cancel') return closePanel(true);
+  const own = actHere();
+  if (own?.id === id) return own.run();
 }
 // Left and Right. With no shot in hand, Right takes the film's first shot, as it did before there
 // were gone shots to show, and Left takes the first gone shot: each is one press away, and the
@@ -989,14 +1347,14 @@ function command(id) {
 // A version with gone shots and none of its own: Right takes the first gone shot too.
 // When Left puts no shot in hand the grid goes back to its head, as a version newly chosen
 // stands: the gone shots are then in view with the version, wherever the grid had been scrolled.
+const putDown = () => { R.parts_.list.scrollTop = 0; choose(-1); };
 function move(d) {
   const n = shotsHere().length;
   const lost = R.movie ? 0 : goneHere().length;
   if (!n && !lost) return;
-  const none = () => { R.parts_.list.scrollTop = 0; choose(-1); };
   if (R.goneAt >= 0) {
     const to = R.goneAt + d;
-    if (to < 0) none();
+    if (to < 0) putDown();
     else if (to < lost) chooseGone(to);
     else if (n) choose(0);
     return;
@@ -1008,7 +1366,7 @@ function move(d) {
   }
   const to = clamp(R.chosen + d, R.movie ? 0 : -1, n - 1);
   if (to === R.chosen) return;
-  if (to < 0) none();
+  if (to < 0) putDown();
   else choose(to);
 }
 // To the version before or after, opening its part.
@@ -1019,9 +1377,20 @@ function step(d) {
 }
 function onKey(ev) {
   if (!R) return;
+  // What he types in a field is the field's.
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
   // While the view is open every key is its own.
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  // His act on what is in hand. A key held down does it once.
+  const k = ev.key.toUpperCase();
+  if (k === 'K' || k === 'B') {
+    const own = actHere();
+    if (own?.key !== k) return;
+    ev.preventDefault();
+    if (!ev.repeat) own.run();
+    return;
+  }
   const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), ' ': play, Escape: closeShots };
   if (!map[ev.key]) return;
   ev.preventDefault();
