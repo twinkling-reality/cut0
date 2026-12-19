@@ -29,7 +29,9 @@ fault in cut0 itself.
 ## serve
 
 Starts the daemon. It does not start, and says why, when its port is taken or when a cut0 already runs
-on the same data folder, on any port: two would write one log.
+on the same data folder, on any port: two would write one log. It names the port and the process that
+has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). An option it does not know, or a
+word too many, stops it too. Exit code 2 when it did not start.
 
 | Option | Meaning |
 | --- | --- |
@@ -89,8 +91,8 @@ cut0 doctor [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separ
 
 Lists what this Mac has and lacks for cut0, each with the step that fixes it. It needs no daemon,
 changes nothing and fetches nothing. The options mean what they mean for `serve`: give it the ones
-you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops cut0 from starting, 1 when something does, 2
-for an option it cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
+you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops
+cut0 from starting, 1 when something does, 2 for an option it does not know or cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
 
 `--json` prints `{ok, line, stops, counts, data, keys, port, checks}`:
 
@@ -109,35 +111,46 @@ The signed-in owner reads the same list from a running daemon: `GET /api/board/d
 ## service
 
 ```sh
-cut0 service install [--data <dir>] [--port 4756] [the options of serve]
+cut0 service install [--data <dir>] [--port <n>] [the options of serve]
 cut0 service uninstall
 cut0 service status [--port 4756] [--json]
 ```
 
-Installs cut0 as a launch agent of yours, so it starts at login and starts again if it stops. See
+Installs cut0 as a launch agent of yours, so it starts at login and starts again if it crashes. See
 [Start cut0 at login](../how-to/start-at-login.md).
 
-`install` writes one file, `cut0.daemon.plist`, and asks launchd to load it. The file runs `node
+`install` first checks all that cut0 needs to start with these options, and that no other cut0 has
+the data folder. Then it writes one file, `cut0.daemon.plist`, asks launchd to load it, and waits
+until that cut0 has the data folder and answers on its port. When it does not come up, the earlier
+file is put back and loaded again, or the new one is taken away when there was none.
+
+Installed again, it keeps every option that is not named. The data folder changes only with
+`--data`; when the installed service has its own `--keys` or `--backups`, name those with it. A
+first install uses port 4756 and the data folder `scripts/dev.zsh` uses.
+
+The file runs `node
 bin/cut0.mjs serve` with the port, the data folder and the options given, all as absolute paths, at
 nice 10 and with umask 077 as `scripts/dev.zsh` does, and its output goes to `daemon.log` in the
 data folder. A `node` from Homebrew is named by the link that stays across its upgrades. Of the
-environment the file holds a `PATH` made of the folders `node` and the tools cut0 calls were found
-in and the system's own, and `CUT0_PYTHON`, `CUT0_EXTRACT_CACHE` and `CLAUDE_CONFIG_DIR` when they
-are set. It never holds a key or a token. `--accept-log` and `--verify-full` are refused.
+environment the file holds a `PATH` made of the folders `node`, the tools cut0 calls and the
+`--agent` program were found in, in the order your shell has them, and the system's own; and
+`CUT0_PYTHON`, `CUT0_EXTRACT_CACHE` and `CLAUDE_CONFIG_DIR` when they are set. It never holds a key
+or a token. `--accept-log` and `--verify-full` are refused.
 
 `uninstall` stops cut0 and removes that file, and only when cut0 wrote it. `status` says whether it
-is installed, loaded and running, and whether cut0 answers on its port; `--json` prints
-`{installed, file, foreign, loaded, running, pid, gone, port, data, answering}`, where `foreign`
-means a file of that name cut0 did not write and `gone` is the program it starts that is no longer
-there, or null.
+is installed, loaded and running, whether its cut0 answers, and when it does not run, why; `--json`
+prints `{installed, file, foreign, loaded, running, pid, gone, port, data, answering, reason}`.
+`foreign` means a file of that name cut0 did not write, `gone` is the program it starts that is no
+longer there, or null, `answering` is true only for a cut0 that has this data folder, and `reason`
+is why it does not run, or null.
 
 | Option | Meaning |
 | --- | --- |
 | `--agents <dir>` | The folder the file goes in, `~/Library/LaunchAgents` by default. |
 | `--loader <program>` | The program that loads it, called as `launchctl` is, `/bin/launchctl` by default. |
 
-Exit codes: 0 done, 2 refused with nothing written, 1 when the file was written or removed but
-launchd did not do its part.
+Exit codes: 0 done, 2 refused with nothing changed, 1 when the new cut0 did not come up, or launchd
+did not let the old one go. The lines then say what is installed now.
 
 ## listen-check
 
@@ -175,7 +188,7 @@ link, as the last one opens nothing, and says how to start it (exit code 1).
 ## restore
 
 ```sh
-cut0 restore [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--port 4756] [--replace]
+cut0 restore [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--replace]
 ```
 
 Puts a backup in the place of the database, with no daemon running. `<backup>` is a name in the
@@ -184,21 +197,22 @@ lists the backups. It checks the backup first, keeps the database it replaces as
 `cut0.db.replaced-<time>` beside the new one, sets the log head in the key folder to the backup's
 end, and copies the key folder into its place when it finds it elsewhere on this Mac.
 
-It exits with 2 and changes nothing when a cut0 uses the data folder, when the backup is damaged or
+No cut0 can start on the data folder until the command has ended. It exits with 2 and changes nothing
+when a cut0 uses the data folder, when the backup is damaged or
 was changed, and, without `--replace`, when the database there holds anything the backup does not.
 See [Back up and restore](../how-to/back-up-and-restore.md#restore-a-backup).
 
 ## lost-key
 
 ```sh
-cut0 lost-key [--data <dir>] [--keys <dir>] [--port 4756] [--start-new-chain]
+cut0 lost-key [--data <dir>] [--keys <dir>] [--start-new-chain]
 ```
 
 Reads the whole log with every key it can find, with no daemon, and says which events are proven.
 Without `--start-new-chain` it changes nothing and exits 0 when the key is not lost, 2 otherwise.
 With it, and only when no key fits, it makes a new key and begins a new chain. It refuses while a
-cut0 uses the data folder (it asks the database, and the cut0 on `--port`), when the key is in
-another folder, and when the log was changed. See
+cut0 uses the data folder, when the key is in another folder, and when the log was changed. No cut0
+can start on the data folder until the command has ended. See
 [When the key of the log is lost](../how-to/lost-key.md).
 
 ## passkeys verify

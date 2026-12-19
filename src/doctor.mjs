@@ -2,6 +2,12 @@
 //
 // It needs no running daemon, changes nothing and fetches nothing. Every lookup reads: a program
 // on the PATH, a program's own version line, a file's presence and mode, free space, one GET on
+// the port, and who holds the data folder (folder-lock.mjs). The database is opened read-only, and
+// when it was closed cleanly as an immutable file, so not even SQLite's side files are made (with a
+// daemon on it, or after one was killed, SQLite may refresh its own index, cut0.db-shm; the database
+// and its log stay as they are). No step it prints can cost a person their record: putting a backup in
+// is only named for a database SQLite itself finds damaged, and then as the page that keeps the old
+// one (docs/how-to/back-up-and-restore.md). A file that holds a key, a token or a
 // one-time link is only looked at from outside (is it there, whose is it, its mode): it is never
 // opened, and of the environment only whether a name is set is read, never its value.
 //
@@ -29,7 +35,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { whichOn, runProgram, probePort, quoted } from './doctor-probes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,10 +63,14 @@ export const VLM_MODELS = ['Qwen3-VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-F16.gguf'
 export const FACE_MODULES = [['numpy', 'numpy'], ['cv2', 'opencv-python'], ['onnxruntime', 'onnxruntime']];
 export const VISUAL_MODULES = [...FACE_MODULES, ['sentencepiece', 'sentencepiece'], ['PIL', 'pillow']];
 export const SEPARATE_MODULES = [['torch', 'torch'], ['torchaudio', 'torchaudio'], ['numpy', 'numpy']];
+// Where Claude Code can be sent elsewhere by its environment, none of which a run is given (ENV_KEEP
+// in runner-route.mjs): names only.
 const ROUTING_NAMES = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'];
 
 class Limit extends Error { constructor(line, fix) { super(line); this.fix = fix; } }
 const SILENT = Symbol('silent');
+const RESTORE = 'docs/how-to/back-up-and-restore.md';
+const PRIVACY = 'Allow it in System Settings > Privacy & Security > Files and Folders, or Full Disk Access, for the app you run cut0 from, then run cut0 doctor again.';
 const AGAIN = 'Run cut0 doctor again; if it says the same, run the program this check names by hand to see why it does not answer.';
 const once = (fn) => { let p; return () => (p ??= fn()); };
 const isFile = async (p) => { try { return (await fsp.stat(p)).isFile(); } catch { return false; } };
@@ -99,10 +109,11 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, keys, backup, check] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
-    import('./keep-awake.mjs'), import('./service.mjs'), import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'),
+    import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./store-chain.mjs'),
+    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'),
   ]);
   return {
     defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, DEFAULT_PORT: daemon.DEFAULT_PORT,
@@ -114,29 +125,9 @@ async function engineParts() {
     // doctor asks for the same.
     FREE_FLOOR_GB: batches.DEFAULT_BATCH_LIMITS.min_free_gb,
     siglipDir: visual.defaultSiglipModelsDir, CAFFEINATE: awake.DEFAULT_CAFFEINATE,
-    agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir,
+    agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir, installCommand: service.installCommand, readAgent: service.readAgent,
+    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, readHeadFile: chain.readHeadFile, command: keys.command,
   };
-}
-
-async function readLog(file) {
-  const { DatabaseSync } = await import('node:sqlite');
-  let location = file;
-  if (!((await isFile(`${file}-wal`)) && (await isFile(`${file}-shm`)))) {
-    location = pathToFileURL(file);
-    location.searchParams.set('immutable', '1');
-  }
-  let db;
-  try {
-    db = new DatabaseSync(location, { readOnly: true });
-    const row = db.prepare('SELECT id, schema FROM events ORDER BY id DESC LIMIT 1').get();
-    const time = (order) => { try { return db.prepare(`SELECT time FROM events ORDER BY id ${order} LIMIT 1`).get()?.time ?? null; } catch { return null; } };
-    return { events: row?.id ?? 0, schema: row?.schema ?? null, first: time('ASC'), last: time('DESC') };
-  } catch (e) {
-    if (/no such table/.test(String(e?.message))) return { events: 0, schema: null };
-    return { error: String(e?.message ?? e).split('\n')[0].slice(0, 200) };
-  } finally {
-    try { db?.close(); } catch { /* never opened */ }
-  }
 }
 
 const sayState = (def, r) => (r.state ?? (r.ok ? 'ready' : def.required || def.main ? 'missing' : 'not_needed'));
@@ -234,14 +225,14 @@ export async function runDoctor(opts = {}, deps = {}) {
   const dbFile = path.join(realData, 'cut0.db');
 
   // ---------- what several checks ask, asked once ----------
+  // The head kept in the key folder is read first: while a cut0 writes, the log is only ever ahead of it.
+  const head = once(async () => { at(keyDir); return parts.readHeadFile(path.join(keyDir, 'head.json')); });
   const log = once(async () => {
-    try { if (!(await fsp.stat(at(dbFile))).isFile()) return null; } catch (e) {
-      if (e?.code === 'EACCES') return { shut: true };
-      if (e instanceof Limit) throw e;
-      return null;
-    }
-    return readLog(dbFile);
+    const kept = silent.length ? null : await head();
+    return parts.lookAtLog(at(dbFile), { at: kept?.id ?? null, own: opts.running === true, busyMs: Math.min(3000, Math.max(500, d.limitMs - 1000)) });
   });
+  // Which cut0 has this data folder, or null.
+  const holder = once(async () => { try { return await parts.folderHolder(at(realData)); } catch { return null; } });
   const macos = once(async () => {
     if (d.platform !== 'darwin') return { version: null, major: 0, minor: 0 };
     const r = await ask('/usr/bin/sw_vers', ['-productVersion']);
@@ -285,11 +276,17 @@ export async function runDoctor(opts = {}, deps = {}) {
   const helperName = d.python ? d.python() : parts.findOnnxPython();
   const helperModules = [...new Set(VISUAL_MODULES.map(([m]) => m))];
   const helper = () => python(helperName, helperModules);
-  const install = (p, pip) => {
-    if (!p.managed) return `${quoted(p.file)} -m pip install ${pip}`;
+  // A package that is not there, with the command that installs it: pip, or where pip refuses this
+  // Python (Homebrew's), a virtual environment beside the data folder that cut0 is then started with.
+  const notInstalled = (p, pip) => {
+    if (!p.managed) return { ok: false, line: `Not installed for ${p.file}.`, fix: `${quoted(p.file)} -m pip install ${pip}` };
     const dir = path.join(path.dirname(dataDir), 'cut0-python');
     const own = quoted(path.join(dir, 'bin', 'python'));
-    return `${quoted(p.file)} -m venv ${quoted(dir)} && ${own} -m pip install ${pip}, then start cut0 with CUT0_PYTHON=${own} set`;
+    return {
+      ok: false,
+      line: `Not installed for ${p.file}, which takes no packages of its own. The step below makes a Python for cut0 in ${dir}; start cut0, or install its service, with CUT0_PYTHON=${own} set after it.`,
+      fix: `${quoted(p.file)} -m venv ${quoted(dir)} && ${own} -m pip install ${pip}`,
+    };
   };
 
   // What stands in the way of cut0 using its data or key folder, or null. A folder of yours with
@@ -298,8 +295,11 @@ export async function runDoctor(opts = {}, deps = {}) {
     if (notMine(st)) return { ok: false, line: `${dir} belongs to another user, and cut0 sets its ${what} folder to mode 700 at each start.`, fix: `Name a folder of your own: ${flag} <folder>.` };
     try { await fsp.access(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK); } catch (e) {
       if (e?.code === 'EROFS') return { ok: false, line: `${dir} is on a disk that can only be read.`, fix: `Name a folder on another disk: ${flag} <folder>.` };
+      if (e?.code === 'EPERM') return { ok: false, line: `macOS does not let this program into ${dir}.`, fix: PRIVACY };
       if ((st.mode & 0o500) !== 0o500) return { ok: false, line: `${dir} is closed, so cut0 doctor cannot look inside it.`, fix: `chmod 700 ${quoted(dir)}` };
     }
+    // Where macOS keeps a program out it only says so once the folder is opened.
+    try { await fsp.readdir(dir); } catch (e) { if (e?.code === 'EPERM') return { ok: false, line: `macOS does not let this program look into ${dir}.`, fix: PRIVACY }; }
     return null;
   };
 
@@ -321,17 +321,27 @@ export async function runDoctor(opts = {}, deps = {}) {
   add('database', 'Database', null, 'start', async () => {
     const l = await log();
     if (!l) return { ok: true, line: 'No database yet; cut0 makes one at the first start.' };
-    if (l.shut) return { ok: false, line: 'This cannot be looked at until the data folder above is opened.', fix: 'Fix the data folder above, then run cut0 doctor again.' };
-    if (l.error) return { ok: false, line: `cut0.db in the data folder cannot be read (${l.error}).`, fix: 'Put the newest file from the backups folder in its place, as docs/how-to/back-up-and-restore.md says.' };
+    const no = (line, fix) => ({ ok: false, line, fix });
+    const db = quoted(dbFile);
+    if (l.why === 'shut') return no('This cannot be looked at until the data folder above is opened.', 'Fix the data folder above, then run cut0 doctor again.');
+    if (l.why === 'closed') return no('cut0.db is there and you may not read it: its permissions are closed.', `chmod 600 ${db}`);
+    if (l.why === 'readonly') return no('cut0.db can be read and not written, so cut0 cannot use it.', `chmod 600 ${db}`);
+    if (l.why === 'other') return no('cut0.db belongs to another user of this Mac.', 'Run cut0 as that user, or name a data folder of your own: --data <folder>.');
+    if (l.why === 'macos') return no('macOS does not let this program open cut0.db: the app you run this from may not use that folder, or the file is locked in the Finder.', `${PRIVACY} To unlock the file: chflags nouchg ${db}`);
+    if (l.why === 'busy') return no('cut0.db is busy: another program held it all the time this looked.', 'Wait a moment and run cut0 doctor again. If it says the same, close what has the file open: a database browser, a copy or a sync.');
+    if (l.why === 'damaged') return no(`cut0.db is damaged (${l.error}).`, `Leave it where it is. This lists your backups, and then puts in the one you name and keeps this one beside it (${RESTORE}): ${parts.command('restore', '--data', dataDir, ...(opts.keyDir ? ['--keys', givenKeys] : []))}`);
+    if (l.why) return no(`cut0.db could not be read (${l.error}); that does not mean that it is damaged.`, 'Leave it as it is and run cut0 doctor again. If it says the same, see that the disk it is on is connected and has no errors (Disk Utility, First Aid).');
     if (l.schema !== null && l.schema > parts.SCHEMA_KEYED) {
       return { ok: false, line: `cut0.db was written by a newer cut0 (its log is at version ${l.schema}; this clone knows up to ${parts.SCHEMA_KEYED}).`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
     }
+    if (l.waits) return { ok: true, line: `cut0.db opens read-only: at least ${plural(l.events, 'event', 'events')} in its log. Newer ones wait in cut0.db-wal, beside it, and cut0 takes them in at its next start: leave both files where they are.` };
     return { ok: true, line: `cut0.db opens read-only: ${plural(l.events, 'event', 'events')} in its log.` };
   });
 
   add('log-version', 'Log', null, 'start', async () => {
     const l = await log();
-    if (!l || l.shut || l.error || !l.events) return { ok: true, line: 'No event to read yet, or none that can be read: see the database above.' };
+    if (!l || l.why || !l.events) return { ok: true, line: 'No event to read yet, or none that can be read: see the database above.' };
+    if (l.waits) return { ok: true, line: 'Its newest events wait in cut0.db-wal. cut0 looks at them at its next start, before it changes anything.' };
     const newer = parts.newerLog(at(dbFile));
     if (newer) return { ok: false, line: `${newer.charAt(0).toUpperCase()}${newer.slice(1)}`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
     return { ok: true, line: 'This cut0 knows every kind of event in it.' };
@@ -352,11 +362,24 @@ export async function runDoctor(opts = {}, deps = {}) {
     const events = l?.events ?? 0;
     const keyed = events > 0 && l.schema >= parts.SCHEMA_KEYED;
     const hasKey = there && await isFile(path.join(keyDir, 'log.key'));
+    // Its size alone: 64 letters and digits. The key is never opened.
+    const keySize = hasKey ? (await fsp.stat(path.join(keyDir, 'log.key'))).size : 0;
+    if (hasKey && (keySize < 64 || keySize > 70)) {
+      return { ok: false, line: `log.key in ${keyDir} is not a key: it is ${plural(keySize, 'byte', 'bytes')} long, and a key is 64 letters and digits.`, fix: 'Put log.key back from your copy of the key folder.' };
+    }
     const usual = typeof opts.usualData === 'string' && await real(path.resolve(opts.usualData)) === realData;
-    const wrong = l?.shut || l?.error ? null : parts.keysFromOutside({ dataDir: realData, dir: keyDir, root: keysRoot, given: !!opts.keyDir, hasKey, events, keyed, usual, running: opts.running === true });
+    // With events that wait in cut0.db-wal the end of the log is not seen, so only a missing key is said.
+    const wrong = l?.why || (l?.waits && hasKey) ? null : parts.keysFromOutside({ dataDir: realData, dir: keyDir, root: keysRoot, given: !!opts.keyDir, hasKey, events, keyed, usual, running: opts.running === true });
     if (wrong) return wrong;
     if (hasKey && events > 0 && !(await isFile(path.join(keyDir, 'head.json')))) {
       return { ok: false, line: `The log head cut0 keeps in ${keyDir} is missing, so it cannot tell whether events were cut off the log.`, fix: 'Put head.json back from your copy of the key folder. Start with --accept-log only if you know why it is gone.' };
+    }
+    const kept = hasKey && !l?.why ? await head() : null;
+    if (l && kept?.id > events && !l.waits) {
+      return { ok: false, line: `The log in the data folder ${events ? `ends at event ${events}` : 'is empty'}, and the head kept in ${keyDir} is event ${kept.id}: its newest events are missing.`, fix: `Look for the newer cut0.db first, with its cut0.db-wal, and name the folder it is in: --data <folder>. Else put a backup in (${RESTORE}): ${parts.command('restore', '--data', dataDir)}` };
+    }
+    if (hasKey && events > 0 && !kept && !l?.why) {
+      return { ok: false, line: `The log head cut0 keeps in ${keyDir} cannot be read, so it cannot tell whether events were cut off the log.`, fix: 'Put head.json back from your copy of the key folder.' };
     }
     if (there) return { ok: true, line: hasKey ? `${keyDir} holds the log key.` : `${keyDir} is there; cut0 makes its keys at the first start.` };
     return { ok: true, line: `No key folder yet; cut0 makes ${keyDir} at the first start.` };
@@ -365,13 +388,26 @@ export async function runDoctor(opts = {}, deps = {}) {
   add('port', 'Port', null, 'start', async () => {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, line: `${port} is not a port.`, fix: 'Give a number from 1 to 65535: --port <number>.' };
     if (opts.running) return { ok: true, found: 'cut0', line: `cut0 is answering on ${port}: this is the daemon you asked.` };
-    const r = await d.probePort(port, { timeoutMs: Math.max(500, d.limitMs - 500) });
+    const waited = Math.max(500, d.limitMs - 500);
+    const [r, has] = await Promise.all([d.probePort(port, { timeoutMs: waited }), holder()]);
+    const start = (p) => `CUT0_PORT=${p} CUT0_DATA=${quoted(dataDir)} zsh scripts/dev.zsh start${opts.keyDir ? ` --keys ${quoted(givenKeys)}` : ''}`;
+    if (has) {
+      const who = `${has.older ? 'An older cut0' : 'cut0'}${has.pid ? ` (process ${has.pid})` : ''}`;
+      const held = { found: 'cut0' };
+      if (has.what) return { ok: false, ...held, line: `${has.what}${has.pid ? ` (process ${has.pid})` : ''} is at work on this data folder, so cut0 cannot start on it now.`, fix: 'Run cut0 doctor again when it has ended.' };
+      if (has.state === 'starting' || has.state === 'stopping') return { ok: true, ...held, line: `${who} is ${has.state} on this data folder.` };
+      if (has.port === port && r.state === 'cut0') return { ok: true, ...held, line: `cut0 is already answering on ${port} for this data folder${has.pid ? ` (process ${has.pid})` : ''}.` };
+      if (has.port && has.port !== port) {
+        return { ok: false, ...held, line: `${who} is already running on this data folder, on port ${has.port}, and only one can at a time.`, fix: `Use that one, or stop it first: ${has.port === parts.DEFAULT_PORT ? '' : `CUT0_PORT=${has.port} `}zsh scripts/dev.zsh stop` };
+      }
+      return { ok: false, ...held, timed_out: r.silent === true, line: `${who} has ${has.port ? `port ${has.port}` : 'this data folder'} and did not answer within ${waited / 1000} s: it is busy or stuck.`, fix: `Wait a minute and run cut0 doctor again. If it says the same${has.pid ? `, stop it: kill ${has.pid}` : ', restart this Mac'}` };
+    }
     if (r.state === 'free') return { ok: true, found: 'free', line: `${port} is free.` };
-    if (r.state === 'cut0') return { ok: true, found: 'cut0', line: `cut0 is already answering on ${port}.` };
     return {
-      ok: false, found: 'other', ...(r.silent ? { timed_out: true } : {}),
-      line: r.silent ? `Something holds ${port} and did not answer within ${Math.max(500, d.limitMs - 500) / 1000} s: another program, or a cut0 that is stuck.` : `Another program is answering on ${port}.`,
-      fix: `Stop it, or start cut0 on another port: CUT0_PORT=${port + 1} zsh scripts/dev.zsh start`,
+      ok: false, found: r.state, ...(r.silent ? { timed_out: true } : {}),
+      line: r.state === 'cut0' ? `A cut0 with another data folder is answering on ${port}, so one cannot start here for ${dataDir}.`
+        : r.silent ? `Something holds ${port} and did not answer within ${waited / 1000} s. It is no cut0 with this data folder.` : `Another program is answering on ${port}.`,
+      fix: start(port + 1),
     };
   });
 
@@ -442,7 +478,7 @@ export async function runDoctor(opts = {}, deps = {}) {
           const p = await helper();
           if (!p.file || p.failed) return { ok: false, line: 'This cannot be looked up until Python above answers.', fix: 'Fix Python above, then run cut0 doctor again.' };
           if (p.modules[module] === true) return { ok: true, line: `Installed for ${p.file}.` };
-          return { ok: false, line: `Not installed for ${p.file}.`, fix: install(p, pip) };
+          return notInstalled(p, pip);
         });
       }
     };
@@ -563,7 +599,7 @@ export async function runDoctor(opts = {}, deps = {}) {
       if (!names.length && !managed) return { ok: true, line: 'Nothing else here changes where a run sends its model calls.' };
       return {
         ok: true,
-        line: [names.length ? `Set here, and Claude Code follows ${names.length === 1 ? 'it' : 'them'}: ${names.join(', ')}.` : null,
+        line: [names.length ? `Set here, and not given to runs, so a run does not use ${names.length === 1 ? 'it' : 'them'}: ${names.join(', ')}.` : null,
           managed ? 'Claude Code has managed settings on this Mac, which win over cut0\'s route.' : null].filter(Boolean).join(' '),
       };
     });
@@ -578,7 +614,7 @@ export async function runDoctor(opts = {}, deps = {}) {
         return { ok: false, line: `${backups} cannot be read (${e.code ?? e.message}).`, fix: `chmod 700 ${quoted(backups)}` };
       }
       const sameDisk = (await d.volumeOf(await nearestExisting(at(realData)))) === (await d.volumeOf(await nearestExisting(at(backups))));
-      return parts.backupsSeen({ dir: backups, all, log: l?.shut || l?.error ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
+      return parts.backupsSeen({ dir: backups, all, log: l?.why ? null : l ?? { events: 0 }, own: backups === path.join(realData, 'backups'), dataDir, sameDisk });
     });
 
     // ---------- the rest ----------
@@ -607,8 +643,9 @@ export async function runDoctor(opts = {}, deps = {}) {
         ...(port !== parts.DEFAULT_PORT ? ['--port', port] : [])].join(' ');
       if (s.ours) {
         const gone = await parts.agentGone(s.text);
-        if (gone) return { ok: false, line: `Installed, but ${gone}, which it starts cut0 with, is no longer there.`, fix: `Install it again, with the options you gave it: ${step}` };
-        return { ok: true, line: `Installed: ${s.file} starts cut0 at login and again if it stops.` };
+        const a = parts.readAgent(s.text);
+        if (gone) return { ok: false, line: `Installed, but ${gone}, which it starts cut0 with, is no longer there.`, fix: `Install it again, from where cut0 is now: ${parts.installCommand(s.text, { agentsDir })}` };
+        return { ok: true, line: `Installed: ${s.file} starts cut0 at login, with the data folder ${a.dataDir} on port ${a.port}, and again if it crashes.` };
       }
       if (s.there) return { ok: false, line: `Not installed by cut0: ${s.file} is there and cut0 did not write it.`, fix: `Move that file away yourself, then: ${step}` };
       return { ok: false, line: 'Not installed: cut0 runs only while you have started it.', fix: step };

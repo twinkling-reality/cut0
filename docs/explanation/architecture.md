@@ -15,6 +15,10 @@ the newest event's id and hash beside it. At every start the daemon checks the c
 head, refuses to start if either does not match, and rebuilds every view from the log and
 compares. Tokens, settings and holds are read from the log, never from view rows.
 
+One daemon writes one log. Before it looks at the log or the key folder, the daemon takes a lock on
+each of the two folders, and a second one on either of them changes nothing and ends
+([One cut0 at a time](../reference/files.md#one-cut0-at-a-time)).
+
 When the key is lost for good, the owner can have cut0 begin a new chain (`cut0 lost-key`). Its first
 event, of kind `chain`, is under a new key and holds one SHA-256 digest over every event before it as
 stored. From then on a start checks the earlier events against that digest and the later ones against

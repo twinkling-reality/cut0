@@ -9,7 +9,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawn } from 'node:child_process';
 import { startTestDaemon, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
-import { freePort } from './free-port.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { restore } from '../src/restore.mjs';
 import { lostKey } from '../src/new-chain.mjs';
@@ -28,7 +27,7 @@ function place(tag) {
       return { ...d.store.head(), fast: d.store.fastPath, changed: d.views.changed, then: await then(d) };
     } finally { await d.stop(); }
   };
-  const back = (data, backup, more = {}) => restore({ dataDir: at(data), backup, root, port: 1, ...more });
+  const back = (data, backup, more = {}) => restore({ dataDir: at(data), backup, root, ...more });
   return { dir, root, at, start, run, back, own: (data) => defaultKeyDir(at(data), root), db: (data) => at(data, 'cut0.db') };
 }
 const last = (file) => { const db = new DatabaseSync(file, { readOnly: true }); try { return db.prepare('SELECT max(id) AS id FROM events').get().id; } finally { db.close(); } };
@@ -166,7 +165,7 @@ test('another log, a key that is not here, and another log\'s key in this place'
   // Or the key never comes.
   const never = place('never');
   await never.back('data', w.file);
-  assert.equal((await lostKey({ dataDir: never.at('data'), root: never.root, port: 1, start: true })).code, 0);
+  assert.equal((await lostKey({ dataDir: never.at('data'), root: never.root, start: true })).code, 0);
   for (let i = 0; i < 2; i++) await never.run('data');
 });
 
@@ -176,7 +175,8 @@ test('never while a cut0 is using the data folder', async () => {
   try {
     const r = await w.back('data', w.name, { replace: true });
     assert.equal(r.code, 2);
-    assert.match(said(r), /cut0 is running on this data folder/);
+    assert.equal(r.lines.length, 1);
+    assert.match(said(r), new RegExp(`^cut0 is already running on this data folder, on port ${d.port} \\(process ${process.pid}\\): .*\\. Nothing was changed\\. Stop it first: CUT0_PORT=${d.port} zsh scripts/dev\\.zsh stop\\. Then run this again\\.$`));
     assert.equal(d.store.head().id, w.end.id);
     d.store.createProject(DAEMON, { id: 'after', title: 'Made up' });
   } finally { await d.stop(); }
@@ -235,7 +235,7 @@ test('a restore killed at any step: no event is lost, cut0 never starts on half 
   fs.writeFileSync(file, `
 import { restore } from ${JSON.stringify(path.join(ROOT, 'src', 'restore.mjs'))};
 const [dataDir, root, backup, at] = process.argv.slice(2);
-await restore({ dataDir, root, backup, port: 1, replace: true, onStep: (s) => { if (s === at) process.kill(process.pid, 'SIGKILL'); } });
+await restore({ dataDir, root, backup, replace: true, onStep: (s) => { if (s === at) process.kill(process.pid, 'SIGKILL'); } });
 `);
   for (const step of ['keys', 'mend', 'aside', 'aside-wal', 'aside-shm', 'in place', 'done']) {
     const w = await withBackup('stopped', 2);
@@ -271,7 +271,6 @@ test('a backups folder named at a start is remembered by restore and by the doct
 
 test('the command: it lists, refuses with exit 2, and puts one back', async () => {
   const w = place('command');
-  const port = String(await freePort());
   const home = w.at('home');
   const root = path.join(home, 'Library', 'Application Support', 'cut0');
   const start = () => startTestDaemon('restore', { dataDir: w.at('data'), keyDir: undefined, keysRoot: root });
@@ -280,7 +279,7 @@ test('the command: it lists, refuses with exit 2, and puts one back', async () =
   d.store.createProject(DAEMON, { id: 'later', title: 'Made up' });
   await d.stop();
   const cut0 = (...args) => new Promise((resolve) => {
-    execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'restore', ...args, '--data', w.at('data'), '--port', port], { env: { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp' } }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
+    execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'restore', ...args, '--data', w.at('data')], { env: { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp' } }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
   });
   const list = await cut0();
   assert.equal(list.code, 0, list.stderr);

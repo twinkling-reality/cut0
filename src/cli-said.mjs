@@ -44,11 +44,29 @@ function apart(a, b) {
   return row.at(-1);
 }
 
+// The one of these words another is closest to, when it is close enough to be a slip.
+function nearest(word, words) {
+  const near = words.map((c) => [apart(word.toLowerCase(), c), c]).sort((x, y) => x[0] - y[0])[0];
+  return near && near[0] <= Math.max(1, Math.floor(word.length / 3)) ? near[1] : null;
+}
+
 // The line for a word that is no command, with the command it is closest to.
 export function unknownCommand(word, commands) {
-  const near = commands.map((c) => [apart(word.toLowerCase(), c), c]).sort((x, y) => x[0] - y[0])[0];
-  const meant = near && near[0] <= Math.max(1, Math.floor(word.length / 3)) ? ` Did you mean ${near[1]}?` : '';
-  return `${word} is not a cut0 command.${meant} node bin/cut0.mjs help lists them.`;
+  const near = nearest(word, commands);
+  return `${word} is not a cut0 command.${near ? ` Did you mean ${near}?` : ''} node bin/cut0.mjs help lists them.`;
+}
+
+// The line for an option a command does not take, a value after one that takes none, or a word too
+// many, where doing without it unsaid would do something else than was asked. known are the options it
+// takes and flags those of them with no value; words are the words it was given beyond its own.
+export function unknownOption(a, { command, known, flags = [], words = [] }) {
+  for (const [k, v] of Object.entries(a)) {
+    if (k === '_' || (Array.isArray(v) && !v.length)) continue;
+    const near = known.includes(k) ? null : nearest(k, known);
+    if (!known.includes(k)) return `--${k} is not an option of ${command}.${near ? ` Did you mean --${near}?` : ''} Nothing was done.`;
+    if (flags.includes(k) && v !== true) return `--${k} takes no value, and ${v} was given after it. Nothing was done.`;
+  }
+  return words.length ? `${command} does not take the word ${words[0]}. Nothing was done.` : null;
 }
 
 const under = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
@@ -68,11 +86,12 @@ const WHY = {
 // only under one of those.
 export function plainError(e, { named = [], data = null } = {}) {
   if (e?.name === 'Said') return { line: e.message, code: e.code };
+  if (e?.name === 'InUse') return { line: e.message, code: 2 };
   if (e?.name === 'Refusal') return { line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`, code: 2 };
   if (/^cut0 will not start: /.test(e?.message ?? '')) return { line: e.message, code: 2 };
   if (e?.code === 'ERR_SQLITE_ERROR' && data) {
     const db = path.join(data, 'cut0.db');
-    if (e.errcode === 11 || e.errcode === 26) return { line: `${db} is not a database cut0 can read. Put a backup in its place with: node bin/cut0.mjs restore (docs/how-to/back-up-and-restore.md), or name another data folder with --data.`, code: 2 };
+    if (e.errcode === 11 || e.errcode === 26) return { line: `${db} is not a database cut0 can read. Leave it where it is: node bin/cut0.mjs restore puts a backup in and keeps this file beside it (docs/how-to/back-up-and-restore.md). Or name another data folder with --data.`, code: 2 };
     if (e.errcode === 13) return { line: `The disk ${data} is on is full. Free some space, then run this again.`, code: 2 };
   }
   const roots = [...named, ...(data ? [data] : [])].filter((p) => typeof p === 'string' && p).map((p) => path.resolve(p));
@@ -122,31 +141,39 @@ export function keyLine(status, { from, lead = false, data, api }) {
 
 // ---------- starting ----------
 
-export async function beforeStart({ port, dataDir, keyDir, probe, knows = takesKey, data = null }) {
+// Set by the agent file of cut0 service (service.mjs): this start is launchd's, and nobody reads a
+// terminal. Then the log says why cut0 did not start, or what it waits for, in these words, which cut0
+// service looks for.
+export const SERVICE_ENV = 'CUT0_SERVICE';
+export const NOT_STARTED = 'cut0 did not start: ';
+export const WAITING = 'cut0 waits to start: ';
+
+// What stands in the way before anything is opened: a port that is not one, a cut0 already on this
+// data folder (two writers on one log), or a port that is taken. null when the way is clear. probe is
+// doctor-probes' probePort; holder(dir) is folder-lock's folderHolder, which asks the folder itself and
+// no port, so no key is ever sent to find out; data is the data folder when the person named one, for
+// the step that is said.
+export async function beforeStart({ port, dataDir, probe, holder = holderOf, data = null }) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) return `${port} is not a port: give a number from 1 to 65535, for example --port 4756.`;
   const or = (p) => `To open it: node bin/cut0.mjs board-link. To stop it: ${p === 4756 ? '' : `CUT0_PORT=${p} `}zsh scripts/dev.zsh stop`;
-  const onThis = async (p) => {
-    let token = null;
-    try { token = fs.readFileSync(path.join(dataDir, 'lead.token'), 'utf8').trim(); } catch { return false; }
-    return !!token && await knows(p, token);
-  };
-  const beside = startStep({ port: port + 1, data });
-  if (port !== 0) {
-    const r = await probe(port);
-    if (r.state === 'cut0') return await onThis(port) ? `cut0 is already running on port ${port}. ${or(port)}` : `Port ${port} has a cut0 on another data folder already. Start this one on another port: ${beside}`;
-    if (r.state !== 'free') return `Port ${port} is taken by another program. Stop that program, or start cut0 on another port: ${beside}`;
+  const has = await holder(dataDir).catch(() => null);
+  if (has) {
+    const what = has.older ? 'An older cut0' : 'cut0';
+    const process = has.pid ? ` (process ${has.pid})` : '';
+    if (has.what) return `${has.what} is at work on this data folder${process}. Run this again when it has ended.`;
+    if (has.state === 'stopping') return `${what} is still stopping on this data folder${process}. Run this again in a moment.`;
+    if (!has.port) return `${what} is already ${has.state === 'starting' ? 'starting' : 'running'} on this data folder${process}. Only one can at a time.`;
+    return `${what} is already running on ${has.port === port ? `port ${port}` : `this data folder, on port ${has.port}${process}`}. ${or(has.port)}`;
   }
-  const last = lastPort(keyDir);
-  if (last === null || last === port || (await probe(last)).state !== 'cut0') return null;
-  return await onThis(last) ? `cut0 is already running on this data folder, on port ${last}. ${or(last)}` : null;
+  if (port === 0) return null;
+  const { state } = await probe(port);
+  if (state === 'free') return null;
+  const beside = startStep({ port: port + 1, data });
+  return state === 'cut0' ? `Port ${port} has a cut0 on another data folder already. Start this one on another port: ${beside}` : `Port ${port} is taken by another program. Stop that program, or start cut0 on another port: ${beside}`;
 }
 
-async function takesKey(port, token) {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000) });
-    return r.status === 200;
-  } catch { return false; }
-}
+// Loaded only here: it needs Node's newer modules.
+export const holderOf = async (dir) => (await import('./folder-lock.mjs')).folderHolder(dir);
 
 // Why a start failed, in one line, or null when it is a fault in cut0: what the error says, else
 // what the doctor finds wrong (check() gives its list of what stops a start).

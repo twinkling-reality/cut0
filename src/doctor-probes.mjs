@@ -35,15 +35,20 @@ export async function whichOn(name, pathVar = process.env.PATH ?? '') {
   return null;
 }
 
+// What of this environment a program asked for its answer is given: what it needs to run and to find
+// its own files. A key or a token set here is never handed on.
+const PLAIN = /^(PATH|HOME|TMPDIR|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|DEVELOPER_DIR|SDKROOT|TOOLCHAINS|PYTHONHOME|PYTHONPATH|VIRTUAL_ENV|CONDA_PREFIX|__CF_USER_TEXT_ENCODING)$/;
+export const plainEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => PLAIN.test(k)));
+
 // Run a program and wait for its answer, with nothing on its stdin. It never throws:
 // { code, stdout, stderr } when it ran, { missing: true } when there is no such program,
 // { timedOut: true } when it was stopped at the limit, or by the caller's signal (SIGKILL to it and
 // what it started, so nothing is left running).
-export function runProgram(cmd, args = [], { timeoutMs = 5000, env, signal } = {}) {
+export function runProgram(cmd, args = [], { timeoutMs = 5000, env = plainEnv(), signal } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, ...(env ? { env } : {}) });
+      child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env });
     } catch (e) {
       resolve(e?.code === 'ENOENT' || e?.code === 'EACCES' ? { missing: true } : { code: null, stdout: '', stderr: String(e?.message ?? e) });
       return;

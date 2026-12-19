@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Refusal } from './refusal.mjs';
+import { holdFolder, LOCK_FILE, NOTE } from './folder-lock.mjs';
 import { startDaemon } from './daemon.mjs';
 import { probePort, whichOn } from './doctor-probes.mjs';
 import { extractorActor } from './store.mjs';
@@ -204,10 +205,17 @@ export async function createDemo(opts = {}) {
   const project = opts.project ?? 'demo-film';
   const title = opts.title ?? 'Harbor Morning (Demo)';
 
-  opts.begin?.();
-  await generateClips(footageDir);
+  // Held while the clips are made, and then by the cut0 started on it: the folder that was found empty
+  // stays this demo's, and no other cut0 begins a log in it meanwhile.
+  const held = await holdFolder(realData, { what: 'cut0 demo' });
+  try {
+    if (fs.readdirSync(realData).some((n) => n !== NOTE && n !== LOCK_FILE)) throw new Refusal({ field: 'data', fix: 'the demo data folder already exists and is not empty: give a fresh folder so existing data is never overwritten.' }, 409);
+    opts.begin?.();
+    await generateClips(footageDir);
+  } catch (e) { held.release(); throw e; }
 
   const daemon = await startDaemon({
+    held,
     port,
     dataDir: realData,
     keyDir,

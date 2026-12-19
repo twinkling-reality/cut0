@@ -17,7 +17,7 @@ import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { hashAt, logEnds, newerLog, openToRead, surveyLog, verdictOf } from './log-check.mjs';
 import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, ownKey, readKey, readRecord, realOf, unusedName } from './key-folder.mjs';
-import { folderInUse } from './in-use.mjs';
+import { holdToWrite } from './in-use.mjs';
 
 const num = (n) => n.toLocaleString('en-US');
 const events = (from, to) => (from === to ? `event ${num(from)}` : `events ${num(from)} to ${num(to)}`);
@@ -131,11 +131,19 @@ export function explain(look) {
 const given = (look) => look.given;
 
 // `cut0 lost-key`: says what is so, and with `start` begins the new chain. Returns { code, lines }.
-export async function lostKey({ dataDir, given: named = null, root = keysRoot(), start = false, port, probe, onEvents = null, log = () => {}, now = () => new Date() }) {
-  const look = lookAtLog({ dataDir, given: named, root, onEvents });
-  if (look.state !== 'lost' || !start) return explain(look);
-  const used = await folderInUse(look.dataDir, { port, probe });
-  if (used) return { code: 2, lines: [used] };
+// The new chain is begun with both folders held from before the look on, so no cut0 writes meanwhile.
+export async function lostKey({ dataDir, given: named = null, root = keysRoot(), start = false, onEvents = null, log = () => {}, now = () => new Date() }) {
+  const look = () => lookAtLog({ dataDir, given: named, root, onEvents });
+  if (!start || !fs.existsSync(path.join(dataDir, DB_NAME))) return explain(look());
+  const { release, line } = await holdToWrite(dataDir, named ? realOf(named) : keyDirOf(realOf(dataDir), { root }), 'cut0 lost-key');
+  if (line) return { code: 2, lines: [line] };
+  try {
+    const found = look();
+    return found.state === 'lost' ? beginChain(found, { log, now }) : explain(found);
+  } finally { release(); }
+}
+
+function beginChain(look, { log, now }) {
   const file = path.join(look.dataDir, DB_NAME);
   const { dir, survey } = look;
   const end = { id: look.ends.last.id, hash: look.ends.last.hash };

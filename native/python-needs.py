@@ -4,7 +4,8 @@ usage: python-needs.py <module>...
 
 Prints one JSON line:
 {"python": "3.11.9", "managed": false, "modules": {"numpy": true, "cv2": false}}.
-A module is looked up, never imported, so nothing is loaded and nothing runs but this file.
+A module is looked up, never imported. What this Python runs at every start of its own (its .pth
+files, what PYTHONPATH names) runs here too, as it does for the helpers cut0 starts with it.
 managed is true when pip refuses to install into this Python (PEP 668) and a virtual
 environment is needed.
 """

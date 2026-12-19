@@ -47,8 +47,8 @@ doctor` names it under "Key folder". The log key in it never changes; only a
 
 ## Restore a backup
 
-1. Stop cut0: `zsh scripts/dev.zsh stop`, or `node bin/cut0.mjs service uninstall` when it is
-   installed to [start at login](start-at-login.md), which would start it again.
+1. Stop cut0: `zsh scripts/dev.zsh stop`. One that is installed to [start at login](start-at-login.md)
+   stays stopped until your next login, or until you run `node bin/cut0.mjs service install`.
 2. See which backups there are:
 
    ```sh
@@ -66,7 +66,7 @@ doctor` names it under "Key folder". The log key in it never changes; only a
 Before it changes anything, the command copies the backup beside the database and checks that SQLite
 finds it whole and that its log is as cut0 wrote it. It refuses:
 
-- while a cut0 is using the data folder;
+- while a cut0 is using the data folder. No cut0 can start on it either until the command has ended;
 - a backup that is damaged, or whose log was changed outside cut0;
 - when the database that is there now holds anything the backup does not. It says how many events
   and from when. If you want the backup all the same, add `--replace`.
@@ -80,9 +80,67 @@ again until you revoke them again.
 
 ## Restore by hand
 
+Use `cut0 restore` when you can: it checks the backup first. These steps do the same with no checks,
+for when cut0 itself does not run.
 
-Use `cut0 restore`. Do not copy a backup over `cut0.db` yourself: while `cut0.db-wal` or
-`cut0.db-shm` of the old database is still there, SQLite reads it into the new one and destroys it.
+The database is up to three files: `cut0.db`, and `cut0.db-wal` and `cut0.db-shm` beside it, which
+hold the newest events until cut0 closes them in. They belong together. Move all three out of the
+way and copy the backup into an empty place. Never copy a backup over `cut0.db`: SQLite would read
+the old `cut0.db-wal` into it and destroy it.
+
+The steps use the usual data folder, `../cut0-data`, and end with the old database whole beside the
+new one.
+
+1. Stop cut0, and see that it has stopped. The last line must say `down`:
+
+   ```sh
+   zsh scripts/dev.zsh stop
+   zsh scripts/dev.zsh status
+   ```
+
+   When cut0 is installed to [start at login](start-at-login.md), stop it this way too. It stays
+   stopped until your next login, so finish these steps before you log out. At the end, start it
+   again with `node bin/cut0.mjs service install`, which keeps its options.
+
+2. Move the old database aside. When it says that `replaced` is already there, from an earlier time,
+   nothing was moved: use another name here and below.
+
+<!-- steps: aside -->
+```sh
+mkdir ../cut0-data/replaced && mv ../cut0-data/cut0.db* ../cut0-data/replaced/
+```
+
+3. Copy the backup in. `ls ../cut0-data/backups` lists them, the newest last:
+
+<!-- steps: put -->
+```sh
+cp -n ../cut0-data/backups/cut0-20260101T030000Z-e1200.db ../cut0-data/cut0.db
+chmod 600 ../cut0-data/cut0.db
+```
+
+4. Start cut0 once with `--accept-log`. The key folder remembers a newer end of the log than the
+   backup has, so cut0 would not start without it:
+
+<!-- steps: start -->
+```sh
+node bin/cut0.mjs serve --port 4756 --data ../cut0-data --accept-log
+```
+
+5. Look at your projects on the board. Then stop it with Ctrl-C, and start cut0 as you always do.
+
+`--accept-log` starts cut0 even when the log does not match its chain or head, and says so in its
+log. It is for this one start.
+
+To go back to the old database, stop cut0 again, then move both back where they were:
+
+<!-- steps: undo -->
+```sh
+mkdir ../cut0-data/tried && mv ../cut0-data/cut0.db* ../cut0-data/tried/ &&
+  mv -n ../cut0-data/replaced/cut0.db* ../cut0-data/
+```
+
+Start once with `--accept-log` here too. Keep `replaced` until you are sure: it is the only copy of
+what came after the backup.
 
 ## On another Mac
 

@@ -17,7 +17,7 @@ import { whichOn, runProgram, probePort, quoted } from '../src/doctor-probes.mjs
 import { agentText, AGENT_NAME } from '../src/service.mjs';
 
 const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
-const SECRETS = { lead: 'cut0_made-up-lead-token', log: 'made-up-log-key', fireworks: 'made-up-fireworks-key', link: 'made-up-board-link', session: 'made-up-session', managed: 'made-up-managed-value', chat: 'made-up-chat-line', anthropic: 'made-up-anthropic-key', envkey: 'made-up-env-fireworks', host: 'made-up-host.example', proxy: 'made-up-proxy.example' };
+const SECRETS = { lead: 'cut0_made-up-lead-token', log: 'made-up-log-key'.padEnd(64, '0'), fireworks: 'made-up-fireworks-key', link: 'made-up-board-link', session: 'made-up-session', managed: 'made-up-managed-value', chat: 'made-up-chat-line', anthropic: 'made-up-anthropic-key', envkey: 'made-up-env-fireworks', host: 'made-up-host.example', proxy: 'made-up-proxy.example' };
 const closing = [];
 after(async () => { for (const f of closing.reverse()) await f(); });
 // A folder of the test's, taken away at the end.
@@ -45,7 +45,7 @@ function world(name) {
     dir, data: path.join(dir, 'data'), keys: path.join(dir, 'keys'), chats: path.join(dir, 'chats'), agents: path.join(dir, 'agents'), sep: path.join(dir, 'separate'),
     programs: { ffmpeg: '/made/bin/ffmpeg', ffprobe: '/made/bin/ffprobe', swiftc: '/usr/bin/swiftc', claude: '/made/bin/claude', 'llama-mtmd-cli': '/made/bin/llama-mtmd-cli', python3: '/made/bin/python3' },
     modules: { numpy: true, cv2: true, onnxruntime: true, sentencepiece: true, PIL: true, torch: true, torchaudio: true },
-    managedPython: false, env: {}, port: 'free', freeGb: 100, asked: [],
+    managedPython: false, env: {}, port: 'free', holder: null, freeGb: 100, asked: [],
   };
   fs.mkdirSync(w.data, { mode: 0o700 });
   fs.mkdirSync(w.keys, { mode: 0o700 });
@@ -59,7 +59,7 @@ function world(name) {
   w.backup = (hoursAgo, head) => put(path.join(w.data, 'backups', `cut0-${new Date(Date.now() - hoursAgo * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-e${head}.db`));
   w.lastBackup = w.backup(5, 2);
   put(path.join(w.keys, 'log.key'), SECRETS.log, 0o000);
-  put(path.join(w.keys, 'head.json'), '{}');
+  put(path.join(w.keys, 'head.json'), JSON.stringify({ id: 3, hash: 'a'.repeat(64) }));
   put(path.join(w.keys, 'fireworks.key'), SECRETS.fireworks, 0o000);
   put(path.join(w.keys, 'board-link'), SECRETS.link, 0o000);
   put(path.join(w.data, 'lead.token'), SECRETS.lead, 0o000);
@@ -67,7 +67,7 @@ function world(name) {
   for (const f of ['tokenizer.model', 'onnx/text_model_int8.onnx', 'onnx/vision_model.onnx']) put(path.join(w.data, 'models', 'siglip2-so400m', f));
   for (const f of VLM_MODELS) put(path.join(w.data, 'models', 'qwen3-vl-8b', f));
   put(path.join(w.agents, AGENT_NAME), agentText({ node: process.execPath, port: 4901, dataDir: w.data, pathVar: '/usr/bin' }));
-  w.parts = { CHROME: put(path.join(dir, 'chrome')), CAFFEINATE: put(path.join(dir, 'caffeinate')), MANAGED_SETTINGS: path.join(dir, 'managed-settings.json') };
+  w.parts = { folderHolder: async () => w.holder, CHROME: put(path.join(dir, 'chrome')), CAFFEINATE: put(path.join(dir, 'caffeinate')), MANAGED_SETTINGS: path.join(dir, 'managed-settings.json') };
   w.answers = {
     sw_vers: () => ({ code: 0, stdout: '26.1\n', stderr: '' }),
     'xcode-select': () => ({ code: 0, stdout: `${path.join(dir, 'devtools')}\n`, stderr: '' }),
@@ -125,14 +125,19 @@ const ABSENT = [
   ['keys', (w) => { w.opts.keyDir = put(path.join(w.dir, 'a-file')); }, 'missing', STOPS, /is a file, not a folder/, /--keys <folder>/],
   ['data', (w) => { w.deps.uid = process.getuid() + 1; }, 'missing', STOPS, /belongs to another user/, /--data <folder>/],
   ['data', (w) => { const shut = path.join(w.dir, 'shut'); fs.mkdirSync(shut, { mode: 0o500 }); w.opts.dataDir = path.join(shut, 'data'); }, 'missing', STOPS, /cannot make it/, /you can write to/],
-  ['database', (w) => { fs.writeFileSync(path.join(w.data, 'cut0.db'), 'not a database at all, only some words that go on'.repeat(40)); }, 'missing', STOPS, /cannot be read/, /back-up-and-restore/],
+  ['database', (w) => { fs.writeFileSync(path.join(w.data, 'cut0.db'), 'not a database at all, only some words that go on'.repeat(40)); }, 'missing', STOPS, /^cut0\.db is damaged/, /back-up-and-restore/],
   ['database', (w) => { fs.rmSync(path.join(w.data, 'cut0.db')); makeLog(w.data, { schema: 9 }); }, 'missing', STOPS, /written by a newer cut0/, /git pull/],
   ['log-version', (w) => { const db = new DatabaseSync(path.join(w.data, 'cut0.db')); db.exec("ALTER TABLE events ADD COLUMN kind TEXT DEFAULT 'project'; ALTER TABLE events ADD COLUMN actor_type TEXT; ALTER TABLE events ADD COLUMN actor_version TEXT; ALTER TABLE events ADD COLUMN payload TEXT; INSERT INTO events (schema, kind) VALUES (2, 'from_later')"); db.close(); }, 'missing', STOPS, /^The log was written by a newer cut0 than this one.* 1 event of the kind "from_later" \(first at event 4\)/, /git pull/],
   ['keys', (w) => { w.opts.keyDir = path.join(w.data, 'keys'); }, 'missing', STOPS, /each be outside the other/, /--keys <folder>/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'log.key')); }, 'missing', STOPS, /chained with a key/, /--keys <folder>/],
   ['keys', (w) => { fs.rmSync(path.join(w.keys, 'head.json')); }, 'missing', STOPS, /log head .* is missing/, /--accept-log/],
-  ['port', (w) => { w.port = 'other'; }, 'missing', STOPS, /Another program is answering on 4901/, /CUT0_PORT=4902/],
-  ['port', (w) => { w.port = 'silent'; }, 'missing', STOPS, /did not answer/, /CUT0_PORT=4902/],
+  ['keys', (w) => { fs.rmSync(path.join(w.keys, 'log.key')); put(path.join(w.keys, 'log.key'), 'short'); }, 'missing', STOPS, /log\.key .* is not a key: it is 5 bytes long/, /Put log\.key back/],
+  ['keys', (w) => { put(path.join(w.keys, 'head.json'), '{}'); }, 'missing', STOPS, /log head .* cannot be read/, /Put head\.json back/],
+  ['keys', (w) => { put(path.join(w.keys, 'head.json'), JSON.stringify({ id: 9, hash: 'a'.repeat(64) })); }, 'missing', STOPS, /ends at event 3, and the head .* is event 9/, /newer cut0\.db first/],
+  ['port', (w) => { w.port = 'other'; }, 'missing', STOPS, /Another program is answering on 4901/, /^CUT0_PORT=4902 CUT0_DATA=.* zsh scripts\/dev\.zsh start --keys /],
+  ['port', (w) => { w.port = 'silent'; }, 'missing', STOPS, /did not answer/, /^CUT0_PORT=4902 CUT0_DATA=/],
+  ['port', (w) => { w.port = 'cut0'; }, 'missing', STOPS, /A cut0 with another data folder is answering on 4901/, /^CUT0_PORT=4902 CUT0_DATA=/],
+  ['port', (w) => { w.holder = { pid: 77, port: 4950, state: 'up' }; }, 'missing', STOPS, /cut0 \(process 77\) is already running on this data folder, on port 4950/, /CUT0_PORT=4950 zsh scripts\/dev\.zsh stop$/],
   ['port', (w) => { w.opts.port = 70000; }, 'missing', STOPS, /70000 is not a port/, /--port/],
   ['ffmpeg', (w) => { delete w.programs.ffmpeg; }, 'missing', false, /Not on your PATH/, /^brew install ffmpeg$/],
   ['ffprobe', (w) => { w.answers.ffprobe = () => ({ code: 1, stdout: '', stderr: 'broken' }); }, 'missing', false, /did not answer with its version/, /^brew reinstall ffmpeg$/],
@@ -239,7 +244,8 @@ test('a Python that pip refuses gets a virtual environment in its fix, and a pat
   w.managedPython = true;
   w.modules.cv2 = false;
   const { c } = await w.check('faces.cv2');
-  assert.equal(c.fix, `/made/bin/python3 -m venv ${w.dir}/cut0-python && ${w.dir}/cut0-python/bin/python -m pip install opencv-python, then start cut0 with CUT0_PYTHON=${w.dir}/cut0-python/bin/python set`);
+  assert.equal(c.fix, `/made/bin/python3 -m venv ${w.dir}/cut0-python && ${w.dir}/cut0-python/bin/python -m pip install opencv-python`);
+  assert.match(c.line, new RegExp(`start cut0, .* with CUT0_PYTHON=${w.dir}/cut0-python/bin/python set`), 'the fix is the command alone, so it can be pasted');
   w.managedPython = false;
   w.programs.python3 = '/made up/bin/python3';
   assert.equal((await w.check('faces.cv2')).c.fix, "'/made up/bin/python3' -m pip install opencv-python");
@@ -355,6 +361,16 @@ test('the command ends 0 when nothing stops the start and 1 when something does,
     assert.equal(bad.code, 2);
     assert.match(bad.stderr, want);
   }
+});
+
+test('the programs it asks are given none of the keys and tokens this shell has', async () => {
+  const before = { ...process.env };
+  Object.assign(process.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, CUT0_FIREWORKS_KEY: SECRETS.envkey, MADE_UP_TOKEN: SECRETS.session, HTTPS_PROXY: `http://${SECRETS.proxy}` });
+  try {
+    const r = await runProgram('/usr/bin/env', []);
+    assert.match(r.stdout, /^PATH=/m);
+    for (const [k, v] of Object.entries(SECRETS)) assert.ok(!r.stdout.includes(v), k);
+  } finally { for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k]; Object.assign(process.env, before); }
 });
 
 test('a check that gets no answer says so when its time is out, and leaves no program running', async () => {

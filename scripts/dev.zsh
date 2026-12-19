@@ -16,13 +16,24 @@ pids() {
   done
 }
 
+# The process the data folder's own note names (src/folder-lock.mjs).
+noted() { sed -n 's/^{"pid":\([0-9]*\),.*/\1/p' $DATA/running.json 2>/dev/null }
+
+starting() {
+  local pid=$(noted)
+  [[ -n $pid && -z $(pids) ]] && ps -o command= -p $pid | grep -q "cut0.mjs serve --port $PORT " && print $pid
+}
+
 # What this start has written to the log, and nothing from before it.
 fresh() { tail -c +$((FROM + 1)) $LOG 2>/dev/null }
 
+# How to open the board: the link itself only on a terminal, and never in the log.
 open_it() {
-  if [[ -t 1 && -n $1 ]]; then
+  local link=
+  [[ -t 1 ]] && link=$(node $REPO/bin/cut0.mjs board-link --data $DATA $KEYS 2>/dev/null)
+  if [[ -n $link ]]; then
     print "Open the board in your browser with this link, which works once:"
-    print "  $1"
+    print "  $link"
   else
     print "node bin/cut0.mjs board-link prints the one-time link that opens the board"
   fi
@@ -30,38 +41,43 @@ open_it() {
 
 case $1 in
   start)
+    shift
+    KEYS=()
+    for ((i = 1; i < $#; i++)); do [[ ${@[i]} == --keys ]] && KEYS=(--keys ${@[i + 1]}); done
     if [[ -n $(pids) ]]; then
       ON=$(ps -o command= -p $(pids))
-      if [[ $ON == *" --data "* && $ON != *" --data $DATA"* && $ON != *" --data ${DATA:A}"* ]]; then
+      if [[ $(noted) != $(pids) && $ON == *" --data "* && $ON != *" --data $DATA"(| *) && $ON != *" --data ${DATA:A}"(| *) ]]; then
         print "port $PORT has a cut0 on another data folder already. Start this one on another port: CUT0_PORT=$((PORT + 1)) zsh scripts/dev.zsh start"; exit 1
       fi
       print "already up on http://localhost:$PORT"
-      LINK=
-      if [[ -t 1 ]]; then LINK=$(node $REPO/bin/cut0.mjs board-link --data $DATA 2>/dev/null); fi
-      open_it $LINK; exit 0
+      open_it; exit 0
     fi
     if lsof -t -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
       print "port $PORT is taken by another program. Stop it, or start cut0 on another port: CUT0_PORT=$((PORT + 1)) zsh scripts/dev.zsh start"; exit 1
     fi
     if ! { mkdir -p $DATA && chmod 700 $DATA } 2>/dev/null; then print "cut0 cannot make its data folder at $DATA. Name one you can write to: CUT0_DATA=<folder> zsh scripts/dev.zsh start"; exit 1; fi
-    shift
     FROM=$(stat -f %z $LOG 2>/dev/null || print 0)
     nohup nice -n 10 node $REPO/bin/cut0.mjs serve --port $PORT --data $DATA "$@" >> $LOG 2>&1 &
     STARTED=$!
     disown
     for i in {1..100}; do
-      LINK=$(fresh | sed -n 's/.*open the board (this link works once): //p' | tail -1)
-      if [[ -n $LINK ]]; then print "up on http://localhost:$PORT (data in $DATA)"; open_it $LINK; exit 0; fi
+      if fresh | grep -q ' open the board: '; then print "up on http://localhost:$PORT (data in $DATA)"; open_it; exit 0; fi
       if ! kill -0 $STARTED 2>/dev/null; then WHY=$(fresh | grep -v '^ *at ' | grep . | tail -1); print "cut0 did not start. ${WHY#cut0 did not start. }"; print "its log is $LOG"; exit 1; fi
       sleep 0.1
     done
     print "cut0 is still starting: it checks its whole log after an unclean stop. zsh scripts/dev.zsh status says when it is up, and $LOG what it does"; exit 1 ;;
   stop)
-    for pid in $(pids); do kill $pid; done
-    for i in {1..100}; do [[ -z $(pids) ]] && { print "stopped"; exit 0 }; sleep 0.1; done
-    print "still running"; exit 1 ;;
+    # Its port goes first and its database last, so the process is what is waited for.
+    ON=($(pids) $(starting))
+    for pid in $ON; do kill $pid; done
+    for i in {1..300}; do
+      for pid in $ON; do kill -0 $pid 2>/dev/null || ON=(${ON:#$pid}); done
+      (( $#ON )) || { print "stopped"; exit 0 }
+      sleep 0.1
+    done
+    print "cut0 is still stopping (pid $ON). Run this again in a moment"; exit 1 ;;
   status)
-    if [[ -n $(pids) ]]; then print "up on http://localhost:$PORT (pid $(pids))"; else print "down"; fi ;;
+    if [[ -n $(pids) ]]; then print "up on http://localhost:$PORT (pid $(pids))"; elif [[ -n $(starting) ]]; then print "starting (pid $(starting)); $LOG says what it does"; else print "down"; fi ;;
   *)
     print "usage: zsh scripts/dev.zsh start [--footage <dir>]... | stop | status"; exit 1 ;;
 esac

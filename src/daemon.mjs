@@ -14,6 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
+import { startHeld } from './folder-lock.mjs';
+import { quoted } from './doctor-probes.mjs';
 import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { sameText as same } from './own-keys.mjs';
@@ -81,7 +83,7 @@ import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
-import { command, defaultKeyDir, keysForStart } from './key-folder.mjs';
+import { command, defaultKeyDir, keyDirOf, keysForStart, realOf } from './key-folder.mjs';
 import { noteFormat } from './log-check.mjs';
 import { startUpkeep } from './upkeep.mjs';
 
@@ -184,16 +186,43 @@ function fcpSource(a) {
   return { backups: { root: b.root, library: b.library } };
 }
 
-export async function startDaemon(opts = {}) {
+// The folder --board names, as it really is. The board's files go out to any local process with no
+// session, so it is never a folder that is, holds or sits in one cut0 keeps private (own), nor one
+// that holds the home folder.
+export function boardFolder(dir, own) {
+  const boardDir = fs.realpathSync(dir);
+  let home = os.homedir();
+  try { home = fs.realpathSync(home); } catch { /* the home folder as given */ }
+  if (own.some((r) => inside(boardDir, [r]) || inside(r, [boardDir])) || inside(home, [boardDir])) {
+    throw new Error(`cut0 will not start: --board ${boardDir} is, holds or sits in a folder cut0 keeps private (its data, keys, footage or notes) or holds the home folder. Name a folder of page files only.`);
+  }
+  return boardDir;
+}
+
+// Its data folder and its key folder are held for as long as it runs (folder-lock.mjs): one cut0 per
+// data folder, and one data folder per key folder.
+export const startDaemon = (opts = {}) => startHeld(opts, start);
+
+async function start(opts, hold) {
   process.umask(0o077);
   const dataDir = path.resolve(opts.dataDir);
+  // Held before its log and its key folder are looked at; one that is not there yet, once it is made.
+  const isDir = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
+  const there = isDir(dataDir);
+  if (there) { fs.chmodSync(dataDir, 0o700); await hold(fs.realpathSync(dataDir)); }
+  const ofKeys = opts.keyDir ? path.resolve(opts.keyDir) : keyDirOf(realOf(dataDir), { root: opts.keysRoot });
+  if (isDir(ofKeys)) await hold(ofKeys, { keys: true });
   const keys = keysForStart(opts);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
   const realData = fs.realpathSync(dataDir);
+  if (!there) await hold(realData);
   // A key cut0 keeps secret is blanked in every log line, an error's included (see activity.mjs).
   let unsecret = (t) => t;
   const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a.map((x) => (typeof x === 'string' ? unsecret(x) : x instanceof Error ? unsecret(x.stack ?? String(x)) : x)));
+  // By default each job sets its own QoS (utility for proxies, background for analysis); qos
+  // "background", "utility" or null sets one level for all of them.
+  setQos(opts.qos === undefined ? 'tier' : opts.qos);
   const footage = [].concat(opts.footage ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
   // Folders of the owner's notes: where a precedent's quoted source is looked up to show its line.
   const notes = [].concat(opts.notes ?? []).map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
@@ -204,15 +233,8 @@ export async function startDaemon(opts = {}) {
   fs.chmodSync(keyDir, 0o700);
   const realKeys = fs.realpathSync(keyDir);
   if (inside(realKeys, [realData]) || inside(realData, [realKeys])) throw new Error('cut0 will not start: the key folder must be outside the data folder, and the data folder outside it.');
-  const boardDir = opts.boardDir ? fs.realpathSync(opts.boardDir) : null;
-  if (boardDir) {
-    const own = [realData, realKeys, ...footage, ...notes];
-    let home = os.homedir();
-    try { home = fs.realpathSync(home); } catch { /* the home folder as given */ }
-    if (own.some((r) => inside(boardDir, [r]) || inside(r, [boardDir])) || inside(home, [boardDir])) {
-      throw new Error(`cut0 will not start: --board ${boardDir} is, holds or sits in a folder cut0 keeps private (its data, keys, footage or notes) or holds the home folder. Name a folder of page files only.`);
-    }
-  }
+  await hold(realKeys, { keys: true });
+  const boardDir = opts.boardDir ? boardFolder(opts.boardDir, [realData, realKeys, ...footage, ...notes]) : null;
   const keyFile = path.join(realKeys, 'log.key');
   const headFile = path.join(realKeys, 'head.json');
   const fresh = !fs.existsSync(keyFile);
@@ -282,9 +304,6 @@ export async function startDaemon(opts = {}) {
     workDir: path.join(realData, 'work'),
     log,
   });
-  // By default each job sets its own QoS (utility for proxies, background for analysis); qos
-  // "background", "utility" or null sets one level for all of them.
-  setQos(opts.qos === undefined ? 'tier' : opts.qos);
   const ingest = createIngest({
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
@@ -448,7 +467,7 @@ export async function startDaemon(opts = {}) {
     writeSecret(path.join(realKeys, 'board-link'), `${boardOrigin}/#code=${code}\n`);
     return `${boardOrigin}/#code=${code}`;
   };
-  const firstLink = newCode();
+  newCode();
   const cookieSession = (req) => parseCookie(req.headers.cookie, sessionCookieName) ?? parseCookie(req.headers.cookie, 'cut0_session');
   const hasSession = (req) => same(req.headers[SESSION_HEADER], session) || same(cookieSession(req), session);
   // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
@@ -1032,7 +1051,8 @@ export async function startDaemon(opts = {}) {
     throw e;
   }
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
-  log(`open the board (this link works once): ${firstLink}`);
+  // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
+  log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
     get ownerSession() { return session; }, backupDir, passkeys,

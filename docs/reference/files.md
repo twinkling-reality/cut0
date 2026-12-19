@@ -6,6 +6,10 @@
 with mode 700 and every file in it 600. It holds:
 
 - `cut0.db`: the SQLite database (WAL), with the event log and the views built from it.
+- `cut0.db-wal` and `cut0.db-shm`, while cut0 runs and after a crash: SQLite's own files, with the
+  newest events. They belong to `cut0.db`; never move, copy or delete one without the others.
+- `running.json`, while cut0 runs: its process, its port and how far it is (mode 600). It is removed
+  at a stop. One left by a crash is not believed, and does not stop the next start.
 - `lead.token`: the lead's token, minted at first start.
 - `chats.json`: when each lane was last heard from, and how many calls came with a token of it that has
   ended and when (mode 600, 500 lanes at the most, written at most every 5 seconds). No token.
@@ -21,6 +25,24 @@ with mode 700 and every file in it 600. It holds:
 
 cut0 will not ingest a folder that holds its data folder or its key folder.
 
+### One cut0 at a time
+
+A running cut0 holds its data folder with a lock that macOS keeps on the folder itself. A second one
+on the same folder, under any name or on any port, changes nothing, says which one has it, and ends.
+The lock goes when the process ends, also when it crashes or is killed, so nothing has to be cleaned
+up. Where a disk has no such locks, cut0 locks a small file of its own in the folder, `lock.db`.
+
+`cut0 restore`, `cut0 lost-key --start-new-chain`, `cut0 demo` and `cut0 service install` take the same
+lock while they work, so no cut0 starts on the folder in the middle of them.
+
+The key folder is locked in the same way. It keeps the head of one log, so it is for one data folder
+at a time: a cut0 on another data folder that names the same key folder is refused.
+
+A cut0 from before this lock takes none. A newer one notices it when it starts, by the database the
+older one has open, and leaves the folder to it. An older cut0 that is started while a newer one
+runs is not stopped: each then refuses some of the other's writes, and the newer one says so. Update
+every clone that uses the same data folder.
+
 ## Key folder
 
 `cut0 serve --keys <dir>`, by default a folder under `~/Library/Application Support/cut0/`, one
@@ -32,6 +54,7 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 - the owner's session secret, made at the first start and kept, so a browser stays signed in across
   restarts;
 - the board link, with its one-time code;
+- `running.json`, while cut0 runs, as in the data folder;
 - the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and
   uses it only when it is a regular file of the daemon's user that no one else can read (mode 600);
 - `head.json.replaced-<time>`: the log head from before a restore;

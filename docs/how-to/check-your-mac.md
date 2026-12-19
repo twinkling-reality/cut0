@@ -36,7 +36,7 @@ tools) says so and counts as not ready.
 
 | Feature | Needs |
 | --- | --- |
-| To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read, not one a [newer cut0](update.md#go-back-to-the-earlier-version) wrote to; the key folder that goes with it; a free port, or cut0 already on it. |
+| To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read and write, not one a [newer cut0](update.md#go-back-to-the-earlier-version) wrote to; the key folder that goes with it; a free port, or the cut0 of this data folder already on it. |
 | Ingest | `ffmpeg` and `ffprobe`; 5 GB free where the data folder is, the space under which an unattended batch stops too. |
 | Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its extractor with them at the first ingest. |
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. |
@@ -51,7 +51,7 @@ tools) says so and counts as not ready.
 
 The Python is the one named by `CUT0_PYTHON`, else a Python 3.11 in its usual places, else
 `python3` on your `PATH`. Homebrew's newer Pythons refuse `pip install`; the fix then makes a
-virtual environment beside the data folder and says how to start cut0 with it.
+virtual environment beside the data folder, and the line above it says how to start cut0 with it.
 
 ## Check another setup
 
@@ -71,7 +71,22 @@ A file that holds a key, a token or the board link is only checked for being the
 read it. It is never opened. Of the environment, `doctor` says which names are set and never a
 value. Of your Claude Code chats it checks that the folder can be read, and opens no chat.
 
+The programs it asks get your `PATH` and the like, and none of the keys or tokens set in your
+environment.
+
 The database is opened read-only. `doctor` compares the log's newest event with the log head in the key
 folder, so it says when events are missing at the end or the key folder belongs to another log. It
 does not read the whole log against its key: cut0 does that itself when it starts, and says so when
 they do not match.
+
+## When the database cannot be read
+
+`doctor` says which of these it is. Only the last is about the database itself:
+
+| It says | Why, and what to do |
+| --- | --- |
+| busy | Another program has it open. Wait, or close that program. |
+| you may not read it, or not write it | Its permissions were changed. The step is one `chmod`. |
+| macOS does not let this program open it | Allow the app you run cut0 from in System Settings, or unlock the file. |
+| could not be read | The disk may be away or have an error. Nothing is wrong with the file yet. |
+| damaged | SQLite found it broken each time it was asked. [Restore a backup](back-up-and-restore.md#restore-a-backup), which keeps the old one. |

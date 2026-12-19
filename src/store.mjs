@@ -229,6 +229,9 @@ export function openStore(file, {
       // The events that were rolled back were never written by the call.
       const seen = eventList();
       if (seen) for (let i = seen.length - 1; i >= 0; i--) if (seen[i].id > head.id) seen.splice(i, 1);
+      // The number this call was to write is taken: something else wrote the log meanwhile. A cut0
+      // from before the hold on the data folder (folder-lock.mjs) can, when it is started later.
+      if (/UNIQUE constraint failed: events\.id/.test(e?.message ?? '')) throw new Error('another program, perhaps an older cut0, wrote to this data folder while this cut0 was running, so this was not saved. Stop the other one, then try again.', { cause: e });
       throw e;
     } finally {
       depth--;

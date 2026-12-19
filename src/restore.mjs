@@ -7,6 +7,8 @@
 // old database for the new one's and destroy it. The log head in the key folder is set to the
 // backup's end, so the next start is an ordinary one, and a later change to the log is still noticed.
 //
+// The command holds the data folder and the key folder while it works, as a running cut0 does (in-use.mjs), so it never
+// runs on a folder a cut0 is using and none starts on it meanwhile. It never replaces a log that holds
 // anything the backup does not unless --replace says so.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -18,7 +20,7 @@ import { readHeadFile, CHECKPOINT_FILE } from './store.mjs';
 import { fileThere, hashAt, logEnds, openToRead } from './log-check.mjs';
 import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, ownKey, readKey, readRecord, realOf, takeKeys, unusedName } from './key-folder.mjs';
 import { readWhole } from './new-chain.mjs';
-import { folderInUse } from './in-use.mjs';
+import { holdToWrite } from './in-use.mjs';
 import { quoted } from './doctor-probes.mjs';
 
 const SIDES = ['-wal', '-shm'];
@@ -64,7 +66,8 @@ function mend(dataDir) {
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
 
 // opts: backup (a path or a name; without one the backups are listed), dataDir, given (--keys), root,
-export async function restore({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, port, probe, replace = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
+// backupsDir, replace. onStep is for tests: it is called before each step that changes something.
+export async function restore({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, replace = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
   const dataDir = realOf(asked);
   // Where the backups are: the folder named, else the one this data folder was last started with.
   const folder = path.resolve(backupsDir ?? readRecord(given ? realOf(given) : keyDirOf(dataDir, { root }))?.backups ?? path.join(dataDir, 'backups'));
@@ -78,14 +81,14 @@ export async function restore({ backup = null, dataDir: asked, given = null, roo
   if (!fs.statSync(source).isFile()) return no(`${source} is a folder, not a backup: name a cut0-<time>-e<events>.db file.`);
   if (exists(db) && sameFile(source, db)) return no(`${source} is the database itself, not a backup of it.`);
 
-  const used = await folderInUse(dataDir, { port, probe });
-  if (used) return no(used);
-
-  // ---------- a copy beside the database, and the checks ----------
   const newFolder = !exists(dataDir);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const { release, line } = await holdToWrite(dataDir, given ? realOf(given) : keyDirOf(dataDir, { root }), 'cut0 restore');
+  if (line) return no(line);
+
+  // ---------- a copy beside the database, and the checks ----------
   const part = path.join(dataDir, `.${DB_NAME}.restore-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
-  const drop = () => { for (const s of ['', '-journal', ...SIDES]) fs.rmSync(part + s, { force: true }); if (newFolder) try { fs.rmdirSync(dataDir); } catch { /* not empty */ } };
+  const drop = () => { for (const s of ['', '-journal', ...SIDES]) fs.rmSync(part + s, { force: true }); release(); if (newFolder) try { fs.rmdirSync(dataDir); } catch { /* not empty */ } };
   let read;
   let after;
   try {

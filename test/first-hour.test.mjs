@@ -179,24 +179,60 @@ test('serve says why it did not start and opens nothing when the port or the dat
   said(await cut0(['serve', '--port', String(await freePort()), ...mine()]), 2, new RegExp(`already running on this data folder, on port ${d.port}`));
   assert.equal(d.store.head().id, events);
   assert.equal(lastPort(d.keyDir), d.port);
-  const cut0There = async () => ({ state: 'cut0' });
+  // A link left by a cut0 that stopped, with something on that port since, stops nothing: the folder
+  // itself is asked who has it, and what answers on a port is never sent the folder's key to find out.
   const left = path.join(dir, 'left');
   fs.mkdirSync(left);
   fs.writeFileSync(path.join(left, 'board-link'), 'http://localhost:4999/#made-up\n');
   fs.writeFileSync(path.join(left, 'lead.token'), 'made-up\n');
-  const probe = async (p) => (p === 4999 ? cut0There() : { state: 'free' });
-  assert.equal(await beforeStart({ port: 4998, dataDir: left, keyDir: left, probe, knows: async () => false }), null);
-  assert.match(await beforeStart({ port: 4998, dataDir: left, keyDir: left, probe, knows: async () => true }), /on port 4999/);
+  const clear = { port: 4998, dataDir: left, probe: async () => ({ state: 'free' }) };
+  assert.equal(await beforeStart({ ...clear, holder: async () => null }), null);
+  assert.equal(await beforeStart(clear), null);
+  assert.match(await beforeStart({ ...clear, holder: async () => ({ pid: 77, port: 4999, state: 'up' }) }), /^cut0 is already running on this data folder, on port 4999 \(process 77\)\. To open it: /);
+  assert.match(await beforeStart({ ...clear, holder: async () => ({ pid: 77, port: 4999, state: 'up', older: true }) }), /^An older cut0 is already running on this data folder, on port 4999/);
+  assert.equal(await beforeStart({ ...clear, holder: async () => ({ pid: 77, port: null, state: 'starting' }) }), 'cut0 is already starting on this data folder (process 77). Only one can at a time.');
+  assert.equal(await beforeStart({ ...clear, holder: async () => ({ pid: 77, port: 4999, state: 'stopping' }) }), 'cut0 is still stopping on this data folder (process 77). Run this again in a moment.');
   const port = String(await freePort());
   const junk = path.join(dir, 'junk');
   fs.mkdirSync(junk);
   fs.writeFileSync(path.join(junk, 'cut0.db'), 'not a database '.repeat(100));
-  said(await cut0(['serve', '--port', port, '--data', junk]), 2, /cannot be read \(file is not a database\)\. Put the newest file from the backups folder/);
+  said(await cut0(['serve', '--port', port, '--data', junk]), 2, /cut0\.db is damaged .*docs\/how-to\/back-up-and-restore\.md/);
   said(await cut0(['passkeys', 'verify', '--data', junk]), 2, /is not a database cut0 can read/);
   fs.writeFileSync(path.join(dir, 'plain'), 'x');
   said(await cut0(['serve', '--port', port, '--data', path.join(dir, 'plain')]), 2, /is a file, not a folder\. Name a folder for the data/);
   said(await cut0(['serve', '--port', port, '--data', path.join(dir, 's1'), '--keys', path.join(dir, 's1', 'keys')]), 2, /the key folder must be outside the data folder/);
   said(await cut0(['serve', '--port', port, '--data', path.join(dir, 's2'), '--board', path.join(dir, 'nowhere')]), 2, /nowhere is not there/);
+});
+
+test('a program that only says it is cut0 is never sent the lead key', async () => {
+  const asked = [];
+  const liar = http.createServer((q, s) => {
+    asked.push(q.headers.authorization ?? null);
+    s.statusCode = 401;
+    s.setHeader('www-authenticate', 'Bearer realm="cut0"');
+    s.setHeader('content-type', 'application/json');
+    s.end('{"error":"unauthorized","line":"made up"}');
+  });
+  await new Promise((r) => liar.listen(0, '127.0.0.1', r));
+  const { port } = liar.address();
+  const data = path.join(dir, 'lied-to');
+  const keys = path.join(dir, 'lied-to-keys');
+  for (const p of [data, keys]) fs.mkdirSync(p);
+  fs.writeFileSync(path.join(data, 'lead.token'), 'cut0_made-up-lead-key\n');
+  fs.writeFileSync(path.join(keys, 'board-link'), `http://localhost:${port}/#made-up\n`);
+  const on = ['--data', data, '--keys', keys];
+  try {
+    said(await cut0(['status', ...on]), 2, /does not know the key in .*lied-to\/lead\.token/);
+    said(await cut0(['status', ...on, '--api', `http://127.0.0.1:${port}`]), 2, /does not know the key in/);
+    said(await cut0(['connect', '--lane', 'x', ...on]), 2, /does not know the key in/);
+    said(await cut0(['serve', '--port', String(port), ...on]), 2, /Port \d+ (has a cut0 on another data folder already|is taken by another program)/);
+    const doc = await cut0(['doctor', '--port', String(port), '--claude-projects', path.join(dir, 'home'), '--agents', path.join(dir, 'agents'), ...on]);
+    assert.match(doc.stdout, /Port/);
+    assert.ok(asked.length > 0);
+    assert.deepEqual(asked.filter(Boolean), []);
+  } finally { liar.close(); }
+  // Nor is it sent anywhere when nothing runs on the folder and nothing answers.
+  said(await cut0(['status', ...on]), 1, /it is not running\. Start it: /);
 });
 
 test('board-link gives no link that opens nothing', async () => {
@@ -259,7 +295,7 @@ test('the start script: up, up already, and not started, with the link on a term
   } finally { await new Promise((r) => taken.close(r)); }
   const no = await dev(['start'], { CUT0_DATA: path.join(dir, 'junk') });
   assert.equal(no.code, 1);
-  assert.match(no.stdout, /^cut0 did not start\. cut0\.db in the data folder cannot be read/);
+  assert.match(no.stdout, /^cut0 did not start\. cut0\.db is damaged/);
   assert.doesNotMatch(no.all, TRACE);
 });
 

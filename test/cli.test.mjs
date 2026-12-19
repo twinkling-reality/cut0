@@ -6,15 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { execFile } from 'node:child_process';
-import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, ROOT, BIN_DIR } from './helpers.mjs';
+import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, BIN_DIR } from './helpers.mjs';
+import { CLI, OWN_PORT } from './service-made.mjs';
 
 let d;
 let dir;
 let tok;
-const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
 // Async on purpose: the daemon runs in this process.
 const cli = (args, env = {}) => new Promise((resolve) => {
-  execFile(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, CUT0_API: d.api, ...env } }, (err, stdout, stderr) => {
+  execFile(process.execPath, [CLI, ...args], { env: { HOME: dir, PATH: process.env.PATH, CUT0_API: d.api, ...env } }, (err, stdout, stderr) => {
     resolve({ code: err ? err.code : 0, stdout, stderr });
   });
 });
@@ -99,7 +99,7 @@ test('board-link prints the unused one-time link from the key folder; without on
 });
 
 test('cut0 demo refuses reserved ports and non-empty folders with exit code 2', async () => {
-  const reserved = await cli(['demo', '--port', '4756', '--no-serve']);
+  const reserved = await cli(['demo', '--port', OWN_PORT, '--no-serve']);
   assert.equal(reserved.code, 2);
   assert.match(reserved.stderr, /reserved/);
   const full = path.join(dir, 'demo-existing');

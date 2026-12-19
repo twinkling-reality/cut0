@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { makeMedia, startTestDaemon, ROOT } from './helpers.mjs';
+import { CLI, OWN_PORT } from './service-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { freePort } from './free-port.mjs';
 import { listBackups } from '../src/backup.mjs';
@@ -20,7 +21,7 @@ function place(tag) {
   fs.mkdirSync(home);
   const env = { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp', NODE_OPTIONS: `--import ${pathToFileURL(path.join(ROOT, 'test', 'never-the-real-port.mjs'))}` };
   const cut0 = (...args) => new Promise((resolve) => {
-    execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), ...args], { env, cwd: dir }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr, all: stdout + stderr }));
+    execFile(process.execPath, [CLI, ...args], { env, cwd: dir }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr, all: stdout + stderr }));
   });
   const at = (...p) => path.join(dir, ...p);
   return { dir, root, at, cut0, start: (data, port) => startTestDaemon('moved', { dataDir: at(data), keyDir: undefined, keysRoot: root, port }) };
@@ -67,7 +68,7 @@ test('a copy that was never started does not talk to the cut0 of the folder it w
   try {
     const r = await w.cut0('backup', '--data', w.at('copy'));
     assert.equal(r.code, 1, r.all);
-    assert.match(r.stderr, /cannot reach cut0 at http:\/\/127\.0\.0\.1:4756: it is not running/, 'it asks the usual port, not the other folder\'s cut0');
+    assert.match(r.stderr, new RegExp(`cannot reach cut0 at http://127\\.0\\.0\\.1:${OWN_PORT}: it is not running`), 'it asks the usual port, not the other folder\'s cut0');
     assert.deepEqual(listBackups(w.at('data', 'backups')), []);
     const copy = await w.start('copy', two);
     try {

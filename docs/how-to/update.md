@@ -2,7 +2,7 @@
 
 1. Make a backup to go back to: `node bin/cut0.mjs backup`.
 2. Stop cut0: `zsh scripts/dev.zsh stop`. If it [starts at login](start-at-login.md), use
-   `node bin/cut0.mjs service uninstall`: launchd would start it again in the middle of the update.
+   `node bin/cut0.mjs service uninstall`, so that nothing starts it in the middle of the update.
 3. In the clone, get the new version: `git pull`.
 4. Start it as before: `zsh scripts/dev.zsh start`, or `node bin/cut0.mjs service install` with the
    options you gave it.

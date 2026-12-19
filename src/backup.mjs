@@ -2,6 +2,7 @@
 // while the daemon runs, into the data folder's backups folder, mode 600. One runs every night at
 // the hour given (3 by default, local time) when the log has new events, or as soon as it can after a
 //
+// Putting one back is src/restore.mjs: cut0 restore. It is never copied over cut0.db.
 import fs from 'node:fs';
 import path from 'node:path';
 import { command } from './key-folder.mjs';

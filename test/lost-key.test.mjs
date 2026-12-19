@@ -10,10 +10,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { startTestDaemon, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
-import { freePort } from './free-port.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
 import { lostKey, lookAtLog } from '../src/new-chain.mjs';
-import { folderInUse, openElsewhere } from '../src/in-use.mjs';
+import { openElsewhere } from '../src/in-use.mjs';
 import { defaultKeyDir, readKey } from '../src/key-folder.mjs';
 
 let n = 0;
@@ -30,7 +29,7 @@ function place(tag) {
       return d.store.head();
     } finally { await d.stop(); }
   };
-  const lost = (data, more = {}) => lostKey({ dataDir: at(data), root, port: 1, ...more });
+  const lost = (data, more = {}) => lostKey({ dataDir: at(data), root, ...more });
   return { dir, root, at, start, run, lost, own: (data) => defaultKeyDir(at(data), root), db: (data) => at(data, 'cut0.db') };
 }
 const raw = (file, fn) => {
@@ -211,20 +210,16 @@ test('after a new chain the data folder moves and finds the new key, and losing 
   await w.run('two', { verifyFull: true });
 });
 
-test('never on a data folder a cut0 is using: asked of the database, and of the port', async () => {
+test('never on a data folder a cut0 is using: asked of the folder, and of the database', async () => {
   const w = place('busy');
   const d = await w.start('one');
   try {
     assert.equal(openElsewhere(w.db('one')), 'open');
-    assert.match(await folderInUse(w.at('one'), { port: 1 }), /cut0 is running on this data folder/);
-    fs.mkdirSync(w.at('same'));
-    fs.copyFileSync(w.at('one', 'lead.token'), w.at('same', 'lead.token'));
-    assert.match(await folderInUse(w.at('same'), { port: d.port }), new RegExp(`cut0 on port ${d.port} answers`));
-    fs.writeFileSync(w.at('same', 'lead.token'), 'cut0_made-up\n');
-    assert.equal(await folderInUse(w.at('same'), { port: d.port }), null);
+    const r = await w.lost('one', { start: true });
+    assert.deepEqual([r.code, r.lines.length], [2, 1]);
+    assert.match(said(r), new RegExp(`^cut0 is already running on this data folder, on port ${d.port} \\(process ${process.pid}\\): .*\\. Nothing was changed\\. Stop it first: `));
   } finally { await d.stop(); }
   assert.equal(openElsewhere(w.db('one')), null);
-  assert.equal(await folderInUse(w.at('one'), { port: 1 }), null);
   // Started with no key while a cut0 of an earlier version holds it open.
   fs.rmSync(w.own('one'), { recursive: true });
   const holder = new DatabaseSync(w.db('one'));
@@ -232,14 +227,13 @@ test('never on a data folder a cut0 is using: asked of the database, and of the 
   try {
     const r = await w.lost('one', { start: true });
     assert.equal(r.code, 2);
-    assert.match(said(r), /Stop cut0 first/);
+    assert.match(said(r), /^Another program, perhaps an older cut0, has the database in .* open\. Nothing was changed\. Stop it first\./);
     assert.equal(fs.existsSync(w.own('one')), false);
   } finally { holder.close(); }
 });
 
 test('the command: exit 2 and the words without the flag, exit 0 with it, then serve starts', async () => {
   const w = place('command');
-  const port = String(await freePort());
   const home = w.at('home');
   const root = path.join(home, 'Library', 'Application Support', 'cut0');
   await (await startTestDaemon('lost', { dataDir: w.at('my data'), keyDir: undefined, keysRoot: root })).stop();
@@ -247,11 +241,11 @@ test('the command: exit 2 and the words without the flag, exit 0 with it, then s
   const cut0 = (...args) => new Promise((resolve) => {
     execFile(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), ...args], { env: { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp' } }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
   });
-  const ask = await cut0('lost-key', '--data', w.at('my data'), '--port', port);
+  const ask = await cut0('lost-key', '--data', w.at('my data'));
   assert.equal(ask.code, 2);
   assert.equal(ask.stdout, '');
   assert.ok(ask.stderr.includes(`lost-key --data '${w.at('my data')}' --start-new-chain`), ask.stderr);
-  const done = await cut0('lost-key', '--data', w.at('my data'), '--port', port, '--start-new-chain');
+  const done = await cut0('lost-key', '--data', w.at('my data'), '--start-new-chain');
   assert.equal(done.code, 0, done.stderr);
   assert.match(done.stdout, /^A new chain starts at event/);
   for (let i = 0; i < 2; i++) await (await startTestDaemon('lost', { dataDir: w.at('my data'), keyDir: undefined, keysRoot: root })).stop();

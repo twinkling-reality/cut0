@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, noAnswer, keyLine, beforeStart, whyNotStarted } from '../src/cli-said.mjs';
+import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, unknownOption, noAnswer, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'lost-key', 'restore', 'token', 'connect', 'disconnect', 'ingest',
@@ -33,8 +33,9 @@ const USAGE = `usage: cut0 <command> [options]
                                              exit 0 when nothing stops cut0 from starting, 1 when something does)
   service    install [--data <dir>] [--port 4756] [the folder and program options of serve]
              | uninstall | status [--json]
-                                            (a launch agent that starts cut0 at login and again if it stops,
-                                             with its output in the data folder's daemon.log)
+                                            (a launch agent that starts cut0 at login and again if it crashes,
+                                             with its output in the data folder's daemon.log; installed
+                                             again, it keeps every option that is not named)
              [--agents <dir>] [--loader <program>]
                                             (another folder for the agent file and another program to load it
                                              than ~/Library/LaunchAgents and launchctl)
@@ -42,7 +43,7 @@ const USAGE = `usage: cut0 <command> [options]
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
   backup                                    (a backup of the database now, with the lead token)
-  restore    [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--port 4756] [--replace]
+  restore    [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--replace]
                                             (puts a backup in the place of the database, with cut0 stopped; without
                                              one it lists them. --replace: also when the database holds anything newer)
   import-board --project <id> [--from http://127.0.0.1:4747]
@@ -54,7 +55,7 @@ const USAGE = `usage: cut0 <command> [options]
   passkeys   verify [--data <dir>] [--pin "<fingerprint>"]...
                                             (checks every owner event against the passkeys in the log, and
                                              with pins, each passkey against the fingerprint kept at enrolment)
-  lost-key   [--data <dir>] [--keys <dir>] [--port 4756] [--start-new-chain]
+  lost-key   [--data <dir>] [--keys <dir>] [--start-new-chain]
                                             (what can be done when the key of the log is not to be found; changes
                                              nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
@@ -115,20 +116,31 @@ async function keysOf(a) {
   try { return lastKeyDirOf(fs.realpathSync(dataOf(a))); } catch { return null; }
 }
 
-async function portOf(a) {
-  if (a.port !== undefined) return Number(a.port);
-  const keys = await keysOf(a);
-  return (keys && lastPort(keys)) ?? (await import('../src/daemon.mjs')).DEFAULT_PORT;
+// The port of the cut0 that runs on this data folder now, as the folder says, or null when none does.
+// One whose port is not known from there last wrote it in its key folder. One that is still starting
+// has none yet, and a command at work on the folder never has.
+async function ownPort(a) {
+  const has = await holderOf(dataOf(a)).catch(() => null);
+  if (!has || has.what || (has.state === 'starting' && !has.port)) return null;
+  const keys = has.port ? null : await keysOf(a);
+  return has.port ?? (keys && lastPort(keys));
 }
 
 async function apiOf(a) {
   if (typeof a.api === 'string') return a.api;
   if (!process.env.CUT0_API) {
     const keys = await keysOf(a);
-    const port = keys && lastPort(keys);
+    const port = await ownPort(a) ?? (keys && lastPort(keys));
     if (port) return `http://127.0.0.1:${port}`;
   }
   return process.env.CUT0_API || 'http://127.0.0.1:4756';
+}
+
+async function isOwn(a, api) {
+  let url;
+  try { url = new URL(api); } catch { return false; }
+  const port = await ownPort(a);
+  return port !== null && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && Number(url.port) === port;
 }
 
 // What the daemon is asked with: { token, from }, from 'given', 'lead' or null.
@@ -146,6 +158,15 @@ function keyOf(a) {
 async function send(a, method, route, body) {
   const api = a.api = await apiOf(a);
   const { token, from } = keyOf(a);
+  const named = typeof a.data === 'string' ? dataOf(a) : null;
+  if (from === 'lead' && !(await isOwn(a, api))) {
+    const { probePort } = await import('../src/doctor-probes.mjs');
+    let port = null;
+    try { port = Number(new URL(api).port) || null; } catch { /* said below */ }
+    const none = !port || (await probePort(port)).state === 'free' ? noAnswer(api, 'ECONNREFUSED', { data: named }) : null;
+    console.error(none ? none.line : keyLine(401, { from, data: dataOf(a), api }));
+    return { code: none ? none.code : 2 };
+  }
   let res;
   try {
     res = await fetch(api + route, {
@@ -153,7 +174,7 @@ async function send(a, method, route, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
-    const { line, code } = noAnswer(api, e.cause?.code ?? e.message, { data: typeof a.data === 'string' ? dataOf(a) : null });
+    const { line, code } = noAnswer(api, e.cause?.code ?? e.message, { data: named });
     console.error(line);
     return { code };
   }
@@ -296,11 +317,13 @@ function badOptions(a, names) {
   return null;
 }
 
+const DOCTOR_OPTIONS = ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents', 'backups'];
+
 // What this Mac has and lacks for cut0, with no daemon. Nothing is changed and nothing is fetched.
 // The command ends once the list is out, so a lookup the system never answers (a folder on a
 // volume that went away) cannot keep it open, and a stop takes the programs it asked with it.
-async function doctor(a) {
-  const bad = badOptions(a, ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents', 'backups']);
+async function doctor(a, rest) {
+  const bad = unknownOption(a, { command: 'doctor', known: [...DOCTOR_OPTIONS, 'json'], flags: ['json'], words: rest }) ?? badOptions(a, DOCTOR_OPTIONS);
   if (bad) { console.error(bad); return 2; }
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(1));
   const { runDoctor, doctorText } = await import('../src/doctor.mjs');
@@ -313,6 +336,7 @@ async function doctor(a) {
   process.exit(r.ok ? 0 : 1);
 }
 
+// cut0 as a launch agent: started at login and again if it crashes. --agents <dir> and --loader
 // <program> name another folder for the agent file and another program to load it than
 // ~/Library/LaunchAgents and launchctl.
 async function service(a, rest) {
@@ -321,32 +345,34 @@ async function service(a, rest) {
     console.error('usage: cut0 service install [--data <dir>] [--port 4756] [the folder and program options of serve] | uninstall | status [--json]');
     return 2;
   }
-  const bad = badOptions(a, ['data', 'keys', 'port', 'board', 'cache', 'backups', 'claude-projects', 'claude-skip', 'separate', 'separate-device', 'load-limit', 'qos', 'agent', 'agent-model', 'max-runs', 'agents', 'loader'])
-    ?? ([...a.footage, ...a.notes].includes(true) ? '--footage and --notes each need a folder.' : null);
+  const s = await import('../src/service.mjs');
+  const own = ['agents', 'loader'];
+  const bad = unknownOption(a, {
+    command: `service ${what}`, words: rest.slice(1), flags: [...s.SERVE_BARE, 'json'],
+    known: [...own, ...(what === 'install' ? s.SERVE_OPTIONS : []), ...(what === 'status' ? ['json', 'data', 'port'] : [])],
+  }) ?? badOptions(a, [...own, ...s.SERVE_OPTIONS].filter((k) => !s.SERVE_BARE.includes(k)));
   if (bad) { console.error(bad); return 2; }
   if (process.platform !== 'darwin' || typeof process.getuid !== 'function') { console.error('cut0 service starts cut0 with launchd, which is part of macOS.'); return 2; }
-  const s = await import('../src/service.mjs');
   const { runProgram, probePort } = await import('../src/doctor-probes.mjs');
   const { DEFAULT_PORT } = await import('../src/daemon.mjs');
   const agentsDir = typeof a.agents === 'string' ? path.resolve(a.agents) : s.defaultAgentsDir();
   const loader = typeof a.loader === 'string' ? a.loader : s.LOADER;
   // Asking launchd is quick; letting go of an agent can take as long as cut0 takes to stop.
-  const base = { agentsDir, load: (args) => runProgram(loader, args, { timeoutMs: args[0] === 'print' ? 5000 : 30000 }), uid: process.getuid(), probe: (p) => probePort(p) };
-  const port = a.port !== undefined ? Number(a.port) : DEFAULT_PORT;
+  const base = { agentsDir, loader, load: (args) => runProgram(loader, args, { timeoutMs: args[0] === 'print' ? 5000 : 30000 }), uid: process.getuid(), probe: (p) => probePort(p) };
+  const usual = { dataDir: defaultData(), port: DEFAULT_PORT };
   let r;
   if (what === 'install') {
-    const serve = s.serveArgsOf(a);
-    if (serve.refused) { console.error(serve.refused); return 2; }
-    const dataDir = path.resolve(a.data ?? defaultData());
     const { runDoctor } = await import('../src/doctor.mjs');
-    r = await s.install({
-      ...base, dataDir, port, serveArgs: serve.args, env: process.env,
-      checks: () => runDoctor({ dataDir, keyDir: typeof a.keys === 'string' ? a.keys : undefined, port, only: 'start' }),
-    });
+    const plan = s.planInstall({ given: a, text: (await s.agentState(agentsDir)).text, usual });
+    // Ctrl-C in the middle leaves nothing half done: what was there is put back first.
+    let stopped = false;
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (!stopped) console.error('Stopping. What was there before is put back first.'); stopped = true; });
+    r = plan.refused ? { code: 2, lines: plan.refused }
+      : await s.install({ ...base, ...plan, env: process.env, stopped: () => stopped, say: (l) => console.error(l), checks: (at) => runDoctor({ ...at, usualData: usual.dataDir, only: 'start' }) });
   } else if (what === 'uninstall') {
     r = await s.uninstall(base);
   } else {
-    r = await s.status({ ...base, port });
+    r = await s.status({ ...base, port: a.port !== undefined ? Number(a.port) : usual.port, dataDir: dataOf(a) });
     if (a.json) { const { code, lines, ...facts } = r; console.log(JSON.stringify(facts, null, 2)); return code; }
   }
   for (const l of r.lines) (r.code ? console.error : console.log)(l);
@@ -355,13 +381,13 @@ async function service(a, rest) {
 
 // A backup put in the place of the database (src/restore.mjs), or the backups there are.
 async function restoreBackup(a, rest) {
-  const bad = badOptions(a, ['data', 'keys', 'port', 'backups']);
+  const bad = unknownOption(a, { command: 'restore', known: ['data', 'keys', 'backups', 'replace'], words: rest.slice(1) }) ?? badOptions(a, ['data', 'keys', 'backups']);
   if (bad) { console.error(bad); return 2; }
   const backup = rest[0] ?? (typeof a.replace === 'string' ? a.replace : null);
   const { restore } = await import('../src/restore.mjs');
   const r = await restore({
     backup, dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, backupsDir: typeof a.backups === 'string' ? a.backups : null,
-    port: await portOf(a), replace: a.replace !== undefined, onEvents: (n) => console.error(`read ${n} events`),
+    replace: a.replace !== undefined, onEvents: (n) => console.error(`read ${n} events`),
   });
   for (const l of r.lines) (r.code ? console.error : console.log)(l);
   return r.code;
@@ -369,13 +395,13 @@ async function restoreBackup(a, rest) {
 
 // What can be done about a log whose key is not to be found (src/new-chain.mjs). It changes nothing
 // without --start-new-chain.
-async function lostKey(a) {
-  const bad = badOptions(a, ['data', 'keys', 'port']);
+async function lostKey(a, rest) {
+  const bad = unknownOption(a, { command: 'lost-key', known: ['data', 'keys', 'start-new-chain'], flags: ['start-new-chain'], words: rest }) ?? badOptions(a, ['data', 'keys']);
   if (bad) { console.error(bad); return 2; }
   const { lostKey: ask } = await import('../src/new-chain.mjs');
   const r = await ask({
     dataDir: a.data ?? defaultData(), given: typeof a.keys === 'string' ? a.keys : null, start: a['start-new-chain'] === true,
-    port: await portOf(a), onEvents: (n) => console.error(`read ${n} events`), log: (l) => console.error(l),
+    onEvents: (n) => console.error(`read ${n} events`), log: (l) => console.error(l),
   });
   for (const l of r.lines) (r.code ? console.error : console.log)(l);
   return r.code;
@@ -411,7 +437,17 @@ async function ingest(a) {
   return said.code;
 }
 
-const notStarted = (line) => new Promise(() => { process.stderr.write(`${line}\n`, () => process.exit(2)); });
+// End here once what was said is out: whatever a half start left going ends with it.
+const endNow = (code) => new Promise(() => { process.stdout.write('', () => process.stderr.write('', () => process.exit(code))); });
+
+// Whether launchd started this (cut0 service). It starts again whatever ends with another code than 0,
+// so there a start that cannot work is said in the log and ends with 0 (src/cli-serve.mjs).
+const byLaunchd = (cmd) => cmd === 'serve' && process.env[SERVICE_ENV] === '1';
+const refused = (cmd, line) => {
+  if (!byLaunchd(cmd)) { console.error(line); return 2; }
+  console.log(`${new Date().toISOString()} ${NOT_STARTED}${line}`);
+  return 0;
+};
 
 async function main(argv) {
   const a = parse(argv);
@@ -419,17 +455,21 @@ async function main(argv) {
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
   const bad = old ?? bareOption(a);
-  if (bad) { console.error(bad); return 2; }
+  if (bad) return refused(cmd, bad);
   switch (cmd) {
     case 'serve': {
-      const port = badOptions(a, []);
-      if (port) { console.error(port); return 2; }
+      const { SERVE_OPTIONS, SERVE_BARE } = await import('../src/service.mjs');
+      const wrong = unknownOption(a, { command: 'serve', known: SERVE_OPTIONS, flags: SERVE_BARE, words: rest }) ?? badOptions(a, []);
+      if (wrong) return refused(cmd, wrong);
       const { startDaemon, DEFAULT_PORT } = await import('../src/daemon.mjs');
-      const at = { port: a.port !== undefined ? Number(a.port) : DEFAULT_PORT, dataDir: dataOf(a) };
-      const stop = await beforeStart({ ...at, keyDir: await keysOf(a), probe: (await import('../src/doctor-probes.mjs')).probePort, data: typeof a.data === 'string' ? at.dataDir : null });
-      if (stop) return notStarted(stop);
-      const d = await startDaemon({
-        port: at.port, dataDir: at.dataDir, footage: a.footage, notes: a.notes,
+      const { runServe } = await import('../src/cli-serve.mjs');
+      const { probePort } = await import('../src/doctor-probes.mjs');
+      const at = { port: a.port !== undefined ? Number(a.port) : DEFAULT_PORT, data: dataOf(a), named: [a.keys, a.board, a.backups, a.cache] };
+      at.check = async () => (await import('../src/doctor.mjs')).runDoctor({ dataDir: at.data, port: at.port, only: 'start', ...(typeof a.keys === 'string' ? { keyDir: a.keys } : {}) });
+      const service = byLaunchd(cmd);
+      delete process.env[SERVICE_ENV];
+      const start = async () => startDaemon({
+        port: at.port, dataDir: at.data, service, footage: a.footage, notes: a.notes,
         keyDir: typeof a.keys === 'string' ? a.keys : undefined, acceptLog: a['accept-log'] === true,
         verifyFull: a['verify-full'] === true, newLog: a.new !== undefined, usualData: defaultData(),
         backupDir: typeof a.backups === 'string' ? a.backups : undefined, remuxHevc: a['remux-hevc'] === true,
@@ -444,18 +484,9 @@ async function main(argv) {
           ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
         },
         ...(typeof a.separate === 'string' ? { listen: { separate: (await import('../src/listen.mjs')).separateCommand(a.separate, typeof a['separate-device'] === 'string' ? a['separate-device'] : 'mps') } } : {}),
-      }).catch(async (e) => {
-        const check = async () => (await import('../src/doctor.mjs')).runDoctor({ dataDir: at.dataDir, port: at.port, only: 'start', ...(typeof a.keys === 'string' ? { keyDir: a.keys } : {}) });
-        const why = await whyNotStarted(e, { port: at.port, data: at.dataDir, named: [a.keys, a.board, a.backups, a.cache], check });
-        if (!why) throw e;
-        return notStarted(why);
       });
-      const quit = async () => { await d.stop(); process.exit(0); };
-      // Ctrl-C, a stop, or the terminal closing: listens end first, page before tap.
-      process.on('SIGINT', quit);
-      process.on('SIGTERM', quit);
-      process.on('SIGHUP', quit);
-      return null;
+      const code = await runServe({ start, at, asked: typeof a.data === 'string' ? at.data : null, probe: probePort, service });
+      return code === null ? null : endNow(code);
     }
     case 'demo': {
       const port = badOptions(a, []);
@@ -475,7 +506,8 @@ async function main(argv) {
       } catch (e) {
         const said = plainError(e, { named: [a.data, a.keys, a.board, a.cache] });
         if (!said) throw e;
-        return notStarted(said.line);
+        console.error(said.line);
+        return endNow(2);
       }
       if (a['no-serve'] === true) {
         console.log(`Demo ready in ${demo.dataDir} (project ${demo.project}, completed ${demo.runs.completed}, live ${demo.runs.live}).`);
@@ -535,10 +567,10 @@ async function main(argv) {
       return 0;
     }
     case 'listen-check': return listenCheck(a);
-    case 'doctor': return doctor(a);
+    case 'doctor': return doctor(a, rest);
     case 'service': return service(a, rest);
     case 'passkeys': return passkeys(a, rest);
-    case 'lost-key': return lostKey(a);
+    case 'lost-key': return lostKey(a, rest);
     case 'restore': return restoreBackup(a, rest);
     case 'token':
       a.lead = true;
@@ -581,6 +613,8 @@ try {
   const a = parse(argv);
   const named = ['file', 'out', 'data', 'keys', 'board', 'backups', 'cache', 'bundle', 'copy'].map((k) => a[k]).filter((v) => typeof v === 'string');
   const said = plainError(e, { named, data: typeof a.data === 'boolean' ? null : dataOf(a) });
+  // What comes here of a start by launchd is a part of cut0 that does not load: it will not next time.
+  if (byLaunchd(a._[0])) { refused(a._[0], said?.line ?? String(e?.message ?? e).split('\n')[0]); if (!said) console.error(e); process.exit(0); }
   if (!said) throw e;
   console.error(said.line);
   process.exitCode = said.code;
