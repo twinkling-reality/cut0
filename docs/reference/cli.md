@@ -85,7 +85,8 @@ cut0 demo [--port <n>] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <d
 ```
 
 Creates a synthetic film (generated with `ffmpeg` test patterns and tones, zero real footage) in a
-fresh data folder with ordered scenes, scene roles, Final Cut project versions and agent versions
+fresh data folder. It never looks in your Claude Code chats: it has an empty folder of its own for
+them. The film has ordered scenes, scene roles, Final Cut project versions and agent versions
 carrying one-line directions and craft steps, threads spanning scenes, one completed Agent run
 (with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
 Agent run actively working. Prints the board link (into a file or a pipe, the command that shows it) and

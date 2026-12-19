@@ -1,10 +1,13 @@
 // The film as one file: its parts joined in order, the sound brought to one loudness, every join
 // looked at, and a small copy for a phone. cut0 makes it from the movies exported of the parts; it
+// trims nothing and changes no picture. A part nobody exported it can make from its clips, with cuts and
+// their own sound alone (deliver/own.mjs).
 //
 //   POST /api/owner/deliver/look   { project }            what a film file would be made of, and what stands in the way
 //   POST /api/owner/deliver/make   { project, ... }       makes it, when nothing stands in the way
 //   POST /api/owner/deliver/stop   { project }            stops the one being made
 //   GET  /api/board/deliver?project=<id>                  how the film file stands, and the settings
+//   GET  /api/board/deliver/file?project=<id>             the film file itself (phone=1: the phone copy)
 //   owner action deliver (settings.mjs)                   the folder, the loudness, the limit, the phone copy
 //
 // An agent with the export scope may ask for a film file and ask how it stands (request). It settles
@@ -23,7 +26,7 @@ import { extractorActor } from './store.mjs';
 import { toolVersion, jobSignalNow, withJobSignal } from './media.mjs';
 import { measureExportFile, formatClock } from './export-checks.mjs';
 import { diskFull } from './sqlite-safe.mjs';
-import { round6 } from './records.mjs';
+import { round6, readTime } from './records.mjs';
 import { scrub } from './ingest/why.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { lookAt, markOf, sameMark, sizeSaid, rateSaid } from './deliver/look.mjs';
@@ -31,6 +34,7 @@ import { planFilm, partsOf, heldShown, howJoined, formatOf, codecSaid, realOf } 
 import { makePiece, checkPieces, joinFilm, joinPhone, makeSmall, made, phonePlan, lasts } from './deliver/join.mjs';
 import { RATE, sampleOf, measurePart, measureFile, levelFor, makeSound, loudnessOf, peakOf } from './deliver/sound.mjs';
 import { checkFilm } from './deliver/check.mjs';
+import { makeOwn } from './deliver/own.mjs';
 import { SOURCE, checkSettings, checkFolder, readSettings, phoneSize } from './deliver/settings.mjs';
 
 export const KIND = 'deliver';
@@ -67,7 +71,7 @@ export const DELIVER_TOOL = {
 };
 
 export function createDeliver({
-  store, dataDir, keyDir = null, movieFor = () => null, footage = () => [], ingest = null, log = () => {}, changed = () => {},
+  store, dataDir, keyDir = null, movieFor = () => null, playFile = () => null, footage = () => [], ingest = null, log = () => {}, changed = () => {},
   free = (dir) => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; }, waitMs = WAIT_MS, movies,
 }) {
   const settingsSeen = { byProject: new Map(), last: 0 };
@@ -110,11 +114,11 @@ export function createDeliver({
 
   const liveJob = (project) => ['running', 'queued'].flatMap((status) => store.listJobs({ project, ref: 'film', status })).find((j) => j.kind === KIND) ?? null;
   // What a film file is made of, in one mark: the same mark, the same file.
-  const recipeOf = (plan, s) => sha([MAKER, plan.used.map((p) => [p.scene, p.version, p.cut, p.file, p.look.mark]), plan.left.map((p) => p.scene), s.folder, s.level, s.loudness, s.peak, s.most]);
+  const recipeOf = (plan, s) => sha([MAKER, plan.used.map((p) => (p.own ? [p.scene, p.version, p.cut, p.own.clips, p.own.want] : [p.scene, p.version, p.cut, p.file, p.look.mark])), plan.left.map((p) => p.scene), s.folder, s.level, s.loudness, s.peak, s.most]);
 
-  async function plan(project, { files = {}, without = [], anyway = [], back = [] } = {}) {
+  async function plan(project, { files = {}, without = [], anyway = [], own = [], back = [] } = {}) {
     const st = read(project);
-    return planFilm({ store, project, movieFor, given: files, without, anyway, back, kept: st, look });
+    return planFilm({ store, project, movieFor, playFile, given: files, without, anyway, own, back, kept: st, look });
   }
   // What a film would be made of, as it is said: every part with where it starts.
   function parts(p) {
@@ -124,9 +128,9 @@ export function createDeliver({
     const out = p.used.map((x, i) => {
       const frames = !x.look ? null : x.look.rate === ref?.rate && x.look.steady ? x.look.frames : ref ? Math.round(x.look.seconds * ref.fps) : null;
       const row = {
-        scene: x.scene, n: x.n, name: x.name, name_class: x.name_class, version: x.version, label: x.label, file: x.file ?? null, made_at: x.look ? new Date(x.look.mark.mtime).toISOString() : null,
+        scene: x.scene, n: x.n, name: x.name, name_class: x.name_class, version: x.version, label: x.label, file: x.file ?? null, made_at: x.look?.mark ? new Date(x.look.mark.mtime).toISOString() : null,
         starts_s: first === null || !ref ? null : round6(lasts(first, ref.rate).toNumber()), length_s: frames === null ? null : round6(lasts(frames, ref.rate).toNumber()),
-        ...(how ? { picture: how.how[i].how === 'made' ? 'encoded again' : 'copied as it is', ...(how.how[i].why ? { why: how.how[i].why } : {}) } : {}),
+        ...(x.own ? { from_clips: true, picture: 'made from its clips', ...(x.own.left.length ? { not_in_it: x.own.left } : {}) } : how ? { picture: how.how[i].how === 'made' ? 'encoded again' : 'copied as it is', ...(how.how[i].why ? { why: how.how[i].why } : {}) } : {}),
         ...(x.look && !x.look.sound ? { sound: 'its file has no sound: the film is silent there' } : x.look?.sound?.channels > 2 ? { sound: `its ${x.look.sound.channels} channels are brought to two` } : {}),
         ...(x.how === 'anyway' ? { anyway: x.problems.map((y) => y.kind) } : {}),
       };
@@ -141,19 +145,19 @@ export function createDeliver({
     return {
       project, ready: !p.problems.length && p.used.length > 0, parts: rows, left_out: left,
       problems: p.problems.map(({ said, ...x }) => (by === 'owner' ? x : { said, ...x })), ...(p.ref ? { format: `${sizeSaid(p.ref)}, ${rateSaid(p.ref)}` } : {}),
-      ...(how ? { joined: how.how.every((x) => x.how !== 'made') ? 'The pictures are copied as they are, not encoded again.' : `${few(how.how.filter((x) => x.how === 'made').length, 'part')} of ${how.how.length} ${how.how.filter((x) => x.how === 'made').length === 1 ? 'is' : 'are'} encoded again.` } : {}),
+      ...(how && p.used.every((x) => !x.own) ? { joined: how.how.every((x) => x.how !== 'made') ? 'The pictures are copied as they are, not encoded again.' : `${few(how.how.filter((x) => x.how === 'made').length, 'part')} of ${how.how.length} ${how.how.filter((x) => x.how === 'made').length === 1 ? 'is' : 'are'} encoded again.` } : {}),
       ...more,
     };
   }
 
   // by: 'owner', or the lane that asks. Only the person names files and settles what stands in the way.
-  async function ask(project, { files = {}, without = [], anyway = [], back = [], phone_mb, by = 'owner' } = {}) {
+  async function ask(project, { files = {}, without = [], anyway = [], own = [], back = [], phone_mb, by = 'owner' } = {}) {
     store.needProject(project);
     const live = liveJob(project);
     if (live) return { status: 200, body: { ...view(project), line: 'A film file is being made already.' } };
     const s = settingsOf(project);
     const phone = phone_mb === undefined ? s.phone_mb : phone_mb;
-    const p = await plan(project, { files, without, anyway, back });
+    const p = await plan(project, { files, without, anyway, own, back });
     if (by === 'owner') keep(project, { files: p.files, settled: p.settled });
     if (!p.used.length) return { status: 409, body: answerTo(project, p, { status: 'waits', line: p.parts.length ? 'Every part is left out, so there is no film to make.' : 'This film has no parts yet, so there is no film to make.' }, by) };
     if (p.problems.length) {
@@ -174,15 +178,17 @@ export function createDeliver({
       n: st.n + 1,
       ask: {
         id, recipe, by, time: new Date().toISOString(), dir, own: !s.folder, settings: s, phone_mb: phone,
-        parts: p.used.map((x) => ({ scene: x.scene, n: x.n, name: x.name, name_class: x.name_class, version: x.version, label: x.label, cut: x.cut, shows: x.shows, file: x.file, mark: x.look.mark, ...(x.how === 'anyway' ? { anyway: x.problems.map((y) => y.kind) } : {}) })),
+        parts: p.used.map((x) => ({ scene: x.scene, n: x.n, name: x.name, name_class: x.name_class, version: x.version, label: x.label, cut: x.cut, shows: x.shows, ...(x.own ? { own: x.own } : { file: x.file, mark: x.look.mark }), ...(x.how === 'anyway' ? { anyway: x.problems.map((y) => y.kind) } : {}) })),
         left: p.left.map((x) => ({ scene: x.scene, n: x.n, name: x.name, name_class: x.name_class, why: x.problems.map((y) => y.kind) })),
       },
     });
     store.enqueueJob({ project, ref: 'film', kind: KIND, data: { film: id } });
     ingest?.wake();
     changed();
-    return { status: 202, body: answerTo(project, p, { status: 'queued', film: id, line: `The film file is being made of ${few(p.used.length, 'part')}${p.left.length ? `, without ${p.left.map((x) => x.name).join(', ')}` : ''}.` }, by) };
+    return { status: 202, body: answerTo(project, p, { status: 'queued', film: id, line: `The film file is being made of ${few(p.used.length, 'part')}${p.left.length ? `, without ${p.left.map((x) => x.name).join(', ')}` : ''}.${ownSaid(p.used)}` }, by) };
   }
+  // What is said of the parts cut0 makes itself, or nothing.
+  const ownSaid = (used) => { const n = used.filter((x) => x.own || x.from_clips).length; return n ? ` cut0 makes ${n === used.length ? 'it' : few(n, 'part')} from the clips: cuts and their own sound, without titles, effects or a mix.${used.filter((x) => x.own?.left.length).map((x) => ` Left out of ${x.name}: ${x.own.left.join(', and ')}.`).join('')}` : ''; };
   const phoneFor = (p, target, mb, more) => phonePlan(mb * 1e6, p.used.reduce((t, x) => t + x.look.seconds, 0), target, more);
 
   // ---------- making ----------
@@ -208,10 +214,10 @@ export function createDeliver({
       if (daemon?.aborted) throw e;
       if (own.signal.aborted) return { status: 'skipped', note: 'stopped: nothing was changed' };
       // Why there is no film file is said where the person asks for one, not among what went wrong with footage.
-      if (!e.said) log(`deliver: ${job.project}: ${scrub(e.stderr || e.message)}`);
+      if (!e.said) log(`deliver: ${job.project}: ${scrub(e.stderr || e.message)}${e.cause ? ` (${scrub(e.cause.stderr || e.cause.message)})` : ''}`);
       // A file that went away on the way is told by its part's name, not in the words of the tool that missed it.
-      const gone = e.said ? null : read(job.project).ask?.parts?.find((p) => !markOf(p.file));
-      const line = e.said ?? (gone ? `The file of ${gone.name} went away while the film file was being made: ask for it again.` : e.missing ? `${e.missing} is not on this Mac, and cut0 needs it to make a film file: run cut0 doctor.` : `The film file could not be made: ${scrub(String(e.stderr || e.message).split('\n').filter(Boolean).at(-1) ?? 'no reason given')}`);
+      const gone = e.said ? null : read(job.project).ask?.parts?.find((p) => (p.own ? p.own.clips.some((c) => !markOf(c.file)) : !markOf(p.file)));
+      const line = e.said ?? (gone ? `${gone.own ? 'The file of a shot' : 'The file'} of ${gone.name} went away while the film file was being made: ask for it again.` : e.missing ? `${e.missing} is not on this Mac, and cut0 needs it to make a film file: run cut0 doctor.` : `The film file could not be made: ${scrub(String(e.stderr || e.message).split('\n').filter(Boolean).at(-1) ?? 'no reason given')}`);
       return { status: 'skipped', note: line, data: { failed: line, ...(e.said ? { said: true } : {}) } };
     } finally {
       stops.delete(job.project);
@@ -270,6 +276,27 @@ export function createDeliver({
     else checkFolder(a.dir, where());
     heldNow(project, a);
     const using = [];
+    const used = new Set();
+    // 0. the movie of each part nobody exported, made once from its clips
+    const shots = a.parts.reduce((n, p) => n + (p.own?.clips.length ?? 0), 0);
+    const first0 = shots ? 0.3 : 0;
+    let shot = 0;
+    for (const p of a.parts) {
+      if (!p.own) continue;
+      p.file = path.join(piecesDir(project), `own-${sha([MAKER, p.own.clips, p.own.want])}.mov`);
+      used.add(path.basename(p.file));
+      if (!fs.existsSync(p.file)) {
+        if (p.own.clips.some((c) => !sameMark(c.mark, markOf(c.file)))) throw fail(`The file of a shot of ${p.name} changed or went away since the film file was asked for: ask for it again.`);
+        const long = p.own.clips.reduce((t, c) => t + readTime(c.out).sub(readTime(c.in)).toNumber(), 0);
+        await room(piecesDir(project), long * 8e6, p.name, async () => {
+          const tmp = tmpIn(project, piecesDir(project), 'mov');
+          await makeOwn(p.own.clips, p.own.want, piecesDir(project), tmp, { onShot: (i) => note(`making ${p.name} from its clips (shot ${i + 1} of ${p.own.clips.length})`, first0 * ((shot + i) / shots)) });
+          fs.renameSync(tmp, p.file);
+        });
+      }
+      shot += p.own.clips.length;
+      p.mark = markOf(p.file);
+    }
     for (const p of a.parts) {
       if (!sameMark(p.mark, markOf(p.file))) throw fail(`The file of ${p.name} changed since the film file was asked for: ask for it again.`);
       using.push({ ...p, look: await look(p.file) });
@@ -277,7 +304,6 @@ export function createDeliver({
     const ref = formatOf(using.map((p) => p.look));
     const { target, how } = howJoined(using, ref);
     const total0 = using.reduce((t, p) => t + p.look.seconds, 0);
-    const used = new Set();
     const again = { pictures: [], phone: [], measured: [] };
     const piece = (p, kind, rest) => path.join(piecesDir(project), `${kind}-${sha([MAKER, p.file, p.mark, rest])}`);
 
@@ -293,7 +319,7 @@ export function createDeliver({
       used.add(path.basename(file));
       if (!fs.existsSync(file)) {
         again.pictures.push(p.name);
-        const share = (f) => note(`making ${p.name} fit the film (${i + 1} of ${using.length})`, 0.4 * ((at + f * p.look.seconds) / total0));
+        const share = (f) => note(`making ${p.name} fit the film (${i + 1} of ${using.length})`, first0 + (0.4 - first0) * ((at + f * p.look.seconds) / total0));
         share(0);
         await room(piecesDir(project), p.look.mark.size * (p.how === 'made' ? 2 : 1), p.name, async () => {
           const tmp = tmpIn(project, piecesDir(project), target.ext);
@@ -398,9 +424,9 @@ export function createDeliver({
         id: a.id, recipe: a.recipe, by: a.by, time: new Date().toISOString(), file, mark: markOf(file), bytes: markOf(file).size,
         seconds: round6(long), frames: total, rate: target.rate, format: `${sizeSaid(ref)}, ${rateSaid(ref)}, ${codecSaid(target.codec)}`,
         parts: using.map((p) => ({
-          scene: p.scene, n: p.n, name: p.name, name_class: p.name_class, version: p.version, label: p.label, cut: p.cut, shows: p.shows, file: p.file, mark: p.mark, ...(p.anyway ? { anyway: p.anyway } : {}),
+          scene: p.scene, n: p.n, name: p.name, name_class: p.name_class, version: p.version, label: p.label, cut: p.cut, shows: p.shows, ...(p.own ? { from_clips: true, ...(p.own.left.length ? { not_in_it: p.own.left } : {}) } : { file: p.file, mark: p.mark }), ...(p.anyway ? { anyway: p.anyway } : {}),
           starts_s: round6(lasts(p.first, target.rate).toNumber()), starts_at: formatClock(lasts(p.first, target.rate).toNumber()), length_s: round6(lasts(p.frames, target.rate).toNumber()),
-          picture: p.how === 'made' ? 'encoded again' : 'copied as it is', ...(p.why ? { why: p.why } : {}), ...(p.look.sound ? {} : { sound: 'its file has no sound: the film is silent there' }),
+          picture: p.own ? 'made from its clips' : p.how === 'made' ? 'encoded again' : 'copied as it is', ...(p.why ? { why: p.why } : {}), ...(p.look.sound ? {} : { sound: 'its file has no sound: the film is silent there' }),
         })),
         left_out: a.left,
         sound: {
@@ -423,7 +449,7 @@ export function createDeliver({
     // The small parts of the phone copy made before are kept for the next one, while their part is the same.
     else for (const x of st.phone?.pieces ?? []) if (using.some((p) => p.file === x.file && sameMark(p.mark, x.mark))) used.add(x.name);
     // What no part of this film uses is not kept.
-    for (const f of fs.readdirSync(piecesDir(project))) if (!used.has(f)) fs.rmSync(path.join(piecesDir(project), f), { force: true });
+    for (const f of fs.readdirSync(piecesDir(project))) if (!used.has(f)) fs.rmSync(path.join(piecesDir(project), f), { recursive: true, force: true });
     return { status: 'done', note: lineOf(film, phone), data: { seconds: film.seconds, parts: film.parts.length, found: film.check.found.length } };
   }
 
@@ -497,7 +523,7 @@ export function createDeliver({
     for (const p of a.parts) {
       const is = now.get(p.scene);
       const h = (is && is.version === p.version && is.held[0]) || heldShown(store, project, p.shows)[0];
-      const file = store.hasHolds?.() && (store.holdOf(null, p.file) || store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(p.file).some((r) => store.heldOf(r.asset)));
+      const file = store.hasHolds?.() && (p.own ? p.own.clips.some((c) => store.holdOf(null, c.file) === true || store.holdOf(c.asset, c.file) === true) : store.holdOf(null, p.file) || store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(p.file).some((r) => store.heldOf(r.asset)));
       if (h || file) throw fail(h ? `${p.name} plays footage the owner holds back, from ${formatClock(h.from_s)} to ${formatClock(h.to_s)} of the part: no film file was made.` : `The owner holds back the file of ${p.name}: no film file was made.`);
     }
   }
@@ -536,10 +562,10 @@ export function createDeliver({
     const out = [];
     for (const p of film.parts) {
       const is = by.get(p.scene);
-      if (heldShown(store, project, p.shows).length || is?.version === p.version && is.held.length || store.hasHolds?.() && store.holdOf(null, p.file)) out.push(`${p.name} plays footage that is held back now: the film file still shows it. Delete that file, or make the film again.`);
+      if (heldShown(store, project, p.shows).length || is?.version === p.version && is.held.length || p.file && store.hasHolds?.() && store.holdOf(null, p.file)) out.push(`${p.name} plays footage that is held back now: the film file still shows it. Delete that file, or make the film again.`);
       else if (!is) out.push(`${p.name} is not in the film any more.`);
-      else if (is.version !== p.version || is.cut !== p.cut) out.push(`${p.name} has another cut in the film now.`);
-      else if (!sameMark(p.mark, markOf(p.file))) out.push(`${p.name} was exported again.`);
+      else if (is.version !== p.version || is.cut !== p.cut || p.from_clips && JSON.stringify(is.shows) !== JSON.stringify(p.shows)) out.push(`${p.name} has another cut in the film now.`);
+      else if (p.file && !sameMark(p.mark, markOf(p.file))) out.push(`${p.name} was exported again.`);
     }
     for (const p of now) if (!film.parts.some((x) => x.scene === p.scene) && !film.left_out.some((x) => x.scene === p.scene)) out.push(`${p.name} is new in the film.`);
     const order = now.filter((p) => film.parts.some((x) => x.scene === p.scene)).map((p) => p.scene).join();
@@ -615,14 +641,15 @@ export function createDeliver({
   // What an agent may ask: a film file (action "make"), and how it stands ("status"). It settles nothing.
   async function request(ctx, args, { seen = () => true } = {}) {
     if (!ctx?.scopes?.includes('export')) throw new Refusal({ field: 'scope', fix: 'a film file takes the export scope: ask the lead for it.' }, 403);
-    const own = ['without', 'anyway', 'back', 'files', 'phone_mb', 'folder', 'loudness', 'peak', 'most', 'level'].find((k) => args?.[k] !== undefined);
+    const own = ['without', 'anyway', 'own', 'back', 'files', 'phone_mb', 'folder', 'loudness', 'peak', 'most', 'level'].find((k) => args?.[k] !== undefined);
     if (own) throw new Refusal({ field: own, fix: `${own} is the person's to say: ask them. This tool takes project and action.` }, 403);
     const bad = unknownFields(args ?? {}, ['project', 'action'], { what: 'deliver' });
     if (bad.length) throw new Refusal(bad);
     checkProjectId(args?.project, 'project');
     if (!['make', 'status'].includes(args.action)) throw new Refusal({ field: 'action', fix: 'action is "make" (ask for the film file) or "status" (how it stands).' });
     const body = args.action === 'status' ? view(args.project) : (await ask(args.project, { by: ctx.lane })).body;
-    return forAgent(args.project, body, seen);
+    const said = forAgent(args.project, body, seen);
+    return said.status === 'made' || said.status === 'queued' || said.status === 'being made' ? { ...said, person: 'The person finds it on the board, with the film, under "Movie": there it is downloaded.' } : said;
   }
 
   return {
@@ -632,21 +659,28 @@ export function createDeliver({
       if (!what.startsWith('deliver/')) return undefined;
       const act = what.slice('deliver/'.length);
       if (!['look', 'make', 'stop'].includes(act)) return undefined;
-      const bad = unknownFields(body ?? {}, act === 'stop' ? ['project'] : ['project', 'without', 'anyway', 'back', 'files', ...(act === 'make' ? ['phone_mb'] : [])], { what: 'a film file' });
+      const bad = unknownFields(body ?? {}, act === 'stop' ? ['project'] : ['project', 'without', 'anyway', 'own', 'back', 'files', ...(act === 'make' ? ['phone_mb'] : [])], { what: 'a film file' });
       if (bad.length) throw new Refusal(bad);
       checkProjectId(body?.project, 'project');
       store.needProject(body.project);
       if (act === 'stop') return { status: 200, body: await stop(body.project) };
       const without = listOf(body.without, 'without');
       const anyway = listOf(body.anyway, 'anyway');
+      const own = listOf(body.own, 'own');
       const back = listOf(body.back, 'back');
       const named = body.files ?? {};
       if (typeof named !== 'object' || named === null || Array.isArray(named) || !Object.values(named).every((f) => typeof f === 'string' && path.isAbsolute(f) && f.length <= 1024 && !f.includes('\0'))) throw new Refusal({ field: 'files', fix: 'files names the movie of a part by its scene id, with the absolute path of the file: {"sc3": "/Volumes/Work/exports/part 3.mov"}.' });
-      known(body.project, [...without, ...anyway, ...back], 'without');
+      known(body.project, [...without, ...anyway, ...own, ...back], 'without');
       known(body.project, Object.keys(named), 'files');
       const files = Object.fromEntries(Object.entries(named).map(([k, f]) => [k, realOf(f) ?? f]));
-      if (act === 'look') { const p = await plan(body.project, { files, without, anyway, back }); return { status: 200, body: answerTo(body.project, p, { line: p.problems.length ? `${few(p.problems.length, 'thing')} in the way.` : 'Nothing stands in the way.' }) }; }
-      return ask(body.project, { files, without, anyway, back, ...(body.phone_mb !== undefined ? { phone_mb: phoneSize(body.phone_mb) } : {}) });
+      if (act === 'look') { const p = await plan(body.project, { files, without, anyway, own, back }); return { status: 200, body: answerTo(body.project, p, { line: p.problems.length ? `${few(p.problems.length, 'thing')} in the way.` : 'Nothing stands in the way.' }) }; }
+      return ask(body.project, { files, without, anyway, own, back, ...(body.phone_mb !== undefined ? { phone_mb: phoneSize(body.phone_mb) } : {}) });
+    },
+    // The film file as it was made, or its phone copy: where it is, while nobody moved or changed it.
+    fileOf(project, { phone = false } = {}) {
+      store.needProject(project);
+      const it = read(project)[phone ? 'phone' : 'film'];
+      return it && sameMark(it.mark, markOf(it.file)) ? it.file : null;
     },
     route(p, q) {
       if (p !== '/api/board/deliver') return undefined;

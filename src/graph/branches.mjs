@@ -347,7 +347,28 @@ export function createBranchStore(ctx, h) {
     return { branch: b.id, class: cls, payload, check: checkHeld };
   }
 
-  function branchOut(row, kids = null, st = undefined) {
+  // The newest file for Final Cut Pro cut0 wrote of each version, by version: an export names the
+  // version it is of (door-tools.mjs export_fcpxml), and the version's own record is not written again.
+  // Read on from the last export seen, once for a whole list.
+  const files = new Map();
+  function filesOf(project) {
+    if (!files.has(project)) files.set(project, { last: 0, newest: new Map() });
+    const f = files.get(project);
+    for (const r of all("SELECT id, event, json_extract(data, '$.version') AS version FROM exports WHERE project = ? AND event > ? ORDER BY event", project, f.last)) {
+      f.last = r.event;
+      if (r.version) f.newest.set(r.version, r.id);
+    }
+    return f.newest;
+  }
+  // What a version was exported as: as it was said of the version, and the newest file cut0 wrote of it.
+  function exportOf(file, said) {
+    return file && !(said?.id && Number(said.id.slice(1)) > Number(file.slice(1))) ? { ...said, id: file } : said;
+  }
+
+  // kids, st, made: the ids of the versions made from it, its state and the files written of its
+  // project's versions, when a list read them all at once. What it plays is what it plays now
+  // (version-shots.mjs), not what its record held when it was made.
+  function branchOut(row, kids = null, st = undefined, made = null) {
     if (!row) return null;
     // Its scene as the view resolved it, not as its payload named it (an id, a name, or a part).
     const { part: _p, part_label: _l, scene_name: _n, scene: _s, scene_ref: _sr, request: _req, owner: _own, ...b } = JSON.parse(row.data);
@@ -367,7 +388,7 @@ export function createBranchStore(ctx, h) {
     const verdict = stateRow
       ? json(stateRow.verdict)
       : (b.verdict ? { status: b.verdict.status ?? null, text: b.verdict.text ?? null, by: row.author, verified: row.author === 'owner', at: row.time, event: row.event } : null);
-    const exportRef = stateRow ? json(stateRow.export_ref) : (b.export ?? null);
+    const exportRef = exportOf((made ?? filesOf(row.project)).get(row.id) ?? null, stateRow ? json(stateRow.export_ref) : (b.export ?? null));
     const plays = ctx.versionShots().playing(row.id, row.project, b);
     const since = verdict && Number.isInteger(verdict.event) ? sinceSaid(ctx.versionShots().changedSince(row.id, saidWhen(verdict.event)), verdict.by) : null;
     return {
@@ -475,7 +496,8 @@ export function createBranchStore(ctx, h) {
       const states = new Map(all(`SELECT * FROM branch_states WHERE 1 = 1 ${project ? 'AND project = ?' : ''}`, ...(project ? [project] : [])).map((r) => [r.branch, r]));
       const kids = new Map();
       for (const r of rows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r.id]);
-      return rows.filter((r) => !inside || inside.has(r.scene)).map((r) => branchOut(r, kids.get(r.id) ?? [], states.get(r.id) ?? null));
+      const made = new Map([...new Set(rows.map((r) => r.project))].map((p) => [p, filesOf(p)]));
+      return rows.filter((r) => !inside || inside.has(r.scene)).map((r) => branchOut(r, kids.get(r.id) ?? [], states.get(r.id) ?? null, made.get(r.project)));
     },
   };
 }

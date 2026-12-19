@@ -120,6 +120,24 @@ you connected:
 > Read the Final Cut projects of this film in cut0 and group the ones that make it into its parts, in
 > order.
 
+## 7. Get the file
+
+A version counts once it is in the film. In the Film view go to the part with the arrow keys, press
+`Down` to its versions, and `U`, "Use this version", on the one you want.
+
+To get the whole film as a movie, go back `Up`. Among the facts at the bottom left is a row "Movie":
+press "Make the movie file". cut0 makes it from your clips, with their own sound, and the row says how
+far it is. When it is done the row gives the file by its name: press it to download it. If a part is not
+ready, the row names it, says why, and offers what can be done. What the file holds and what it leaves
+out is in [Make the film file](how-to/film-file.md).
+
+To go on in Final Cut Pro, ask the chat:
+
+> Export the version of the opening that is in the film for Final Cut Pro.
+
+The file stands on that version, under "Export" among its facts. Press its name to download it, then
+open it in Final Cut Pro with File, Import, XML.
+
 ## Next
 
 - [Ingest footage](how-to/ingest-footage.md) says how to leave folders out and follow the work.

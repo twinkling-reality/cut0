@@ -26,7 +26,7 @@ test('an agent asks for the film file and how it stands, and gets no path and no
   const files = { [parts[0].scene]: await makePart(at('first.mp4'), { frames: 50 }), [parts[1].scene]: await makePart(at('second.mp4'), { frames: 50 }) };
   const no = plain(await ask('asked', 'make'));
   assert.equal(no.status, 'waits');
-  assert.deepEqual(no.problems.map((p) => p.line), ['Harbour: cut0 has no movie of the version that is in the film. Export it and name the file.', 'Night: cut0 has no movie of the version that is in the film. Export it and name the file.']);
+  assert.deepEqual(no.problems.map((p) => p.line), ['Harbour: cut0 has no movie of the version that is in the film, and cannot make one, because the file of one of its shots is not on this Mac now. Export it and name the file.', 'Night: cut0 has no movie of the version that is in the film, and cannot make one, because the file of one of its shots is not on this Mac now. Export it and name the file.']);
   assert.equal(no.line, 'Nothing was made: 2 parts are not ready. What is not exported again, the person settles.');
   await makeIt(d, 'asked', { files });
   const is = plain(await ask('asked', 'status'));
@@ -89,7 +89,7 @@ test('a part whose name agents may not read is said by its number, in every line
   const parts = await makeFilm(d, 'shy', [{ name: 'Harbour', seconds: 2 }, { name: 'Grandma waits', seconds: 2 }]);
   assert.equal((await ownerPost(d, 'scene', { project: 'shy', action: 'rename', scene: parts[1].scene, name: 'Grandma waits', class: 'P' })).status, 201);
   const files = { [parts[0].scene]: await makePart(at('y1.mp4'), { frames: 50 }), [parts[1].scene]: await makePart(at('y2.mp4'), { frames: 50, size: '160x90' }) };
-  assert.equal(plain(await ask('shy', 'make'), 'Grandma').problems[1].line, 'Part 2: cut0 has no movie of the version that is in the film. Export it and name the file.');
+  assert.equal(plain(await ask('shy', 'make'), 'Grandma').problems[1].line, 'Part 2: cut0 has no movie of the version that is in the film, and cannot make one, because the file of one of its shots is not on this Mac now. Export it and name the file.');
   await makeIt(d, 'shy', { files, without: [parts[1].scene] });
   const r = plain(await ask('shy', 'status'), 'Grandma');
   assert.match(r.line, /without Part 2/);

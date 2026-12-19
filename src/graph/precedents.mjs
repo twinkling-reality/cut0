@@ -92,7 +92,8 @@ export function createPrecedentStore(ctx, h) {
     return { class: cls, payload: { choice, question, ...scene, ...plannedAfter, topics, options: opts, ...(about.length ? { about } : {}), ...(context ? { context } : {}), ...(post ? { post } : {}), ...(branch ? { branch } : {}), ...(source ? { source, src } : {}) } };
   }
 
-  function checkPrecedent(env, project, input) {
+  // one: a part's only version may be picked, a yes to it with nothing compared (the story's own pick).
+  function checkPrecedent(env, project, input, { one = false } = {}) {
     const c = check();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Refusal({ field: 'precedent', fix: 'a precedent is an object: {"kind", "decision" or "question", "pick", "rejected", "scope", "text", "words_kind"}.' });
     const relayed = env.actor === 'relayed';
@@ -111,7 +112,7 @@ export function createPrecedentStore(ctx, h) {
     if (input.branches !== undefined && input.branches !== null) {
       if (d) c.fail('branches', 'give decision or branches, not both: branches are versions of a scene compared without a decision.');
       const list = c.list(input.branches, 'branches', { max: MAX_COMPARED });
-      if (list.length < 2) c.fail('branches', 'branches lists at least two versions of one scene that the owner compared.');
+      if (list.length < (one && kind === 'pick' ? 1 : 2)) c.fail('branches', 'branches lists at least two versions of one scene that the owner compared.');
       if (new Set(list).size !== list.length) c.fail('branches', 'a branch is listed twice.');
       versions = list.map((id, i) => {
         const row = typeof id === 'string' ? get('SELECT id, project, scene, label, class, data FROM branches WHERE id = ?', id) : null;
@@ -397,9 +398,9 @@ export function createPrecedentStore(ctx, h) {
         return { id: append({ ...env, project, ref: (id) => `d${id}`, class: d.class }, 'decision', d.payload).ref, duplicate: false };
       });
     },
-    precedentDraft(env, project, input) {
+    precedentDraft(env, project, input, opts) {
       needProject(project);
-      const p = checkPrecedent(env, project, input);
+      const p = checkPrecedent(env, project, input, opts);
       return { kind: 'precedent', project, ref_prefix: 't', class: p.class, payload: p.payload, check: (earlier) => onePick(project, p.payload, earlier) };
     },
     addPrecedent(env, project, input, request) {

@@ -166,6 +166,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   // ---------- options ----------
 
   const byOf = (lane) => ({ lane, ...(roleOf(lane) ?? { role: null, name: null, mark: null }) });
+  // A file cut0 wrote for Final Cut Pro, as the version it is of has it: the owner's read says where it is.
+  const fileOut = (rec) => ({ id: rec.id, export_name: rec.name ?? null, export_time: rec.time ?? null, ...(reader.owner ? { url: `/api/board/export/${rec.id}` } : {}) });
   // One range of a sequence (the owner's own timeline, as a read of the library places it), or null.
   const timeline = (list) => {
     const one = list.length === 1 ? rangeOf(list[0]) : null;
@@ -221,7 +223,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
       return {
         id: o.id, label: o.label, direction: null, why: null, by, time: ex.time ?? o.time ?? null,
-        version: ex.id, ...(ex.parent ? { parent: ex.parent } : {}),
+        version: ex.id, ...(ex.parent ? { parent: ex.parent } : {}), export: fileOut(ex),
         state: null, built_s: null, row: null, held: null,
         side: held ? HELD : { export: ex.id },
         duration_s: round6(exportVersion(readStore, ex).length.toNumber()),
@@ -284,12 +286,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         exp.id = rawExp.id;
         const rec = readStore.getExport?.(rawExp.id) ?? null;
         if (rec) {
-          exp.export_name = rec.name ?? null;
-          exp.export_time = rec.time ?? null;
-          if (reader.owner) {
-            exp.url = `/api/board/export/${rec.id}`;
-            if (!rawExp.file && rec.file) exp.file = rec.file;
-          }
+          Object.assign(exp, fileOut(rec));
+          if (reader.owner && !rawExp.file && rec.file) exp.file = rec.file;
         }
       }
       if (rawExp.asset) {
@@ -481,7 +479,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         const ex = store.getExport(o.version);
         const checks = ex ? storyChecks.forVersion(o.version) : null;
         return {
-          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, ...(ex?.parent ? { parent: ex.parent } : {}), downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
+          id: o.key, label: o.label, direction: o.direction ?? null, why: o.why ?? null, version: o.version, ...(ex?.parent ? { parent: ex.parent } : {}), ...(ex ? { export: fileOut(ex) } : {}), downloaded: ex?.downloaded ?? null, by: byOf(x.run), time: ex?.time ?? x.time ?? null, side: { export: o.version },
           duration_s: ex ? round6(exportVersion(readStore, ex).length.toNumber()) : null, steps: [],
           preview: previewOf({ project, recipe: 'range', of: { export: o.version } }),
           ...(checks ? { checks } : {}),
@@ -835,7 +833,7 @@ export function createStory({ store, previews, runner = null, followed = null })
     }
     const now = () => choiceIn(project, choice).choice;
     const { choice: c, scene } = choiceIn(project, choice);
-    if (c.options.length < 2) throw new Refusal({ field: 'choice', fix: `nothing to choose between: ${choice} has one option.` }, 409);
+    if (c.options.length < (c.kind === 'versions' ? 1 : 2)) throw new Refusal({ field: 'choice', fix: `nothing to choose between: ${choice} has one option.` }, 409);
     // A pick inside a scene whose own pick plays would not be heard.
     if (scene?.plays.covered_by) {
       const over = store.listPrecedents({ project, status: 'standing', kind: 'pick' }).filter((p) => p.scene === scene.plays.covered_by).at(-1);
@@ -862,7 +860,7 @@ export function createStory({ store, previews, runner = null, followed = null })
       ...(text !== undefined ? { text } : {}), ...(rejected !== undefined ? { rejected } : {}), ...(lock !== undefined ? { lock } : {}), ...(before ? { supersedes: [before] } : {}),
       ...(level !== undefined ? { level } : before && store.getPrecedent(before).level !== 'work' ? { level: store.getPrecedent(before).level } : {}),
       ...(input.class !== undefined ? { class: input.class } : {}),
-    });
+    }, { one: c.kind === 'versions' });
     // A pick after a look at the reasons names the look, for the learning record.
     const look = store.listReveals(project).filter((r) => r.choice === choice).at(-1);
     return { ...d, payload: { ...d.payload, ...(look ? { revealed: look.event } : {}), request: requestMeta(request) }, check: (earlier) => { d.check(earlier); once(now()); } };

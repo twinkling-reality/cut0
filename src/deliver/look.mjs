@@ -40,7 +40,7 @@ export async function lookAt(file) {
     probe = JSON.parse(stdout);
   } catch (e) {
     if (e.name === 'AbortError' || e.missing || e.broken) throw e;
-    throw no('ffprobe cannot read the file: it may be unfinished or damaged.', 'unreadable');
+    throw Object.assign(no('ffprobe cannot read the file: it may be unfinished or damaged.', 'unreadable'), { cause: e });
   }
   const videos = (probe.streams ?? []).filter((s) => s.codec_type === 'video');
   const v = videos.filter((s) => !s.disposition?.attached_pic && KNOWN(s.codec_name)).reduce((best, s) => (!best || s.width * s.height > best.width * best.height ? s : best), null);

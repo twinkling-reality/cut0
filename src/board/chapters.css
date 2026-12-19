@@ -95,6 +95,13 @@
 .chapters .reading-list dd.reading-premise { -webkit-line-clamp: 2; }
 .chapters .reading-download { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .chapters .reading-download:hover { text-decoration-color: var(--ink); }
+/* The film's movie file: never cut off, since its acts stand at its end; one line while it is made. */
+.chapters .reading-list dd.reading-movie { display: block; }
+.chapters .reading-movie .reading-download[data-movie] + .reading-download { margin-left: var(--row); }
+.chapters .reading-movie .reading-download:disabled { color: var(--ink-3); cursor: default; }
+.chapters .reading-movie.line > span { display: flex; gap: var(--row); white-space: nowrap; }
+.chapters .reading-movie.line .movie-said { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chapters .reading-movie.line .reading-download { flex: none; }
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */

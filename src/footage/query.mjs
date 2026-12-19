@@ -493,7 +493,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const loudF = ovFacts.find((f) => f.kind === 'loudness_level');
       const qualF = ovFacts.find((f) => f.kind === 'visual_quality');
       const frameF = ovFacts.find((f) => f.kind === 'shot_framing');
-      const silF = ovFacts.find((f) => f.kind === 'speech_silence');
+      // No speech in a range: quiet all through it, told as the no_speech filter tells it. One quiet
+      // stretch in a range with a spoken line says nothing of the whole.
+      const quiet = mergeSpans(ovFacts.filter((f) => f.kind === 'speech_silence').map((f) => [f.from_s, f.to_s]), 0.2).some(([a, b]) => a <= fa + 0.01 && b >= fb - 0.01);
+      const silF = quiet ? ovFacts.find((f) => f.kind === 'speech_silence') : null;
       const vlmF = ovFacts
         .filter((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend))
         .sort((x, y) => (words ? Number(words.shots.some((w) => w.fact === y)) - Number(words.shots.some((w) => w.fact === x)) : 0) || ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
@@ -546,7 +549,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           framing: frameF ? { label: frameF.label, ...frameF.raw } : null,
           ...(vlmF ? { vlm: { ...vlmF.raw, run: vlmF.analyzer?.run ?? null } } : {}),
           ...(visBest ? { visual_search: visBest } : {}),
-          no_speech: !!silF,
+          no_speech: quiet,
           ...(silF ? { speech_silence: silF.raw } : {}),
           held_frames: c.motion?.held_frames ?? 0,
         },

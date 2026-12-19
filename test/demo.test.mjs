@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir, boardGet, BIN_DIR } from './helpers.mjs';
+import { tmpDir, board, boardGet, request, waitFor, BIN_DIR } from './helpers.mjs';
 import { createDemo, FORBIDDEN_DEMO_PORTS } from '../src/demo.mjs';
 
 test('createDemo refuses reserved ports and non-empty data folders without touching existing files', async () => {
@@ -208,4 +208,45 @@ test('createDemo builds a synthetic film with parts, roles, versions, threads, a
     try { process.kill(livePid, 0); alive = true; } catch { alive = false; }
     assert.equal(alive, false, `demo agent process ${livePid} should have exited`);
   }
+});
+
+test("the example film has an empty folder of its own for Claude Code chats, and never looks in the person's own", { timeout: 60000 }, async () => {
+  const root = tmpDir('demo-chats');
+  const home = path.join(root, 'home');
+  const own = path.join(home, '.claude', 'projects', '-made-up-work-family-film');
+  fs.mkdirSync(own, { recursive: true });
+  fs.writeFileSync(path.join(own, '11111111-1111-4111-8111-111111111111.jsonl'), '{}\n');
+  const before = process.env.HOME;
+  process.env.HOME = home;
+  let demo = null;
+  try {
+    demo = await createDemo({ port: 0, dataDir: path.join(root, 'data'), binDir: BIN_DIR, quiet: true });
+    const chats = (await boardGet(demo.daemon, '/api/board/claude-code')).json;
+    assert.equal(chats.found, true, 'its own folder is there');
+    assert.deepEqual(chats.folders, [], 'and holds no chat');
+    const said = (await boardGet(demo.daemon, '/api/board/doctor')).text;
+    assert.ok(said.includes('Claude Code chats') && !said.includes(path.join(home, '.claude')), 'what this Mac has and lacks names no folder of theirs');
+  } finally {
+    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
+    await demo?.stop();
+  }
+});
+
+test('the example film becomes a file: its parts play Final Cut projects, and cut0 makes them from their clips once asked', { timeout: 240000 }, async () => {
+  const demo = await createDemo({ port: 0, dataDir: path.join(tmpDir('demo-movie'), 'data'), binDir: BIN_DIR, quiet: true });
+  try {
+    const d = demo.daemon;
+    const make = (body) => request(`http://127.0.0.1:${d.port}/api/owner/deliver/make`, { method: 'POST', body: { project: demo.project, ...body }, headers: board(d) });
+    const asked = await make({});
+    assert.equal(asked.status, 409, asked.text);
+    assert.equal(asked.json.problems.length, 4);
+    assert.ok(asked.json.problems.every((p) => p.kind === 'no file' && p.can.join() === 'own,without'), asked.text);
+    const yes = await make({ own: asked.json.problems.map((p) => p.scene) });
+    assert.equal(yes.status, 202, yes.text);
+    const v = await waitFor(async () => { const r = (await boardGet(d, `/api/board/deliver?project=${demo.project}`)).json; return ['queued', 'being made'].includes(r.status) ? null : r; }, { timeoutMs: 200000, everyMs: 200 });
+    assert.equal(v.status, 'made', v.line);
+    assert.ok(v.film.parts.every((p) => p.from_clips && /layers of its Final Cut project/.test(p.not_in_it.join())), JSON.stringify(v.film.parts));
+    assert.equal(v.film.seconds, 12.5);
+    assert.equal(v.film.there, true);
+  } finally { await demo.stop(); }
 });

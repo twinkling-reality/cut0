@@ -14,6 +14,7 @@
 //   chats                       Settings' chats connected to the film (none connected)
 //   told                        Settings' what each chat was told (nothing)
 //   frames-sent                 Settings' stills that went to a chat (none, and off)
+//   deliver                     the film's Movie row (no movie file made yet)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
 
@@ -38,6 +39,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },
   '/api/board/told': { decisions: [], chats: [] },
   '/api/board/frames-sent': { on: false, a_call: 12, a_day: 120, today: 0, total: 0, sends: [] },
+  '/api/board/deliver': { project: 'film', status: 'none', film: null, phone: null, settings: {}, line: 'No film file was made yet.' },
   '/api/board/run-cost': { limit: { setting: 'run.cost_max_usd', usd: 5, by: 'cut0', default_usd: 5, min_usd: 1, max_usd: 100 }, can_start: true, paid: paidBy({ program: 'claude', limit_usd: 5 }), so_far: null },
 });
 

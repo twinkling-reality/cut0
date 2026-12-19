@@ -48,7 +48,7 @@ import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { createChats } from './chats.mjs';
 import { slimOf } from './board-slim.mjs';
-import { sendJson, attachJsonBuf, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
+import { sendJson, attachJsonBuf, serveMedia, serveFile, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
@@ -394,7 +394,7 @@ async function start(opts, hold, say = () => {}) {
   });
   // The film as one file, made of the movies exported of its parts (deliver.mjs).
   const deliver = createDeliver({
-    store, dataDir: realData, keyDir: realKeys, ingest, log, movieFor: workFolders.movieFor, changed: () => store.activity.changed?.(),
+    store, dataDir: realData, keyDir: realKeys, ingest, log, movieFor: workFolders.movieFor, playFile: (id) => previews.fileFor(id)?.path ?? null, changed: () => store.activity.changed?.(),
     footage: () => [...footage, ...workFolders.status().folders.filter((f) => f.on).map((f) => f.folder)], ...(opts.deliver ?? {}),
   });
   // What the owner keeps (keeps.mjs), read in versions from followed files too.
@@ -977,6 +977,20 @@ async function start(opts, hold, say = () => {}) {
           const a = store.getAsset(m[1]);
           const proj = a && store.assetPaths(a.id)[0]?.project;
           return a ? sendJson(res, 200, { ...assetCard(a, proj), observations: store.listObservations({ asset: a.id, project: proj }), claims: store.listClaims({ project: proj, asset: a.id }) }) : sendJson(res, 404, { error: 'no such asset' });
+        }
+        // The film file, or its phone copy, to keep or to play (deliver.mjs).
+        if (p === '/api/board/deliver/file') {
+          const film = checkProjectId(url.searchParams.get('project'), 'project');
+          const file = deliver.fileOf(film, { phone: url.searchParams.get('phone') === '1' });
+          if (!file) return sendJson(res, 404, { error: 'no film file', line: 'The film file is not there: it was not made yet, or it was moved.' });
+          res.setHeader('content-disposition', `attachment; filename="${path.basename(file).replace(/[^\w .-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
+          return serveFile(req, res, file, path.extname(file) === '.mov' ? 'video/quicktime' : 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });
+        }
+        // What a file is, without taking it: which film and which version it is of. For a link to it (#/x/x40).
+        m = /^\/api\/board\/export\/(x\d+)\/about$/.exec(p);
+        if (m) {
+          const x = store.getExport(m[1]);
+          return x ? sendJson(res, 200, { id: x.id, project: x.project, name: x.name, time: x.time, version: x.version ?? null, url: `/api/board/export/${x.id}` }) : sendJson(res, 404, { error: 'no such export' });
         }
         m = /^\/api\/board\/export\/(x\d+)$/.exec(p);
         if (m) {

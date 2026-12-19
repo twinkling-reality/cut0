@@ -22,6 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_AGENT = path.join(HERE, 'demo-agent.mjs');
 
 export const DEMO_DEFAULT_PORT = 4810;
+const CHATS = 'claude-projects';
 export const FORBIDDEN_DEMO_PORTS = Object.freeze([4756, 4777, 4793]);
 
 // The port a demo is served on: the one asked for, refused when something is on it, or with none
@@ -213,6 +214,8 @@ export async function createDemo(opts = {}) {
     if (fs.readdirSync(realData).some((n) => n !== NOTE && n !== LOCK_FILE)) throw new Refusal({ field: 'data', fix: 'the demo data folder already exists and is not empty: give a fresh folder so existing data is never overwritten.' }, 409);
     opts.begin?.();
     await generateClips(footageDir);
+    // Its Claude Code chats are an empty folder of its own: an example never looks in the person's.
+    fs.mkdirSync(path.join(realData, CHATS), { mode: 0o700 });
   } catch (e) { held.release(); throw e; }
 
   const daemon = await startDaemon({
@@ -220,6 +223,7 @@ export async function createDemo(opts = {}) {
     port,
     dataDir: realData,
     keyDir,
+    claudeProjects: path.join(realData, CHATS),
     ...(opts.boardDir ? { boardDir: opts.boardDir } : {}),
     ...(opts.binDir ? { binDir: opts.binDir } : {}),
     ...(cacheDir !== undefined ? { cacheDir } : {}),

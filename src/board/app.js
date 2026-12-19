@@ -21,6 +21,7 @@ import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
+import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { cornersOf, travel } from './motion.js';
@@ -49,6 +50,8 @@ const st = {
   // Each version's count of shots (/api/board/shots), by its ask, as each is first chosen; null
   // while asked or when the read refuses. Emptied with each new story read.
   shots: new Map(),
+  // How the film as one movie file stands, and what stood in its way when he last asked (movie.js).
+  movie: null,
   // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
   // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
   chap: { chosen: 0, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
@@ -166,6 +169,7 @@ async function reread() {
       api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/runs?project=${encodeURIComponent(st.project)}&limit=100`).catch(() => null),
       readRule(),
+      readMovie(api, st, draw),
     ]);
     if (Array.isArray(asks?.asks)) st.asks = asks.asks;
     if (Array.isArray(runs?.runs)) st.runs = runs.runs;
@@ -430,6 +434,8 @@ async function act(make) {
 }
 
 const on = {
+  // The film as a movie file (movie.js): made, stopped, made again.
+  movie(act) { movieAct(api, st, act, draw).then((line) => { if (line) say(line); }); },
   // USE THIS VERSION: the version takes the part's place in the film. A run's version is picked
   // with its run; any other through the part's versions choice.
   async choose(scene, v) {
@@ -508,7 +514,7 @@ const inRow = (ch, i) => (ch.ofHeld ? { focus: 'answers', pick: st.chap.pick, an
 // behind. `stay`: the same thing in hand (its versions, its pictures).
 function goTo(where, stay = false) {
   stopChapterPlay();
-  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null, again: null }, stay ? {} : { thing: null, loose: null, only: null }, where);
+  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null, again: null, file: null }, stay ? {} : { thing: null, loose: null, only: null }, where);
   st.said = '';
 }
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
@@ -706,6 +712,23 @@ function goThing(key, post = null, pointer = false) {
   // Its pictures' addresses run out: a post is read again as he comes to it.
   if (post) readPost(post);
 }
+// To the version a file is of (#/x/x40), where its facts give the file. A file of no version stands by
+// itself over the film; one of another film opens that film.
+async function goFile(id) {
+  const file = await api.read(`/api/board/export/${id}/about`).catch(() => null);
+  if (!file) return say('That file is not here any more.');
+  if (file.project !== st.project) await openFilm(file.project);
+  goView('film');
+  if (st.ask.on) on.askCancel();
+  const has = (v) => v.file?.id === id || (!!file.version && v.branch === file.version);
+  const i = st.row.parts.findIndex((p) => p.node.versions.some(has));
+  goTo(i >= 0 ? { chosen: i, focus: 'versions' } : {});
+  const k = i >= 0 ? chosenOf(st).list.findIndex(has) : -1;
+  Object.assign(st.chap, k >= 0 ? { pick: k } : { focus: 'film' });
+  if (chosenOf(st)?.version?.file?.id !== id || k < 0) st.chap.file = file;
+  draw();
+  camera.show(chosenOf(st)?.key);
+}
 addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== 'j') return;
   if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target?.isContentEditable) return;
@@ -742,6 +765,7 @@ const linked = createLinked({
       draw();
     },
     async post(id) { await readPost(id); goThing(`post:${id}`, id); },
+    versionOfFile: goFile,
   },
 });
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
@@ -754,7 +778,7 @@ const VIEWS = {
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
   agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, waiting: waitingRows, go: goKey, closed: draw }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: draw }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); } }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
@@ -1088,7 +1112,10 @@ function live() {
     // comment as each comes.
     if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = d.listens.filter((l) => l?.project === st.project); rowOut(); draw(); }
     if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref);
-    const heard = msg.event === 'call' && firstMinute() && st.first.chats.some((c) => !c.heard);
+    // A film file an agent asked for shows as it is being made (movie.js).
+    if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
+    // A chat's first call is news while nothing is cut: it has been heard from, or it was connected since.
+    const heard = msg.event === 'call' && firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
     if (st.live.apply(msg).reread || heard) { rereadSoon(); techniquesChanged(); }
   });
 }

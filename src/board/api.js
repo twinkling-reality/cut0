@@ -5,13 +5,14 @@ import { sseParser } from './model.js';
 import { opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
 
 export class Refused extends Error {
-  constructor(line, status = 0, error = null, problems = []) {
+  constructor(line, status = 0, error = null, problems = [], answer = null) {
     super(line);
     this.name = 'Refused';
     this.line = line;
     this.status = status;
     this.error = error;
     this.problems = Array.isArray(problems) ? problems : [];
+    this.answer = answer;
   }
   // Only this answer means the owner's session is gone; any other refusal (a 401 included, as for a
   // challenge that expired or a passkey that did not verify) leaves the board as it is.
@@ -21,7 +22,7 @@ export class Refused extends Error {
 function answer(r, text) {
   let body = null;
   try { body = JSON.parse(text); } catch { /* no body */ }
-  if (!r.ok) throw new Refused(body?.line ?? body?.fix ?? body?.error ?? `cut0 answered ${r.status}.`, r.status, typeof body?.error === 'string' ? body.error : null, body?.problems);
+  if (!r.ok) throw new Refused(body?.line ?? body?.fix ?? body?.error ?? `cut0 answered ${r.status}.`, r.status, typeof body?.error === 'string' ? body.error : null, body?.problems, body);
   return body;
 }
 

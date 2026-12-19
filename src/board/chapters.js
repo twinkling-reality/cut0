@@ -11,6 +11,7 @@ import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget,
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 import { pictureCorner } from './picture.js';
 import { hearerOf } from './kept.js';
+import { movieCell, movieWords } from './movie.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
@@ -847,9 +848,11 @@ export function postedAt(st, partId) {
   const all = [...(st.posts?.values() ?? [])].filter((p) => p.title && !p.replaced && (!p.asks || p.status === 'answered') && partOf(st.film, st.row.parts ?? [], p.at) === partId);
   return all.sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')))[0] ?? null;
 }
+const fileCell = (f) => h('dd', { class: 'reading-export' }, f.url ? h('a', { class: 'reading-download', href: f.url, download: '', text: /\.[a-z]\w{1,5}$/i.test(f.name) ? f.name : `${f.name}.fcpxml` }) : h('span', { text: f.name }));
 export function readingOf(st, ch, on = null) {
   const lines = [];
   if (st.said) lines.push(h('p', { class: 'reading-said', text: st.said }));
+  if (st.chap.file) lines.push(h('dl', { class: 'reading-list' }, h('dt', { text: 'Export' }), fileCell(st.chap.file)));
   const want = st.chap.want;
   if (want && ch.preview?.id === want && ch.preview.status !== 'ready' && !ch.version?.asked) lines.push(h('p', { class: 'reading-status', text: ['failed', 'none'].includes(ch.preview.status) ? 'It could not be made' : 'Being made' }));
   if (ch.done) {
@@ -869,10 +872,10 @@ export function readingOf(st, ch, on = null) {
     const shots = st.shots?.get(shotsAsk(st, ch)) ?? 0;
     const posted = ch.down ? null : postedAt(st, ch.part.id);
     const rows = [
-      ...(!ch.down ? [['Film', premiseText ?? 'No premise yet', premiseText ? 'premise' : 'none']] : []),
+      ...(!ch.down ? [['Film', premiseText ?? 'No premise yet', premiseText ? 'premise' : 'none'], ...(movieWords(st.movie) ? [['Movie', '', 'movie']] : [])] : []),
       ['Version', v.label, 'version'],
       ['State', state, 'state'],
-      ...(ch.down ? [['Made', dayOf(v.date) ?? 'Not given', v.date ? 'made' : 'none'], ['Verdict', verdictWords(v.verdict), v.verdict ? 'verdict' : 'none'], ['Export', v.export?.name ?? 'None yet', v.export ? 'export' : 'none']] : []),
+      ...(ch.down ? [['Made', dayOf(v.date) ?? 'Not given', v.date ? 'made' : 'none'], ['Verdict', verdictWords(v.verdict), v.verdict ? 'verdict' : 'none'], ['Export', v.file?.name ?? 'None yet', v.file ? 'export' : 'none']] : []),
       ...(shots > 0 ? [['Shots', String(shots), 'shots']] : []),
       ...(v.direction ? [['What it does', v.direction, 'direction']] : []),
       ...(methods.length ? [['Method', methods.join(', '), 'method']] : []),
@@ -883,7 +886,7 @@ export function readingOf(st, ch, on = null) {
     ];
     for (const k of ['Shots', 'Open notes', 'Method']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
     const cell = (t, c) => (c === 'posted' ? h('dd', { class: 'reading-posted' }, h('button', { class: 'reading-download', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.('post'), text: t }))
-      : c === 'export' && v.export?.url ? h('dd', { class: 'reading-export' }, h('a', { class: 'reading-download', href: v.export.url, download: '', text: t })) : h('dd', { class: `reading-${c}`, text: t }));
+      : c === 'export' ? fileCell(v.file) : c === 'movie' ? movieCell(st.movie, on) : h('dd', { class: `reading-${c}`, text: t }));
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));
   }
   return lines.length ? h('div', { class: 'chapter-reading' }, ...lines) : null;

@@ -103,9 +103,10 @@ function versionOf(o, made) {
     // Which chat made it here; none for a version read from a folder.
     lane: o.followed ? null : str(obj(o.by)?.lane),
     // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the
+    // file it was exported as (its id and name, and the owner's download address when the read gives one).
     date: str(o.date),
     verdict: verdictOf(o.verdict),
-    export: exportOf(o.export),
+    file: exportOf(o.export),
     // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.
     broke: brokeWords(o.keeps, str(o.branch) ?? o.id),
   };
@@ -128,7 +129,7 @@ function exportOf(v) {
   if (!o || o.withheld != null) return null;
   const name = plain(o.export_name) ?? plain(o.name);
   const url = local(o.url);
-  return name || url ? { name: name ?? 'Exported file', url } : null;
+  return name || url ? { id: str(o.id), name: name ?? 'Exported file', url } : null;
 }
 
 // Seconds as the daemon writes them in a range: a number, a decimal string or an exact fraction ("7007/2000").

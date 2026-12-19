@@ -66,7 +66,7 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 // what the owner does for it, and the way that needs no post.
 export const NO_POST_FILE = 'a post takes a video, still or sound file only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Footage, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
-const EXPORT_EXTRA_FIELDS = ['answers_notes'];
+const EXPORT_EXTRA_FIELDS = ['version', 'answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
 const BASE_FIELDS = ['base', 'base_version', 'edits'];
 const SPLIT_EDIT = /audio|sound|video|picture|split|[jl][-_ ]?cut|lead|lag|offset/i;
@@ -113,6 +113,31 @@ export function createDoorTools({
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {}, log = () => {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
+
+  // ---------- the version a file is of ----------
+
+  // The version an export names, or null: one of this film this lane may read, with ranges to write.
+  function versionNamed(a) {
+    if (a.version === undefined || a.version === null) return null;
+    if (!isStr(a.version) || !/^b\d+$/.test(a.version)) throw new Refusal({ field: 'version', fix: 'version is the id of the version the file is of ("b12"): read the story for its versions.' });
+    const b = store.getBranch(a.version);
+    if (!b || b.project !== a.project || !graph.seen(b.project, b.class)) throw new Refusal({ field: 'version', fix: `there is no version ${a.version} in project ${a.project}: read the story for its versions.` }, 404);
+    if (!b.ranges.length) throw new Refusal({ field: 'version', fix: `${b.id} has no ranges yet, so there is nothing to write: propose a version with ranges first.` }, 409);
+    return b;
+  }
+  // Whether a list of clips plays what a version plays: the same files, in and out to the millisecond.
+  const near = (x, y) => { const [p, q] = [readTime(x), readTime(y)]; return p !== null && q !== null && Math.abs(p.sub(q).toNumber()) < 0.001; };
+  const plays = (b, cut) => b.ranges.length === cut.length && cut.every((c, i) => c.asset.id === b.ranges[i].asset && near(String(c.in), b.ranges[i].in) && near(String(c.out), b.ranges[i].out));
+  // The version an export is of: the one it names, which must play the same, else the version with the
+  // same ranges, the lane's own before another's and the newest first; null when there is none. cut: the
+  // clips written, in order, or null for edits of the owner's timeline.
+  function versionOf(ctx, a, named, cut) {
+    if (named && !cut && named.author !== ctx.lane) throw new Refusal({ field: 'version', fix: `${named.id} is not a version of yours, and edits of the owner's timeline cannot be held beside it: leave edits out, and the base plays ${named.id} as it is.` }, 403);
+    if (named && cut && !plays(named, cut)) throw new Refusal({ field: 'version', fix: `${named.id} plays other ranges than these. Give version alone to write ${named.id} as it is, or propose these ranges as a version of their own and name that one.` }, 409);
+    if (named || !cut?.length) return named;
+    const same = store.listBranches({ project: a.project }).filter((b) => graph.seen(b.project, b.class) && plays(b, cut));
+    return same.filter((b) => b.author === ctx.lane).at(-1) ?? same.at(-1) ?? null;
+  }
   // What may go out is said once, in door-graph.mjs: what is said in the footage, and every other
   // private record.
   const speechAllowed = (cls, project) => graph.speechSeen(project, cls);
@@ -1175,6 +1200,8 @@ export function createDoorTools({
     async export_fcpxml(ctx, a = {}) {
       need(ctx, 'export');
       store.needProject(a.project);
+      const named = versionNamed(a);
+      if (named && a.ranges === undefined && a.edits === undefined && a.cut_list === undefined) a = { ...a, ranges: named.ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out })) };
       const withBase = a.base !== undefined && a.base !== null && a.base !== false;
       if (a.edits !== undefined && !withBase) throw new Refusal({ field: 'edits', fix: 'edits are edits of a base, the owner\'s own timeline: give base too (its id and base_version, from the listing), or give ranges alone.' });
       if (a.edits !== undefined && a.ranges !== undefined) throw new Refusal({ field: 'edits', fix: 'give ranges (a version: cut0 works out the edits) or edits (your own), not both.' });
@@ -1444,6 +1471,7 @@ export function createDoorTools({
         }
         return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], ...split, held: store.holdOf(asset.id, src) };
       });
+      const isOf = versionOf(ctx, a, named, a.edits !== undefined ? null : withCutList ? resolvedCutList.spine.filter((x) => x.kind === 'clip' && x.in !== undefined) : clips);
       let text; let info; let format; let made = null; let sha;
       if (base) {
         const media = new Map();
@@ -1539,7 +1567,7 @@ export function createDoorTools({
         const checked = checks.run(a.project, ranges, { whole: true, ...over });
         const what = base ? `the owner's timeline (base ${base.id}) with ${plural(made.info.edits, 'edit')}` : `${info.clips.length} clips, ${round6(info.duration_s)} s at ${info.rate_name} fps`;
         return {
-          dry_run: true, written: false, name: a.name, format, ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, ...framedAs }),
+          dry_run: true, written: false, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), ...(base ? { base: base.id, base_version: base.base_version, edits: made.edits, notes: made.info.notes } : { rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length, warnings: info.warnings, ...framedAs }),
           ...(checked.checks ? { checks: checked } : {}),
           line: `Checked "${a.name}": ${what}. Nothing was written, and a dry run is not an export.${lost}${checks.line(checked)}`,
         };
@@ -1554,7 +1582,7 @@ export function createDoorTools({
         await fsp.writeFile(part, text, { mode: 0o600 });
         exportStep('written');
         await turn();
-        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(parentBranch ? { parent: parentBranch } : {}), ...(exportAnswersNotes?.length ? { answers_notes: exportAnswersNotes } : {}) } });
+        ev = store.recordExport(env(ctx), a.project, { name: a.name, file, sha256: sha, info: { ...info, format, ...(isOf ? { version: isOf.id } : {}), ...(parentBranch ? { parent: parentBranch } : {}), ...(exportAnswersNotes?.length ? { answers_notes: exportAnswersNotes } : {}) } });
       } catch (e) {
         await fsp.rm(part, { force: true });
         throw e;
@@ -1563,17 +1591,19 @@ export function createDoorTools({
       await fsp.rename(part, file);
       await turn();
       const checked = checks.run(a.project, ranges, { whole: true, ...over });
-      const opens = `The owner opens it from the board (${origin}/#/x/${ev.ref}).`;
+      const link = `${origin}/#/x/${ev.ref}`;
+      const opens = isOf ? `It is the file of ${isOf.id} ("${short(isOf.label)}"), and the owner finds it there (${link}).`
+        : `The owner opens it from the board (${link}).${Number.isInteger(ctx.budget?.exports) ? '' : ' It is the file of no version: give version ("b12") and it stands with that one.'}`;
       if (base) {
         const m = made.info;
         return {
-          id: ev.ref, name: a.name, format, base: base.id, base_version: base.base_version, ...(parentBranch ? { parent: parentBranch } : {}), edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
+          id: ev.ref, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), base: base.id, base_version: base.base_version, ...(parentBranch ? { parent: parentBranch } : {}), edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
           ...(checked.checks ? { checks: checked } : {}),
           line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}`,
         };
       }
       return {
-        id: ev.ref, name: a.name, format, ...(parentBranch ? { parent: parentBranch } : {}), rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length,
+        id: ev.ref, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), ...(parentBranch ? { parent: parentBranch } : {}), rate: info.rate_name, duration_s: round6(info.duration_s), clips: info.clips.length,
         ...(withCutList ? { connected: info.connected?.length ?? 0, transitions: info.transitions ?? 0, markers: info.markers ?? 0 } : {}),
         warnings: info.warnings, ...framedAs, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),

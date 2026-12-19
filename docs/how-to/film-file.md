@@ -1,17 +1,48 @@
 # Make the film file
 
 cut0 joins the parts of a film into one file to watch: in order, at one loudness, looked at again
-at every join, with a small copy for a phone if you want one. It trims nothing, adds nothing and
-changes no colour. When one part changes, only that part's work is done again.
+at every join, with a small copy for a phone if you want one. When one part changes, only that
+part's work is done again.
 
 This is the file for watching. The file for the editor is the
 [FCPXML export](../explanation/final-cut-pro.md).
+
+## On the board
+
+In the Film view, with a part in hand, the facts at the bottom left have a row "Movie". Press "Make the
+movie file". The row says how far it is and "Stop" beside it stops it. Then it gives the file by its
+name: a press downloads it.
+
+When something stands in the way, nothing is made, and the row names each part with why and what you can
+do about it, such as "Make it from the clips" or "Without them". When the film changes after its file
+was made, the row says so and offers "Make it again".
+
+Everything below is the same thing for a script or an agent, and what the board does not ask about.
 
 ## What it is made of
 
 Each part gives the version that is in the film, and the movie exported of that version. cut0
 knows the movie when the version comes from a [followed work folder](work-folders.md) and its
-movie is saved with it. For any other part, name the file once.
+movie is saved with it. For any other part, name the file once. A movie that was exported goes in as it
+is: cut0 trims nothing, adds nothing and changes no colour.
+
+## With no editor
+
+In a film no part of which was ever exported, cut0 makes each part itself, from the clips its version
+plays. It is the plain cut: the shots in their order, each as long as it was cut, with the sound it was
+filmed with. It has no titles, effects, transitions, colour work or music, and no clip is made
+louder or softer than another. A song laid under a version is not in it, and the answer says so (`not_in_it`).
+
+The film takes the size and the frame rate most of its shots have, up to 60 frames a second; a shot of
+another shape stands whole, with bars. HDR is brought to Rec. 709 by the Mac's own scaler. It is H.264.
+
+Where somebody does export, cut0 asks first: beside parts that have a movie, and for a part that plays a
+Final Cut project. `"own": ["sc4"]` says yes for a part, as "Make it from the clips" does on the board. Of a
+project it takes the shots of the main line and leaves out its titles, effects, music and other layers. A
+movie exported later is always used in its place.
+
+cut0 cannot make a part that comes from a followed file, has a gap or a shot at another speed, or plays a clip
+that is not on this Mac. It says which of these it is.
 
 Ask what a film file would be made of. Nothing is made:
 
@@ -31,7 +62,7 @@ Nothing is made while one of these is open:
 | `kind` | What it means | What you can say |
 | --- | --- | --- |
 | `no version` | No version of the part is in the film yet. | `without` |
-| `no file` | There is no movie of its version, or it is not there any more. | `without` |
+| `no file` | There is no movie of its version, or it is not there any more. | `own` where cut0 can make it, `without` |
 | `older` | Its file was made before the version that is in the film. | `anyway`, `without` |
 | `newer` | Its version was changed after you picked it, and the file is of the later one. | `anyway`, `without` |
 | `length` | Its file is more than half a second longer or shorter than its version. | `anyway`, `without` |
@@ -50,6 +81,7 @@ POST /api/owner/deliver/make
 
 - `anyway` goes on with the file as it is. A part of another size is fitted into the film's frame
   with bars, one of another rate gets the film's by leaving out or repeating frames.
+- `own` lets cut0 make the part from its clips ([With no editor](#with-no-editor)).
 - `without` leaves the part out.
 - What you settle is kept for that version and that file, and asked again when one of them changes.
   `back` takes it back: `{"project": "film", "back": ["sc7"]}`.
@@ -61,10 +93,12 @@ way. One film file is made at a time, at low priority. It goes on after a restar
 disk is full it waits and says so. `POST /api/owner/deliver/stop` stops it: what was made before
 stays as it was.
 
+`GET /api/board/deliver/file?project=film` gives the film file, and with `&phone=1` the phone copy.
 `GET /api/board/deliver?project=film` says how it stands in one `line`, with `status` (`none`,
 `queued`, `being made`, `made` or `failed`) and, once there is a film:
 
-- `film.file`, and `film.parts` with `starts_at`, `starts_s` and `length_s` of each;
+- `film.file`, and `film.parts` with `starts_at`, `starts_s` and `length_s` of each, and `from_clips`
+  where cut0 made it;
 - `film.check.found`: what was found in it, the worst first, each with its `time` and a `line`, or
   "Nothing found.", with `looked` and `not_looked` saying what that is worth;
 - `film.again`: which parts were encoded, measured and made small again for it;

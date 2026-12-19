@@ -772,7 +772,7 @@ export const TOOLS = [
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
     description: 'For the editor: write ranges, in order, as one FCPXML 1.14 sequence to open in Final Cut Pro. For a movie to watch, use deliver. ranges: claim ids, observation ids (e.g. moments), range addresses or {"asset", "in", "out"}. '
-      + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board. '
+      + 'Clip starts sit on each media\'s own frame grid, offsets and durations on the sequence\'s. rate: the sequence rate, else the commonest clip rate. What the owner holds of a range is a gap, as a preview shows it black and silent; warnings say where. The owner opens the file from the board, on the version it is of: name that version, or cut0 finds the one with the same ranges. '
       + 'An export that breaks a standing no of the owner is refused, naming the no by id: leave the change out. '
       + 'A run exports as many versions as the plan the owner agreed to, no more, and each different from the others. '
       + 'A field the tool does not know is refused, not ignored: a range is {"asset", "in", "out"}, with "audioStart" and "audioDuration" for a split edit, and nothing more. '
@@ -803,6 +803,7 @@ export const TOOLS = [
           },
         },
         labels: { type: 'array', items: { type: 'string' } }, rate: { type: 'string', description: 'e.g. "30000/1001" or "25"' },
+        version: { type: 'string', description: 'the version this is the file of ("b12"): alone, in place of ranges, it writes what that version plays' },
         answers_notes: { type: 'array', maxItems: 100, items: { type: 'string' }, description: 'owner note ids ("t12") this export answers' },
         dry_run: { type: 'boolean', description: 'true: check everything and write nothing; a dry run is not an export and is not counted' },
         base: { type: ['string', 'boolean'], description: 'the owner\'s timeline to export over: a base id ("b3"), or true for the project\'s newest (for a listing or ranges)' },

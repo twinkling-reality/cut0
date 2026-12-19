@@ -10,6 +10,10 @@ frame grid, counted from its timecode; offsets and durations sit on the sequence
 runs a fraction of a frame past the end of its media is trimmed to its last whole frame without a
 warning. The output validates against Apple's DTD.
 
+A file belongs to the version it is of. An agent names the version, or cut0 finds the one with the same
+ranges, and that version shows the file on the board, under "Export": a press downloads it. A person
+without an editor gets a movie instead ([Make the film file](../how-to/film-file.md)).
+
 A range may carry a **split edit**, where its sound starts or ends at another time than its
 picture: `audioStart` (where the sound starts, in seconds on the asset) and `audioDuration` (how
 long it runs), the attributes FCPXML gives "to define J/L cuts (i.e., split edits) on composite A/V

@@ -1,39 +1,74 @@
 # The board
 
-The board is one screen, the canvas, served by the daemon on `http://localhost:<port>`. It shows
-one project's film (the first project, or the one named by `?project=` in the page's address) and
-changes in place with what the owner looks at: there are no pages, tabs or sidebars. It reads the
-story (`/api/board/story`, see [HTTP API](http-api.md#board-routes-get-board-origin-session)) and
-the owner's live stream, and writes through the owner's begin and finish (a passkey signs when one
-is enrolled).
+The board is the owner's screen, served by the daemon on `http://localhost:<port>`. It shows one film
+in seven views and changes by itself as agents work. It reads the story (`/api/board/story`, see
+[HTTP API](http-api.md#board-routes-get-board-origin-session)) and the owner's live stream, and writes
+through the owner's begin and finish (a passkey signs when one is enrolled).
 
-## Levels
+The film's name stands top left, the names of the views top right, with the one in front on a filled
+bar. `Q` and `E` step to the view before and after it, and a press on a name opens it. The keys that
+apply now stand bottom right, each with what it does, and each can be pressed there too.
 
-| Level | What it shows |
+## The seven views
+
+| View | What it shows |
 | --- | --- |
-| The film | The selected scene playing with sound, as large as the window's height allows, with its film time and a ruler of the scenes inside it. Beside it: the scene's name, the agents working on it (what each is doing, each call as one plain line, and what a call read and changed), changes agents propose, and the notes. Under it, the film: section names, a tile per scene (its first frame inside a hairline edge, so a blank one stays in view, and its name; its width by its length), and one lane per thread: a line where it plays, its name over the start of each stretch. |
-| A scene opened in place | Its versions on one clock (the scene as it plays, by You, beside the agents' versions until one is chosen; it is never chosen itself), in one row across the full width, as Final Cut Pro's audition window holds alternatives side by side; only the version heard has sound. Under each: who made it, its length, and Choose. A small graph shows the versions, each joined to the one it came from; a mark shows that version side by side. Past eight, the graph keeps the one playing and the newest, and Show All draws the rest. The notes and the agents working on the scene sit under the versions; a scene with one version has them beside it, or under it when that leaves its picture larger. In the film below, the opened scene takes 40% of the width and its scenes are named. |
+| Film | The film's parts from left to right, each with a picture, its name and what waits there. The chosen part's versions stand in a row under it. Bottom left are the facts of what is chosen: of the film and the part, or of one version. |
+| Library | Every clip, in groups: what is seen, who is in it, what is said, when and where it was taken, and what the film uses. A field searches what is seen or said. The chosen clip stands large, with its moments and facts. |
+| Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
+| Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
+| Techniques | The editing techniques cut0 knows, those found in the footage first, each with examples from it. And the film's own rules, with those agents suggest. |
+| Agents | What waits for the owner, then each agent: what it works on and the steps it took. |
+| Settings | The film's title and premise, what agents may do, what runs may cost, the footage and the connections. |
 
-Selecting a thread shows its purpose, what it does in each scene it spans, the agents working on it
-and its notes. An agent's mark (its monogram: the first letters of its name, in a grey circle) sits
-on the scene or thread it works on while one of its calls is in flight. Nothing on the board loops.
+## Parts, versions and shots
+
+A part is a stretch of the film, and its versions are the ways agents have cut it. The picture on the
+line is what the part plays now. `Down` goes to the chosen part's versions and `Up` back to the film.
+The words under a version say how it stands, and a tick marks the one in the film.
+
+`Return` opens the shots of the version in hand, or of what the part plays. This is a place inside Film:
+every shot as a picture, the film's parts with their versions at the left, and the shots a version lost
+beside those it has. `Esc` goes back to the film.
+
+## The film as a file
+
+| File | Where it stands |
+| --- | --- |
+| The whole film as one movie | On the film, "Movie" among the facts. "Make the movie file" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
+| A version for Final Cut Pro | On the version, "Export" among the facts: the file a chat wrote for it. A press on its name downloads it. |
+
+## Addresses
+
+| Address | What it opens |
+| --- | --- |
+| `/` | The film made last that has footage in it |
+| `/?project=<id>` | That film |
+| `/#/p/<id>` | What an agent posted, at the part it is about |
+| `/#/x/<id>` | The version an exported file is of, with the file among its facts |
 
 ## What the owner can do
 
 | Act | How | Owner op |
 | --- | --- | --- |
-| Open a scene's versions | Compare, Return, or double-click its tile | none |
-| Choose a version | Choose under it, or Return on the version heard | `story_pick` |
-| Split a scene | Split, or Command-B, at the playhead | `scene` with `action: "split"` |
-| Merge with the scene before | Merge | `scene` with `action: "merge"` |
-| Reorder | Option-Left or Option-Right, or drag the tile along its section | `scene` with `action: "order"` |
-| Accept or decline a proposed change | Accept, Decline | `scene_answer` |
-| Add a note to a scene or thread | Type in Add a note, then Return | `precedent` with `kind: "note"` |
+| Put a version in the film | `U` on the version | `story_pick`, or `run_pick` for a version a run made |
+| Say what a version is worth | `V` on the version, then `1` to `4`, and a reason if wanted | `verdict` |
+| Ask for a new version | `N` on the part or the version, then what it should do differently | `version` |
+| Ask about what is in hand | `/`, then `Tab` chooses who is asked | `ask_agent`, or a run of cut0's own agent |
+| Keep a shot, or let it go | `K` on the shot | `keep` |
+| Lock a version, or unlock it | `K` in the shots with no shot chosen | `lock` |
+| Ask for a lost shot back | `B` on the lost shot | `ask_agent` with `shot_back` |
+| Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
+| Name a person or a clip | `R` in Library or Breakdown | `name_person`, `asset_label` |
+| Close, verify or reopen a note | `A`, `V` or `O` in Review | `note_status`, `note_verify`, `note_reopen` |
+| Make, change or drop a rule | `N` in Techniques, or `Return` on the rule | `rule` |
+| Change a setting | `Return` on it in Settings | `setting` and the settings' own ops |
 
-Each act shows at once and is put back, with cut0's own line, if the daemon refuses it; the story is then read again, and
-the line names the scenes, threads and agents it gives by id as the board names them. An act on a
-scene cut0 is still saving waits; an act that cannot apply (a merge of a section's first scene, a split
-off the scene) is never sent.
+Parts are split, merged and put in another order by agents, as changes they propose; the owner accepts
+or declines each on the film. The owner's own ops for it are in [Owner actions](owner-actions.md).
+
+An act shows at once. If the daemon refuses it, the screen is put back, says why in cut0's own line and
+reads the story again.
 
 ## When cut0 is not there
 
@@ -147,40 +182,53 @@ the one act that comes next:
 The screen goes on from one to the next by itself. A question an agent asks before anything is cut
 comes before these.
 
-## Previews
+## Pictures and previews
 
-A preview is made when the owner looks, never for the whole film at once: the selected scene's
-(the board reads that one scene, which asks for it), and each version's shown in a scene opened in
-place (`POST /api/board/preview` with the request the read gives). One being made is asked about
-again every few seconds, as is one waiting while other previews are made first (a request cut0
-refuses for that counts as waiting): both show the still alone, with no words. One that cannot be
-shown says so, and is asked for again a little later. A preview's URL expires: a
-picture keeps playing what it loaded, and a fresh URL is asked for before it expires.
+Every part on the film shows a still of what it plays, and so does each version in the row
+(`POST /api/board/stills`, at most 24 in one call, one call at a time). A still not made yet is asked
+for again soon and shown as it comes. One that cannot be made leaves an empty picture.
 
-## First frames
-
-Every scene the owner can see shows its first frame at once, without a preview being made: the
-scene in focus, the versions shown in a scene opened in place, and the tiles in the strip's view
-once it has come to rest (`POST /api/board/stills` with the requests the read gives, the scene in
-focus first, at most 24 in one call, one call at a time). The call answers within a moment; each
-still not made by then is asked for again soon and shown as it comes. A tile that left the view
-before the strip came to rest is never asked for. The picture shows the still until its preview
-plays, and the video has it as its poster, so nothing flashes or changes size; the empty picture
-shows only while a still is being made or when there is none.
+A preview, which has sound, is made when the owner presses `Space` and never for the whole film at once
+(`POST /api/board/preview` with the request the read gives). It plays large, under the film's parts, once
+it is made. A preview's address expires, and a fresh one is asked for before it does.
 
 ## Keys
 
-| Key | The film | A scene opened in place |
-| --- | --- | --- |
-| Space | Play or pause | Play or pause every version, on one clock |
-| Left, Right | Previous or next scene | Hear the previous or next version |
-| Home, End | First or last scene | |
-| Return | Open the scene's versions | Choose the version heard |
-| Escape | | Back to the film (Done) |
+At most four commands stand bottom right. One that has no room there keeps its key. These keys work in
+every view:
 
-The ruler takes Left and Right (a tenth of a second, a second with Shift) when it has focus. Every
-control is reached with Tab and shows its focus. With Reduce motion on, the levels
-change at once, and nothing plays by itself.
+| Key | What it does |
+| --- | --- |
+| `Q`, `E` | The view before or after |
+| `J` | Go to the next thing that waits |
+
+On the film:
+
+| Key | On a part | On a version |
+| --- | --- | --- |
+| `Left`, `Right` | The part before or after | The version before or after |
+| `Down`, `Up` | To its versions | Back to the film |
+| `Return` | The shots of what it plays | The version's shots |
+| `Space` | Play or pause | Play or pause |
+| `U` | | Use this version |
+| `V` | | Verdict |
+| `N` | New version | New version |
+| `/` | Ask | Ask |
+| `P` | What an agent posted there last | |
+| `L`, `A` | Open Library, open Agents | The same |
+| `Shift 1`, `Shift 2` | The whole film, the chosen part | The same |
+
+While a question waits on what is in hand, its own keys stand there instead (see [What waits for the
+owner](#what-waits-for-the-owner)). A drag or a sideways scroll moves the film, and a pinch or the wheel
+zooms it. While a field is open, `Return` sends what is typed and `Esc` closes it.
+
+In the other views `Up` and `Down` go through the groups, `Left` and `Right` through what is in the
+group. `Esc` ends what is open there, then goes back to the film. In Agents, `Up` and `Down` go
+through the list and `Right` into the steps of the one chosen. Each view's own keys stand bottom
+right.
+
+The arrow keys reach every part, version and shot; `Tab` goes through the buttons. With Reduce motion
+on, the film does not glide: it stands at once where it goes.
 
 ## Typeface
 

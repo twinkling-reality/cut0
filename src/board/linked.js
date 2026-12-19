@@ -1,12 +1,15 @@
 // What an address an agent gave opens (#/see/b12, a comparison #/see/b3-b4, a question #/see/d7 or
+// #/see/p9; #/p/p9 for a post; #/x/x4 for the version a file is of; src/links.mjs): the thing itself in
 const KEPT = 'cut0.linked';
 const KEPT_MS = 3600000;
 const ANY = /(?<![A-Za-z0-9])[bdp]\d{1,12}(?![A-Za-z0-9])/g;
+const ONE = /^(?:[bdp]|file:x)\d{1,12}$/;
 
 // The ids an address names; null for an address that names none of this kind, [] for one that is broken.
 export function idsIn(hash) {
   const m = /^#\/(?:see|p)\/(.*)$/.exec(hash ?? '');
-  return m ? [...new Set(m[1].match(ANY) ?? [])] : null;
+  const file = /^#\/x\/(x\d{1,12})$/.exec(hash ?? '');
+  return file ? [`file:${file[1]}`] : m ? [...new Set(m[1].match(ANY) ?? [])] : null;
 }
 // Kept while he signs in, and taken once.
 export function keepLinked(ids) { try { localStorage.setItem(KEPT, JSON.stringify({ ids, at: Date.now() })); } catch { /* it opens on the film */ } }
@@ -14,7 +17,7 @@ export function takeLinked() {
   try {
     const was = JSON.parse(localStorage.getItem(KEPT));
     localStorage.removeItem(KEPT);
-    return was && Date.now() - was.at < KEPT_MS && Array.isArray(was.ids) ? was.ids.filter((x) => /^[bdp]\d{1,12}$/.test(x)) : null;
+    return was && Date.now() - was.at < KEPT_MS && Array.isArray(was.ids) ? was.ids.filter((x) => ONE.test(x)) : null;
   } catch { return null; }
 }
 
@@ -39,6 +42,7 @@ export function createLinked({ read, ways }) {
     stops = stops.filter((s) => s !== stop);
     if (stop.kind === 'version') ways.versions(stop.scene, stop.ids);
     else if (stop.kind === 'post') return ways.post(stop.ids[0]);
+    else if (stop.kind === 'file') return ways.versionOfFile(stop.ids[0]);
     else ways.question(stop);
     return null;
   }
@@ -48,12 +52,18 @@ export function createLinked({ read, ways }) {
     const p = id ? await read(`/api/board/post/${id}`).catch(() => null) : null;
     return p ? { project: p.project ?? null, things: [{ id, kind: 'post' }], gone: [], newer: [], line: null } : null;
   }
+  // Which film a file is in; its own way on the page says the rest.
+  async function fileAlone(id) {
+    const x = await read(`/api/board/export/${id}/about`).catch(() => null);
+    return { project: x?.project ?? null, things: [{ id, kind: 'file' }], gone: [], newer: [], line: null };
+  }
   return {
     take(list) { ids = list; now = null; stops = []; },
     get ids() { return ids; },
     // What the ids are now; asked once. Null without an address, and where cut0 cannot say.
     async read() {
       if (!ids) return null;
+      if (ids[0]?.startsWith('file:')) return (now ??= await fileAlone(ids[0].slice(5)));
       now ??= await read(`/api/board/link?${new URLSearchParams({ to: ids.join('-') })}`).catch(() => null) ?? await postAlone();
       return now;
     },

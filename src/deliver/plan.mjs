@@ -3,6 +3,12 @@
 // anything is made: a part with no version or no file, one whose file is older than its version, one
 // of another size, rate or colour, and one that holds footage the owner holds back.
 //
+// A part nobody exported a movie of can be made by cut0 from its clips (own.mjs), cuts and their own
+// sound alone. In a film no part of which has a movie or comes from an editor, cut0 does so by itself;
+// beside parts that were exported it is the person's to say.
+//
+// A problem is settled by the person: the part is exported again, left out (without), used as it is
+// (anyway), or made from its clips (own). What was settled holds for that version and that file, and is not asked again until
 // one of them changes. Held footage and another colour can only be left out: cut0 neither shows what
 // is held nor converts a colour.
 import fs from 'node:fs';
@@ -12,6 +18,7 @@ import { versionShotsOf, ruledWhen } from '../version-shots.mjs';
 import { formatClock } from '../export-checks.mjs';
 import { round6 } from '../records.mjs';
 import { lookAt, markOf, sameMark, colorKey, colorSaid, sizeSaid, rateSaid, formatKey, pictureKey, wrapKey } from './look.mjs';
+import { clipsOf, ownFormat, ownLook } from './own.mjs';
 
 // An agent saves a version's movie and then the version's file, so a movie this much older than the
 // change it belongs to is still its movie, when it is as long as the version.
@@ -107,6 +114,8 @@ export function partsOf(store, project) {
       spans: filed?.spans ?? (branch?.time ? [{ from: branch.time, to: null, first: false }] : null), followed: !!filed,
       seconds: exp && !unknown && !(given ?? []).some((s) => s.unusable) ? round6(exp.duration.toNumber()) : null,
       held, shows: exp ? showsOf(exp) : [], unknown: exp ? unknown : null,
+      // What it plays, clip by clip, and a song laid under it: what cut0 would make its movie of.
+      line: exp?.items ?? [], song: !!branch?.song,
     };
   });
 }
@@ -142,20 +151,24 @@ function fileHeld(store, file) {
   return store.db.prepare('SELECT DISTINCT asset FROM asset_paths WHERE path = ?').all(file).some((r) => store.heldOf(r.asset));
 }
 
-const HOW = { anyway: 'go on with it as it is', without: 'go on without it' };
+const HOW = { own: 'let cut0 make it from the clips, with cuts and their own sound alone', anyway: 'go on with it as it is', without: 'go on without it' };
 // One thing in the way. line: what it is, what puts it right and what the person may say instead; said: the
 // same for an agent, which settles nothing and is told no file name.
-const problem = (p, kind, said, can, agent = said) => ({ scene: p.scene, part: p.n, name: p.name, kind, said: `${p.name}: ${agent}.`, line: `${p.name}: ${said}, or ${can.map((x) => HOW[x]).join(', or ')}.`, can });
+const problem = (p, kind, said, can, agent = said, why = null) => ({ scene: p.scene, part: p.n, name: p.name, kind, ...(why ? { why } : {}), said: `${p.name}: ${agent}.`, line: `${p.name}: ${said}, or ${can.map((x) => HOW[x]).join(', or ')}.`, can });
 
 // The plan of a film file. given: files named by the person for this ask ({ scene: path }); kept: what
 // is remembered of this film ({ files: { scene: { file, version, cut } }, settled: { scene: { how, version, cut, mark, kinds } } });
-export async function planFilm({ store, project, movieFor = () => null, given = {}, without = [], anyway = [], back = [], kept = {}, look = lookAt }) {
+// back: parts whose settling is taken back; own: parts cut0 is to make from their clips. movieFor(project, version):
+// the movie saved with a followed version. Nothing is written.
+export async function planFilm({ store, project, movieFor = () => null, playFile = () => null, given = {}, without = [], anyway = [], own = [], back = [], kept = {}, look = lookAt }) {
   const parts = partsOf(store, project);
   const files = { ...(kept.files ?? {}) };
+  // A film no part of which has a movie, or is of an editor's project: nobody exports its parts.
+  const alone = parts.every((p) => !given[p.scene] && !files[p.scene] && !p.followed && !(p.version && movieFor(project, p.version)) && !p.line.some((x) => x.sequence || x.kind === 'sequence'));
   for (const p of parts) {
     p.problems = [];
     p.notes = [];
-    const say = (kind, said, can = ['without'], agent) => p.problems.push(problem(p, kind, said, can, agent));
+    const say = (kind, said, can = ['without'], agent, why) => p.problems.push(problem(p, kind, said, can, agent, why));
     if (!p.version && p.plays === 'nothing') { say('no version', 'no version of it is in the film yet. Pick one'); continue; }
     for (const h of p.held) {
       const held = `it plays footage the owner holds back, from ${formatClock(h.from_s)} to ${formatClock(h.to_s)} of the part. Take that footage out of the part`;
@@ -165,7 +178,15 @@ export async function planFilm({ store, project, movieFor = () => null, given = 
     const was = files[p.scene];
     const file = given[p.scene] ?? (was && was.version === p.version ? was.file : null) ?? followed?.file ?? was?.file ?? null;
     if (given[p.scene]) files[p.scene] = { file, version: p.version, cut: p.cut };
-    if (!file) { say('no file', 'cut0 has no movie of the version that is in the film. Export it and name the file'); continue; }
+    if (!file) {
+      const made = clipsOf(store, project, p, playFile);
+      const settled = kept.settled?.[p.scene];
+      const said = settled?.how === 'own' && settled.version === p.version && settled.cut === p.cut && !back.includes(p.scene);
+      if (made.clips && (alone || said || own.includes(p.scene))) { if (!p.held.length) p.own = made; continue; }
+      if (made.clips) say('no file', 'cut0 has no movie of the version that is in the film. Export it and name the file', ['own', 'without']);
+      else say('no file', `cut0 has no movie of the version that is in the film${p.followed ? '' : `, and cannot make one, because ${made.why}`}. Export it and name the file`, ['without'], undefined, p.followed ? null : made.why);
+      continue;
+    }
     p.file = file;
     if (inLibrary(file)) { say('no file', 'its file is inside a Final Cut library, which cut0 does not read. Export the part to a folder and name that file'); p.file = null; continue; }
     if (fileHeld(store, file)) { say('held', 'the owner holds its file back. Release it', ['without'], 'the owner holds its file back'); continue; }
@@ -192,7 +213,15 @@ export async function planFilm({ store, project, movieFor = () => null, given = 
   };
   const out = new Set(without);
   const able = parts.filter((p) => p.look && !p.problems.some((x) => !x.can.includes('anyway')));
-  const ref = formatOf(able.filter((p) => !out.has(p.scene) && still(p)?.how !== 'without').map((p) => p.look));
+  const stays = (p) => !out.has(p.scene) && still(p)?.how !== 'without';
+  let ref = formatOf(able.filter(stays).map((p) => p.look));
+  // A part cut0 makes itself is made to fit the exported ones; with none, the clips say what the film is.
+  const mine = parts.filter((p) => p.own);
+  if (mine.length) {
+    const want = ref ?? ownFormat((mine.some(stays) ? mine.filter(stays) : mine).flatMap((p) => p.own.clips));
+    for (const p of mine) { p.own.want = { width: want.width, height: want.height, rate: want.rate, fps: want.fps }; p.look = ownLook(p.own.clips, p.own.want); able.push(p); }
+    ref ??= formatOf(mine.filter(stays).map((p) => p.look));
+  }
   for (const p of ref ? able : []) {
     const say = (kind, said, can = ['anyway', 'without']) => p.problems.push(problem(p, kind, said, can));
     if (p.look.width !== ref.width || p.look.height !== ref.height) say('size', `it is ${sizeSaid(p.look)} and the film is ${sizeSaid(ref)}. Export it again at ${sizeSaid(ref)}`);
@@ -211,8 +240,9 @@ export async function planFilm({ store, project, movieFor = () => null, given = 
     if (out.has(p.scene)) how = 'without';
     else if (anyway.includes(p.scene) && p.problems.every((x) => x.can.includes('anyway'))) how = 'anyway';
     // A part left out for no reason but the person's own stays out until it is taken back or has another cut.
-    else if (was && (kinds.length ? kinds.every((k) => was.kinds.includes(k)) : !was.kinds.length)) how = was.how;
-    if (how === 'without' || kinds.length && how) settled[p.scene] = { how, version: p.version, cut: p.cut, mark, kinds };
+    else if (was && was.how !== 'own' && (kinds.length ? kinds.every((k) => was.kinds.includes(k)) : !was.kinds.length)) how = was.how;
+    if (p.own && how !== 'without' && (own.includes(p.scene) || was?.how === 'own')) settled[p.scene] = { how: 'own', version: p.version, cut: p.cut, mark: null, kinds: [] };
+    else if (how === 'without' || kinds.length && how) settled[p.scene] = { how, version: p.version, cut: p.cut, mark, kinds };
     else if (!kinds.length) delete settled[p.scene];
     p.how = how;
   }
