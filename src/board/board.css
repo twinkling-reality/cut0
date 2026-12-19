@@ -64,6 +64,9 @@ p { margin: 0; }
 .frame-line-left { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); height: 22px; min-width: min-content; overflow: hidden; }
 .frame-line-left > * { flex: none; line-height: 22px; }
 .frame-title { margin: 0; font-size: var(--text-size); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }
+/* cut0's own name, as it is written, and what it is (first.js), until there is a film to name. */
+.frame-title.own { letter-spacing: normal; text-transform: none; }
+.frame-about { margin: 0; color: var(--ink-2); font-size: var(--text-size); white-space: nowrap; }
 .frame-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* What is wrong with cut0 itself stands in the count's place (live.js); where the name and it have no
    room side by side it is the name that gives way, whole. */

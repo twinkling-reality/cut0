@@ -55,6 +55,18 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       fs.writeFileSync(path.join(notes, 'notes.txt'), 'nothing cut0 can read');
       const s = await look();
       assert.deepEqual([s.names, s.cmds, s.views, s.pics, s.words, s.panel], [['Your footage'], ['J Add footage'], 0, 0, [], null], `${at}: one place, one act, nothing else`);
+      // What cut0 is stands where a film's name will, once there is one (asked below).
+      const about = () => p.ev("return document.querySelector('.frame-line-left').textContent");
+      assert.equal(await about(), 'cut0The storytelling layer for AI video editing', `${at}: a stranger reads what this is`);
+      // The act stands in the place it fills, in its middle, and not a second time in the corner; a press anywhere on the place does it.
+      const where = () => p.ev("const e = document.querySelector('.item.empty'); const c = e.querySelector('.frame-command'); const r = e.getBoundingClientRect(); const q = c?.getBoundingClientRect(); return { act: c?.textContent ?? null, off: q ? [Math.round((q.left + q.right - r.left - r.right) / 2), Math.round((q.top + q.bottom - r.top - r.bottom) / 2)] : null, corner: document.querySelectorAll('.chapter-fixed .frame-commands .frame-command').length, edge: [r.left + 14, r.top + 14] };");
+      const place = await where();
+      assert.deepEqual([place.act, place.off, place.corner], ['JAdd footage', [0, 0], 0], `${at}: the act in the middle of the place, once`);
+      const [x, y] = place.edge;
+      for (const type of ['mousePressed', 'mouseReleased']) await p.tab.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await p.wait("return document.querySelector('.chapter-ask')?.dataset.open === '1'");
+      assert.deepEqual([(await where()).act, (await look()).cmds], [null, ['Return Add', 'Esc Cancel']], `${at}: pressed, the place is quiet and the corner has the field's two`);
+      await p.key('Esc', 400);
       await p.key('j');
       assert.deepEqual([(await look()).panel.fields, (await look()).panel.focus, (await look()).panel.hint], [1, true, "The folder's full path"], `${at}: one field, the keys in it`);
       await p.key('Return');
@@ -75,6 +87,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await until('wrong');
       const none = await look();
       assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage'], 7], `${at}: the film is there, with its views, and the act again`);
+      assert.equal(await about(), 'Only notes', `${at}: the film's own name in its place`);
       assert.match(none.words.join(' '), /^No clips, stills or sound were found in the folder/);
       await p.key('j');
       assert.equal((await look()).panel.typed, fs.realpathSync.native(notes), `${at}: the same folder is there to add again`);
@@ -163,7 +176,7 @@ test('a first film made elsewhere opens by itself, and waits while his panel is 
   } finally { await chrome.close(); await stopAll(); }
 });
 
-test('with ffmpeg missing the corner tries the folder again, and goes on once it is there', { skip, timeout: 240000 }, async () => {
+test('with ffmpeg missing the empty place tries the folder again, and goes on once it is there', { skip, timeout: 240000 }, async () => {
   const tools = await madeTools('first-tools');
   const chrome = await launchChrome();
   try {

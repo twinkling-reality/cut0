@@ -97,7 +97,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         const p = await open(chrome, d.bootstrap, size);
         const before = await p.wait(EMPTY);
         assert.deepEqual([before.name, before.words, before.commands], ['Your footage', '', ['Add footage']]);
-        assert.deepEqual([(await p.ev(FRAME)).title, (await p.ev(FRAME)).views], [null, []], 'no film at all: an empty top line');
+        assert.deepEqual([(await p.ev(FRAME)).title, (await p.ev(FRAME)).views], ['cut0', []], 'no film at all: the top line says cut0, and there is nowhere to go');
 
         // ---- A film with nothing in it: its name and the row of views, the empty place where it was ----
         d.store.createProject(DAEMON, { id: 'made-film', title: 'A made-up film' });

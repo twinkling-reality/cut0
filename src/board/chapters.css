@@ -158,6 +158,11 @@
    says of a folder where a part's words are. What went wrong is in the colour of a fault, in words. */
 .chapters .plane.first .first-said { margin: 0 0 var(--block); color: var(--ink-2); max-width: 400px; }
 .chapters .plane.first .first-said:last-child { margin-bottom: 0; }
+/* The empty place names its act in its middle; the key cap stands on the page's own colour there, since a
+   cap's grey is the place's. The whole place is pressed, so the whole place answers the pointer. */
+.chapters .plane.first .item.empty { display: flex; align-items: center; justify-content: center; }
+.chapters .plane.first .item.empty .frame-key { background: var(--page); }
+.chapters .plane.first .item.empty:hover .frame-key { background: var(--hair); }
 .chapters .plane.first .first-said.fault, .chapters .ask-by.said { color: var(--fault); }
 /* A line said in the panel (refused, or missing) stands whole, at the size of a sentence. */
 .chapters .ask-by.said { font-size: var(--text-size); line-height: var(--text-line); white-space: normal; overflow: visible; overflow-wrap: anywhere; }

@@ -187,8 +187,9 @@ itself once that is done, in this tab or another.
 
 ## A film with nothing in it
 
-With no film, or one with no versions, the film has one place, "Your footage", and the corner names
-the one act that comes next:
+With no film, or one with no versions, the film has one place, "Your footage". The empty place names
+the act that fills it, and a press anywhere on it does it; the corner names the one after that. Until
+there is a film, the top line says what cut0 is where the film's name will stand:
 
 | What the reads say | What stands there | The act |
 | --- | --- | --- |

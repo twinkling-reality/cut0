@@ -99,6 +99,12 @@ test('a connected chat has one name on the film, in Agents and in the ask, the o
     assert.equal(rows[rows.indexOf('Agent') + 1], 'Chat 1');
     await f.p.key('/', 600);
     assert.deepEqual(await f.p.ev("return [document.querySelector('.chapter-ask-field').placeholder, document.querySelector('.ask-model').textContent]"), ['Ask Chat 1', 'no model named']);
+    // And it reaches that chat: an ask that names nobody is in no chat's inbox.
+    await f.p.type('Is the second clip sharp?');
+    await f.p.key('Return', 600);
+    const got = async () => (await tool(f.d, key, 'board_inbox')).json.items.filter((x) => x.type === 'agent_ask').map((x) => x.text);
+    for (let i = 0; i < 20 && !(await got()).length; i++) await pause(100);
+    assert.deepEqual(await got(), ['Is the second clip sharp?']);
     await f.p.key('Esc');
     await f.p.press('.frame-view[data-view="agents"]');
     await f.p.wait("return document.querySelector('.agv-row-title')?.textContent === 'Chat 1'");

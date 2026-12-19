@@ -1,7 +1,8 @@
 // The first minute: the film screen while the film holds nothing (the design language's last
 // paragraph). Its one row with one place, "Your footage", in the corner marks: empty until a clip is
+// there, then his own pictures, in the place of the row and under it. The empty place names the act that
 import { h } from './view.js';
-import { frameLine, frameBar, viewsRow } from './frame.js';
+import { frameLine, frameBar, viewsRow, commandButton } from './frame.js';
 import { filmMap, chosenOf, readingOf } from './chapters.js';
 import { renderAskPanel } from './chapters-ask.js';
 import { pictureCorner } from './picture.js';
@@ -45,6 +46,10 @@ function pictureOf(c, redraw, tries = 0) {
 // The picture's own shape once it is there, else the clip's.
 const shapeOf = (x) => (x?.p?.ready && x.p.img.naturalHeight ? x.p.img.naturalWidth / x.p.img.naturalHeight : x?.c?.shape ?? 16 / 9);
 
+// What cut0 is, said where a film's name stands until there is a film: the words of its website, whole.
+const ABOUT = 'The storytelling layer for AI video editing';
+// The acts that bring footage into the empty place.
+const FILLS = new Set(['add', 'again']);
 // What Return, J and the corner do now: what waits for him first, else the act of the state.
 export function cornerOf(st, first, waiting) {
   if (st.ask.on) return [{ id: 'send', keys: ['Return'], label: FIELDS[st.ask.mode]?.[1] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Cancel' }];
@@ -81,6 +86,11 @@ export function renderFirst(root, st, on, waiting = null) {
   const w0 = r.h * shapeOf(lead);
   const library = () => on.library();
   put('', 'first', r.x, r.y, w0, r.h, lead?.p ?? null, lead ? library : () => on.first());
+  // Footage is added where it will stand: the command as the corner draws it, in the middle of the empty
+  // place, and not a second time in the corner. The whole place takes the press.
+  const all = cornerOf(st, first, waiting);
+  const here = !lead && !waiting && FILLS.has(first.act) ? all.find((c) => c.id === 'next') ?? null : null;
+  if (here) kids[0].append(commandButton(here, () => {}));
   const mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x })));
   Object.assign(mark.style, { transform: `translate(${r.x - MARK_OUT}px, ${r.y - MARK_OUT}px)`, width: `${w0 + 2 * MARK_OUT}px`, height: `${r.h + 2 * MARK_OUT}px` });
   kids.push(mark);
@@ -122,11 +132,12 @@ export function renderFirst(root, st, on, waiting = null) {
   Object.assign(words.style, { left: `${band.left}px`, width: `${WORDS_WIDE}px`, bottom: `${H - band.lowEnd}px` });
   kids.push(words);
 
-  const cmds = cornerOf(st, first, waiting);
-  st.chap.shown = new Set(cmds.map((c) => c.id));
+  const cmds = all.filter((c) => c !== here);
+  st.chap.shown = new Set(all.map((c) => c.id));
   const count = f.total || f.count;
   kids.push(h('div', { class: 'chapter-fixed' },
-    frameLine(h('div', {}), band.fr, f.project ? [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])] : [], f.project ? viewsRow('film') : null),
+    frameLine(h('div', {}), band.fr, f.project ? [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])]
+      : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow('film') : null),
     frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id))));
   // The one panel: for a folder under the empty place, where his eyes are; with his clips there, where
   // it always is, right of the words over the commands. Its foot stays, a refusal grows it up.
