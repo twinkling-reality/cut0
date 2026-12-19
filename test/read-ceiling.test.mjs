@@ -1,4 +1,5 @@
 // Every read an agent does without saying how much it wants fits in one answer of a chat, on a film of
+// 900 clips and 54 versions, and what is left out is counted and can be read on to its end
 // (read-parts.mjs says where the 30,000 characters come from).
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';

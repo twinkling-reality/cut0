@@ -8,7 +8,9 @@ import { cutTo, restAt } from './read-parts.mjs';
 // above 10,000 is already one its own program warns of. Before it can propose one version it reads
 // where it was (lane_resume), the brief, the story, two or three searches and what is wrong with the
 // version: at the budgets below that is under 50,000 together, a quarter of its memory, with the rest
+// left for the work. Each one, at the size of a large film (900 clips, 54 versions, 30 rules):
 //   story       which parts there are, what each plays, its newest versions with who made them, what
+//               was ruled and how many things are wrong: about 100 tokens a version, for 54 versions
 //   brief       every rule in full (they must all be followed, about 90 tokens each) and the versions
 //   inbox       what the person said since: their words whole, about 100 tokens each, then next
 //   find        one line and one address a hit, 100 hits at most, beside the rules for the part
