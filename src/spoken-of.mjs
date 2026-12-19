@@ -8,6 +8,7 @@
 import { mutedBy, overlaps, underHold } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { sayings } from './board/label-words.js';
 
 export const SPOKEN_LEFT_OUT = 'How often somebody or something is spoken of is left out: the owner has not shared what people say for this film.';
 const MOST_THINGS = 12;
@@ -58,7 +59,7 @@ function saidIn(words, people, things) {
   for (const name of people.values()) { const f = tokens(name)[0]; if (f) firsts.set(f, (firsts.get(f) ?? 0) + 1); }
   const looked = [
     ...[...people].map(([id, name]) => ({ id, kind: 'person', label: name, ways: [tokens(name), ...(tokens(name).length > 1 && firsts.get(tokens(name)[0]) === 1 && tokens(name)[0].length > 1 ? [[tokens(name)[0]]] : [])] })),
-    ...[...things].map(([id, label]) => ({ id, kind: 'thing', label, plural: true, ways: [tokens(label)] })),
+    ...[...things].map(([id, label]) => ({ id, kind: 'thing', label, plural: true, ways: sayings(label).map(tokens) })),
   ].filter((x) => x.ways[0].length && x.ways[0].join('').length > 1);
   // By the first word of each way, so a long talk is read once and not once for every name.
   const starts = new Map();

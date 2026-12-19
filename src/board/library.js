@@ -21,6 +21,7 @@ import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 import { clipsById } from './clips.js';
+import { plainLabels, spaced as words } from './label-words.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
@@ -53,7 +54,6 @@ const span = (t) => {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 };
 const time = (t) => { const s = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const words = (s) => String(s ?? '').replace(/_/g, ' ').trim();
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayName = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d ?? '')); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null; };
@@ -889,7 +889,7 @@ function rowsOf(c, rec) {
   const rows = [];
   const label = labelOf(rec ?? c) ?? labelOf(c);
   rows.push(['Label', label, label ? null : 'No label yet', 'label']);
-  const seen = (o.one('vision.labels')?.labels ?? []).slice(0, 6).map((l) => words(Array.isArray(l) ? l[0] : l)).filter(Boolean);
+  const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
   if (seen.length) rows.push(['Seen', seen.join(', '), null, 'seen']);
   const people = o.one('vision.people');
   const faces = o.one('vision.faces');
@@ -902,7 +902,7 @@ function rowsOf(c, rec) {
   }
   const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
   if (lines.length) rows.push(['Said', L.factsOpen ? lines.slice(0, 2) : lines.slice(0, 1), L.factsOpen && lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
-  const sound = (o.one('sound.labels')?.labels ?? []).slice(0, 4).map((l) => words(Array.isArray(l) ? l[0] : l)).filter(Boolean);
+  const sound = plainLabels((o.one('sound.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 4);
   const lufs = Number(o.one('loudness.summary')?.integrated);
   const loud = Number.isFinite(lufs) ? (lufs < QUIET_BELOW ? 'quiet' : lufs > LOUD_ABOVE ? 'loud' : 'even') : null;
   if (sound.length || loud) rows.push(['Sound', [sound.join(', '), loud].filter(Boolean).join('; '), null, 'sound']);

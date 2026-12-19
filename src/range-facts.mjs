@@ -15,6 +15,7 @@ import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } 
 import { scopeOf } from './scene-work.mjs';
 import { projectClipProfiles, loadRunsIndex, analyzerMetaOfRun } from './footage-analysis.mjs';
 import { vlmSearchText } from './vlm.mjs';
+import { cleanLabel, hasLabel, labelWays } from './footage/common.mjs';
 import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -59,11 +60,12 @@ export function mergeSoundEvents(windows, { minConfidence = SOUND_EVENT_FLOOR, m
       const rawLabel = String(pair[0] ?? '').trim();
       const conf = Number(pair[1]);
       if (!rawLabel || !Number.isFinite(conf) || conf < minConfidence) continue;
-      const label = rawLabel.replace(/_/g, ' ');
+      const label = cleanLabel(rawLabel);
+      let arr = byLabel.get(label);
+      if (!arr) { arr = Object.assign([], { names: new Set() }); byLabel.set(label, arr); }
+      arr.names.add(rawLabel);
       if (seenWin.has(label)) continue;
       seenWin.add(label);
-      let arr = byLabel.get(label);
-      if (!arr) { arr = []; byLabel.set(label, arr); }
       arr.push({ from_s: round6(t), to_s: tEnd, conf });
     }
   }
@@ -74,7 +76,7 @@ export function mergeSoundEvents(windows, { minConfidence = SOUND_EVENT_FLOOR, m
     for (const sp of spans) {
       if (!cur || sp.from_s > cur.to_s + maxGapS) {
         if (cur) events.push(cur);
-        cur = { label, from_s: sp.from_s, to_s: sp.to_s, sumConf: sp.conf, maxConf: sp.conf, count: 1 };
+        cur = { label, names: [...spans.names], from_s: sp.from_s, to_s: sp.to_s, sumConf: sp.conf, maxConf: sp.conf, count: 1 };
       } else {
         if (sp.to_s > cur.to_s) cur.to_s = sp.to_s;
         cur.sumConf += sp.conf;
@@ -87,6 +89,7 @@ export function mergeSoundEvents(windows, { minConfidence = SOUND_EVENT_FLOOR, m
   events.sort((a, b) => a.from_s - b.from_s || b.maxConf - a.maxConf || a.label.localeCompare(b.label));
   return events.map((e) => ({
     label: e.label,
+    names: e.names,
     from_s: round6(e.from_s),
     to_s: round6(e.to_s),
     confidence: round3(e.sumConf / e.count),
@@ -261,7 +264,7 @@ function buildCorpus(store, project, reader, { bound = null, includeHistory = fa
             subject: rangeUri(r.asset, String(ev.from_s), String(ev.to_s)),
             asset: r.asset, from_s: ev.from_s, to_s: ev.to_s, kind: 'sound_event', label: ev.label,
             value: { max_confidence: ev.max_confidence, windows: ev.windows },
-            raw: { mean_confidence: ev.confidence, max_confidence: ev.max_confidence, windows: ev.windows },
+            raw: { key: ev.names[0], ...(ev.names.length > 1 ? { keys: ev.names } : {}), mean_confidence: ev.confidence, max_confidence: ev.max_confidence, windows: ev.windows },
             confidence: ev.confidence, source: 'measured', checked: 'measured', checked_by: null,
             by: byOf(r.extractor, 'extractor'), analyzer: an, at: r.time, note: null, class: 'D',
             observation: r.id, historical: true,
@@ -349,7 +352,7 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
     if (!include_measured && f.source === 'measured' && !f.id.startsWith('rf')) continue;
     if (asset && f.asset !== asset) continue;
     if (kindLower && f.kind.toLowerCase() !== kindLower) continue;
-    if (labelLower && !(typeof f.label === 'string' && f.label.toLowerCase().includes(labelLower))) continue;
+    if (labelLower && !(typeof f.label === 'string' && hasLabel(f, labelLower))) continue;
     if (source && f.source !== source) continue;
     if (checked && f.checked !== checked) continue;
     if (from_s !== null && f.to_s < from_s) continue;
@@ -369,7 +372,7 @@ export function queryRangeFacts(store, project, opts = {}, reader = OWNER_READER
         : f.kind === 'vlm_shot'
           ? vlmSearchText(f.raw ?? f.value)
           : (typeof f.value === 'string' ? f.value : '');
-      const hay = `${f.kind} ${f.label ?? ''} ${f.note ?? ''} ${valText}`.toLowerCase();
+      const hay = `${f.kind} ${labelWays(f).join(' ')} ${f.note ?? ''} ${valText}`.toLowerCase();
       if (!qTokens.every((t) => hay.includes(t))) continue;
     }
     kindCounts.set(f.kind, (kindCounts.get(f.kind) ?? 0) + 1);

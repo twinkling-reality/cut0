@@ -36,6 +36,7 @@ import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
 import { clipsById } from './clips.js';
+import { spaced as words } from './label-words.js';
 
 // The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
 // pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
@@ -76,7 +77,6 @@ const percent = (share) => {
   const p = Math.round((Number(share) || 0) * 100);
   return p < 1 && share > 0 ? 'under 1 percent' : `${p} percent`;
 };
-const words = (s) => String(s ?? '').replace(/_/g, ' ').trim();
 // A moment in the film, as the Library writes one: 1:52.
 const clock = (t) => { const x = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
 const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;

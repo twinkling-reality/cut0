@@ -14,6 +14,7 @@ import { presenceOfProject } from './presence.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { facesOfProject } from './faces.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
+import { spaced as plain } from './board/label-words.js';
 
 const KINDS = ['people', 'objects', 'places'];
 const SIDES = ['film', 'unused'];
@@ -21,7 +22,6 @@ const LISTS = [...SIDES.flatMap((s) => KINDS.map((k) => `${s}:${k}`)), 'seen', '
 const PAGE = 500;
 const LONGEST = 24;
 const round3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
-export const plain = (s) => String(s ?? '').replace(/_/g, ' ').trim();
 const word = (s) => plain(s).toLowerCase();
 
 // Seconds as the presence read gives them for a still: a number, or a decimal string ("3.02").

@@ -4,24 +4,11 @@
 // people in, is said to be that, never to hold nothing.
 import { round6 } from '../records.mjs';
 import { vlmSearchText } from '../vlm.mjs';
-import { mergeSpans } from './common.mjs';
+import { labelWays, mergeSpans, stem, wordsIn } from './common.mjs';
 
 const SMALL = new Set('a an the of with in on at and or is are was were be been being to by for from into onto over under near it its this that these those there their his her they he she as while where which who some any there no not very i me my we us our you your can could will would should have has had do does did just like so but what when how if than then too also really something up out off'.split(' '));
 // Words of a question that ask for nobody: they count people, so no description is looked through for them.
 const NOBODY = /\b(?:no ?(?:body|one)|(?:no|without|zero)(?: any)? (?:people|persons?|humans?)|unpeopled|deserted|uninhabited)(?: in(?: it| them)?)?\b/gi;
-
-// A word without its ending, so that wave finds waves and walk finds walking.
-function stem(w) {
-  let x = w;
-  if (x.length > 4 && x.endsWith('ies')) x = `${x.slice(0, -3)}y`;
-  else if (x.length > 5 && x.endsWith('ing')) x = x.slice(0, -3);
-  else if (x.length > 4 && x.endsWith('ed')) x = x.slice(0, -2);
-  else if (x.length > 4 && /(?:ss|sh|ch|x|z)es$/.test(x)) x = x.slice(0, -2);
-  else if (x.length > 3 && x.endsWith('s') && !x.endsWith('ss')) x = x.slice(0, -1);
-  if (x.length > 3 && /([bdfgklmnprt])\1$/.test(x) && x !== w) x = x.slice(0, -1);
-  return x.length > 3 && x.endsWith('e') ? x.slice(0, -1) : x;
-}
-const wordsIn = (text) => String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 // What is asked for: each word once, { said, stem }, and whether it asks for nobody.
 export function askedWords(q) {
@@ -45,7 +32,7 @@ const DESCRIBES = new Set(['shot_description', 'description', 'action']);
 // one thing in it alone. Kept beside the fact it is of, which stays the same while the film does.
 // all: what was recognised, heard and said in it too, each as it stands.
 const kept = new WeakMap();
-const MEASURED = { vision_label: (f) => f.label, sound_event: (f) => f.label, speech: (f) => f.value?.text };
+const MEASURED = { vision_label: (f) => labelWays(f).join(' '), sound_event: (f) => labelWays(f).join(' '), speech: (f) => f.value?.text };
 export function describedIn(facts, backend = null, { all = false } = {}) {
   const out = [];
   for (const f of facts) {

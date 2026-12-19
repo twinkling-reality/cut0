@@ -36,6 +36,7 @@ import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './
 import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
 import { BEST, BESIDE, pageOf } from './footage/short.mjs';
 import { NOTHING } from './footage/looked.mjs';
+import { plainLabels } from './footage/common.mjs';
 import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { askInRecords } from './says-why.mjs';
@@ -404,8 +405,8 @@ export function createDoorTools({
         camera_motion: camMotion.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
         framing: framing.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
         visual_quality: visQuality.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
-        sound: sound.length ? { speech: round6(sound.filter((w) => w.speech >= 0.5).length / sound.length), labels: [...new Set(sound.flatMap((w) => w.top.map((t) => t[0])))].slice(0, 8) } : null,
-        vision: frames.length ? { people_max: Math.max(...frames.map((f) => f.people ?? 0)), labels: [...new Set(frames.flatMap((f) => (f.labels ?? []).map((l) => l[0])))].slice(0, 8) } : null,
+        sound: sound.length ? { speech: round6(sound.filter((w) => w.speech >= 0.5).length / sound.length), labels: plainLabels(sound.flatMap((w) => w.top.map((t) => t[0]))).slice(0, 8) } : null,
+        vision: frames.length ? { people_max: Math.max(...frames.map((f) => f.people ?? 0)), labels: plainLabels(frames.flatMap((f) => (f.labels ?? []).map((l) => l[0]))).slice(0, 8) } : null,
         moments: obs.filter((o) => o.name === 'segment.moment' && overlap(o)).map((o) => ({ id: o.id, in_s: o.about.in_s, out_s: o.about.out_s, why: o.value.why })),
         music: beats ? { beats: beats.beats.filter(within), downbeats: beats.downbeats.filter(within), sections: spans('music.section'), marks: spans('music.mark') } : null,
         speech: obs.filter((o) => o.name === 'speech.text' && overlap(o)).map((o) => observationView(o, { full: true })).filter(Boolean)

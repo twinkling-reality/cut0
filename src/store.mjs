@@ -27,6 +27,8 @@ import {
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
 import { graphStore } from './graph.mjs';
+import { STOP } from './graph/schema.mjs';
+import { namesSaid } from './footage/common.mjs';
 import { eventList, createActivity } from './activity.mjs';
 import { keyIn, keyRefusal } from './own-keys.mjs';
 import { validateConnector } from './claude-code/settings.mjs';
@@ -1647,9 +1649,14 @@ export function openStore(file, {
       const terms = String(text ?? '').match(/[\p{L}\p{N}_]+/gu) ?? [];
       if (!terms.length) return [];
       const stem = (t) => t.replace(/(?:ings?|ed|es|s|ly)$/, '');
+      // What is seen and heard is indexed as macOS names it, so a word cut0 says for it asks for that name too.
+      const named = (t, begins = false) => (reasons ? [] : namesSaid(t, begins).map((n) => `"${n}"`));
       const match = any
-        ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].flatMap((t) => (t.length >= 5 && stem(t).length >= 4 ? [`"${t}"`, `"${stem(t)}"*`] : [`"${t}"`])).join(' OR ')
-        : terms.slice(0, 12).map((t, i, a) => `"${t}"${i === a.length - 1 && t.length >= 3 ? '*' : ''}`).join(' ');
+        ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].flatMap((t) => [`"${t}"`, ...(t.length >= 5 && stem(t).length >= 4 ? [`"${stem(t)}"*`] : []), ...(STOP.has(t) ? [] : named(t))]).join(' OR ')
+        : terms.slice(0, 12).map((t, i, a) => {
+          const begins = i === a.length - 1 && t.length >= 3;
+          return `(${[`"${t}"${begins ? '*' : ''}`, ...named(t, begins)].join(' OR ')})`;
+        }).join(' AND ');
       const where = [`${from} MATCH ?`];
       const args = [match];
       if (project) { where.push("(project = ? OR project = '')"); args.push(project); }

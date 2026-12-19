@@ -94,6 +94,15 @@ test('who and what is spoken of is counted where it plays; an agent is told only
   f.store.close();
 });
 
+test('a thing with a double word is spoken of when one of its halves is said', () => {
+  const f = film('double');
+  const a = f.clip(looks(20), { labels: looks(20, 'sunset_sunrise') });
+  f.say(a, [[1, 'What'], [1.5, 'a'], [2, 'sunset'], [3, 'or'], [4, 'two']]);
+  const id = f.version('One', [[a, 0, 10]]);
+  assert.deepEqual(of(f, id).spoken, [{ id: 'sunset-or-sunrise', kind: 'thing', label: 'sunset or sunrise', times: 1, first_s: 2 }]);
+  f.store.close();
+});
+
 test('an agent that saved a version hears of who is missing, who is far above the rest, and what comes back, in two lines at most', () => {
   const { f, a, ab, c, shore } = shoot('says');
   for (let i = 0; i < 12; i++) f.clip(looks(4), { labels: looks(4, 'sky') });

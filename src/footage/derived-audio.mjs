@@ -360,10 +360,11 @@ export function deriveSoundEventFacts(windows, assetId, soundRun, obsId, obsTime
       const conf = Number(pair[1]);
       if (!rawLabel || !Number.isFinite(conf) || conf < SOUND_EVENT_FLOOR) continue;
       const label = cleanLabel(rawLabel);
+      let arr = byLabel.get(label);
+      if (!arr) { arr = Object.assign([], { names: new Set() }); byLabel.set(label, arr); }
+      arr.names.add(rawLabel);
       if (seenWin.has(label)) continue;
       seenWin.add(label);
-      let arr = byLabel.get(label);
-      if (!arr) { arr = []; byLabel.set(label, arr); }
       arr.push({ fromS: round6(t), toS: tEnd, conf, speech: sp });
     }
   }
@@ -374,7 +375,7 @@ export function deriveSoundEventFacts(windows, assetId, soundRun, obsId, obsTime
     for (const sp of spans) {
       if (!cur || sp.fromS > cur.toS + SOUND_MERGE_GAP_S) {
         if (cur) events.push(cur);
-        cur = { label, fromS: sp.fromS, toS: sp.toS, sumConf: sp.conf, maxConf: sp.conf, speechMax: sp.speech, count: 1 };
+        cur = { label, names: [...spans.names], fromS: sp.fromS, toS: sp.toS, sumConf: sp.conf, maxConf: sp.conf, speechMax: sp.speech, count: 1 };
       } else {
         if (sp.toS > cur.toS) cur.toS = sp.toS;
         cur.sumConf += sp.conf;
@@ -389,6 +390,8 @@ export function deriveSoundEventFacts(windows, assetId, soundRun, obsId, obsTime
   return events.map((e, idx) => {
     const meanConf = round3(e.sumConf / e.count);
     const raw = {
+      key: e.names[0],
+      ...(e.names.length > 1 ? { keys: e.names } : {}),
       mean_confidence: meanConf,
       max_confidence: round3(e.maxConf),
       speech_conf_max: round3(e.speechMax),

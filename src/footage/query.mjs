@@ -11,7 +11,7 @@ import {
 } from '../visual-search.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT, MAX_CACHE,
-  round2, round3, canSeeSpeech, canSeeClass, mergeSpans, intersectSpanLists, subtractSpanList,
+  round2, round3, canSeeSpeech, canSeeClass, mergeSpans, intersectSpanLists, subtractSpanList, hasLabel,
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
@@ -264,7 +264,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     if (opts.place) {
       const ownerPlaceHit = isOwner && ((c.place_name && c.place_name.toLowerCase().includes(opts.place)) || (c.place_cell && c.place_cell.toLowerCase() === opts.place));
       const factPlaceHit = allFacts.some((f) => ['place', 'location', 'setting', 'venue', 'scene_place', 'landmark'].includes(String(f.kind).toLowerCase()) && String(f.label ?? '').toLowerCase().includes(opts.place));
-      const visPlaceHit = allFacts.some((f) => f.kind === 'vision_label' && f.label.toLowerCase().includes(opts.place));
+      const visPlaceHit = allFacts.some((f) => f.kind === 'vision_label' && hasLabel(f, opts.place));
       const vlmPlaceHit = allFacts.some((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend) && String(f.raw?.place_setting ?? '').toLowerCase().includes(opts.place));
       const told = placesOf.get(aid);
       const toldHit = told && told.place.toLowerCase().includes(opts.place);
@@ -293,7 +293,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const hitSpans = allFacts
         .filter((f) => {
           if (f.kind === 'vision_label' || ['shot_description', 'action', 'object', 'place'].includes(f.kind)) {
-            return opts.seen.some((w) => String(f.label ?? '').toLowerCase().includes(w) || String(f.raw?.key ?? '').toLowerCase().includes(w));
+            return opts.seen.some((w) => hasLabel(f, w));
           }
           if (f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend)) {
             const txt = vlmSearchText(f.raw).toLowerCase();
@@ -309,7 +309,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     // 3. Not seen (subtract matching Vision label spans)
     if (opts.not_seen?.length) {
       const badSpans = allFacts
-        .filter((f) => f.kind === 'vision_label' && opts.not_seen.some((w) => String(f.label ?? '').toLowerCase().includes(w) || String(f.raw?.key ?? '').toLowerCase().includes(w)))
+        .filter((f) => f.kind === 'vision_label' && opts.not_seen.some((w) => hasLabel(f, w)))
         .map((f) => [f.from_s, f.to_s]);
       if (badSpans.length) spans = subtractSpanList(spans, mergeSpans(badSpans));
       if (!spans.length) continue;
@@ -318,7 +318,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     // 4. Sound events (ANY of comma-separated sound labels)
     if (opts.sound?.length) {
       const sndSpans = allFacts
-        .filter((f) => f.kind === 'sound_event' && opts.sound.some((w) => String(f.label ?? '').toLowerCase().includes(w)))
+        .filter((f) => f.kind === 'sound_event' && opts.sound.some((w) => hasLabel(f, w)))
         .map((f) => [f.from_s, f.to_s]);
       spans = intersectSpanLists(spans, mergeSpans(sndSpans, 0.5));
       if (!spans.length) continue;

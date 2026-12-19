@@ -2,6 +2,7 @@ import { singleLine } from './refusal.mjs';
 import { partOfDay } from './local-time.mjs';
 import { underHold } from './holds.mjs';
 import { peopleOf, namesFor } from './people.mjs';
+import { labelKey, plainLabel, plainLabels } from './board/label-words.js';
 import {
   CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES, LABEL_MAX,
   checkAssetLabelInput, applyAssetLabels, clipLabelStore,
@@ -33,7 +34,6 @@ const PERSON_FACT_KINDS = new Set(['person', 'people', 'character', 'subject', '
 const PLACE_FACT_KINDS = new Set(['place', 'location', 'setting', 'venue', 'scene_place', 'landmark']);
 const WHAT_FACT_KINDS = new Set(['moment', 'action', 'event', 'object', 'prop', 'payoff', 'peak']);
 
-const cleanWord = (s) => String(s ?? '').trim().replace(/_/g, ' ').replace(/\s+/g, ' ');
 const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 export function formatTakenWhen(taken) {
@@ -72,8 +72,11 @@ export function buildClipLabel({
     const score = Array.isArray(item) ? Number(item[1]) : Number(item?.score ?? 1);
     if (typeof raw !== 'string' || !raw.trim()) continue;
     if (Number.isFinite(score) && score < 0.3) continue;
-    const key = raw.trim().toLowerCase().replace(/\s+/g, '_');
-    normVis.push({ key, text: cleanWord(key), score: Number.isFinite(score) ? score : 1 });
+    const key = labelKey(raw);
+    const twin = normVis.find((v) => v.key === key); // two names for one thing
+    const s = Number.isFinite(score) ? score : 1;
+    if (twin) twin.score = Math.max(twin.score, s);
+    else normVis.push({ key, text: plainLabel(key), score: s });
   }
   normVis.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
 
@@ -104,7 +107,7 @@ export function buildClipLabel({
     } else if (typeof speechSnippet === 'string' && speechSnippet.trim()) {
       what = `"${singleLine(speechSnippet, 48)}"`;
     } else if (type === 'audio' && Array.isArray(soundEvents) && soundEvents.length) {
-      what = soundEvents.slice(0, 2).map(cleanWord).join(' and ');
+      what = plainLabels(soundEvents).slice(0, 2).join(' and ');
     } else if (!where && normVis.length) {
       const nonPlace = normVis.find((v) => !PLACE_VISION.has(v.key));
       if (nonPlace) what = nonPlace.text;

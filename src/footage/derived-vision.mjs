@@ -3,7 +3,7 @@ import { round6, rangeUri } from '../records.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import {
   DERIVED_ANALYZER_VERSION, VISION_LABEL_FLOOR, SHOT_CHANGE_THRESHOLD,
-  round2, round3, cleanLabel, analyzerMetaOfRun, labelCategory,
+  round2, round3, cleanLabel, labelKey, analyzerMetaOfRun, labelCategory,
 } from './common.mjs';
 
 export function deriveVisionLabelFacts(frames, assetId, assetDur, runMeta, obsId, obsTime) {
@@ -21,17 +21,19 @@ export function deriveVisionLabelFacts(frames, assetId, assetDur, runMeta, obsId
       const conf = Array.isArray(pair) ? Number(pair[1]) : Number(pair?.score ?? pair?.confidence ?? 0);
       if (typeof rawKey !== 'string' || !rawKey.trim() || !Number.isFinite(conf) || conf < VISION_LABEL_FLOOR) continue;
       const normKey = rawKey.trim().toLowerCase().replace(/\s+/g, '_');
-      if (seenFrame.has(normKey)) continue;
-      seenFrame.add(normKey);
-      let arr = byLabel.get(normKey);
-      if (!arr) { arr = []; byLabel.set(normKey, arr); }
+      const word = labelKey(normKey); // two names with one word are one thing
+      let arr = byLabel.get(word);
+      if (!arr) { arr = Object.assign([], { names: new Set() }); byLabel.set(word, arr); }
+      arr.names.add(normKey);
+      if (seenFrame.has(word)) continue;
+      seenFrame.add(word);
       arr.push({ fromS, toS, conf });
     }
   }
   const analyzer = analyzerMetaOfRun(runMeta, 'cut0.vision');
   const out = [];
   let idx = 0;
-  for (const [normKey, spans] of byLabel) {
+  for (const [word, spans] of byLabel) {
     spans.sort((a, b) => a.fromS - b.fromS || a.toS - b.toS);
     const merged = [];
     for (const sp of spans) {
@@ -46,12 +48,13 @@ export function deriveVisionLabelFacts(frames, assetId, assetDur, runMeta, obsId
         cur.frames += 1;
       }
     }
-    const display = cleanLabel(normKey);
-    const category = labelCategory(normKey);
+    const display = cleanLabel(word);
+    const category = labelCategory(word);
     for (const m of merged) {
       const meanConf = round3(m.sum / m.frames);
       const raw = {
-        key: normKey,
+        key: [...spans.names][0],
+        ...(spans.names.size > 1 ? { keys: [...spans.names] } : {}),
         category,
         mean_confidence: meanConf,
         max_confidence: round3(m.max),

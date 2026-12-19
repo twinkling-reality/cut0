@@ -13,6 +13,7 @@ import { createProjectContext, filmForReader, filmParts } from './compare.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { forgettable } from './newest.mjs';
+import { cleanLabel } from './footage/common.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -285,7 +286,7 @@ function scoreWindow(a, b, sigs) {
       const conf = Number(pair[1] ?? 0);
       if (conf >= 0.35 && EXCITE_RE.test(lbl) && conf > exciteBest) {
         exciteBest = conf;
-        exciteLabel = LAUGH_RE.test(lbl) ? 'laughter' : lbl.replace(/_/g, ' ');
+        exciteLabel = LAUGH_RE.test(lbl) ? 'laughter' : cleanLabel(lbl);
       }
     }
   }

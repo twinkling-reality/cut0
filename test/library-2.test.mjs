@@ -234,3 +234,20 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('what was seen and heard in a clip is said in plain words, each once', { skip, timeout: 300000 }, async () => {
+  const lib = madeLibrary();
+  for (const { obs } of lib.records.values()) for (const o of obs) {
+    if (o.name === 'vision.labels') o.value.labels = [['sunset_sunrise', 0.9], ['cake', 0.8], ['cake_regular', 0.7], ['dirt_road', 0.6]];
+    if (o.name === 'sound.labels') o.value.labels = [['crying_sobbing', 0.8], ['dog_bow_wow', 0.6], ['dog_bark', 0.5]];
+  }
+  const d = await serveLibrary(lib);
+  const chrome = await launchChrome();
+  try {
+    const p = await library(chrome, `${d.url}#code=made-up`);
+    const said = await p.wait("const of = (r) => document.querySelector(`.lib-rows dd[data-row=${r}]`)?.textContent; return of('seen') && of('sound') ? [of('seen'), of('sound')] : null;");
+    assert.equal(said[0], 'sunset or sunrise, cake, dirt road');
+    assert.match(said[1], /^crying, dog bark(;|$)/);
+    assert.deepEqual(p.errors, []);
+  } finally { await chrome.close(); await d.close(); }
+});

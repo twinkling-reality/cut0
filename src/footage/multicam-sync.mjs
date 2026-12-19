@@ -2,7 +2,7 @@ import { round6, rangeUri } from '../records.mjs';
 import { overlaps } from '../holds.mjs';
 import { continuityOf } from '../continuity.mjs';
 import {
-  OWNER_READER, DERIVED_ANALYZER_VERSION, OPENING_ENV_LABELS, NAT_SOUND_LABELS, round2, round3,
+  OWNER_READER, DERIVED_ANALYZER_VERSION, OPENING_ENV_LABELS, NAT_SOUND_LABELS, round2, round3, labelWays,
 } from './common.mjs';
 import {
   AUDIO_SYNC_ANALYZER, buildAudioEnvelope, correlateAudioEnvelopes,
@@ -223,7 +223,7 @@ export function measureConceptLinks(store, project, { concept = null, limitPerCo
         push('shot-scale', { asset: aid, from_s: f.from_s, to_s: f.to_s, subject: f.subject, label: `${f.label} (face height ${f.raw.face_height_max})`, raw: f.raw, analyzer: f.analyzer, _score: f.raw.face_height_max || 0.1 });
       } else if (f.kind === 'loudness_level' && f.label === 'silent' && f.to_s - f.from_s >= 1.5) {
         push('silence', { asset: aid, from_s: f.from_s, to_s: f.to_s, subject: f.subject, label: `silent (${f.raw.mean_lufs} LUFS)`, raw: f.raw, analyzer: f.analyzer, _score: f.to_s - f.from_s });
-      } else if (f.kind === 'sound_event' && NAT_SOUND_LABELS.has(f.label.replace(/ /g, '_')) && (f.raw.speech_conf_max ?? 1) < 0.3 && f.to_s - f.from_s >= 2) {
+      } else if (f.kind === 'sound_event' && labelWays(f).some((w) => NAT_SOUND_LABELS.has(w)) && (f.raw.speech_conf_max ?? 1) < 0.3 && f.to_s - f.from_s >= 2) {
         push('nat-sound', { asset: aid, from_s: f.from_s, to_s: f.to_s, subject: f.subject, label: `${f.label} (${f.confidence} conf, no speech)`, raw: f.raw, analyzer: f.analyzer, _score: (f.confidence ?? 0) * (f.to_s - f.from_s) });
       } else if (f.kind === 'music_mark' && ['drop', 'lift', 'accent'].includes(f.label)) {
         push('hit-point', { asset: aid, from_s: f.from_s, to_s: f.to_s, subject: f.subject, label: `music ${f.label}`, raw: f.raw, analyzer: f.analyzer, _score: f.confidence ?? 0.5 });

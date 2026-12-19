@@ -7,7 +7,9 @@
 // or frames that carry it, so a bark two seconds long in a long clip is found at its own time.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { terms } from './graph.mjs';
+import { anyOf } from './graph/schema.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
+import { cleanLabel, namesSaid, stem, wordsIn } from './footage/common.mjs';
 
 export const MOMENT_SEARCH = `CREATE VIRTUAL TABLE IF NOT EXISTS moment_search USING fts5(text, kind UNINDEXED, ref UNINDEXED,
   project UNINDEXED, asset UNINDEXED, in_s UNINDEXED, out_s UNINDEXED, post UNINDEXED, n UNINDEXED,
@@ -27,7 +29,9 @@ export const SOUND_MIN = 0.5;
 const OPEN = '\u0002';
 const CLOSE = '\u0003';
 const MARKS = /[\u0002\u0003]/g;
+// Indexed as macOS names it. Said in cut0's word, and found by both.
 const label = (id) => String(id).replace(/_/g, ' ');
+const LABELS = ['vision', 'sound'];
 
 // Runs of each label over windows or frames: [[label, in_s, out_s], ...]. A label stays one run
 // across a gap of up to `gap` seconds.
@@ -102,6 +106,18 @@ export function marksOf(marked, width = 320) {
   return { text: cut, marks: marks.filter(([a, b]) => a >= from && b <= to).map(([a, b]) => [a + shift, b + shift]) };
 }
 
+// A label as cut0 says it, with the words asked for marked in it, and how many of them it has in either
+// name. A label whose word is macOS's own keeps the marks of the index.
+function inWords(marked, words, prefix) {
+  const was = marksOf(marked);
+  const text = cleanLabel(was.text);
+  if (text === was.text) return { ...was, has: 0 };
+  const is = (x, w) => stem(x) === stem(w) || (w === prefix && x.startsWith(w));
+  const marks = [...text.matchAll(/[\p{L}\p{N}]+/gu)].filter(([x]) => words.some((w) => is(x.toLowerCase(), w))).map((m) => [m.index, m.index + m[0].length]);
+  const both = wordsIn(`${was.text} ${text}`);
+  return { text, marks, has: words.filter((w) => both.some((x) => is(x, w))).length };
+}
+
 function queryOf(q) {
   const text = q.get('q');
   const phrasings = q.getAll('phrasing');
@@ -145,12 +161,19 @@ export function createMomentSearch({ store, card = (a) => a }) {
     // The last word typed is also a prefix, so a search can be read as it is typed.
     const prefix = typed.length && /[\p{L}\p{N}]$/u.test(a.text.trim()) && typed.at(-1).length >= 3 ? typed.at(-1) : null;
     const match = words.map((t) => `"${t.replaceAll('"', '')}"${t === prefix ? '*' : ''}`).join(' OR ');
-    const where = ['moment_search MATCH ?', 'project = ?'];
-    const args = [match, project];
-    if (a.kinds.length) { where.push(`kind IN (${a.kinds.map(() => '?').join(', ')})`); args.push(...a.kinds); }
-    const rows = db.prepare(`SELECT kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
-      FROM moment_search WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`).all(OPEN, CLOSE, ...args, SCAN + 1);
+    const find = (query, kinds) => db.prepare(`SELECT rowid, kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
+      FROM moment_search WHERE moment_search MATCH ? AND project = ?${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY score LIMIT ?`)
+      .all(OPEN, CLOSE, query, project, ...kinds, SCAN + 1);
+    const rows = find(match, a.kinds);
     const capped = rows.length > SCAN;
+    rows.splice(SCAN);
+    // What is seen or heard, by the word cut0 has for it where macOS's own name has another.
+    const names = [...new Set(words.flatMap((w) => namesSaid(w, w === prefix)))];
+    const labels = LABELS.filter((k) => !a.kinds.length || a.kinds.includes(k));
+    if (names.length && labels.length) {
+      const there = new Set(rows.map((r) => r.rowid));
+      for (const r of find(anyOf(names), labels)) if (!there.has(r.rowid)) rows.push(r);
+    }
 
     const latest = new Map();
     const isLatest = (ref) => {
@@ -174,7 +197,7 @@ export function createMomentSearch({ store, card = (a) => a }) {
     const groups = new Map();
     let held = 0;
     let moments = 0;
-    for (const r of rows.slice(0, SCAN)) {
+    for (const r of rows) {
       let id = r.asset;
       if (r.kind === 'note') {
         if (postRow.get(r.post)?.project !== project) continue;
@@ -196,8 +219,8 @@ export function createMomentSearch({ store, card = (a) => a }) {
       const gated = r.kind === 'music' || r.kind === 'speech' ? obsRow.get(r.ref) : null;
       if (hold === true || (gated && heardHeld(hold, muted(gated.run)))
         || (Array.isArray(hold) && at && overlaps(...heardRange(gated?.name ?? null, at.in_s, Math.max(at.out_s, at.in_s + 0.001)), hold))) { held++; continue; }
-      const { text, marks } = marksOf(r.marked);
-      const matched = new Set(marks.map(([s, e]) => text.slice(s, e).toLowerCase())).size;
+      const { text, marks, has = 0 } = LABELS.includes(r.kind) ? inWords(r.marked, words, prefix) : marksOf(r.marked);
+      const matched = Math.max(has, new Set(marks.map(([s, e]) => text.slice(s, e).toLowerCase())).size);
       const m = { kind: r.kind, ref: r.ref, at, text, marks, matched, score: Math.round(-r.score * 1000) / 1000, ...(status ? { status } : {}), ...(r.kind === 'note' ? { post: r.post } : {}) };
       if (!groups.has(id)) groups.set(id, { id, count: 0, kinds: {}, moments: [] });
       const g = groups.get(id);

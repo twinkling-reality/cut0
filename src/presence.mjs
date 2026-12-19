@@ -15,7 +15,7 @@ import { onScreen, onScreenOfList, seenIn, withPieces } from './on-screen.mjs';
 import { namesFor, openNames, peopleOf, shownFace } from './people.mjs';
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
-import { SUBJECT_LABELS } from './footage/common.mjs';
+import { SUBJECT_LABELS, cleanLabel, labelKey } from './footage/common.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { changeLines, changesOf, filmLines, standsOut } from './presence-words.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
@@ -50,7 +50,6 @@ const PLACE_VISION_LABELS = new Set([
 
 const round2 = (x) => Math.round(x * 100) / 100;
 const round3 = (x) => Math.round(x * 1000) / 1000;
-const cleanLabel = (raw) => String(raw ?? '').trim().replace(/_/g, ' ').replace(/\s+/g, ' ');
 const slugOf = (raw) => cleanLabel(raw).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item';
 
 function mergeIntervals(raw) {
@@ -242,7 +241,7 @@ function buildAssetSignals(ctx) {
           const score = Array.isArray(item) ? Number(item[1]) : Number(item?.score ?? item?.confidence ?? 1);
           if (typeof rawKey !== 'string' || !rawKey.trim()) continue;
           if (Number.isFinite(score) && score < LABEL_SCORE_FLOOR) continue;
-          const word = rawKey.trim().toLowerCase().replace(/\s+/g, '_');
+          const word = labelKey(rawKey);
           if (!SUBJECT_LABELS.has(word)) add(word, t); // a word for people is no thing
         }
       }
@@ -260,7 +259,7 @@ function buildAssetSignals(ctx) {
           const score = Array.isArray(item) ? Number(item[1]) : Number(item?.score ?? 1);
           if (typeof rawKey !== 'string' || !rawKey.trim()) continue;
           if (Number.isFinite(score) && score < LABEL_SCORE_FLOOR) continue;
-          const normKey = rawKey.trim().toLowerCase().replace(/\s+/g, '_');
+          const normKey = labelKey(rawKey);
           if (SUBJECT_LABELS.has(normKey)) continue;
           const display = cleanLabel(normKey);
           const id = slugOf(normKey);

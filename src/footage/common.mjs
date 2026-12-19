@@ -1,6 +1,7 @@
 // Shared constants, span utilities, reader gates, and run metadata indexing for footage analysis.
 import { round6 } from '../records.mjs';
 import { byRun, kept } from '../newest.mjs';
+import { LABEL_WORDS, plainLabel, spaced } from '../board/label-words.js';
 
 export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 export const DERIVED_ANALYZER_VERSION = '1.0.0';
@@ -38,7 +39,31 @@ export const NAT_SOUND_LABELS = new Set(['water', 'ocean', 'ocean_waves', 'waves
 
 export const round2 = (x) => Math.round(x * 100) / 100;
 export const round3 = (x) => Math.round(x * 1000) / 1000;
-export const cleanLabel = (raw) => String(raw ?? '').trim().replace(/_/g, ' ').replace(/\s+/g, ' ');
+export { plainLabel as cleanLabel, plainLabels, labelKey } from '../board/label-words.js';
+// A measured fact by every word it can be asked for: what cut0 says, and macOS's own name, or names where
+// two have the same word, with spaces and as it is stored.
+const ownNames = (f) => (['vision_label', 'sound_event'].includes(f.kind) && f.raw?.key ? f.raw.keys ?? [f.raw.key] : []);
+export const labelWays = (f) => [f.label, ...ownNames(f).flatMap((k) => [spaced(k), k])].map((x) => String(x ?? '').toLowerCase());
+export const hasLabel = (f, w) => labelWays(f).some((x) => x.includes(w));
+// A word without its ending, so that wave finds waves and walk finds walking.
+export function stem(w) {
+  let x = w;
+  if (x.length > 4 && x.endsWith('ies')) x = `${x.slice(0, -3)}y`;
+  else if (x.length > 5 && x.endsWith('ing')) x = x.slice(0, -3);
+  else if (x.length > 4 && x.endsWith('ed')) x = x.slice(0, -2);
+  else if (x.length > 4 && /(?:ss|sh|ch|x|z)es$/.test(x)) x = x.slice(0, -2);
+  else if (x.length > 3 && x.endsWith('s') && !x.endsWith('ss')) x = x.slice(0, -1);
+  if (x.length > 3 && /([bdfgklmnprt])\1$/.test(x) && x !== w) x = x.slice(0, -1);
+  return x.length > 3 && x.endsWith('e') ? x.slice(0, -1) : x;
+}
+export const wordsIn = (text) => String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// The stored names whose word in cut0 has the word asked for and that do not have it themselves, with
+// spaces, as an index of them holds them. begins: the word may be only the beginning of one.
+const asks = (w, begins) => (x) => stem(x) === stem(w) || (begins && x.startsWith(w));
+export function namesSaid(word, begins = false) {
+  const is = asks(String(word).toLowerCase(), begins);
+  return [...LABEL_WORDS].filter(([name, said]) => wordsIn(said).some(is) && !wordsIn(spaced(name)).some(is)).map(([name]) => spaced(name));
+}
 export const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
 export const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `${p.lat.toFixed(1)},${p.lon.toFixed(1)}` : null);
 

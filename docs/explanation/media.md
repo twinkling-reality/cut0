@@ -55,6 +55,11 @@ text with the matched words as offsets), grouped per asset with a count, and pag
 words matched, then the owner's words and notes, speech, moments, music and claims, Vision labels,
 and sound events. Unsure sound events are left out, and so are held media and held ranges.
 
+macOS names what it sees and hears in its own codes (`sunset_sunrise`, `balloon_hotair`). cut0 keeps
+them as they came and says them in plain words, from one list (`src/board/label-words.js`): "sunset or
+sunrise", "hot-air balloon". A name that is not in the list is said as it stands, with spaces. Every
+search finds a clip by either, and two names with one word are counted as one thing.
+
 ## Music
 
 Each sound file ingested (a song under the film) is measured locally by `cut0-extract music`, with
