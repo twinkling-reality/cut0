@@ -7,7 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { boardGet, request } from './helpers.mjs';
-import { madeFilm, claudeCode, cut0, ok, P } from './loop-made.mjs';
+import { madeFilm, claudeCode, claudeProgram, cut0, ok, P } from './loop-made.mjs';
 import { fillFilm, fileNameOf } from './chat-made.mjs';
 import { mcpClient } from './chat-host.mjs';
 
@@ -29,7 +29,7 @@ test('a rule broken and heard, two clips shown, the person\'s answer in cut0 hea
   // The line the owner pastes, both halves of it, in the folder the chat works in.
   const c = await f.chat({ scene: f.S.Opening });
   const [, second] = c.line.split(' && ');
-  const paste = await cut0([...second.split(' ').slice(2), '--yes'], { cwd: f.work });
+  const paste = await cut0([...second.split(' ').slice(2), '--yes'], { cwd: f.work, env: claudeProgram().env });
   assert.equal(paste.code, 0, paste.err);
   const cc = claudeCode({ settings: path.join(f.work, '.claude', 'settings.local.json'), cwd: f.work, session: '77777777-a' });
   const terminal = mcpClient({ api: f.d.api, token: c.token, views: false });
