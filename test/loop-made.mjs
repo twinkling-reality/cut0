@@ -90,7 +90,7 @@ export async function madeFilm(name, { parts = ['Opening', 'Market', 'Evening'],
       });
     },
     file: (n) => path.join(work, `${n}.json`),
-    write(n, shots, more = {}) { fs.writeFileSync(film.file(n), JSON.stringify({ fps: 25, ...more, shots })); return film.file(n); },
+    write(n, shots, more = {}) { fs.writeFileSync(film.file(n), JSON.stringify({ fps: 25, line: `${n} line`, ...more, shots })); return film.file(n); },
     async look() { d.workFolders.tick(); await d.workFolders.idle(); d.workFolders.tick(); },
     branch: (n) => d.workFolders.status().versions.find((v) => v.file === `${n}.json`)?.branch ?? null,
     async save(n, shots, more) { film.write(n, shots, more); await film.look(); return film.branch(n); },

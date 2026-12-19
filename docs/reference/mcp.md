@@ -122,7 +122,8 @@ their ids are listed.
   song starts (see [What a question plays](story.md#what-a-question-plays)).
 - `version_states`: live updates to a version branch's `state`, `built_s`, `row`, `held`,
   `held_options`, or `held_about` (`{"branch", "state"?, "built_s"?, "row"?, "held"?, "held_options"?,
-  "held_about"?, "class"?}`, `null` clears a field). `held_options` takes 2 to 12 options (`{id, label,
+  "held_about"?, "why"?, "class"?}`, `null` clears a field). `why` gives the reason of a version that was
+  saved without one, once; a version that has a reason keeps it (409). `held_options` takes 2 to 12 options (`{id, label,
   note?, recommended?, branch?, media?, song?}`), `held_about` the shots the question is about; both
   require an active `held`, and a new `held` without them leaves the old ones behind. A lane updates only branches it authored, within its
   work scope, and never overwrites or clears a `version_state` set by the owner (403/409). After
@@ -160,6 +161,18 @@ of a tool is at `cut0://ask/<tool>`, and the exact shape of a field that holds m
 the minute or hour is spent.
 
 ### What a version breaks, told without asking
+
+A version without a reason is kept, and the answer asks for the reason: after `film_parts` made one with
+no `why`, and after `version_states` marks one as `done`, the `line` ends with the versions that lack one
+and the form to send, with the first of them as the example:
+
+```
+b41 gives no reason. Say it with propose, in this form: {"project":"harbour","version_states":[{"branch":"b41","why":"<why this version: what it does that b38 does not>"}]}.
+```
+
+What stands between `<` and `>` is yours to replace; the form sent back as it is counts as no reason.
+A version file is asked for in the same way, as part of [the check of a saved
+version](../how-to/agents-hear-by-themselves.md).
 
 Each version a `propose` makes or changes (`branches`, `version_states`) is measured against the
 owner's standing checks that reach the work, and the reply carries `measured` (per version:

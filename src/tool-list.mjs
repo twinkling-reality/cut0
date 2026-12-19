@@ -36,7 +36,7 @@ const SAY = {
       steps: 'what you did: {do*, why*, check*: how to see it worked, branch, decision}',
       range_facts: 'labels on footage: {kind*, label, asset, from_s, to_s, note}',
       check_proposals: 'suggest a rule to the owner: {measure*, quote, said, acts, why}, with the numbers of the measure; it rests on quote or on acts',
-      version_states: 'how far a version of yours is', scenes: 'a change to the film\'s parts, for the owner to accept', threads: 'what runs across parts', prior_routes: 'an earlier whole film',
+      version_states: 'how far a version of yours is, or why it is there when it was saved without a reason', scenes: 'a change to the film\'s parts, for the owner to accept', threads: 'what runs across parts', prior_routes: 'an earlier whole film',
       concepts: 'editing ideas', links: 'from footage to a concept', guides: 'how a technique is done', actions: 'a log of what was done',
       setups: '', payoffs: '', facts: 'what a platform asks for', fact_checks: '', lifts: 'ask for a rule to reach further', conflicts: 'rules that clash', references: '',
     },

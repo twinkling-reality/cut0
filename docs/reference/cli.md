@@ -388,7 +388,7 @@ cut0 check --at step|end --session <id> [--helper <id>] [<file> ...]
 ```
 
 What is wrong with a version: the rule and the time it is broken at, a kept shot that is gone, a locked
-part that changed, shots with no reason, no preview movie. The first form says everything, as often as it
+part that changed, no preview movie, and the form to give a reason in where the version or a shot has none. The first form says everything, as often as it
 is asked. The second is for an agent's program, after a step and at the end of a turn: only what this
 session was not told, of the files named and of what it saved, and nothing when nothing is wrong.
 

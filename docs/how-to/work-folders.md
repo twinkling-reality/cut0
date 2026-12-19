@@ -89,7 +89,7 @@ Every other file is ignored.
 | --- | --- | --- |
 | `shots` | yes | The cut in order. Each shot: `media` (the first 8 characters or more of the clip's id in cut0, or its file name; a short name for a piece cut0 does not hold, such as black, is fine), `in` and `out` (seconds into the clip), and when there are any (each may be null or left out) `peak` (the moment to show for the shot), `what`, `why`, `method`, `join`, `num` (the shot's own label), `keep` (the writing agent's own mark on a shot: cut0 reads it as set when it is anything truthy, shows it, and builds nothing on it), `liked` (see below). |
 | `part`, `version` | no | The part of the film and the version's name. Without them they come from the file's name, `<part>-<version>.json`, cut at the last dash. |
-| `line` | no | What this version does differently and why. Without it `sub` is used. |
+| `line` | no | What this version does differently and why. Without it `sub` is used. It is the reason the version carries in the film; given in a later save, it is added to a version that had none. |
 | `after` | no | The version this one follows, by name; it becomes its parent when that version was followed too, and it is the version this one is compared with ([What changed since the version before](#what-changed-since-the-version-before)). |
 | `preview` | no | The movie of this version, as a path inside the folder. |
 | `fcp` | no | The name of the Final Cut project this version is. |

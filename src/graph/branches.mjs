@@ -7,6 +7,7 @@ import {
 import { FILM } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { pointedRight } from '../question-fields.mjs';
+import { isForm, reasonOf } from '../says-why.mjs';
 import { json, OPTION_ID, check } from './schema.mjs';
 
 export function createBranchStore(ctx, h) {
@@ -216,19 +217,22 @@ export function createBranchStore(ctx, h) {
 
   function checkVersionStateInput(env, project, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
-      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "held_about"?, "date"?, "verdict"?, "export"?}.' });
+      throw new Refusal({ field: 'version_state', fix: 'version_state is {"branch": "b12", "why"?, "state"?, "built_s"?, "row"?, "held"?, "held_options"?, "held_about"?, "date"?, "verdict"?, "export"?}.' });
     }
     if (env.type !== 'owner') {
-      const bad = unknownFields(input, ['branch', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'date', 'verdict', 'export', 'class'], { what: 'version_state' });
+      const bad = unknownFields(input, ['branch', 'why', 'state', 'built_s', 'row', 'held', 'held_options', 'held_about', 'date', 'verdict', 'export', 'class'], { what: 'version_state' });
       if (bad.length) throw new Refusal(pointedRight(bad, 'version'));
     }
     if (!isStr(input.branch) || !/^b\d+$/.test(input.branch)) {
       throw new Refusal({ field: 'branch', fix: 'branch is a version id ("b12"): read the story for its versions.' });
     }
-    const b = get('SELECT id, project, author FROM branches WHERE id = ?', input.branch);
+    const b = get('SELECT id, project, author, class, data FROM branches WHERE id = ?', input.branch);
     if (!b || b.project !== project) {
       throw new Refusal({ field: 'branch', fix: `version ${input.branch} does not exist in project ${project}.` }, 404);
     }
+    // The reason of a version that was saved without one, from the agent that made it.
+    const gives = env.type !== 'owner' && input.why !== undefined;
+    const onlyWhy = gives && Object.keys(input).every((k) => ['branch', 'why', 'class'].includes(k));
     const bs = get('SELECT * FROM branch_states WHERE branch = ?', b.id);
     if (env.type !== 'owner') {
       const isDaemonCritic = env.type === 'daemon';
@@ -239,7 +243,7 @@ export function createBranchStore(ctx, h) {
       if (!isDaemonCritic && !isCriticAgent && b.author !== env.actor) {
         throw new Refusal({ field: 'branch', fix: `version ${b.id} is ${b.author === 'owner' ? 'the owner\'s' : `${b.author}'s`}: a lane updates only versions it authored.` }, 403);
       }
-      if (bs && bs.owner_event !== null) {
+      if (!onlyWhy && bs && bs.owner_event !== null) {
         throw new Refusal({ field: 'branch', fix: `the owner has set the state of version ${b.id}: a lane cannot overwrite or clear the owner's version state.` }, 409);
       }
       if (Object.hasOwn(input, 'verdict') && bs && bs.verdict_owner_event !== null) {
@@ -247,13 +251,17 @@ export function createBranchStore(ctx, h) {
       }
     }
     const c = check();
-    const cls = c.cls(input.class);
+    const given = c.cls(input.class);
+    const why = gives ? c.text(input.why, 'why', { required: true, max: 8000, fix: 'why says why this version is there, in your own words.' }) : undefined;
+    if (why && isForm(why)) c.fail('why', 'why still holds the form it was asked in: put your own reason in its place.');
     c.done();
+    if (why && reasonOf(json(b.data))) throw new Refusal({ field: 'why', fix: `version ${b.id} gives its reason already: make a new version for a new one.` }, 409);
+    const cls = why && b.class !== 'D' ? b.class : given;
     const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
     const exportExists = (id) => !!get('SELECT 1 FROM exports WHERE id = ? AND project = ?', id, project);
     const assetExists = (id) => !!assetOf(project)(id);
     const hasMeta = Object.hasOwn(input, 'date') || Object.hasOwn(input, 'verdict') || Object.hasOwn(input, 'export');
-    const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta, branchExists, playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => aboutOf(project, x, f), currentlyHeld: bs?.held != null });
+    const fields = checkVersionState(input, '', { allowNull: true, requireOne: !hasMeta && !why, branchExists, playOf: (o, f) => answerPlay(project, o, f), aboutOf: (x, f) => aboutOf(project, x, f), currentlyHeld: bs?.held != null });
     if (fields.held_options) {
       const s = check();
       songsInside(project, fields.held_options, { about: fields.held_about ?? (fields.held ? null : JSON.parse(bs?.held_about ?? 'null')), branch: b.id }, 'held_options', s);
@@ -264,8 +272,9 @@ export function createBranchStore(ctx, h) {
     if (Object.hasOwn(input, 'export')) {
       fields.export = checkVersionExport(input.export, 'export', { allowNull: true, owner: env.type === 'owner', exportExists, assetExists });
     }
+    if (why) fields.why = why;
     if (!Object.keys(fields).length) {
-      throw new Refusal({ field: 'version_state', fix: 'give at least one of state, built_s, row, held, held_options, held_about, date, verdict or export.' });
+      throw new Refusal({ field: 'version_state', fix: 'give at least one of why, state, built_s, row, held, held_options, held_about, date, verdict or export.' });
     }
     return { branch: b.id, class: cls, payload: { branch: b.id, ...fields } };
   }

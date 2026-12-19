@@ -191,7 +191,7 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   const write = (n, shots) => {
     let at = 0;
     const list = shots.map(([id, from, to, why], i) => { const len = Math.round((to - from) * 25); const s = { num: String(i + 1), rec: [at, at + len], media: names[id], in: from, out: to, what: 'made up', why }; at += len; return s; });
-    fs.writeFileSync(path.join(work, `${n}.json`), JSON.stringify({ fps: 25, shots: list }));
+    fs.writeFileSync(path.join(work, `${n}.json`), JSON.stringify({ fps: 25, line: 'made up', shots: list }));
     return path.join(work, `${n}.json`);
   };
 
@@ -203,7 +203,7 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   // 3 and 4. cut0 checks it as it is saved, and the chat that made it hears it.
   const bad = await one.cc.wrote(write('meadow-v1', [[long, 0, 3, 'the wide one'], [short, 0, 1.5, '']]));
   assert.match(bad, /"Shots 2 s or shorter" is broken at shot 1 \(0:00\.0\)/);
-  assert.match(bad, /No reason \(why\) is given for shot 2/);
+  assert.match(bad, /Shot 2 gives no reason\. Write it in the file/);
   // 5. The next version is better.
   assert.equal(await one.cc.wrote(write('meadow-v2', [[long, 0, 2, 'the wide one'], [short, 0, 1.5, 'the turn']])), '');
   // 6. The person says no, three times, about the same thing. Pressed: each of them.

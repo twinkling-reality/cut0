@@ -44,7 +44,7 @@ const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const SEEN = 'seen';
 const QUIET = Object.freeze({ text: '' });
-const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
+const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 // The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no
@@ -182,6 +182,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const counted = asked || !had.mine?.has(SEEN) ? faults.seen(w.project, id) : null;
       const says = counted && (asked || !last?.has(counted)) ? `Counted in ${r.head}: ${counted}` : null;
       let later = false;
+      // A reason that was asked for past the limit was not asked for: the form has to be read to be used.
+      let unasked = null;
       const count = () => {
         if (!says) return;
         if (!asked && says.length > room) { later = true; return; }
@@ -189,9 +191,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         blocks.push(says);
       };
       heard.push(() => {
-        if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
+        if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.filter((f) => f !== unasked).map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
         before.delete(key);
-        before.set(key, Object.assign(new Set([...r.faults.map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong, some: r.faults.length > 0 }));
+        before.set(key, Object.assign(new Set([...r.faults.filter((f) => f !== unasked).map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong, some: r.faults.length > 0 }));
         if (before.size > MOST_HELD) before.delete(before.keys().next().value);
       });
       if (!list.length) {
@@ -203,6 +205,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const same = asked || had.mine ? [] : list.filter((f) => last?.has(f.text));
       const fresh = list.filter((f) => !same.includes(f));
       const { lines, left } = fitting(fresh.map((f) => `- ${f.text}`), asked ? MOST_ASKED : room);
+      unasked = fresh.slice(lines.length).find((f) => f.key === 'why') ?? null;
       room = Math.max(0, room - lines.join('\n').length);
       blocks.push([
         right ? `${put}${fresh.length ? ' What it finds now:' : ''}` : `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
@@ -373,14 +376,17 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const alone = !beside(w, a.cwd);
       const waits = since.find((v) => gave.has(stateName(v.branch, v.state)) || (!alone && !writers.has(v.branch) && now() - Date.parse(v.time) < UNNAMED_MS));
       const changed = waits ? since.filter((v) => v.state < waits.state) : since;
-      for (const v of changed) if (!named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat) named.push(v.branch);
+      const others = changed.filter((v) => !named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat).map((v) => v.branch);
+      // The files this step wrote come first, then the newest of what else was saved.
+      const own = named.slice(-MOST_VERSIONS);
+      const looks = [...own, ...others.slice(Math.max(0, others.length - MOST_VERSIONS + own.length))];
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
-      const c = checked(w, named.slice(-MOST_VERSIONS), { gave });
-      const own = apart(w, named);
+      const c = checked(w, looks, { gave });
+      const stands = apart(w, named);
       // The brief says it all: the step that was handed it tells it.
       const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
-      const out = join(...wrong, own.text, c.text, n?.text);
-      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); own.heard(); };
+      const out = join(...wrong, stands.text, c.text, n?.text);
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); stands.heard(); };
       if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
       if (n || saves > w.saves) store.atomic(heard);
       return QUIET;

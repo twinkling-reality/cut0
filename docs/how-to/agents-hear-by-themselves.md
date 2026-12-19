@@ -31,7 +31,7 @@ key ends, so paste the new line in its folder and restart it.
 | --- | --- | --- |
 | it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you, and how much of each person, thing and place is in the film as it is cut | 3 s |
 | you send a message | what you decided since it last heard, each thing once | 1.5 s |
-| it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, what the film shows twice and what else the checks of a cut find, shots with no reason | 1.5 s |
+| it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, what the film shows twice and what else the checks of a cut find, and the form to give a reason in where the version or a shot has none | 1.5 s |
 | its turn ends | the same, whether the preview movie is missing, and [the line for you](#what-the-chat-tells-you) | 1.5 s |
 | a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
 
@@ -42,6 +42,15 @@ With a version it saved the chat also gets who and what stands out in it, in two
 each state of it: somebody who is in much of the footage and nowhere in the film, one person far above the
 rest, a thing that comes back. They are counts, and no word on whether that is good. When nothing stands
 out nothing is said. To turn both off: Settings, Permissions, "Tell agents who and what is in a version".
+
+A version saved without a reason is asked for it in one line, with the version itself as the example:
+
+```
+- This version and shots 2 and 3 give no reason. Write them in the file, in this form: "line": "<why this version: what it does that b38 does not>" and, in shot 2, and so in each, "why": "<why shot 2 comes after shot 1>".
+```
+
+A shot that was in the version before keeps the reason it had there and is not asked for. Nothing is
+refused for it, and the same version is asked for it once.
 
 What does not fit comes with the next answers, your rules, noes, picks and asks first. More than five shots
 you keep are one line: how many, in which parts, and the address that lists them.

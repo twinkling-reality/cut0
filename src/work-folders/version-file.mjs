@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { VIDEO_EXT } from '../media.mjs';
 import { looksLikeFile, WITHHELD } from '../door-filter.mjs';
+import { isForm } from '../says-why.mjs';
 import { transitionOf, percentOf, scaleOf, reframeOf, stretchesOf } from './extras.mjs';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -90,6 +91,8 @@ const text = (v, max = MAX_TEXT) => {
   const t = v.replace(/\s+/g, ' ').trim();
   return t ? t.slice(0, max) : null;
 };
+// A reason, and not the form cut0 asks for one in, sent back unfilled.
+const reason = (v) => { const t = text(v); return t && isForm(t) ? null : t; };
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // A file's name without its extension, and the part and version it names: <part>-<version>, cut at
@@ -167,7 +170,7 @@ function shotsOf(list, leftOut, at = 'shots') {
       ...(!times && peak !== null && peak >= tin && peak <= tout ? { peak } : {}),
       ...(rec ? { rec } : {}),
       ...(row ? { row } : {}),
-      ...Object.fromEntries(['what', ...SAID].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
+      ...Object.fromEntries(['what', ...SAID].map((k) => [k, (k === 'why' ? reason : text)(s[k])]).filter(([, v]) => v !== null)),
       ...(s.keep ? { keep: true } : {}),
       ...(liked ? { liked } : {}),
       ...shown,
@@ -231,7 +234,7 @@ export function readVersion(raw, file) {
   return {
     version: {
       part, version,
-      title: text(doc.title, 300), line: text(doc.line) ?? text(doc.sub),
+      title: text(doc.title, 300), line: reason(doc.line) ?? reason(doc.sub),
       after: text(doc.after, MAX_NAME), fcp: text(doc.fcp, 300), preview: text(doc.preview, 1000),
       fps, preview_from_s: from !== null && from >= 0 ? from : null,
       ...lists, ...(table ? { edit_table: table } : {}),

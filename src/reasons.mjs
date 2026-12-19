@@ -153,6 +153,9 @@ export function boardCall(store, row) {
     const made = ids('branch', args.branches);
     out.branches = args.branches.map((b, i) => (!b || typeof b !== 'object' || (made[i] ? shown.branch(made[i]) : !shown.waits()) ? b : { ...b, rationale: HIDDEN, ...(Object.hasOwn(b, 'why') ? { why: HIDDEN } : {}) }));
   }
+  if (Array.isArray(args.version_states)) {
+    out.version_states = args.version_states.map((x) => (!x || typeof x !== 'object' || !Object.hasOwn(x, 'why') || shown.branch(x.branch) ? x : { ...x, why: HIDDEN }));
+  }
   if (Array.isArray(args.scenes)) {
     const made = ids('scene_proposal', args.scenes);
     out.scenes = args.scenes.map((x, i) => {

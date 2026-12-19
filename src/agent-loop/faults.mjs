@@ -17,6 +17,7 @@ import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
 import { sharedMoment } from '../continuity/duplicates.mjs';
 import { outstanding } from '../presence.mjs';
 import { versionResultsOf } from '../version-results.mjs';
+import { askInFile } from '../says-why.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
 
 // The most places one rule is told at, the rest counted.
@@ -141,7 +142,8 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     const file = follows?.said?.(project, branch) ?? null;
     if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
     out.push(...foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say));
-    if (file?.no_why.length) out.push({ key: 'why', text: file.no_why.length === file.shots ? 'No shot gives a reason (its why).' : `No reason (why) is given for ${file.no_why.length === 1 ? 'shot' : 'shots'} ${numbers(file.no_why)}.` });
+    const why = file ? askInFile({ line: file.line, shots: file.shots, missing: file.no_why, before: file.before }) : null;
+    if (why) out.push({ key: 'why', text: why });
     if (end && file) {
       if (file.preview === 'none') out.push({ key: 'preview', text: `It has no preview movie beside its file${b.ranges.length ? ': the owner sees its clips one after the other, and nothing that only the movie has' : ', so the owner cannot play it'}.` });
       if (file.preview === 'failed') out.push({ key: 'preview', text: 'The preview movie beside its file cannot be played.' });

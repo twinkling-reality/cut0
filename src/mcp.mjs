@@ -291,7 +291,7 @@ export const TOOLS = [
       + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, about, options: [{id, label, media, song: {asset, song_in, film_in, at}, recommended}], context}; '
       + 'a question about a shot or a song names it, so that the owner sees and hears it with Space: about: [{asset, in, out}] is the shot, an option\'s song plays under it (or under the version) from second at, an option\'s media plays as it is; a held version takes the same in held_about and held_options; '
       + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges [{asset or file, in, out}] or version_file, song, option: {decision, option}}; '
-      + 'version_states {branch, state?, built_s?, row?, held?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state); concepts {id, prefLabel, altLabel, definition, broader, related}; '
+      + 'version_states {branch, state?, built_s?, row?, held?, why?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state; why gives the reason of a version saved without one); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
       + 'setups {range, promise, arc} (what a moment sets up, open until paid); payoffs {range, setup, text} (in a work of the same identity); '
@@ -382,7 +382,8 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              branch: { type: 'string' }, state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
+              branch: { type: 'string' }, why: { type: 'string', maxLength: 8000, description: 'why this version is there, when it was saved without a reason' },
+              state: { type: ['string', 'null'], enum: ['done', 'building', 'not built', 'superseded', null] },
               built_s: { type: ['number', 'null'], minimum: 0 }, row: { type: ['string', 'integer', 'null'] },
               held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, held_about: heldAboutSchema,
               date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,

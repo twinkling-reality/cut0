@@ -18,6 +18,7 @@ import { OWNER } from './store.mjs';
 import { HELD, PRIVATE, RULING_STATUS } from './graph.mjs';
 import { round6, rangeUri } from './records.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
+import { reasonOf } from './says-why.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -387,8 +388,7 @@ function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
 
 function reasonForBranch(b, { revealed, mine, sentence }) {
   if (!b) return { reason_status: 'missing', reason: null };
-  const rawWhy = typeof b.why === 'string' && b.why.trim() ? b.why.trim()
-    : (typeof b.rationale === 'string' && b.rationale.trim() ? b.rationale.trim() : null);
+  const rawWhy = reasonOf(b);
   if (!rawWhy) return { reason_status: 'missing', reason: null };
   const visible = mine(b.author) || revealed.branch(b.id);
   if (!visible) return { reason_status: 'hidden', reason: null, withheld: HIDDEN };

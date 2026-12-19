@@ -38,6 +38,7 @@ import { BEST, BESIDE, pageOf } from './footage/short.mjs';
 import { NOTHING } from './footage/looked.mjs';
 import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
+import { askInRecords } from './says-why.mjs';
 import { checkShape } from './door-filter.mjs';
 import { createNamedClips, namedLine } from './named-clips.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
@@ -106,6 +107,9 @@ function measuredReply(store, project, reader, records = {}) {
   const n = reply.warnings?.length ?? 0;
   return { reply, line: n ? ` ${plural(n, 'rule')} of the owner's broken in what you made, listed in warnings (advisory, nothing refused).` : '' };
 }
+
+// What an agent is asked of the versions it just marked as done and saved without a reason.
+const doneOf = (list) => (Array.isArray(list) ? list.filter((x) => x?.state === 'done').map((x) => x.branch) : []);
 
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
@@ -870,7 +874,7 @@ export function createDoorTools({
         ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
         ...measured.reply,
-        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}`,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
       };
     },
 
@@ -943,7 +947,7 @@ export function createDoorTools({
       ];
       return {
         ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${open?.line ?? ''}`,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
       };
     },
 
@@ -1709,7 +1713,7 @@ export function createDoorTools({
         branches: res.branches,
         claims: res.claims,
         prior_routes: res.prior_routes,
-        line: `${verb} ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.`,
+        line: `${verb} ${res.scenes.length} scene${res.scenes.length === 1 ? '' : 's'} and ${res.branches.length} version${res.branches.length === 1 ? '' : 's'} in ${project}.${askInRecords(store, project, res.branches.map((b) => b.id), ctx.lane)}`,
       };
     },
   };

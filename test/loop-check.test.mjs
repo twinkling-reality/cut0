@@ -36,9 +36,9 @@ test('the moment a version is saved: what is wrong, where, in plain words; right
     `cut0 checked ${two} (an agent's title: "Opening v2", part ${f.S.Opening}), saved now:`,
     `- ${keep}: a shot the owner keeps is gone, 1 to 4 s of ${CLIPS.gull}. It was shot 2 of ${one}.`,
     `- ${rule}: the owner's rule "Shots 4 s or shorter" is broken at shot 2 (0:04.0).`,
-    '- No reason (why) is given for shot 3.',
+    '- Shot 3 gives no reason. Write it in the file, in this form: in shot 3, "why": "<why shot 3 comes after shot 2>".',
   ]);
-  assert.ok(wordsIn(text) < 60);
+  assert.ok(wordsIn(text) < 80);
   assert.equal(await step({ files: [file] }), '', 'once for a state of a version');
   assert.equal(await step(), '');
 
@@ -49,7 +49,7 @@ test('the moment a version is saved: what is wrong, where, in plain words; right
   assert.doesNotMatch(again, new RegExp(`${keep}:`));
   f.write('opening-v2', f.cut(['boat', 0, 3.9], ['gull', 1, 4], ['rope', 1, 7], ['lamp', 2, 5, { why: '' }]));
   const third = await step({ files: [file] });
-  assert.match(third, /Still as it was: shots with no reason\./);
+  assert.match(third, /Still as it was: reasons not given\./);
   assert.ok(wordsIn(third) < 45);
   f.write('opening-v2', f.cut(['boat', 0, 4], ['gull', 1, 4], ['rope', 1, 5], ['lamp', 2, 5]));
   assert.match(await step({ files: [file] }), new RegExp(`^cut0 checked ${two} .*: what it found before is put right\\.$`));

@@ -42,6 +42,7 @@ import { pathField } from '../redact.mjs';
 import { keyIn } from '../own-keys.mjs';
 import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
 import { shownIn, HIDDEN } from '../reasons.mjs';
+import { NO_LINE, reasonOf } from '../says-why.mjs';
 import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
 import { folderNameOf } from '../claude-code/places.mjs';
@@ -58,7 +59,6 @@ export const OBSERVATION = FILE_STATE;
 const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
 const TOOL = { tool: 'work-folder', version: '1' };
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const NO_LINE = 'The file gives no line for this version.';
 const NONE_LINE = 'cut0 does not have this piece';
 // How many versions and problems the live stream names; the rest are in the board read.
 const STREAM_LIST = 20;
@@ -324,7 +324,7 @@ export function createWorkFolders({
     const same = prev && ['hash', 'file', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
       && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null) && read(prev) === read(value);
     if (!same) revise(project, value);
-    if (branch) markBuilt(id);
+    if (branch) { sayWhy(id); markBuilt(id); }
     return problem;
   }
 
@@ -439,6 +439,7 @@ export function createWorkFolders({
   }
 
   let pendingHead = null;
+  const looked = new Set(); // versions whose file was held against the reason their record gives
   function placePending() {
     const head = store.head().hash;
     if (head === pendingHead) return;
@@ -447,6 +448,7 @@ export function createWorkFolders({
     for (const v of [...versions.values()]) {
       const sw = switches.folders.get(v.folder);
       if (!sw?.on || sw.project !== v.project) continue;
+      if (v.branch && !looked.has(v.id)) { looked.add(v.id); sayWhy(v.id); }
       const lost = !!v.branch && goneIn(v.project).has(v.scene) && parts.leaves(v.project, v, v.part);
       if (v.branch && v.fcp && !lost) continue;
       place(sw, v, lost);
@@ -571,6 +573,14 @@ export function createWorkFolders({
         : b?.state === 'done' && !b.ranges.length && !['ready', 'pending'].includes(p) && !stateSaid(b.id) ? 'not built' : null;
       if (is) store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, state: is });
     } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version state not set: ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+
+  // A version whose file said why it is there only after it was first read: its record says so from then.
+  function sayWhy(id) {
+    const v = versions.get(id);
+    const b = v?.branch && v.line ? store.getBranch(v.branch) : null;
+    if (!b || reasonOf(b)) return;
+    try { store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, why: safeText(v.line) }); } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version reason not set: ${String(e?.message ?? e).slice(0, 200)}`); }
   }
 
   const byPreview = (pid) => [...versions.values()].find((v) => previewId(v.id) === pid) ?? null;
@@ -1350,7 +1360,7 @@ export function createWorkFolders({
         ?? ['.mp4', '.mov', '.m4v'].map((x) => path.join(path.dirname(path.join(root, v.file)), `${stemOf(v.file)}-preview${x}`)).find((f) => plainFile(f));
       const m = movieChecksOut(v);
       return {
-        state: v.turned, time: v.time, shots: v.shots.length, before: linkOf(v).before?.branch ?? null,
+        state: v.turned, time: v.time, shots: v.shots.length, line: Boolean(v.line), before: linkOf(v).before?.branch ?? null,
         no_why: changesFor(v).said.flatMap((x, i) => (x.why ? [] : [i + 1])),
         missing: matched(v).flatMap((s, i) => (!s.asset || s.unusable ? [i + 1] : [])),
         preview: state.previews[v.id]?.status ?? (beside() ? 'pending' : 'none'),
