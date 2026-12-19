@@ -89,8 +89,8 @@ export function createDoorTools({
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
-  const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!store.settingOf(project, 'share.speech')));
-  const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
+  const allowed = (cls, project) => graph.speechSeen(project, cls);
+  const privateAllowed = (cls, project) => graph.seen(project, cls);
   const claimAllowed = (c) => (isSceneClaim(c) ? privateAllowed(c.class, c.project) : allowed(c.class, c.project));
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
   const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? (isSceneClaim(c) ? PRIVATE : withheld('P')) : withheld('held'));
@@ -134,7 +134,9 @@ export function createDoorTools({
     if (o.name === 'fcp.placement' && placementHeld(o.value, heldOf)) return null;
     if (o.name === 'fcp.file' && typeof o.value?.asset === 'string' && heldOf(o.value.asset) === true) return null;
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
-    if (!allowed(o.class, o.project)) return { ...out, ...withheld(o.class) };
+    // What is said opens with share.speech; every other private measurement, such as a name in the
+    // owner's library, with share.private.
+    if (!(o.name.startsWith('speech.') ? allowed : privateAllowed)(o.class, o.project)) return { ...out, ...(o.class === 'P' && !o.name.startsWith('speech.') ? PRIVATE : withheld(o.class)) };
     if (full || o.value !== undefined) out.value = full ? o.value : summarize(o);
     return out;
   }
@@ -172,7 +174,8 @@ export function createDoorTools({
   };
   const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
 
-  function line(hit) {
+  // searched: found by a word in it, so one that is withheld is not given at all.
+  function line(hit, searched = false) {
     const story = graph.line(hit);
     if (story !== undefined) return story;
     if (hit.type === 'claim') {
@@ -182,7 +185,7 @@ export function createDoorTools({
     if (hit.type === 'observation') {
       const o = store.getObservation(hit.ref);
       const v = observationView(o, { full: true });
-      if (!v) return null;
+      if (!v || (searched && v.withheld)) return null;
       const text = v.withheld ? '[withheld]' : o.name === 'speech.text' ? `"${short(o.value.text)}"` : o.name === 'segment.moment' ? o.value.why.join(', ') : short(summarize(o));
       return { id: o.id, type: 'observation', uri: v.uri, line: `${o.name} ${text} on ${span(o.about)}`, name: o.name };
     }
@@ -193,8 +196,9 @@ export function createDoorTools({
     if (hit.type === 'owner_words') {
       const w = store.listOwnerWords({ project: hit.project }).find((x) => x.id === hit.ref);
       const v = w && wordsView(w);
+      if (!v || (searched && v.withheld)) return null;
       const who = w.author === 'owner' ? 'owner' : 'relayed';
-      return v && { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
+      return { id: w.id, type: 'owner_words', voice: who, line: v.withheld ? `${who} words [withheld]` : `${who}: "${short(w.text)}"${w.about ? ` on ${span(w.about)}` : ''}` };
     }
     if (hit.type === 'range_fact') {
       const rf = store.getRangeFact(hit.ref);
@@ -445,10 +449,10 @@ export function createDoorTools({
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
-      const out = (items, more = 0) => ({ count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: give limit (up to 100), or narrow the list, for the rest.` } : {}), items, ...rulesIn(standing) });
+      const out = (items, more = 0, left = null) => ({ count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: give limit (up to 100), or narrow the list, for the rest.` } : left ? { line: left } : {}), items, ...rulesIn(standing) });
       if (phrasings.length) {
         if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
-        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }));
+        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }), 0, a.project ? graph.leftOut(a.project, types ?? ['precedent', 'decision']) : null);
       }
       if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
         if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
@@ -491,36 +495,27 @@ export function createDoorTools({
           checked: f.checked,
           line: `${f.kind}${f.label ? ` (${short(f.label, 60)})` : ''} on ${f.asset} ${f.from_s}-${f.to_s} s (${f.source}, ${f.checked})`,
         }));
-        return out(mapped);
+        return out(mapped, 0, graph.leftOut(a.project, types, a.kind));
+      }
+      if (isStr(a.text)) {
+        const among = types?.some((t) => t !== 'asset') ? types.filter((t) => t !== 'asset') : undefined;
+        return out(graph.shownHits({ text: a.text, project: a.project, types: among, classes: ['D'].filter(graph.allows), privateTypes: a.project ? graph.privateTypes(a.project) : [] }, limit, (h) => {
+          if (a.asset && h.asset !== a.asset) return null;
+          const l = line(h, true);
+          return l && (!a.status || l.status === a.status) ? l : null;
+        }), 0, graph.leftOut(a.project, among));
       }
       let items = [];
-      let more = 0;
-      if (isStr(a.text)) {
-        const shared = a.project ? store.settingsOf(a.project) : {};
-        const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])].filter(graph.allows);
-        const hits = graph.hits({ text: a.text, project: a.project, types: types?.filter((t) => t !== 'asset'), classes: cls, limit: limit * 4 });
-        for (const h of hits) {
-          if (a.asset && h.asset !== a.asset) continue;
-          const l = line(h);
-          if (!l) continue;
-          if (a.status && l.status !== a.status) continue;
-          items.push(l);
-          if (items.length >= limit) break;
-        }
-      } else {
-        if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
-        const t = types?.[0] ?? 'asset';
-        const overlap = a.asset && a.in !== undefined && a.out !== undefined ? [Number(readTime(a.in)?.toNumber()), Number(readTime(a.out)?.toNumber())] : undefined;
-        if (t === 'asset') items = store.listAssets(a.project, { type: a.kind }).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
-        if (t === 'claim') items = store.listClaims({ project: a.project, asset: a.asset, predicate: a.predicate, status: a.status, author: a.author, overlap }).map((c) => line({ type: 'claim', ref: c.id })).filter(Boolean);
-        if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
-        if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
-        if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
-        if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, scene: said.scene, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
-        more = Math.max(0, items.length - limit);
-        items = items.slice(0, limit);
-      }
-      return out(items, more);
+      if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
+      const t = types?.[0] ?? 'asset';
+      const overlap = a.asset && a.in !== undefined && a.out !== undefined ? [Number(readTime(a.in)?.toNumber()), Number(readTime(a.out)?.toNumber())] : undefined;
+      if (t === 'asset') items = store.listAssets(a.project, { type: a.kind }).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
+      if (t === 'claim') items = store.listClaims({ project: a.project, asset: a.asset, predicate: a.predicate, status: a.status, author: a.author, overlap }).map((c) => line({ type: 'claim', ref: c.id })).filter(Boolean);
+      if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
+      if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
+      if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
+      if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, scene: said.scene, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
+      return out(items.slice(0, limit), Math.max(0, items.length - limit));
     },
 
     brief(ctx, a = {}) {

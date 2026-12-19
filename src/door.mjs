@@ -382,7 +382,7 @@ export function createDoor({
       return fn();
     };
     let out;
-    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, run, ctx?.classes ?? null)); } catch (e) { done(undefined, e); throw e; }
+    try { out = withEvents(events, () => graph.as(ctx?.lane ?? null, run, ctx?.classes ?? null, boundOf(ctx))); } catch (e) { done(undefined, e); throw e; }
     if (out && typeof out.then === 'function') return out.then((r) => { done(r, null); return r; }, (e) => { done(undefined, e); throw e; });
     done(out, null);
     return out;

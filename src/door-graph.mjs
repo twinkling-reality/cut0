@@ -62,6 +62,7 @@ import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
+import { notSearched } from './not-searched.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -133,8 +134,11 @@ export function lineOfQuote(text, quote) {
   return text.slice(0, i).split('\n').length;
 }
 
+// The lane of the call being answered (door.mjs runs each call in as()), the classes its token is capped
+// to, if it is (a run on the Fireworks route reads class D alone), and the project it is bound to, if any.
 const calling = new AsyncLocalStorage();
 const capping = new AsyncLocalStorage();
+const binding = new AsyncLocalStorage();
 const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.includes(cls); };
 
 const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
@@ -143,17 +147,30 @@ const CLASS_N = Object.freeze({ withheld: 'class N' });
 export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
-  // Whether a lane is one of a film's agents: one given work in another film is not, whatever that film
-  const ofFilm = (lane, project) => { const film = lane ? writeScopeOf(store, lane)?.project : null; return !film || film === project; };
-  // May a record go out: class D always, class P when the owner shares it, class N never.
-  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
-  const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.speech')));
-  const claimSeen = (c) => {
-    if (!c || c.class === 'N' || !allows(c.class)) return false;
-    if (c.class === 'D') return true;
-    if (!c.project) return false;
-    return isSceneClaim(c) ? !!store.settingOf(c.project, 'share.private') : !!store.settingOf(c.project, 'share.speech');
+  // The film a lane is given work in, or null for one given none (the lead's, or one it made for no
+  // film): worked out once for each state of the log.
+  let filmMemo = { head: null, of: new Map() };
+  const filmOfLane = (lane) => {
+    if (!lane) return null;
+    const head = store.head().hash;
+    if (filmMemo.head !== head) filmMemo = { head, of: new Map() };
+    if (!filmMemo.of.has(lane)) filmMemo.of.set(lane, writeScopeOf(store, lane)?.project ?? null);
+    return filmMemo.of.get(lane);
   };
+  // Whether a lane is one of a film's agents: one given work in another film is not, whatever that film
+  // shares, and neither is a call whose key is bound to another.
+  const ofFilm = (lane, project) => [filmOfLane(lane), binding.getStore()].every((film) => !film || film === project);
+  // May a record go out: class D always, class N never, class P when the owner shares it for its film,
+  // and then to the agents of that film and those of no film alone. The caller's cap comes first,
+  // whatever the project shares.
+  const shares = (project, name) => !!project && !!store.settingOf(project, name) && ofFilm(calling.getStore(), project);
+  // Why a chat reads nothing private of a film whatever its owner shares: its key, its work, or null.
+  const unread = (project) => (!allows('P') ? 'key' : project && !ofFilm(calling.getStore(), project) ? 'film' : null);
+  // What a saved answer depends on beside the log and the lane: the caller's cap and its film.
+  const readsAs = () => `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}|${filmOfLane(calling.getStore()) ?? ''}|${binding.getStore() ?? ''}`;
+  const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.private')));
+  const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.speech')));
+  const claimSeen = (c) => !!c && (isSceneClaim(c) ? seen : speechSeen)(c.project, c.class);
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
 
@@ -380,7 +397,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function standingAll(project) {
     const head = store.head().hash;
     if (standingAllMemo.head !== head) standingAllMemo = { head, byKey: new Map() };
-    const capKey = `${project}\n${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+    const capKey = `${project}\n${readsAs()}`;
     const hit = standingAllMemo.byKey.get(capKey);
     if (hit) return [...hit];
     const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
@@ -468,6 +485,34 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     }
     return [...out.values()].sort((a, b) => a.score - b.score).slice(0, args.limit);
   }
+  // Up to `limit` of the records found, each as show gives it. One show gives nothing for is passed
+  // over and takes no other's place, so a short answer never tells that a hidden record matched.
+  function shownHits(args, limit, show) {
+    const had = new Map();
+    for (let n = limit * 4; ; n *= 4) {
+      const found = hits({ ...args, limit: n });
+      const out = [];
+      for (const h of found) {
+        const k = `${h.type}/${h.ref}`;
+        if (!had.has(k)) had.set(k, show(h));
+        if (had.get(k)) out.push(had.get(k));
+        if (out.length >= limit) break;
+      }
+      if (out.length >= limit || found.length < n) return out;
+    }
+  }
+  // The types whose class P records this reader may search in a film, and the line for what a search of
+  // these types (and kind of range fact) leaves out (not-searched.mjs).
+  const privateTypes = (project) => [...new Set([
+    ...(speechSeen(project, 'P') ? ['observation', 'owner_words', 'claim', 'range_fact'] : []),
+    ...(seen(project, 'P') ? ['observation', 'claim', 'range_fact', ...GRAPH_TYPES] : []),
+  ])];
+  function leftOut(project, types, kind = null) {
+    const covers = { observation: ['speech', 'records'], owner_words: ['words'], claim: ['speech', 'records'], decision: ['records'], precedent: ['records'], branch: ['records'], step: ['records'], guide: ['records'] };
+    covers.fact = covers.range_fact = !kind ? ['speech', 'records'] : String(kind).toLowerCase().includes('speech') ? ['speech'] : ['records'];
+    const what = (types ?? Object.keys(covers)).flatMap((t) => covers[t] ?? []);
+    return notSearched(what.filter((w) => !(w === 'records' ? seen : speechSeen)(project, 'P')), { project: !!project, because: unread(project) });
+  }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
   // types asked for. Up to `limit` of each group.
   function search({ text, phrasings = [], project, scene, topics, types, limit = 20 }) {
@@ -480,8 +525,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     }
     const rest = want.filter((t) => t !== 'precedent' && t !== 'decision');
     if (rest.length) {
-      const found = hits({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], limit: limit * 3, any: true });
-      items.push(...found.map(line).filter(Boolean).slice(0, limit));
+      items.push(...shownHits({ text: all.join(' '), project, types: rest, classes: ['D', 'P'], any: true }, limit, line));
     }
     return items;
   }
@@ -666,7 +710,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const head = store.head().hash;
     if (briefMemo.head !== head) briefMemo = { head, byKey: new Map() };
     const laneNow = calling.getStore() ?? '';
-    const capKey = `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+    const capKey = readsAs();
     const bKey = `${project}\0${laneNow}\0${capKey}\0${d.scene ?? ''}\0${d.scene_name ?? ''}\0${(d.topics ?? []).join(',')}`;
     const cached = briefMemo.byKey.get(bKey);
     if (cached) return cached;
@@ -1111,8 +1155,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(hm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'heard address is cut0://heard/<project>.' }); }
       store.needProject(proj);
-      if (!ofFilm(calling.getStore(), proj)) throw new Refusal({ field: 'uri', fix: `what the owner typed in the chats of a film is read by the agents of that film alone: your work is in project ${writeScopeOf(store, calling.getStore()).project}.` }, 403);
-      return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P'), lane: calling.getStore() ?? null }) };
+      if (!ofFilm(calling.getStore(), proj)) throw new Refusal({ field: 'uri', fix: `what the owner typed in the chats of a film is read by the agents of that film alone: your work is in project ${filmOfLane(calling.getStore()) ?? binding.getStore()}.` }, 403);
+      return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P'), lane: calling.getStore() ?? null, shown: (cls) => seen(proj, cls) }) };
     }
     if (uri.startsWith('cut0://taste/')) {
       const qIdx = uri.indexOf('?');
@@ -1332,7 +1376,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
       return {
         uri,
-        ...searchSpeech(store, proj, parseSpeechQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }),
+        ...searchSpeech(store, proj, parseSpeechQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }),
       };
     }
     if (uri.startsWith('cut0://facts/')) {
@@ -1346,7 +1390,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
       return {
         uri,
-        ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }, { bound }),
+        ...queryRangeFacts(store, proj, parseFactsQuery(query), { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }),
       };
     }
     if (uri.startsWith('cut0://footage/')) {
@@ -1359,7 +1403,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
       const parsed = parseFootageQuery(query);
-      const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread };
       if (parsed.visual_q) {
         return queryFootageAsync(store, proj, parsed, rdr, { bound, dataDir }).then((res) => ({ uri, ...res }));
       }
@@ -1444,7 +1488,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         const head = store.head().hash;
         if (mdBriefMemo.head !== head) mdBriefMemo = { head, byKey: new Map() };
         const laneNow = calling.getStore() ?? '';
-        const capKey = `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}`;
+        const capKey = readsAs();
         const mKey = `${m[1]}\0${laneNow}\0${capKey}`;
         const hit = mdBriefMemo.byKey.get(mKey);
         if (hit) return hit;
@@ -1485,5 +1529,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, ofFilm, reader, openAsks: openAsksOf, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

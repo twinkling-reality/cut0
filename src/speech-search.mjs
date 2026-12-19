@@ -9,6 +9,7 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
+import { notSearched } from './not-searched.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SPEECH_WITHHELD = 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project';
@@ -239,7 +240,7 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
       total: 0,
       count: 0,
       hits: [],
-      line: `Speech search in ${project} is withheld (${SPEECH_WITHHELD}).`,
+      line: notSearched(['speech'], { because: reader.unread?.(project) ?? null }),
     };
   }
 

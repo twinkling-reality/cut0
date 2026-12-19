@@ -1445,7 +1445,8 @@ export function openStore(file, {
 
     // ---------- search (FTS5) ----------
 
-    search({ text, project, types, classes = ['D'], limit = 50, any = false, reasons = false } = {}) {
+    // privateTypes: the types whose class P records are searched too, beside classes.
+    search({ text, project, types, classes = ['D'], privateTypes = [], limit = 50, any = false, reasons = false } = {}) {
       const from = reasons ? 'reason_search' : 'search';
       const terms = String(text ?? '').match(/[\p{L}\p{N}_]+/gu) ?? [];
       if (!terms.length) return [];
@@ -1457,8 +1458,8 @@ export function openStore(file, {
       const args = [match];
       if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
       if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
-      where.push(`class IN (${classes.map(() => '?').join(', ')})`);
-      args.push(...classes);
+      where.push(`(class IN (${classes.map(() => '?').join(', ')})${privateTypes.length ? ` OR (class = 'P' AND type IN (${privateTypes.map(() => '?').join(', ')}))` : ''})`);
+      args.push(...classes, ...privateTypes);
       return db.prepare(`SELECT ref, type, class, project, asset, bm25(${from}) AS score FROM ${from} WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`)
         .all(...args, limit);
     },

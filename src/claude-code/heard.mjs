@@ -25,6 +25,7 @@
 // withheld. Nothing here is ever sent to a model by cut0 itself.
 import { Refusal, requestMeta } from '../refusal.mjs';
 import { redactText, sha256 } from '../redact.mjs';
+import { PRIVATE } from '../graph/schema.mjs';
 import { SOURCE } from './settings.mjs';
 
 export const TEXT_CAP = 8000;
@@ -57,11 +58,13 @@ function versionAt(db, project, time) {
     return db.prepare('SELECT id FROM branches WHERE project = ? AND time <= ? ORDER BY time DESC, event DESC LIMIT 1').get(project, time)?.id ?? null;
   } catch { return null; }
 }
-function versionOut(db, id) {
+// The version the words are about. Its name has a class of its own: shown(class) says whether the one who
+// reads may see it.
+function versionOut(db, id, shown = () => true) {
   if (!id) return null;
   try {
-    const b = db.prepare('SELECT id, label, scene FROM branches WHERE id = ?').get(id);
-    return b ? { version: b.id, label: b.label, scene: b.scene } : { version: id };
+    const b = db.prepare('SELECT id, label, scene, class FROM branches WHERE id = ?').get(id);
+    return b ? { version: b.id, label: shown(b.class) ? b.label : PRIVATE, scene: b.scene } : { version: id };
   } catch { return { version: id }; }
 }
 
@@ -195,7 +198,9 @@ export function heardBoard(db, project) {
 }
 
 // What an agent reads at cut0://heard/<project>. sharesP: whether the caller's token may read class P.
-export function heardDoor(db, project, { sharesP = true, lane = null } = {}) {
+// lane: who looks, so that only what comes after is new to it. shown(class): whether it may read the
+// film's other private records (share.private), which the words themselves do not need.
+export function heardDoor(db, project, { sharesP = true, lane = null, shown = (cls) => cls === 'D' } = {}) {
   ensure(db);
   sync(db);
   if (lane && sharesP) {
@@ -207,7 +212,7 @@ export function heardDoor(db, project, { sharesP = true, lane = null } = {}) {
     project, class: CLASS,
     line: 'What the owner typed in the agent chats, unconfirmed: the owner\'s words, not rules. A rule suggestion or ruling that quotes one names it as heard: "<id>", and cut0 checks the quote.',
     heard: rows.map((r) => {
-      const about = r.about ? { ...versionOut(db, r.about), guess: r.guess === 1 } : null;
+      const about = r.about ? { ...versionOut(db, r.about, shown), guess: r.guess === 1 } : null;
       if (r.dropped) return { id: idOf(r.n), time: r.time, about, withheld: DROPPED };
       if (!sharesP) return { id: idOf(r.n), time: r.time, about, withheld: CAPPED };
       return { id: idOf(r.n), time: r.time, about, text: r.text, ...(r.truncated ? { truncated: true } : {}) };

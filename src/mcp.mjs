@@ -157,7 +157,7 @@ export const TOOLS = [
     name: 'find', title: 'Find in the project memory',
     description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
       + 'For the owner\'s precedents, send phrasings: the same question put 3 to 5 ways in the owner\'s words (feeling words, topic and technique names from cut0://vocabulary); their union is searched. '
-      + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read.',
+      + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read. When it covers words the owner has not shared with you, line says they were not searched.',
     inputSchema: {
       type: 'object',
       properties: {
