@@ -12,6 +12,20 @@ for the secret: a cookie no page script can read keeps that browser signed in fo
 reloads and restarts. Board and owner requests without the secret get 401, and media URLs on the
 board are signed with it, each for an hour.
 
+The link works once, and opens the board as the owner until then. It is printed to a terminal only, never
+into a file or a pipe, so no log holds one.
+
+**A browser does not keep cookies apart by port.** The cookie is bound to the name `localhost`, so a
+browser that is signed in to the board also sends it to a page of any other program it opens at
+`http://localhost:<another port>`, and to whatever answers on cut0's own port while cut0 is stopped. Such
+a program can act as the owner with it: with no passkey enrolled it can do all the owner can, and with one
+it can read the board, start runs and reveal reasons, though not write an owner action that needs the
+passkey. A page of another site cannot make the browser do it in the background (`SameSite=Strict`); the
+owner has to open that address. So enrol a passkey, open no `localhost` address of a program you do not
+trust in the browser you use for cut0 (a container, a forwarded port, another user's program), or use a
+browser profile for cut0 alone. `POST /api/session/logout` with `{"rotate": true}`, sent from the board,
+makes every copy of the cookie worthless; the board has no button for it yet.
+
 Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action
 would write and a challenge: SHA-256 over those events, the log head and a random nonce, usable
 once, for five minutes. The second (`POST /api/owner/finish`) sends them back, and the daemon
@@ -40,8 +54,12 @@ version (`run_pick`) write `run_decision` events to the log and require the pass
 
 ## What this does not cover
 
-- Until a passkey is enrolled, owner events record proof `"session"`, and any program that can
-  read the key folder can act as the owner.
+- Until a passkey is enrolled, owner events record proof `"session"`, and any program that has the session
+  can act as the owner: one that can read the key folder, and one the owner's browser opened at another
+  port of `localhost` ([above](#the-owners-session)).
+- The line that connects a chat carries its key, so the key is in the shell's history and, while the line
+  runs, in the list of running programs. Claude Code's own `.mcp.json` form, which the board's answer to
+  `connect` gives too, keeps it out of both.
 - Whoever reaches an empty install first enrols the first passkey. That is why its fingerprint is
   shown to the owner, to keep and pin with `cut0 passkeys verify --pin`.
 - cut0 finds the key folder of a data folder that was moved by the key that made its log. It
@@ -56,7 +74,9 @@ version (`run_pick`) write `run_decision` events to the log and require the pass
 ## Lanes and scopes
 
 Every agent works as a lane, and the lane comes from its token. The daemon stores only the token's
-hash. A lane token can read, propose, post and export by default; it cannot ingest, relay the
+hash. The lead's token is in the data folder's `lead.token`; the `cut0` command sends it on this Mac alone,
+and only to what has shown that it knows it
+([how](../reference/http-api.md#the-question-before-the-leads-token)). A lane token can read, propose, post and export by default; it cannot ingest, relay the
 owner's words, mint tokens or write anything as the owner. Each lane has a budget of calls a
 minute, posts an hour and claims an hour.
 
