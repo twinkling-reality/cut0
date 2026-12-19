@@ -668,6 +668,13 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
 
   // Beside his words on a version that changed since, as this reader is told it.
   const since = (x) => (x?.changed_since ? { changed_since: sinceFor(x.changed_since, reader) } : {});
+  // The verdict on a version has a class of its own: one kept to the owner is withheld on a version
+  // agents may read.
+  const verdictShown = ({ id, class: cls, verdict: v }) => {
+    if (!v) return null;
+    if (!isOwner && !reader.seen(project, store.branchStateRow(id)?.verdict_class ?? cls)) return PRIVATE;
+    return { status: v.status ?? null, text: v.text ?? null, by: byOf(v.by), verified: v.verified === true, at: v.at ?? null, ...since(v) };
+  };
   const ownerVerdictForPart = (sceneId, activeBranchId) => {
     const partRulings = rulings.filter((p) => {
       if (p.scene === sceneId) return true;
@@ -860,14 +867,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         direction: activeVisible.direction ?? null,
         state: activeVisible.state ?? null,
         date: activeVisible.date ?? null,
-        verdict: activeVisible.verdict ? {
-          status: activeVisible.verdict.status ?? null,
-          text: activeVisible.verdict.text ?? null,
-          by: byOf(activeVisible.verdict.by),
-          verified: activeVisible.verdict.verified === true,
-          at: activeVisible.verdict.at ?? null,
-          ...since(activeVisible.verdict),
-        } : null,
+        verdict: verdictShown(activeVisible),
         export: activeVisible.export ? (() => {
           const ex = { ...activeVisible.export };
           if (!isOwner) delete ex.file;
@@ -969,14 +969,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         id: focusBranch.id, label: focusBranch.label, direction: focusBranch.direction ?? null,
         state: focusBranch.state ?? null,
         date: focusBranch.date ?? null,
-        verdict: focusBranch.verdict ? {
-          status: focusBranch.verdict.status ?? null,
-          text: focusBranch.verdict.text ?? null,
-          by: byOf(focusBranch.verdict.by),
-          verified: focusBranch.verdict.verified === true,
-          at: focusBranch.verdict.at ?? null,
-          ...since(focusBranch.verdict),
-        } : null,
+        verdict: verdictShown(focusBranch),
         export: focusBranch.export ? (() => {
           const ex = { ...focusBranch.export };
           if (!isOwner) delete ex.file;

@@ -1143,7 +1143,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const lane = calling.getStore() ?? null;
       const sc = scopeOf(store, lane);
       if (sc && sc.project !== proj) throw new Refusal({ field: 'project', fix: `your work is in project ${sc.project}: read history inside that project.` }, 403);
-      return { uri, ...versionResultsOf(store).history(proj, part, { owner: false, seen, shown, lane }) };
+      return { uri, ...versionResultsOf(store).history(proj, part, { ...reader(), lane }) };
     }
     if (uri.startsWith('cut0://readback/')) {
       const qIdx = uri.indexOf('?');

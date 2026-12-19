@@ -31,6 +31,8 @@ import { keepsOf } from './keeps.mjs';
 import { sinceFor, versionShotsOf } from './version-shots.mjs';
 import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
+import { PRIVATE } from './graph/schema.mjs';
+import { HIDDEN } from './reasons.mjs';
 
 export const RESULT = 'version_result';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -278,6 +280,8 @@ export function createVersionResults({ store }) {
     const owner = !!reader.owner;
     const seen = owner ? () => true : reader.seen;
     const list = store.listBranches({ project, scene: sc.id }).filter((b) => seen(project, b.class));
+    // Another agent's reason waits for the owner's pick, here as on the version itself.
+    const told = (b) => owner || ![undefined, null, HIDDEN].includes(reader.why?.(b));
     const versions = list.map((b) => {
       let changed = null;
       if (b.parent) {
@@ -294,9 +298,9 @@ export function createVersionResults({ store }) {
       const r = latest(project, b.id, all);
       const { file: _f, ...exportShown } = b.export && typeof b.export === 'object' ? b.export : {};
       return {
-        id: b.id, label: b.label, line: b.rationale ?? b.direction ?? b.label ?? null, time: b.time, date: b.date ?? null, author: b.author, parent: b.parent ?? null, state: b.state,
+        id: b.id, label: b.label, line: (told(b) ? b.rationale : null) ?? b.direction ?? b.label ?? null, time: b.time, date: b.date ?? null, author: b.author, parent: b.parent ?? null, state: b.state,
         changed,
-        verdict: !b.verdict ? null : {
+        verdict: !b.verdict ? null : !seen(project, store.branchStateRow(b.id)?.verdict_class ?? b.class) ? PRIVATE : {
           ...(owner ? b.verdict : { status: b.verdict.status, verified: b.verdict.verified }),
           ...(b.verdict.changed_since ? { changed_since: sinceFor(b.verdict.changed_since, reader) } : {}),
         },
