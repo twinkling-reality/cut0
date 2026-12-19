@@ -73,7 +73,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
     if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
     if (file?.no_why.length) out.push({ key: 'why', text: file.no_why.length === file.shots ? 'No shot gives a reason (its why).' : `No reason (why) is given for ${file.no_why.length === 1 ? 'shot' : 'shots'} ${numbers(file.no_why)}.` });
     if (end && file) {
-      if (file.preview === 'none') out.push({ key: 'preview', text: 'It has no preview movie beside its file, so the owner cannot play it.' });
+      if (file.preview === 'none') out.push({ key: 'preview', text: `It has no preview movie beside its file${b.ranges.length ? ': the owner sees its clips one after the other, and nothing that only the movie has' : ', so the owner cannot play it'}.` });
       if (file.preview === 'failed') out.push({ key: 'preview', text: 'The preview movie beside its file cannot be played.' });
       if (file.movie?.findings) out.push({ key: 'movie', text: `The checks on its movie found ${plural(file.movie.findings, 'thing')} (${listed(Object.entries(file.movie.kinds).map(([k, n]) => `${plain(k)} ${n}`))}).` });
     }

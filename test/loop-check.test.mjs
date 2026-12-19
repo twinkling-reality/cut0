@@ -182,3 +182,19 @@ test('two chats in one folder: each hears of what its own steps name, and neithe
   assert.match(await two({ files: [f.file('night-v2')] }), /Night v2/);
   assert.doesNotMatch(await f.hear(a.token, 'version_faults', { session: 'side-a', cwd: f.work, at: 'end' }), /Night v2/);
 });
+
+test('a version with no movie beside its file: the owner cannot play it only when its clips cannot stand in', async () => {
+  const c = await f.chat();
+  const who = { session: 'aaaaaaaa-movie' };
+  await f.hear(c.token, 'session_brief', who);
+  const said = async (n, shots) => {
+    const id = await f.save(n, shots);
+    const r = await f.hear(c.token, 'version_faults', { ...who, version: id });
+    const all = [];
+    JSON.stringify(await f.board(`/api/board/story?project=${P}`), (k, v) => { if (v?.branch === id && 'preview' in v) all.push(v); return v; });
+    assert.ok(all.length, `${id} is in the story`);
+    return { line: r.split('\n').find((l) => l.includes('no preview movie')), plays: all.every((v) => !!v.preview) };
+  };
+  assert.deepEqual(await said('dawn-v8', f.cut(['boat', 0, 3], ['net', 1, 3])), { line: '- It has no preview movie beside its file: the owner sees its clips one after the other, and nothing that only the movie has.', plays: true });
+  assert.deepEqual(await said('dawn-v9', f.cut(['boat', 0, 3], ['title card', 0, 2])), { line: '- It has no preview movie beside its file, so the owner cannot play it.', plays: false });
+});
