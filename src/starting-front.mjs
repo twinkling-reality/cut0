@@ -1,6 +1,8 @@
 // A second small process that answers on cut0's port for as long as the first one reads a long log: one
 // process does one thing at a time, and while it reads it could say nothing. It is handed the port
 // already open, says what starting-page.mjs says, and hands it back, open, when the first one is there
+// again, so nobody meets a closed one in between. It ends then, or with cut0: when the line to it is
+// closed, or, should that ever not be told, when its parent (named in its one argument) is another one.
 import http from 'node:http';
 import { startingAnswer } from './starting-page.mjs';
 
@@ -22,3 +24,5 @@ process.on('message', (m, door) => {
   } else at = m.at;
 });
 process.on('disconnect', () => { over = true; shut(); setTimeout(() => process.exit(0), 1000); end(); });
+setInterval(() => { if (process.ppid !== Number(process.argv[2])) process.exit(0); }, 500).unref();
+process.send('awake');

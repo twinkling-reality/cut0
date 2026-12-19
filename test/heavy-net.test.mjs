@@ -30,6 +30,7 @@ const KNOWN = {
   'src/listen-guard.mjs': ['ps, for a moment', 'the browser of a listen'],
   'src/listen.mjs': ['the sound of a listen: one at a time, with a time limit', 'the sound of a listen', 'the sound of a listen'],
   'src/runner.mjs': ['an agent: runs have limits of their own'],
+  'src/starting-page.mjs': ['a small server that answers while cut0 opens a long log, and ends with that'],
   'src/store-parts.mjs': ['threads that read the log at a start'],
   'src/visual-search.mjs': ['a worker that stays: each request puts it in the job it is for'],
 };

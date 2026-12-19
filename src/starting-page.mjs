@@ -43,7 +43,7 @@ export function startingAnswer({ at, files, headers, port }) {
 const WAIT_MS = 3000;
 const TELL_MS = 250;
 export async function startingApart(servers, page) {
-  const child = fork(new URL('./starting-front.mjs', import.meta.url), [], { execArgv: [], env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const child = fork(new URL('./starting-front.mjs', import.meta.url), [String(process.pid)], { cwd: '/', execArgv: [], env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const gone = new Promise((resolve) => { child.on('exit', resolve); child.on('error', resolve); });
   // Whether that many messages came before it was gone and before WAIT_MS were over.
   const hears = (count, take = () => {}) => new Promise((resolve) => {
@@ -60,9 +60,11 @@ export async function startingApart(servers, page) {
     await gone;
     clearTimeout(late);
   };
+  // It is given the port once it is awake, so that a cut0 that dies before that leaves nobody with it.
+  const awake = await hears(1);
   const opens = hears(servers.length);
-  for (const s of servers) child.send({ page }, s, () => {});
-  if (!(await opens)) { child.kill('SIGKILL'); await ends(); return null; }
+  if (awake) for (const s of servers) child.send({ page }, s, () => {});
+  if (!awake || !(await opens)) { child.kill('SIGKILL'); await ends(); return null; }
   const places = servers.map((s) => s.address());
   for (const s of servers) s.close();
   let told = -Infinity;
