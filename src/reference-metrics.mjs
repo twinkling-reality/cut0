@@ -489,7 +489,7 @@ export function measureVersionForReference(store, project, versionRef, { reader 
     const beats = beatsOf(aid);
     if (!beats.length) continue;
     const srcIn = tr.sourceIn !== null && tr.sourceIn !== undefined ? tr.sourceIn.toNumber() : 0;
-    const dur = tr.duration.toNumber();
+    const dur = tr.end.sub(tr.at).toNumber();
     const srcOut = tr.sourceOut !== null && tr.sourceOut !== undefined ? tr.sourceOut.toNumber() : (srcIn + dur);
     const at = tr.at.toNumber();
     for (const b of beats) {
@@ -510,7 +510,7 @@ export function measureVersionForReference(store, project, versionRef, { reader 
     const aidA = ctx.canonicalAsset(a.asset ?? a.libAsset);
     const aidB = ctx.canonicalAsset(b.asset ?? b.libAsset);
     if (!aidA || !aidB || aidA === aidB) continue;
-    const endA = a.at.toNumber() + a.duration.toNumber();
+    const endA = a.end.toNumber();
     const startB = b.at.toNumber();
     const gap = round3(startB - endA);
     let style = 'hard_cut';

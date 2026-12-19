@@ -5,7 +5,7 @@ import { scopeOf } from '../scene-work.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import {
-  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir,
+  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable,
 } from '../visual-search.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT, MAX_CACHE,
@@ -499,7 +499,9 @@ export async function queryFootageAsync(store, project, opts = {}, reader = OWNE
     return queryFootage(store, project, opts, reader, { bound });
   }
   const t0 = performance.now();
-  const vec = queryVec ?? await encodeVisualQuery(opts.visual_q, { modelsDir: modelsDir ?? defaultSiglipModelsDir(dataDir) });
+  const models = modelsDir ?? defaultSiglipModelsDir(dataDir);
+  if (!queryVec && !siglipAvailable(models)) throw new Refusal({ field: 'visual_q', fix: 'the files that search pictures by words are not on this Mac: search with seen, and ask the owner to run "cut0 doctor", which says what is missing.' }, 409);
+  const vec = queryVec ?? await encodeVisualQuery(opts.visual_q, { modelsDir: models });
   const tEnc = performance.now();
   const visualHits = searchVisualEmbeddings(store, project, vec, {
     reader,
