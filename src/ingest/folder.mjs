@@ -7,10 +7,9 @@
 //   the owner   cut0 writes them and names the owner's event it carries out (ownerEvent, its id):
 //               the store keeps them as the owner's doing
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Refusal, isStr } from '../refusal.mjs';
-import { inside } from '../media.mjs';
+import { CHANGED, folderPlace, stillAt } from './place.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { createTally, tallyScan, problemSaid } from './why.mjs';
 
@@ -27,10 +26,13 @@ export function scanSaid(scan) {
 export function createFolderIngest({ store, ingest, dataDir, keyDir = null }) {
   return async function addFolder(env, a, { ownerEvent = null } = {}) {
     if (!isStr(a.folder) || !path.isAbsolute(a.folder)) throw new Refusal({ field: 'folder', fix: 'folder is the absolute path of a folder of footage, stills or sound on this Mac.' });
-    let real;
-    try { real = await fsp.realpath(a.folder); } catch { throw new Refusal({ field: 'folder', fix: 'that folder does not exist on this Mac.' }); }
-    if (!fs.statSync(real).isDirectory()) throw new Refusal({ field: 'folder', fix: 'that is a file, not a folder: give the folder that holds the media.' });
-    if ([dataDir, keyDir].filter(Boolean).some((own) => inside(own, [real]) || inside(real, [own]))) {
+    const at = folderPlace(a.folder, { keep: [dataDir, keyDir] });
+    const { real } = at;
+    // The owner's yes is for the folder at this very path.
+    if (ownerEvent && !stillAt(a.folder)) throw new Refusal({ field: 'folder', fix: CHANGED }, 409);
+    if (!at.named) throw new Refusal({ field: 'folder', fix: 'folder is the absolute path of a folder, as the Finder shows it, e.g. "/Volumes/Work/footage".' });
+    if (!at.dir) throw new Refusal({ field: 'folder', fix: fs.existsSync(real) ? 'that is a file, not a folder: give the folder that holds the media.' : 'that folder does not exist on this Mac.' });
+    if (at.own) {
       throw new Refusal({ field: 'folder', fix: 'that folder holds cut0\'s own data folder or keys, or is inside them: give a folder of footage, stills or sound.' });
     }
     if (a.title !== undefined) checkShape(a.title, 'title');

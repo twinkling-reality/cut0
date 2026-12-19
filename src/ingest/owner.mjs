@@ -12,16 +12,23 @@
 // carries the owner's proof; each names this event (owner_event), so the store keeps the project
 // and the folder as made by the owner, never by the lead.
 //
+// The folder is checked as a work folder's is (place.mjs), and once more: a real folder on this Mac
+// that cut0 can open, absolute, not a whole disk, not the home folder or one that holds it, not a
+// folder cut0 keeps its own files in, whatever its path is typed as. A folder the project has already
+// is refused and nothing is started twice, unless its last scan left something out (scanSaid): then it
+// is looked at again, and a clip that is in already is not read again.
+//
+// The same is checked again as the event is written and as the ingest starts: what is read in is the
+// folder the owner was shown and signed, never another one put in its place since.
 //
 // How far a folder is comes from what the engine keeps already: its scan job and the jobs on the
 // clips under it (folderProgress). The owner reads it per folder in /api/board/folders: a few
 // words for the folder's row, and apart from them why nothing moves now and what went wrong.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { Refusal, DAEMON, checkProjectId, unknownFields, singleLine, requestMeta } from '../refusal.mjs';
 import { checkShape } from '../door-filter.mjs';
-import { realFolder } from '../work-folders/settings.mjs';
+import { CHANGED, folderPlace, stillAt } from './place.mjs';
 import { createFolderIngest, scanSaid } from './folder.mjs';
 import { problemsOf } from './again.mjs';
 import { problemSaid } from './why.mjs';
@@ -38,6 +45,7 @@ export const FIX = Object.freeze({
   own: 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the footage is in.',
   denied: 'folder cannot be opened: macOS did not let cut0 read it. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again.',
   closed: 'folder cannot be opened: its permissions do not let cut0 read it. Change them, then add the folder again.',
+  changed: CHANGED,
   title: 'title is a short single-line name for the film, up to 200 characters.',
   reading: 'folder is in this project already and is being read in now: nothing was started again.',
   added: 'folder is in this project already: nothing was started again.',
@@ -46,13 +54,6 @@ export const FIX = Object.freeze({
 
 // Said while ingest holds back for this Mac (its load or memory gate, which the status line names).
 export const BUSY = 'This Mac is busy now. Reading in goes on by itself when it is not.';
-
-const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
-
-function wholeDisk(real, stat) {
-  if (real === path.parse(real).root) return true;
-  try { return stat(real).dev !== stat(path.dirname(real)).dev; } catch { return false; }
-}
 
 // Why a folder cannot be read, or null when it can: nothing in it is kept here.
 function closedWhy(real, open) {
@@ -69,15 +70,12 @@ export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open
   const { project, folder, title } = input ?? {};
   checkProjectId(project, 'project');
   if (typeof folder !== 'string' || !folder || folder.length > MAX_PATH || folder.includes('\0') || !path.isAbsolute(folder)) bad('folder', FIX.absolute);
-  const real = realFolder(folder);
-  let st = null;
-  try { st = stat(real); } catch { /* gone */ }
-  if (!st?.isDirectory()) bad('folder', FIX.missing, 404);
-  const home = realFolder(os.homedir());
-  if (wholeDisk(real, stat) || real === home || within(home, real)) bad('folder', FIX.wide);
-  for (const k of keep.filter(Boolean).map(realFolder)) {
-    if (within(real, k) || within(k, real)) bad('folder', FIX.own);
-  }
+  const at = folderPlace(folder, { keep, stat });
+  const { real } = at;
+  if (!at.named) bad('folder', FIX.absolute);
+  if (!at.dir) bad('folder', FIX.missing, 404);
+  if (at.disk || at.home) bad('folder', FIX.wide);
+  if (at.own) bad('folder', FIX.own);
   const why = closedWhy(real, open);
   if (why) bad('folder', why, why === FIX.missing ? 404 : 403);
   let name = null;
@@ -157,22 +155,28 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     throw new Refusal({ field: 'folder', fix: LIVE.has(scan.status) ? FIX.reading : FIX.added }, 409);
   };
 
+  const keep = [dataDir, keyDir];
+  // The folder the owner said yes to, looked at again: still at its path, and still one cut0 reads in.
+  const same = (project, folder) => {
+    if (fs.existsSync(folder) && !stillAt(folder)) throw new Refusal({ field: 'folder', fix: FIX.changed }, 409);
+    validateOwnerIngest({ project, folder }, { keep });
+  };
+
   store.ownerOp('ingest', (input, request) => {
-    const c = validateOwnerIngest(input, { keep: [dataDir, keyDir] });
+    const c = validateOwnerIngest(input, { keep });
     const fresh = !store.getProject(c.project);
     again(c.project, c.folder);
     const { title, ...rest } = c;
     return {
       kind: 'connector', project: c.project, ref: null, about: null, class: 'N',
       payload: { ...rest, ...(fresh ? { title: title ?? c.project } : {}), request: requestMeta(request) },
+      // As it is written: not twice in one touch, not added by another since begin, still that folder.
       check: (before) => {
         if (before.some((d) => d.kind === 'connector' && d.payload?.source === SOURCE && d.project === c.project && d.payload.folder === c.folder)) {
           throw new Refusal({ field: 'folder', fix: FIX.twice }, 409);
         }
         again(c.project, c.folder);
-        let st = null;
-        try { st = fs.statSync(c.folder); } catch { /* gone */ }
-        if (!st?.isDirectory()) throw new Refusal({ field: 'folder', fix: FIX.missing }, 404);
+        same(c.project, c.folder);
       },
     };
   });
@@ -192,6 +196,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         try { p = JSON.parse(ev.payload); } catch { continue; }
         if (p?.source !== SOURCE || typeof p.folder !== 'string') continue;
         try {
+          same(ev.project, p.folder);
           const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}) }, { ownerEvent: w.id });
           const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({

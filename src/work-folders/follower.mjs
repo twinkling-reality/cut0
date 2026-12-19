@@ -41,6 +41,7 @@ import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
 import { folderNameOf } from '../claude-code/places.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
+import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
@@ -136,7 +137,15 @@ export function createWorkFolders({
   store.ownerOp('work_folder', (input, request) => {
     const c = validateWorkFolder(input, { keep: [dataDir, keyDir], placeOf: (name) => places?.placeOf(name) ?? null });
     store.needProject(c.project);
-    return { kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { ...c, request: requestMeta(request) } };
+    return {
+      kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { ...c, request: requestMeta(request) },
+      // As it is written: still the folder the owner said yes to, and still one cut0 follows.
+      check: () => {
+        if (!c.on) return;
+        if (fs.existsSync(c.folder) && !stillAt(c.folder)) throw new Refusal({ field: 'folder', fix: CHANGED }, 409);
+        validateWorkFolder({ project: c.project, folder: c.folder, on: true }, { keep: [dataDir, keyDir] });
+      },
+    };
   });
 
   // ---------- the log ----------
@@ -306,7 +315,7 @@ export function createWorkFolders({
   function scan(root, sw) {
     let top = null;
     try { top = fs.lstatSync(root); } catch { /* gone */ }
-    if (!top?.isDirectory()) {
+    if (!top?.isDirectory() || !stillAt(root)) {
       if (folderProblems.get(root) !== 'gone') { folderProblems.set(root, 'gone'); ver++; }
       return;
     }

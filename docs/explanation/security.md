@@ -137,6 +137,17 @@ ffprobe cannot read all get the same answer, which names no file. Media is serve
 opened file is checked to be inside those folders. Every refusal and error an agent gets has
 absolute local paths and media file names blanked.
 
+## Folders the owner names
+
+A folder of footage, a work folder and the folder the lead's `ingest` names are checked in one place. cut0
+never reads in, or follows, its own data folder or key folder, a folder that holds one or a folder inside
+one; footage and a work folder are never the home folder or one that holds it. They are compared by device
+and file number up the tree, so another letter case, a link, or the path macOS keeps the same folder under
+on its data volume is the same folder; a path by disk and file number (`/.vol/...`), or one that says how
+links are followed, is refused. The owner's yes is for one path: the folder is checked again when the
+action is written, when its reading-in starts and when its scan starts, and at none of them may a link have
+put another folder there.
+
 ## What the media tools read
 
 ffmpeg and ffprobe read only local files in media containers: no playlists, lists of other files,

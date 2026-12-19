@@ -20,7 +20,11 @@ is enrolled):
 
 - `folder` is the absolute path of a folder on this Mac that cut0 can open. A whole disk, the
   home folder (or a folder that holds it) and a folder cut0 keeps its own files in are refused,
-  each with what to give instead. No refusal names a path.
+  each with what to give instead, whatever the path is typed as: folders are compared by what they are
+  (the device and file number of the folder and of each one above it), not by how a path spells them.
+  No refusal names a path.
+- The folder you say yes to is the one that is read in. If a link has put another folder in its place by
+  the time the action is finished, or by the time the scan starts, it is refused and nothing of it is read.
 - `title` names the project when this folder is its first; without it the project is named by its
   id. For a project that exists it is left out; `project_title` changes a title.
 - A folder the project has already is refused, and nothing is started twice. A folder whose last

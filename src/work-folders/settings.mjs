@@ -12,23 +12,17 @@
 // version of its part (follower.mjs). Every folder is off until the owner turns it on, and nothing
 // under a folder is listed or read while it is off. The folder is kept as its real path, class N:
 // it never leaves cut0.
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { Refusal, checkProjectId, unknownFields } from '../refusal.mjs';
 import { placeFor } from '../claude-code/places.mjs';
+import { folderPlace, realFolder } from '../ingest/place.mjs';
 
 export const SOURCE = 'work-folder';
 const MAX_PATH = 1024;
 // What the owner is told when a folder named by its Claude Code name has no place cut0 knows.
 export const NO_PLACE = "cut0 does not know this folder's place yet: turn on Read its chats for it, or give the folder's full path.";
 
-const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
-
-export function realFolder(folder) {
-  const abs = path.resolve(folder);
-  try { return fs.realpathSync.native(abs); } catch { return abs; }
-}
+export { realFolder } from '../ingest/place.mjs';
 
 // keep: the folders cut0 keeps its own files in (the data folder, the key folder): never followed.
 // placeOf: where a Claude Code folder of a name is, as the connector learned it, or null. The path
@@ -54,18 +48,14 @@ export function validateWorkFolder(input, { keep = [], placeOf = null } = {}) {
   if (typeof folder !== 'string' || !folder || folder.length > MAX_PATH || folder.includes('\0') || !path.isAbsolute(folder)) {
     bad('folder', 'folder is the absolute path of one folder on this Mac, e.g. "/Volumes/Work/film".');
   }
-  const real = realFolder(folder);
-  if (on) {
-    let st = null;
-    try { st = fs.statSync(real); } catch { /* gone */ }
-    if (!st?.isDirectory()) bad(field, 'folder is not a folder on this Mac: give the absolute path of the folder the versions are saved in.', 404);
-    const home = realFolder(os.homedir());
-    if (real === path.parse(real).root || real === home || within(home, real)) {
-      bad(field, 'folder is the folder the versions are saved in, not the whole disk or your home folder.');
-    }
-    for (const k of keep.filter(Boolean).map(realFolder)) {
-      if (within(real, k) || within(k, real)) bad(field, 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the versions are saved in.');
-    }
+  // One turned off is named as it was turned on, whatever is there now.
+  const at = on ? folderPlace(folder, { keep }) : null;
+  const real = at?.real ?? realFolder(folder);
+  if (at) {
+    if (!at.named) bad(field, 'folder is the absolute path of one folder on this Mac, as the Finder shows it, e.g. "/Volumes/Work/film".');
+    if (!at.dir) bad(field, 'folder is not a folder on this Mac: give the absolute path of the folder the versions are saved in.', 404);
+    if (at.home || real === path.parse(real).root) bad(field, 'folder is the folder the versions are saved in, not the whole disk or your home folder.');
+    if (at.own) bad(field, 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the versions are saved in.');
   }
   return { source: SOURCE, folder: real, ...(real !== path.resolve(folder) ? { given: path.resolve(folder) } : {}), on, project };
 }

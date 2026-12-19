@@ -36,7 +36,9 @@ nobody types its path:
 - `project` is the cut0 project its versions belong to. One folder feeds one project.
 - `on: false` stops it. The versions already found stay as they are.
 - Refused: a path that is not a folder, the whole disk or your home folder, and any folder that is,
-  holds or sits in cut0's data or key folder, whether the path was typed or found by name;
+  holds or sits in cut0's data or key folder, whether the path was typed or found by name and however
+  it is spelled; a folder a link has put another in the place of since you said yes (one that is
+  followed already is then not read, until it is back);
   `folder` and `claude_code_folder` together; and a name cut0 knows no place for, or whose
   place does not give that name. That last one answers 404 with this fix, and no refusal names a
   path:

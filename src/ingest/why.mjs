@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NEEDS, STEP_NEEDS, needSaid } from '../needs.mjs';
 import { VIDEO_EXT, STILL_EXT, AUDIO_EXT } from '../media.mjs';
+import { stillAt } from './place.mjs';
 
 export const isNeed = (why) => typeof why === 'string' && Object.hasOwn(NEEDS, why);
 export const FILE_WHYS = Object.freeze(['denied', 'closed', 'gone', 'link', 'damaged', 'kind']);
@@ -35,9 +36,11 @@ export const sentence = (s) => { const t = cap(String(s).trim()); return /[.!?]$
 // not followed at its end, as no reader of cut0's follows one.
 export function shutWhy(p, { dir = false } = {}) {
   try {
-    if (dir) { const d = fs.opendirSync(p); try { d.readSync(); } finally { d.closeSync(); } } else {
-      fs.closeSync(fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW));
+    if (dir) {
+      const d = fs.opendirSync(p); try { d.readSync(); } finally { d.closeSync(); }
+      return stillAt(p) ? null : 'link';
     }
+    fs.closeSync(fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW));
     return null;
   } catch (e) { return codeWhy(e?.code); }
 }
@@ -120,6 +123,7 @@ const FOLDER = {
   denied: { row: 'Folder closed', line: 'macOS did not let cut0 read the folder.', fix: ALLOW },
   closed: { row: 'Folder closed', line: 'The folder\'s permissions do not let cut0 read it.', fix: PERMIT },
   gone: { row: 'Folder not there', line: 'The folder is not there any more.', fix: 'Put it back.' },
+  link: { row: 'Folder is a link now', line: 'The folder, or one above it, is a link now: what it leads to is not read.', fix: 'Put the folder itself back, or add the folder it leads to.' },
 };
 export const folderSaid = (why) => FOLDER[why] ?? null;
 // Of so many files and folders: x names them ("2 folders and 1 file"), n is how many.
@@ -241,7 +245,7 @@ export function tallyScan(tally, scan, { folder = null, needs = null, shut = shu
     if (FOLDER[now]) return tally.whole(now, false, FOLDER[now]);
     if (isNeed(why)) return tally.add(why, needs?.state(why)?.ready === true, { files: Math.max(1, n('failed')) });
     if (FOLDER[why]) {
-      const now = why === 'gone' ? 'The folder is back.' : 'The folder can be opened now.';
+      const now = why === 'gone' || why === 'link' ? 'The folder is back.' : 'The folder can be opened now.';
       return tally.whole(why, true, { row: 'Folder to try again', line: now, now: since(now) });
     }
     return tally.whole('other', false, { row: 'Could not be read', line: 'The folder could not be read.', ...said(scan.error) });

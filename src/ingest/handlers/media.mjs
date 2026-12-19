@@ -10,7 +10,7 @@ import { extractorActor } from '../../store.mjs';
 import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
-import { NAMES_MAX, codeWhy, folderSaid } from '../why.mjs';
+import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
 // with no path in them. What a failed scan keeps.
@@ -65,7 +65,11 @@ export function createMediaHandlers(ctx) {
     let files;
     // A folder that went since it was added, or one cut0 may not read, fails the scan with why: it is
     // never read as an empty one. A folder inside it that cannot be read is counted and named.
-    try { files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed, unread }); } catch (e) { throw scanRefusal(e); }
+    // Nor is another folder a link put in its place since.
+    try {
+      if (shutWhy(folder, { dir: true }) === 'link') throw Object.assign(new Error('a link'), { code: 'ELOOP' });
+      files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed, unread });
+    } catch (e) { throw scanRefusal(e); }
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
     let added = 0;
