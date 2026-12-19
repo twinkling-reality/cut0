@@ -21,7 +21,8 @@ const PAGE = 'https://www.youtube.com/watch?v=fountain&secret=abc123';
 const ask = (args, t = token) => tool(d, t, 'listen', args);
 const owner = (what, body, headers) => request(`http://127.0.0.1:${d.port}/api/owner/${what}`, { method: 'POST', body, headers: headers ?? board(d) });
 const status = async (id, t = token) => (await ask({ id }, t)).json;
-const files = (root) => fs.readdirSync(root, { recursive: true }).filter((f) => !/^(cut0\.db|bin|backups)/.test(f)).sort();
+// Not the list of chats: cut0 writes it by itself a moment after a call, names and times and no key (src/chats.mjs).
+const files = (root) => fs.readdirSync(root, { recursive: true }).filter((f) => !/^(cut0\.db|bin|backups|chats\.json)/.test(f)).sort();
 const ended = (id) => waitFor(async () => { const s = await status(id); return !['waiting', 'running'].includes(s.status) && s; }, { timeoutMs: 30000 });
 const events = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'listen_decision'").get().n;
 
