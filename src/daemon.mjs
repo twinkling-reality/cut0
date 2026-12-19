@@ -62,6 +62,7 @@ import { createCoverageViews } from './coverage.mjs';
 import { createCopiesViews } from './copies.mjs';
 import { createLedgerViews } from './ledger.mjs';
 import { createShotsViews, shotsOfVersion } from './shots.mjs';
+import { versionsAgainst } from './against.mjs';
 import { createChatView } from './chat-view.mjs';
 import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
@@ -476,7 +477,7 @@ async function start(opts, hold, say = () => {}) {
   const stillsSentViews = createStillsSentViews({ store });
   const copiesViews = createCopiesViews({ store });
   const ledgerViews = createLedgerViews({ store });
-  const shotsViews = createShotsViews({ store, followed: workFolders, keeps });
+  const shotsViews = createShotsViews({ store, followed: workFolders, keeps, against: versionsAgainst });
   const exportChecksViews = createExportChecksViews({ store });
   const peopleMomentsViews = createPeopleMomentsViews({ store });
   const speechMetaViews = createSpeechMetaViews({ store });

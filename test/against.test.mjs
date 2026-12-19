@@ -8,6 +8,7 @@ import { tmpDir } from './helpers.mjs';
 import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { createStory } from '../src/story.mjs';
 import { createShotsViews } from '../src/shots.mjs';
+import { versionsAgainst } from '../src/against.mjs';
 import { measuredWords, doesWords, shortName } from '../src/board/version-words.js';
 
 const CLIPS = Object.fromEntries([...'ABCDEF'].map((k, i) => [k, `a${String(i + 1).repeat(16)}`]));
@@ -37,7 +38,7 @@ function madeFilm(name) {
   store.ownerFinish({ challenge: pick.challenge, events: pick.events });
   return { store, scene, ids };
 }
-const ask = (store, scene, followed = null) => createShotsViews({ store, followed, keeps: null }).route('/api/board/shots/against', new URLSearchParams({ project: 'demo', part: scene }));
+const ask = (store, scene, followed = null) => createShotsViews({ store, followed, keeps: null, against: versionsAgainst }).route('/api/board/shots/against', new URLSearchParams({ project: 'demo', part: scene }));
 
 test('each version against the one in the film: its first other shot, its numbers, its music', () => {
   const { store, scene, ids } = madeFilm('against');
