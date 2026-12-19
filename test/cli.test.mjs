@@ -8,6 +8,7 @@ import net from 'node:net';
 import { execFile } from 'node:child_process';
 import { tmpDir, makeMedia, startTestDaemon, mint, waitFor, BIN_DIR } from './helpers.mjs';
 import { CLI, OWN_PORT } from './service-made.mjs';
+import { DAEMON } from '../src/store.mjs';
 
 let d;
 let dir;
@@ -148,4 +149,37 @@ test('cut0 demo refuses reserved ports and non-empty folders with exit code 2', 
   assert.equal(okEnvDemo.code, 0, okEnvDemo.stderr);
   assert.match(okEnvDemo.stdout, /Demo ready in/);
   assert.ok(fs.readdirSync(path.join(freshEnvDir, 'bin')).some((f) => f.startsWith('cut0-extract-')));
+});
+
+test('a command told which cut0 to ask, by its data folder or its port, asks that one or none', async () => {
+  const other = await startTestDaemon('cli-other', { dataDir: path.join(dir, 'other') });
+  const lane = await mint(other, 'lane-other');
+  const env = { CUT0_LANE_TOKEN: lane };
+  const id = 'quay';
+  other.store.createProject(DAEMON, { id, title: 'Made up' });
+  const read = (args, more = {}) => cli(['read', 'cut0://projects', '--json', ...args], { ...env, ...more });
+  const films = (r) => JSON.parse(r.stdout).projects.map((p) => p.id);
+  try {
+    // CUT0_API names the first one all along.
+    assert.equal((await read([])).code, 2, 'its key is not one of the first');
+    assert.deepEqual(films(await read(['--data', other.dataDir])), [id]);
+    assert.deepEqual(films(await read(['--port', String(other.port)])), [id]);
+    assert.deepEqual(films(await read(['--port', String(other.port), '--data', other.dataDir])), [id]);
+    const apart = await read(['--port', String(d.port), '--data', other.dataDir]);
+    assert.deepEqual([apart.code, apart.stdout], [2, '']);
+    assert.equal(apart.stderr.trim(), `The cut0 of the data folder ${other.dataDir} runs on port ${other.port}, not on ${d.port}. Nothing was asked of either.`);
+    const both = await read(['--port', String(other.port), '--api', other.api]);
+    assert.deepEqual([both.code, both.stderr.trim()], [2, '--api and --port both say where cut0 is. Give one of them.']);
+    // The lead's commands too: the backup is of the one that was named.
+    const b = await cli(['backup', '--data', other.dataDir]);
+    assert.deepEqual([b.code, fs.readdirSync(path.join(other.dataDir, 'backups')).length], [0, 1], b.stderr);
+    assert.equal(fs.existsSync(path.join(d.dataDir, 'backups')) && fs.readdirSync(path.join(d.dataDir, 'backups')).length > 0, false);
+  } finally { await other.stop(); }
+  // Stopped: the first one still answers, on the address in CUT0_API, and is not asked.
+  for (const args of [['read', 'cut0://projects'], ['backup'], ['md', '--project', id, '--out', path.join(dir, 'md')]]) {
+    const r = await cli([...args, '--data', other.dataDir], env);
+    assert.deepEqual([r.code, r.stdout], [1, ''], args[0]);
+    assert.match(r.stderr, /^No cut0 runs on the data folder .*other, so nothing was asked\. Start it: .*CUT0_DATA=.*other zsh scripts\/dev\.zsh start\n$/);
+  }
+  assert.match((await cli(['status', '--data', path.join(dir, 'never')])).stderr, /^No cut0 runs on the data folder .*never, so nothing was asked/);
 });

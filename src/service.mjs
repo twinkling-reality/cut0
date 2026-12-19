@@ -72,6 +72,8 @@ export const LET_GO_MS = 30000;
 export const START_MS = 10 * 60 * 1000;
 export const WAITS_MS = 15000;
 export const QUIET_MS = 10000;
+// How often a wait says how far the start is.
+const SAY_MS = 10000;
 export const AGAIN_S = 30;
 
 // The options of `cut0 serve` that `cut0 service install` keeps, as serve takes them: folders and
@@ -347,11 +349,14 @@ const sizeOf = (file) => { try { return fs.statSync(file).size; } catch { return
 
 // Wait until the cut0 launchd started has this data folder and answers on its port. Returns
 // { ok: true }, or { ok: false, why } as soon as it is plain that it will not.
-async function cameUp({ load, uid, probe, holder, everyMs, startMs, waitsMs, quietMs, say, stopped = () => false }, { dataDir, port, from }) {
+async function cameUp({ load, uid, probe, holder, everyMs, startMs, waitsMs, quietMs, sayMs = SAY_MS, say, stopped = () => false }, { dataDir, port, from }) {
   const log = path.join(dataDir, LOG_NAME);
   const t0 = Date.now();
   let seen = t0;
-  let told = false;
+  let told = t0;
+  // How far it is (start-progress.mjs), and when that last changed: one that goes on is waited for.
+  let doing = null;
+  let moved = t0;
   for (;;) {
     const [l, who] = [await loadedState(load, uid), await holder(dataDir).catch(() => null)];
     const its = !!who && (l.pid ? who.pid === l.pid : who.service === true);
@@ -363,13 +368,14 @@ async function cameUp({ load, uid, probe, holder, everyMs, startMs, waitsMs, qui
     const now = Date.now();
     if (its) seen = now;
     if (said?.what === 'waits' && now - t0 >= waitsMs) return { ok: false, why: said.why };
-    if (now - t0 >= startMs) return { ok: false, why: `it did not answer on port ${port} within ${Math.round(startMs / 60000)} minutes.` };
+    if (its && who.doing && who.doing !== doing) { doing = who.doing; moved = now; }
+    if (now - moved >= startMs) return { ok: false, why: `it did not answer on port ${port} within ${Math.round(startMs / 60000)} minutes.` };
     if (said?.what !== 'waits' && now - seen >= quietMs) {
       // The last line it wrote before a trace, when it ended without a word of its own.
       const last = readEnd(log, from).split('\n').map((x) => x.trim()).filter((x) => x && !/^(at |\^|Node\.js v|node:|file:|throw )/.test(x)).pop();
       return { ok: false, why: `${l.running ? `it did not answer on port ${port}` : 'it ended before it was up'}${last ? `. The last line of its log: ${last.replace(/#code=\S+/g, '#code=...').slice(0, 300)}` : ', and its log says nothing'}` };
     }
-    if (its && !told && now - t0 >= 10000) { told = true; say('cut0 has started and is reading its whole log. This waits for it.'); }
+    if (its && now - told >= sayMs && (told === t0 || doing)) { say(`${told === t0 ? 'cut0 has started and reads its whole log first. This waits for it. ' : ''}${doing ?? ''}`.trim()); told = now; }
     await sleep(everyMs);
   }
 }
@@ -399,7 +405,7 @@ export async function install(o = {}) {
 async function installing(o, { holdData, letGoData }) {
   needs(o, ['agentsDir', 'load', 'uid', 'dataDir', 'port', 'checks', 'probe']);
   const { load, uid, port, probe, holder = folderHolder, say = () => {} } = o;
-  const { letGoMs = LET_GO_MS, startMs = START_MS, waitsMs = WAITS_MS, quietMs = QUIET_MS, everyMs = 250 } = o;
+  const { letGoMs = LET_GO_MS, startMs = START_MS, waitsMs = WAITS_MS, quietMs = QUIET_MS, sayMs = SAY_MS, everyMs = 250 } = o;
   const node = await lastingNode(o.node ?? process.execPath);
   const cli = o.cli ?? CLI;
   const agentsDir = path.resolve(o.agentsDir);
@@ -442,7 +448,7 @@ async function installing(o, { holdData, letGoData }) {
   for (const dir of String(vars.PATH ?? '').split(':').filter((p) => p.startsWith('/'))) try { if ((await fsp.stat(dir)).isDirectory()) kept.push(dir); } catch { /* gone since */ }
   const pathVar = o.pathVar ?? await servicePath({ node, agent: options.agent ?? null, before: kept, ...(o.which ? { which: o.which } : {}), ...(o.env?.PATH ? { shellPath: o.env.PATH } : {}) });
   const text = agentText({ node, cli, repo: o.repo ?? REPO, port, dataDir, serveArgs, pathVar, env });
-  const look = { load, uid, probe, holder, everyMs, startMs, waitsMs, quietMs, say };
+  const look = { load, uid, probe, holder, everyMs, startMs, waitsMs, quietMs, sayMs, say };
 
   const write = async (what) => {
     const tmp = `${was.file}.part-${process.pid}`;
@@ -591,7 +597,7 @@ export async function status(o = {}) {
     else if (who && !its && launchd.asked) lines.push(`cut0 is ${who.state === 'starting' ? 'starting' : `answering${who.port ? ` on port ${who.port}` : ''}`}, started by hand${n}.${was.ours ? ' The service cannot start while that one has the data folder.' : ''}`);
     else if (on === 'cut0') lines.push(who ? `cut0 is answering on port ${port}.` : `A cut0 with ${dataDir ? 'another data folder' : 'its own data folder'} is answering on port ${port}${was.ours ? ', so this one cannot start there' : ''}.`);
     else if (on === 'other') lines.push(`Another program is answering on port ${port}, not cut0.`);
-    else if (its && who.state === 'starting') lines.push('cut0 is still starting: it reads its log first.');
+    else if (its && who.state === 'starting') lines.push(`cut0 is still starting: it reads its log first. ${who.doing ?? ''}`.trim());
     else lines.push(`Nothing is answering on port ${port}.${was.ours && launchd.loaded && !reason ? ` See ${log} for why.` : ''}`);
   }
   return {

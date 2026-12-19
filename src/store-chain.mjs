@@ -17,7 +17,7 @@ import { applyVersionResults } from './version-results-store.mjs';
 import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
 import { applyAssetLabels } from './clip-labels-store.mjs';
-import { COLS, ZERO, VIEWS, VIEW_INDEXES, VIEW_TABLES, SCHEMA_HASH } from './store-schema.mjs';
+import { COLS, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
 const CHECKPOINT_VERSION = 1;
@@ -311,20 +311,25 @@ export function chainPayload(text) {
   try { const p = JSON.parse(text); return p && typeof p === 'object' && HEX64.test(p.digest) ? p : null; } catch { return null; }
 }
 
+// How many events are read between two looks at how far it is (onStep, start-progress.mjs).
+const STEP_ROWS = 2048;
+
 // Check every event's hash against the one before it. Returns { ok, events, head, keyed, verified, dvStart } or failure.
 //
 // When a new chain was begun after a key was lost, the newest event of kind "chain" is its first.
 // The hashes of the events before it cannot be checked any more, as the key they were made with is
 // gone, so they are checked against the digest that event holds of all of them; it is itself under
 // the present key, like everything after it. since: the id of that event, when there is one.
-export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = false, initialDataVersion = null } = {}) {
+export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = false, initialDataVersion = null, onStep = null } = {}) {
   const turn = db.prepare("SELECT id FROM events WHERE kind = 'chain' ORDER BY id DESC LIMIT 1").get()?.id ?? null;
   if (incremental && turn !== null && turn > verified.id) incremental = false;
   const before = turn !== null && !incremental ? crypto.createHash('sha256') : null;
   const dvStart = incremental ? initialDataVersion : db.prepare('PRAGMA data_version').get().data_version;
   let { id: n, hash: prev, keyed } = incremental ? verified : { id: 0, hash: ZERO, keyed: false };
+  const total = onStep ? db.prepare('SELECT max(id) AS n FROM events').get().n ?? 0 : 0;
   for (const row of verifyStmt.iterate(n)) {
     n++;
+    if (onStep && n % STEP_ROWS === 0) onStep('check', n, total);
     const rowId = row[0];
     const schema = row[2];
     const rowPrev = row[17];
@@ -353,9 +358,10 @@ export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = f
 }
 
 // An order-free digest of each view table: its row count and a sum of row hashes.
-export function viewDigests(db) {
+export function viewDigests(db, onStep = null) {
   const out = {};
-  for (const t of VIEW_TABLES) {
+  for (const [i, t] of VIEW_TABLES.entries()) {
+    onStep?.('compare', i + 1, VIEW_TABLES.length);
     let sum = 0n;
     let n = 0;
     const stmt = db.prepare(`SELECT * FROM ${t}`);
@@ -479,7 +485,7 @@ export function prepApply(db) {
     mediaGet: db.prepare('SELECT data FROM media WHERE post = ? AND n = ?'),
     postSupersede: db.prepare('UPDATE posts SET superseded_by = ? WHERE id = ?'),
     answer: db.prepare('INSERT INTO answers (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)'),
-    comment: db.prepare('INSERT INTO comments (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)'),
+    comment: db.prepare('INSERT INTO post_comments (event, post, time, author, data) VALUES (?, ?, ?, ?, ?)'),
     checkpoint: db.prepare('INSERT INTO checkpoints (event, lane, time, data) VALUES (?, ?, ?, ?)'),
     laneCheckpoint: db.prepare('UPDATE lanes SET checkpoint = ? WHERE name = ?'),
     laneCursor: db.prepare('UPDATE lanes SET cursor = ? WHERE name = ?'),
@@ -712,22 +718,26 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
 }
 
 // Drop every view, create them again, replay the whole log, build secondary indexes, and return fresh vq.
-export function rebuildAllViews(db, allEventsStmt) {
+export function rebuildAllViews(db, allEventsStmt, onStep = null) {
   for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
   db.exec(VIEWS);
   const vq = prepApply(db);
   const lastWorked = new Map();
-  for (const ev of allEventsStmt.iterate()) applyEvent(db, vq, ev, lastWorked);
+  const total = onStep ? db.prepare('SELECT max(id) AS n FROM events').get().n ?? 0 : 0;
+  for (const ev of allEventsStmt.iterate()) {
+    applyEvent(db, vq, ev, lastWorked);
+    if (onStep && ev.id % STEP_ROWS === 0) onStep('build', ev.id, total);
+  }
   for (const [id, time] of lastWorked) vq.touchProject.run(time, time, id);
-  db.exec(VIEW_INDEXES);
+  makeIndexes(db, onStep);
   return vq;
 }
 
 // Rebuild every view from the log and report which tables differed from before, plus new digest hash.
-export function rebuildViews(db, rebuildFn) {
-  const before = viewDigests(db);
+export function rebuildViews(db, rebuildFn, onStep = null) {
+  const before = viewDigests(db, onStep);
   rebuildFn();
-  const after = viewDigests(db);
+  const after = viewDigests(db, onStep);
   return {
     changed: VIEW_TABLES.filter((t) => before[t] !== after[t]),
     digestHash: sha256(JSON.stringify(VIEW_TABLES.map((t) => [t, after[t]]))),

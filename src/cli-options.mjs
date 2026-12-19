@@ -9,7 +9,7 @@ const words = (s) => s.split(' ').filter(Boolean);
 // words: how many words it takes beyond its name. sub: the commands within it.
 const takes = ({ values = '', lists = '', flags = '', maybe = '', count = 0, sub = null } = {}) => ({ values: words(values), lists: words(lists), flags: words(flags), maybe: words(maybe), count, sub });
 // What every command takes that asks the daemon.
-const asks = ({ values = '', flags = '', ...rest } = {}) => takes({ values: `${values} api token data keys`, flags: `${flags} json`, ...rest });
+const asks = ({ values = '', flags = '', ...rest } = {}) => takes({ values: `${values} api port token data keys`, flags: `${flags} json`, ...rest });
 
 const SERVE = { values: 'data port keys board cache backups claude-projects claude-skip separate load-limit qos agent-model max-runs separate-device agent', lists: 'footage notes', flags: 'remux-hevc accept-log verify-full new' };
 const MINT = 'lane scopes model role title goal project scene thread';
@@ -41,7 +41,7 @@ export const COMMANDS = {
   find: asks({ values: 'project type scene topics part', lists: 'phrasing', count: Infinity }),
   brief: asks({ values: 'project scene topics part' }),
   read: asks({ count: 1 }),
-  md: takes({ values: 'project out api token data keys' }),
+  md: takes({ values: 'project out api port token data keys' }),
   propose: asks({ values: 'project file' }),
   post: asks({ values: 'file' }),
   inbox: asks({ values: 'after' }),
@@ -98,5 +98,6 @@ export function optionsLine(a) {
   const bare = c.values.find((k) => a[k] === true) ?? c.lists.find((k) => a[k].includes(true));
   if (bare) return `--${bare} needs a value.`;
   if (a.port !== undefined && !(/^\d+$/.test(a.port) && Number(a.port) <= 65535)) return `--port ${a.port} is not a port: give a number from 1 to 65535.`;
+  if (a.port !== undefined && a.api !== undefined) return '--api and --port both say where cut0 is. Give one of them.';
   return null;
 }

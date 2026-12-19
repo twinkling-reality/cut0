@@ -12,6 +12,7 @@ import { startTestDaemon, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
 import { lostKey, lookAtLog } from '../src/new-chain.mjs';
+import { newerLog } from '../src/log-check.mjs';
 import { openElsewhere } from '../src/in-use.mjs';
 import { defaultKeyDir, readKey } from '../src/key-folder.mjs';
 
@@ -138,7 +139,9 @@ test('a log an earlier cut0 was made to accept with no key: refused at every sta
   const key = readKey(w.own('one'));
   assert.equal((await w.lost('one', { start: true })).code, 0);
   assert.ok(readKey(w.own('one')).equals(key), 'the key that is there is kept');
-  for (let i = 0; i < 2; i++) await w.run('one', { look: (d) => assert.equal(d.store.head().id, head.id + 1) });
+  // The new chain, and at the first start after it that an older cut0 cannot read this log.
+  for (let i = 0; i < 2; i++) await w.run('one', { look: (d) => assert.equal(d.store.head().id, head.id + 2) });
+  assert.match(newerLog(w.db('one'), { format: 1 }), /in format 2/);
 });
 
 test('not lost: whole here, in another folder, or the log was changed; a new chain is started in none of these', async () => {

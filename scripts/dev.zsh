@@ -24,6 +24,11 @@ starting() {
   [[ -n $pid && -z $(pids) ]] && ps -o command= -p $pid | grep -q "cut0.mjs serve --port $PORT " && print $pid
 }
 
+# What process $1 is at and how far, as it says in that note (src/start-progress.mjs), and whether it
+# says there that it is up. A note another process left says nothing of this one.
+doing() { sed -n "s/^{\"pid\":$1,.*\"doing\":\"\([^\"]*\)\".*/\1/p" $DATA/running.json 2>/dev/null }
+is_up() { grep -q "^{\"pid\":$1,.*\"state\":\"up\"" $DATA/running.json 2>/dev/null }
+
 # What this start has written to the log, and nothing from before it.
 fresh() { tail -c +$((FROM + 1)) $LOG 2>/dev/null }
 
@@ -60,15 +65,32 @@ case $1 in
     fi
     if ! { mkdir -p $DATA && chmod 700 $DATA } 2>/dev/null; then print "cut0 cannot make its data folder at $DATA. Name one you can write to: CUT0_DATA=<folder> zsh scripts/dev.zsh start"; exit 1; fi
     FROM=$(stat -f %z $LOG 2>/dev/null || print 0)
-    nohup nice -n 10 node $REPO/bin/cut0.mjs serve --port $PORT --data $DATA "$@" >> $LOG 2>&1 &
-    STARTED=$!
-    disown
-    for i in {1..100}; do
-      if fresh | grep -q ' open the board: '; then print "up on http://localhost:$PORT (data in $DATA)"; open_it; exit 0; fi
+    STARTED=$(starting)
+    if [[ -n $STARTED ]]; then
+      print "cut0 is starting already (pid $STARTED). This waits for it."
+    else
+      nohup nice -n 10 node $REPO/bin/cut0.mjs serve --port $PORT --data $DATA "$@" >> $LOG 2>&1 &
+      STARTED=$!
+      disown
+    fi
+    # It is waited for as long as it goes on, which a first start after an update can do for a while. It
+    # goes on when what it says changes, or the time the processor gave it.
+    WAS= TOLD= SAID=0 STILL=$SECONDS
+    while true; do
+      if fresh | grep -q ' open the board: ' || is_up $STARTED; then print "up on http://localhost:$PORT (data in $DATA)"; open_it; exit 0; fi
       if ! kill -0 $STARTED 2>/dev/null; then WHY=$(fresh | grep -v '^ *at ' | grep . | tail -1); print "cut0 did not start. ${WHY#cut0 did not start. }"; print "its log is $LOG"; exit 1; fi
+      DOING=$(doing $STARTED)
+      NOW="$DOING $(ps -o time= -p $STARTED 2>/dev/null)"
+      if [[ $NOW != $WAS ]]; then WAS=$NOW; STILL=$SECONDS; fi
+      if (( SECONDS - STILL >= 60 )); then
+        print "cut0 is still starting (pid $STARTED), and has not gone on for a minute: something may hold its disk or its files. It is left to go on. zsh scripts/dev.zsh status says when it is up, and $LOG what it does"; exit 1
+      fi
+      if [[ -n $DOING && $DOING != $TOLD ]] && [[ -z $TOLD || $((SECONDS - SAID)) -ge 5 ]]; then
+        [[ -z $TOLD ]] && print "cut0 reads its log before it opens the board. This waits for it."
+        print "  $DOING"; TOLD=$DOING; SAID=$SECONDS
+      fi
       sleep 0.1
-    done
-    print "cut0 is still starting: it checks its whole log after an unclean stop. zsh scripts/dev.zsh status says when it is up, and $LOG what it does"; exit 1 ;;
+    done ;;
   stop)
     # Its port goes first and its database last, so the process is what is waited for.
     ON=($(pids) $(starting))
@@ -80,7 +102,7 @@ case $1 in
     done
     print "cut0 is still stopping (pid $ON). Run this again in a moment"; exit 1 ;;
   status)
-    if [[ -n $(pids) ]]; then print "up on http://localhost:$PORT (pid $(pids))"; elif [[ -n $(starting) ]]; then print "starting (pid $(starting)); $LOG says what it does"; else print "down"; fi ;;
+    if [[ -n $(pids) ]]; then print "up on http://localhost:$PORT (pid $(pids))"; elif ON=$(starting); [[ -n $ON ]]; then print "starting (pid $ON). ${"$(doing $ON)":-$LOG says what it does}"; else print "down"; fi ;;
   *)
     print "usage: zsh scripts/dev.zsh start [--footage <dir>]... | stop | status"; exit 1 ;;
 esac

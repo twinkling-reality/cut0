@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS, optionsLine, parse } from '../src/cli-options.mjs';
-import { Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, notSent, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
+import { Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, notSent, keyLine, holderOf, notThere, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
@@ -86,7 +86,8 @@ const USAGE = `usage: cut0 <command> [options]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
   Every command but serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
-  daemon at --api (by default on the port the cut0 of --data <dir> last started on, else http://127.0.0.1:4756) with the token in
+  daemon at --api or on --port, or to the one that runs on --data <dir>, and to no other when one of these is given (by
+  default where the cut0 of the usual data folder last started, else http://127.0.0.1:4756), with the token in
   CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, import-board and import-fcp use
   the lead's token from --data <dir>/lead.token when neither is given.
   The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
@@ -117,11 +118,34 @@ async function ownPort(a) {
   return has.port ?? (keys && lastPort(keys));
 }
 
+// A cut0 that is still starting on this data folder answers nothing yet, and is not to be started.
+async function notStarting(a) {
+  const has = await holderOf(dataOf(a)).catch(() => null);
+  if (has?.state === 'starting' && !has.port) throw new Said(notThere(has, { data: dataOf(a) }), 1);
+}
+
+// Where the daemon is: --api, --port or where the cut0 of the --data folder runs; with none of them
+// CUT0_API, else where the usual data folder's cut0 runs, or last started. A command that was told which
+// cut0 to ask asks that one or none: what runs on another folder or port holds other films.
 async function apiOf(a) {
   if (typeof a.api === 'string') return a.api;
+  const port = a.port === undefined ? null : Number(a.port);
+  if (typeof a.data === 'string') {
+    const dir = dataOf(a);
+    const has = await holderOf(dir).catch(() => undefined);
+    if (has !== undefined) {
+      const at = await ownPort(a);
+      if (!at) throw new Said(notThere(has, { data: dir, port: port ?? lastPort(await keysOf(a) ?? '') }), 1);
+      if (port && port !== at) throw new Said(`The cut0 of the data folder ${dir} runs on port ${at}, not on ${port}. Nothing was asked of either.`);
+      return `http://127.0.0.1:${at}`;
+    }
+  }
+  if (port) return `http://127.0.0.1:${port}`;
   if (!process.env.CUT0_API) {
     const keys = await keysOf(a);
-    const port = await ownPort(a) ?? (keys && lastPort(keys));
+    const at = await ownPort(a);
+    if (!at) await notStarting(a);
+    const port = at ?? (keys && lastPort(keys));
     if (port) return `http://127.0.0.1:${port}`;
   }
   return process.env.CUT0_API || 'http://127.0.0.1:4756';
@@ -538,6 +562,7 @@ async function main(argv) {
     case 'board-link': {
       const keys = await keysOf(a);
       if (!keys) { console.error(`no data folder at ${dataOf(a)}: give --data, or start cut0 serve first`); return 2; }
+      await notStarting(a);
       const f = path.join(keys, 'board-link');
       if (!fs.existsSync(f)) { console.error('no board link yet: start cut0 serve, which writes one'); return 2; }
       // A link is only good while the cut0 that wrote it runs: the next start writes another.

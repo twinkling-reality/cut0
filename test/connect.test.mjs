@@ -121,7 +121,7 @@ test('connect refuses a project that does not exist, and needs the lead token', 
   assert.equal(r.code, 2);
   assert.match(r.stderr, /does not exist/);
   assert.ok(!d.store.tokens().some((t) => t.lane === 'ghost'));
-  const none = await cli(['connect', '--lane', 'ghost2', '--data', path.join(dir, 'no-data')]);
+  const none = await cli(['connect', '--lane', 'ghost2', '--data', path.join(dir, 'no-data'), '--api', d.api]);
   assert.equal(none.code, 2);
   assert.equal(none.stdout, '');
 });

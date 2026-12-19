@@ -43,6 +43,7 @@ import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
 import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
+import { formatOf, noteFormat } from './log-format.mjs';
 import { saidWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
@@ -86,10 +87,12 @@ export function autoKey(p) {
 // SHA-256 (schema 1). keyDir: private key folder where the HMAC-signed startup checkpoint lives.
 // verifyFull: bypass the authenticated startup checkpoint and run full DDL/chain/view checks.
 // onHead(head) is called after each commit that moved the log head; when it throws the write stands, log
+// is told, and it is called again later. onStep(what, done, total): how far it is when all of the log
+// is read (start-progress.mjs). now: the clock owner challenges expire by (tests move it). activityBytes: each lane's share of the activity log, unless its budget
 // gives one; activityTotal: what the whole activity log holds.
 export function openStore(file, {
   key = null, keyDir = null, verifyFull = false, expectedHead = undefined, requireHead = false,
-  onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false,
+  onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false, onStep = null,
 } = {}) {
   const hmacKey = key ? crypto.createSecretKey(key) : null;
   let realKeyDir = null;
@@ -111,7 +114,7 @@ export function openStore(file, {
   if (!fastCp) {
     // Remove any stale or invalid checkpoint before full initialization so it can never validate a tampered DB.
     if (cpFile) removeCheckpoint(cpFile);
-    stale = ensureSchema(db);
+    stale = ensureSchema(db, onStep);
   }
 
   const fastPath = fastCp !== null;
@@ -144,7 +147,7 @@ export function openStore(file, {
     postByKey: db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?'),
     mediaRows: db.prepare('SELECT n, data FROM media WHERE post = ? ORDER BY n'),
     answersOf: db.prepare('SELECT * FROM answers WHERE post = ? ORDER BY event'),
-    commentsOf: db.prepare('SELECT * FROM comments WHERE post = ? ORDER BY event'),
+    commentsOf: db.prepare('SELECT * FROM post_comments WHERE post = ? ORDER BY event'),
     laneRow: db.prepare('SELECT * FROM lanes WHERE name = ?'),
     hold: db.prepare('SELECT * FROM holds WHERE key = ?'),
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
@@ -228,20 +231,53 @@ export function openStore(file, {
     loadAuth();
     reread = false;
   }
+  // An older cut0 started on this data folder by mistake, beside this one, makes the tables and
+  // triggers again in its own shape before it finds its port taken. SQLite counts every such change:
+  // a count that did not come from here means the tables are made again, from the log, as they are at a
+  // start. Asked before a write and before each request (daemon.mjs).
+  const tableCount = db.prepare('PRAGMA schema_version');
+  const tablesNow = () => tableCount.get().schema_version;
+  let tablesAt = tablesNow();
+  // Moves only with what another program, or another part of this one, writes.
+  const writeCount = db.prepare('PRAGMA data_version');
+  let othersAt = writeCount.get().data_version;
+  let making = false;
+  let told = null;
+  function keepTables() {
+    if (depth || making || closed || db.isTransaction || tablesNow() === tablesAt) return;
+    const others = writeCount.get().data_version;
+    if (others === othersAt) { tablesAt = tablesNow(); return; }
+    making = true;
+    try {
+      if (told !== tablesNow()) log('Something else made the tables of this data folder again while cut0 was running, perhaps an older cut0 started on it. They are built from the log again now, and nothing is lost. If another cut0 still runs on this folder, stop it.');
+      told = tablesNow();
+      viewsVerified = false;
+      // All of the log, as at a start: what reached for the tables may have reached for the events too.
+      if (!verifyChain().ok && !asItIs) { tablesAt = tablesNow(); return; }
+      ensureSchema(db);
+      readAgain();
+      store.rebuild();
+      othersAt = others;
+    } finally { making = false; }
+  }
   const UNDONE = 'SQLite undid this write before it was done, as on a full disk: nothing of it was kept';
   function tx(fn) {
     if (depth) return fn();
     if (reread) readAgain();
+    keepTables();
     // Something else wrote to the log: whether it is still whole is asked before anything is added.
     if ((q.head.get()?.id ?? 0) !== head.id) verifyChain({ incremental: true });
     db.exec('BEGIN IMMEDIATE');
     depth++;
     const before = head;
+    const ours = making || tablesNow() === tablesAt;
     let out;
     try {
       out = fn();
       if (!db.isTransaction) throw new Error(UNDONE);
+      const tables = tablesNow();
       db.exec('COMMIT');
+      if (ours) tablesAt = tables;
     } catch (e) {
       head = before;
       moved = false;
@@ -284,6 +320,9 @@ export function openStore(file, {
     if (!db.isTransaction) throw new Error(UNDONE);
     if (broken && !asItIs) throw new Refusal({ field: 'log', code: 'log-broken', fix: `not saved: ${broken.line}` }, 503);
     const watch = env.type === 'agent' ? (relays ??= relayGuard(store)).before(env, kind, payload) : null;
+    // One that an older cut0 would read wrongly: the log says first that it holds such events.
+    const format = formatOf(kind, env.type, payload);
+    if (format > 1) noteFormat(db, append, { format });
     const id = head.id + 1;
     const time = env.time ?? new Date().toISOString();
     const ref = typeof env.ref === 'function' ? env.ref(id) : env.ref ?? null;
@@ -536,7 +575,7 @@ export function openStore(file, {
   // log that does not hold together, unless the owner took it as it is (asItIs, --accept-log).
   let broken = null;
   function verifyChain({ incremental = false } = {}) {
-    const res = verifyChainRows(db, q.verifyRows, hmacKey, verified, { incremental, initialDataVersion });
+    const res = verifyChainRows(db, q.verifyRows, hmacKey, verified, { incremental, initialDataVersion, onStep });
     if (!res.ok) {
       chainVerified = false;
       viewsVerified = false;
@@ -879,6 +918,7 @@ export function openStore(file, {
     hasHolds: () => auth.holds.all.size > 0,
     hasPasskey: () => auth.passkey,
     verifyChain,
+    keepTables,
     logTrouble: () => broken,
     head: () => ({ ...head }),
 
@@ -1869,12 +1909,12 @@ export function openStore(file, {
 
     snapshot() { return snapshotViews(db); },
     rebuild() {
-      tx(() => { vq = rebuildAllViews(db, q.allEvents); });
+      tx(() => { vq = rebuildAllViews(db, q.allEvents, onStep); });
       viewsVerified = true;
     },
     viewDigests() { return computeViewDigests(db); },
     rebuildViews() {
-      const { changed, digestHash } = rebuildViewsDiff(db, () => store.rebuild());
+      const { changed, digestHash } = rebuildViewsDiff(db, () => store.rebuild(), onStep);
       cachedViewDigestsHash = digestHash;
       cachedViewDigestsAt = head.hash;
       return { changed };
@@ -1889,6 +1929,7 @@ export function openStore(file, {
       if (closed || !hmacKey || !realKeyDir || !cpFile || file === ':memory:' || !chainVerified || !viewsVerified || checkpointBlocked) {
         return { ok: false };
       }
+      if (tablesNow() !== tablesAt) return { ok: false };
       const res = writeCleanCheckpoint({
         db, file, realKeyDir, cpFile, headStmt: q.head, head, verified, hmacKey,
         initialDataVersion, cachedViewDigestsHash, cachedViewDigestsAt,
@@ -1908,7 +1949,7 @@ export function openStore(file, {
       if (closed) return;
       try { store.activity?.flush?.(); } catch { /* db closing */ }
       if (headLate) keepHead();
-      const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked;
+      const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked && tablesNow() === tablesAt;
       closed = true;
       closeWithCheckpoint({
         db, file, realKeyDir, cpFile, headStmt: q.head, head, verified, hmacKey,

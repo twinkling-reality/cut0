@@ -90,7 +90,9 @@ import { closeVisualWorkers } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
 import { createStillsSentViews } from './stills-sent.mjs';
 import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } from './key-folder.mjs';
-import { chainBreak, noteFormat } from './log-check.mjs';
+import { chainBreak } from './log-check.mjs';
+import { noteFormatAtStart } from './log-format.mjs';
+import { startMeter } from './start-progress.mjs';
 import { startUpkeep } from './upkeep.mjs';
 
 export { defaultKeyDir };
@@ -209,7 +211,7 @@ export function boardFolder(dir, own) {
 // data folder, and one data folder per key folder.
 export const startDaemon = (opts = {}) => startHeld(opts, start);
 
-async function start(opts, hold) {
+async function start(opts, hold, say = () => {}) {
   process.umask(0o077);
   const dataDir = path.resolve(opts.dataDir);
   // Held before its log and its key folder are looked at; one that is not there yet, once it is made.
@@ -252,7 +254,10 @@ async function start(opts, hold) {
   const keptHead = !fresh && !opts.acceptLog ? readHeadFile(headFile) : null;
   let stream = null;
   let versionResults = null;
+  // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
+  let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
   const store = openStore(path.join(realData, 'cut0.db'), {
+    onStep: (...a) => meter?.step(...a),
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
     onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); } },
@@ -308,11 +313,14 @@ async function start(opts, hold) {
       if (opts.seed !== false) seedConcepts(store, { log });
     }
     store.wentBack(keys.done(log, { whole: chain.ok, back }));
-    noteFormat(store);
+    // On a full disk the next start notes it.
+    try { noteFormatAtStart(store); } catch (e) { if (!diskFull(e)) throw e; }
   } catch (e) {
     store.close();
     throw e;
   }
+  meter.end();
+  meter = null;
   const extractor = createExtractor({
     binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}),
@@ -1072,10 +1080,15 @@ async function start(opts, hold) {
   try {
     // Nothing a request holds may end cut0: what handler could not answer is answered here, and the
     // line names the kind of fault alone, never the request's words.
-    const answer = (req, res) => handler(req, res).catch((e) => {
-      try { log(`cut0 could not answer a request: ${e?.name} ${e?.code ?? ''}`.trim()); } catch { /* the answer comes first */ }
-      try { if (res.headersSent) res.destroy(); else sendJson(res, 500, { error: 'server error' }); } catch { res.destroy(); }
-    });
+    const answer = (req, res) => {
+      // An older cut0 started beside this one may have made the tables again (store.mjs). One that is
+      // still at it is looked at again at the next request.
+      try { store.keepTables(); } catch (e) { log(`the tables could not be built again yet: ${e.message}`); }
+      return handler(req, res).catch((e) => {
+        try { log(`cut0 could not answer a request: ${e?.name} ${e?.code ?? ''}`.trim()); } catch { /* the answer comes first */ }
+        try { if (res.headersSent) res.destroy(); else sendJson(res, 500, { error: 'server error' }); } catch { res.destroy(); }
+      });
+    };
     for (const s of servers) s.on('request', answer);
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }

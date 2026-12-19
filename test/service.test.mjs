@@ -299,6 +299,30 @@ test('when launchd does not load it, or cut0 does not come up, the install fails
   assert.equal(lastSaid(path.join(w.data, 'daemon.log')).why, 'an older reason.');
 });
 
+test('a start that reads a long log is waited for as long as it goes on, and says how far it is', async () => {
+  const w = world('long');
+  const t0 = Date.now();
+  let done = 0;
+  // Three times as long as a start may take that does not go on.
+  const up = () => Date.now() - t0 > 1200;
+  const holder = async (dir) => { const h = await w.l.holder(dir); return h && !up() ? { ...h, port: null, state: 'starting', doing: `It checks that its log is whole: ${done += 10} of 90,000 events.` } : h; };
+  const said = [];
+  const probe = async (port) => ({ state: w.l.loaded && up() && w.l.runs?.port === port ? 'cut0' : 'free' });
+  const r = await w.install({ holder, probe, sayMs: 100, say: (l) => said.push(l) });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  assert.match(said[0], /^cut0 has started and reads its whole log first\. This waits for it\. It checks that its log is whole: \d+ of 90,000 events\.$/);
+  assert.ok(said.length >= 4 && said.length <= 13, said.join('\n'));
+  for (const l of said.slice(1)) assert.match(l, /^It checks that its log is whole: \d+ of 90,000 events\.$/);
+  const look = await status({ ...w.base, port: 4902, probe: async () => ({ state: 'free' }), holder: async () => ({ pid: 77, port: null, state: 'starting', service: true, doing: 'It compares its tables with its log: 3 of 60 tables.' }) });
+  assert.match(look.lines.join('\n'), /\ncut0 is still starting: it reads its log first\. It compares its tables with its log: 3 of 60 tables\.$/);
+  // One that says the same for longer than that does not go on.
+  const still = world('still');
+  const stands = async (dir) => { const h = await still.l.holder(dir); return h && { ...h, port: null, state: 'starting', doing: 'It checks that its log is whole: 10 of 90,000 events.' }; };
+  const no = await still.install({ holder: stands, probe: async () => ({ state: 'free' }) });
+  assert.equal(no.code, 1);
+  assert.match(no.lines.join('\n'), /it did not answer on port 4902 within/);
+});
+
 test('installed again, what is not named is kept, and another data folder has to be named', () => {
   const usual = { dataDir: '/made/usual', port: 4910 };
   assert.deepEqual(planInstall({ usual }), { dataDir: '/made/usual', port: 4910, serveArgs: [], lines: [] });

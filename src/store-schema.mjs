@@ -7,6 +7,7 @@ import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.
 import { CALLS } from './activity.mjs';
 import { MOMENT_SEARCH } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES } from './learning.mjs';
+import { LOG_FORMAT } from './log-format.mjs';
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES } from './roles.mjs';
 import { SCENE_KINDS, SCENE_VIEWS, SCENE_TABLES } from './scenes.mjs';
@@ -26,6 +27,7 @@ export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 export const STEP_EXTRACTORS = ['cut0.fcp-library'];
+// log_format: the log holds from here on what older versions would read wrongly (log-format.mjs).
 // chain: a new chain begun after the key of the old one was lost (new-chain.mjs).
 export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon];
 export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
@@ -125,7 +127,7 @@ CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, event INTEGER NOT NULL, t
 CREATE UNIQUE INDEX IF NOT EXISTS posts_lane_key ON posts (lane, key);
 CREATE TABLE IF NOT EXISTS media (post TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (post, n));
 CREATE TABLE IF NOT EXISTS answers (event INTEGER PRIMARY KEY, post TEXT NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS comments (event INTEGER PRIMARY KEY, post TEXT NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS post_comments (event INTEGER PRIMARY KEY, post TEXT NOT NULL, time TEXT NOT NULL, author TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lanes (name TEXT PRIMARY KEY, first_time TEXT NOT NULL, last_time TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, checkpoint INTEGER);
 CREATE TABLE IF NOT EXISTS checkpoints (event INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, author TEXT NOT NULL,
@@ -173,7 +175,13 @@ CREATE INDEX IF NOT EXISTS claims_proj_live_event ON claims (project, event) WHE
 CREATE INDEX IF NOT EXISTS claims_proj_pred_live ON claims (project, predicate, event) WHERE superseded_by IS NULL AND status <> 'rejected';
 CREATE INDEX IF NOT EXISTS checkpoints_lane_event ON checkpoints (lane, event);
 CREATE INDEX IF NOT EXISTS events_chain ON events (id) WHERE kind = 'chain';
+CREATE INDEX IF NOT EXISTS events_format ON events (id) WHERE kind = 'log_format';
 `;
+const EACH_INDEX = VIEW_INDEXES.split(';\n').filter((x) => x.trim());
+// Over a long log one of them can take a while when it is not there yet (onStep, start-progress.mjs).
+export function makeIndexes(db, onStep = null) {
+  EACH_INDEX.forEach((sql, i) => { onStep?.('order', i + 1, EACH_INDEX.length); db.exec(sql); });
+}
 export const CALLS_INDEXES = "CREATE INDEX IF NOT EXISTS calls_run_starts ON calls (project, time) WHERE via = 'runner' AND tool = 'run_start';";
 
 // Jobs: what the worker does next. Each job uses one resource (the video encoder, video decoding,
@@ -280,9 +288,7 @@ export const planOf = (kind, data = null) => {
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
-
-export const LOG_FORMAT = 1;
+  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   log_format: LOG_FORMAT,
@@ -355,7 +361,7 @@ export function syncTriggers(db, text = SCHEMA) {
 }
 
 // Ensure all tables, views, triggers, and migrations exist. Returns true if views must be rebuilt.
-export function ensureSchema(db) {
+export function ensureSchema(db, onStep = null) {
   let stale = false;
   db.exec('PRAGMA journal_mode = WAL');
   db.exec(SCHEMA);
@@ -373,6 +379,9 @@ export function ensureSchema(db) {
   const hadPersonNames = hasTable('person_names');
   const hadPlaceNames = hasTable('place_names');
   const hadAssetLabels = hasTable('asset_labels');
+  // Their old name is kept for an older cut0 (log-format.mjs).
+  if (hasTable('comments')) db.exec('DROP TABLE IF EXISTS post_comments; ALTER TABLE comments RENAME TO post_comments');
+  const hadComments = hasTable('post_comments');
   try {
     db.exec(VIEWS);
     // Purely additive nullable columns on existing tables upgrade in place without a full log rebuild.
@@ -403,16 +412,16 @@ export function ensureSchema(db) {
       if (!hasCol('batches', 'shard')) db.exec('ALTER TABLE batches ADD COLUMN shard TEXT');
       if (!hasCol('batch_tasks', 'shard_assets')) db.exec('ALTER TABLE batch_tasks ADD COLUMN shard_assets TEXT');
     }
-    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels))) {
+    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels || !hadComments))) {
       for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
     }
-    db.exec(VIEW_INDEXES);
+    makeIndexes(db, onStep);
   } catch {
     for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
     db.exec(VIEWS);
-    db.exec(VIEW_INDEXES);
+    makeIndexes(db, onStep);
     stale = true;
   }
   db.exec(JOBS);

@@ -13,6 +13,10 @@
 // exclusive transaction on a small SQLite file of its own (LOCK_FILE) does the same.
 //
 // Who holds it is said in NOTE, in the data folder (mode 600): the process, its port once it has
+// one, and how far it is, with a line of what a long start is at (doing, start-progress.mjs). It is
+// only ever read when the folder is held, so one left by a crash is never believed, and it is the one
+// place a cut0 says which folder and process it is: whoever may read the data folder may know, and
+// nothing on the port tells it to a page or a program.
 //
 // A cut0 from before the hold takes none. Its open database is found instead (olderCut0).
 //
@@ -25,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
+import { DOING_LINE } from './start-progress.mjs';
 
 export const NOTE = 'running.json';
 export const LOCK_FILE = 'lock.db';
@@ -98,7 +103,7 @@ function noteIn(dir) {
     if (!Number.isSafeInteger(n?.pid) || n.pid < 1) return null;
     return {
       pid: n.pid, port: Number.isInteger(n.port) && n.port > 0 ? n.port : null, state: ['starting', 'up', 'stopping'].includes(n.state) ? n.state : null,
-      what: /^cut0 [a-z -]{1,20}$/.test(n.what) ? n.what : null, since: Number.isFinite(n.since) ? n.since : 0, service: n.service === true, tries: Number.isSafeInteger(n.tries) ? n.tries : 0,
+      what: /^cut0 [a-z -]{1,20}$/.test(n.what) ? n.what : null, doing: typeof n.doing === 'string' && DOING_LINE.test(n.doing) ? n.doing : null, since: Number.isFinite(n.since) ? n.since : 0, service: n.service === true, tries: Number.isSafeInteger(n.tries) ? n.tries : 0,
     };
   } catch { return null; }
 }
@@ -187,6 +192,11 @@ export async function holdFolder(dir, { service = false, what = null, keys = fal
 }
 
 // Start a daemon that holds its data folder and its key folder for as long as it runs. start(opts,
+// take, say) is the daemon's own start and resolves to the daemon; it awaits take(folder), and
+// take(folder, { keys: true }), once the folder is there and before it opens or writes anything in it,
+// and say(o) puts what it is at in their notes. Both are let go when the daemon has stopped or did not
+// start. opts.held is a hold on the data folder that the caller has already, and that is this daemon's
+// from here on.
 export async function startHeld(opts, start) {
   // The service was installed on a folder that was there. One that is gone was moved, or its disk is
   // not connected: an empty one in its place would be another record, and could hide the first.
@@ -205,8 +215,8 @@ export async function startHeld(opts, start) {
     hold.say({ tries, what: null });
   };
   try {
-    const d = await start(opts, take);
-    say({ state: 'up', port: d.port });
+    const d = await start(opts, take, say);
+    say({ state: 'up', port: d.port, doing: null });
     const stop = d.stop;
     const end = async () => { say({ state: 'stopping' }); try { return await stop(); } finally { letGo(); } };
     let ending = null;

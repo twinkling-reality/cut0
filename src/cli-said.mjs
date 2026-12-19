@@ -116,6 +116,16 @@ export function noAnswer(api, cause, { data = null } = {}) {
   return { line: `cannot reach cut0 at ${api}: ${cause === 'ECONNREFUSED' ? 'it is not running' : cause}. ${step}`, code: 1 };
 }
 
+// A command was told the data folder of the cut0 it is for, and that one cannot be asked. has is what
+// holderOf says of the folder, and port the one it last started on.
+export function notThere(has, { data, port = null }) {
+  const it = has?.older ? 'An older cut0' : 'cut0';
+  if (has?.what) return `${has.what} is at work on the data folder ${data}, so cut0 does not run on it now. Nothing was asked. Run this again when it has ended and cut0 is started.`;
+  if (has?.state === 'starting') return `cut0 is still starting on the data folder ${data}. ${has.doing ? `${has.doing} ` : ''}Nothing was asked. Run this again when it is up.`;
+  if (has) return `${it} runs on the data folder ${data}${has.pid ? ` (process ${has.pid})` : ''}, and its port cannot be told. Nothing was asked. Name it with --port.`;
+  return `No cut0 runs on the data folder ${data}, so nothing was asked. Start it: ${startStep({ port, data })}`;
+}
+
 // The line for a command that did not send the lead's key (lead-door.mjs askAsLead says why), as
 // { line, code }. data is the data folder, and named is it too when the person named it.
 export function notSent({ why, cause }, { api, data, named = null }) {
@@ -167,7 +177,7 @@ export async function beforeStart({ port, dataDir, probe, holder = holderOf, dat
     const process = has.pid ? ` (process ${has.pid})` : '';
     if (has.what) return `${has.what} is at work on this data folder${process}. Run this again when it has ended.`;
     if (has.state === 'stopping') return `${what} is still stopping on this data folder${process}. Run this again in a moment.`;
-    if (!has.port) return `${what} is already ${has.state === 'starting' ? 'starting' : 'running'} on this data folder${process}. Only one can at a time.`;
+    if (!has.port) return `${what} is already ${has.state === 'starting' ? 'starting' : 'running'} on this data folder${process}.${has.doing ? ` ${has.doing}` : ''} Only one can at a time.`;
     return `${what} is already running on ${has.port === port ? `port ${port}` : `this data folder, on port ${has.port}${process}`}. ${or(has.port)}`;
   }
   if (port === 0) return null;

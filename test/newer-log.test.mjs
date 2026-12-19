@@ -27,7 +27,7 @@ async function engine(dir, changes) {
 }
 const later = [['refusal.mjs', `export const VERSION = '${VERSION}';`, "export const VERSION = '7.8.9';"]];
 const kind = [['store-schema.mjs', "export const DAEMON_KINDS = ['chain', ", "export const DAEMON_KINDS = ['chain', 'from_later', "]];
-const format = [['store-schema.mjs', 'export const LOG_FORMAT = 1;', 'export const LOG_FORMAT = 2;']];
+const format = [['log-format.mjs', 'export const LOG_FORMAT = 2;', 'export const LOG_FORMAT = 3;'], ['log-format.mjs', "  if (kind === 'check')", "  if (kind === 'project') return 3;\n  if (kind === 'check')"]];
 
 function place(tag) {
   const dir = tempDir(`newer-${tag}`);
@@ -70,14 +70,17 @@ test('a known kind that comes to mean something else: the newer cut0 notes its f
   const w = place('format');
   const e = await engine(w.at('clone'), [...later, ...format]);
   const old = await once(w.mine());
-  const first = await once(w.theirs(e));
-  assert.equal(first.head.id, old.head.id + 1, 'one event says the format');
-  assert.equal((await once(w.theirs(e))).head.id, first.head.id, 'and only once');
-  assert.match(await message(w.mine()), /version 7\.8\.9.* events in format 2, where this cut0 reads up to 1\./);
+  assert.equal((await once(w.theirs(e))).head.id, old.head.id, 'its start alone says nothing');
+  assert.equal((await once(w.mine())).head.id, old.head.id, 'so one can go back');
+  const film = (id) => (d) => d.store.createProject(e.DAEMON, { id, title: 'Made up' });
+  const first = await once(w.theirs(e), film('one'));
+  assert.equal(first.head.id, old.head.id + 2, 'one event says the format, before the first that needs it');
+  assert.equal((await once(w.theirs(e), film('two'))).head.id, first.head.id + 1, 'and only once');
+  assert.match(await message(w.mine()), /version 7\.8\.9.* events in format 3, where this cut0 reads up to 2\./);
   // With the same number on both, it says that the number does not tell them apart.
   const same = place('same');
   const twin = await engine(same.at('clone'), format);
-  await once(same.theirs(twin));
+  await once(same.theirs(twin), (d) => d.store.createProject(twin.DAEMON, { id: 'one', title: 'Made up' }));
   assert.match(await message(same.mine()), new RegExp(`newer cut0 than this one \\(both are numbered ${VERSION.replaceAll('.', '\\.')}\\)`));
 });
 

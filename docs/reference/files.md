@@ -8,8 +8,9 @@ with mode 700 and every file in it 600. It holds:
 - `cut0.db`: the SQLite database (WAL), with the event log and the views built from it.
 - `cut0.db-wal` and `cut0.db-shm`, while cut0 runs and after a crash: SQLite's own files, with the
   newest events. They belong to `cut0.db`; never move, copy or delete one without the others.
-- `running.json`, while cut0 runs: its process, its port and how far it is (mode 600). It is removed
-  at a stop. One left by a crash is not believed, and does not stop the next start.
+- `running.json`, while cut0 runs: its process, its port and, while it starts, what it is doing and
+  how far it is (mode 600). It is removed at a stop. One left by a crash is not believed, and does not
+  stop the next start.
 - `lead.token`: the lead's token, minted at first start.
 - `chats.json`: when each lane was last heard from, and how many calls came with a token of it that has
   ended and when (mode 600, 500 lanes at the most, written at most every 5 seconds). No token.

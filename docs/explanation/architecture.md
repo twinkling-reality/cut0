@@ -27,8 +27,8 @@ new chain cannot be proven. See [When the key of the log is lost](../how-to/lost
 
 No version of cut0 rewrites an event, so a later version can write what an earlier one does not know.
 Before it opens a log, cut0 looks for events of a kind it does not know and for the log's format, a
-number that is raised when a known kind comes to mean something else and is then written into the log
-once, as an event of kind `log_format`. It refuses a log that is later than itself and changes
+number that is raised when a known kind comes to mean something else. It is written into the log once,
+as an event of kind `log_format`, right before the first event that an earlier version would misread. It refuses a log that is later than itself and changes
 nothing in it. See [Update cut0](../how-to/update.md).
 
 Views are tables built from the log for fast reads: assets, observations, claims, posts and story

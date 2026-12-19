@@ -80,7 +80,7 @@ test('what an option means does not hang on the command, and the usage names eve
   }
   same(Object.keys(part), Object.keys(COMMANDS).filter((c) => c !== 'help'));
   // Said once for all of them: where the daemon is, the token, the folders and --json; and --part is old.
-  const shared = ['api', 'token', 'data', 'keys', 'json', 'part'];
+  const shared = ['api', 'port', 'token', 'data', 'keys', 'json', 'part'];
   for (const [name, said] of Object.entries(part)) {
     const mine = new Set(EACH.filter(([cmd]) => cmd[0] === name).flatMap(([, c]) => optionsOf(c)));
     const named = new Set([...said.matchAll(/--([a-z][a-z-]*)/g)].map((m) => m[1]));

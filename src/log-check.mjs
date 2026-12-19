@@ -8,8 +8,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { SCHEMA_KEYED } from './records.mjs';
-import { VERSION, DAEMON } from './refusal.mjs';
-import { COLS, ZERO, LOG_FORMAT, OWNER_KINDS, AGENT_KINDS, EXTRACTOR_KINDS, DAEMON_KINDS } from './store-schema.mjs';
+import { VERSION } from './refusal.mjs';
+import { LOG_FORMAT, notedFormat } from './log-format.mjs';
+import { COLS, ZERO, OWNER_KINDS, AGENT_KINDS, EXTRACTOR_KINDS, DAEMON_KINDS } from './store-schema.mjs';
 import { chainPayload, digestRow, eventText, hashEvent, verifyChain } from './store-chain.mjs';
 
 const ROW = `${COLS.join(', ')}, prev, hash`;
@@ -121,19 +122,6 @@ export function newerLog(file, { after = 0, format = LOG_FORMAT } = {}) {
     const who = !by ? `a newer cut0 than this one, which is version ${VERSION}` : by === VERSION ? `a newer cut0 than this one (both are numbered ${VERSION})` : `a newer cut0, version ${by}, and this one is version ${VERSION}`;
     return `the log was written by ${who}. It holds what this one cannot read: ${holds.join(', ')}.`;
   } catch { return null; } finally { db?.close(); }
-}
-
-// The newest format noted in a log: { format, version }, or null.
-function notedFormat(db) {
-  try {
-    const p = JSON.parse(db.prepare("SELECT payload FROM events WHERE kind = 'log_format' ORDER BY id DESC LIMIT 1").get().payload);
-    return Number.isInteger(p.format) ? { format: p.format, version: typeof p.version === 'string' ? p.version : null } : null;
-  } catch { return null; }
-}
-
-export function noteFormat(store, { format = LOG_FORMAT, version = VERSION } = {}) {
-  if (format <= 1) return;
-  if (!(notedFormat(store.db)?.format >= format)) store.appendEvents([{ env: { ...DAEMON, class: 'N' }, kind: 'log_format', payload: { format, version } }]);
 }
 
 // ---------- which key made which events ----------

@@ -233,10 +233,15 @@ test('a program that only says it is cut0 is never sent the lead key', async () 
   fs.writeFileSync(path.join(data, 'lead.token'), 'cut0_made-up-lead-key\n');
   fs.writeFileSync(path.join(keys, 'board-link'), `http://localhost:${port}/#made-up\n`);
   const on = ['--data', data, '--keys', keys];
+  const there = ['--api', `http://127.0.0.1:${port}`];
   try {
-    for (const c of [['status', ...on], ['status', ...on, '--api', `http://127.0.0.1:${port}`], ['connect', '--lane', 'x', ...on]]) {
+    for (const c of [['status', ...on, ...there], ['connect', '--lane', 'x', ...on, ...there]]) {
       said(await cut0(c), 2, new RegExp(`cannot show that it is the cut0 of .*lied-to, so the key was not sent\\. If it is a cut0 from before this version, stop it .*: CUT0_PORT=${port} zsh scripts/dev\\.zsh stop, then CUT0_PORT=${port} CUT0_DATA=.*lied-to zsh scripts/dev\\.zsh start`));
     }
+    // It answers on the port this folder's cut0 had, which runs no more: it is not even asked.
+    const before = asked.length;
+    said(await cut0(['status', ...on]), 1, /^No cut0 runs on the data folder .*lied-to, so nothing was asked/);
+    assert.equal(asked.length, before);
     said(await cut0(['serve', '--port', String(port), ...on]), 2, /Port \d+ (has a cut0 on another data folder already|is taken by another program)/);
     const doc = await cut0(['doctor', '--port', String(port), '--claude-projects', path.join(dir, 'home'), '--agents', path.join(dir, 'agents'), ...on]);
     assert.match(doc.stdout, /Port/);
@@ -244,7 +249,7 @@ test('a program that only says it is cut0 is never sent the lead key', async () 
     assert.deepEqual(asked.filter(Boolean), []);
   } finally { liar.close(); }
   // Nor is it sent anywhere when nothing runs on the folder and nothing answers.
-  said(await cut0(['status', ...on]), 1, /it is not running\. Start it: /);
+  said(await cut0(['status', ...on, ...there]), 1, /it is not running\. Start it: /);
 });
 
 test('board-link gives no link that opens nothing', async () => {

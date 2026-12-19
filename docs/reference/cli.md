@@ -7,9 +7,11 @@ node bin/cut0.mjs <command> [options]
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
 Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `restore`, `lost-key`, `passkeys` and
-`listen-check` talks to the daemon at `--api` or `CUT0_API`, with the token in `CUT0_LANE_TOKEN` or `--token`.
-With no address given it goes to the port the cut0 of the data folder last started on, else to
-`http://127.0.0.1:4756`.
+`listen-check` talks to a running cut0, with the token in `CUT0_LANE_TOKEN` or `--token`.
+It goes to the one you name, and to no other: `--api <address>`, `--port <number>` for one on this Mac, or
+`--data <dir>` for the one that runs on that data folder. When none runs there it says so and asks
+nothing. With none of these it goes to `CUT0_API`, else to the port the cut0 of the usual data folder
+last started on, else to `http://127.0.0.1:4756`.
 `token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `import-board` and `import-fcp` use
 the lead's token from `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data`
 next to the repository, and `--keys` names its key folder when it is not the default one. `--json`

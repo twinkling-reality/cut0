@@ -315,8 +315,13 @@ test('a log changed while cut0 ran on: the last whole night stays, the others sa
   w.write(3);
   const good = w.night(2);
   const db = new DatabaseSync(path.join(w.data, 'cut0.db'));
+  // Without the count of changes to the tables that a running cut0 looks at (tables-kept.test.mjs).
+  const count = db.prepare('PRAGMA schema_version').get().schema_version;
   db.exec('DROP TRIGGER events_no_update');
   db.prepare("UPDATE events SET payload = replace(payload, 'Made up', 'Changed') WHERE id = 2").run();
+  db.enableDefensive?.(false);
+  db.exec(`PRAGMA schema_version = ${count}`);
+  assert.equal(db.prepare('PRAGMA schema_version').get().schema_version, count);
   db.close();
   for (let d = 3; d <= 14; d++) {
     const r = w.night(d);

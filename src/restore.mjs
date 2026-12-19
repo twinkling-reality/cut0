@@ -212,10 +212,22 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
     onStep('in place');
     fs.renameSync(part, db);
     syncDir(dataDir);
+    filesAgain(dataDir);
     onStep('done');
     after = { dir, from, aside: had ? aside : null, end };
   } finally { drop(); }
   return { code: 0, lines: tell({ dataDir, given, nights, root, read, ...after, source }) };
+}
+
+// How far the version files of work folders were read is kept beside the database. This cut0 sees that
+// it does not fit the one put back; an older one, which a backup is also put back for, would go on from
+// there and never read what was saved since. A version that is in the log is known by its file.
+function filesAgain(dataDir) {
+  const file = path.join(dataDir, 'work-folders', 'state.json');
+  try {
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (s?.files) writeFileAtomic(file, JSON.stringify({ ...s, files: {} }), { mode: 0o600 });
+  } catch { /* none yet, or unreadable: read from the beginning anyway */ }
 }
 
 // Copy a database and its write-ahead log, and make the copy one whole file. Returns what is wrong
