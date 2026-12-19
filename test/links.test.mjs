@@ -68,7 +68,7 @@ const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null;
   const main = document.querySelector('main');
   return { film: t('.frame-title'), said: t('.reading-said'), focus: main?.dataset.focus, part: t('.chapter-name.chosen') , only: t('#board .only:not([data-opening])'),
     rows: Object.fromEntries([...document.querySelectorAll('.chapter-reading dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])),
-    versions: [...document.querySelectorAll('.version-label')].filter((e) => e.offsetParent).map((e) => e.querySelector('.version-label-text').textContent), chosen: document.querySelector('.version-label.chosen .version-label-text')?.textContent ?? null,
+    versions: [...document.querySelectorAll('.version-label')].filter((e) => e.offsetParent).map((e) => e.querySelector('.version-label-text').textContent), chosen: document.querySelector('.version-label.chosen .version-label-text')?.textContent ?? null, does: document.querySelector('.version-label.chosen .version-does')?.textContent ?? null,
     question: t('.reading-question'), who: t('.reading-who'), corner: t('.chapter-fixed .frame-command[data-command="next"] .frame-label'), hash: location.hash, views: document.querySelectorAll('[data-view]').length };`;
 
 test('the page opens on what the address names, the newer one a press away, gone or not', { skip, timeout: 240000 }, async () => {
@@ -93,15 +93,15 @@ test('the page opens on what the address names, the newer one a press away, gone
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(f.d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
     // It goes on by itself: the two it compares, and no others, with what the first does and why.
     const two3 = await until('the comparison', (s) => s.chosen);
-    assert.deepEqual([two3.versions, two3.chosen, two3.focus], [['Opening one', 'Opening three'], 'Opening one', 'versions']);
-    assert.deepEqual([two3.rows['What it does'], two3.rows.Why], ['Opening one does', 'Opening one because']);
+    assert.deepEqual([two3.versions, two3.chosen, two3.focus], [['One', 'Three'], 'One', 'versions']);
+    assert.deepEqual([two3.does, two3.rows.Why], ['Opening one does', 'Opening one because']);
     assert.equal(two3.hash, '', 'and leaves the address clean');
     assert.match(two3.said, /^A newer version has come since: Opening four, /);
     assert.equal(two3.corner, 'Look at Opening four');
     await key('ArrowRight');
-    assert.equal((await until('the second', (s) => s.chosen === 'Opening three')).said, null);
+    assert.equal((await until('the second', (s) => s.chosen === 'Three')).said, null);
     await key('j', 'KeyJ');
-    const newest = await until('the newer one', (s) => s.chosen === 'Opening four');
+    const newest = await until('the newer one', (s) => s.chosen === 'Four');
     assert.equal(newest.versions.length, 4, 'among all of them');
     assert.notEqual(newest.corner, 'Look at Opening four');
 
@@ -109,13 +109,13 @@ test('the page opens on what the address names, the newer one a press away, gone
     await ev(`localStorage.setItem('cut0.linked', JSON.stringify({ ids: ['${two}'], at: Date.now() }))`);
     await tab.navigate('about:blank');
     await tab.navigate(f.d.bootstrap);
-    assert.equal((await until('after the sign-in link', (s) => s.chosen)).chosen, 'Opening two');
+    assert.equal((await until('after the sign-in link', (s) => s.chosen)).chosen, 'Two');
     assert.equal(await ev('return localStorage.getItem("cut0.linked")'), null, 'once');
 
     // A version and a question of another part: the version first, the question next in the corner.
     const q = await question('sound', 'Which sound opens the market?', f.S.Market);
     await open([V['Opening four'], q]);
-    assert.equal((await until('the version', (s) => s.chosen === 'Opening four')).corner, 'Answer Market');
+    assert.equal((await until('the version', (s) => s.chosen === 'Four')).corner, 'Answer Market');
     await key('j', 'KeyJ');
     assert.equal((await until('the question', (s) => s.question)).question, 'Which sound opens the market?');
     await open([q]);

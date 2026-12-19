@@ -60,7 +60,7 @@ test('the address of a file opens the version it is of, with the file to downloa
   const q = await open('harbour', `#/x/${x}`);
   await q.wait("return document.querySelector('.reading-download')");
   let f = await q.ev(FACTS);
-  assert.equal(f.Version, 'Night, quick');
+  assert.equal(f.Version, 'Quick');
   assert.equal(f.Export, 'night quick.fcpxml');
   await q.shot('version-with-file');
   const href = await q.ev("return document.querySelector('.reading-export a').getAttribute('href')");
@@ -71,7 +71,7 @@ test('the address of a file opens the version it is of, with the file to downloa
   await q.ev(`location.hash = '#/x/${y}';`);
   await q.wait("return document.querySelector('.reading-export')?.textContent === 'opening slow.fcpxml'");
   f = await q.ev(FACTS);
-  assert.equal(f.Version, 'Opening, slow');
+  assert.equal(f.Version, 'Slow');
   assert.equal(await q.ev('return location.hash'), '');
   assert.deepEqual(q.errors, []);
   await q.close();
@@ -88,7 +88,7 @@ test('a file of no version stands by itself, one of another film opens that film
   const x = await exported('market', only.version, 'stalls');
   await q.ev(`location.hash = '#/x/${x}';`);
   await q.wait("return document.querySelector('.reading-export')?.textContent === 'stalls.fcpxml'");
-  assert.equal((await q.ev(FACTS)).Version, 'Stalls, slow');
+  assert.equal((await q.ev(FACTS)).Version, 'Slow');
   await q.ev("location.hash = '#/x/x999999';");
   await q.wait("return /not here any more/.test(document.querySelector('.reading-said')?.textContent ?? '')");
   assert.deepEqual(q.errors, []);
@@ -99,7 +99,7 @@ test('the film has its movie file among its facts: made by a press, shown while 
   const q = await open('harbour');
   await ready(q);
   const keys = Object.keys(await q.ev(FACTS));
-  assert.deepEqual(keys.slice(0, 3), ['Film', 'Movie', 'Version']);
+  assert.deepEqual(keys.slice(0, 2), ['Movie', 'Version'], 'a fact with no value is left out');
   assert.ok(keys.length <= 8, keys.join());
   assert.equal(await movie(q), 'Make the movie file');
   await q.shot('film-none');

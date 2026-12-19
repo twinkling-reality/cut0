@@ -17,6 +17,7 @@
 //
 import { agoOf } from './chapters-agents.js';
 import { lostWords, backWords } from './kept.js';
+import { shortName } from './version-words.js';
 
 // How many kept shots are named in one line.
 const NAMED = 3;
@@ -39,12 +40,14 @@ export const CHANGE = 'Change your answer';
 export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
   const of = x.of;
   const out = { who: whoOf(x), question: '', said: null, lines: [], answers: [], other: {}, words: null, write: null, more: null };
+  // A version among the answers, named as it is in its part.
+  const named = (v) => shortName(v, film?.byId?.get(x.scene)?.name);
   const answer = (label, send, note = null, on = false) => out.answers.push({ label, note, send, done: label, on });
   // The answer an agent passed on: pressing its number makes it his own.
   const passed = (at, send) => { if (at >= 0) Object.assign(out.answers[at], { label: `Confirm: ${out.answers[at].done}`, ...(send ? { send } : {}) }); };
   if (x.kind === 'question') {
     out.question = of.question;
-    for (const v of of.versions) answer(v.label, { op: 'story_pick', project, choice: of.id, option: v.id });
+    for (const v of of.versions) answer(named(v), { op: 'story_pick', project, choice: of.id, option: v.id });
     out.more = of.context;
     if (x.act === 'confirm') { passed(of.versions.findIndex((v) => v.status === 'picked')); if (of.relayed.text) out.said = quoted(of.relayed.text); }
   } else if (x.kind === 'hold') {
@@ -63,7 +66,7 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     answer('No', { op: 'run_decline', run: of.run });
   } else if (x.kind === 'pick') {
     out.question = of.question ?? 'Versions to choose from';
-    for (const v of of.versions) answer(v.label, { op: 'run_pick', run: of.run, version: v.id }, v.direction);
+    for (const v of of.versions) answer(named(v), { op: 'run_pick', run: of.run, version: v.id }, v.direction);
   } else if (x.kind === 'change') {
     out.question = changeWords(of, film);
     out.more = of.reason;

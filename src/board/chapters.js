@@ -996,7 +996,7 @@ export function readingOf(st, ch, on = null, playing = false) {
     const rows = [
       ['Film', ch.down ? null : premiseText, 'premise'],
       ['Movie', ch.down ? null : movieWords(st.movie), 'movie'],
-      ['Version', v.label, 'version'],
+      ['Version', v.post ? v.label : shortName(v, ch.part.node.name), 'version'],
       ['State', state, 'state'],
       ...(ch.down ? [['Made', dayOf(v.date ?? v.saved ?? v.time), 'made'], ['Verdict', verdictWords(v.verdict), 'verdict'], ['Export', v.file?.name, 'export']] : []),
       ['Shots', shots > 0 ? String(shots) : null, 'shots'],
@@ -1008,7 +1008,7 @@ export function readingOf(st, ch, on = null, playing = false) {
       ['Posted', posted?.title, 'posted'],
     ].filter(([k, t]) => t && (!playing || BESIDE.has(k)));
     if (playing && rows.length < 2) return null;
-    for (const k of ['Shots', 'Note', 'Method']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
+    for (const k of ['Shots', 'Method', 'Note']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
     const cell = (t, c) => (c === 'posted' ? h('dd', { class: 'reading-posted' }, h('button', { class: 'reading-download', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.('post'), text: t }))
       : c === 'export' ? fileCell(v.file) : c === 'movie' ? movieCell(st.movie, on) : h('dd', { class: `reading-${c}`, text: t }));
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));

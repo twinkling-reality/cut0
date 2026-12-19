@@ -93,7 +93,7 @@ import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
 import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, hisCount, askFor, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 import { clipLabels } from './clips.js';
-import { HIDDEN, offFront } from './version-words.js';
+import { HIDDEN, shortName } from './version-words.js';
 import { calledBy } from './chat-words.js';
 
 let R = null;
@@ -166,7 +166,10 @@ const NOTED = { agent: 'Noted by an agent' };
 
 // ---------- the film's parts and versions ----------
 
-const ownName = (v, node, x) => (x?.followed ? x.bare ?? offFront(v.label, node.name) ?? v.label : v.label);
+// A version's name as the page writes it after or under its part's name, which is never said twice: the
+// name its file gives (`followed.version` in the story read), else its label without the part's name in
+// front (version-words.js), as on the Film view.
+const ownName = (v, node, x) => x?.bare ?? shortName(v, node.name);
 
 // What the story read says of a version the daemon picked up from a work folder, which the film
 // screen does not keep, by the version's id and branch. It stands under the version's `followed`
