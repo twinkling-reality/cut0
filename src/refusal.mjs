@@ -64,7 +64,12 @@ export const requestMeta = (r = {}) => ({
 });
 
 // What people and agents call a field that has another name here, when the name meant is one of allowed.
-const MEANT = { q: ['text'], query: ['text', 'q'], search: ['text', 'q'], words: ['text'], keyword: ['text'], phrase: ['phrasings'], phrases: ['phrasings'], queries: ['phrasings'], film: ['project'], version: ['branch'], clip: ['asset'], from: ['in', 'from_s'], to: ['out', 'to_s'], start: ['in', 'from_s'], end: ['out', 'to_s'], max: ['limit'], count: ['limit'], n: ['limit'], cursor: ['after'], since: ['after'], address: ['uri'], url: ['uri'], addresses: ['uris'], part: ['scene'], tags: ['topics'] };
+const MEANT = {
+  q: ['text'], text: ['q'], query: ['text', 'q'], search: ['text', 'q'], words: ['text', 'q'], keyword: ['text', 'q'], keywords: ['text', 'q'], description: ['q'], describe: ['q'],
+  phrase: ['phrasings'], phrases: ['phrasings'], queries: ['phrasings'], film: ['project'], version: ['branch'], clip: ['asset'], from: ['in', 'from_s'], to: ['out', 'to_s'], start: ['in', 'from_s'], end: ['out', 'to_s'], max: ['limit'], count: ['limit'], n: ['limit'], cursor: ['after'], since: ['after'], address: ['uri'], url: ['uri'], addresses: ['uris'], part: ['scene'], tags: ['topics'],
+  faces: ['people'], persons: ['people'], humans: ['people'], nobody: ['people'], empty: ['people'], crowd: ['people'], hour: ['time_of_day'], time: ['time_of_day'], daytime: ['time_of_day'], light: ['time_of_day'], date: ['day'], location: ['place'], where: ['place'],
+  top: ['limit'], size: ['limit'], maxresults: ['limit'], perpage: ['limit'], object: ['seen'], objects: ['seen'], media: ['asset'], id: ['asset'], who: ['person'], camera: ['device'],
+};
 const plainName = (x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
 // How many letters are to be added, left out, changed or swapped with the next to make a into b.
 function apart(a, b) {
@@ -78,13 +83,15 @@ function apart(a, b) {
   }
   return rows[a.length][b.length];
 }
-export function nearestField(name, allowed) {
+// The allowed name a misspelt one most likely stands for, or null when none is near. other: what some
+// names here are called elsewhere.
+export function nearestField(name, allowed, other = MEANT) {
   const list = [...allowed];
   const k = plainName(name);
   if (!k || k.length > 40) return null;
   const same = list.find((x) => plainName(x) === k);
   if (same) return same;
-  const meant = MEANT[k]?.find((x) => list.includes(x));
+  const meant = Object.hasOwn(other, k) ? other[k].find((x) => list.includes(x)) : undefined;
   if (meant) return meant;
   let best = null;
   for (const x of list) {

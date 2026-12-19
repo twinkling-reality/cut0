@@ -10,6 +10,7 @@ import {
   round2, round3, cleanLabel, dayOf, cellOf,
   canSeeSpeech, canSeeClass, mergeSpans, subtractSpanList, safeJson, loadRunsIndex, analyzerMetaOfRun,
 } from './common.mjs';
+import { countedPeople } from './described.mjs';
 import {
   deriveVisionLabelFacts, deriveCameraMotionFacts, deriveVisualQualityFacts,
   deriveShotChangeFacts, deriveShotFramingFacts, deriveVlmShotFacts, summarizeVlmFacts,
@@ -911,6 +912,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       holdSig: JSON.stringify(hold ?? null),
       peopleSig: JSON.stringify(clipPeople),
       audioEnv: lmom && (isOwner || !Array.isArray(hold)) ? buildAudioEnvelope(lmom.value, lmom.runMeta) : null,
+      // How many people its pictures hold, stretch by stretch; a sound has none to look in.
+      counted: a.type === 'audio' || a.type === 'sequence' ? null : countedPeople(vf?.value?.frames, vfaces?.value?.frames, dur),
       clip: clipObj,
       facts: safeAssetFacts,
     });
@@ -918,12 +921,14 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
 
   const clips = new Map();
   const audioEnvs = new Map();
+  const counted = new Map();
   const allMeasuredFacts = [];
   for (const a of assets) {
     const entry = pc.perAsset.get(a.id);
     if (!entry) continue;
     clips.set(a.id, entry.clip);
     if (entry.audioEnv) audioEnvs.set(a.id, entry.audioEnv);
+    if (entry.counted) counted.set(a.id, entry.counted);
     for (const f of entry.facts) allMeasuredFacts.push(f);
   }
 
@@ -935,6 +940,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   pc.result = {
     clips,
     audioEnvs,
+    counted,
     people: peopleIndex,
     measuredFacts: allMeasuredFacts,
     runsIdx,

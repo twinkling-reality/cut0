@@ -442,7 +442,7 @@ export function createPreviews({
     const project = a.project;
     const fields = ['project', 'recipe', 'of', 'step', 'before', 'after', 'left', 'right', 'cells', 'sound', 'loop', 'fade', 'labels', 'id'];
     const extra = Object.keys(a).find((k) => !fields.includes(k));
-    if (extra !== undefined) throw new Refusal({ field: extra.slice(0, 40), fix: `${extra.slice(0, 40)} is not an option of preview.${didYouMean(extra, fields)}` });
+    if (extra !== undefined) throw new Refusal({ field: extra.slice(0, 40), fix: `${extra.slice(0, 40)} is not an option of preview.${didYouMean(extra, fields)} It takes ${fields.join(', ')}.` });
     if (!RECIPES.includes(a.recipe)) throw new Refusal({ field: 'recipe', fix: `recipe is one of ${RECIPES.join(', ')}.` });
     for (const k of ['loop', 'fade']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
     const loop = a.loop === true;

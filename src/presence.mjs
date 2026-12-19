@@ -7,6 +7,7 @@
 //   GET /api/board/presence?project=<id>[&version=<ref>][&scene=<id>]
 //   read("cut0://presence/<project>[/<version>]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
@@ -665,10 +666,7 @@ export function createPresenceViews({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/presence') return undefined;
-      const allowed = new Set(['project', 'version', 'scene']);
-      for (const k of q.keys()) {
-        if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on presence.` });
-      }
+      onlyTakes(q, 'presence');
       const project = q.get('project');
       checkProjectId(project, 'project');
       return presenceOfProject(store, project, {

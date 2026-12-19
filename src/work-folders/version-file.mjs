@@ -219,38 +219,102 @@ export function readVersion(raw, file) {
   };
 }
 
-export function walk(root, { maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES } = {}) {
-  const json = [];
-  const movies = new Map();
-  let seen = 0;
-  let truncated = false;
-  const queue = [{ dir: root, depth: 0 }];
-  while (queue.length && !truncated) {
-    const { dir, depth } = queue.shift();
+// Symbolic links are never followed, and names that start with a dot are skipped.
+//
+// A folder agents work in grows by thousands of frames and sheets a day, so only what a version can be
+// that the newest files are kept and truncated says so: a version just saved is always among them. A
+// folder is listed again only when its own time says that something came, went or was renamed in it, and
+// now and then in case its disk keeps no such time. What was written lately is looked at on every look,
+// the rest in turns; all: true looks at everything. One look lists no more than atATime names of folders
+// that are new to it: partial is true until every folder was listed once, so that nobody takes what is not seen yet as gone.
+const LATELY_MS = 24 * 60 * 60 * 1000;
+const IN_TURN = 2000;
+const AGAIN_MS = 5 * 60 * 1000;
+// A disk may keep times to two seconds only: what changed this shortly before a listing is listed again.
+const COARSE_MS = 3000;
+// A folder of very many names is listed at most this often: a second for each so many.
+const NAMES_A_SECOND = 10000;
+export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atATime = MAX_ENTRIES, now = () => Date.now() } = {}) {
+  // By folder: { time, read, names, below: [folder], files: Map(name -> { file, rel, st, key?, ext? }) }.
+  const folders = new Map();
+  let turn = 0;
+  let listed = 0;
+  const statOf = (dir) => { try { const st = fs.lstatSync(dir); return st.isDirectory() ? st.mtimeMs : null; } catch { return null; } };
+
+  function list(root, dir, time, at) {
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
+    const was = folders.get(dir)?.files;
+    const below = [];
+    const files = new Map();
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
-      if (++seen > maxEntries) { truncated = true; break; }
       if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
       const file = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (depth < maxDepth && e.name !== 'node_modules') queue.push({ dir: file, depth: depth + 1 });
-        continue;
-      }
+      if (e.isDirectory()) { if (e.name !== 'node_modules') below.push(file); continue; }
       if (!e.isFile()) continue;
       const ext = path.extname(e.name).toLowerCase();
-      if (ext === '.json') json.push({ file, rel: path.relative(root, file) });
-      else if (VIDEO_EXT.has(ext)) {
-        const stem = stemOf(e.name);
-        if (!stem.toLowerCase().endsWith(PREVIEW_TAIL)) continue;
-        const key = stem.slice(0, -PREVIEW_TAIL.length).toLowerCase();
-        movies.set(key, [...(movies.get(key) ?? []), { file, rel: path.relative(root, file), ext }]);
-      }
+      const movie = VIDEO_EXT.has(ext);
+      const stem = movie ? stemOf(e.name).toLowerCase() : '';
+      if (ext !== '.json' && !(movie && stem.endsWith(PREVIEW_TAIL))) continue;
+      const known = was?.get(e.name);
+      files.set(e.name, known ?? { file, rel: path.relative(root, file), st: plainFile(file), ext, ...(movie ? { key: stem.slice(0, -PREVIEW_TAIL.length) } : {}) });
     }
+    const f = { time, read: at, names: entries.length, below, files };
+    if (!folders.has(dir)) listed += entries.length;
+    folders.set(dir, f);
+    return f;
   }
-  return { json, movies, truncated };
+
+  return function look(root, { all = false } = {}) {
+    const at = now();
+    const here = new Set();
+    const json = [];
+    const previews = [];
+    let partial = false;
+    let truncated = false;
+    let n = 0;
+    listed = 0;
+    turn += 1;
+    // Whether this one of many is looked at now: on every look when it was written lately, else in turns.
+    const due = (time) => all || at - time < LATELY_MS || n++ % Math.max(1, Math.ceil(many / IN_TURN)) === turn % Math.max(1, Math.ceil(many / IN_TURN));
+    const many = [...folders.values()].reduce((x, f) => x + 1 + f.files.size, 0);
+    const queue = [{ dir: root, depth: 0 }];
+    for (let i = 0; i < queue.length; i++) {
+      const { dir, depth } = queue[i];
+      let f = folders.get(dir);
+      if (!f || due(f.time) || at - f.read > AGAIN_MS) {
+        const time = statOf(dir);
+        if (time === null) continue;
+        const stale = !f || f.time !== time || f.read - f.time < COARSE_MS || at - f.read > AGAIN_MS;
+        const soon = f && !all && at - f.read < (f.names / NAMES_A_SECOND) * 1000 && f.names >= NAMES_A_SECOND;
+        if (stale && !soon) {
+          if (f || listed < atATime) f = list(root, dir, time, at) ?? f;
+          else partial = true;
+        }
+      }
+      if (!f) continue;
+      here.add(dir);
+      for (const x of f.files.values()) {
+        if (!x.key && due(x.st?.mtime ?? at)) x.st = plainFile(x.file);
+        (x.key === undefined ? json : previews).push(x);
+      }
+      if (depth < maxDepth) for (const d of f.below) { if (queue.length > maxEntries) { truncated = true; break; } queue.push({ dir: d, depth: depth + 1 }); }
+    }
+    for (const dir of folders.keys()) if (!here.has(dir)) folders.delete(dir);
+    const newest = (files) => {
+      if (files.length <= maxEntries) return files;
+      truncated = true;
+      const keep = new Set([...files].sort((a, b) => (b.st?.mtime ?? 0) - (a.st?.mtime ?? 0)).slice(0, maxEntries));
+      return files.filter((x) => keep.has(x));
+    };
+    const movies = new Map();
+    for (const { key, file, rel, ext } of newest(previews)) movies.set(key, [...(movies.get(key) ?? []), { file, rel, ext }]);
+    return { json: newest(json).map(({ file, rel, st }) => ({ file, rel, st })), movies, truncated, partial };
+  };
 }
+// The same, once.
+export const walk = (root, opts = {}) => createLook({ ...opts, atATime: Infinity })(root, { all: true });
 
 // One file's size and time without following a link, or null when it is not a plain file.
 export function plainFile(file) {

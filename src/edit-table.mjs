@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { shotsOfVersion } from './shots.mjs';
@@ -377,10 +378,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
 }
 
 export function parseEditTableQuery(q) {
-  const allowed = new Set(['project', 'version', 'part']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on edit-table.` });
-  }
+  onlyTakes(q, 'edit-table');
   return { version: q.get('version') || q.get('part') || FILM };
 }
 

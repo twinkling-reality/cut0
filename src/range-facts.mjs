@@ -9,6 +9,7 @@
 //   GET /api/board/facts?project=<id>[&asset=][&kind=][&label=][&q=][&source=][&checked=][&from_s=][&to_s=][&include_measured=][&limit=]
 //   read("cut0://facts/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { underHold, recordUnderHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -95,13 +96,7 @@ export function mergeSoundEvents(windows, { minConfidence = SOUND_EVENT_FLOOR, m
 }
 
 export function parseFactsQuery(q) {
-  const allowed = new Set([
-    'project', 'asset', 'kind', 'label', 'q', 'source', 'checked',
-    'from_s', 'to_s', 'include_measured', 'analyzer', 'version', 'run', 'include_history', 'limit',
-  ]);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on facts.` });
-  }
+  onlyTakes(q, 'facts');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !ASSET_ID.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const kind = q.get('kind') ? String(q.get('kind')).trim() : null;

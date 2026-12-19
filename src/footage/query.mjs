@@ -15,6 +15,9 @@ import {
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
 import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
+import { askedWords, describedIn, findWords, namesPeople, PEOPLE_COUNTS } from './described.mjs';
+import { projectPlaces } from '../places-infer.mjs';
+import { timeOfDay } from '../local-time.mjs';
 import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 
@@ -141,6 +144,19 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     };
   }
 
+  // The words asked for, in the descriptions of the whole film, before any clip is left out for another
+  // reason: how much a word says depends on how many shots are described with it.
+  const asked = opts.q ? askedWords(opts.q) : null;
+  const facts = new Map();
+  const factsOf = (c) => { const id = c.asset.id; if (!facts.has(id)) facts.set(id, [...c.facts, ...(storedFactsByAsset.get(id) ?? [])]); return facts.get(id); };
+  const descriptionsOf = (c) => describedIn(factsOf(c), opts.vlm_backend ?? null);
+  const found = asked?.words.length ? findWords(asked.words, [...prof.clips.values()].map((c) => [c.asset.id, descriptionsOf(c)])) : null;
+  const people = opts.people?.length ? new Set(opts.people) : null;
+  // The places this reader may know, by clip, as cut0://places gives them.
+  const placesOf = opts.place ? new Map(projectPlaces(store, project, { limit: Infinity }, reader).places.filter((x) => x.place).map((x) => [x.asset, x])) : null;
+  // Clips that fit everything else and could not be looked through for one thing, each counted once.
+  const apart = { not_described: 0, not_looked: 0, unsure: 0, time_unknown: 0, no_time_zone: 0 };
+
   const matches = [];
   const personWant = opts.person ? opts.person.toLowerCase() : null;
   const candidateClips = visualHits
@@ -173,7 +189,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
     const dur = Number(c.asset.duration) || 0;
     const baseDur = dur > 0 ? dur : 1;
-    const allFacts = [...c.facts, ...(storedFactsByAsset.get(aid) ?? [])];
+    const allFacts = factsOf(c);
 
     // Place filter: matches owner place_name/cell (owner only), stored place range_fact, Vision place label, OR VLM place_setting.
     if (opts.place) {
@@ -181,7 +197,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const factPlaceHit = allFacts.some((f) => ['place', 'location', 'setting', 'venue', 'scene_place', 'landmark'].includes(String(f.kind).toLowerCase()) && String(f.label ?? '').toLowerCase().includes(opts.place));
       const visPlaceHit = allFacts.some((f) => f.kind === 'vision_label' && f.label.toLowerCase().includes(opts.place));
       const vlmPlaceHit = allFacts.some((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend) && String(f.raw?.place_setting ?? '').toLowerCase().includes(opts.place));
-      if (!ownerPlaceHit && !factPlaceHit && !visPlaceHit && !vlmPlaceHit) continue;
+      const told = placesOf.get(aid);
+      const toldHit = told && told.place.toLowerCase().includes(opts.place);
+      if (!ownerPlaceHit && !factPlaceHit && !visPlaceHit && !vlmPlaceHit && !toldHit) continue;
     }
 
     // Start with the full clip span [0, baseDur] and intersect every active time-ranged predicate!
@@ -355,6 +373,39 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       if (!spans.length) continue;
     }
 
+    // 14. The time of day, the words of the descriptions and how many people: a clip in which one of them
+    // was never looked at is counted apart, not taken for one that does not fit.
+    const pictured = c.asset.type === 'video' || c.asset.type === 'image';
+    if (opts.time_of_day?.length) {
+      if (!pictured) continue;
+      // When a file was made is not when it was filmed.
+      const time = c.taken_source === 'container.created' ? null : timeOfDay(c.taken_time);
+      if (!opts.time_of_day.includes(time ?? 'unknown')) { if (!time) apart.time_unknown += 1; continue; }
+      if (time && /Z$/i.test(c.taken_time)) apart.no_time_zone += 1;
+    }
+    const words = found?.best.get(aid) ?? null;
+    if (found && !words) { if (pictured && !descriptionsOf(c).some((x) => x.whole)) apart.not_described += 1; continue; }
+    if (words) { spans = intersectSpanLists(spans, mergeSpans(words.shots.map((x) => [x.from_s, x.to_s]))); if (!spans.length) continue; }
+    const counted = prof.counted.get(aid) ?? null;
+    if (people || opts.faces === true || opts.faces === false) {
+      if (!counted) continue;
+      if (!counted.looked) { if (!people?.has('not_looked')) { apart.not_looked += 1; continue; } }
+      else {
+        // Where the words name somebody and no one was counted, or the other way round, neither is trusted.
+        const nobodySaid = mergeSpans(descriptionsOf(c).filter((x) => x.whole && namesPeople(x.text)).map((x) => [x.from_s, x.to_s]));
+        const unsure = intersectSpanLists(counted.none, nobodySaid);
+        if (people) {
+          const by = { ...counted, none: subtractSpanList(counted.none, nobodySaid), unsure, not_looked: [] };
+          const wanted = intersectSpanLists(spans, mergeSpans([...people].flatMap((k) => by[k])));
+          if (!people.has('unsure') && !wanted.length && intersectSpanLists(spans, unsure).length) apart.unsure += 1;
+          spans = wanted;
+        }
+        if (opts.faces === true) spans = intersectSpanLists(spans, counted.faces);
+        if (opts.faces === false) spans = subtractSpanList(spans, counted.faces);
+        if (!spans.length) continue;
+      }
+    }
+
     // Build rich match record for each surviving [from_s, to_s] span.
     for (const [fa, fb] of spans) {
       const spanDur = round2(fb - fa);
@@ -375,7 +426,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       const silF = ovFacts.find((f) => f.kind === 'speech_silence');
       const vlmF = ovFacts
         .filter((f) => f.kind === 'vlm_shot' && (!opts.vlm_backend || f.raw?.backend === opts.vlm_backend))
-        .sort((x, y) => ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
+        .sort((x, y) => (words ? Number(words.shots.some((w) => w.fact === y)) - Number(words.shots.some((w) => w.fact === x)) : 0) || ((y.raw?.pass === 'moment' ? 4 : 0) + (y.raw?.backend === 'cloud' ? 2 : 0)) - ((x.raw?.pass === 'moment' ? 4 : 0) + (x.raw?.backend === 'cloud' ? 2 : 0)))[0] ?? null;
       let visBest = null;
       if (visHit) {
         const spanFrames = visHit.frames.filter((fr) => fr.t >= fa - 1.5 && fr.t <= fb + 1.5);
@@ -414,6 +465,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
         seen: ovSeen,
         sound: ovSound,
         people: ovPeople,
+        ...(counted?.looked ? { counted: counted.at(fa, fb) } : {}),
+        ...(words ? { words: [...new Set(words.shots.filter((x) => x.from_s < fb && x.to_s > fa).flatMap((x) => x.words))] } : {}),
+        ...(placesOf?.get(aid) && !isOwner ? { place: { name: placesOf.get(aid).place, ...(placesOf.get(aid).inferred ? { inferred: true } : {}) } } : {}),
         measurements: {
           camera_motion: camF ? { label: camF.label, ...camF.raw } : null,
           motion: motF ? { label: motF.label, ...motF.raw } : null,
@@ -433,7 +487,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
         _lufs: lufsVal ?? -120,
         _time: c.taken_time ?? '9999',
         _vis: visBest ? visBest.score : -99,
-        _rel: visBest ? visBest.score : ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)),
+        _rel: visBest ? visBest.score : (words ? words.score * 1000 : 0) + ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)),
       });
     }
   }
@@ -484,8 +538,10 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     total_ranges: matches.length,
     total_clips: new Set(matches.map((m) => m.asset)).size,
     count: outMatches.length,
+    ...(found ? { words: { shots_with: found.shots_with, ...(asked.words.length > 1 ? { clips_with_all: [...new Set(matches.map((m) => m.asset))].filter((id) => found.best.get(id).all).length } : {}), ...(Object.values(found.shots_with).includes(0) ? { common_here: found.common() } : {}) } } : {}),
+    ...(Object.values(apart).some(Boolean) ? { counted_apart: Object.fromEntries(Object.entries(apart).filter(([, n]) => n)) } : {}),
     matches: outMatches,
-    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.`,
+    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${asked?.nobody && !people ? ' Words do not count people: for shots with nobody in them add people=none.' : ''}${asked && !asked.words.length ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
   if (head && qfKey) {
     const slot = queryFootageCache.get(store);
@@ -496,6 +552,16 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   }
   return out;
 }
+
+// What could not be looked through, in words: each with what to ask for it.
+const APART = {
+  not_described: (n) => `${n} more ${n === 1 ? 'clip has' : 'clips have'} no description to look through: find them by what was seen, seen=<thing>.`,
+  not_looked: (n) => `In ${n} more nobody counted people, so they are not said to be empty: people=not_looked.`,
+  unsure: (n) => `In ${n} more the words name somebody and nobody was counted: people=unsure.`,
+  time_unknown: (n) => `${n} more ${n === 1 ? 'has' : 'have'} no time of filming: time_of_day=unknown.`,
+  no_time_zone: (n) => `${n} of these ${n === 1 ? 'has' : 'have'} a time without its place's time zone, so the hour may be off.`,
+};
+const apartLine = (apart) => Object.entries(APART).filter(([k]) => apart[k]).map(([k, say]) => ` ${say(apart[k])}`).join('');
 
 export async function queryFootageAsync(store, project, opts = {}, reader = OWNER_READER, { bound = null, dataDir = null, modelsDir = null, queryVec = null } = {}) {
   if (!opts.visual_q && !queryVec) {

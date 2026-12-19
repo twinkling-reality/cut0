@@ -1,5 +1,8 @@
 // Analyzer inventory, non-destructive run-to-run diffing, and footage query parameter parsing/matching.
-import { Refusal, checkProjectId, didYouMean } from '../refusal.mjs';
+import { Refusal, checkProjectId } from '../refusal.mjs';
+import { TIMES_OF_DAY } from '../local-time.mjs';
+import { PEOPLE_COUNTS } from './described.mjs';
+import { onlyTakes } from '../addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from '../records.mjs';
 import { underHold, mutedBy } from '../holds.mjs';
 import { scopeOf } from '../scene-work.mjs';
@@ -151,10 +154,7 @@ function diffFactSets(factsA, factsB) {
 }
 
 export function parseAnalyzersQuery(q) {
-  const allowed = new Set(['project', 'asset', 'layer', 'extractor', 'run_a', 'run_b', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on analyzers.${didYouMean(k, allowed)} It takes ${[...allowed].join(', ')}.` });
-  }
+  onlyTakes(q, 'analyzers');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !ASSET_ID.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const layer = q.get('layer') ? String(q.get('layer')).trim().toLowerCase() : null;
@@ -408,22 +408,27 @@ function parseNumOpt(raw, field, { min = -1e9, max = 1e9 } = {}) {
   return n;
 }
 
+// How many people, as it is asked and as people say it.
+const PEOPLE_SAID = { 0: 'none', nobody: 'none', empty: 'none', no: 'none', false: 'none', 1: 'one', 2: 'two', 3: 'more', '3+': 'more', many: 'more', group: 'more', not_counted: 'not_looked' };
+export const PEOPLE_ASKED = Object.freeze([...PEOPLE_COUNTS, 'unsure', 'not_looked']);
+function parsePeopleOpt(q) {
+  const asked = parseListOpt(q, 'people').flatMap((v) => (['any', 'some', 'yes', 'true'].includes(v) ? ['one', 'two', 'more'] : [PEOPLE_SAID[v] ?? v]));
+  const bad = asked.find((v) => !PEOPLE_ASKED.includes(v));
+  if (bad) throw new Refusal({ field: 'people', fix: `people is ${PEOPLE_COUNTS.join(', ')}, or some of them with commas (people=one,two); unsure are shots where the words and the count do not agree, not_looked the clips no one counted people in.` });
+  return [...new Set(asked)];
+}
+function parseTimeOfDay(q) {
+  const asked = parseListOpt(q, 'time_of_day');
+  if (asked.some((v) => v !== 'unknown' && !TIMES_OF_DAY.includes(v))) throw new Refusal({ field: 'time_of_day', fix: `time_of_day is ${TIMES_OF_DAY.join(', ')} or unknown, by the hour the camera wrote. For the light in a shot, use its words: q=sunset.` });
+  return asked;
+}
+
 function parseListOpt(q, key) {
   return q.getAll(key).flatMap((v) => String(v).split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
 export function parseFootageQuery(q) {
-  const allowed = new Set([
-    'project', 'view', 'asset', 'person', 'seen', 'not_seen', 'sound', 'no_speech', 'has_speech', 'speech_q',
-    'vlm_q', 'vlm_backend', 'visual_q',
-    'camera_motion', 'framing', 'min_aesthetics', 'max_aesthetics', 'exclude_utility',
-    'min_motion', 'max_motion', 'min_lufs', 'max_lufs', 'no_clipping', 'has_stutter',
-    'device', 'day', 'from', 'to', 'place', 'in_film', 'concept', 'analyzer', 'analyzer_version',
-    'min_duration_s', 'max_duration_s', 'window_s', 'diff_camera', 'include_inferred', 'sort', 'limit',
-  ]);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on footage.${didYouMean(k, allowed)} It takes ${[...allowed].join(', ')}.` });
-  }
+  onlyTakes(q, 'footage');
   const view = (q.get('view') || 'ranges').trim().toLowerCase();
   if (!FOOTAGE_VIEWS.has(view)) throw new Refusal({ field: 'view', fix: `view is one of ${[...FOOTAGE_VIEWS].join(', ')}.` });
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
@@ -439,6 +444,10 @@ export function parseFootageQuery(q) {
   return {
     view,
     asset,
+    q: q.get('q') ? String(q.get('q')).trim().slice(0, 400) : null,
+    people: parsePeopleOpt(q),
+    faces: parseBoolOpt(q.get('faces'), 'faces'),
+    time_of_day: parseTimeOfDay(q),
     person: q.get('person') ? String(q.get('person')).trim() : null,
     seen: parseListOpt(q, 'seen'),
     not_seen: parseListOpt(q, 'not_seen'),

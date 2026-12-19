@@ -9,6 +9,7 @@
 //   GET /api/board/shots?project=<id>[&version=<ref>&part=<part>]   owner board read
 //   read("cut0://shots/<project>[/<version>]")                      agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
@@ -195,10 +196,7 @@ export function computeShotCrop(asset, srcIn, srcOut, sigs, hold, itemEffects = 
 }
 
 export function parseShotsQuery(q) {
-  const allowed = new Set(['project', 'version', 'part', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on shots.` });
-  }
+  onlyTakes(q, 'shots');
   const version = q.get('version') ? String(q.get('version')).trim() : null;
   const part = q.get('part') ? String(q.get('part')).trim() : null;
   let limit = 1000;

@@ -45,7 +45,7 @@ import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.m
 import { folderNameOf } from '../claude-code/places.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
 import { CHANGED, stillAt } from '../ingest/place.mjs';
-import { MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
+import { MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
@@ -106,6 +106,8 @@ export function createWorkFolders({
   const { versions, clipMatch, clipOf, matched, projectsOf, rateFor, placeOf } = states;
   let revision = 0;
   const folderProblems = new Map();
+  // What was found in each folder, kept from look to look (version-file.mjs createLook).
+  const looks = new Map();
   const jobs = new Map();
   const checks = createChecks({ store });
   // The edit table each version names, as last read: id -> { file, size, mtime, parsed }, or
@@ -208,6 +210,13 @@ export function createWorkFolders({
     return { why: hits.length ? `more than one part of this film is named "${part}"` : `no part of this film is named "${part}"` };
   }
 
+  // The part of the version an agent made of this file, when the file itself names no part of the film.
+  function madeOf(project, id) {
+    const made = db.prepare('SELECT scene FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${id}`);
+    const part = made && store.sceneRows(project).find((r) => r.id === made.scene && r.status === 'live');
+    return part ? { id: part.id, name: part.name } : null;
+  }
+
   // The Final Cut project a version is: the one the file names (fcp), else one named as the version.
   function tieOf(project, v) {
     const list = projectsOf(project);
@@ -277,7 +286,8 @@ export function createWorkFolders({
     const project = sw.project;
     const prev = versions.get(id);
     const shots = v.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
-    const scene = prev?.branch ? { id: prev.scene, name: prev.scene_name } : partOf(project, v.part);
+    const own = prev?.branch ? null : madeOf(project, id);
+    const scene = prev?.branch ? { id: prev.scene, name: prev.scene_name } : own ?? partOf(project, v.part);
     const tie = tieOf(project, v);
     let branch = prev?.branch ?? null;
     let by = prev?.by ?? null;
@@ -350,23 +360,26 @@ export function createWorkFolders({
 
   // ---------- one folder ----------
 
-  function scan(root, sw) {
+  function scan(root, sw, all = false) {
     let top = null;
     try { top = fs.lstatSync(root); } catch { /* gone */ }
     if (!top?.isDirectory() || !stillAt(root)) {
       if (folderProblems.get(root) !== 'gone') { folderProblems.set(root, 'gone'); ver++; }
       return;
     }
-    const found = walk(root, { maxDepth, maxEntries });
+    if (!looks.has(root)) looks.set(root, createLook({ maxDepth, maxEntries, now }));
+    const found = looks.get(root)(root, { all });
     const problem = found.truncated ? 'truncated' : null;
     if ((folderProblems.get(root) ?? null) !== problem) { if (problem) folderProblems.set(root, problem); else folderProblems.delete(root); ver++; }
     const here = new Set();
     const unread = [];
     for (const f of found.json) {
-      const st = plainFile(f.file);
+      const { st } = f;
       if (!st || st.size > MAX_FILE_BYTES) continue;
       here.add(f.file);
       const known = state.files[f.file];
+      // Until every folder was listed, a new file waits: they are read in the order they were saved.
+      if (!known && found.partial) continue;
       if (known && known.r === READER && known.size === st.size && known.mtime === st.mtime) continue;
       // A file saved this instant may still be half written: it is read on the next look.
       if (now() - st.mtime < settleMs) continue;
@@ -375,10 +388,10 @@ export function createWorkFolders({
     // Files found in one look are read oldest first: the version read just before another is then
     // the one saved before it.
     unread.sort((a, b) => a.st.mtime - b.st.mtime || (a.f.file < b.f.file ? -1 : a.f.file > b.f.file ? 1 : 0));
-    const all = found.truncated ? null : new Set(found.json.map((f) => f.file));
-    for (const { f, st } of unread) readFile(sw, root, f, st, all);
+    const every = found.truncated || found.partial ? null : new Set(found.json.map((f) => f.file));
+    for (const { f, st } of unread) readFile(sw, root, f, st, every);
     // A file that is gone leaves its version as it last was; only what was said about the file goes.
-    for (const file of Object.keys(state.files)) {
+    if (!found.partial) for (const file of Object.keys(state.files)) {
       if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
     }
     for (const v of versions.values()) if (v.folder === root && v.project === sw.project) { watchPreview(root, v, found.movies); watchNamed(root, v); }
@@ -422,7 +435,7 @@ export function createWorkFolders({
       const file = path.join(v.folder, v.file);
       if (state.files[file]?.hash !== v.hash) continue;
       const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table_named ? { edit_table: v.edit_table_named } : {}), shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out };
-      const placed = !v.branch && partOf(v.project, v.part).id;
+      const placed = !v.branch && (madeOf(v.project, v.id) ?? partOf(v.project, v.part)).id;
       const tied = !v.fcp && tieOf(v.project, shape);
       if (!placed && !tied) continue;
       const problem = record(sw, v.folder, file, v.file, v.id, shape, v.hash);
@@ -568,7 +581,8 @@ export function createWorkFolders({
 
   // ---------- one look ----------
 
-  function tick() {
+  // all: everything is looked at, not only what was written lately and what is in its turn.
+  function tick(all = false) {
     if (busy || stopping) return;
     busy = true;
     try {
@@ -579,7 +593,7 @@ export function createWorkFolders({
       if (!ready()) return;
       for (const [root, sw] of switches.folders) {
         if (!sw.on || !sw.project) continue;
-        try { scan(root, sw); } catch (e) {
+        try { scan(root, sw, all); } catch (e) {
           if (e instanceof Refusal) log(`work folders: ${e.problems.map((p) => p.fix).join(' ')}`);
           else log(`work folders: ${String(e?.stack ?? e).slice(0, 400)}`);
         }
@@ -976,7 +990,7 @@ export function createWorkFolders({
 
   const FOLDER_PROBLEM = {
     gone: 'the folder is gone, or is no longer a folder',
-    truncated: 'the folder holds more files and folders than cut0 looks at in one folder: some were not looked at',
+    truncated: 'the folder holds more version files, previews or folders than cut0 looks at in one folder: the newest files were looked at, some older ones were not',
   };
   // Every file that cannot be used and every version in no part, each with its id (a file's id is
   // the id its version has or would have; null for a folder itself).
@@ -1271,7 +1285,24 @@ export function createWorkFolders({
       return v && v.hash === f.hash ? { version: v.branch ?? null, problem: null } : null;
     },
     // Every followed folder looked at now, for an agent whose turn is ending.
-    lookAgain() { if (!stopping && !busy) tick(); },
+    lookAgain() { if (!stopping && !busy) tick(true); },
+    // The version file of a film an agent names, by its path or its name: { state, branch }, { problem }
+    // when it cannot be read as a version, { more: n } when n files have the name, or null when none has.
+    fileCalled(project, name) {
+      const said = String(name).trim().normalize('NFC');
+      if (!said || said.includes('\0')) return null;
+      const files = [];
+      for (const [root, sw] of switches.folders) {
+        if (!sw.on || sw.project !== project) continue;
+        for (const [file, f] of Object.entries(state.files)) if (f.id && file.startsWith(root + path.sep)) files.push({ f, rel: path.relative(root, file).normalize('NFC'), paths: [file, ...(sw.given ? [path.join(sw.given, path.relative(root, file))] : [])].map((x) => x.normalize('NFC')) });
+      }
+      const whole = path.normalize(said);
+      const hits = [files.filter((x) => x.paths.includes(whole)), files.filter((x) => x.rel === whole), files.filter((x) => path.basename(x.rel) === said)].find((x) => x.length) ?? [];
+      if (hits.length !== 1) return hits.length ? { more: hits.length } : null;
+      const v = versions.get(hits[0].f.id);
+      if (hits[0].f.problem || !v) return { problem: hits[0].f.problem ?? 'it holds no version' };
+      return { state: v, branch: v.branch ?? null };
+    },
     // The versions of the film whose files say another thing since an event of the log, the oldest first.
     // under: only those in a folder that holds this one, or is inside it.
     changedSince(project, event, under = null) {
@@ -1314,7 +1345,7 @@ export function createWorkFolders({
   }
 
   return {
-    tick, shots, story, serverOf, streamState, versionOf, clipOf,
+    tick: () => tick(), shots, story, serverOf, streamState, versionOf, clipOf,
     // The version a followed version is compared with, by its id in the film; undefined for any other.
     beforeOf(project, branch) {
       const v = ofBranch(branch);

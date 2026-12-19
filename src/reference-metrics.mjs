@@ -6,6 +6,7 @@
 //   GET /api/board/references?project=<id>[&asset=<aid>][&version=<ref>]   owner board read
 //   read("cut0://references/<project>[?asset=<aid>&version=<ref>]")        agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { underHold, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -648,10 +649,7 @@ export function createReferenceViews({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/references') return undefined;
-      const allowed = new Set(['project', 'asset', 'version']);
-      for (const k of q.keys()) {
-        if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on references.` });
-      }
+      onlyTakes(q, 'references');
       const project = q.get('project');
       checkProjectId(project, 'project');
       const asset = q.get('asset') || null;

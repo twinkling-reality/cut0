@@ -6,6 +6,7 @@
 //   GET /api/board/speech?project=<id>[&q=<query>][&asset=<aid>][&speaker=speaker-1][&limit=<n>]
 //   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&limit=<n>]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -24,10 +25,7 @@ const normWord = (s) => String(s ?? '').toLowerCase().replace(/^[^\p{L}\p{N}]+|[
 const tokenize = (s) => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function parseSpeechQuery(q) {
-  const allowed = new Set(['project', 'q', 'asset', 'speaker', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on speech.` });
-  }
+  onlyTakes(q, 'speech');
   const text = q.get('q') ? String(q.get('q')).trim() : null;
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !ASSET_ID.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });

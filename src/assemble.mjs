@@ -7,6 +7,7 @@
 //   GET /api/board/assemble?project=<id>&song=<aid>[&from=&to=&reference=&max_s=&in_film=&target_shot_s=&start_s=&end_s=&limit=&speech_aware=&split_edits=&split_s=&duck_music=&duck_db=]
 //   read("cut0://assemble/<project>/<song>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6 } from './records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy, spansOutside } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -45,14 +46,7 @@ function parseNumParam(raw, field, { min, max, allowZero = false }) {
 }
 
 export function parseAssembleQuery(q, { requireSong = true } = {}) {
-  const allowed = new Set([
-    'project', 'song', 'from', 'to', 'reference', 'max_s', 'in_film',
-    'target_shot_s', 'start_s', 'end_s', 'limit',
-    'speech_aware', 'split_edits', 'split_s', 'duck_music', 'duck_db',
-  ]);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on assemble.` });
-  }
+  onlyTakes(q, 'assemble', ['song']);
   const song = q.get('song') ? String(q.get('song')).trim() : null;
   if (requireSong && (!song || !ASSET_ID.test(song))) {
     throw new Refusal({ field: 'song', fix: 'song is an asset id like a0123456789abcdef.' });

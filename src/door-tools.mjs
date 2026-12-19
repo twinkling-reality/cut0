@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, isStr, unknownFields, didYouMean } from './refusal.mjs';
+import { checkAddress } from './addresses.mjs';
 import { keyRefusal } from './own-keys.mjs';
 import { validatePost } from './posts.mjs';
 import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
@@ -30,17 +31,19 @@ import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { versionResultsOf } from './version-results.mjs';
-import { BUDGET, fitList, inboxForAgent, projectForAgent } from './read-budget.mjs';
+import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './read-budget.mjs';
+import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
 import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { checkShape } from './door-filter.mjs';
+import { createNamedClips, namedLine } from './named-clips.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from './batches/schema.mjs';
 import { batchMetricsOf, taskCountsOf, elapsedSecondsOf } from './batches/digest.mjs';
 
 const READ_MANY_MAX = 50;
-const READ_MANY_DEFAULT_BYTES = 512 * 1024;
+const READ_MANY_DEFAULT_BYTES = CEILING;
 const READ_MANY_MAX_BYTES = 1024 * 1024;
 const PROPOSE_MANY_MAX = 50;
 const DIRECT_CLAIM_FIELDS = ['subject', 'asset', 'in', 'out', 'predicate', 'value', 'confidence', 'basis', 'how', 'evidence', 'supersedes', 'class'];
@@ -56,6 +59,9 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 
 // What export_fcpxml takes, at the top and on a range given as an object; and a field name that
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
+// Why a post does not take a file, the same for every one it does not take: where it would be taken,
+// what the owner does for it, and the way that needs no post.
+export const NO_POST_FILE = 'a post takes a movie, a still or a sound only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Footage, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
 const EXPORT_EXTRA_FIELDS = ['answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
@@ -105,6 +111,7 @@ export function createDoorTools({
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const muted = mutedBy(store);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
+  const clipNames = createNamedClips({ store, workFolders, heldOf, shown: visible });
   const checkModel = (v, field = 'model') => {
     if (v === undefined || v === null) return null;
     if (typeof v !== 'string' || !v.trim() || v.length > 120) {
@@ -268,9 +275,13 @@ export function createDoorTools({
       const line = e instanceof Refusal && e.status === 404 ? graph.notShared(coveredBy(uri, { missing: true }), bound ?? filmIn(uri)) : null;
       throw line ? new Refusal(e.problems.map((p, i) => (i ? p : { ...p, fix: `${p.fix} ${line}` })), 404) : e;
     };
+    // As much as a chat takes whole, unless it says how many it wants; or what was left out of an answer.
+    const more = splitMore(uri);
+    const at = more?.uri ?? uri;
+    const fit = (r) => { const said = saidFirst(at, bound, r); return more ? restOf(said, more) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
     let res;
-    try { res = readBare(uri, bound); } catch (e) { refused(e); }
-    return typeof res?.then === 'function' ? res.then((r) => saidFirst(uri, bound, r), refused) : saidFirst(uri, bound, res);
+    try { res = readBare(at, bound, !!more); } catch (e) { refused(e); }
+    return typeof res?.then === 'function' ? res.then(fit, refused) : fit(res);
   }
   function saidFirst(uri, bound, res) {
     const covers = coveredBy(uri);
@@ -280,17 +291,17 @@ export function createDoorTools({
     const { uri: at, ...rest } = res;
     return { uri: at, not_shared: line, ...rest };
   }
-  function readBare(uri, bound) {
-    if (typeof uri !== 'string' || !uri.startsWith('cut0://')) throw new Refusal({ field: 'uri', fix: 'uri is a cut0:// address, e.g. "cut0://projects", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", "cut0://claim/<id>".' });
+  function readBare(uri, bound, rest = false) {
+    checkAddress(uri, Object.keys(tools));
     gate.uri(uri, bound);
     let m;
     if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => !bound || p.id === bound).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
     if (bound && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => x.id === placementOf(store.db, bound)?.identity) };
-    if ((m = /^cut0:\/\/project\/([^/?]+)(?:\?limit=([1-9]\d{0,6}))?$/.exec(uri))) {
+    if ((m = /^cut0:\/\/project\/([^/?]+)(?:\?limit=(.*))?$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
+      if (m[2] && !/^[1-9]\d{0,6}$/.test(m[2])) throw new Refusal({ field: 'limit', fix: 'limit is a whole number, 1 or more.' });
       const limit = m[2] ? Number(m[2]) : null;
-      const fit = (res) => (!limit ? projectForAgent(res, { project: p.id })
-        : limit >= res.assets.length ? res : { ...res, assets: res.assets.slice(0, limit), assets_left_out: { count: res.assets.length - limit, read: `cut0://project/${p.id}?limit=<n>` } });
+      const fit = (res) => (limit ? firstOf({ ...res, uri: `cut0://project/${p.id}`, assets: firstAssets(res.assets) }, 'assets', limit) : projectForAgent(res, { project: p.id, rest }));
       // Something failed for a tool: the tools are looked at first, so that no tool that is here now
       // is said to be missing.
       if (ingest?.waitsOnTool?.(p.id)) return ingest.look(p.id).then(() => fit(projectView(uri, p)));
@@ -467,7 +478,7 @@ export function createDoorTools({
       const batches = rows.map((b) => formatBatch(b, tasksByBatch.get(b.id) ?? [], false));
       return { uri, project, progress: store.batchProgressSummary?.(project) ?? null, batches };
     }
-    const story = graph.read(uri, bound);
+    const story = graph.read(uri, bound, rest);
     if (story) return story;
     throw new Refusal({ field: 'uri', fix: `${uri} is not a cut0 address this door knows. Try "cut0://projects".` }, 404);
   }
@@ -485,10 +496,12 @@ export function createDoorTools({
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
+      const asked = [a.text, ...phrasings].filter(Boolean).join(' ').trim();
       const out = (found, past = 0, left = null) => {
+        const instead = !found.length && a.project && asked && (!types || types.some((t) => t === 'asset' || t === 'observation')) ? { instead: `Nothing here has the words. Ask the shots by what they are described as, each word for itself: cut0://footage/${a.project}?q=<your words>` } : {};
         const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
-        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), items, ...rulesIn(standing) };
+        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...instead, items, ...rulesIn(standing) };
       };
       if (phrasings.length) {
         const searched = types ?? ['precedent', 'decision', 'observation', 'range_fact'];
@@ -652,6 +665,11 @@ export function createDoorTools({
       if (!Array.isArray(a.items) || a.items.length < 1 || a.items.length > PROPOSE_MANY_MAX) {
         throw new Refusal({ field: 'items', fix: `items must be a list of 1 to ${PROPOSE_MANY_MAX} proposal objects.` });
       }
+      const taken = a.items.map((item, i) => (item && typeof item === 'object' && !Array.isArray(item) ? clipNames.take(a.project, item, { mayAsk: graph.ofFilm(ctx.lane, a.project), item: `items[${i}]` }) : { input: item, named: [], already: new Map() }));
+      const named = taken.flatMap((t) => t.named);
+      // A version cut0 has from its file is not added once more; an item that was nothing else is done.
+      a = { ...a, items: taken.filter((t) => !(t.already.size && !Object.keys(t.input).some((k) => !['scene', 'topics'].includes(k)))).map((t) => t.input) };
+      if (!a.items.length) return { project: a.project, items_count: taken.length, committed: 0, ids: [], named, line: namedLine(named) };
       checkShape(a.items, 'items');
       const recordListKeys = Object.keys(RECORD_LISTS);
       const bundleAllowed = ['scene', 'topics', 'claims', ...recordListKeys];
@@ -787,10 +805,11 @@ export function createDoorTools({
         ids,
         ...(listKeys.length ? { records } : {}),
         ...handed(ctx, a.project, records),
+        ...(named.length ? { named } : {}),
         ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
         ...measured.reply,
-        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${checks.line(checked)}${measured.line}`,
+        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}`,
       };
     },
 
@@ -799,6 +818,9 @@ export function createDoorTools({
       sameLane(ctx, a);
       const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', 'answers_asks', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
       if (bad.length) throw new Refusal(bad);
+      const { input, named, already } = clipNames.take(a.project, a, { mayAsk: graph.ofFilm(ctx.lane, a.project) });
+      a = input;
+      if (already.size && !['claims', 'premise', 'answers_asks', ...Object.keys(RECORD_LISTS)].some((k) => a[k] !== undefined)) return { ids: [], named, line: namedLine(named) };
       const lists = graph.listsIn(a);
       const said = graph.declared(a);
       const hasPremise = a.premise !== undefined;
@@ -859,8 +881,8 @@ export function createDoorTools({
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${open?.line ?? ''}`,
+        ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${open?.line ?? ''}`,
       };
     },
 
@@ -898,7 +920,7 @@ export function createDoorTools({
           continue;
         }
         const field = `media[${i}].path`;
-        const nowhere = () => new Refusal({ field, fix: 'give the absolute path of a video, still or sound file inside a folder cut0 serves: an ingested folder, or a folder the owner named with --footage when starting cut0.' });
+        const nowhere = () => new Refusal({ field, fix: NO_POST_FILE });
         let real;
         let sampled;
         try {

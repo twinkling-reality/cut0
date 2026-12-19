@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal, checkLane, isStr, unknownFields, didYouMean } from './refusal.mjs';
-import { askFor, strangers } from './tool-list.mjs';
+import { askFor, strangers, whatTools } from './tool-list.mjs';
 import { isKey, keyRefusal } from './own-keys.mjs';
 import { agentActor, DAEMON } from './store.mjs';
 import { ASSET_ID } from './records.mjs';
@@ -27,6 +27,7 @@ import { createRulings } from './rulings.mjs';
 import { BOUND, boundGate } from './bound.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
+import { withoutNames } from './named-clips.mjs';
 import { LOOP_TOOLS, loopArgsForLog } from './agent-loop/loop.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
 import { TOOLS } from './mcp.mjs';
@@ -425,7 +426,7 @@ export function createDoor({
       // Asked by itself, with nothing to say: no line.
       if (itself && !error && !result?.text) return;
       try {
-        store.activity.record({ time, ctx: ctx ?? {}, tool, args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
+        store.activity.record({ time, ctx: ctx ?? {}, tool, args: /^propose/.test(tool) ? withoutNames(args) : args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
       } catch (e) { log(`activity log: ${e.message}`); }
     };
     const run = () => {
@@ -526,6 +527,9 @@ export function createDoor({
     });
   }
 
+  // What a token may call.
+  const toolsFor = (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (t !== 'open_shown' || ctx.views === true) && !(boundOf(ctx) && BOUND.tools[t] === 'refused') && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t)));
+
   return {
     tools,
     loop,
@@ -534,7 +538,7 @@ export function createDoor({
       const bound = boundOf(ctx);
       if (bound && BOUND_DEFAULT.includes(name) && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: bound };
       return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : LOOP_TOOLS.includes(name) ? loopArgsForLog(args) : args, async () => {
-        if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
+        if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}.${whatTools(name, toolsFor(ctx).filter((t) => TOOLS.some((x) => x.name === t)))}` }, 404);
         gate.tool(name, boundOf(ctx));
         if (Array.isArray(ctx?.tools) && !ctx.tools.includes(name)) {
           throw new Refusal({ field: 'tool', fix: `your token for ${ctx.lane} is limited to ${ctx.tools.join(', ')}; ${name} is not allowed.` }, 403);
@@ -579,7 +583,7 @@ export function createDoor({
       if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
     },
     // open_shown only for a client that shows views, and a tool refused to a run's token never for one.
-    toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (t !== 'open_shown' || ctx.views === true) && !(boundOf(ctx) && BOUND.tools[t] === 'refused') && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t))),
+    toolsFor,
     guard,
     rulings,
     scrub,

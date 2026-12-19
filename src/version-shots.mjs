@@ -174,21 +174,21 @@ function createVersionShots(store) {
       const byPath = new Map();
       const byBase = new Map();
       const byStem = new Map();
-      const extOf = new Map();
       const byId = new Map();
+      const called = new Map();
       const add = (map, key, asset) => map.set(key, (map.get(key) ?? new Set()).add(asset));
       for (const r of q.paths.all(project)) {
         const asset = canon.get(r.asset) ?? r.asset;
         byPath.set(r.path, asset);
-        const base = path.basename(r.path).toLowerCase();
+        const base = path.basename(r.path).toLowerCase().normalize('NFC');
         add(byBase, base, asset);
         add(byStem, stemOf(base), asset);
-        extOf.set(`${stemOf(base)}\0${asset}`, path.extname(base));
+        for (const k of new Set([base, stemOf(base)])) called.set(k, [...(called.get(k) ?? []), { own: r.asset, asset, path: r.path }]);
         const id = String(r.asset).toLowerCase();
         const list = byId.get(id.slice(0, ID_LEAD)) ?? [];
         if (!list.some((x) => x.id === id)) byId.set(id.slice(0, ID_LEAD), [...list, { id, asset }]);
       }
-      names.projects.set(project, { byPath, byBase, byStem, byId, extOf, starts: new Map(), others: new Map() });
+      names.projects.set(project, { byPath, byBase, byStem, byId, called, starts: new Map(), others: new Map() });
     }
     return names.projects.get(project);
   }
@@ -208,7 +208,7 @@ function createVersionShots(store) {
       if (hits.size > 1) return { more: true };
     }
     if (byPath.has(media)) return { asset: byPath.get(media) };
-    const base = path.basename(media).toLowerCase();
+    const base = path.basename(media).toLowerCase().normalize('NFC');
     const sets = [byBase.get(base), ...(path.extname(base) ? [] : [byStem.get(base)])].filter((s) => s?.size);
     for (const set of sets) if (set.size === 1) return { asset: [...set][0] };
     if (sets.length) return { more: true };
@@ -222,23 +222,42 @@ function createVersionShots(store) {
     }
     return starts.get(base);
   }
-  function otherType(project, base, times) {
-    const { byStem, extOf, others } = clipsOf(project);
+  // The clips that have a file's name under another type of file of the same kind: a camera's original,
+  // x.mov, that cut0 holds as x.mp4, converted for the edit. [{ own, asset, held, end }] as clipsCalled gives
+  // them, with the type cut0 has and the last second a range of it may have.
+  function othersCalled(project, name) {
+    const { called, others } = clipsOf(project);
+    const base = path.basename(String(name).trim()).toLowerCase().normalize('NFC');
     if (!others.has(base)) {
-      const named = path.extname(base);
-      const kind = kindOf(named);
-      const stem = stemOf(base);
-      const hits = kind ? [...(byStem.get(stem) ?? [])].map((id) => store.getAsset(id)).filter((a) => a?.type === kind) : [];
-      const [a] = hits;
-      // Half a frame past the end is still the end, as a file that rounds its times writes it.
-      const end = a && kind !== 'image' ? (readTime(a.duration_exact ?? a.duration)?.toNumber() ?? 0) + 0.5 / (readTime(a.rate)?.toNumber() || 1000) : Infinity;
-      others.set(base, hits.length > 1 ? { more: true } : a ? { asset: a.id, named, held: extOf.get(`${stem}\0${a.id}`), end } : null);
+      const kind = kindOf(path.extname(base));
+      others.set(base, !kind ? [] : (called.get(stemOf(base)) ?? []).flatMap((c) => {
+        const a = store.getAsset(c.asset);
+        if (a?.type !== kind) return [];
+        // Half a frame past the end is still the end, as a file that rounds its times writes it.
+        const end = kind === 'image' ? Infinity : (readTime(a.duration_exact ?? a.duration)?.toNumber() ?? 0) + 0.5 / (readTime(a.rate)?.toNumber() || 1000);
+        return [{ own: c.own, asset: c.asset, held: path.extname(c.path).toLowerCase(), end }];
+      }));
     }
-    const { end, ...hit } = others.get(base) ?? {};
-    if (hit.more) return hit;
-    return hit.asset && (end === Infinity || (times && timed(times) && times.in < end && times.out <= end)) ? hit : null;
+    return others.get(base);
+  }
+  // Whether a range lies in such a clip: the name is all that says it is the same one.
+  const holds = (c, times) => c.end === Infinity || (!!times && timed(times) && times.in < c.end && times.out <= c.end);
+  // The one of them a shot of a file plays: { asset, named, held } with the two types; { more: true } for
+  // several; else null, also when the shot gives no range to hold against it.
+  function otherType(project, base, times) {
+    const hits = othersCalled(project, base);
+    if (new Set(hits.map((c) => c.asset)).size > 1) return { more: true };
+    return hits.length && holds(hits[0], times) ? { asset: hits[0].asset, named: path.extname(base), held: hits[0].held } : null;
   }
   const clipOf = (project, media, times = null) => clipMatch(project, media, times).asset ?? null;
+  // Every file of a project that has a name, whole or without its ending, as { own, asset }: the clip it
+  // is, and the one it stands for among its copies. With a path, the files at it when there are any.
+  function clipsCalled(project, name) {
+    const said = String(name).trim().normalize('NFC');
+    const list = clipsOf(project).called.get(path.basename(said).toLowerCase()) ?? [];
+    const there = list.filter((c) => c.path.normalize('NFC') === said);
+    return (there.length ? there : list).map(({ own, asset }) => ({ own, asset }));
+  }
   // A state's shots with the clips cut0 has now: a clip taken in after the file was read is matched. One
   // matched under another type of file carries both types (as), and is worked out each time, so the file
   // it names takes its place once cut0 has it.
@@ -546,7 +565,7 @@ function createVersionShots(store) {
 
   return {
     sync, versions, revision: () => revision,
-    clipMatch, clipOf, matched, projectsOf, rateFor, placeOf, cutOf,
+    clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     playing, played, pinOf, spansOf, filedAt, pastShots, changedSince, branchOfOption,
   };

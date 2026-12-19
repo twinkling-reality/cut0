@@ -5,6 +5,7 @@
 //   GET /api/board/readback?project=<id>[&version=<ref>&sequence=<aid>]   owner board read
 //   read("cut0://readback/<project>[/<version>]")                         agent door read
 import { Refusal, checkProjectId } from '../refusal.mjs';
+import { onlyTakes } from '../addresses.mjs';
 import { round6 } from '../records.mjs';
 import { scopeOf } from '../scene-work.mjs';
 import { createProjectContext, filmForReader, resolveRef } from '../compare.mjs';
@@ -123,10 +124,7 @@ export function verifyLibraryCopyPathSafe(copyFilePath) {
 }
 
 export function parseReadbackQuery(q) {
-  const allowed = new Set(['project', 'version', 'sequence']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on readback.` });
-  }
+  onlyTakes(q, 'readback');
   return {
     version: q.get('version') ? String(q.get('version')).trim() : null,
     sequence: q.get('sequence') ? String(q.get('sequence')).trim() : null,

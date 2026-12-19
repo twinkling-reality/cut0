@@ -7,6 +7,7 @@
 //   GET /api/board/notes?project=<id>[&scene=<id>][&status=open|answered|all]
 //   read("cut0://notes/<project>[/<scene>][?status=open|answered|all]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
@@ -24,10 +25,7 @@ const MAX_CACHE = 64;
 const hasTable = (db, name) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 
 export function parseNotesQuery(q) {
-  const allowed = new Set(['project', 'scene', 'status']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on notes.` });
-  }
+  onlyTakes(q, 'notes');
   const scene = q.get('scene') ? String(q.get('scene')).trim() : null;
   const rawStatus = q.get('status') ? String(q.get('status')).trim().toLowerCase() : 'all';
   if (!STATUS_FILTERS.has(rawStatus)) {

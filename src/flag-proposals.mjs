@@ -8,6 +8,7 @@
 //   GET /api/board/flags?project=<id>[&kind=number_plate|readable_sign|private_talk|food|strangers&asset=<aid>&limit=200]
 //   read("cut0://flags/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
@@ -27,10 +28,7 @@ const PRIVATE_TALK_RE = /\b(?:pulled over|speeding ticket|cop|police)\b/i;
 const STRANGER_VLM_RE = /\b(?:driver|guide|staff|employee|waiter|waitress|cashier|tourists|passersby|bystanders|crowd of strangers|other visitors)\b/i;
 
 export function parseFlagsQuery(q) {
-  const allowed = new Set(['project', 'kind', 'asset', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on flags.` });
-  }
+  onlyTakes(q, 'flags');
   const kind = q.get('kind') ? String(q.get('kind')).trim() : null;
   if (kind && !FLAG_KINDS.includes(kind)) {
     throw new Refusal({ field: 'kind', fix: `kind must be one of ${FLAG_KINDS.join(', ')}.` });

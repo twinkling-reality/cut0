@@ -50,8 +50,12 @@ switched from the board.
 
 ## What cut0 looks for
 
-Under a followed folder, to a depth of 6 folders and 20000 entries, skipping names that start with
-a dot, `node_modules`, links, and files over 2 MB:
+Under a followed folder, to a depth of 6 folders, skipping names that start with a dot,
+`node_modules`, links, and files over 2 MB. Only what a version is made of counts: up to 20,000 `.json`
+files, 20,000 preview movies and 20,000 folders. Frames, sheets and other files are passed over, however
+many there are. Past one of these numbers the newest files are looked at, and `problems` says so. A
+folder is listed again when something in it came, went or was renamed, and every five minutes; a file
+written in the last day is looked at on every look, the others in turns. cut0 looks for:
 
 - **A version file** is a `.json` file whose top level is an object with a list `"shots"`. Its
   place in the folder and the folder's name mean nothing.

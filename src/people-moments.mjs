@@ -8,6 +8,7 @@
 //   GET /api/board/people-moments?project=<id>[&asset=<aid>&strangers=true&me_alone=true&limit=200]
 //   read("cut0://people-moments/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { facesOfProject } from './faces.mjs';
@@ -20,10 +21,7 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 const peopleMomentsCache = forgettable();
 
 export function parsePeopleMomentsQuery(q) {
-  const allowed = new Set(['project', 'asset', 'strangers', 'me_alone', 'person', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on people-moments.` });
-  }
+  onlyTakes(q, 'people-moments');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const person = q.get('person') ? String(q.get('person')).trim() : null;

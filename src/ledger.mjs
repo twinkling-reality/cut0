@@ -8,6 +8,7 @@
 //   GET /api/board/ledger?project=<id>[&view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=100]
 //   read("cut0://ledger/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { overlaps } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -22,10 +23,7 @@ const VIEWS = new Set(['all', 'unused', 'duplicates', 'version', 'claims']);
 const ledgerCache = forgettable();
 
 export function parseLedgerQuery(q) {
-  const allowed = new Set(['project', 'view', 'version', 'part', 'min_score', 'limit', 'include_claimed']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on ledger.` });
-  }
+  onlyTakes(q, 'ledger');
   const view = (q.get('view') || 'all').trim();
   if (!VIEWS.has(view)) throw new Refusal({ field: 'view', fix: `view must be one of ${[...VIEWS].join(', ')}.` });
   const version = q.get('version') ? String(q.get('version')).trim() : null;

@@ -18,7 +18,7 @@ import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
 import { WHYS } from './ingest/why.mjs';
 import { ASK_LINE } from './ask-map.mjs';
-import { shortTool } from './tool-list.mjs';
+import { shortTool, whatTools } from './tool-list.mjs';
 import { FRAMES, FRAMES_TOOL, framesContent } from './frames.mjs';
 import { SHOW_TOOL, OPEN_TOOL, UI, VIEW_MIME, VIEW_URI, showLines, showsViews } from './chat-view.mjs';
 
@@ -42,7 +42,7 @@ export const INSTRUCTIONS = [
   'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
   'The same brief lists kept_shots (a clip and a range of it that must stay whole) and locked_parts (a part the owner wants left as it stands in one version): plan around both before you cut, and change one only when the owner asks you to.',
   'The owner\'s open questions are in open_asks, in brief and lane_resume, also one about a part nobody is working on: answer each by putting its id in answers_asks of a propose or a board_post.',
-  'What you can ask, by what you want to do, is at cut0://ask, and all that one tool takes at cut0://ask/<tool>; in the words of a tool {a*, b} is an object with a and b, and a is needed. To find footage: cut0://moments/<project>?limit=10 for the best moments not used yet, cut0://footage/<project> by what is seen and heard, find by words. To check a version: cut0://problems/<project>/<version>. To hear the owner: board_inbox, and cut0://notes/<project>.',
+  'What you can ask, by what you want to do, is at cut0://ask, and all that one tool takes at cut0://ask/<tool>; in the words of a tool {a*, b} is an object with a and b, and a is needed. To find footage: cut0://footage/<project>?q=<words>&people=none|one|two|more&time_of_day=&place= searches what every shot is described as, how many people are in it, when and where; cut0://moments/<project>?limit=10 gives the best moments not used yet. A long answer is cut to what a chat takes: <list>_left_out says how many more there are and the address to read on. To check a version: cut0://problems/<project>/<version>. To hear the owner: board_inbox, and cut0://notes/<project>.',
   'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'When what you made can be looked at, cut0 gives you one line with an address for the person (for_person in the answer, or by itself as your turn ends): say it as the last line of your answer, so that they open cut0 on exactly that. Never ask them to go and look for it.',
@@ -227,7 +227,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         uris: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'list of 1 to 50 cut0:// addresses to read' },
-        max_bytes: { type: 'integer', minimum: 1024, maximum: 1048576, description: 'maximum serialized UTF-8 response bytes before truncating remaining URIs (default 524288)' },
+        max_bytes: { type: 'integer', minimum: 1024, maximum: 1048576, description: 'maximum serialized UTF-8 response bytes before truncating remaining URIs (default 30000, what every chat takes whole)' },
       },
       required: ['uris'],
       additionalProperties: false,
@@ -290,7 +290,7 @@ export const TOOLS = [
       + 'Ranges snap to the asset\'s own frames. Up to 500 claims a call. Claims land as proposals; the owner\'s verdicts set their status. '
       + 'Story records go in lists beside claims, all landing together or not at all: decisions {choice, scene, topics, question, about, options: [{id, label, media, song: {asset, song_in, film_in, at}, recommended}], context}; '
       + 'a question about a shot or a song names it, so that the owner sees and hears it with Space: about: [{asset, in, out}] is the shot, an option\'s song plays under it (or under the version) from second at, an option\'s media plays as it is; a held version takes the same in held_about and held_options; '
-      + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges, song, option: {decision, option}}; '
+      + 'branches {scene, label, parent, direction (1 to 8 words), rationale, why, state (done | building | not built | superseded), built_s, row, held, planned_s, ranges [{asset or file, in, out}] or version_file, song, option: {decision, option}}; '
       + 'version_states {branch, state?, built_s?, row?, held?, class?} (live progress update on a branch your lane authored; never overwrites owner version_state); concepts {id, prefLabel, altLabel, definition, broader, related}; '
       + 'links {from: a range, asset or record address, to: a concept id, relation: example | uses | broader | narrower | related}; steps {do, why, check, technique, film_range: {in, out}, decision, branch, evidence}; '
       + 'guides {title, goal, why, subgoals: [{label, steps: [{do, why, check}]}]}; actions {run, seq, time, source, tool, summary, result}; '
@@ -346,6 +346,7 @@ export const TOOLS = [
               built_s: { type: 'number', minimum: 0 }, row: { type: ['string', 'integer'] }, held: { type: ['string', 'null'] }, held_options: heldOptionsSchema, held_about: heldAboutSchema,
               date: versionDateSchema, verdict: versionVerdictSchema, export: versionExportSchema,
               planned_s: { type: 'number', minimum: 0 }, duration_s: { type: 'number', minimum: 0 }, parent: { type: ['string', 'null'] },
+              version_file: { type: 'string', description: 'in place of ranges: a version file you saved in a folder cut0 follows, by its name or its path inside the folder' },
               ranges: {
                 type: 'array', maxItems: MOST_MEDIA_ITEMS,
                 items: {
@@ -354,12 +355,11 @@ export const TOOLS = [
                     {
                       type: 'object',
                       properties: {
-                        asset: { type: 'string' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, note: { type: 'string' },
+                        asset: { type: 'string' }, file: { type: 'string', description: 'in place of asset: the clip\'s whole file name' }, in: { type: ['number', 'string'] }, out: { type: ['number', 'string'] }, note: { type: 'string' },
                         role: { type: 'string' }, reference: refLinkSchema,
                         answers_notes: { type: 'array', items: { type: 'string' } },
                         concepts: { type: 'array', items: methodRefSchema },
                       },
-                      required: ['asset'],
                       additionalProperties: false,
                     },
                   ],
@@ -1162,8 +1162,8 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://explain/{project}', name: 'explain film', description: 'Glass-box explanation of the film (?version=&compare_to=&clip=): premise, ordered arc of parts, craft methods with plain-English definitions, blind-audition-safe reasons (stated/hidden/missing), answered and open owner notes, owner verdicts, structured changed_since_last diff, and on-demand clip detail', mimeType: 'application/json' },
   { uriTemplate: 'cut0://explain/{project}/{version}', name: 'explain version', description: 'Glass-box explanation of one version of the film (?compare_to=&clip=)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=) combining stored open-vocabulary range facts and measured time-ranged layers with raw measurements and analyzer provenance', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'Single-query multi-layer footage search (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&vlm_q=&vlm_backend=cloud|local&visual_q=&camera=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&clipping=&stutter=&shot_change=&concept=&window_s=&sort=relevance|visual|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts, VLM shot descriptions, and local SigLIP 2 visual search with raw measurements and analyzer provenance', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&run_a=&run_b=&compare=true), and compare two runs non-destructively', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'One search over the footage: the words each shot is described with, how many people are in it, when and where (?q=&people=none|one|two|more&faces=&time_of_day=morning|afternoon|evening|night&place=), together with what was measured (?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&vlm_q=&vlm_backend=cloud|local&visual_q=&device=&day=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&no_clipping=&has_stutter=&not_seen=&concept=&window_s=&sort=relevance|visual|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts, VLM shot descriptions, and local SigLIP 2 visual search with raw measurements and analyzer provenance', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&extractor=&limit=), and compare two runs (?run_a=&run_b=) non-destructively', mimeType: 'application/json' },
   { uriTemplate: 'cut0://batches/{project}', name: 'batches', description: 'Durable unattended batches for a project with live progress, shard fan-out status (shards_done, clips_done, active_runs, eta_s, reported_cost_usd), and task counts', mimeType: 'application/json' },
   { uriTemplate: 'cut0://batches/{project}/{batch}', name: 'batch detail', description: 'One durable batch with per-task progress and shard status', mimeType: 'application/json' },
   { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, and context snippet (share.speech and hold gated)', mimeType: 'application/json' },
@@ -1281,7 +1281,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
       return { result: { tools: tools.map(shortTool) } };
     case 'tools/call': {
       const name = params.name;
-      if (!tools.some((t) => t.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}. Tools for this token: ${tools.map((t) => t.name).join(', ')}.` } };
+      if (!tools.some((t) => t.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}.${whatTools(name, tools.map((t) => t.name))}` } };
       try {
         return { result: answerOf(name, await door.call(name, ctx, params.arguments), ctx, door) };
       } catch (e) {

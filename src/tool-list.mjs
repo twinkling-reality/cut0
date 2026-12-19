@@ -6,6 +6,8 @@
 //
 // what: the tool in a line or two. fields: what a field is, only where its name does not say it.
 // {a*, b}: an object with a and b, a needed.
+import { nearestField } from './refusal.mjs';
+
 const SCENE = 'a scene id ("sc12") or key';
 const ASKS = 'owner ask ids ("k12") this answers';
 const SAY = {
@@ -108,6 +110,19 @@ export function shortTool(t) {
   const { description: _d, inputSchema, ...rest } = t;
   const properties = Object.fromEntries(Object.entries(inputSchema.properties ?? {}).map(([k, v]) => [k, shortField(v, say.fields[k])]));
   return { ...rest, description: say.what, inputSchema: { type: 'object', properties, ...(inputSchema.required?.length ? { required: inputSchema.required } : {}), additionalProperties: false } };
+}
+
+// ---------- a tool that is none ----------
+
+const CALLED = {
+  search: ['find'], grep: ['find'], query: ['find'], lookup: ['find'], get: ['read'], fetch: ['read'], open: ['read'], readresource: ['read'], import: ['ingest'], upload: ['ingest'], addfootage: ['ingest'],
+  save: ['propose'], write: ['propose'], create: ['propose'], addbranch: ['propose'], render: ['preview'], play: ['preview'], export: ['export_fcpxml'], post: ['board_post'], send: ['board_post'], comment: ['board_post'],
+  inbox: ['board_inbox'], notes: ['board_inbox'], watch: ['look_at_frames'], look: ['look_at_frames'], frames: ['look_at_frames'], stills: ['look_at_frames'], show: ['show_footage'], status: ['brief'], context: ['brief'],
+};
+// What follows "no tool x." in a refusal: the tool most likely meant, and those this token may call.
+export function whatTools(name, names) {
+  const near = nearestField(String(name).slice(0, 60), names, CALLED);
+  return `${near ? ` Did you mean ${near}?` : ''} Tools: ${names.join(', ')}.`;
 }
 
 // ---------- cut0://ask/<tool> and cut0://ask/<tool>/<field> ----------

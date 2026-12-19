@@ -1,3 +1,5 @@
+import { cutTo, restAt } from './read-parts.mjs';
+
 // How much an agent is handed for one question. A read an agent is sent to answers within a budget:
 // what is needed to act, with counts for the rest and the address that has it. Nothing is lost, it is
 // only moved, and an agent that gives limit= gets that many whole. The owner's reads are not touched.
@@ -21,9 +23,12 @@
 //   places      which places there are and how many clips each has; then the clips of one
 //   presence    how much of each person, place and thing is in the film, a part and a version, a line each
 //   people      the first moments with people, for a clip or a person that the agent names
+// Tokens are counted as bytes / 4, as everywhere in cut0. None is above 7,400: an answer of 30,000 characters
+// rest, below: the read is asked for the rest of a list, so nothing is left out; the entries have the same
+// form and order as in the read that was cut.
 export const BUDGET = Object.freeze({
-  story: 10000, brief: 8000, inbox: 5000, find: 6000, footage: 8000, facts: 8000, analyzers: 3000, continuity: 8000, problems: 5000,
-  acts: 5000, learning: 5000, project: 4000, places: 4000, presence: 8000, people: 5000,
+  story: 7400, brief: 7400, inbox: 5000, find: 6000, footage: 7400, facts: 7400, analyzers: 3000, continuity: 7400, problems: 5000,
+  acts: 5000, learning: 5000, project: 4000, places: 4000, presence: 7400, people: 5000,
 });
 
 const bytesOf = (x) => Buffer.byteLength(JSON.stringify(x) ?? '', 'utf8');
@@ -32,14 +37,19 @@ export const tokensOf = (x) => Math.ceil(bytesOf(x) / 4);
 const SPARE = 150;
 
 // As many entries of out[key], in their order, as fit in the budget beside the rest of the answer, and
-export function fitList(out, key, budget, read) {
+// at least one. The rest are counted under <key>_left_out with the address that goes on after them; or:
+// another way to what is wanted, such as a name that narrows the read.
+export function fitList(out, key, budget, or = null) {
   const list = out[key];
   if (!Array.isArray(list) || tokensOf(out) <= budget) return out;
   let room = (budget - SPARE) * 4 - bytesOf({ ...out, [key]: [] });
   let n = 0;
   while (n < list.length && (room -= bytesOf(list[n]) + 1) >= 0) n++;
   n = Math.max(1, n);
-  return n >= list.length ? out : { ...out, [key]: list.slice(0, n), [`${key}_left_out`]: { count: list.length - n, read } };
+  if (n >= list.length) return out;
+  const cut = cutTo(out, [key], n, () => (out.uri ? restAt(out.uri, key, n) : or));
+  if (or && out.uri) cut[`${key}_left_out`].or = or;
+  return cut;
 }
 
 const tally = (list, keyOf) => { const out = {}; for (const x of list) { const k = keyOf(x); out[k] = (out[k] ?? 0) + 1; } return out; };
@@ -152,11 +162,10 @@ function slimMatch(x) {
   const { analyzers: _a, subject, asset, from_s, to_s, duration_s, clip, ...rest } = x;
   return { asset, subject, from_s, to_s, duration_s, ...(clip ? { clip: { device: clip.device ?? null, day: clip.day ?? null, in_film: clip.in_film } } : {}), ...full(rest), measurements: m };
 }
-export function footageForAgent(res, { project, query = '', budget = BUDGET.footage } = {}) {
-  if (!Array.isArray(res.matches) || tokensOf(res) <= budget) return res;
+export function footageForAgent(res, { project, query = '', rest = false, budget = rest ? Infinity : BUDGET.footage } = {}) {
+  if (!Array.isArray(res.matches) || (!rest && tokensOf(res) <= budget)) return res;
   const more = `cut0://footage/${project}?${query ? `${query}&` : ''}limit=<1 to 500>`;
-  const out = fitList({ ...res, matches: res.matches.map(slimMatch), short: `Only each measure's word and main number is here. All of them: the range's own address (subject), or ${more}` }, 'matches', budget, more);
-  return { ...out, count: out.matches.length };
+  return fitList({ ...res, matches: res.matches.map(slimMatch), short: `Only each measure's word and main number is here. All of them: the range's own address (subject), or ${more}` }, 'matches', budget, more);
 }
 
 // ---------- facts, analyzers, continuity ----------
@@ -164,26 +173,23 @@ export function footageForAgent(res, { project, query = '', budget = BUDGET.foot
 const slimFact = ({ id, subject, asset, from_s, to_s, kind, label, value, confidence, source, checked, by }) => full({
   id, subject, asset, from_s, to_s, kind, label, ...(value !== null && typeof value === 'object' ? {} : { value }), confidence, source, checked, by: by?.name ?? by,
 });
-export function factsForAgent(res, { project, query = '', budget = BUDGET.facts } = {}) {
-  if (!Array.isArray(res.facts) || tokensOf(res) <= budget) return res;
+export function factsForAgent(res, { project, query = '', rest = false, budget = rest ? Infinity : BUDGET.facts } = {}) {
+  if (!Array.isArray(res.facts) || (!rest && tokensOf(res) <= budget)) return res;
   const more = `cut0://facts/${project}?${query ? `${query}&` : ''}limit=<n>, or narrow it with asset=, kind=, label= or q=`;
-  const out = fitList({ ...res, facts: res.facts.map(slimFact), short: `Only each fact's word is here. Its numbers: ${more}` }, 'facts', budget, more);
-  const left = Math.max(0, (res.total ?? res.facts.length) - out.facts.length);
-  return { ...out, count: out.facts.length, ...(left ? { facts_left_out: { count: left, read: more } } : {}) };
+  return fitList({ ...res, facts: res.facts.map(slimFact), short: `Only each fact's word is here. Its numbers: ${more}` }, 'facts', budget, more);
 }
 
-export function analyzersForAgent(res, { project, budget = BUDGET.analyzers } = {}) {
-  if (!Array.isArray(res.multi_run_assets) || tokensOf(res) <= budget) return res;
+export function analyzersForAgent(res, { project, rest = false, budget = rest ? Infinity : BUDGET.analyzers } = {}) {
+  if (!Array.isArray(res.multi_run_assets) || (!rest && tokensOf(res) <= budget)) return res;
   const short = res.multi_run_assets.map(({ runs, ...x }) => ({ ...x, first: runs?.[0]?.id ?? null, last: runs?.at(-1)?.id ?? null }));
-  const out = fitList({ ...res, multi_run_assets: short }, 'multi_run_assets', budget, `cut0://analyzers/${project}?asset=<id>, with every run of one clip`);
-  return { ...out, multi_run_assets_left_out: { ...(out.multi_run_assets_left_out ?? { read: `cut0://analyzers/${project}?asset=<id>, with every run of one clip` }), count: res.multi_run_count - out.multi_run_assets.length } };
+  return fitList({ ...res, multi_run_assets: short }, 'multi_run_assets', budget, `cut0://analyzers/${project}?asset=<id>, with every run of one clip`);
 }
 
 // Each finding is in a read of the cut up to three times: whole, as a plain sentence, and in the list of
 // its kind. An agent gets each once; of the whole film, a line each. limit: how many it asked for whole.
 const slimFinding = ({ check, severity, message, scene, version, at_s, detail, pin }) => full({ check, severity, message, scene, version, at_s: at_s ?? detail?.film_at_s ?? pin?.film_s ?? null });
-export function continuityForAgent(res, { project, scene = null, version = null, limit = null, budget = BUDGET.continuity } = {}) {
-  if (!Array.isArray(res.findings) || tokensOf(res) <= budget) return res;
+export function continuityForAgent(res, { project, scene = null, version = null, limit = null, rest = false, budget = rest ? Infinity : BUDGET.continuity } = {}) {
+  if (!Array.isArray(res.findings) || (!rest && tokensOf(res) <= budget)) return res;
   const { uri, all_problems, project: p, scene: s, version: v, threshold_lu, counts, beat_sync: beat, line, version_pin, findings } = res;
   const here = `cut0://continuity/${project}${scene ? `/${scene}` : ''}`;
   const whole = `${here}?${version ? `version=${version}&` : ''}limit=<n>`;
@@ -193,7 +199,7 @@ export function continuityForAgent(res, { project, scene = null, version = null,
     findings, line,
   };
   if (limit) return { ...out, findings: findings.slice(0, limit), ...(limit < findings.length ? { findings_left_out: { count: findings.length - limit, read: whole } } : {}) };
-  if (version && tokensOf(out) <= budget) return out;
+  if (version && tokensOf(out) <= BUDGET.continuity) return out;
   return fitList({ ...out, findings: findings.map(slimFinding), short: `Each finding is one line here. With the clips on both sides: ${whole}` }, 'findings', budget, whole);
 }
 
@@ -204,26 +210,27 @@ export function actsForAgent(page, read, budget = BUDGET.acts) {
   const { acts, acts_left_out: left } = fitList(page, 'acts', budget, null);
   return left ? read(acts.length) : page;
 }
-export const learningForAgent = (res, { project, budget = BUDGET.learning }) => fitList(res, 'rules', budget, `cut0://learning/${project}?rule=<check>, one rule with its versions`);
+export const learningForAgent = (res, { project, rest = false, budget = rest ? Infinity : BUDGET.learning }) => fitList(res, 'rules', budget, `cut0://learning/${project}?rule=<check>, one rule with its versions`);
 
 // ---------- the project, its places, who and what is in it ----------
 
 // What is few and looked for first (the edits, the songs) before the clips, which find gives by words.
 const FIRST = { sequence: 0, audio: 1 };
-export function projectForAgent(res, { project, budget = BUDGET.project } = {}) {
-  if (!Array.isArray(res.assets) || tokensOf(res) <= budget) return res;
+export const firstAssets = (assets) => [...assets].sort((a, b) => (FIRST[a.type] ?? 2) - (FIRST[b.type] ?? 2));
+export function projectForAgent(res, { project, rest = false, budget = rest ? Infinity : BUDGET.project } = {}) {
+  if (!Array.isArray(res.assets) || (!rest && tokensOf(res) <= budget)) return res;
   const whole = `cut0://project/${project}?limit=<n>`;
-  const assets = res.assets.map(({ uri: _uri, ...a }) => a).sort((a, b) => (FIRST[a.type] ?? 2) - (FIRST[b.type] ?? 2));
+  const assets = firstAssets(res.assets).map(({ uri: _uri, ...a }) => a);
   // The newest exports, up to a third of the room.
-  const { exports: newest, exports_left_out: older } = fitList({ exports: [...res.exports].reverse() }, 'exports', Math.floor(budget / 3), `${whole}, all of them`);
+  const newest = fitList({ uri: res.uri, exports: [...res.exports].reverse() }, 'exports', Math.floor(budget / 3), `${whole}, all of them`);
   return fitList({
-    ...res, exports: newest.reverse(), ...(older ? { exports_left_out: older } : {}), assets,
-    short: `The edits and the sounds stand first, then the clips. A clip's own record: cut0://asset/<id>. Clips by what is in them: find {"project": "${project}", "type": "asset", "text": "..."}`,
+    ...res, ...newest, assets,
+    short: `The edits and the sounds stand first, then the clips; of the exports the newest. A clip's own record: cut0://asset/<id>. Clips by what is in them: find {"project": "${project}", "type": "asset", "text": "..."}`,
   }, 'assets', budget, `${whole}, or find with words`);
 }
 
-export function placesForAgent(res, { project, query = '', budget = BUDGET.places } = {}) {
-  if (!Array.isArray(res.places) || tokensOf(res) <= budget) return res;
+export function placesForAgent(res, { project, query = '', rest: whole = false, budget = whole ? Infinity : BUDGET.places } = {}) {
+  if (!Array.isArray(res.places) || (!whole && tokensOf(res) <= budget)) return res;
   const by = new Map();
   for (const { place, taken } of res.places) {
     const p = by.get(place ?? null) ?? { place: place ?? null, clips: 0, from: taken ?? null, to: taken ?? null };
@@ -234,7 +241,7 @@ export function placesForAgent(res, { project, query = '', budget = BUDGET.place
   }
   const more = `cut0://places/${project}?${query ? `${query}&` : ''}`;
   const { places, ...rest } = res;
-  const named = fitList({ by_place: [...by.values()].sort((a, b) => b.clips - a.clips) }, 'by_place', Math.floor(budget / 2), `${more}limit=<1 to 2000>`);
+  const named = fitList({ uri: res.uri, by_place: [...by.values()].sort((a, b) => b.clips - a.clips) }, 'by_place', Math.floor(budget / 2), `${more}limit=<1 to 2000>`);
   return fitList({ ...rest, ...named, places: places.map(({ asset, taken, place, source }) => ({ asset, taken, place, source })) }, 'places', budget, `${more}place=<place>, one place's clips, or ${more}limit=<1 to 2000>`);
 }
 
@@ -242,11 +249,11 @@ const slimRow = (r) => ({ ...(r.person ? { person: r.person } : {}), ...(r.name 
 const slimPresence = (p) => ({ ...p, ...Object.fromEntries(['people', 'places', 'objects'].filter((k) => Array.isArray(p[k])).map((k) => [k, p[k].map(slimRow)])) });
 // Each version is in the read twice, in its part and in the list of all: an agent gets it once, the one
 // in the film and the newest first.
-export function presenceForAgent(res, { project, budget = BUDGET.presence } = {}) {
-  if (!Array.isArray(res.versions) || tokensOf(res) <= budget) return res;
-  const { parts, versions, ...rest } = res;
+export function presenceForAgent(res, { project, rest = false, budget = rest ? Infinity : BUDGET.presence } = {}) {
+  if (!Array.isArray(res.versions) || (!rest && tokensOf(res) <= budget)) return res;
+  const { parts, versions, ...other } = res;
   const out = {
-    ...rest, film: slimPresence(res.film), unused: slimPresence(res.unused),
+    ...other, film: slimPresence(res.film), unused: slimPresence(res.unused),
     parts: parts.map(({ versions: own, ...p }) => ({ ...slimPresence(p), version_count: own.length })),
     short: 'Only the seconds and the share of each are here. With the clips they come from: cut0://presence/<project>/<version> under version.',
     versions: [...versions].reverse().sort((a, b) => Number(b.in_film) - Number(a.in_film)).map(slimPresence),
@@ -256,9 +263,8 @@ export function presenceForAgent(res, { project, budget = BUDGET.presence } = {}
 
 // What is not said is no: nobody known, nobody speaking, not only strangers.
 const slimPeople = (m) => Object.fromEntries(Object.entries(m).filter(([, v]) => !empty(v) && v !== false && v !== 0));
-export function peopleForAgent(res, { project, query = '', budget = BUDGET.people } = {}) {
-  if (!Array.isArray(res.moments) || tokensOf(res) <= budget) return res;
+export function peopleForAgent(res, { project, query = '', rest = false, budget = rest ? Infinity : BUDGET.people } = {}) {
+  if (!Array.isArray(res.moments) || (!rest && tokensOf(res) <= budget)) return res;
   const more = `cut0://people-moments/${project}?${query ? `${query}&` : ''}`;
-  const out = fitList({ ...res, moments: res.moments.map((m) => ({ ...slimPeople(m), in_s: m.in_s })), short: 'What a moment does not say is no or none.' }, 'moments', budget, `${more}limit=<1 to 1000>, or narrow it with asset=, person=, strangers= or me_alone=`);
-  return out.moments_left_out ? { ...out, moments_left_out: { ...out.moments_left_out, count: res.total - out.moments.length } } : out;
+  return fitList({ ...res, moments: res.moments.map((m) => ({ ...slimPeople(m), in_s: m.in_s })), short: 'What a moment does not say is no or none.' }, 'moments', budget, `${more}limit=<1 to 1000>, or narrow it with asset=, person=, strangers= or me_alone=`);
 }

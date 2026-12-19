@@ -9,6 +9,7 @@
 //   GET /api/board/taste?project=<id>[&version=<ref>]   owner board read
 //   read("cut0://taste/<project>[/<version>]")          agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { facesOfProject } from './faces.mjs';
@@ -25,10 +26,7 @@ const tasteCache = forgettable();
 const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 
 export function parseTasteQuery(q) {
-  const allowed = new Set(['project', 'version', 'part']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on taste.` });
-  }
+  onlyTakes(q, 'taste');
   return { version: q.get('version') || q.get('part') || FILM };
 }
 

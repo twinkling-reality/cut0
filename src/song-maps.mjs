@@ -6,6 +6,7 @@
 //   GET /api/board/song-maps?project=<id>[&song=<aid>]   owner board read
 //   read("cut0://song-maps/<project>[/<song>]")          agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
@@ -34,10 +35,7 @@ function playableLeaves(top) {
 }
 
 export function parseSongMapsQuery(q) {
-  const allowed = new Set(['project', 'song']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on song-maps.` });
-  }
+  onlyTakes(q, 'song-maps');
   const song = q.get('song') ? String(q.get('song')).trim() : null;
   if (song && !/^a[0-9a-f]{16}$/.test(song)) throw new Refusal({ field: 'song', fix: 'song is an asset id like a0123456789abcdef.' });
   return { song };

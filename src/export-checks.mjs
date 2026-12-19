@@ -13,6 +13,7 @@
 //   read("cut0://export-checks/<project>[/<export>]")                       agent door read
 import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { run, nicedCmd } from './media.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -663,10 +664,7 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
 }
 
 export function parseExportChecksQuery(q) {
-  const allowed = new Set(['project', 'export', 'version', 'scene']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on export-checks.` });
-  }
+  onlyTakes(q, 'export-checks');
   return {
     exportId: q.get('export') ? String(q.get('export')).trim() : null,
     version: q.get('version') ? String(q.get('version')).trim() : null,

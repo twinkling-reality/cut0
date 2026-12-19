@@ -6,6 +6,7 @@
 //   GET /api/board/critic?project=<id>&version=<ref>[&reference=<aid>]   owner board read
 //   read("cut0://critic/<project>/<version>[?reference=<aid>]")          agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID } from './records.mjs';
 import { continuityOf } from './continuity.mjs';
 import { projectReferences } from './reference-metrics.mjs';
@@ -181,10 +182,7 @@ export function createCriticViews({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/critic') return undefined;
-      const allowed = new Set(['project', 'version', 'reference']);
-      for (const k of q.keys()) {
-        if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on critic.` });
-      }
+      onlyTakes(q, 'critic', ['version']);
       const project = q.get('project');
       checkProjectId(project, 'project');
       const version = q.get('version');

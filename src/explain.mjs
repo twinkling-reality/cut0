@@ -13,6 +13,7 @@
 import { readRangeUri } from './time.mjs';
 import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { OWNER } from './store.mjs';
 import { HELD, PRIVATE, RULING_STATUS } from './graph.mjs';
 import { round6, rangeUri } from './records.mjs';
@@ -1499,12 +1500,7 @@ export function createExplain({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/explain' && p !== '/api/board/explain/clip') return undefined;
-      const allowed = p === '/api/board/explain'
-        ? new Set(['project', 'version', 'compare_to', 'clip'])
-        : new Set(['project', 'version', 'clip']);
-      for (const k of q.keys()) {
-        if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on ${p}.` });
-      }
+      onlyTakes(q, 'explain');
       const project = q.get('project');
       checkProjectId(project, 'project');
       const version = q.get('version') || null;

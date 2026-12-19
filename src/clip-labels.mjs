@@ -1,4 +1,5 @@
 import { singleLine } from './refusal.mjs';
+import { partOfDay } from './local-time.mjs';
 import { underHold } from './holds.mjs';
 import { decodeFacePrint, clusterFaceDetections } from './faces.mjs';
 import {
@@ -45,9 +46,7 @@ export function formatTakenWhen(taken) {
   if (!month || !day) return null;
   const datePart = `${month} ${day}`;
   if (m[4] === undefined) return datePart;
-  const hour = Number(m[4]);
-  const bucket = hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
-  return `${datePart} ${bucket}`;
+  return `${datePart} ${partOfDay(Number(m[4]))}`;
 }
 
 export function buildClipLabel({

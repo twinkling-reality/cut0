@@ -8,6 +8,7 @@
 //   read("cut0://coverage/<project>[?prefix=&source=&missing_only=true]")                            agent door read
 import path from 'node:path';
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { forgettable, found, keptEvents } from './newest.mjs';
 
@@ -52,10 +53,7 @@ function watermarkOf(store, project) {
 }
 
 export function parseCoverageQuery(q) {
-  const allowed = new Set(['project', 'prefix', 'source', 'missing_only', 'layer']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on coverage.` });
-  }
+  onlyTakes(q, 'coverage');
   const prefix = q.get('prefix') ? String(q.get('prefix')).trim() : null;
   const source = q.get('source') ? String(q.get('source')).trim() : null;
   const layer = q.get('layer') ? String(q.get('layer')).trim() : null;

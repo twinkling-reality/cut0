@@ -86,6 +86,27 @@ give them.
 It is off until the owner turns on `share.frames` for the film. The owner's `share.frames_call` (12)
 and `share.frames_day` (120) limit it. A run of cut0's own never gets pictures.
 
+### Clips and version files by name in `propose`
+
+An agent often has a clip's file name, or a version file of its own, and no id. `propose` and
+`propose_many` take them, and answer with the ids:
+
+- **`file`** in place of `asset` (or the file name as `asset`): in the `ranges` and `song` of
+  `branches`, in `claims`, `range_facts`, and the media, song and `about` of `decisions`. It is the
+  whole file name, in capitals or not, with its ending or without; a path works too, and tells two
+  files of one name apart. The start of a name matches nothing. When no clip has the whole name, it is the
+  clip that has it with another ending (`gate.mov` for a clip cut0 holds as `gate.mp4`): exactly one of that
+  kind may, and the range given has to lie in it. The answer marks it `other_ending`.
+- **`version_file`** in place of `ranges` in `branches`: the name of a version file in a
+  [followed folder](../how-to/work-folders.md), or its path inside the folder. The version plays what
+  the file says, and goes on following it. A file cut0 has as a version already is not added once more.
+
+`named` in the answer lists each with its place in the call: `{at, asset, other_ending?}`, or `{at, ranges, version?, other_ending?}`,
+where `other_ending` is `true`, or the numbers of the file's shots it holds for.
+No name is kept in a record. A clip that the owner holds back or that is of another film is answered
+(404) word for word as one that is not there, and no name is repeated. Where several clips have the name,
+their ids are listed.
+
 ### Scenes, threads, version states and prior routes in `propose`
 
 - `scenes`: changes to the film's scenes, each `{"action", ..., "reason"}` with the fields the
@@ -164,8 +185,15 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 
 ## Addresses
 
+An address, a name after its `?` or a tool that cut0 does not have is refused in one line: the one
+most likely meant, everything the address takes, and, for a name another address takes, that address.
+The addresses and their names are one table (`src/addresses.mjs`), which every reader checks against.
+
 A long answer is kept to a budget for an agent: what is left out is counted under `<list>_left_out`
-(in the story, `options_left_out`) with the address that has it. `?limit=` on footage, facts,
+(in the story, `options_left_out`) with the address that has it. No answer to an address without
+`?limit=` is longer than 30,000 characters, the smallest limit of the programs agents work in. The
+rest of a list is at the same address with `more=<list>:<how many you have>`, as `<list>_left_out`
+gives it: it goes on where the answer ended, and is cut the same way until there is no more. `?limit=` on footage, facts,
 analyzers, continuity, problems, places, people-moments and a project gives that many entries whole. The owner's own reads are never cut.
 
 `read` takes these `cut0://` addresses. The common ones are also MCP resource templates.
@@ -188,7 +216,7 @@ analyzers, continuity, problems, places, people-moments and a project gives that
 | `cut0://film/<project>` | The projects of the newest Final Cut read, and which cut0 suggests as the film's sections, with the owner's `film` op that would choose them. |
 | `cut0://compare/<project>/<a>/<b>` | Exact A/B diff between any two refs in the project (branch `b<n>`, export `x<n>`, scene `sc<n>` or `film`, or sequence `a<hex>`): side summaries (blind-audition `why` gated, class P names withheld without `share.private`), exact rational and frame deltas (`duration_delta`, `clips_added`, `clips_removed`, `clips_reordered`, `clips_trimmed`), pacing (`shot_count`, `avg_shot_s`), `beat_alignment` and `loudness_delta_lu`. Bound to project and scene scope; any clip or boundary touching a held range appears only as an opaque withheld marker. |
 | `cut0://explain/<project>`, `cut0://explain/<project>/<version>` | Glass-box film explanation read (`?compare_to=&clip=`): film premise, ordered arc of parts with role/line, plain-English craft method definitions, blind-audition-safe `reason_status` (`stated`/`hidden`/`missing`), answered notes, owner verdicts, `changed_since_last` diff, and on-demand clip detail. Bound to project and scene scope; strictly enforces Class P, holds, and blind audition. |
-| `cut0://footage/<project>` | Single-query compound footage search across all time-ranged measured layers and stored range facts (`?view=ranges\|clips\|takes\|beats\|concepts\|people&seen=&not_seen=&person=&place=&sound=&camera_motion=&framing=&no_speech=&has_speech=&speech_q=&min_aesthetics=&max_aesthetics=&exclude_utility=&min_motion=&max_motion=&min_lufs=&max_lufs=&no_clipping=&has_stutter=&device=&day=&from=&to=&in_film=&concept=&analyzer=&analyzer_version=&min_duration_s=&max_duration_s=&window_s=&diff_camera=&sort=relevance\|opening\|aesthetics\|motion\|loudness\|duration\|time&limit=`). Enforces holds, Class N/P (`share.speech` and `share.private`), D-only token caps, and bound-token 404 isolation. |
+| `cut0://footage/<project>` | One search over the shots. `q`: the words they are described with; each word counts for itself, the rare ones more, and `words` says how many shots have each (with the words that are common here when one has none). `people`: `none`, `one`, `two`, `more` by how many were counted in the pictures, one a second; `faces=true`. `time_of_day`: `morning` (from 5), `afternoon` (12), `evening` (17), `night` (21), by the camera's clock. `place`: a place the agent may know, from `cut0://places`. Clips with no description, in which nobody counted people, or whose words name somebody no one counted are in `counted_apart`, and `people=not_looked` and `people=unsure` list them. Together with the rest of this compound search across all time-ranged measured layers and stored range facts (`?view=ranges\|clips\|takes\|beats\|concepts\|people&seen=&not_seen=&person=&place=&sound=&camera_motion=&framing=&no_speech=&has_speech=&speech_q=&min_aesthetics=&max_aesthetics=&exclude_utility=&min_motion=&max_motion=&min_lufs=&max_lufs=&no_clipping=&has_stutter=&device=&day=&from=&to=&in_film=&concept=&analyzer=&analyzer_version=&min_duration_s=&max_duration_s=&window_s=&diff_camera=&sort=relevance\|opening\|aesthetics\|motion\|loudness\|duration\|time&limit=`). Enforces holds, Class N/P (`share.speech` and `share.private`), D-only token caps, and bound-token 404 isolation. |
 | `cut0://analyzers/<project>` | Inventory of every analyzer, tool, and version recorded on the project (`?asset=&layer=&extractor=&run_a=&run_b=&limit=`), preserved multi-run assets, and structured run-to-run diff (`added`, `removed`, `changed`, `numeric_deltas`) comparing `run_a` vs `run_b` (or automatic previous vs latest). Enforces holds and bound-token 404 isolation. |
 | `cut0://facts/<project>` | Unified Range Fact Memory search (`?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&analyzer=&version=&run=&include_history=&include_measured=&limit=`) over stored open-vocabulary `range_facts` and derived time-ranged measured facts (`vision_label`, `camera_motion`, `motion_level`, `motion_stutter`, `loudness_level`, `audio_clipping`, `visual_quality`, `shot_change`, `shot_framing`, `speech_silence`, `sound_event`, `face_appearance`, `moment`, `speech`, `music_section`, `music_mark`, `music_phrase`, `music_entry`, `music_ending`, and text-free `lyric_line` slots), each carrying `raw` numeric measurements and `analyzer: {name, tool, version, run}` provenance. Strictly enforces holds, Class P / `share.speech`, token class caps, and bound-token 404 isolation. |
 | `cut0://speech/<project>` | Structured catalogue-wide speech search (`?q=&asset=&speaker=&limit=`) returning matching asset, exact word-level `[match_in_s, match_out_s]`, unnamed speaker turn (`speaker-1`, ...), and context snippet. Strictly gated on `share.speech`, token class caps, holds, and bound-token 404 isolation. Without `share.speech` its `line` is "What people say is not searched: the owner has not shared it for this film.", and the answer is the same for every word. |

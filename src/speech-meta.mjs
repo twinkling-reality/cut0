@@ -6,6 +6,7 @@
 //   GET /api/board/speech-meta?project=<id>[&asset=<aid>&delivery=to_camera|background&mentions_name=true&limit=200]
 //   read("cut0://speech-meta/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
@@ -71,10 +72,7 @@ export function detectNameMentionLocal(text, knownNamesSet, placeWords = null) {
 }
 
 export function parseSpeechMetaQuery(q) {
-  const allowed = new Set(['project', 'asset', 'delivery', 'mentions_name', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on speech-meta.` });
-  }
+  onlyTakes(q, 'speech-meta');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const delivery = q.get('delivery') ? String(q.get('delivery')).trim() : null;

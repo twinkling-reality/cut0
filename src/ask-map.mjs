@@ -19,8 +19,8 @@ export const ASK = Object.freeze([
     ['cut0://branch/<v>', 'one version whole'],
   ] },
   { want: 'find footage', ask: [
+    ['cut0://footage/<p>?q=&people=none&time_of_day=&place=', 'shots by the words they are described with, how many people are in them (none, one, two, more; faces=true), when and where; also seen=, sound=, camera_motion=, no_speech=true; view=takes, beats or people'],
     ['cut0://moments/<p>?limit=10', 'the best moments not yet in the film, with setup, peak and payoff; in_film=true for those in it'],
-    ['cut0://footage/<p>?seen=&sound=&vlm_q=&no_speech=true', 'ranges by what is seen, heard, described, and how the camera moves; view=takes, beats or people'],
     ['find', 'words over everything cut0 holds; with phrasings, the owner\'s rules and the footage together'],
     ['cut0://speech/<p>?q=', 'what is said, where the owner shares it'],
     ['cut0://ledger/<p>?view=unused', 'what each version already uses, and what none does'],

@@ -6,6 +6,7 @@
 //   GET /api/board/places?project=<id>[&asset=<aid>&inferred_only=true&max_gap_s=14400]
 //   read("cut0://places/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { readerKey } from './reader-key.mjs';
@@ -19,10 +20,7 @@ const DEFAULT_MAX_GAP_S = 4 * 3600; // 4 hours chronological window
 const GENERIC_PLACE_RE = /^(?:unknown|indoor|indoors|outdoor|outdoors|interior|exterior|unspecified|unclear|dark|night|daytime|inside|outside|room|car|vehicle|road)$/i;
 
 export function parsePlacesQuery(q) {
-  const allowed = new Set(['project', 'asset', 'place', 'inferred_only', 'max_gap_s', 'limit']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on places.` });
-  }
+  onlyTakes(q, 'places');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const inferredOnly = q.get('inferred_only') === 'true' || q.get('inferred_only') === '1';

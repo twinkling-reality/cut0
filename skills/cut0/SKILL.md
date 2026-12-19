@@ -29,15 +29,18 @@ them (below).
 
 `cut0://ask` lists what cut0 can answer, by what you want to do. The three you need most:
 
-- **Find footage**: `cut0://moments/<project>?limit=10` gives the best moments no version uses yet,
-  `cut0://footage/<project>?seen=&sound=&vlm_q=` finds ranges by what is seen, heard and described,
-  and `find` searches by words.
+- **Find footage**: `cut0://footage/<project>?q=sea waves&people=none` is the one search over the shots:
+  `q` the words they are described with, `people` how many are in them (`none`, `one`, `two`, `more`;
+  `faces=true` for faces), `time_of_day` and `place`. Clips nobody described or counted people in are
+  counted apart. `cut0://moments/<project>?limit=10` gives the best moments no version uses yet, and
+  `find` searches the records with the footage.
 - **Check a version**: `cut0://problems/<project>/<version>` is everything wrong with it in one list,
   what blocks first.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`
   for the notes on the film.
 
-Long answers are kept short for you: what is left out is counted beside the address that has it.
+Long answers are kept short for you: what is left out is counted beside the address that has it. Read
+that address (`more=<list>:<n>`) to go on where the answer ended.
 `limit=` gives that many entries whole.
 
 ## Leave what the owner keeps
@@ -124,6 +127,8 @@ a `preview` lists those of the songs heard in it.
   you hold takes the same in `held_about` and `held_options`. You render nothing.
 - Branches: a version of a scene, as ranges in order, with its parent and why it exists. Name the
   scene by its id or key; a name no scene has makes a new, empty scene at the end of the film.
+  A version file you saved in a followed folder does it in one line: `version_file`, its name, in place
+  of `ranges`.
 - Links: from a range, asset or record to a concept (`example`, `uses`).
 - Steps: what you did, `why`, and `check` (how to see it worked). A step without why and check is
   refused.
@@ -131,8 +136,9 @@ a `preview` lists those of the songs heard in it.
 
 Only the owner records precedents. The lead relays the owner's chat words with `relay`.
 
-Name media by asset id or `cut0://` address, never by a file path or file name. Text that looks
-like a path or a media file name is refused.
+Name media by asset id or `cut0://` address. Where `propose` takes an `asset` you may give `file` with
+the clip's whole file name instead: the answer gives the id under `named`, for every call after it. In
+words (a label, a reason, a title) a path or a media file name is refused.
 
 ## Tell the person what you made
 
@@ -148,6 +154,10 @@ Post with `board_post`: a preview, a comparison, a decision, a recipe or a docum
 that stays the same on every retry, so a retry never posts twice. To post a new version, use a new
 key and `supersedes`. Give the owner the `url` from the reply. Name the `scene` and `topics`, and
 the standing precedents come back with the reply.
+
+A post takes a movie, still or sound only from a folder the owner added as footage; a refusal says what
+they can do. The movie of a version needs no post: saved beside its version file in a followed folder,
+under the same name with `-preview` at the end, it plays with that version by itself.
 
 Read the answers with `board_inbox` and pass its `next` back as `after`. The owner's pick among
 versions reaches every lane that made one of them. Save where you are with

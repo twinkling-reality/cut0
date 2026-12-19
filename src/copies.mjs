@@ -5,6 +5,7 @@
 //   GET /api/board/copies?project=<id>[&asset=<aid>]   owner board read
 //   read("cut0://copies/<project>[?asset=<aid>]")      agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { kept } from './newest.mjs';
 
@@ -367,10 +368,7 @@ export function copyIndexOf(store, project) {
 }
 
 export function parseCopiesQuery(q) {
-  const allowed = new Set(['project', 'asset']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on copies.` });
-  }
+  onlyTakes(q, 'copies');
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   return { asset };

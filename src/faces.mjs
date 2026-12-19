@@ -7,6 +7,7 @@
 //   read("cut0://faces/<project>[?version=<ref>&end_s=<n>]")        agent door read
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { overlaps } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -595,10 +596,7 @@ export function createFaceViews({ store }) {
   return {
     route(p, q) {
       if (p !== '/api/board/faces') return undefined;
-      const allowed = new Set(['project', 'version', 'end_s', 'extractor']);
-      for (const k of q.keys()) {
-        if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on faces.` });
-      }
+      onlyTakes(q, 'faces', ['extractor']);
       const project = q.get('project');
       checkProjectId(project, 'project');
       const version = q.get('version') || null;

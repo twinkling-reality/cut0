@@ -5,6 +5,7 @@
 //   GET /api/board/moments?project=&from=&to=&max_s=&in_film=&sort=climax&limit=  owner board read
 //   read("cut0://moments/<project>?...")                                          agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
@@ -46,10 +47,7 @@ export function parseBoolParam(raw, field) {
 }
 
 export function parseMomentsQuery(q) {
-  const allowed = new Set(['project', 'from', 'to', 'max_s', 'in_film', 'sort', 'limit', 'asset', 'min_score']);
-  for (const k of q.keys()) {
-    if (!allowed.has(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on moments.` });
-  }
+  onlyTakes(q, 'moments');
   const from = parseDateParam(q.get('from'), 'from', false);
   const to = parseDateParam(q.get('to'), 'to', true);
   if (from && to && from.ms > to.ms) throw new Refusal({ field: 'from', fix: 'from must be on or before to.' });
