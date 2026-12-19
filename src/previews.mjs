@@ -1183,7 +1183,7 @@ export function createPreviews({
   const prerenderExport = (project, exportId) => prerender({ project, recipe: 'range', of: { export: exportId } });
 
   return {
-    request, named, lookup, lookupStill, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
+    request, named, lookup, lookupStill, fileFor, prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
     asIs(fn) { asIsOf = fn; },
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),

@@ -66,6 +66,10 @@ const USAGE = `usage: cut0 <command> [options]
                                             (mints the lane's token and prints the one claude mcp add line that
                                              connects an agent chat; --json prints the .mcp.json entry instead)
   disconnect --lane <name>                  (revokes the lane's token and prints the claude mcp remove line)
+  hooks      show | add | remove <chat> [--folder <dir>] [--yes]
+                                            (what lets a Claude Code chat hear cut0 by itself, in the settings of the
+                                             project in this folder: shown, then put in with your yes, and taken out)
+  hook       <chat> [--wait] [--again]      (what those lines run; it reads Claude Code's words on its standard input)
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all | <cause>]
                                             (queue failed jobs again, finished work never: those whose cause is put
@@ -75,11 +79,15 @@ const USAGE = `usage: cut0 <command> [options]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
              [--phrasing <text>]... [--scene <scene>] [--topics song,pace]
   brief      --project <id> [--scene <scene>] [--topics song,pace]
+             [--session <id>] [--helper <id>] [--lane <chat>]   (without a project: the short one a chat starts with)
+  check      <version file | version id> [--lane <chat>]   (what is wrong with a version)
+             --at step|end --session <id> [--helper <id>] [<file> ...]   (only what this session was not told)
   read       <cut0:// address>
   md         --project <id> --out <dir>      (writes brief, precedents, decisions and glossary as read-only .md)
   propose    --project <id> --file <claims.json>       (a JSON list of claims)
   post       --file <post.json>
-  inbox      [--after <n>]
+  inbox      [--session <id>] [--helper <id>] [--lane <chat>]  (what the owner decided since it last heard, or nothing)
+             --after <n> | --json
   checkpoint [--done <text>] [--next <text>] [--cursor <n>]
   resume
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
@@ -106,6 +114,18 @@ async function keysOf(a) {
   if (typeof a.keys === 'string') return path.resolve(a.keys);
   const { lastKeyDirOf } = await import('../src/key-folder.mjs');
   try { return lastKeyDirOf(fs.realpathSync.native(dataOf(a))); } catch { return null; }
+}
+
+// The same, when there is one.
+async function keysThere(a) {
+  const dir = await keysOf(a);
+  return dir && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : null;
+}
+
+// The data folder, which --keys says too: a key folder keeps whose it is.
+async function dataHere(a) {
+  if (typeof a.data === 'string' || typeof a.keys !== 'string') return a.data;
+  return (await import('../src/key-folder.mjs')).readRecord(path.resolve(a.keys))?.data;
 }
 
 // The port of the cut0 that runs on this data folder now, as the folder says, or null when none does.
@@ -225,7 +245,7 @@ const mintBody = (a) => ({
 // into that folder). With --json, the .mcp.json entry for other MCP clients. The token goes to this
 async function connect(a) {
   a.lead = true;
-  const { claudeAdd } = await import('../src/connect.mjs');
+  const { connectLine } = await import('../src/connect.mjs');
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;
   if (!(await gotKey(a, out))) return 1;
@@ -234,18 +254,22 @@ async function connect(a) {
     console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
     return 0;
   }
-  console.log(claudeAdd(a.api, out.token));
-  console.log('Paste it into a terminal in the agent chat\'s folder: it adds cut0 to Claude Code\'s own settings for that folder and writes nothing into it.');
-  console.log('Then restart the chat, or open /mcp in it, to see cut0.');
+  // The second half of the line turns the chat's hooks on, with a yes of its own (src/agent-loop/).
+  const keyDir = await keysThere(a);
+  console.log(connectLine(a.api, { lane: out.lane ?? a.lane, token: out.token, keyDir }));
+  console.log(`Paste it into a terminal in the agent chat's folder: it adds cut0 to Claude Code's own settings for that folder and writes nothing into it${keyDir ? ' until you say yes to what it shows next, which lets the chat hear cut0 by itself' : ''}.`);
+  console.log('Then restart the chat, or open /mcp in it, and ask it to show you footage: a few clips come back with their times and reasons, to play in the chat or at one address, in place of a sheet of frames.');
   return 0;
 }
 
 async function disconnect(a) {
   a.lead = true;
-  const { CLAUDE_REMOVE } = await import('../src/connect.mjs');
+  const { disconnectLine } = await import('../src/connect.mjs');
   const { code } = await send(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
   if (code) return code;
-  console.log(CLAUDE_REMOVE);
+  const keyDir = await keysThere(a);
+  const held = (await import('../src/agent-loop/connection.mjs')).foldersOf(keyDir, a.lane).length > 0;
+  console.log(disconnectLine(a.lane, held ? keyDir : null));
   console.log(`Revoked ${a.lane}'s token. Paste the line into a terminal in the agent chat's folder to take cut0 out of its settings.`);
   return 0;
 }
@@ -596,12 +620,22 @@ async function main(argv) {
       text: rest.join(' ') || undefined, project: a.project, type: a.type, ...(a.phrasing.length ? { phrasings: a.phrasing } : {}),
       ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}),
     });
-    case 'brief': return tool('brief', { project: a.project, ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
+    case 'brief':
+      if (a.project === undefined && a.part === undefined && a.scene === undefined && a.topics === undefined) return endNow(await (await import('../src/cli-chat.mjs')).brief(a, { keysOf, apiOf }));
+      return tool('brief', { project: a.project, ...scenePart(a), ...(typeof a.topics === 'string' ? { topics: a.topics.split(',').filter(Boolean) } : {}) });
     case 'md': return markdownFiles(a);
     case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`);
     case 'propose': return tool('propose', { project: a.project, claims: readFileJson(a.file) });
     case 'post': return tool('board_post', readFileJson(a.file));
-    case 'inbox': return tool('board_inbox', a.after !== undefined ? { after: Number(a.after) } : {});
+    case 'inbox':
+      if (a.after === undefined && a.json === undefined) return endNow(await (await import('../src/cli-chat.mjs')).inbox(a, { keysOf, apiOf }));
+      return tool('board_inbox', a.after !== undefined ? { after: Number(a.after) } : {});
+    case 'check': return endNow(await (await import('../src/cli-chat.mjs')).check(a, rest, { keysOf, apiOf }));
+    case 'hook': return endNow(await (await import('../src/cli-chat.mjs')).hook(a, rest, { keysOf }));
+    case 'hooks': {
+      if (!['add', 'remove', 'show'].includes(rest[0])) { console.error('Say which: cut0 hooks show <chat>, cut0 hooks add <chat>, or cut0 hooks remove <chat>.'); return 2; }
+      return (await import('../src/cli-chat.mjs')).hooks(a, rest, { keysOf, asLead: async (route, body) => send({ ...a, lead: true, data: await dataHere(a) }, 'POST', route, body) });
+    }
     case 'checkpoint': return tool('lane_checkpoint', { done: a.done, next: a.next, ...(a.cursor !== undefined ? { cursor: Number(a.cursor) } : {}) });
     case 'resume': return tool('lane_resume', {});
     case 'export': return tool('export_fcpxml', { project: a.project, name: a.name, ranges: String(a.ranges ?? '').split(',').filter(Boolean), ...(a.rate ? { rate: String(a.rate) } : {}) });

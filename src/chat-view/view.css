@@ -1,0 +1,90 @@
+/* What a chat shows of the footage, drawn with the board's own tokens and parts (board/board.css,
+   board/shots.css): one light sheet, in a light chat and in a dark one. The chat gives the width,
+   320 px and up; the sheet gives its height (view.js) and never scrolls inside. */
+:root {
+  --face: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --page: #fcfdfd; --ink: #111212; --ink-2: #454747; --ink-3: #6a6b6b;
+  --hair: #e2e2e2; --button: #ededed; --chapter-empty: #f0f1f1; --fault: #c2410c;
+  --gap: 12px; --block: 24px; --edge: 16px; --pic: 120px; --facts: 38px;
+}
+* { box-sizing: border-box; }
+/* The chat's own ground shows at the sheet's corners (view.js keeps color-scheme on the chat's, or
+   the browser would paint the frame white). */
+html, body { margin: 0; background: transparent; }
+body { font: 400 13px/18px var(--face); letter-spacing: -0.01em; color: var(--ink); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+p, ol, dl, dd { margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+.sheet { color-scheme: light; container: sheet / inline-size; background: var(--page); border: 1px solid var(--hair); border-radius: 12px; padding: var(--edge); overflow: hidden; }
+@supports (corner-shape: squircle) { .sheet { corner-shape: squircle; border-radius: 22px; } }
+
+/* The board's top line: the film's name, then what is shown of it. */
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--gap); margin-bottom: var(--edge); }
+.film { font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.small { font-size: 11px; line-height: 14px; color: var(--ink-3); }
+
+.list { list-style: none; display: grid; row-gap: 20px; }
+.row { display: grid; grid-template-columns: var(--pic) minmax(0, 1fr); column-gap: var(--gap); align-items: start; }
+.row.bare { grid-template-columns: minmax(0, 1fr); }
+
+/* A picture in its own shape, the board's corner on it; its button is the whole of it. */
+.pic { position: relative; display: block; width: var(--w); height: var(--h); padding: 0; border: 0; background: var(--chapter-empty); border-radius: calc(var(--r) / 2); overflow: hidden; cursor: pointer; font: inherit; }
+.pic > img, .pic > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-view-box: inset(1px); }
+.pic > video { opacity: 0; }
+.pic.moving > video { opacity: 1; }
+.pic.none { cursor: default; }
+@supports (corner-shape: squircle) { .pic { corner-shape: squircle; border-radius: var(--r); } }
+/* The chosen mark: four corners just outside the picture, on the one the pointer or a key is on. */
+.hold { position: relative; width: fit-content; }
+.hold > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); opacity: 0; transition: opacity 120ms ease-out; pointer-events: none; }
+.hold > .tl { left: -5px; top: -5px; border-left-width: 2px; border-top-width: 2px; }
+.hold > .tr { right: -5px; top: -5px; border-right-width: 2px; border-top-width: 2px; }
+.hold > .bl { left: -5px; bottom: -5px; border-left-width: 2px; border-bottom-width: 2px; }
+.hold > .br { right: -5px; bottom: -5px; border-right-width: 2px; border-bottom-width: 2px; }
+.pic:hover:not(.none) ~ i, .pic:focus-visible ~ i { opacity: 1; }
+.pic:focus { outline: none; }
+
+/* The words, in the order of the board's version page: the name, which and where, why, the facts. */
+.words { min-width: 0; display: grid; row-gap: 8px; align-content: start; }
+.text { min-width: 0; display: grid; row-gap: 4px; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.why { max-width: 56ch; overflow-wrap: anywhere; }
+.where { display: flex; flex-wrap: wrap; column-gap: var(--gap); font-size: 11px; line-height: 14px; color: var(--ink-3); }
+.where .now { color: var(--ink); margin-left: auto; }
+.facts { display: grid; grid-template-columns: var(--facts) minmax(0, 1fr); gap: 4px 8px; align-content: start; }
+.facts dt { color: var(--ink-3); }
+.facts dd { overflow-wrap: anywhere; }
+.facts .none { color: var(--ink-3); }
+.row:not(.open) .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.fault { color: var(--fault); }
+
+/* Opened: the picture takes the width, the words under it. */
+.row.open { grid-template-columns: minmax(0, 1fr); row-gap: var(--gap); }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gap) var(--block); margin-top: 20px; }
+.notes { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; }
+.notes p { overflow-wrap: anywhere; }
+.notes .line { color: var(--ink-2); }
+.address { user-select: all; -webkit-user-select: all; }
+.keys { display: flex; gap: var(--block); margin-left: auto; }
+/* The board's command: its key cap, then its word. The button is 44 px tall for a finger. */
+.command { display: flex; align-items: center; gap: 6px; height: 44px; margin: -11px 0; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; }
+.command .key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); transition: background-color 200ms ease-out; }
+.command svg { display: block; width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.command svg.full { fill: currentColor; stroke: none; }
+.command .label { font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; transition: color 200ms ease-out; }
+.command:hover .key { background: var(--hair); }
+.command:hover .label { color: var(--ink); }
+.command:focus { outline: none; }
+.command:focus-visible .key { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+/* Room for more: the facts stand beside the words, and an opened picture keeps them at its side. */
+@container sheet (min-width: 520px) {
+  .top, .list, .foot { --pic: 160px; --gap: 16px; }
+  .row:not(.open) .words.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--block); }
+}
+@container sheet (min-width: 760px) {
+  .top, .list, .foot { --pic: 192px; --gap: 20px; }
+  .row.open { grid-template-columns: auto minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .hold > i, .command .key, .command .label { transition: none; } }

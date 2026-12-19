@@ -75,7 +75,9 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
   uses it only when it is a regular file of the daemon's user that no one else can read (mode 600);
 - `head.json.replaced-<time>`: the log head from before a restore;
 - `data-folder.json`: where the data folder and the clone were at the last start, and which log it
-  is. It holds no secret.
+  is. It holds no secret;
+- `chats/`, mode 700: for each chat whose hooks are on, its token and the project folders that hold its
+  lines ([a chat's key](../explanation/security.md#a-chats-key)).
 
 The folder is named after the data folder's path. A data folder that was moved has a new, empty one,
 so at the start cut0 tries the other folders beside it until one holds the key that made this log,

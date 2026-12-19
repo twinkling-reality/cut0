@@ -3,6 +3,7 @@
 // Mcp-Name headers; no session, no initialize. Clients of 2025-11-25 and earlier still work: they
 // send initialize, and every later request of theirs is answered statelessly in their revision.
 // JSON responses only. The caller's lane and scopes come from its bearer token (checked by the daemon).
+import crypto from 'node:crypto';
 import { KINDS, HOW, BASIS } from './posts.mjs';
 import { Refusal } from './refusal.mjs';
 import { diskFull, FULL_LINE } from './sqlite-safe.mjs';
@@ -16,11 +17,18 @@ import { LISTEN_TOOL } from './listen.mjs';
 import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
 import { WHYS } from './ingest/why.mjs';
+import { FRAMES, FRAMES_TOOL, framesContent } from './frames.mjs';
+import { SHOW_TOOL, OPEN_TOOL, UI, VIEW_MIME, VIEW_URI, showLines, showsViews } from './chat-view.mjs';
 
 export const MODERN = '2026-07-28';
 export const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
 export const SUPPORTED = [MODERN, LEGACY[0]];
 const SERVER_INFO = { name: 'cut0', version: VERSION };
+// This server has a view for a chat to draw (MCP Apps, chat-view.mjs).
+const EXTENSIONS = { [UI]: { mimeTypes: [VIEW_MIME] } };
+// A client of an earlier revision says once, in initialize, that it shows views: its later requests
+// carry it in the session id they were given. It names no session, and nothing is kept by it.
+const VIEWS_SESSION = /^ui-[0-9a-f-]{36}$/;
 const P = 'io.modelcontextprotocol/';
 
 export const INSTRUCTIONS = [
@@ -37,9 +45,10 @@ export const INSTRUCTIONS = [
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
   'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml; ask for the film as one movie file to watch with deliver. The lead starts ingest of a folder with ingest.',
   'When the owner shows you a screenshot or a photo of the screen, frame_lookup finds the clip, the source time and where the film uses it, with a confidence.',
-  'Show the owner a short clip (a range, before and after of a change, or two side by side) with preview: you get its id and what it does not show, never the clip.',
+  'To show the person footage, call show_footage every time you would make a contact sheet, a grid of frames or a screenshot: a few clips play in the chat with their sound, exact times and your reasons, and a chat that draws no views gets the same in lines to pass on, with one address where they play. Never build such a sheet for them.',
+  'Put a short clip (a range, before and after of a change, or two side by side) in a post on the board with preview: you get its id and what it does not show, never the clip.',
   'To measure the sound of a public video page (when music enters, its rise, its level under the voices), ask with listen: it runs once the owner says yes, and gives numbers only.',
-  'You never see footage, frames or file paths through this door: you get measurements and ids. How to work with cut0: read cut0://skill.',
+  'To see frames with your own eyes, call look_at_frames: the owner turns that on for each film, and every picture is counted. Otherwise you get measurements and ids, never footage or file paths. How to work with cut0: read cut0://skill.',
 ].join(' ');
 const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 const declareProps = {
@@ -841,6 +850,9 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  SHOW_TOOL,
+  OPEN_TOOL,
+  FRAMES_TOOL,
   PREVIEW_TOOL,
   LISTEN_TOOL,
   DELIVER_TOOL,
@@ -1196,11 +1208,20 @@ function toolResult(structured) {
   return { content, structuredContent: structured, isError: false };
 }
 function toolRefusal(e) {
-  const text = `Refused. Fix and call again:\n${e.problems.map((p) => `- ${p.field}: ${p.fix}`).join('\n')}`;
+  // What only the owner can turn on is nothing to fix and call again: it is told in one line.
+  const text = e.problems.length === 1 && e.problems[0].field === FRAMES ? `Refused: ${e.problems[0].fix}`
+    : `Refused. Fix and call again:\n${e.problems.map((p) => `- ${p.field}: ${p.fix}`).join('\n')}`;
   return { content: [{ type: 'text', text }], structuredContent: { error: 'refused', problems: e.problems }, isError: true };
 }
 
-// Handle one JSON-RPC message. Returns { status, body } (body undefined for 202).
+// What a tool gives back as the answer of tools/call. show_footage says it in plain lines, for a
+// chat that shows no view as much as for the agent; look_at_frames adds its pictures here, the only
+// place they are given.
+const answerOf = (name, out, ctx, door) => (name === SHOW_TOOL.name
+  ? { content: [{ type: 'text', text: showLines(out, { views: ctx.views === true }) }], structuredContent: out, isError: false }
+  : name === FRAMES_TOOL.name ? framesContent(out, door.framesOf(out.id)) : toolResult(out));
+
+// Handle one JSON-RPC message. Returns { status, body, headers } (body undefined for 202).
 export async function handleMcp({ msg, headers, door, ctx }) {
   if (Array.isArray(msg)) return { status: 400, body: rpcError(null, -32600, 'Batches are not supported: send one JSON-RPC message per request.') };
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -1213,7 +1234,10 @@ export async function handleMcp({ msg, headers, door, ctx }) {
   const meta = params._meta ?? {};
   const header = headers['mcp-protocol-version'];
   const modern = meta[`${P}protocolVersion`] !== undefined || header === MODERN || method === 'server/discover';
-  const tools = TOOLS.filter((t) => door.toolsFor(ctx).includes(t.name));
+  const views = modern ? showsViews(meta[`${P}clientCapabilities`]) : VIEWS_SESSION.test(String(headers['mcp-session-id'] ?? ''));
+  ctx = { ...ctx, views };
+  const mine = door.toolsFor(ctx);
+  const tools = TOOLS.filter((t) => mine.includes(t.name));
 
   if (!modern) {
     // 2025-11-25 and earlier: initialize, then stateless requests in that revision.
@@ -1221,9 +1245,10 @@ export async function handleMcp({ msg, headers, door, ctx }) {
       const asked = params.protocolVersion;
       return {
         status: 200,
+        ...(showsViews(params.capabilities) ? { headers: { 'mcp-session-id': `ui-${crypto.randomUUID()}` } } : {}),
         body: {
           jsonrpc: '2.0', id,
-          result: { protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0], capabilities: { tools: { listChanged: false }, resources: {} }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
+          result: { protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0], capabilities: { tools: { listChanged: false }, resources: {}, extensions: EXTENSIONS }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
         },
       };
     }
@@ -1256,7 +1281,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
   if (door.gate && !door.gate.mcp(method, door.boundOf(ctx))) return { error: { code: -32601, message: `Method not found: ${method}.` } };
   switch (method) {
     case 'server/discover':
-      return { result: { supportedVersions: SUPPORTED, capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS } };
+      return { result: { supportedVersions: SUPPORTED, capabilities: { tools: {}, resources: {}, extensions: EXTENSIONS }, instructions: INSTRUCTIONS } };
     case 'ping':
       return { result: {} };
     case 'tools/list':
@@ -1265,7 +1290,7 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
       const name = params.name;
       if (!tools.some((t) => t.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}. Tools for this token: ${tools.map((t) => t.name).join(', ')}.` } };
       try {
-        return { result: toolResult(await door.call(name, ctx, params.arguments)) };
+        return { result: answerOf(name, await door.call(name, ctx, params.arguments), ctx, door) };
       } catch (e) {
         if (e instanceof Refusal || e?.name === 'Refusal') return { result: toolRefusal(e) };
         return { result: { content: [{ type: 'text', text: e.withheld ? e.message : diskFull(e) ? FULL_LINE : `The door failed: ${door.scrub(e.message)}` }], isError: true } };
@@ -1282,6 +1307,10 @@ async function serve(method, params, { tools, door, ctx, legacy }) {
       return { result: { resourceTemplates: TEMPLATES } };
     case 'resources/read':
       try {
+        if (params.uri === VIEW_URI) {
+          const page = door.chatPage(ctx);
+          return page ? { result: { contents: [page] } } : { error: { code: notFound, message: `No resource ${VIEW_URI} for this token.` } };
+        }
         const out = await door.read(ctx, params.uri);
         if (out?.mimeType === 'text/markdown') return { result: { contents: [{ uri: params.uri, mimeType: 'text/markdown', text: out.markdown }] } };
         return { result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(out) }] } };

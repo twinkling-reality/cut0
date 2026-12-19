@@ -1,0 +1,212 @@
+// Shown: what an agent put in front of the person in their chat (chat-view.mjs), the same stretches
+// in the same order, opened here from the chat's OPEN IN CUT0 or from the address its answer gives.
+//
+// It is the version page (shots.js) with a chat's selection in place of a version's shots, and it is
+// drawn with that page's own parts and its sheet (shots.css): the pictures in Review's grid (grid.js)
+// with one line under each, the chosen mark, and on the right the one in hand, large and playing,
+// with its name, where it is, why it is there and its facts. There is no left list: the grid has
+// that room. Left and Right take a stretch, Space plays from it to the last, Esc goes to the film.
+//
+// Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
+// /api/board/preview (the picture of each, and a small copy of the one in hand).
+import { h } from './view.js';
+import { frameLine, frameBar, viewsRow } from './frame.js';
+import { setPicture } from './picture.js';
+import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
+import { styled, markEl } from './shots.js';
+
+const AGAIN_MS = 1000;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+let S = null;
+export const shownOpen = () => !!S;
+
+export async function openShown({ api, project, title, shown, closed = () => {} } = {}) {
+  if (S || !api || !project) return;
+  S = { api, project, title, closed, read: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()) };
+  const me = S;
+  await styled();
+  if (S !== me) return;
+  build();
+  addEventListener('keydown', onKey, true);
+  addEventListener('resize', draw);
+  draw();
+  try { me.read = await api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`); } catch (e) { me.line = e?.line ?? 'cut0 could not be reached.'; }
+  if (S !== me) return;
+  me.list = me.read?.items ?? [];
+  if (me.read && !me.list.length) me.line = me.read.held ? 'Everything asked for is held.' : 'Nothing was found.';
+  draw();
+}
+
+export function closeShown() {
+  if (!S) return;
+  const was = S;
+  drop();
+  was.k.stop();
+  clearTimeout(was.later);
+  removeEventListener('keydown', onKey, true);
+  removeEventListener('resize', draw);
+  was.el?.remove();
+  document.getElementById('board')?.removeAttribute('aria-hidden');
+  S = null;
+  was.closed();
+}
+
+function build() {
+  const list = h('div', { class: 'sv-list' }, h('div', { class: 'sv-space' }));
+  list.addEventListener('scroll', () => list.classList.toggle('scrolled', list.scrollTop > 0), { passive: true });
+  const P = { top: h('header', { class: 'sv-top' }), list, large: h('div', { class: 'sv-large', onclick: () => play() }), words: h('div', { class: 'sv-words' }), commands: h('div', { class: 'sv-commands' }) };
+  S.el = h('section', { class: 'shots-view', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, P.list, P.large, P.words, P.commands);
+  S.parts = P;
+  document.body.append(S.el);
+  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
+}
+
+// ---------- the copy that plays ----------
+
+const here = () => S.list[S.at] ?? null;
+const copyOf = (x) => S.copies.get(x?.i) ?? null;
+// The small copy of the stretch in hand, asked for once and read again until it is made.
+async function want(x, again = false) {
+  if (!x?.ask || (copyOf(x) && !again)) return;
+  const me = S;
+  S.copies.set(x.i, { status: 'asked' });
+  const r = await me.api.post('/api/board/preview', x.ask).catch(() => ({ status: 'failed' }));
+  if (S !== me) return;
+  S.copies.set(x.i, r);
+  if (r.status === 'pending' || r.status === 'waiting') me.later = setTimeout(() => { if (S === me && here() === x) want(x, true); else S?.copies.delete(x.i); }, AGAIN_MS);
+  draw();
+}
+function drop() {
+  const v = S.video;
+  if (!v) return;
+  S.video = null;
+  v.el.pause();
+  v.el.removeAttribute('src');
+  v.el.load();
+  v.el.remove();
+}
+function videoOf(x) {
+  const c = copyOf(x);
+  if (S.video?.x === x) return S.video.el;
+  drop();
+  if (c?.status !== 'ready' || !c.url) return null;
+  const el = h('video', { class: 'picture sv-video', playsinline: '', preload: 'auto' });
+  const mine = () => S?.video?.el === el;
+  el.addEventListener('loadeddata', () => { if (mine()) draw(); });
+  el.addEventListener('ended', () => {
+    if (!mine()) return;
+    const then = S.list.findIndex((y, i) => i > S.at && y.ask);
+    if (then < 0) { S.playing = false; draw(); } else take(then);
+  });
+  el.addEventListener('error', () => { if (mine()) { drop(); S.copies.set(x.i, { status: 'failed' }); draw(); } });
+  el.src = c.url;
+  S.video = { x, el };
+  return el;
+}
+function run() {
+  const el = S.video?.el;
+  if (!el || !S.playing || !el.paused || el.ended) return;
+  el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+}
+function play() {
+  if (!here()?.ask) return;
+  S.playing = !S.playing;
+  if (S.playing && S.video?.el.ended) S.video.el.currentTime = 0;
+  if (!S.playing) S.video?.el.pause();
+  draw();
+}
+function take(i) {
+  S.at = clamp(i, 0, S.list.length - 1);
+  if (!here()?.ask) S.playing = false;
+  draw();
+  const t = S.tiles[S.at];
+  t?.scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- drawing ----------
+
+const stillOf = (x) => (x?.still ? (x.still.asset ? clipAsk(S.project, x.still.asset, x.still.in_s, x.still.out_s) : x.ask) : null);
+const pictureOf = (x, place) => { const ask = stillOf(x); return ask ? S.k.pick([ask], place) : null; };
+
+function draw() {
+  if (!S?.el) return;
+  const lay = layoutOf(innerWidth, innerHeight);
+  lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
+  frameLine(S.parts.top, lay.fr, [h('span', { class: 'frame-title', text: S.title ?? '' }), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film'));
+  S.k.wants.clear();
+  want(here());
+  drawChosen(lay);
+  drawTiles(lay);
+  const plays = S.list.some((x) => x.ask);
+  frameBar(S.parts.commands, lay.fr, [
+    S.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Clips' },
+    plays && { id: 'play', keys: ['Space'], label: S.playing ? 'Pause' : 'Play' },
+    { id: 'film', keys: ['Esc'], label: 'Film' },
+  ].filter(Boolean), (id) => (id === 'lines' ? take(S.at + 1) : id === 'play' ? play() : closeShown()));
+  run();
+  S.k.askSoon();
+}
+
+function drawTiles(lay) {
+  const box = S.parts.list;
+  const space = box.firstChild;
+  Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
+  if (!S.list.length) { space.replaceChildren(...(S.line ? [h('p', { class: 'sv-pale sv-empty', text: S.line })] : [])); return; }
+  const { cols, cw, rowH } = tileLay(lay);
+  if (S.tiles.length !== S.list.length) {
+    S.tiles = S.list.map((x, i) => h('button', { class: 'sv-tile', type: 'button', 'aria-label': [x.name, x.at, x.ask ? null : 'Not in cut0'].filter(Boolean).join(', '), onclick: () => take(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at', text: x.at ?? '' })));
+    S.mark = markEl();
+    space.replaceChildren(...S.tiles, S.mark);
+  }
+  S.list.forEach((x, i) => {
+    const el = S.tiles[i];
+    const [left, top] = [8 + (i % cols) * (cw + GAP), 8 + Math.floor(i / cols) * rowH];
+    Object.assign(el.style, { transform: `translate(${left}px, ${top}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
+    const pic = pictureOf(x, `tile ${i}`);
+    const [pw, ph] = sizeIn(cw, pic?.img);
+    setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
+    Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
+    el.lastChild.style.top = `${cw + UNDER}px`;
+    el.classList.toggle('chosen', i === S.at);
+    if (i === S.at) Object.assign(S.mark.style, { transform: `translate(${left + (cw - pw) / 2 - 4}px, ${top + cw - ph - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
+  });
+  space.style.height = `${8 + Math.ceil(S.list.length / cols) * rowH + FADE}px`;
+}
+
+// The one in hand, as the version page has it: the picture with the words under it, or beside it
+// where it is upright.
+function drawChosen(lay) {
+  const P = S.parts;
+  const x = here();
+  const rw = lay.right.r - lay.right.x;
+  P.large.style.display = x ? '' : 'none';
+  if (!x) { P.words.replaceChildren(); return; }
+  const facts = [['Said', x.said], ['Loud', x.loud], x.sound === false && ['Sound', 'None'], !x.ask && ['Clip', 'Not in cut0'], copyOf(x)?.status === 'failed' && ['Copy', 'Could not be made']].filter((f) => f && f[1]);
+  P.words.replaceChildren(
+    h('p', { class: 'sv-name', text: x.name ?? x.number ?? '' }),
+    h('p', { class: 'sv-sub', text: [x.name ? x.number : null, x.at].filter(Boolean).join(', ') }),
+    ...(x.why ? [h('p', { class: 'sv-sentence', text: x.why })] : []),
+    ...(facts.length ? [h('dl', { class: 'sv-rows' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))] : []),
+  );
+  const el = x.ask ? videoOf(x) : null;
+  // The still until the copy can be seen.
+  const img = el?.readyState >= 2 ? el : pictureOf(x, 'large')?.img ?? null;
+  const a = img ? shapeOf(img) : 16 / 9;
+  Object.assign(P.words.style, { width: `${rw}px`, maxHeight: '' });
+  const wide = a >= 1;
+  const ph = wide ? Math.max(80, Math.min(0.5 * innerHeight, lay.bottom - lay.top - P.words.scrollHeight - 24, rw / a)) : Math.max(120, Math.min(0.68 * innerHeight, lay.bottom - lay.top, (0.5 * rw - 32) / a));
+  const at = wide ? { x: lay.right.x, y: lay.top + ph + 24 } : { x: lay.right.x + ph * a + 32, y: lay.top };
+  Object.assign(P.words.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${lay.right.r - at.x}px`, maxHeight: `${Math.max(0, lay.bottom - at.y)}px` });
+  Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
+  setPicture(P.large, ph * a, ph, img);
+}
+
+function onKey(ev) {
+  if (!S || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
+  ev.stopPropagation();
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const run = { ArrowLeft: () => take(S.at - 1), ArrowUp: () => take(S.at - 1), ArrowRight: () => take(S.at + 1), ArrowDown: () => take(S.at + 1), ' ': play, Escape: closeShown }[ev.key];
+  if (!run) return;
+  ev.preventDefault();
+  run();
+}

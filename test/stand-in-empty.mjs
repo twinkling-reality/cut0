@@ -12,6 +12,11 @@
 //   work-folders                Settings' folders followed for versions (none followed)
 //   rules                       Techniques' rules of his and what waits for his answer (none)
 //   chats                       Settings' chats connected to the film (none connected)
+//   told                        Settings' what each chat was told (nothing)
+//   frames-sent                 Settings' stills that went to a chat (none, and off)
+//   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
+import { paidBy } from '../src/run-cost.mjs';
+
 export const EMPTY_READS = Object.freeze({
   '/api/board/rules/waiting': { waiting: 0, since: null, next: null },
   '/api/board/faces': { clusters: [] },
@@ -31,6 +36,9 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
   '/api/board/rules': { rules: [], suggested: [], waiting: { waiting: 0, since: null, next: null }, line: '0 standing rules; 0 suggestions waiting.' },
   '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },
+  '/api/board/told': { decisions: [], chats: [] },
+  '/api/board/frames-sent': { on: false, a_call: 12, a_day: 120, today: 0, total: 0, sends: [] },
+  '/api/board/run-cost': { limit: { setting: 'run.cost_max_usd', usd: 5, by: 'cut0', default_usd: 5, min_usd: 1, max_usd: 100 }, can_start: true, paid: paidBy({ program: 'claude', limit_usd: 5 }), so_far: null },
 });
 
 // The empty answer for a path, leaving out those named in `but`; null for any other path.

@@ -5,7 +5,7 @@ import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
 import { currentOf, inFilm, makersOf } from './model.js';
 import { nextOf, nextLabel, partOf } from './next.js';
-import { wordsOf } from './asking.js';
+import { wordsOf, canChange, CHANGE } from './asking.js';
 import { agoOf } from './chapters-agents.js';
 import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
@@ -253,7 +253,7 @@ export function postThing(st, key) {
   const post = /^post:/.test(key ?? '') ? st.posts?.get(key.slice(5)) ?? null : null;
   if (!post) return null;
   const part = partOf(st.film, st.row.parts ?? [], post.at);
-  return { key, kind: 'post', act: 'read', part, scene: post.at ?? null, place: st.film.byId.get(part ?? post.at)?.name ?? st.title, version: null, who: post.by, time: post.time, stopped: false, stale: false, of: post };
+  return { key, kind: 'post', act: st.chap.again === key && canChange(post) ? 'again' : 'read', part, scene: post.at ?? null, place: st.film.byId.get(part ?? post.at)?.name ?? st.title, version: null, who: post.by, time: post.time, stopped: false, stale: false, of: post };
 }
 // What a question shows in the versions' place: the pictures and films a post carries, each named for the
 // answer it belongs to, else by its own label; or the answers of a decision that can be played.
@@ -301,7 +301,7 @@ export function shotsAsk(st, ch) {
   return q && new URLSearchParams({ project: st.project, ...q }).toString();
 }
 
-const ORDER = ['parts', 'versions', 'words', 'reasons', 'why', 'down', 'up', 'shots', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel'];
+const ORDER = ['parts', 'versions', 'words', 'reasons', 'why', 'down', 'up', 'shots', 'play', 'use', 'verdict', 'ask', 'new', 'agents', 'send', 'cancel', 'escape'];
 const SEND = { ask: 'Send', verdict: 'Save', version: 'Plan it', answer: 'Send', comment: 'Send' };
 function commandsOf(st, ch, long) {
   if (!ch) return [];
@@ -329,6 +329,7 @@ function commandsOf(st, ch, long) {
     const heard = ch.down && ch.version.asked;
     const ways = !ch.down ? parts : ch.list.length > 1 || !heard ? { id: 'versions', keys: ['←', '→'], label: ch.version.post ? rowName(ch.list) : 'Versions' } : null;
     want = [
+      ch.thing.act === 'again' && { id: 'escape', keys: ['Esc'], label: 'Back' },
       ...(heard ? [play, ways] : ch.down ? [below] : ch.list[0]?.asked ? [down] : []),
       w.words && { id: 'words', keys: ['/'], label: w.words === 'comment' ? 'Comment' : w.answers.length ? 'In your words' : 'Answer' },
       w.other.reasons && { id: 'reasons', keys: ['R'], label: 'Reasons' },
@@ -758,8 +759,11 @@ function panelOf(st, ch) {
   let exchanges = [];
   // A verdict shows no exchange: the facts row Verdict beside it says the current one.
   if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: hearsOf(st) });
-  return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges };
+  return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges, cost: mode === 'ask' && to.kind === 'cut0' ? costWords(st.cost) : null };
 }
+// Who answers, on whose account and up to how much, in the engine's one line (run-cost.mjs), or that none
+// can: nothing while it is being read, and said when it could not be.
+const costWords = (c) => (c === undefined ? null : !c ? 'What it may cost could not be read' : c.can_start ? c.paid?.short ?? null : 'cut0 cannot start its own agent here');
 // What his own words go to while the panel is open on something that waits, else null.
 const wordsFor = (st, ch) => (ch?.thing && ['answer', 'comment'].includes(st.ask.mode) ? { thing: ch.thing.key } : null);
 function askPlace(st, ch, spot, calm) {
@@ -819,15 +823,20 @@ function waitingInk(line, waits) {
   return [pale && `${pale}${ink ? ' ' : ''}`, ink && h('span', { class: 'waits', text: ink })].filter(Boolean);
 }
 
+// Answers on their keys, each a button; the one he gave before is marked, and the one whose song or
+// picture is in hand (`inHand`, its words).
+function answersList(answers, on, inHand = null) {
+  return h('ol', { class: 'reading-answers' }, ...answers.map((a) => h('li', {},
+    h('button', { class: `reading-choice${a.on ? ' on' : ''}`, type: 'button', 'data-answer': a.key, ...(a.on ? { 'aria-pressed': 'true' } : {}), onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.(a.id) },
+      h('span', { class: 'frame-key', text: a.key }), h('span', { class: `reading-answer${inHand !== null && a.label === inHand ? ' in-hand' : ''}` }, h('span', { text: a.label }), ...(a.note ? [h('span', { class: 'reading-note', text: a.note })] : []))))));
+}
 function askingOf(st, x, on, inHand = null) {
   const w = wordsHere(st, x);
   const lines = [h('p', { class: 'reading-who', text: w.who }), h('p', { class: 'reading-question', text: w.question })];
   if (w.said) lines.push(h('p', { class: 'reading-his', text: x.act === 'read' ? `You: ${w.said}` : w.said }));
   if (w.lines.length) lines.push(h('ol', { class: 'reading-plan' }, ...w.lines.map((t) => h('li', { text: t }))));
-  const answers = [...w.answers.map((a, i) => ({ ...a, key: String(i + 1), id: `answer:${i + 1}` })), ...[['G', 'lift'], ['X', 'decline']].filter(([, id]) => w.other[id]).map(([key, id]) => ({ label: w.other[id].done, key, id }))];
-  if (answers.length) lines.push(h('ol', { class: 'reading-answers' }, ...answers.map((a) => h('li', {},
-    h('button', { class: 'reading-choice', type: 'button', 'data-answer': a.key, onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.(a.id) },
-      h('span', { class: 'frame-key', text: a.key }), h('span', { class: `reading-answer${a.label === inHand ? ' in-hand' : ''}` }, h('span', { text: a.label }), ...(a.note ? [h('span', { class: 'reading-note', text: a.note })] : [])))))));
+  const answers = [...w.answers.map((a, i) => ({ ...a, key: String(i + 1), id: `answer:${i + 1}` })), ...[['G', 'lift'], ['X', 'decline'], ['C', 'change']].filter(([, id]) => w.other[id]).map(([key, id]) => ({ label: w.other[id].done, key, id }))];
+  if (answers.length) lines.push(answersList(answers, on, inHand));
   if (w.more) lines.push(h('p', { class: `reading-context${x.act === 'read' ? ' whole' : ''}${st.chap.why ? ' open' : ''}`, text: w.more }));
   return lines;
 }
@@ -842,6 +851,7 @@ export function readingOf(st, ch, on = null) {
   if (want && ch.preview?.id === want && ch.preview.status !== 'ready' && !ch.version?.asked) lines.push(h('p', { class: 'reading-status', text: ['failed', 'none'].includes(ch.preview.status) ? 'It could not be made' : 'Being made' }));
   if (ch.done) {
     lines.push(h('p', { class: 'reading-who', text: `You, ${agoOf(ch.done.time)}` }), h('p', { class: 'reading-question', text: ch.done.label }), h('p', { class: 'reading-asked', text: ch.done.question }));
+    if (ch.done.change) lines.push(answersList([{ key: 'C', id: 'change', label: CHANGE }], on));
   } else if (ch.thing) {
     lines.push(...askingOf(st, ch.thing, on, ch.down && ch.version?.asked && !ch.version.shot ? ch.version.label : null));
   } else if (ch.version) {

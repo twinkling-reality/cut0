@@ -11,7 +11,7 @@ import { DAEMON, openStore } from '../src/store.mjs';
 import { createChats, FILE } from '../src/chats.mjs';
 
 const REMOVE = 'claude mcp remove --scope local cut0';
-const KEY = /Bearer (cut0_[A-Za-z0-9_-]+)"$/;
+const KEY = /Bearer (cut0_[A-Za-z0-9_-]+)"/;
 let d;
 let dir;
 const said = [];

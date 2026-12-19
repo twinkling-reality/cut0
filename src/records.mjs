@@ -32,7 +32,11 @@ export const BASES = ['measured', 'judged'];
 // stills of a clip it may send; whoever asks for it may ask for less, never more (stills-sent.mjs).
 // reasons.before_pick: whether the owner's board shows agents' reasons before he picks (on unless he
 // turns it off; off, they wait for the pick: reasons.mjs).
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean' };
+// chat.pictures: whether what show_footage shows in a chat plays there, loaded from this Mac
+// (chat-view.mjs; off unless the owner turns it on). share.frames: whether look_at_frames gives
+// agents still pictures of unheld footage (frames.mjs; off unless the owner turns it on, and turned
+// on by nothing else); share.frames_call and share.frames_day: the most in one call and in one day.
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean', 'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 } };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.

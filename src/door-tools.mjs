@@ -12,6 +12,7 @@ import { createFolderIngest, scanSaid } from './ingest/folder.mjs';
 import { WHYS } from './ingest/why.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { heardNew } from './claude-code/heard.mjs';
+import { createAgentLoop } from './agent-loop/loop.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
@@ -85,9 +86,9 @@ function measuredReply(store, project, reader, records = {}) {
 }
 
 export function createDoorTools({
-  store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null,
+  store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
   // What may go out is said once, in door-graph.mjs: what is said in the footage, and every other
@@ -246,6 +247,12 @@ export function createDoorTools({
 
   // The film a lane's last call was about.
   const lastFilm = store.db.prepare('SELECT project FROM calls WHERE lane = ? AND project IS NOT NULL AND status < 400 ORDER BY id DESC LIMIT 1');
+  const lastPost = store.db.prepare('SELECT project FROM posts WHERE lane = ? ORDER BY event DESC LIMIT 1');
+  // The film a lane is on: its token's, else its work's, else the one it called cut0 about last, else the
+  const filmOf = (ctx) => boundOf(ctx) ?? scopeOf(store, ctx.lane)?.project ?? store.workOfLane(ctx.lane)?.project ?? lastFilm.get(ctx.lane)?.project
+    ?? store.lastCheckpoint(ctx.lane)?.project ?? lastPost.get(ctx.lane)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+  // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
+  const loop = createAgentLoop({ store, graph, need, filmOf, follows: workFolders, keyDir, carries, timing: loopTiming });
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
   // may not read it (a run's, or one capped to class D).
   const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') || !graph.ofFilm(ctx.lane, project) ? null : heardNew(store.db, project, ctx.lane));
@@ -911,7 +918,9 @@ export function createDoorTools({
       if (a.after !== undefined && !(Number.isInteger(a.after) && a.after >= 0)) throw new Refusal({ field: 'after', fix: 'after must be the "next" number from your last inbox read, or 0.' });
       const { from, line } = store.inboxPlace(ctx.lane, a.after, { tell: true });
       const box = store.inbox(ctx.lane, from);
-      return { ...box, items: box.items.map(graph.inboxItem), ...(line ? { line } : {}) };
+      const items = box.items.map(graph.inboxItem);
+      loop.read(ctx.lane, items);
+      return { ...box, items, ...(line ? { line } : {}) };
     },
 
     lane_checkpoint(ctx, cp = {}) {
@@ -998,6 +1007,7 @@ export function createDoorTools({
       const posts = store.listPosts({ lane }).map((p) => ({ id: p.id, project: p.project, kind: p.kind, title: p.title, time: p.time, status: p.status, url: `${origin}/#/p/${p.id}`, older: p.older }));
       const box = store.inbox(lane, cursor);
       const inbox = { ...box, items: box.items.map(graph.inboxItem) };
+      loop.read(lane, inbox.items);
       const open = posts.filter((p) => p.kind === 'decision' && p.status === 'open').length;
       const claims = store.listClaims({ author: lane });
       const w = store.workOfLane(lane);
@@ -1005,7 +1015,7 @@ export function createDoorTools({
       const project = on?.project ?? w?.project ?? null;
       const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
       const checkpoint = store.lastCheckpoint(lane);
-      const film = boundOf(ctx) ?? project ?? lastFilm.get(lane)?.project ?? checkpoint?.project ?? posts.at(-1)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+      const film = filmOf(ctx);
       const part = on?.scene ?? (() => { const aw = store.activeWorkOf?.(lane); return aw?.project === film ? aw?.scene ?? null : null; })();
       const keeps = film && store.getProject(film) ? { project: film, scene: part, ...keepsOf(store).countsFor(film, part) } : null;
       const heard = film && store.getProject(film) ? heardOf(ctx, film) : null;
@@ -1489,6 +1499,26 @@ export function createDoorTools({
       return previews.request(a, { lane: ctx.lane });
     },
 
+    show_footage(ctx, a = {}) {
+      need(ctx, 'read');
+      if (!chatView) throw new Refusal({ field: 'tool', fix: 'showing footage is not set up on this daemon.' }, 404);
+      return chatView.show(ctx, a, { ...graph.reader(), lane: ctx.lane });
+    },
+
+    open_shown(ctx, a = {}) {
+      need(ctx, 'read');
+      if (!chatView) throw new Refusal({ field: 'tool', fix: 'showing footage is not set up on this daemon.' }, 404);
+      return chatView.open(ctx, a);
+    },
+
+    look_at_frames(ctx, a = {}) {
+      need(ctx, 'read');
+      if (!frames) throw new Refusal({ field: 'tool', fix: 'frames are not set up on this daemon.' }, 404);
+      // What the owner shares of a film goes to its own agents, pictures as well as words.
+      if (typeof a.project === 'string' && !graph.ofFilm(ctx.lane, a.project)) throw new Refusal({ field: 'project', fix: 'still pictures of a film go to the agents of that film alone, and your work is in another.' }, 403);
+      return frames.look(ctx, a, graph.reader());
+    },
+
     async listen(ctx, a = {}) {
       need(ctx, 'propose');
       if (!listener) throw new Refusal({ field: 'tool', fix: 'listening is not set up on this daemon.' }, 404);
@@ -1561,5 +1591,5 @@ export function createDoorTools({
     },
   };
 
-  return { tools, readUri };
+  return { tools: { ...tools, ...loop.tools }, readUri, loop };
 }

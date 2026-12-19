@@ -14,12 +14,14 @@ import { DAEMON } from '../src/store.mjs';
 let d;
 let dir;
 const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
+// Always with the key folder of the cut0 this file started: the one a command picks without --keys is in
+// the home folder of whoever runs the test.
 const cli = (args, env = {}) => new Promise((resolve) => {
-  execFile(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, CUT0_API: d.api, ...env } }, (err, stdout, stderr) => {
+  execFile(process.execPath, [CLI, ...args, '--keys', `${d.dataDir}-keys`], { env: { PATH: process.env.PATH, CUT0_API: d.api, ...env } }, (err, stdout, stderr) => {
     resolve({ code: err ? err.code : 0, stdout, stderr });
   });
 });
-const ADD = /^claude mcp add --transport http --scope local cut0 (http:\/\/127\.0\.0\.1:\d+\/mcp) --header "Authorization: Bearer (cut0_[A-Za-z0-9_-]+)"$/;
+const ADD = /^claude mcp add --transport http --scope local cut0 (http:\/\/127\.0\.0\.1:\d+\/mcp) --header "Authorization: Bearer (cut0_[A-Za-z0-9_-]+)"(?: && \S+ \S*\/bin\/cut0\.mjs hooks add \S+ --keys [^"]+)?$/;
 const initialize = (token) => request(`${d.api}/mcp`, {
   method: 'POST', headers: { ...bearer(token), accept: 'application/json, text/event-stream' },
   body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } } },

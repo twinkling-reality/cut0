@@ -1,0 +1,89 @@
+# Let a chat hear cut0 by itself
+
+An agent that has to remember to ask cut0 mostly does not. With this on, its program asks for it: the
+chat gets what you decided, what is wrong with a version it just saved, and a short brief when it
+starts. It is off until you turn it on for a chat.
+
+## Claude Code
+
+[The line that connects a chat](connect-an-agent.md) has two halves. The first gives the chat cut0's
+tools. The second, `cut0 hooks add <chat>`, shows what it would add and in which file, and adds it only
+when you answer `y`:
+
+```
+.claude/settings.local.json in the chat's project
+```
+
+It holds for that project alone. Everything else in the file stays. No key is in it: cut0 keeps the
+chat's key in its own key folder while this is on ([what that means](../explanation/security.md#a-chats-key)).
+
+```sh
+node bin/cut0.mjs hooks show <chat>      # print the lines, change nothing
+node bin/cut0.mjs hooks add <chat>       # in the project's folder; --yes answers y
+node bin/cut0.mjs hooks remove <chat>    # takes all of it out again, and the key with it
+```
+
+For a chat connected before, or connected before cut0 was last started, `hooks add` asks you to connect
+it again: in Settings, under Connections, Chats, choose the chat, press Return, then Connect again. Its old
+key ends, so paste the new line in its folder and restart it.
+
+| When | What the chat gets | The most it waits |
+| --- | --- | --- |
+| it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you | 3 s |
+| you send a message | what you decided since it last heard, each thing once | 1.5 s |
+| it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, shots with no reason | 1.5 s |
+| its turn ends | the same, and whether the preview movie is missing | 1.5 s |
+| a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
+
+Nothing new is no words at all. cut0 stopped is the same, at once. After a cut0 that was too slow to
+answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
+2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
+address holds it.
+
+A version is checked when its file is in [a folder cut0 follows](work-folders.md), or when it was made
+with cut0's tools. What an agent or a file wrote is always said to be theirs, never yours.
+
+In the desktop app, a chat started in a worktree reads the settings of the main checkout: run
+`hooks add` there.
+
+## Any other agent
+
+Give its program the chat's key in `CUT0_LANE_TOKEN`, and have it run three commands and put what they
+print in front of the model:
+
+| When | Command |
+| --- | --- |
+| a session starts, or its history was shortened | `cut0 brief --session <id>` |
+| before each turn | `cut0 inbox --session <id>` |
+| after a step that may have saved a version | `cut0 check --at step --session <id> <files>` |
+| at the end of a turn | `cut0 check --at end --session <id>` |
+
+- `<id>` is any name that stays the same for one conversation, so that nothing is told twice.
+- A helper adds `--helper <its id>` to each; `cut0 brief --helper` by hand prints the part a parent can
+  pass on.
+- Each prints nothing when there is nothing to say, and ends within the times above.
+- `cut0 check <file or version>` with no `--at` says everything about one version, as often as it is asked.
+
+The three are also calls on the JSON API ([the calls](../reference/http-api.md#what-a-chat-hears-by-itself)).
+
+## Wake a chat that has finished
+
+A decision of yours reaches a chat at its next turn. To have it start a turn by itself, turn that on for
+the chat: in Settings, under Connections, Chats, choose the chat, press Return, and at "Let my decisions
+wake it" pick On. It is there once the chat hears cut0 by itself. A turn costs what a turn costs, so it is
+off at first and holds to a number a day, 5 unless you set another in the same place. It is an owner action:
+
+```json
+{"op": "chat_wakes", "project": "my-film", "lane": "chat-1", "on": true, "most_a_day": 5}
+```
+
+Only what you decided yourself wakes it: a pick, a no, a rule, a question to it. Decisions less than
+20 seconds apart wake it once. What an agent did, or reports you said, never does. It works for a chat
+that is open in Claude Code with this page's lines in its project.
+
+## Who has heard what
+
+In Settings each chat says whether it hears cut0 by itself and when it was last told something.
+`GET /api/board/told?project=<id>` lists your last decisions, with the chats that heard each, when and
+how, and for the others whether they hear it at their next turn, when cut0 wakes them, or only when
+they ask.

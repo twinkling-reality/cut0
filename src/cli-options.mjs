@@ -39,12 +39,16 @@ export const COMMANDS = {
   status: asks({ values: 'project' }),
   // --part is from before scenes: it is sent on, and the daemon says what to give instead.
   find: asks({ values: 'project type scene topics part', lists: 'phrasing', count: Infinity }),
-  brief: asks({ values: 'project scene topics part' }),
+  brief: asks({ values: 'project scene topics part lane session', maybe: 'helper' }),
   read: asks({ count: 1 }),
   md: takes({ values: 'project out api port token data keys' }),
   propose: asks({ values: 'project file' }),
   post: asks({ values: 'file' }),
-  inbox: asks({ values: 'after' }),
+  inbox: asks({ values: 'after lane session helper' }),
+  check: asks({ values: 'lane session helper at', count: Infinity }),
+  // What Claude Code runs for a connected chat, and the owner putting it in a project's settings.
+  hook: takes({ values: 'keys data', flags: 'wait again', count: 1 }),
+  hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes', count: 1 }), remove: takes({ values: 'keys data folder', count: 1 }) } }),
   checkpoint: asks({ values: 'done next cursor' }),
   resume: asks(),
   export: asks({ values: 'project name ranges rate' }),

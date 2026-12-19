@@ -26,6 +26,7 @@ import { createRulings } from './rulings.mjs';
 import { BOUND, boundGate } from './bound.mjs';
 import { FILM } from './scenes.mjs';
 import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-filter.mjs';
+import { LOOP_TOOLS, loopArgsForLog } from './agent-loop/loop.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 
@@ -42,6 +43,8 @@ export const MINTS_PER_HOUR = 60;
 // turn. 20 is as many subagents as one Claude Code session runs at once by default.
 export const LANES_LIVE = 20;
 export const DEFAULT_BUDGET = { posts_per_hour: 120, claims_per_hour: 20000, calls_per_minute: 600, activity_bytes: LANE_BYTES };
+// What the program an agent runs in may ask by itself, for each call the agent may make.
+const LOOP_PER_CALL = 5;
 // A budget as numbers: a count given as a whole number (or digits) is kept; anything else
 // ("none", "unlimited", null, a negative number) is 0.
 export function budgetOf(b = {}) {
@@ -59,6 +62,9 @@ export const TOOL_SCOPES = {
   propose: 'propose', propose_many: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
   preview: 'read', listen: 'propose', film_parts: 'propose', deliver: 'export',
+  // What the program an agent runs in asks for by itself (agent-loop/).
+  turn_news: 'read', version_faults: 'read', session_brief: 'read',
+  show_footage: 'read', open_shown: 'read', look_at_frames: 'read',
 };
 
 // Every tool, as a read or a write, and every route of the agents' API (daemon.mjs) the same way, a
@@ -70,7 +76,7 @@ export const ROUTE_KINDS = Object.fromEntries(Object.entries(BOUND.routes).filte
 export function createDoor({
   store, ingest, dataDir, keyDir = null, origin, footage = [], notes = [], log = () => {},
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log }), listener = null,
-  workFolders = null, deliver = null,
+  workFolders = null, loopTiming = {}, deliver = null, chatView = null, frames = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
@@ -94,7 +100,7 @@ export function createDoor({
   }
   sweepExports();
   const calls = new Map();
-  const { nValues, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
+  const { nValues, carries, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
   const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
@@ -272,11 +278,13 @@ export function createDoor({
     },
     preview: (a) => (a.id !== undefined ? [] : [here(a)]),
     listen: (a) => (a.id !== undefined ? [] : [here(a)]),
+    show_footage: (a) => [here(a)],
     film_parts: (a) => [here(a), ...(isStr(a?.project) ? [{ project: a.project, scene: FILM, field: 'project' }] : [])],
     // The film file is of the whole film; how it stands is a read.
     deliver: (a) => (a?.action === 'status' ? [] : [here(a), ...(isStr(a?.project) ? [{ project: a.project, scene: FILM, field: 'project' }] : [])]),
     'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
+    'POST /api/tokens/keep': () => [{ project: null, field: 'route', what: 'a chat\'s key, kept for its hooks' }],
     'POST /api/import/board': (b) => [here(b, 'the import')],
     'POST /api/import/fcp': (b) => [here(b, 'the import')],
     'POST /api/import/fcp/watch': (b) => [here(b, 'the watch')],
@@ -330,6 +338,18 @@ export function createDoor({
     return budgetOf(ctx.budget);
   }
   const treeCalls = new Map();
+  // What an agent's program asks by itself after each step of it and of its helpers: counted apart, so it
+  // never spends the calls the agent itself may make.
+  const byItself = new Map();
+  function admitItself(ctx) {
+    if (!ctx?.lane) return;
+    const now = Date.now();
+    const recent = (byItself.get(ctx.lane) ?? []).filter((t) => now - t < 60000);
+    byItself.set(ctx.lane, recent);
+    const most = LOOP_PER_CALL * budgetOf(ctx.budget).calls_per_minute;
+    if (recent.length >= most) throw new Refusal({ field: 'budget', fix: `the program of ${ctx.lane} asked ${recent.length} times by itself in the last minute, the most it may.` }, 429);
+    recent.push(now);
+  }
   function admit(ctx) {
     if (!ctx?.lane) return;
     const now = Date.now();
@@ -368,11 +388,14 @@ export function createDoor({
   };
 
   function track(ctx, tool, args, fn) {
-    admit(ctx);
+    const itself = LOOP_TOOLS.includes(tool);
+    if (itself) admitItself(ctx); else admit(ctx);
     const t0 = performance.now();
     const time = new Date().toISOString();
     const events = [];
     const done = (result, error) => {
+      // Asked by itself, with nothing to say: no line.
+      if (itself && !error && !result?.text) return;
       try {
         store.activity.record({ time, ctx: ctx ?? {}, tool, args, result, error, events, ms: performance.now() - t0, blank: (v) => blank(v, { n: 0 }) });
       } catch (e) { log(`activity log: ${e.message}`); }
@@ -390,10 +413,10 @@ export function createDoor({
     return out;
   }
 
-  const { tools, readUri } = createDoorTools({
-    store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver,
+  const { tools, readUri, loop } = createDoorTools({
+    store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-    exportDir, partOf, withHolds, wholly, baseShown, guard, markClean, redact,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, loopTiming,
   });
 
   // ---------- lane tokens ----------
@@ -477,11 +500,12 @@ export function createDoor({
 
   return {
     tools,
+    loop,
     bases,
     call(name, ctx, args) {
       const bound = boundOf(ctx);
       if (bound && BOUND_DEFAULT.includes(name) && (args === undefined || (args && typeof args === 'object' && !Array.isArray(args) && args.project === undefined))) args = { ...(args ?? {}), project: bound };
-      return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : args, async () => {
+      return track(ctx, typeof name === 'string' ? (store.activity.unsecret?.(name) ?? name).slice(0, 64) : 'unknown', name === 'frame_lookup' ? argsForLog(args) : name === 'listen' ? listenArgsForLog(args) : LOOP_TOOLS.includes(name) ? loopArgsForLog(args) : args, async () => {
         if (typeof name !== 'string' || !Object.hasOwn(tools, name)) throw new Refusal({ field: 'tool', fix: `no tool ${name}. Tools: ${Object.keys(tools).join(', ')}.` }, 404);
         gate.tool(name, boundOf(ctx));
         if (Array.isArray(ctx?.tools) && !ctx.tools.includes(name)) {
@@ -501,6 +525,10 @@ export function createDoor({
     },
     boundOf,
     gate,
+    // The view show_footage draws in, for a token that may call it: { uri, mimeType, text, _meta }, or null.
+    chatPage: (ctx) => (chatView && ctx?.scopes?.includes('read') && !boundOf(ctx) ? chatView.resource() : null),
+    // The pictures of a look_at_frames answer, once: they are in none of what call returns.
+    framesOf: (id) => frames?.take(id) ?? [],
     read: (ctx, uri) => track(ctx, 'read', { uri }, () => {
       need(ctx, 'read');
       if (Array.isArray(ctx?.tools) && !ctx.tools.includes('read')) {
@@ -520,7 +548,8 @@ export function createDoor({
       if (!kind) throw new Refusal({ field: 'route', fix: `${method} ${p} is not a route of the agents' API.` }, 404);
       if (kind === 'write') landsOf(ctx, `${method} ${p}`, body);
     },
-    toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t))),
+    // open_shown only for a client that shows views, and a tool refused to a run's token never for one.
+    toolsFor: (ctx) => Object.keys(TOOL_SCOPES).filter((t) => ctx?.scopes?.includes(TOOL_SCOPES[t]) && (t !== 'open_shown' || ctx.views === true) && !(boundOf(ctx) && BOUND.tools[t] === 'refused') && (!Array.isArray(ctx?.tools) || ctx.tools.includes(t))),
     guard,
     rulings,
     scrub,

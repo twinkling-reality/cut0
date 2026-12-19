@@ -24,7 +24,7 @@ const share = async (on, project, words, value) => {
 };
 const key = (on, lane, project = null, classes = ['D', 'P']) => on.store.mintToken(DAEMON, { lane, scopes: ['read', 'propose'], classes, budget: { calls_per_minute: 100000, ...(project ? { project } : {}) } }).token;
 // Who reads: an agent of no film, the lane that made the versions, an agent of this film and of another.
-const READERS = { 'an agent of no film': ['stranger'], 'the lane that made the versions': ['maker'], 'an agent of this film': ['inside', 'film'], 'an agent of another film': ['outside', 'other'], 'a chat with work in another film': ['guest'] };
+const READERS = { 'an agent of no film': ['stranger'], 'the lane that made the versions': ['maker'], 'an agent of this film': ['inside', 'film'], 'an agent of another film': ['outside', 'other'], 'a chat with work in another film': ['guest'], 'a chat connected to this film': ['chat'] };
 
 before(async () => {
   const dir = tempDir('private-nowhere');
@@ -64,6 +64,7 @@ before(async () => {
     person: ['person-1'], speaker: ['speaker-1'], kind: ['payoff', 'mood', 'rule', 'pick', 'note', ...ACT_KINDS], label: ['softly'], source: ['owner', 'agent'], analyzer: ['fcp-library', 'speech'], layer: ['speech'], concept: ['j-cut'],
     camera_motion: ['static'], framing: ['wide'], camera: ['any'], day: ['2026-01-01'], sort: ['climax', 'time'], vlm_backend: ['local'], prefix: ['film'],
     name: ['speech.text', 'fcp.name', 'fcp.placement'], predicate: ['mood', 'scene.role', 'scene.line', 'film.premise', 'owner.words'], status: ['open', 'answered', 'all', 'live'], author: ['owner', 'maker'], decision: like(/^d\d+$/), branch: like(/^b\d+$/),
+    clips: [[{ asset: film.a, in: 0, out: 2, why: 'it opens calmly' }]], question: ['softly'], count: [1], every: [1],
     after: [0], model: ['any'], max_bytes: [1024 * 1024],
   };
   const rpc = async (method) => {
@@ -126,6 +127,11 @@ function calls() {
       for (const k of props) for (const v of valuesOf(k, t.inputSchema.properties[k].enum)) out.push([t.name, { ...base, [k]: v }]);
     }
   }
+  // What a chat's own program asks, which no agent is offered (agent-loop/): a session that starts, a
+  // helper of it, one that goes on, and every version looked at.
+  const who = { session: 'one', helper: 'two' };
+  out.push(['turn_news', {}], ['turn_news', { session: 'three' }], ['session_brief', {}], ['session_brief', { session: 'one' }], ['session_brief', who], ['session_brief', { session: 'one', again: true }]);
+  for (const version of VALUES.version) out.push(['version_faults', { version }], ['version_faults', { version, session: 'one' }]);
   return out;
 }
 
@@ -164,7 +170,7 @@ function found(answers, kept = null) {
   return out;
 }
 const report = (words) => [...words].sort().map(([w, at]) => `${w}: ${at.slice(0, 3).join('  ')}`);
-const timeless = (text) => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0');
+const timeless = (text) => text.replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0');
 function apart(one, other) {
   const a = timeless(one), b = timeless(other);
   if (a === b) return null;
@@ -181,6 +187,8 @@ test('nothing private is in any answer to an agent it was not shared with, and n
     const { answers, broken } = await given(d, key(d, lane, project), uris, asks);
     const other = await given(twin.d, key(twin.d, lane, project), uris, asks);
     assert.ok([...answers.values()].filter((x) => !/"error":"refused"/.test(x)).length > 200, `${who} read too little`);
+    // The chat's own program is answered in words, so what it is not told is kept, not unasked.
+    if (lane === 'chat') for (const [ask, says] of [['session_brief {"session":"one"}', /cut0 keeps the record of this film/], [`version_faults {"version":"${film.v1}"}`, /cut0 (checked|finds)/], ['turn_news {}', /Decided since/]]) assert.match(answers.get(ask), says, ask);
     const words = found(answers);
     if (lane === 'maker') for (const w of film.reasons) words.delete(w);
     const own = (text) => (lane === 'maker' ? text.replace(/spoken (loudly|quietly)/g, '') : text);
@@ -197,7 +205,7 @@ test('nothing private is in any answer to an agent it was not shared with, and n
 for (const [words, others] of [[true, true], [true, false], [false, true]]) {
   const said = [words && 'what is said', others && 'private records'].filter(Boolean).join(' and ');
   test(`shared ${said} reach the film's agents and those of no film, and neither a key that reads no class P nor an agent of another film`, { timeout: 600000 }, async () => {
-    const keys = (on) => ({ ...Object.fromEntries(Object.entries(READERS).map(([who, [lane, project]]) => [who, key(on, lane, project)])), 'a key that reads no class P': key(on, 'capped', null, ['D']), 'a key of this film that reads no class P': key(on, 'capped-film', 'film', ['D']) });
+    const keys = (on) => ({ ...Object.fromEntries(Object.entries(READERS).map(([who, [lane, project]]) => [who, key(on, lane, project)])), 'a key that reads no class P': key(on, 'capped', null, ['D']), 'a chat of this film that reads no class P': key(on, 'capped-chat', null, ['D']), 'a key of this film that reads no class P': key(on, 'capped-film', 'film', ['D']) });
     const [mine, theirs] = [keys(d), keys(twin.d)];
     for (const on of [d, twin.d]) await share(on, 'film', words, others);
     const uris = addresses(), asks = calls();
@@ -207,7 +215,10 @@ for (const [words, others] of [[true, true], [true, false], [false, true]]) {
       const { answers, broken } = await given(d, mine[who], uris, asks);
       const got = found(answers, film.kinds);
       if (broken.length) wrong[`${who}: broken reads`] = broken;
-      if (['an agent of another film', 'a chat with work in another film', 'a key that reads no class P', 'a key of this film that reads no class P'].includes(who)) {
+      // Roles are listed by who was last heard from, so the twin hears from this one too.
+      await tool(twin.d, theirs[who], 'brief', { project: 'film' });
+      if (who === 'a chat connected to this film' && others) assert.match(answers.get('turn_news {}'), new RegExp(PRIVATE.source), 'its news holds what is shared with it');
+      if (['an agent of another film', 'a chat with work in another film', 'a key that reads no class P', 'a key of this film that reads no class P', 'a chat of this film that reads no class P'].includes(who)) {
         if (got.size) wrong[`${who} was given`] = report(got);
         const other = await given(twin.d, theirs[who], uris, asks);
         const told = [...answers].map(([asked, text]) => [asked, apart(text, other.answers.get(asked) ?? '')]).filter(([, x]) => x).map((x) => x.join(': '));

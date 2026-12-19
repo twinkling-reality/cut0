@@ -5,9 +5,17 @@ import { ADD, DISCONNECTED, ENDED, NOT_YET, OLD_REFUSED, REFUSED, REFUSED_SHORT,
 
 const FOLLOW_MS = 5000;
 const PASTE = 'Paste it in Terminal, in the chat\'s folder, then restart the chat.';
+const PASTE_ASKS = 'Paste it in Terminal, in the chat\'s folder. Answer y there to let it hear cut0 by itself, then restart the chat.';
 const TAKE_OUT = 'Paste it in Terminal, in the chat\'s folder, to take cut0 out of the chat.';
 const OLD_KEY = 'The chat still calls with its old key. If the new line is pasted, restart the chat. If not, connect it again.';
+const AGAIN = 'Connect again ends its key at once and gives a new line to paste in Terminal.';
+const AGAIN_HEARS = 'Connect again ends its key at once and gives a new line to paste in Terminal, which can also let it hear cut0 by itself.';
 const ENDS = 'Once disconnected, the chat cannot reach cut0 until you connect it again.';
+const HEARS = 'Hears cut0 by itself';
+const WAKE = 'Let my decisions wake it';
+const WAKE_LINE = 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.';
+const WAKE_MOST = 'Most in a day';
+const LAST_TOLD = 'Last told';
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 const nameOf = (c) => c.title ?? (/^chat-\d+$/.test(c.lane) ? numbered(c.lane.slice(5)) : c.role ?? UNTITLED);
@@ -20,7 +28,8 @@ export const chatsElsewhere = (S) => new Map((S.d.chats?.elsewhere ?? []).map((c
 export function chatsPart(S, { row, when, of, none }) {
   const read = S.d.chats;
   if (!read) return { rows: [], none };
-  const again = ['chats', 'lanes', 'agents'];
+  const again = ['chats', 'lanes', 'agents', 'told'];
+  const toldOf = new Map((S.d.told?.chats ?? []).map((t) => [t.lane, t]));
   const took = (a, r) => showLine(S, a, r);
   const line = S.editing?.kind === 'line' ? S.editing : null;
   const list = [...read.chats].sort((a, b) => wrongness(b) - wrongness(a));
@@ -31,17 +40,29 @@ export function chatsPart(S, { row, when, of, none }) {
     if (line?.key === key) return { key, name, value: line.value, absent: true, facts: [] };
     const choosing = S.editing?.key === key;
     const { model, client, work } = of(c.lane);
+    // go out together, since the engine goes back to its own number where none is sent.
+    const t = toldOf.get(c.lane) ?? null;
+    const hears = t?.hooks === true;
+    const wakes = hears && !refused && c.live;
+    const wakeOp = (on, most) => ({ op: 'chat_wakes', project: S.project, lane: c.lane, on, most_a_day: most });
     return {
       key, name,
       value: refused?.[0] ?? (c.heard ? heardWhen(when(c.heard)) : NOT_YET), fault: !!refused, absent: !refused && !c.heard,
-      sentence: choosing && c.live ? `${ENDS}${c.agents ? ` The ${plural(c.agents, 'agent')} it connected ${c.agents === 1 ? 'is' : 'are'} disconnected too.` : ''}` : refused?.[1] ?? null,
+      sentence: choosing && c.live ? [hears ? AGAIN : AGAIN_HEARS, `${ENDS}${c.agents ? ` The ${plural(c.agents, 'agent')} it connected ${c.agents === 1 ? 'is' : 'are'} disconnected too.` : ''}`] : refused?.[1] ?? null,
       facts: [
         refused ? ['Refused', plural(c.refused.times, 'call')] : null, refused ? ['Last refused', when(c.refused.last)] : null, refused && c.heard ? ['Last heard', when(c.heard)] : null,
-        ['Connected', when(c.connected)], work ? ['Works on', work] : null, model ? ['Model', model] : null, client ? ['Client', client] : null,
+        ['Connected', when(c.connected)],
+        t && !refused ? [HEARS, hears ? 'Yes' : 'Not until you connect it again'] : null,
+        wakes ? [WAKE, t.wakes ? 'On' : 'Off'] : null, wakes && t.wakes ? [WAKE_MOST, `${plural(t.most_a_day, 'turn')}, ${t.woken_today} today`] : null,
+        t && !refused ? [LAST_TOLD, t.last_told ? when(t.last_told) : 'Nothing yet', !t.last_told] : null,
+        work ? ['Works on', work] : null, model ? ['Model', model] : null, client ? ['Client', client] : null,
       ],
       change: {
-        kind: 'choice', label: refused || !c.heard ? 'Connect again' : 'Disconnect', options: [...(refused || !c.heard ? [['again', 'Connect again']] : []), ['end', 'Disconnect']], now: null, again, took,
+        kind: 'choice', label: refused || (!c.heard && !wakes) ? 'Connect again' : 'Change', options: [['again', 'Connect again'], ['end', 'Disconnect']], now: null, again, took,
         op: (v) => (v === 'again' ? { op: 'connect', project: S.project, lane: c.lane, again: true } : { op: 'disconnect', lane: c.lane, ...(c.live ? {} : { refused: true }) }),
+        switches: wakes ? [{ name: WAKE, now: t.wakes, op: (on) => wakeOp(on, t.most_a_day), again: ['told'], sentence: WAKE_LINE }] : [],
+        numbers: wakes && t.wakes ? [{ name: WAKE_MOST, word: plural(t.most_a_day, 'turn'), text: String(t.most_a_day), max: 2, op: (v) => wakeOp(true, /^\d+$/.test(v) ? Number(v) : v), again: ['told'] }] : [],
+        refused: (why) => `Not changed. ${why.replace(/\bmost_a_day\b/i, `"${WAKE_MOST}"`).replaceAll(c.lane, `"${name}"`)}`.trim(),
       },
     };
   });
@@ -59,7 +80,7 @@ function showLine(S, a, r) {
   const ended = !a.connect;
   const at = S.chatRows.keys.indexOf(key);
   const words = c.line.split(' ').flatMap((w, i) => [i ? ' ' : '', h('span', { text: w })]);
-  S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...words), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : PASTE }));
+  S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...words), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : / hooks add /.test(c.line) ? PASTE_ASKS : PASTE }));
   S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : nameOf(c), value: ended ? DISCONNECTED : NOT_YET, at: at >= 0 ? at : S.chatRows.wrong };
   S.open = 'chats';
   S.at.chats = { key, i: 0 };
@@ -89,7 +110,7 @@ export function followChats(S, { read, on, load, close, draw }) {
     const calls = (c) => c.live && c.heard;
     if (line() && !S.editing.ended && v.chats.some((c) => c.lane === S.editing.lane && calls(c))) close();
     if (!line()) draw();
-    if (v.chats.some((c) => calls(c) && !heard.has(c.lane))) load(['lanes', 'agents']);
+    load(['told', ...(v.chats.some((c) => calls(c) && !heard.has(c.lane)) ? ['lanes', 'agents'] : [])]);
   };
   const timer = setInterval(look, FOLLOW_MS);
   const leave = () => { if (line()) { close(); draw(); } };

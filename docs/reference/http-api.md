@@ -28,6 +28,7 @@ to cut0 in it, or with the link that opens the board, is refused whole (422,
 | `GET /api/status` | The lane, its scopes, the log chain check, job counts, running jobs, whether ingest is paused, and project ids. Needs `read`. A run's token gets its own project's jobs and id alone. |
 | `POST /api/tokens` | Mint a lane token: `{lane, scopes?, budget?, model?, role?, title?, goal?, project?, scene?, thread?}`. With `project` and a `scene` or a `thread`, the lane works there (the reply's `work`): it reads the whole film, and its writes outside are refused. A mint without them ends the lane's work. Needs `tokens`; the scopes are a subset of the caller's, and each count of the budget at most the caller's. 409 while the lane has a live token. Refused for `lead`, `run-...`, `chat-<n>` (reserved for board connects, 403), and a lane another lane minted first (the lead mints those), and for the role `lead` or `owner`. 429 when a caller other than the lead mints in a tree that holds 20 live lanes or minted 60 lanes in the last hour. |
 | `POST /api/tokens/revoke` | Revoke `{lane}` (every token of the lane) or `{token}`, and every live lane minted under that lane once it has no live token. Needs `tokens`; by lane, only the lead, the lane's first minter or the lane itself, and `lead` only the lead. Returns `{line, ended}`, `ended` the number of lanes left with no live token. |
+| `POST /api/tokens/keep` | `{lane}`: keep the chat's key in the key folder for its hooks ([a chat's key](../explanation/security.md#a-chats-key)). Answers `{lane, kept, line}`, never the key. 409 when the running cut0 no longer has it: connect the chat again. Lead only. |
 | `POST /api/backup` | A backup now. Lead only. |
 | `POST /api/import/board` | `{project, from}`: import an earlier board. Lead only. |
 | `POST /api/import/fcp` | `{project, backups: {root?, library?}}`, `{project, bundle}` or `{project, copy}`: read a Final Cut library. Lead only. |
@@ -50,6 +51,27 @@ real cut0, whenever that one starts, gets an answer for another connection than 
 cut0 reads `lead.token` at its start. Without the file it makes a new token and writes it there, and the
 old one is worth nothing. When the file is moved while cut0 runs, cut0 goes on with the token it read, the
 command has none to send and says so, and a stop and a start make a new one.
+
+With `&lane=<name>` it is the same proof for a chat's key: over `cut0 lane <name>`, keyed with that key
+itself, from the file cut0 keeps while the chat's hooks are on. A chat cut0 keeps no key for gets an answer
+of the same shape, which fits no key.
+
+## What a chat hears by itself
+
+Three calls for an agent's program, not for the agent: no MCP client is offered them, and a run's token
+is refused. Each is `POST /api/tools/<name>` with the chat's own token (scope `read`), and answers
+`{text, heard}`: words to put in front of the model, or `text: ""` when there is nothing to say. The
+words are what the same token gets through the other tools, and no more.
+
+| Tool | Arguments | Its words |
+| --- | --- | --- |
+| `session_brief` | `session`, `helper?`, `again?` | The brief at the start of a session or of a helper. `again`: a session that goes on, so only what is new. |
+| `turn_news` | `session`, `helper?`, `wait?` | What the owner decided since this session last heard. `wait`: hold the call until a decision of the owner's is to wake the chat, where [`chat_wakes`](owner-actions.md) is on; `again: true` says to ask once more. |
+| `version_faults` | `session`, `helper?`, `cwd?`, `files?`, `at?`, or `version?` | What is wrong with the versions of `files`, and with those this session saved. `at`: `step` or `end`; without it, all of it. |
+
+Once the words are in front of the model, send `turn_news {heard: <the answer's heard>}`. What was never
+said to be heard is told again. These calls have a budget of their own beside the lane's, five times its
+calls a minute, and one that says nothing leaves no line in the activity log.
 
 ## The owner's session
 
@@ -149,6 +171,7 @@ is disconnected. Class N never goes out.
 | `/api/board/find?project=&q=` | Unified board search across decisions, precedents, standing notes, revealed reasons, held versions, posts, and run answers with match snippets (`marks`) and blind-audition gating. |
 | `/api/board/activity`, `/api/board/activity/<id>`, `/api/board/activity/now` | The activity log by lane, time or record; one call; each lane's last call and checkpoint and the calls in flight. Reasons for a choice the owner has not ruled on, and a scene proposal's reason until the owner answers it or looks, read "hidden until you pick", here and in the stream's call frames (see [Story records](../explanation/story-records.md#choices-and-options)). |
 | `/api/board/chats?project=` | The chats connected to a project (an owner's `connect`, or `cut0 connect --project`) whose token works, or whose ended token was refused since: `chats`, newest first, each `{lane, title, role, connected, live, heard, refused, agents}`: `connected` when its newest token was made, `live` whether that one works, `heard` when a call last came with it or null, `refused` `{times, first, last}` for the calls that came with a token of the chat that has ended, or null, `agents` how many lanes with a working token it minted. `elsewhere`: the chats that write only in another project (`{lane, title, role, film}`). `unknown_keys`: `{times, last}`, the calls with a token cut0 never made, counted and nothing more. No token or any part of one. See [Connect an agent](../how-to/connect-an-agent.md#a-chat-whose-key-is-refused). |
+| `/api/board/told?project=` | Who has heard the owner's decisions: `decisions`, the newest 50, each `{event, id, kind, time, heard, not_yet}`. `heard`: `{lane, time, how, helpers}`, `how` being `start`, `turn`, `step`, `woken` or `asked`, or null when only helpers of the chat heard it, `helpers` how many. `not_yet`: `{lane, hears}`, `at its next turn`, `cut0 wakes it` or `when it asks cut0`. `chats`: `{lane, hooks, by_itself, last_told, wakes, most_a_day, woken_today, waiting}`, `hooks` being whether its hooks are on now, `by_itself` whether it hears without asking: they are, or its program asked within a day. |
 | `/api/board/lanes`, `/api/board/lanes/<lane>` | Lane profiles: scopes, budget, active part (`work`, either assigned via `scene_work` or agent-reported via `lane_checkpoint` with `reported: true` and `scene_name`), and the model a lane declared; one profile with its recent calls. `<lane>` is URL-decoded before validation (supporting `claude-code:<session>[.<agent>]`) and may be `cut0:revoked`, which holds what revoked heads read (see [Retention](../explanation/activity.md#retention)). |
 | `/api/board/asks?project=&lane=&role=&scene=&status=&limit=` | Owner asks sent to agent chats (`ask_agent`), open or answered, with answering lane, exact answering `model` (from the call or lane profile), and linked branch/post reference. `answers` holds every answer in order (`by`, `time`, `ref`, `text`, `model`, and `found_by_cut0` when cut0 closed the ask because a version plays the shot again). An ask for a shot back carries `shot_back`: `clip`, `in_s`, `out_s`, `what`, `state` (`gone` or `shortened`), `check` for a kept shot, `stood` (`version`, `label`, `shot`, `of`), `lost_in` (`version`, `label`, `shot` that cuts it short, `after_shot`: the number of the shot it goes after, 0 for the start), `why`, `why_of` (`shot`, `version` or `owner`) and `line`. `status` is `open`, `answered`, `all` (both) or `taken_back`. |
 | `/api/board/agents`, `/api/board/agents/<role>` | The roster of agent roles (including each lane's assigned or checkpoint-reported active `work` and `scenes`); one role's history. |
@@ -193,6 +216,8 @@ is disconnected. Class N never goes out.
 | `/api/board/rules/reading?project=&text=&rule=` | How words would be measured (`checked`), the rules they would clash with (`clashes`) and what they `would` catch, with the `shots`, before anything is written. `rule` is the rule or suggestion the words stand in for, if any. |
 | `/api/board/rules/waiting?project=` | Whether a suggestion waits for the owner: `waiting` (how many), `since` and `next` (`id`, `text`). |
 | `/api/board/heard?project=` | What the person typed in followed chats where heard is on, newest first (at most 500): each record's `id`, `time`, `session`, `text` (redacted; `truncated` and `chars` past 8000 characters), `about` (`{version, label, scene, guess}` or null), `dropped` (the time) in place of the text for one the owner dropped, and `cited_by` (the rule suggestions and rulings naming it, each with `quote_verified`); with `kept`, `dropped`, counts per `days` and per `versions`. |
+| `/api/board/shown?shown=` | What a chat showed with `show_footage`, with each clip's times, reason, words and loud moments, and what to play it with. The page a chat's address opens reads it. |
+| `/api/board/frames-sent?project=` | How many still pictures agents got with `look_at_frames` today and in all, the limits, and the newest 50 sends: the clip, the times, how many, and to which chat. |
 | `/api/board/preview/<id>`, `/api/board/previews?project=` | One preview with a URL on the board's origin, signed with the owner session, that expires in an hour; a project's newest previews. |
 
 ### Versions measured against the owner's rules

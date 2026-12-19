@@ -1580,5 +1580,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  // The owner's standing rulings that reach a work, as brief gives them, with nothing else worked out:
+  // for the part a lane works on or names, else every one that reaches the film.
+  const rulingsFor = (project, scene = null) => {
+    const on = scopeOf(store, calling.getStore());
+    return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
+  };
+  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

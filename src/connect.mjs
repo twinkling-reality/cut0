@@ -20,6 +20,8 @@ import { isKey } from './own-keys.mjs';
 import { workFor, writeScopeOf } from './scene-work.mjs';
 import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
+import { foldersOf } from './agent-loop/connection.mjs';
+import { addLine, removeLine } from './agent-loop/lines.mjs';
 
 const PLAIN_ADDRESS = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d{1,5})?(?:\/[a-z0-9._~/-]*)?$/i;
 // The line is pasted in a terminal, where a quote or a $ would be read: nothing goes into it but an
@@ -31,12 +33,16 @@ export function claudeAdd(api, token) {
   return `claude mcp add --transport http --scope local cut0 ${url.includes('[') ? `"${url}"` : url} --header "Authorization: Bearer ${token}"`;
 }
 export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
+// The one line the owner pastes: cut0's tools for the chat, then, once they say yes to what it shows
+// them, what makes the chat hear cut0 by itself (claude-code/hook-settings.mjs). keyDir: where cut0 keeps
+export const connectLine = (api, { lane, token, keyDir, again = false }) => `${again ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, token)}${keyDir ? ` && ${addLine(lane, keyDir)}` : ''}`;
+export const disconnectLine = (lane, keyDir) => `${CLAUDE_REMOVE}${keyDir ? `; ${removeLine(lane, keyDir)}` : ''}`;
 const CHAT = /^chat-(\d+)$/;
 
 // lead(): the lead's context ({lane, scopes, budget}). The owner's connect grants what the lead's
 // would, and is the owner's doing: the token and its end name the owner's event, as the folders the
 // owner adds do (ingest/owner.mjs), and the lane's role and work say the owner gave them.
-export function createConnect({ store, door, chats, api, lead }) {
+export function createConnect({ store, door, chats, api, lead, keyDir = null, chatKeys = null }) {
   const live = (t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= Date.now());
   // A title from before one had to show something goes when the chat is connected again.
   const titleOrNone = (t) => { try { return checkTitle(t); } catch { return null; } };
@@ -149,6 +155,7 @@ export function createConnect({ store, door, chats, api, lead }) {
               note: 'connected by the owner on the board',
             }, w.id, { replace: !!was });
             chats.forget(p.lane);
+            chatKeys?.made(p.lane, minted.token);
             const url = `${String(api).replace(/\/+$/, '')}/mcp`;
             out.connect = {
               lane: p.lane, project: ev.project,
@@ -156,13 +163,14 @@ export function createConnect({ store, door, chats, api, lead }) {
               ...(p.thread ? { thread: p.thread } : {}),
               ...(p.role ? { role: p.role } : {}),
               ...(p.title ? { title: p.title } : {}),
-              line: `${was ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, minted.token)}`,
+              line: connectLine(api, { lane: p.lane, token: minted.token, keyDir, again: !!was }),
               mcp_json: { mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${minted.token}` } } } },
             };
           } else {
             const ended = isLive(p.lane) ? door.disconnect(lead(), { lane: p.lane }, w.id).ended : 0;
             chats.forget(p.lane);
-            out.disconnect = { lane: p.lane, ended, line: CLAUDE_REMOVE };
+            chatKeys?.ended();
+            out.disconnect = { lane: p.lane, ended, line: disconnectLine(p.lane, foldersOf(keyDir, p.lane).length ? keyDir : null) };
           }
         } catch (e) {
           if (!(e instanceof Refusal)) throw e;

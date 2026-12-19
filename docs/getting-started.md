@@ -78,7 +78,8 @@ claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --h
 ```
 
 Press Return again to copy it, and paste it into a terminal in the folder where you run Claude Code.
-It adds cut0 to Claude Code's own settings for that folder; nothing is written into the folder.
+It adds cut0 to Claude Code's own settings for that folder. The second half of the line then shows what
+lets the chat [hear cut0 by itself](how-to/agents-hear-by-themselves.md) and asks before it adds it.
 Restart the chat, or open `/mcp` in it, to see cut0. The token is shown this once; cut0 keeps only its
 hash.
 

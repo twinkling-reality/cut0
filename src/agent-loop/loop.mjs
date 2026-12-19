@@ -1,0 +1,333 @@
+// What an agent hears without asking: what the owner decided since it last heard (news.mjs), what is
+// wrong with a version the moment it is saved (faults.mjs), and a short brief when it starts (brief.mjs).
+// The program an agent runs in asks for them by itself, on a command cut0 gives it (client.mjs); any
+// other program runs the same three commands.
+//
+// Three rules hold for every answer. It is read with the agent's own key, through the door, so it holds
+// nothing the key may not read. It is text that is empty when there is nothing to say: an empty answer
+// costs the agent nothing. And it is heard only once the command that fetched it has printed it and said
+// so (heard): an answer nobody saw is given again.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { Refusal, unknownFields } from '../refusal.mjs';
+import { scopeOf, writeScopeOf } from '../scene-work.mjs';
+import { createTold, agentOf } from './told.mjs';
+import { createNews } from './news.mjs';
+import { createFaults } from './faults.mjs';
+import { createBrief } from './brief.mjs';
+import { createWakes } from './wakes.mjs';
+import { fitting, listed, plural, safeWords, MOST_TITLE } from './words.mjs';
+import { moreLine } from './ask.mjs';
+import { readKey } from './connection.mjs';
+
+// The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
+const MOST_NEWS = 1800;
+const DAY_MS = 24 * 3600000;
+// How long a session counts as at work in a folder, and how long a version nobody named waits there.
+const BESIDE_MS = 30 * 60000;
+const UNNAMED_MS = 60000;
+const MOST_FAULTS = 1200;
+const MOST_ASKED = 4000;
+// Several presses of the owner's in a row are told as one thing between two steps.
+const SETTLE_MS = 15000;
+const MOST_FILES = 8;
+const MOST_VERSIONS = 5;
+const MOST_HELD = 500;
+const QUIET = Object.freeze({ text: '' });
+const SAME = { missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
+const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+
+// The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no
+// activity log when they had nothing to say.
+export const LOOP_TOOLS = Object.freeze(['turn_news', 'version_faults', 'session_brief']);
+// Such a call as the activity log keeps it: no path of a file, and no id of a session.
+export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
+  ...(a.helper ? { helper: true } : {}), ...(Array.isArray(a.files) ? { files: a.files.length } : {}),
+  ...(typeof a.version === 'string' ? { version: a.version.slice(0, 40) } : {}), ...(typeof a.at === 'string' ? { at: a.at.slice(0, 10) } : {}), ...(a.wait === true ? { wait: true } : {}),
+} : {});
+
+// filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
+// follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
+export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, timing: { stepMs = SETTLE_MS, ...waits } = {}, now = () => Date.now() }) {
+  const { plain, quoted, clean } = safeWords(carries);
+  const told = createTold({ db: store.db, now });
+  const news = createNews({ store, graph, carries });
+  const faults = createFaults({ store, graph, follows, news, carries });
+  const brief = createBrief({ store, graph, follows, news, carries });
+  const wakes = createWakes({ store, now, ...waits });
+  // A file read for an agent is cut0's own reading, in nobody's name.
+  const outside = AsyncLocalStorage.snapshot();
+  const newest = store.db.prepare("SELECT time FROM events WHERE actor_type = 'owner' ORDER BY id DESC LIMIT 1");
+  const keyMade = store.db.prepare('SELECT max(event) AS event FROM tokens WHERE lane = ?');
+
+  // ---------- who asks, and how far it has heard ----------
+
+  function who(ctx, a) {
+    need(ctx, 'read');
+    for (const k of ['session', 'helper']) if (a[k] !== undefined && a[k] !== null && !(typeof a[k] === 'string' && ID.test(a[k]))) throw new Refusal({ field: k, fix: `${k} is the id the program you run in gives it: up to 100 letters, digits and dashes.` });
+    const { lane } = ctx;
+    const project = filmOf(ctx);
+    if (!project || !store.getProject(project)) return null;
+    const scope = scopeOf(store, lane);
+    const work = scope ? null : store.activeWorkOf?.(lane);
+    const w = {
+      lane, project, agent: agentOf(a), session: a.session ?? null, helper: a.helper ?? null,
+      scope: scope?.project === project ? scope : null, scene: scope?.scene ?? (work?.project === project ? work.scene ?? null : null),
+    };
+    const had = told.place(lane, w.agent);
+    const head = store.head().id;
+    // A new session goes on from where the chat's last one was; a helper from where it was started.
+    const from = had ? had.upto : w.helper ? head : told.chatPlace(lane) ?? Math.max(store.lastCheckpoint(lane)?.cursor ?? 0, keyMade.get(lane)?.event ?? 0);
+    return { ...w, head, upto: from, saves: had?.saves ?? head, began: had?.began ?? head, briefed: !!had?.briefed, known: !!had };
+  }
+  const move = (w, { upto = w.upto, saves = w.saves, briefed = false }) => told.put(w.lane, w.agent, { upto, saves, began: w.began, briefed });
+
+  // ---------- heard once it was printed ----------
+
+  const held = new Map();
+  function answer(w, text, heard, more = {}) {
+    const id = randomUUID();
+    held.set(id, { lane: w.lane, heard });
+    if (held.size > MOST_HELD) held.delete(held.keys().next().value);
+    return { text: clean(text), heard: id, ...more };
+  }
+  function settle(lane, id) {
+    const h = held.get(id);
+    if (h?.lane !== lane) return QUIET;
+    held.delete(id);
+    store.atomic(h.heard);
+    return QUIET;
+  }
+
+  // ---------- the three answers ----------
+
+  const film = (w) => `the film ${w.project}, titled ${quoted(store.getProject(w.project).title, MOST_TITLE)}`;
+  const refs = (items) => items.map(({ ref, event }) => ({ ref, event }));
+
+  function newsOf(w, { items, more }, how) {
+    const { lines, left } = fitting(items.map((x) => `- ${x.text}`), MOST_NEWS);
+    const rest = left || more ? [`${more ? 'More' : `${left} more`} ${left === 1 && !more ? 'is' : 'are'} in board_inbox and at cut0://precedents/${w.project}.`] : [];
+    const head = `From cut0, which keeps the record of ${film(w)}. Decided since ${w.helper ? 'this helper started' : 'this chat last heard'}:`;
+    const said = refs(items.slice(0, lines.length));
+    return { text: [head, ...lines, ...rest].join('\n'), said: () => told.said(w.lane, w.agent, said, how) };
+  }
+  function decided(w, how, { settled = false } = {}) {
+    if (!news.any(w.project, w.upto)) return null;
+    if (settled && now() - Date.parse(newest.get()?.time ?? 0) < stepMs) return null;
+    const got = news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene, short: !!w.helper });
+    return got.items.length ? newsOf(w, got, how) : { text: '', said: () => {} };
+  }
+
+  function briefOf(w) {
+    const fresh = w.helper || !news.any(w.project, w.upto) ? [] : news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene }).items;
+    const b = brief.of({ project: w.project, lane: w.lane, scene: w.scene, scope: w.scope, helper: !!w.helper, fresh });
+    return { text: b.text, heard: () => { move(w, { upto: w.head, briefed: true }); told.said(w.lane, w.agent, b.told, 'start'); } };
+  }
+  const briefFor = (w) => { const b = briefOf(w); return answer(w, b.text, b.heard); };
+
+  // The versions looked at, as lines, and what has then been heard. end: the turn is ending.
+  const before = new Map(); // an agent and a version: what it was last told of it
+  function checked(w, branches, { end = false, asked = false } = {}) {
+    const blocks = [];
+    const heard = [];
+    let room = MOST_FAULTS;
+    for (const id of branches) {
+      const r = faults.of(w.project, id, { end: end || asked });
+      if (!r) continue;
+      const had = told.toldOf(w.lane, w.agent, id, r.state);
+      const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
+      const key = `${w.lane}\0${w.agent}\0${id}`;
+      const last = before.get(key);
+      heard.push(() => {
+        if (!asked || list.length) told.looked(w.lane, w.agent, id, r.state, list.map((f) => f.key));
+        before.delete(key);
+        before.set(key, new Set(r.faults.map((f) => f.text)));
+        if (before.size > MOST_HELD) before.delete(before.keys().next().value);
+      });
+      if (!list.length) {
+        if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.`);
+        // It was told of something here before: that it is right now is worth a line, once.
+        else if (last?.size && !r.faults.length) blocks.push(`cut0 checked ${r.head}: what it found before is put right.`);
+        continue;
+      }
+      const same = asked || had.mine ? [] : list.filter((f) => last?.has(f.text));
+      const fresh = list.filter((f) => !same.includes(f));
+      const { lines, left } = fitting(fresh.map((f) => `- ${f.text}`), asked ? MOST_ASKED : room);
+      room = Math.max(0, room - lines.join('\n').length);
+      blocks.push([
+        `cut0 checked ${r.head}${fresh.length ? ':' : '.'}`, ...lines, ...(left ? [moreLine(left, id)] : []),
+        ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
+      ].join('\n'));
+    }
+    return { text: blocks.join('\n'), heard: () => { for (const f of heard) f(); } };
+  }
+
+  function ofItsTurn(w, cwd) {
+    const parts = new Map();
+    for (const v of mine(w, follows?.changedSince?.(w.project, w.began, cwd) ?? [])) {
+      const t = told.toldOf(w.lane, w.agent, v.branch, v.state);
+      if (w.helper ? t.anyone && !t.mine : t.anyone && !t.chat) continue;
+      parts.set(store.getBranch(v.branch)?.scene ?? v.branch, v);
+    }
+    return [...parts.values()].slice(-MOST_VERSIONS).map((v) => v.branch);
+  }
+  // Two chats may work in one folder, and cut0 cannot see which of them a script's file came from. The
+  // one whose step names the file is its writer. A version nobody named is told to a chat that is alone
+  // there at once, and to one that is not only when no other has named it for a minute.
+  const writers = new Map(); // a version: the session whose step named its file
+  const seen = new Map(); // a session: where it works, and when it was last heard from
+  const keyOf = (w) => `${w.lane}\0${w.session ?? ''}`;
+  function works(w, cwd, branches) {
+    if (!w.session) return;
+    seen.delete(keyOf(w));
+    seen.set(keyOf(w), { project: w.project, cwd: cwd ?? null, time: now() });
+    if (seen.size > MOST_HELD) seen.delete(seen.keys().next().value);
+    for (const b of branches) { writers.delete(b); writers.set(b, keyOf(w)); }
+    while (writers.size > MOST_HELD) writers.delete(writers.keys().next().value);
+  }
+  const beside = (w, cwd) => [...seen].some(([k, x]) => k !== keyOf(w) && x.project === w.project && now() - x.time < BESIDE_MS && (!cwd || !x.cwd || x.cwd === cwd));
+  // Without those another session saved.
+  const mine = (w, list) => (w.session ? list.filter((v) => (writers.get(v.branch) ?? keyOf(w)) === keyOf(w)
+    && (!/^claude-code:/.test(v.by ?? '') || v.by.startsWith(`claude-code:${w.session.slice(0, 8)}`))) : list);
+
+  // ---------- the tools ----------
+
+  const tools = {
+    // What was decided since this agent last heard. heard: the id of an answer that was printed. wait:
+    // hold the line until the owner decides something, for a chat that has finished its turn.
+    turn_news(ctx, a = {}) {
+      const bad = unknownFields(a, ['session', 'helper', 'heard', 'wait'], { what: 'turn_news' });
+      if (bad.length) throw new Refusal(bad);
+      need(ctx, 'read');
+      if (a.heard !== undefined) return settle(ctx.lane, a.heard);
+      if (a.wait === true) return waitFor(ctx, a);
+      const w = who(ctx, a);
+      if (!w) return QUIET;
+      wakes.began(w.lane, w.session);
+      if (w.session && !w.briefed) return briefFor(w);
+      const n = decided(w, w.session ? 'turn' : 'asked');
+      if (!n) return QUIET;
+      if (!n.text) { move(w, { upto: w.head }); return QUIET; }
+      return answer(w, n.text, () => { move(w, { upto: w.head }); n.said(); });
+    },
+
+    // What is wrong with a version. With files (and at left out), each as it stands now; at "step",
+    // after a tool that may have written one: what changed since this agent last heard, and what the
+    version_faults(ctx, a = {}) {
+      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at'], { what: 'version_faults' });
+      if (bad.length) throw new Refusal(bad);
+      const text = (s) => typeof s === 'string' && s.length > 0 && s.length <= 4096;
+      if (a.files !== undefined && !(Array.isArray(a.files) && a.files.length <= MOST_FILES && a.files.every(text))) throw new Refusal({ field: 'files', fix: `files is a list of up to ${MOST_FILES} file paths.` });
+      if (a.cwd !== undefined && !text(a.cwd)) throw new Refusal({ field: 'cwd', fix: 'cwd is the folder the agent works in.' });
+      if (a.version !== undefined && !/^b\d+$/.test(a.version)) throw new Refusal({ field: 'version', fix: 'version is the id of a version, such as b12.' });
+      if (a.at !== undefined && !['step', 'end'].includes(a.at)) throw new Refusal({ field: 'at', fix: 'at is "step" or "end", or left out.' });
+      const w = who(ctx, a);
+      if (!w) return a.at ? QUIET : { text: 'cut0 does not know which film this is about: no film is given to this key yet.' };
+      if (a.session) wakes.began(w.lane, w.session);
+      const looked = (a.files ?? []).map((f) => outside(() => follows?.look?.(w.project, f) ?? null));
+      const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
+      if (looked.some((x) => x && !x.problem && !x.version)) wrong.push(faults.unplaced(w.project));
+      const named = [...new Set(looked.map((x) => x?.version).filter(Boolean))];
+      const join = (...texts) => texts.filter(Boolean).join('\n');
+
+      if (!a.at) {
+        if (a.version) named.push(a.version);
+        const c = checked(w, named, { asked: true });
+        const none = !c.text && !wrong.length;
+        return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text), c.heard);
+      }
+      // A chat cut0 was joined to while it ran, and a helper nobody briefed: what it starts with, now.
+      if (w.session && !w.briefed) {
+        const b = briefOf(w);
+        const c = checked(w, named);
+        return answer(w, join(b.text, ...wrong, c.text), () => { b.heard(); c.heard(); });
+      }
+      if (a.at === 'end') {
+        works(w, a.cwd, named);
+        outside(() => follows?.lookAgain?.());
+        const c = checked(w, ofItsTurn(w, a.cwd), { end: true });
+        return c.text ? answer(w, c.text, c.heard) : QUIET;
+      }
+      works(w, a.cwd, named);
+      const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
+      const alone = !beside(w, a.cwd);
+      const waits = since.find((v) => !alone && !writers.has(v.branch) && now() - Date.parse(v.time) < UNNAMED_MS);
+      const changed = waits ? since.filter((v) => v.state < waits.state) : since;
+      for (const v of changed) if (!named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat) named.push(v.branch);
+      const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
+      const c = checked(w, named.slice(-MOST_VERSIONS));
+      const n = decided(w, 'step', { settled: true });
+      const out = join(...wrong, c.text, n?.text);
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? w.head : w.upto, saves }); n?.said(); c.heard(); };
+      if (out) return answer(w, out, heard);
+      if (n || saves > w.saves) store.atomic(heard);
+      return QUIET;
+    },
+
+    // What an agent starts with. again: what a session that goes on hears: only what is new to it.
+    session_brief(ctx, a = {}) {
+      const bad = unknownFields(a, ['session', 'helper', 'again'], { what: 'session_brief' });
+      if (bad.length) throw new Refusal(bad);
+      const w = who(ctx, a);
+      if (!w) return { text: a.session ? '' : 'cut0 does not know which film this is about: no film is given to this key yet.' };
+      if (a.session) wakes.began(w.lane, w.session);
+      if (a.again === true && w.briefed) return tools.turn_news(ctx, { session: a.session, ...(a.helper ? { helper: a.helper } : {}) });
+      return briefFor(w);
+    },
+  };
+
+  async function waitFor(ctx, a) {
+    if (!a.session) throw new Refusal({ field: 'session', fix: 'say which session waits.' });
+    const look = () => { const w = who(ctx, { session: a.session }); return w && news.any(w.project, w.upto) ? news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene }).items : []; };
+    const r = await wakes.wait(ctx.lane, a.session, { look, spent: () => told.wakesSince(ctx.lane, wakes.day()) });
+    if (!r.items) return { text: '', ...r };
+    const w = who(ctx, { session: a.session });
+    const n = newsOf(w, { items: r.items, more: false }, 'woken');
+    return answer(w, n.text, () => { move(w, { upto: w.head }); n.said(); });
+  }
+
+  // ---------- for the owner: who heard what ----------
+
+  const decisions = store.db.prepare(`SELECT id, time, kind, ref, payload FROM events WHERE actor_type = 'owner' AND project = ?
+    AND kind IN ('precedent', 'check', 'agent_ask', 'verdict', 'version_hold', 'answer', 'comment') ORDER BY id DESC LIMIT ?`);
+  // The owner's newest decisions on a film, and for each the chats that were told it in words, when and
+  // how, and those that have not heard it yet.
+  function view(project, { limit = 50 } = {}) {
+    store.needProject(project);
+    const lanes = [...new Set(store.tokens().filter((t) => !t.revoked && !(t.expires && Date.parse(t.expires) <= now()) && t.lane !== 'lead' && !/^run-/.test(t.lane)).map((t) => t.lane))]
+      .filter((l) => writeScopeOf(store, l)?.project === project)
+      .map((lane) => {
+        const s = wakes.switchOf(lane);
+        const upto = told.chatPlace(lane);
+        // Its hooks are on, or its program asked as they do within a day. Otherwise it hears only what it
+        // asks for, as a chat does whose hooks were taken out.
+        const hooks = !!readKey(keyDir, lane);
+        const asks = hooks || now() - Date.parse(told.lastPlace(lane) ?? 0) < DAY_MS;
+        return { lane, upto, hooks, by_itself: asks, last_told: told.lastSaid(lane), wakes: s.on, most_a_day: s.most, woken_today: told.wakesSince(lane, wakes.day()), waiting: wakes.waits(lane) };
+      });
+    const list = decisions.all(project, Math.min(Math.max(1, limit), 200)).map((e) => {
+      const heard = [];
+      for (const h of told.heardBy(e.id)) {
+        const was = heard.find((x) => x.lane === h.lane);
+        if (was) { if (h.helper) was.helpers++; else was.how ??= h.how; } else heard.push({ lane: h.lane, time: h.time, how: h.helper ? null : h.how, helpers: h.helper ? 1 : 0 });
+      }
+      const p = JSON.parse(e.payload);
+      const to = e.kind === 'agent_ask' ? p.lane ?? null : null;
+      return {
+        event: e.id, id: e.ref, kind: e.kind, time: e.time, heard,
+        not_yet: lanes.filter((l) => (!to || l.lane === to) && !heard.some((h) => h.lane === l.lane) && (l.upto ?? 0) < e.id)
+          .map((l) => ({ lane: l.lane, hears: !l.by_itself ? 'when it asks cut0' : l.wakes && l.waiting && l.woken_today < l.most_a_day ? 'cut0 wakes it' : 'at its next turn' })),
+      };
+    });
+    return { project, chats: lanes.map(({ upto, ...l }) => l), decisions: list };
+  }
+
+  return {
+    tools, view, moved: wakes.moved, stop: wakes.stop,
+    // What an agent read for itself, through board_inbox or lane_resume, is heard as well.
+    read(lane, items) {
+      const fresh = items.filter((x) => x.author === 'owner' && !x.withheld && Number.isInteger(x.event) && !told.heardBy(x.event).some((h) => h.lane === lane));
+      told.said(lane, '', fresh.map((x) => ({ ref: String(x.precedent ?? x.ask ?? x.branch ?? x.post ?? x.claim ?? x.type), event: x.event })), 'asked');
+    },
+  };
+}

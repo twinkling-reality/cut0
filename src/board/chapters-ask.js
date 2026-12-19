@@ -1,5 +1,6 @@
 // bottom, each only when it exists: the heading (what it is about; "3 of 3" at its right end), his
 // line right aligned, who answered with the model and when, the answer (the only ink block),
+// a verdict's choices, what an answer may cost when cut0's own agent is asked, and the field, lowest, the Library's search field, its placeholder saying
 // who gets it and the model that will answer at its right end. One exchange at a time; Up and Down
 // step. The same places for an ask (the owner's op ask_agent, or a run of cut0's own agent,
 // POST /api/owner/run), a verdict, a new version, and his own words on a post. Asks come from /api/board/asks
@@ -61,10 +62,12 @@ export function asksOf(st, partId) {
 // cut0's own runs about a part, newest first: those asked about it (mode ask), and those building a
 // version of it after GO (mode agent) while they work, or once he stopped them here.
 const building = (st, r) => r.mode === 'agent' && r.phase !== 'plan' && (r.status === 'running' || !!st.ask.stopped?.has(r.run));
+// One that its money limit ended (run-cost.mjs), whatever it was for: its read says how to go on.
+const spentOut = (r) => r.stopped_by === 'cost';
 export function runsOf(st, partId) {
   const w = within(st, partId);
   if (!w) return [];
-  return (st.runs ?? []).filter((r) => (r.mode === 'ask' || building(st, r)) && ((r.scene && w.inside(r.scene)) || [r.branch, r.version].some((x) => x && w.versions.has(x))));
+  return (st.runs ?? []).filter((r) => (r.mode === 'ask' || building(st, r) || spentOut(r)) && ((r.scene && w.inside(r.scene)) || [r.branch, r.version].some((x) => x && w.versions.has(x))));
 }
 // How long a run has worked, in the board's words: "2 min", "1 h 5 min".
 export function workedFor(since, now = Date.now()) {
@@ -84,14 +87,20 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
   }));
   const runs = runsOf(st, partId).map((r) => {
     const stopped = st.ask.stopped?.get(r.run) ?? (r.status === 'stopped' ? r.ended ?? r.time : null);
-    const state = r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
+    const state = spentOut(r) ? 'limit' : r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
     return {
       key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
       who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: { name: OWN }, since: r.time,
+      ...(spentOut(r) ? { limit: r.limit_usd, most: r.again?.body?.cost_max_usd ?? null } : {}),
     };
   });
   const list = [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
-  const sent = st.ask.sent?.part === partId && !list.some((x) => (st.ask.sent.run ? x.run === st.ask.sent.run : x.text === st.ask.sent.text)) ? st.ask.sent : null;
+  // One asked again has the words of the run it follows, so only its own run takes its place; one that
+  // plans a change is no exchange here, and stands as sent until it waits or has ended.
+  const s = st.ask.sent;
+  const own = s?.run ? (st.runs ?? []).find((r) => r.run === s.run) : null;
+  const there = s && (s.run ? list.some((x) => x.run === s.run) || (!!own && own.status !== 'running') : !s.again && list.some((x) => x.text === s.text));
+  const sent = s?.part === partId && !there ? s : null;
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
   return [
     ...(refused ? [{ key: 'refused', text: refused.held ? null : refused.text, state: 'refused', by: refused.by, answer: refused.line, who: 'cut0' }] : []),
@@ -105,6 +114,7 @@ function byLine(x) {
   if (x.state === 'working') return [x.who, x.model, `working ${workedFor(x.since) ?? ''}`.trim()].filter(Boolean).join(', ');
   if (x.state === 'stopped') return ['Stopped', x.who, x.when].filter(Boolean).join(', ');
   if (x.state === 'refused') return x.by;
+  if (x.state === 'limit') return [`${x.who} stopped at its limit of $${x.limit}`, x.when].filter(Boolean).join(', ');
   if (x.state === 'ended') return [x.who, x.model, 'ended without an answer', x.when].filter(Boolean).join(', ');
   return [x.who, x.model, x.when].filter(Boolean).join(', ');
 }
@@ -120,7 +130,7 @@ export const ASK_WIDE = 400;
 export const ASK_LEAST = 230;
 
 // The panel, kept across drawings so the field keeps its focus and its text. `about` is the name of
-export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null }) {
+export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null, cost = null }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
     const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
@@ -138,16 +148,18 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
       else if (st.ask.mode === 'verdict' && /^[1-4]$/.test(ev.key) && !field.value) { ev.preventDefault(); on.verdictPick(Number(ev.key)); }
       // While cut0's own run works, 1 before any words stops it.
       else if (ev.key === '1' && !field.value && panel.dataset.stop) { ev.preventDefault(); on.runStop(panel.dataset.stop); }
+      // One that its money limit ended: 1 before any words asks the same again with more.
+      else if (ev.key === '1' && !field.value && panel.dataset.again) { ev.preventDefault(); on.runAgain(panel.dataset.again); }
     });
     // Gone from the field, not from the page to another window: there his words wait for him.
     field.addEventListener('blur', () => { if (st.ask.on && document.hasFocus()) on.askCancel(); });
     panel = h('section', { class: 'chapter-ask', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
       h('div', { class: 'ask-head' }, h('span', { class: 'ask-head-name' }), h('span', { class: 'ask-head-place' })),
-      h('p', { class: 'ask-mine' }), h('p', { class: 'ask-by' }), h('div', { class: 'ask-answer' }), h('div', { class: 'ask-choices' }),
+      h('p', { class: 'ask-mine' }), h('p', { class: 'ask-by' }), h('div', { class: 'ask-answer' }), h('div', { class: 'ask-choices' }), h('p', { class: 'ask-cost' }),
       h('div', { class: 'ask-field-box' }, field, h('span', { class: 'ask-model' })));
     top.append(panel);
   }
-  const [name, placeAt, mine, by, answer, choices, field, model] = ['.ask-head-name', '.ask-head-place', '.ask-mine', '.ask-by', '.ask-answer', '.ask-choices', '.chapter-ask-field', '.ask-model'].map((x) => panel.querySelector(x));
+  const [name, placeAt, mine, by, answer, choices, paid, field, model] = ['.ask-head-name', '.ask-head-place', '.ask-mine', '.ask-by', '.ask-answer', '.ask-choices', '.ask-cost', '.chapter-ask-field', '.ask-model'].map((x) => panel.querySelector(x));
   const open = !!(st.ask.on && target && place);
   if (!open) {
     if (panel.dataset.open === '1' && !calm && panel.style.display !== 'none') {
@@ -182,12 +194,18 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   set(answer, working ? (st.ask.step?.run === x.run ? st.ask.step.line : null) : x?.answer);
   answer.classList.toggle('refused', x?.state === 'refused');
   answer.classList.toggle('step', working);
+  // 5. A verdict's four choices; or, while cut0's own run works, 1 STOP (cut0 cannot stop another's); or,
   const stop = working && x.who === OWN && mode === 'ask';
   if (stop) panel.dataset.stop = x.run; else delete panel.dataset.stop;
+  const more = x?.state === 'limit' && x.most > 0 && mode === 'ask' && exchanges.slice(0, at).every((y) => y.state === 'refused');
+  if (more) panel.dataset.again = x.run; else delete panel.dataset.again;
   choices.replaceChildren(...(mode === 'verdict' ? VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
     h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))
-    : stop ? [commandButton({ id: 'stop', keys: ['1'], label: 'Stop' }, () => on.runStop(x.run))] : []));
-  choices.style.display = mode === 'verdict' || stop ? '' : 'none';
+    : stop ? [commandButton({ id: 'stop', keys: ['1'], label: 'Stop' }, () => on.runStop(x.run))]
+      : more ? [commandButton({ id: 'again', keys: ['1'], label: `Ask again, at most $${x.most} more` }, () => on.runAgain(x.run))] : []));
+  choices.style.display = mode === 'verdict' || stop || more ? '' : 'none';
+  // Who answers, on whose account and up to how much, before he sends it (run-cost.mjs).
+  set(paid, mode === 'ask' ? cost : null);
   field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.name ? `Ask ${to.name}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : '';
@@ -201,14 +219,15 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   // cut line shows there is more, the rest reached with the wheel.
   answer.style.maxHeight = '';
   panel.style.maxHeight = 'none';
-  const full = panel.getBoundingClientRect().height;
+  // Laid out heights, not those on the screen: a drawing while it still grows open would count it too small.
+  const full = panel.offsetHeight;
   if (full > place.most && x?.answer) {
     const line = parseFloat(getComputedStyle(answer).lineHeight) || 18;
-    const room = place.most - (full - answer.getBoundingClientRect().height);
+    const room = place.most - (full - answer.offsetHeight);
     answer.style.maxHeight = `${Math.max(1.5, Math.floor(room / line - 0.5) + 0.5) * line}px`;
   }
   panel.style.maxHeight = `${place.most}px`;
-  panel.style.top = `${bottom - panel.getBoundingClientRect().height}px`;
+  panel.style.top = `${bottom - panel.offsetHeight}px`;
   panel.dataset.at = String(at);
   if (!was && !calm) {
     panel.style.transformOrigin = '0 100%';

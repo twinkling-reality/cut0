@@ -266,8 +266,9 @@ cut0 connect --lane <name> [--scopes ...] [--model <name>] [--role <job>] [--tit
 Mints the lane's token as `token mint` does, then prints one `claude mcp add` line to paste into a
 terminal in the agent chat's folder. The line adds cut0's MCP server to Claude Code's own settings
 for that folder (local scope), with the token as its bearer header; nothing is written into the
-folder. `--json` prints the `.mcp.json` entry instead, for other MCP clients. The token is printed
-once and kept nowhere. Lead only.
+folder. Behind it stands `cut0 hooks add` (below), which asks before it writes. `--json` prints the
+`.mcp.json` entry instead, for other MCP clients. The token is printed once and kept nowhere, until you
+turn the chat's hooks on. Lead only.
 
 ## disconnect
 
@@ -276,7 +277,25 @@ cut0 disconnect --lane <name>
 ```
 
 Revokes the lane's token, and the lanes minted under it, as `token revoke` does, then prints the
-`claude mcp remove` line to paste in the same folder. Lead only.
+`claude mcp remove` line to paste in the same folder, with `cut0 hooks remove` behind it when the chat's
+hooks are on. Lead only.
+
+## hooks
+
+```sh
+cut0 hooks show <chat>                              # print the lines, change nothing
+cut0 hooks add <chat> [--folder <dir>] [--yes]      # show them, ask, put them in
+cut0 hooks remove [<chat>] [--folder <dir>]         # take them out again
+```
+
+The lines that let a Claude Code chat [hear cut0 by itself](../how-to/agents-hear-by-themselves.md), in
+`.claude/settings.local.json` of the project in this folder or `--folder`. `add` keeps everything else in
+the file, takes the place of another chat's lines, and refuses a file it could not write back as it
+was, a link, and the home folder. With no terminal to ask in, it needs `--yes`. `remove` with no name
+takes out whichever are there. Add takes the lead's token.
+
+`cut0 hook <chat> [--wait] [--again]` is what those lines run: it reads what Claude Code says on its
+standard input and never fails.
 
 ## backup
 
@@ -350,6 +369,28 @@ cut0 brief --project <id> [--scene <scene>] [--topics song,pace]
 The `brief` tool: the standing precedents and the rest of what a lane needs for a scene, or for its
 work when it names none. A `--part` is refused, as for `find`.
 
+Without a project, scene or topics, for an agent's program at the start of a session:
+
+```sh
+cut0 brief --session <id> [--helper <id>] [--lane <chat>]
+```
+
+The short brief of [a chat that hears by itself](../how-to/agents-hear-by-themselves.md), at most 320
+words. `--helper` alone prints the part a helper needs. `--lane` names a chat whose hooks are on, in the
+place of its token.
+
+## check
+
+```sh
+cut0 check <version file | version id> [--lane <chat>]
+cut0 check --at step|end --session <id> [--helper <id>] [<file> ...]
+```
+
+What is wrong with a version: the rule and the time it is broken at, a kept shot that is gone, a locked
+part that changed, shots with no reason, no preview movie. The first form says everything, as often as it
+is asked. The second is for an agent's program, after a step and at the end of a turn: only what this
+session was not told, of the files named and of what it saved, and nothing when nothing is wrong.
+
 ## read
 
 ```sh
@@ -370,7 +411,8 @@ each replaced whole on every run. They are views: edits to them change nothing i
 ```sh
 cut0 propose --project <id> --file <claims.json>     # a JSON list of claims
 cut0 post --file <post.json>                         # board_post
-cut0 inbox [--after <n>]                             # board_inbox
+cut0 inbox [--session <id>] [--helper <id>]          # what the owner decided since it last heard, or nothing
+cut0 inbox --after <n> | --json                      # board_inbox
 cut0 checkpoint [--done <text>] [--next <text>] [--cursor <n>]
 cut0 resume                                          # lane_resume
 ```

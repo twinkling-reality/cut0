@@ -62,6 +62,9 @@ itself. `J`, or a press on it, goes there from any view. The question stands und
 version it is about, else of the version the part plays: its left edge on the picture's, or as near as
 the right margin lets it. Who asks and when stand over it, the answers under it on 1, 2, 3. After an
 answer nothing moves: the answer stands where the question was, and the corner names the next thing.
+Under an answer to a question an agent posted stands `C`, "Change your answer": the question comes back
+with the answer given marked, and another one counts from then on. The same key stands where the post is
+read at its part ("Posted"). A decision in the story has no such key: it is reversed first.
 
 A question about a song or a shot is heard and seen there. The shot it is about and each answer with
 something to play stand as pictures in the row under the part, with the line under each saying where

@@ -17,19 +17,41 @@ claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --h
 
 Paste it into a terminal in the chat's folder. It adds cut0 to Claude Code's own settings for that
 folder (the local scope, kept in Claude Code's per-user config), so nothing is written into the
-folder. Restart the chat, or open `/mcp` in it, to see cut0. `claude mcp list`, run in the same
+folder. Behind it on the same line is `&& ... hooks add <chat>`: it shows what would let the chat
+[hear cut0 by itself](agents-hear-by-themselves.md), in which file of the folder, and adds it only if you
+answer `y`. Restart the chat, or open `/mcp` in it, to see cut0. `claude mcp list`, run in the same
 folder, checks that it connects.
 
-The token is printed once, on your terminal. cut0 keeps only its hash, and its logs blank it.
+The token is printed once, on your terminal. cut0 keeps only its hash, and its logs blank it; with the
+chat's hooks on it keeps the token too ([where](../explanation/security.md#a-chats-key)).
 The pasted line stays in the terminal's history, and while it runs the token is in the list of running
 programs; `cut0 disconnect` (below) makes the token worthless. Paste the line nowhere else: cut0 refuses
 any text with a token in it, in an ask or a title too.
 
 The chat needs no telling what to do. cut0's answer to `initialize` tells it to call `lane_resume`
-first, then `brief` for its project; that it proposes and the owner decides, and never edits the
+first, then `brief` for its project; to show you footage with `show_footage` in place of a sheet of frames; that it proposes and the owner decides, and never edits the
 owner's files; and what a refusal means. `lane_resume` names the lane's work and the project it is
 on (`--title` and `--project` at the mint), and the scene or thread it writes on when it was given
 one, or, with no project, where to find the project ids.
+
+## See footage in the chat
+
+Ask the chat to show you something: "show me the three best moments on the beach". It calls `show_footage`
+in place of making a sheet of frames, and up to eight clips come back, each with its times,
+the words spoken, the loud moments and the reason it is there.
+
+- **In an app that draws views** the clips play in the chat, once you turn on Play footage in
+  chats for the film (`chat.pictures`). The pictures come from this Mac and do not go to the agent.
+- **In a terminal**, and wherever the app draws no views, you get the same as plain lines with one address. Open
+  it in the browser you use for cut0: the clips play there.
+
+An agent can also ask for still pictures for its own eyes (`look_at_frames`). Those go to whoever runs its
+model, so that is another switch, Send still pictures to agents (`share.frames`), off until you turn it
+on for the film. cut0 counts every picture and keeps to a limit a day. Both are
+[settings](../reference/owner-actions.md#settings), and [Pictures and sound in a
+chat](../explanation/security.md#pictures-and-sound-in-a-chat) says what leaves, when and to whom.
+
+## More on connecting
 
 `connect` takes every option of `token mint` (below). For another MCP client, `--json` prints the
 `.mcp.json` entry instead of the line.
@@ -41,7 +63,7 @@ node bin/cut0.mjs disconnect --lane editor --data ../cut0-data
 ```
 
 It revokes the lane's token and prints `claude mcp remove --scope local cut0`, to paste in the
-same folder.
+same folder, with `hooks remove` behind it when the chat's hooks are on.
 
 ## Connect a chat from the board
 

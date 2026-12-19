@@ -42,7 +42,7 @@ tools) says so and counts as not ready.
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. |
 | Visual search | Python with those three, `sentencepiece` and `pillow`; the SigLIP 2 files in `models/siglip2-so400m` in the data folder. |
 | Local clip descriptions | `llama-mtmd-cli`; the two Qwen3-VL files in `models/qwen3-vl-8b` in the data folder. |
-| Cloud clip descriptions | `ANTHROPIC_API_KEY`, or Claude Code. Off unless you turn `vlm.cloud` on: in Settings, under Permissions, "Send stills of clips to Claude". What it sends is in [The owner, agents and privacy](../explanation/security.md#stills-of-clips). |
+| Cloud clip descriptions | `ANTHROPIC_API_KEY`, or Claude Code. Off unless you turn `vlm.cloud` on: in Settings, under Permissions, "Let Claude describe clips from stills". What it sends is in [The owner, agents and privacy](../explanation/security.md#stills-of-clips). |
 | Listen | macOS 14.2, the developer tools, the separation model's folder and Google Chrome. See [Listen to a clip](listen-to-a-clip.md). |
 | Ask and Agent runs | Claude Code on your `PATH`, signed in. `doctor` does not start it, so it cannot see whether it is signed in. |
 | Fireworks runs | A Fireworks key. See [Runs](../reference/runs.md#route). |

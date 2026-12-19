@@ -32,6 +32,9 @@ owner's files, and what a refusal means, followed by what cut0 holds and how to 
 | `lane_resume` | read | The lane's work (role, title, team goal and project, as minted), its last checkpoint, its posts, and what the owner said (including `version_hold` responses) since its cursor, and `keeps`: how many shots the owner keeps and parts he locked in the lane's film, or in its part; and `heard` and `open_asks` as in `brief`, for the lane's film. |
 | `frame_lookup` | read | Finds the clip, source time and frame a picture shows, how sure, and where the film uses it. |
 | `preview` | read | Makes a short MP4 for the owner; the agent gets its id and what it does not show. |
+| `show_footage` | read | Shows the person clips of their footage in the chat, where they play: `clips` (each `asset`, `in`, `out`, `why` and a `name` the person knows it by), a `version` of the film (what changed in it) or a `question` the search answers. See [Footage in a chat](#footage-in-a-chat). |
+| `open_shown` | read | For the view of `show_footage` alone. It is listed only to a client that shows views, which keeps it from the model. |
+| `look_at_frames` | read | Small still pictures of a range of one clip, for the agent's own eyes, once the owner allows it for the film. See [Frames for an agent](#frames-for-an-agent). |
 | `propose` | propose | Adds claims (including `scene.role`, `scene.line`, and `scene.planned_after` claims on `cut0://scene/<project>/<scene>` or `{"scene": "<id or key>"}`), optional film `premise` (when not owner-locked), story records (decisions with optional `planned_after` and `options[].branch`/`version`, branches with optional 1 to 8 word `direction`, `why`, `planned_after`, `methods`/`concepts`, `answers_notes`, `reference`, per-range `role`/`concepts`/`answers_notes`/`reference`, version metadata `date`, `verdict`, `export` (export id `x<n>`, asset id, or plain label; raw file paths are class N owner-only), and version state `state`/`built_s`/`row`/`held`/`held_options`/`planned_s`, live `version_states` updates including `date`/`verdict`/`export`/`held_options` on branches the lane authored without overwriting owner-verified verdicts, steps with optional exact rational `film_range: {in, out}`), open-vocabulary `facts` / `range_facts` (`{asset, from_s, to_s, kind, label?, value?, raw?, analyzer?, analyzer_version?, run?, confidence?, note?, class?}`) and `fact_checks` (`{fact, verdict: "confirmed" \| "rejected" \| "unverified", note?}`), scene changes for the owner to answer (including `add` with `planned_after` and action `planned_after`), threads (with optional `kind`: `"song"`, `"clip sound"`, `"voice"`, `"look"`), and `prior_routes`. They land together or not at all. |
 | `film_parts` | propose | Groups Final Cut projects from the newest library read into ordered scenes (`parts`) with optional `premise`, `current` (a sequence asset id or `null` with `name` and optional `planned_after` for an unbuilt part), version branches (`versions`, optional `label`, `direction`, `why`, `methods`/`concepts`, `answers_notes`, `reference`, `date`, `verdict`, `export`, `state`, `built_s`, `row`, `held`, `held_options`, `duration_s`, `planned_s`, and `"not built"` versions without `sequence`), optional scene `role` and `line` claims, and optional `prior_routes`; or incrementally updates them with `patch` (mutually exclusive with `parts`, `replace` and `prior_routes`, 1 to 50 ops: `upsert_part`, `add_version`, `set_current`, `reorder_parts`, each strictly validated with `additionalProperties: false` and `unknown-field` 422 refusals) without wiping untouched parts. Refused (409) once the owner has chosen the film (not counting auto-imported arrangements marked `imported: true`, and unlocked when owner-signed setting `agent.film_parts` is `true`), written any owner scene event, or attached an owner pick, note, ruling, verdict (including branch verdicts), words, thread, version state, or prior route to the scenes, and refused (403) for scene- or thread-scoped lanes. |
 | `listen` | propose | Asks to measure the sound of a public video page while it plays, given the page and a length; it runs once the owner says yes, and gives numbers only. See [Listen](listen.md). |
@@ -49,6 +52,37 @@ those lifted from other works. `standing_left_out` (`count`, `uri`, `line`) is t
 work than the 40 one answer lists: read them at its `uri`. A no or a locked rule is never left out. A `part` from before scenes is refused with the fix to send `scene`. A scene whose name
 is class P is found by that name only by a lane that may read class P; to any other, the name is no
 scene's.
+
+### Footage in a chat
+
+`show_footage` is for the person, in place of a contact sheet. It answers at once with an id, the
+ranges and reasons the agent sent, counts, and one address on this Mac. No picture, sound or spoken word
+is in the answer, in any field, whatever the owner shares. At most 40 clips are taken, each up
+to 60 seconds, and 8 are shown; the rest are in cut0. A clip cut0 does not have is named with the command that brings it
+in, and a held one is left out and counted.
+
+A client that declares the `io.modelcontextprotocol/ui` extension with `text/html;profile=mcp-app`
+gets a view with it, at `ui://cut0/shown`. The view asks `open_shown` for a ticket, trades it at cut0 on this
+Mac, and plays the clips from there, one at a time, with the words spoken and the loud moments
+beside each. This needs the owner's setting `chat.pictures`. With it off, or where the client lets
+nothing load from this Mac, the view says so in one line and gives the address.
+
+Any other client, Claude Code in a terminal for one, gets plain lines to pass on: each clip's
+reason, name, times and loud moments, then the address. It opens the same clips on the board, in the
+browser the owner is signed in with. The name is the owner's where the agent may read it, else the `name`
+the agent gave.
+
+### Frames for an agent
+
+`look_at_frames` is for the agent. It takes `project`, `asset`, `in` and `out`, and `count` (6 when left
+out) or `every` (seconds). The answer is one text block of JSON, then for each picture a line with its time and the picture:
+a JPEG, 480 pixels on its longer side. `at_s` is the time of the very frame shown, counted from the
+start of the clip. The JSON also holds `loud`, `words` (only with `share.speech`) and how many pictures have
+gone today. There is no `structuredContent`, so that no client drops the pictures, and the JSON API does not
+give them.
+
+It is off until the owner turns on `share.frames` for the film. The owner's `share.frames_call` (12)
+and `share.frames_day` (120) limit it. A run of cut0's own never gets pictures.
 
 ### Scenes, threads, version states and prior routes in `propose`
 
@@ -184,7 +218,8 @@ A range read of a song also gives the beats, downbeats (a guess at the bar, to c
 
 ## What an agent never receives
 
-File paths, file names and held material never appear in anything an agent receives. A field
+File paths, file names and held material never appear in anything an agent receives. Pictures of the
+footage come through `look_at_frames` alone, and sound through nothing. A field
 that would carry one comes as `[withheld: path]`. Class P records, such as transcript lines and
 private story records, come only when the owner shares them. See
 [The owner, agents and privacy](../explanation/security.md#data-classes).

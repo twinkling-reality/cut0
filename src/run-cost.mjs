@@ -29,10 +29,12 @@ export function checkRunLimit(value, field = 'cost_max_usd') {
   return value;
 }
 
+// The limit a run is offered when the one it has is used up: its own again, over what it has spent.
+const moreFor = (limit, spent) => Math.min(COST_RANGE.max, Math.ceil(spent) + limit);
 export function leftFor(id, limit, spent) {
   const left = Math.floor(round(limit - (isUsd(spent) ? spent : 0)) * 100) / 100;
   if (left >= LEAST_USD) return left;
-  throw new Refusal({ field: 'cost_max_usd', fix: `the plan of ${id} cost ${usd(spent)}, and the limit of this run is ${usd(limit)}. Agree to it with a higher limit for this run, e.g. {"run": "${id}", "cost_max_usd": ${Math.min(COST_RANGE.max, Math.ceil(spent) + limit)}}, or say no to it.` }, 409);
+  throw new Refusal({ field: 'cost_max_usd', fix: `the plan of ${id} cost ${usd(spent)}, and the limit of this run is ${usd(limit)}. Agree to it with a higher limit for this run, e.g. {"run": "${id}", "cost_max_usd": ${moreFor(limit, spent)}}, or say no to it.` }, 409);
 }
 
 // Whose account a run is paid from, as far as cut0 knows it.
@@ -40,15 +42,21 @@ const accountOf = (program, route) => (route === 'fireworks' ? 'Fireworks' : pro
 const NO_BILL = 'On a plan with no bill for each run, that is what it would have cost.';
 // The example film's agent is a stand-in that asks no model (demo.mjs): nobody's money.
 export const FREE_LINE = 'Ask and Agent runs start the example film\'s stand-in: it asks no model and costs nothing.';
+const FREE_SHORT = 'The example film\'s stand-in answers, at no cost';
+// line says it whole; short is the one line the board has room for: before a run beside the ask box, and at
+// a plan that waits. go_usd: the higher limit to agree to a plan with, once it has used up its own.
 export function paidBy({ program, route = 'anthropic', limit_usd, spent_usd = null, plan = false, free = false }) {
-  if (free) return { account: null, program: null, limit_usd: null, free: true, ...(plan ? { spent_usd: null, left_usd: null } : {}), line: FREE_LINE };
+  if (free) return { account: null, program: null, limit_usd: null, free: true, ...(plan ? { spent_usd: null, left_usd: null } : {}), line: FREE_LINE, short: FREE_SHORT };
   const account = accountOf(program, route);
   const on = account ? `on your own ${account} account, with ${program}` : `with ${program}, on the account it is signed in to`;
   const left = plan && isUsd(spent_usd) ? Math.max(0, round(limit_usd - spent_usd)) : null;
   const line = plan
     ? `Making it runs ${on}. ${left === null ? `The run stops at ${usd(limit_usd)}, its plan included.` : `The plan cost ${usd(spent_usd)} of the run's limit of ${usd(limit_usd)}, ${left < LEAST_USD ? 'so nothing is left: agree to it with a higher limit for this run' : `so ${usd(left)} is left`}.`} ${NO_BILL}`
     : `It runs ${on}, and stops at ${usd(limit_usd)}. ${NO_BILL}`;
-  return { account, program, limit_usd, ...(plan ? { spent_usd: isUsd(spent_usd) ? spent_usd : null, left_usd: left } : {}), line };
+  const none = left !== null && left < LEAST_USD;
+  const short = !plan ? `${account ?? program} answers, on ${account ? 'your account' : 'the account it uses'}, at most ${usd(limit_usd)}`
+    : left === null ? `At most ${usd(limit_usd)}, the plan included` : none ? `The plan cost ${usd(spent_usd)}, nothing is left` : `The plan cost ${usd(spent_usd)}, at most ${usd(left)} more`;
+  return { account, program, limit_usd, ...(plan ? { spent_usd: isUsd(spent_usd) ? spent_usd : null, left_usd: left, ...(none ? { go_usd: moreFor(limit_usd, spent_usd) } : {}) } : {}), line, short };
 }
 
 // What the runs that reported a cost really cost: how many, the middle one and the highest. Null while

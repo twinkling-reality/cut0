@@ -45,7 +45,7 @@ import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.m
 import { folderNameOf } from '../claude-code/places.mjs';
 import { SOURCE, validateWorkFolder, readSwitches } from './settings.mjs';
 import { CHANGED, stillAt } from '../ingest/place.mjs';
-import { MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
+import { MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, walk, plainFile, namedPreview, stemOf } from './version-file.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
@@ -1223,6 +1223,58 @@ export function createWorkFolders({
     counts(project, branch) {
       const v = ofBranch(branch);
       return v && v.project === project ? { followed: countsOut(v) } : null;
+    },
+    // For what an agent hears by itself (agent-loop/). Whether a folder of the film is followed.
+    follows: (project) => [...switches.folders.values()].some((sw) => sw.on && sw.project === project),
+    // The version in a file an agent saved a moment ago, read now and not at the next look: the same
+    // null for a file that holds no version, and for one in no followed folder of the film.
+    look(project, file) {
+      if (stopping || busy || typeof file !== 'string' || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.json') return null;
+      let real;
+      try { real = fs.realpathSync.native(file); } catch { return null; }
+      const on = [...switches.folders].find(([root, sw]) => sw.on && sw.project === project && real.startsWith(root + path.sep) && stillAt(root));
+      if (!on) return null;
+      const [root, sw] = on;
+      const rel = path.relative(root, real);
+      const steps = rel.split(path.sep);
+      if (steps.length - 1 > (maxDepth ?? MAX_DEPTH) || steps.some((x) => x.startsWith('.')) || steps.slice(0, -1).includes('node_modules')) return null;
+      const st = plainFile(real);
+      if (!st || st.size > MAX_FILE_BYTES) return null;
+      busy = true;
+      try {
+        sync();
+        readFile(sw, root, { file: real, rel }, st, null);
+        save();
+      } finally { busy = false; tell(); }
+      const f = state.files[real];
+      const v = f?.id ? versions.get(f.id) : null;
+      if (f?.problem) return { version: null, problem: f.problem };
+      return v && v.hash === f.hash ? { version: v.branch ?? null, problem: null } : null;
+    },
+    // Every followed folder looked at now, for an agent whose turn is ending.
+    lookAgain() { if (!stopping && !busy) tick(); },
+    // The versions of the film whose files say another thing since an event of the log, the oldest first.
+    // under: only those in a folder that holds this one, or is inside it.
+    changedSince(project, event, under = null) {
+      const near = (folder) => !under || folder === under || folder.startsWith(under + path.sep) || under.startsWith(folder + path.sep);
+      return [...versions.values()].filter((v) => v.project === project && v.branch && v.turned > event && near(v.folder)).sort((a, b) => a.turned - b.turned)
+        .map((v) => ({ branch: v.branch, state: v.turned, time: v.time, by: v.by ?? null }));
+    },
+    // What cut0 has to say of a version's file: numbers of shots alone, never a word of the file.
+    said(project, branch) {
+      const v = ofBranch(branch);
+      if (!v || v.project !== project) return null;
+      const root = v.folder;
+      const beside = () => namedPreview(root, path.join(root, v.file), v.preview_named)
+        ?? ['.mp4', '.mov', '.m4v'].map((x) => path.join(path.dirname(path.join(root, v.file)), `${stemOf(v.file)}-preview${x}`)).find((f) => plainFile(f));
+      const m = movieChecksOut(v);
+      return {
+        state: v.turned, time: v.time, shots: v.shots.length,
+        no_why: changesFor(v).said.flatMap((x, i) => (x.why ? [] : [i + 1])),
+        missing: matched(v).flatMap((s, i) => (!s.asset || s.unusable ? [i + 1] : [])),
+        preview: state.previews[v.id]?.status ?? (beside() ? 'pending' : 'none'),
+        movie: m && m.status !== 'pending' ? { findings: m.total ?? 0, kinds: m.kinds ?? {} } : null,
+      };
     },
     unplaced(project) {
       return [...versions.values()].filter((v) => v.project === project && !v.branch).map((v) => ({

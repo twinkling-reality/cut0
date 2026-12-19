@@ -7,8 +7,9 @@ description: How to work with cut0, the local project memory for a video project
 
 cut0 keeps what is known about one video project on the owner's Mac: the footage as assets with
 content ids, what local tools measured about it, what agents propose, and what the owner decided.
-You reach it through the cut0 MCP server (or `node bin/cut0.mjs`) with your lane token. You never
-see footage, frames or file paths through it: you get measurements, ids and `cut0://` addresses.
+You reach it through the cut0 MCP server (or `node bin/cut0.mjs`) with your lane token. You get
+measurements, ids and `cut0://` addresses, never file paths, and no pictures unless the owner allows
+them (below).
 
 ## Start of a session
 
@@ -193,7 +194,20 @@ and nothing more. A split edit (sound and picture cut at different times, as in 
 L-cut) cannot be exported: say so in your answer rather than export the same ranges twice. After
 three exports of a run refused for the owner's noes, the run ends and asks the owner.
 
-## Show the owner a clip
+## Show the person footage in the chat
+
+Call `show_footage` every time you would make a contact sheet, a grid of frames or a screenshot: give a few `clips`
+(`asset`, `in`, `out`, a short `name` and one line of `why`), a `version` or a `question`. The clips play in the chat with
+their sound, times and your reasons. Where the chat draws no views, the answer holds plain lines and one
+address: put them in your reply as they stand. Choose few, and say why each is there.
+
+## See frames yourself
+
+`look_at_frames` gives you small stills of a range of one clip with exact times, once the owner allows it for
+the film; a refusal names the switch. Every picture is counted against a limit a day, so ask for the
+range you need. They are for you: to show the person, use `show_footage`.
+
+## Show the owner a clip on the board
 
 `preview` makes a short MP4 on the owner's Mac for the board: `range` (a range of an asset, of a
 Final Cut sequence as a read of the library places it, of an export, or of a version of a scene:

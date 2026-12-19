@@ -1,0 +1,157 @@
+// The commands of a connected chat: what it hears by itself (cut0 inbox, check and brief with no project;
+// src/agent-loop/), the one command Claude Code runs for it (cut0 hook), and the owner putting that in a
+// project's settings and taking it out (cut0 hooks add, remove, show).
+import fs from 'node:fs';
+import path from 'node:path';
+import { Said } from './cli-said.mjs';
+import { LIMIT, askCut0 } from './agent-loop/ask.mjs';
+import { dropKey, foldersOf, isLaneName, keepFolders, readKey } from './agent-loop/connection.mjs';
+
+// Printed and gone from this process, before anything is said to be heard.
+const out = (text, to = process.stdout) => new Promise((resolve) => { to.write(text, () => resolve()); });
+
+const NAMELESS = 'Say which chat: --lane <name>, as cut0 connect named it, or give its key in CUT0_LANE_TOKEN.';
+// Who asks: the chat named by --lane, whose key cut0 keeps while its hooks are on, or the one whose key is given.
+async function whose(a, { keysOf, apiOf }) {
+  const token = a.token ?? process.env.CUT0_LANE_TOKEN;
+  if (token) return { given: { api: await apiOf(a), token } };
+  if (typeof a.lane !== 'string') throw new Said(NAMELESS);
+  const keyDir = await keysOf(a);
+  if (!readKey(keyDir, a.lane)) throw new Said(`cut0 keeps no key of ${a.lane}: it keeps one only while the person has the chat's hooks on (cut0 hooks add). Give the key in CUT0_LANE_TOKEN.`);
+  return { keyDir, lane: a.lane };
+}
+const of = (a) => ({ ...(typeof a.session === 'string' ? { session: a.session } : {}), ...(typeof a.helper === 'string' ? { helper: a.helper } : {}) });
+const ENDED = 'cut0 does not know this chat\'s key: it was disconnected, or it belongs to another cut0. The owner connects it in cut0.';
+
+async function tell(r) {
+  if (r.text) { await out(`${r.text}\n`); await r.said(); }
+}
+// What the owner decided since this chat last heard. Nothing new, cut0 stopped or slow: nothing.
+export async function inbox(a, at) {
+  const r = await askCut0({ ...(await whose(a, at)), tool: 'turn_news', args: of(a), most: LIMIT.turn });
+  if (r.why === 'ended') throw new Said(ENDED);
+  if (r.why === 'refused') throw new Said(r.line ?? ENDED);
+  if (!r.why) await tell(r);
+  return 0;
+}
+// What is wrong with a version: of a file, or by its id.
+export async function check(a, rest, at) {
+  const step = a.at !== undefined;
+  if (!rest.length && !step) throw new Said('Name the version: cut0 check <its file, or its id such as b12>.');
+  const id = rest.length === 1 && /^b\d+$/.test(rest[0]);
+  const args = { ...of(a), ...(id ? { version: rest[0] } : rest.length ? { files: rest.map((f) => path.resolve(f)) } : {}), ...(step ? { at: String(a.at), cwd: process.cwd() } : {}) };
+  const r = await askCut0({ ...(await whose(a, at)), tool: 'version_faults', args, most: step ? LIMIT.step : LIMIT.start });
+  if (r.why === 'ended') throw new Said(ENDED);
+  if (r.why === 'refused') throw new Said(r.line ?? ENDED);
+  if (r.why && !step) { console.error('cut0 did not answer, so nothing was checked.'); return 1; }
+  if (!r.why) await tell(r);
+  return 0;
+}
+// The short brief a chat starts with; --helper: the part a helper of it needs.
+export async function brief(a, at) {
+  const r = await askCut0({ ...(await whose(a, at)), tool: 'session_brief', args: { ...of(a), ...(a.helper === true ? { session: typeof a.session === 'string' ? a.session : 'by-hand', helper: 'helper' } : {}) }, most: LIMIT.start });
+  if (r.why === 'ended') throw new Said(ENDED);
+  if (r.why === 'refused') throw new Said(r.line ?? ENDED);
+  if (r.why) { console.error('cut0 did not answer, so there is no brief.'); return 1; }
+  await tell(r);
+  return 0;
+}
+
+// ---------- the command Claude Code runs ----------
+
+const MOST_IN = 64 * 1024 * 1024;
+async function readIn() {
+  const parts = [];
+  let size = 0;
+  for await (const c of process.stdin) { size += c.length; if (size > MOST_IN) return null; parts.push(c); }
+  try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return null; }
+}
+// It never fails a chat: whatever goes wrong, it ends with 0 and no words. 2 is the one other end: the
+// wait is over, and the words on stderr start a turn.
+export async function hook(a, rest, { keysOf }) {
+  try {
+    const [lane] = rest;
+    const { askFor, answerFor } = await import('./claude-code/hooks.mjs');
+    const wait = a.wait === true;
+    const h = await readIn();
+    const q = askFor(h, { wait, again: a.again === true });
+    if (!q || !isLaneName(lane)) return 0;
+    const keyDir = typeof a.keys === 'string' ? a.keys : await keysOf(a);
+    const parent = process.ppid;
+    for (;;) {
+      const r = await askCut0({ keyDir, lane, tool: q.tool, args: q.args, most: q.limit ? LIMIT[q.limit] : 0 });
+      // The program that started it is gone, and nobody is left to wake.
+      if (r.again === true && process.ppid === parent) continue;
+      if (['ended', 'off'].includes(r.why) && h.hook_event_name === 'SessionStart') {
+        const { removeLine } = await import('./agent-loop/lines.mjs');
+        await out(answerFor('SessionStart', `cut0 is not connected to this chat any more (${lane}), so nothing of it arrives here. The person can take its lines out of this project's settings: ${removeLine(lane, keyDir)}`));
+        return 0;
+      }
+      if (r.why || !r.text) return 0;
+      if (wait) { await out(`${r.text}\n`, process.stderr); await r.said(); return 2; }
+      await out(answerFor(h.hook_event_name, r.text));
+      await r.said();
+      return 0;
+    }
+  } catch { return 0; }
+}
+
+// ---------- in a project's settings ----------
+
+async function yes(question) {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^\s*y(es)?\s*$/i.test(await rl.question(question)); } finally { rl.close(); }
+}
+
+export async function hooks(a, [what, lane], { keysOf, asLead }) {
+  const S = await import('./claude-code/hook-settings.mjs');
+  const { MOMENTS, hookEntries } = await import('./claude-code/hooks.mjs');
+  const { hookLine, removeLine } = await import('./agent-loop/lines.mjs');
+  const given = typeof a.folder === 'string' ? a.folder : process.cwd();
+  const keyDir = await keysOf(a);
+  if (what !== 'remove' || lane !== undefined) if (!isLaneName(lane)) throw new Said(`Name the chat, as cut0 connect named it: cut0 hooks ${what} <chat>.`);
+  if (what === 'show') {
+    console.log(JSON.stringify({ hooks: hookEntries(hookLine(lane, keyDir ?? '<key folder>')) }, null, 2));
+    return 0;
+  }
+  const folder = S.projectFolder(given);
+  const record = (l) => (keyDir && l ? foldersOf(keyDir, l).find((f) => f.folder === folder) : null) ?? null;
+  const asks = a.yes !== true;
+  const decide = async (question) => {
+    if (!asks) return true;
+    if (!process.stdin.isTTY) throw new Said('Nothing was changed: nobody is here to say yes. Run it in a terminal, or add --yes.');
+    return yes(question);
+  };
+
+  if (what === 'add') {
+    const command = hookLine(lane, keyDir);
+    const plan = S.planAdd(folder, command);
+    if (plan.same && readKey(keyDir, lane)) { console.log(`${plan.file} has these lines already. Nothing was changed.`); return 0; }
+    console.log([
+      `For the chat to hear cut0 by itself, cut0 adds this to ${plan.file}${plan.raw === null ? ', which it makes' : ''}:`,
+      ...MOMENTS.map(([event, when]) => `  ${event.padEnd(17)}when ${when}`),
+      'Each time it runs one command, on this Mac, and hands the chat what your cut0 answers, which is often nothing:',
+      `  ${command}`,
+      `It holds for this project alone and holds no key: cut0 keeps the chat's key in its own key folder while this is on, readable by you alone.${plan.replaces.length ? ` It takes the place of the lines for ${plan.replaces.join(', ')}.` : ''} ${plan.raw === null ? '' : `Everything else in the file stays${plan.spacing ? ', laid out anew' : ''}. `}To take it out: ${removeLine(lane, keyDir)}`,
+      ...(plan.off ? ['This project switches hooks off (disableAllHooks), so nothing is heard until that is changed.'] : []),
+    ].join('\n'));
+    if (!(await decide('Add it? (y/n) '))) { console.log('Nothing was changed.'); return 0; }
+    const { code } = await asLead('/api/tokens/keep', { lane });
+    if (code) { console.error('Nothing was changed.'); return code; }
+    if (plan.same) { console.log('The lines were there already, and cut0 has the key for them again.'); return 0; }
+    try { S.add(plan); } catch (e) { if (!foldersOf(keyDir, lane).length) dropKey(keyDir, lane); throw e; }
+    const was = [lane, ...plan.replaces].map(record).find(Boolean)?.made;
+    for (const l of plan.replaces) if (l !== lane) keepFolders(keyDir, l, foldersOf(keyDir, l).filter((f) => f.folder !== folder));
+    keepFolders(keyDir, lane, [...foldersOf(keyDir, lane).filter((f) => f.folder !== folder), { folder, made: plan.replaces.length ? was ?? null : plan.made }]);
+    console.log('Added. A chat that runs here hears it from its next message on.');
+    return 0;
+  }
+
+  const plan = S.planRemove(folder, (l) => record(l)?.made ?? null);
+  if (!plan || (lane !== undefined && !plan.lanes.includes(lane))) { console.log(`${path.join(folder, S.SETTINGS)} holds no lines of ${lane ?? 'cut0'}. Nothing was changed.`); return 0; }
+  S.remove(plan);
+  if (keyDir) for (const l of plan.lanes) keepFolders(keyDir, l, foldersOf(keyDir, l).filter((f) => f.folder !== folder));
+  console.log(plan.gone ? `Took out cut0's lines, and ${plan.file} with them: nothing else was in it.` : `Took cut0's lines out of ${plan.file}. The rest is as it was.`);
+  return 0;
+}

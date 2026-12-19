@@ -8,6 +8,7 @@ import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } fro
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt, ofVersion } from './chapters.js';
+import { canChange } from './asking.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
@@ -20,6 +21,7 @@ import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
+import { openShown, shownOpen, closeShown } from './shown.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -94,7 +96,7 @@ function gone(e) {
 }
 function draw() {
   if (st.gone && !opens()) {
-    if (!st.canSignIn) return only(root, NO_SESSION);
+    if (!st.canSignIn) return only(root, `${NO_SESSION}${new URLSearchParams(location.search).has('shown') ? ' Then open this address again.' : ''}`);
     return only(root, st.signInNote || 'Sign in with your passkey to open the board.', {
       label: 'Sign in with passkey',
       onClick: async () => {
@@ -168,7 +170,7 @@ async function reread() {
     st.keeps = broke(story?.film) ? await api.read(`/api/board/keeps?project=${encodeURIComponent(st.project)}`).catch(() => null) : null;
     const waiting = st.runs.filter((r) => r.needs === 'plan' && typeof r.run === 'string');
     const plans = await Promise.all(waiting.map((r) => api.read(`/api/board/runs/${encodeURIComponent(r.run)}`).catch(() => null)));
-    st.plans = new Map(waiting.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null } : null]));
+    st.plans = new Map(waiting.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null, paid: plans[i].plan.paid ?? null } : null]));
     // What the daemon explains of the film: each part's methods, hidden reasons and open notes.
     st.explain = explain;
     setRead(story);
@@ -491,7 +493,7 @@ addEventListener('keydown', (ev) => {
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
   // Return on the one place of a film with nothing in it does its act.
   if (ev.key === 'Enter' && firstMinute() && !chosenOf(st)) { ev.preventDefault(); on.first(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', c: 'change', C: 'change', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -504,7 +506,7 @@ const inRow = (ch, i) => (ch.ofHeld ? { focus: 'answers', pick: st.chap.pick, an
 // behind. `stay`: the same thing in hand (its versions, its pictures).
 function goTo(where, stay = false) {
   stopChapterPlay();
-  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null }, stay ? {} : { thing: null, loose: null }, where);
+  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, want: null, done: null, again: null }, stay ? {} : { thing: null, loose: null }, where);
   st.said = '';
 }
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
@@ -562,6 +564,8 @@ function chapterDo(id) {
   if (id === 'escape') {
     if (st.chap.play) stopChapterPlay();
     else if (st.chap.why) st.chap.why = false;
+    // From a question he was answering again, back to the answer he gave.
+    else if (st.chap.again) st.chap.again = null;
     draw();
     return;
   }
@@ -599,11 +603,24 @@ function chapterDo(id) {
   if (id === 'next') { goNext(); return; }
   if (id === 'words') { if (shown.has('words')) on.askOpen(); return; }
   if (id === 'post') { const p = ch.part && !ch.down && !ch.thing ? postedAt(st, ch.part.id) : null; if (p) goThing(`post:${p.id}`, p.id); return; }
+  // An answer he gave to a question on the board, given again: the question stands with his marked.
+  if (id === 'change') {
+    const key = ch.done?.change ? ch.done.key : ch.thing?.act === 'read' ? ch.thing.key : null;
+    if (st.opBusy || !key || !canChange(st.posts.get(key.slice(5)))) return;
+    Object.assign(st.chap, { done: null, again: key, why: false }, ch.part ? { thing: key } : {});
+    st.said = '';
+    draw();
+    // One that takes only his own words: straight to them.
+    if (!wordsHere(st, chosenOf(st).thing).answers.length) on.askOpen();
+    return;
+  }
   // What waits here (asking.js): an answer by its number, or R, G and X where it takes them.
   if (!ch.thing) return;
   const w = wordsHere(st, ch.thing);
   const a = id.startsWith('answer:') ? w.answers[Number(id.slice(7)) - 1] : id !== 'reasons' || shown.has(id) ? w.other[id] : null;
-  if (a) { stopChapterPlay(); answer(ch.thing, w.question, a); }
+  // The answer he gave already, pressed again, changes nothing.
+  if (a?.on) { stopChapterPlay(); st.chap.again = null; draw(); return; }
+  if (a?.send) { stopChapterPlay(); answer(ch.thing, w.question, a); }
 }
 // One answer, sent once. At once it stands where the question was and the thing waits no more; a
 // refusal puts the question back with the daemon's words. Nothing else moves: the corner names the
@@ -612,7 +629,7 @@ async function answer(x, question, { send, done }) {
   st.opBusy = true;
   if (done) {
     st.sent.add(x.key);
-    Object.assign(st.chap, { done: { key: x.key, label: done, question, time: new Date().toISOString() }, why: false });
+    Object.assign(st.chap, { done: { key: x.key, label: done, question, time: new Date().toISOString(), change: x.kind === 'post' && !!x.of.asks }, why: false });
   }
   st.said = '';
   rowOut();
@@ -709,6 +726,8 @@ const VIEWS = {
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
+  // What an agent showed in a chat, named by its id in the chat's address (?shown=<id>); not in the row.
+  shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
@@ -738,6 +757,15 @@ on.first = () => firstAct();
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
 on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
+// What a run of cut0's own agent may cost, read as the panel opens, so that it stands there before he
+// sends one.
+async function readCost() {
+  const project = st.project;
+  const cost = await api.read(`/api/board/run-cost?project=${encodeURIComponent(project)}`).catch(() => null);
+  if (project !== st.project) return;
+  st.cost = cost;
+  if (st.ask.on) draw();
+}
 // The same small panel for a verdict on the chosen version (V) and a new version of the chosen part (N).
 on.panelOpen = (mode) => {
   const ch = chosenOf(st);
@@ -747,6 +775,7 @@ on.panelOpen = (mode) => {
   // A verdict opens with the current one chosen, its key cap in ink.
   const now = mode === 'verdict' ? VERDICTS.findIndex(([k]) => k === ch.version?.verdict?.status) + 1 : 0;
   Object.assign(st.ask, { on: true, mode, pick: now || null, line: null, text: '', at: 0, to: 0 });
+  if (mode === 'ask') readCost();
   draw();
   root.querySelector('.chapter-ask-field')?.focus();
 };
@@ -832,6 +861,12 @@ on.runStop = async (run) => {
   draw();
   reread();
 };
+// 1 beside a run that its money limit ended: the same asked again with more, as its read gives it
+on.runAgain = (run) => {
+  const r = st.runs.find((x) => x.run === run);
+  const part = chosenOf(st)?.part?.id;
+  if (st.ask.on && part && r?.again?.to === '/api/owner/run') send(part, r.request ?? '', true, r.again.body, { again: run });
+};
 // The newest step of the run the panel shows working: read only while the panel is open on it,
 // page by page from the last read (GET /api/board/runs/<run>), its call in flight first, as the
 const watched = { run: null, next: 0, line: null, busy: false, min: 0 };
@@ -877,22 +912,26 @@ on.askSend = async () => {
   // To the working agent: the owner's op ask_agent. To cut0's own agent: a new run, mode ask, on the
   // part or the version (runner.mjs check).
   const own = st.ask.to === 1;
+  await send(part, text, own, own ? { mode: 'ask', project: st.project, text, ...where } : { op: 'ask_agent', project: st.project, text, ...where });
+};
+// One ask on its way: a run of cut0's own, or an op to the agents. What is refused is said under his words.
+async function send(part, text, own, body, more = {}) {
   st.ask.text = '';
   st.ask.at = 0;
-  st.ask.sent = { part, text, status: 'open', to: own ? 'cut0' : 'agent' };
+  st.ask.sent = { part, text, status: 'open', to: own ? 'cut0' : 'agent', ...more };
   st.ask.refused = null;
   draw();
   try {
     if (own) {
-      const started = await api.post('/api/owner/run', { mode: 'ask', project: st.project, text, ...where });
+      const started = await api.post('/api/owner/run', body);
       if (typeof started?.run === 'string') st.ask.sent.run = started.run;
-    } else await api.act([{ op: 'ask_agent', project: st.project, text, ...where }]);
+    } else await api.act([body]);
   } catch (e) {
     if (gone(e)) return;
     st.ask.sent = null;
     // What was not at fault in his words is back in the field, to send again once that is put right.
     const unsent = !(e instanceof Refused) || e.gone;
-    const held = !st.ask.text && (unsent || e.status >= 500);
+    const held = !more.again && !st.ask.text && (unsent || e.status >= 500);
     if (held) st.ask.text = text;
     // Why it was not saved, without the words before it: its label says them.
     const unsaved = !unsent && e.status >= 500 && /^(?:refused: )?not saved: (.)([^]*)$/i.exec(e.line);
@@ -901,7 +940,7 @@ on.askSend = async () => {
     return;
   }
   reread();
-};
+}
 // A preview asked for and now made plays at once.
 const chapterReady = () => { if (!st.chap.want) return; const ch = chosenOf(st); if (ch?.preview?.id === st.chap.want && ch.preview.status === 'ready' && ch.preview.url) playChapter(); };
 // The chapters: when a picture's shape becomes known (or the face the names are measured in has
@@ -953,7 +992,8 @@ async function bootBoard() {
   if (linked && st.project) { await readPost(linked); goThing(`post:${linked}`, linked); }
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
-  if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
+  if (link.get('shown')) goView('shown', link.get('shown'));
+  else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
   else if (!linked) typedBack();
   live();
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
@@ -963,7 +1003,9 @@ async function bootBoard() {
 async function openFilm(made = null) {
   const state = await api.read('/api/board/state');
   const post = linked ? await api.read(`/api/board/post/${linked}`).catch(() => null) : null;
-  const asked = made ?? post?.project ?? new URLSearchParams(location.search).get('project');
+  const link = new URLSearchParams(location.search);
+  const shown = link.get('shown');
+  const asked = made ?? post?.project ?? link.get('project') ?? (shown ? (await api.read(`/api/board/shown?${new URLSearchParams({ shown })}`).catch(() => null))?.project : null);
   const list = Array.isArray(state.projects) ? state.projects : [];
   const holds = (p) => Object.values(p?.assets ?? {}).some((n) => n > 0);
   const newest = (a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''));

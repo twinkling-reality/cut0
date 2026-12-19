@@ -53,3 +53,26 @@ test('a post keeps its part, and a passed on answer or ruling says who, when and
     assert.deepEqual(d.store.rebuildViews().changed, [], 'the part is kept in the record itself');
   } finally { await d.stop(); }
 });
+
+test('an answer to a post can be given again: the newest counts for him and for the agent, and the first stays on record', async () => {
+  const dir = tmpDir('next-engine-again');
+  const d = await startTestDaemon('next-engine-again', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats') });
+  try {
+    d.store.createProject(DAEMON, { id: 'trip', title: 'A made-up trip' });
+    const sound = ok(await request(`${d.api}/api/tokens`, { method: 'POST', headers: bearer(d.leadToken), body: { lane: 'lane-sound', scopes: ['read', 'propose', 'post'], role: 'Sound', title: 'Sound' } })).token;
+    const detail = { type: 'taste', question: 'Which way into the harbour?', answer: 'pick', options: [{ id: 'a', label: 'By the boats' }, { id: 'b', label: 'From above' }] };
+    const post = ok(await tool(d, sound, 'board_post', { project: 'trip', kind: 'decision', title: 'Two ways in', made, detail }));
+    ok(await ownerPost(d, 'answer', { post: post.id, option: 'a' }));
+    ok(await ownerPost(d, 'answer', { post: post.id, option: 'b' }));
+    const his = ok(await boardGet(d, `/api/board/post/${post.id}`));
+    assert.deepEqual([his.status, his.answers.map((a) => a.option)], ['answered', ['a', 'b']]);
+    assert.deepEqual(ok(await tool(d, sound, 'read', { uri: `cut0://post/${post.id}` })).post.answers.map((a) => a.option), ['a', 'b'], 'the agent reads both, the newest last');
+    // A decision in the story takes another only once the first is reversed.
+    ok(await ownerPost(d, 'scene', { project: 'trip', action: 'add', name: 'Harbour', parent: null }));
+    const scene = ok(await boardGet(d, '/api/board/story?project=trip')).film.children[0].id;
+    const dec = ok(await tool(d, sound, 'propose', { project: 'trip', decisions: [{ scene, choice: 'song', question: 'Fast or slow?', options: [{ id: 'fast', label: 'Fast' }, { id: 'slow', label: 'Slow' }] }] })).records.decisions[0];
+    ok(await ownerPost(d, 'story_pick', { project: 'trip', choice: dec, option: 'slow' }));
+    const second = await ownerPost(d, 'story_pick', { project: 'trip', choice: dec, option: 'fast' });
+    assert.deepEqual([second.status, /picked already/.test(second.text)], [409, true]);
+  } finally { await d.stop(); }
+});

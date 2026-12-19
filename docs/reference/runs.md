@@ -119,7 +119,7 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   | --- | --- |
   | `limit` | `usd`, the limit now; `by`, `"owner"` when it was set, else `"cut0"`; `setting`, `default_usd`, `min_usd`, `max_usd`. |
   | `can_start`, `why` | Whether a run can start, and when not, why in one line. |
-  | `paid` | `account` (`"Claude"`, `"Fireworks"`, or null for another program), `program`, `limit_usd`, and `line`, the same in words. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`. In the example film it is `free: true`, with a line and no account, program or limit. |
+  | `paid` | `account` (`"Claude"`, `"Fireworks"`, or null for another program), `program`, `limit_usd`, `line`, the same in words, and `short`, one line for the board. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`, and with `go_usd`, the higher limit to agree with, once nothing is left. In the example film it is `free: true`, with a line and no account, program or limit. |
   | `so_far` | What the ended runs of all projects cost, as their program reported it: `runs`, `middle_usd`, `highest_usd`, and the same for `ask` and `agent` alone. Null while there is none. |
 
 ## Unattended batches

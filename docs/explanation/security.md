@@ -78,7 +78,7 @@ version (`run_pick`) write `run_decision` events to the log and require the pass
 ## Lanes and scopes
 
 Every agent works as a lane, and the lane comes from its token. The daemon stores only the token's
-hash. The lead's token is in the data folder's `lead.token`; the `cut0` command sends it on this Mac alone,
+hash, but for a chat whose hooks you turned on ([below](#a-chats-key)). The lead's token is in the data folder's `lead.token`; the `cut0` command sends it on this Mac alone,
 and only to what has shown that it knows it
 ([how](../reference/http-api.md#the-question-before-the-leads-token)). A lane token can read, propose, post and export by default; it cannot ingest, relay the
 owner's words, mint tokens or write anything as the owner. Each lane has a budget of calls a
@@ -115,6 +115,28 @@ with a space in it or in another encoding is not recognised.
 If a key was shown to anyone, disconnect the chat it belongs to and connect it again: the old key is then
 worth nothing.
 
+## A chat's key
+
+A connected chat's key is in the line you paste and nowhere in cut0: the log has its hash, and the
+running cut0 has it in memory for a day.
+
+When you turn on the hooks of a chat ([how](../how-to/agents-hear-by-themselves.md)), commands that run
+outside the chat ask cut0 as that chat, and need its key. cut0 then writes it to one file in the key
+folder, under `chats/`: mode 600 in a folder of mode 700, under a name made by a hash, never through a
+link or into what belongs to someone else. It goes when you take the hooks out, when you disconnect the
+chat and when its key ends, and a new key takes its place. It is in no backup, no log and no answer, and
+the project's settings name the key folder, not the key.
+
+What it opens: another program that runs as you can read that file, and can then ask cut0 as that chat,
+for what the chat itself may read and write, until you disconnect it. Such a program can already read
+the lead's token in the data folder, which opens more. A program of another user of the Mac can read
+neither.
+
+Before one of those commands sends the key, what answers at cut0's address has to prove that it knows
+the key's hash ([how](../reference/http-api.md#the-question-before-the-leads-token)). What the commands
+bring back is what the same key gets through the tools: a private note or the words of a clip held back
+there are held back here.
+
 ## Data classes
 
 Every event has a class:
@@ -137,6 +159,45 @@ File paths, file names and held material never appear in anything an agent recei
 would carry one is replaced with `[withheld: path]`, and text an agent writes is refused if it looks
 like a path or a media file name. The place a file was taken (from its own metadata) is class N:
 only the owner's own views show it.
+
+## Pictures and sound in a chat
+
+Two things show footage in a chat. Each has its own switch, for each film, off until the owner turns
+it on. Neither turns on the other, `share.speech`, `share.private` or `vlm.cloud`, and none of those turns on either.
+
+**What the person sees** (`show_footage`, switch `chat.pictures`). The pictures and the sound go from
+cut0 to the chat's window on this Mac and nowhere else. They are never in the tool's answer, so they are not in
+what the chat sends to its model's provider, nor in the record the chat keeps. What goes there is the id of
+the showing, the clips' ids and times, the agent's own reasons, and an address on this Mac that needs
+the owner's session. In a chat that draws no views, the times of the loud moments go
+with them, and the owner's names for the clips where the agent may read those. What is said is only named where it plays.
+
+The view gets a ticket through the chat and trades it at cut0 for a pass, which the chat never
+sees. A ticket works once, for one showing, within 20 seconds. A pass reads the small copies of that
+showing's clips for 30 minutes, and ends at once when the owner turns the switch off, disconnects
+the chat or holds what it shows. With the switch off for every film, the addresses do not exist.
+
+What a program on this Mac could still do:
+
+- One that reads the chat's record finds ids, times and reasons, and tickets that are spent. A ticket it reads
+  before the view takes it, within its 20 seconds, gives it that showing's clips, and the view then says it
+  could not open them.
+- One that has the chat's key, which Claude Code keeps in its settings, can ask for a showing of its own
+  while the switch is on, and so get small copies of any clip of that film that is not held. Turn
+  the switch off, or disconnect the chat, to end that.
+- One that can read the key folder or the footage itself needs none of this.
+
+**What the agent sees** (`look_at_frames`, switch `share.frames`). These pictures do leave the Mac: the
+agent sends them to whoever runs its model, as it sends everything it reads, and the chat's record
+may keep them. So they are small stills, at most `share.frames_call` a call and `share.frames_day` a day for the film, which only
+the owner can raise. Nothing of a held clip or range is given, and what the owner changes while a
+picture is made counts. Words spoken go with them only with `share.speech`. A chat given work in another film gets none, and cut0's own
+runs never get any.
+
+cut0 writes down every send before it answers: when, which clip and times, how many, whether words were allowed, and to which
+chat. The list is `frames-sent.jsonl` in the data folder, which only the owner's account can read, and the owner
+reads it at `/api/board/frames-sent?project=`. When it cannot be written, nothing is sent. A picture that has gone
+cannot be called back: a hold or the switch stops only the next one.
 
 ## Holds
 
@@ -238,8 +299,8 @@ does. See [Runs](../reference/runs.md#what-leaves-the-mac).
 
 ### Stills of clips
 
-A pass that describes clips can send stills of them to Claude. It is off until you turn on "Send stills
-of clips to Claude" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said:
+A pass that describes clips can send stills of them to Claude. It is off until you turn on "Let Claude
+describe clips from stills" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said:
 
 - **What leaves:** small stills of a clip, 768 pixels at most on the longer side, with their times and the
   clip's length in a fixed text. Never a whole clip, sound, speech, a file name, a path or the film's

@@ -16,6 +16,8 @@ a design.
   undo it.
 - [Connect an agent](how-to/connect-an-agent.md): lane tokens, scopes, budgets and the MCP
   configuration for Claude Code.
+- [Let a chat hear cut0 by itself](how-to/agents-hear-by-themselves.md): your decisions, the faults of
+  a version and a short brief, without the agent having to ask; for Claude Code and any other agent.
 - [Ingest footage](how-to/ingest-footage.md): add a folder from the board or the command line,
   follow its progress, see what failed and why, try it again, skip folders, tune QoS.
 - [Enrol and manage passkeys](how-to/passkeys.md): enrol, add a second passkey, recover, verify.

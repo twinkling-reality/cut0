@@ -10,6 +10,8 @@
 //             or several in one act, or a route of the owner's ({ route, body }); `done` how it
 //             stands once sent
 //   other     further sends by the film's own keys: reasons (R), and on a version held for him the two
+//             ways to answer without choosing: go ahead all the same (G), or drop the version (X); on an
+//             answer he gave to a question on the board, the key that gives the question back (C)
 //   words     the key "/" sends his own words on it: 'answer' or 'comment'; `write(text)` is that send
 //   more      the question's background, opened with W
 //
@@ -29,10 +31,15 @@ function whoOf(x) {
   return [x.who, ago, x.stale ? 'before the version in the film' : null].filter(Boolean).join(', ');
 }
 
+// Whether an answer he gave to a question on the board can be given again: the engine takes another at
+// any time and the newest counts (posts.mjs validateAnswer), but for a question that was asked anew.
+export const canChange = (post) => !!(post?.asks && post.mine && !post.replaced);
+export const CHANGE = 'Change your answer';
+
 export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
   const of = x.of;
   const out = { who: whoOf(x), question: '', said: null, lines: [], answers: [], other: {}, words: null, write: null, more: null };
-  const answer = (label, send, note = null) => out.answers.push({ label, note, send, done: label });
+  const answer = (label, send, note = null, on = false) => out.answers.push({ label, note, send, done: label, on });
   // The answer an agent passed on: pressing its number makes it his own.
   const passed = (at, send) => { if (at >= 0) Object.assign(out.answers[at], { label: `Confirm: ${out.answers[at].done}`, ...(send ? { send } : {}) }); };
   if (x.kind === 'question') {
@@ -49,8 +56,10 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
   } else if (x.kind === 'plan') {
     const plan = plans?.get(of.run) ?? null;
     out.question = of.title ?? of.request ?? 'A change, planned';
-    out.lines = [...(plan?.lines ?? []), ...(plan?.estimate ? [plan.estimate] : [])];
-    answer('Go ahead', { op: 'run_go', run: of.run });
+    out.lines = [...(plan?.lines ?? []), ...(plan?.estimate ? [plan.estimate] : []), ...(plan?.paid?.short ? [plan.paid.short] : [])];
+    // A plan that used up its run's limit goes on only with a higher one, which the engine names.
+    const most = plan?.paid?.go_usd ?? null;
+    answer(most ? `Go ahead, at most $${most} in all` : 'Go ahead', { op: 'run_go', run: of.run, ...(most ? { cost_max_usd: most } : {}) });
     answer('No', { op: 'run_decline', run: of.run });
   } else if (x.kind === 'pick') {
     out.question = of.question ?? 'Versions to choose from';
@@ -67,9 +76,16 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     out.words = of.asks ? 'answer' : 'comment';
     out.write = (text) => ({ op: out.words, post: of.id, text });
     const mine = of.mine ?? null;
-    if (x.act === 'read') { out.said = mine ? mine.label ?? quoted(mine.text) : of.said ? quoted(of.said) : null; return out; }
-    if (of.how === 'pick') for (const o of of.options) answer(o.label, { op: 'answer', post: of.id, option: o.id });
-    if (of.how === 'yes-no') { answer('Yes', { op: 'answer', post: of.id, yes: true }); answer('No', { op: 'answer', post: of.id, yes: false }); }
+    if (x.act === 'read') {
+      out.said = mine ? mine.label ?? quoted(mine.text) : of.said ? quoted(of.said) : null;
+      if (canChange(of)) { out.other = { change: { done: CHANGE } }; out.words = null; }
+      return out;
+    }
+    // Given back to be answered again (act 'again'), the answer he gave is marked: the newest counts.
+    const given = x.act === 'again' ? mine : null;
+    if (given && !given.label) out.said = quoted(given.text);
+    if (of.how === 'pick') for (const o of of.options) answer(o.label, { op: 'answer', post: of.id, option: o.id }, null, given?.option === o.id);
+    if (of.how === 'yes-no') for (const yes of [true, false]) answer(yes ? 'Yes' : 'No', { op: 'answer', post: of.id, yes }, null, given?.yes === yes);
     if (x.act === 'confirm') {
       const r = of.relayed;
       const send = { op: 'confirm', post: of.id, event: r.event };

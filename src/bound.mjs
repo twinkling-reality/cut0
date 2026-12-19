@@ -17,6 +17,12 @@ export const BOUND = Object.freeze({
     // Asks to listen in its project, and looks up its own listens of that project alone.
     listen: 'own',
     film_parts: 'own',
+    // What a connected chat's own program asks for by itself: cut0's own runs are given theirs.
+    turn_news: 'refused', version_faults: 'refused', session_brief: 'refused',
+    // Shows the person footage in a chat; a run has no chat of its own.
+    show_footage: 'refused', open_shown: 'refused',
+    // Pictures go to the chats the owner works in, not to a run, whatever model it is on.
+    look_at_frames: 'refused',
     // Asks for the film file of its project, and how it stands.
     deliver: 'own',
   },
@@ -44,11 +50,13 @@ export const BOUND = Object.freeze({
   },
   routes: {
     'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
-    'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
+    'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/tokens/keep': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
     'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
     'POST /api/session': 'session', 'GET /api/session/status': 'session', 'POST /api/session/passkey/begin': 'session', 'POST /api/session/passkey/finish': 'session', 'POST /api/session/logout': 'session',
     'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
     'GET /media/*': 'session',
+    // What a chat shows the person (chat-view.mjs): a ticket made for one showing, then a pass; no token is taken.
+    'GET /chat/*': 'session', 'POST /chat/*': 'session',
     // The owner's own timelines as bases for an export: dropped on the board, or the folder cut0 watches.
     'GET /api/board/base': 'session', 'POST /api/board/base': 'session', 'GET /api/board/base/folder': 'session', 'POST /api/board/base/folder': 'session',
     // The listens waiting for the owner, and the owner's yes or no to one (listen.mjs).
@@ -62,8 +70,8 @@ export const BOUND = Object.freeze({
   // lands only inside its work (door.mjs LANDS, scene-work.mjs checkPlaces). Every other tool and
   // route of the agents' API reads. A preview is a write: it queues work.
   writes: {
-    tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts', 'deliver'],
-    routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
+    tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts', 'show_footage', 'deliver'],
+    routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/tokens/keep', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
   },
   mcp: {
     initialize: 'shared', 'server/discover': 'shared', ping: 'shared', 'tools/list': 'shared', 'resources/templates/list': 'shared',

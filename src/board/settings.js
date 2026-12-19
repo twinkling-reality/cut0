@@ -12,6 +12,9 @@
 //            numbered choices, or the field, stand where the value stood; a Claude Code folder has
 //            up to three switches, so while it is changed each stands as a label and value row
 //            with its own numbered choice where the value is, and its sentence under that; the stills
+//            sent to Claude, and the still pictures agents get, have two numbers of the owner's among
+//            what is said of them, each with its own key while the setting is changed, which opens the
+//            field where that number stands
 //
 // Up and Down walk the parts as in every left list, and here the last follows the first, so that no
 // part is further from where Settings opens than it was when all of them stood in one column.
@@ -20,6 +23,7 @@
 // jobs), /api/board/explain (the premise), /api/board/film (Final Cut projects), /api/board/folders
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
 // /api/board/coverage (the share of clips each layer covers), /api/board/stills-sent (the stills of
+// clips that went to Claude), /api/board/frames-sent (the still pictures agents got), /api/board/run-cost (what runs cost), /api/board/claude-code, /api/board/work-folders (the folders followed
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
@@ -34,14 +38,16 @@ import { chatsPart, chatsElsewhere, copyLine, followChats } from './chats.js';
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'],
-  'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
+  'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
   'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
+  'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 },
 };
 const DEFAULTS = {
-  'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.route': 'anthropic', 'run.versions_max': 4,
+  'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.route': 'anthropic', 'run.versions_max': 4, 'run.cost_max_usd': 5,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'vision.faces': false, 'agent.film_parts': false,
   'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
+  'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
 // one for each number key.
@@ -115,11 +121,17 @@ const SETTING = {
   'share.private': { label: 'Read private words, names and notes', value: SWITCH },
   'agent.film_parts': { label: 'Change the film\'s parts and versions', value: SWITCH },
   'vision.faces': { label: 'Find faces', value: SWITCH },
-  'vlm.cloud': { label: 'Send stills of clips to Claude', value: SWITCH },
+  // The names cut0 says in a chat itself (frames.mjs FRAMES_AT, chat-view.mjs SWITCH_AT).
+  'share.frames': { label: 'Send still pictures to agents', value: SWITCH },
+  'share.frames_call': { label: 'Most in one go', value: (v) => plural(v, 'picture') },
+  'share.frames_day': { label: 'Most in a day', value: (v) => plural(v, 'picture') },
+  'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
+  'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
   'vlm.stills_max': { label: 'Stills a clip', value: (v) => `${v} at most` },
   'vlm.cap_usd': { label: 'Stops at', value: (v) => `$${v}` },
   'run.route': { label: 'Own agent\'s provider', value: (v) => (v === 'fireworks' ? 'Fireworks, Nexus Auto' : 'Anthropic') },
   'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
+  'run.cost_max_usd': { label: 'Most a run may cost', value: (v) => `$${v}` },
   'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
   'run.start_after_s': { label: 'A planned run starts', value: (v) => (Number(v) > 0 ? `After ${span(v)}` : 'When you say go') },
   'run.critic': { label: 'Check versions before showing them', value: SWITCH },
@@ -207,11 +219,14 @@ const READS = {
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p })}`,
   coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
   stills: (p) => `/api/board/stills-sent?${new URLSearchParams({ project: p })}`,
+  frames: (p) => `/api/board/frames-sent?${new URLSearchParams({ project: p })}`,
+  cost: (p) => `/api/board/run-cost?${new URLSearchParams({ project: p })}`,
   cc: () => '/api/board/claude-code',
   wf: (p) => `/api/board/work-folders?${new URLSearchParams({ project: p })}`,
   lanes: () => '/api/board/lanes',
   agents: () => '/api/board/agents',
   chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
+  told: (p) => `/api/board/told?${new URLSearchParams({ project: p })}`,
 };
 async function load(only = Object.keys(READS)) {
   const me = S;
@@ -276,9 +291,12 @@ function shareOf(c) {
 //   absent     the value is not there ("None yet"): drawn pale
 //   fault      the value says what is wrong: drawn in the fault colour
 //   word       the same in one word, for the part and the group it is in
+//   sentence   only what a read gives as this row's own description; a list is one line for each
 //   facts      [label, value, absent], each only when it has a value (no read says when a setting
 //              was changed or by whom; what agents may do says who they are)
 //   change     { kind: 'choice', options: [[value, word]], now, op, again, numbers } for fixed choices
+//              (`switches`, each { name, now, op, again, sentence }, and `numbers`, each { name, text, word,
+//              op, again }, are more of the owner's among the row's facts, by the fact's label: an On and
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
@@ -303,6 +321,18 @@ function settingRow(name, facts = []) {
   return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts, change };
 }
 
+// The most one run may cost, its plan and its change together, with whose account it is and what the runs
+// that ended really cost (run-cost.mjs), so that the number is set from those. They are of every film.
+function costRow() {
+  const c = S.d.cost;
+  const n = c?.so_far;
+  const facts = [['Covers', 'One question, or one change with its plan']];
+  if (c?.paid?.account) facts.push(['Paid from', `Your ${c.paid.account} account`]);
+  if (n) facts.push(['Runs counted', `${n.runs}, in all your films`], ...(n.runs > 1 ? [['Half of them cost', `${dollars(n.middle_usd)} or less`]] : []), [n.runs > 1 ? 'The dearest cost' : 'It cost', dollars(n.highest_usd)]);
+  else if (c) facts.push(['Runs counted', 'None yet', true]);
+  return settingRow('run.cost_max_usd', facts);
+}
+
 // What sending stills to Claude sends, to whom and what it never sends (vlm.mjs and stills-sent.mjs,
 // where each of these is held to), the owner's two limits, which are the most there is whoever asks,
 // then what went: while it is on, and after that for as long as any did. A cost that is not known
@@ -315,8 +345,8 @@ function stillsFacts() {
   const facts = [
     ['What leaves', 'Small stills of clips, with their times and the clip\'s length'],
     ['Goes to', 'Anthropic, who make Claude'],
-    ['Never sent', 'Whole clips, sound, speech, file names, anything held back'],
-    ['While off', 'cut0 sends no pictures of clips anywhere'],
+    ['Never sent', 'Whole clips, sound, speech, file names, anything you hold back'],
+    ['While off', 'Claude gets no stills to describe'],
     ['When on', 'Only when an agent asks for descriptions of clips'],
     [SETTING['vlm.stills_max'].label, `${limit('vlm.stills_max')}${s ? `, each ${s.max_px} pixels at most` : ''}`],
     [SETTING['vlm.cap_usd'].label, `${limit('vlm.cap_usd')} for this film`],
@@ -327,13 +357,31 @@ function stillsFacts() {
   else if (settingOf('vlm.cloud')) facts.push(['Sent', 'None yet', true]);
   return facts;
 }
+// The settings that are a number, as the numbers of the row they belong to.
+const numbersOf = (names) => names.map((name) => {
+  const { text, max, op, again } = settingRow(name).change;
+  return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name)), text, max, op, again };
+});
 // The row: on and off, and its two numbers.
 function stillsRow() {
   const r = settingRow('vlm.cloud', stillsFacts());
-  r.change.numbers = ['vlm.stills_max', 'vlm.cap_usd'].map((name) => {
-    const { text, max, op, again } = settingRow(name).change;
-    return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name)), text, max, op, again };
-  });
+  r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd']);
+  return r;
+}
+// The pictures an agent asks for to look at itself (frames.mjs): another thing than the row above, which
+// has cut0 send stills to one company to be described. Its two limits are there while it is on; what went
+// is said while it is on, and after that for as long as any did.
+const FRAMES_LINE = 'Agents get small stills of this film, which go to the company that runs their AI.';
+function framesRow() {
+  const on = settingOf('share.frames') === true;
+  const s = S.d.frames;
+  const limits = on ? ['share.frames_call', 'share.frames_day'] : [];
+  const facts = [['Who may ask', 'This film\'s agents alone'], ['Never sent', 'Whole clips, sound, anything you hold back'], ...limits.map((n) => [SETTING[n].label, SETTING[n].value(settingOf(n))])];
+  if (s?.total) facts.push(['Sent', `${plural(s.today, 'picture')} today, ${s.total} in all`]);
+  else if (s && on) facts.push(['Sent', 'None yet', true]);
+  const r = settingRow('share.frames', facts);
+  r.sentence = FRAMES_LINE;
+  r.change.numbers = numbersOf(limits);
   return r;
 }
 
@@ -467,8 +515,10 @@ function groupsOf() {
   }
 
   const agents = [['Who', 'This film\'s agents, and those with no film']];
-  const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), stillsRow()];
-  const runs = ['run.route', 'run.provider', 'run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n));
+  // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
+  const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
+    { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow()];
+  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
 
   // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;
@@ -699,18 +749,25 @@ function drawRows(lay, part, cur) {
   fadeHead(box);
 }
 
-const picksOf = (c) => (c.kind === 'switches' ? c.switches.filter((sw) => sw.op).flatMap((sw) => ON_OFF.map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again })))
-  : [...c.options.map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })), ...(c.numbers ?? []).map((number) => ({ number, word: number.word }))]);
+// What the number keys pick on a row being changed, in order: each choice of its one setting, where it
+// has one, then On and Off of each of its switches that can be switched here, then each of its numbers.
+const picksOf = (c) => [
+  ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })),
+  ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => ON_OFF.map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again, of: sw.name }))),
+  ...(c.numbers ?? []).map((number) => ({ number, word: number.word })),
+];
 // A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.
 const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : ''}`, type: 'button', 'data-pick': String(n), onclick: () => pick(n) },
   h('span', { class: 'frame-key', text: String(n) }), h('span', { class: 'frame-label', text: word }));
 
-function numberAt(r, e, label) {
-  const i = e ? (r.change?.numbers ?? []).findIndex((x) => x.name === label) : -1;
-  if (i < 0) return null;
-  const n = r.change.numbers[i];
-  if (e.number) return e.number === n.name ? h('dd', {}, S.field) : null;
-  return h('dd', {}, h('div', { class: 'st-choices' }, choiceEl(r.change.options.length + i + 1, n.word, false)));
+// A fact that is one of the row's switches or numbers, while a row with one choice is changed: with its
+// keys and what it does under them, or the field in a number's place; null for any other.
+function ownAt(r, e, label) {
+  if (e?.number) return e.number === label ? h('dd', {}, S.field) : null;
+  if (e?.kind !== 'choice') return null;
+  const own = picksOf(r.change).map((o, i) => ({ ...o, n: i + 1 })).filter((o) => (o.of ?? o.number?.name) === label);
+  const sentence = (r.change.switches ?? []).find((sw) => sw.name === label)?.sentence;
+  return own.length ? h('dd', {}, h('div', { class: 'st-choices' }, ...own.map((o) => choiceEl(o.n, o.word, !o.number && o.v === o.now))), sentence ? h('p', { class: 'st-d-sentence', text: sentence }) : null) : null;
 }
 
 // The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
@@ -727,7 +784,7 @@ function drawDetail(lay, r) {
     else if ((!e || e.number) && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
-    if (r.sentence) kids.push(h('p', { class: 'st-d-sentence', text: r.sentence }));
+    for (const text of [r.sentence ?? []].flat()) kids.push(h('p', { class: 'st-d-sentence', text }));
     // A row with switches, while it is changed: each switch as a label and value row at the head
     // of its facts, its choice where a value stands and its sentence under that; the numbers run
     // on from one switch to the next.
@@ -739,7 +796,7 @@ function drawDetail(lay, r) {
         sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
     ]);
     const facts = (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
-    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), numberAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
+    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
   }
   box.replaceChildren(...kids);
   box.dataset.row = r?.key ?? '';

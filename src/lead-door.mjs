@@ -10,6 +10,11 @@
 // connection, so the answer is not one for its own: no two connections open at once have the same two
 // ends. The key then goes out on that same connection, so nothing that takes the port in between gets
 // it.
+//
+// The key of a connected chat, which cut0 keeps for that chat's own commands while its hooks are on
+// (agent-loop/connection.mjs), goes out in the same way: the question names the chat (&lane=), and the
+// answer is keyed with that key itself, from the file cut0 keeps it in. A chat cut0 keeps no key for gets
+// an answer too, keyed with one nobody has.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { sameText } from './own-keys.mjs';
@@ -23,9 +28,13 @@ const ANSWER_MS = 15000;
 // cut0's answer to the question: the proof for the connection it came in on, or null when the number
 // is not one the command line sends.
 // ends: the two ends of that connection as cut0 sees them, which is its socket.
-export function proofFor(leadToken, number, { localAddress, localPort, remoteAddress, remotePort }) {
+export const proofFor = (leadToken, number, ends) => signed(leadToken, 'lead', number, ends);
+const NOBODY = crypto.randomBytes(32);
+// The same for a chat: key is the one cut0 keeps for it, or null when it keeps none.
+export const proofForLane = (key, lane, number, ends) => signed(key ?? NOBODY, `lane ${lane}`, number, ends);
+function signed(key, who, number, { localAddress, localPort, remoteAddress, remotePort }) {
   if (!NUMBER.test(number ?? '')) return null;
-  return crypto.createHmac('sha256', leadToken).update(`cut0 lead\n${number}\n${localAddress}\n${localPort}\n${remoteAddress}\n${remotePort}`).digest('base64url');
+  return crypto.createHmac('sha256', key).update(`cut0 ${who}\n${number}\n${localAddress}\n${localPort}\n${remoteAddress}\n${remotePort}`).digest('base64url');
 }
 
 const fault = (code) => Object.assign(new Error(code), { code });
@@ -60,7 +69,9 @@ const parsed = (text) => { try { return JSON.parse(text); } catch { return null;
 //   older      a cut0 that does not know the question, or a program that answers like one
 //   other      another program
 //   unknown    a cut0 that does not know this key
-export async function askAsLead(api, key, { method = 'GET', route, body } = {}) {
+//
+// lane: the chat whose key it is, when it is not the lead's. waitMs: how long each of its two requests
+export async function askAsLead(api, key, { method = 'GET', route, body, lane = null, waitMs = 0 } = {}) {
   const url = URL.parse(String(api));
   if (url?.protocol !== 'http:' || !Object.hasOwn(LOOPBACK, url.hostname) || url.username || url.password) return { why: 'elsewhere' };
   const at = { hostname: url.hostname, port: Number(url.port || 80) };
@@ -68,7 +79,7 @@ export async function askAsLead(api, key, { method = 'GET', route, body } = {}) 
   try {
     const number = crypto.randomBytes(32).toString('base64url');
     let asked;
-    try { asked = await one(agent, at, { path: `${QUESTION}?n=${number}`, most: ANSWER_MAX, waitMs: ANSWER_MS }); } catch (e) {
+    try { asked = await one(agent, at, { path: `${QUESTION}?n=${number}${lane ? `&lane=${encodeURIComponent(lane)}` : ''}`, most: ANSWER_MAX, waitMs: waitMs || ANSWER_MS }); } catch (e) {
       return e.code === 'TOO_LONG' ? { why: 'other' } : { why: 'none', cause: e.code === 'NO_ANSWER' ? 'it did not answer in time' : e.code ?? e.message };
     }
     if (asked.status === 401 && /realm="cut0"/.test(asked.headers['www-authenticate'] ?? '')) return { why: 'older' };
@@ -76,9 +87,9 @@ export async function askAsLead(api, key, { method = 'GET', route, body } = {}) 
     if (typeof proof !== 'string') return { why: 'other' };
     const mine = asked.socket;
     const ends = { localAddress: mine.remoteAddress, localPort: mine.remotePort, remoteAddress: mine.localAddress, remotePort: mine.localPort };
-    if (!LOOPBACK[url.hostname].includes(ends.localAddress) || ends.localPort !== at.port || !sameText(proof, proofFor(key, number, ends))) return { why: 'unknown' };
+    if (!LOOPBACK[url.hostname].includes(ends.localAddress) || ends.localPort !== at.port || !sameText(proof, lane ? proofForLane(key, lane, number, ends) : proofFor(key, number, ends))) return { why: 'unknown' };
     const r = await one(agent, at, {
-      method, path: route, on: asked.socket, body: body === undefined ? undefined : JSON.stringify(body),
+      method, path: route, on: asked.socket, waitMs, body: body === undefined ? undefined : JSON.stringify(body),
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     }).catch((e) => (e.code === 'MOVED' ? { why: 'other' } : { why: 'none', cause: e.code ?? e.message }));
     return r.why ? r : { status: r.status, out: parsed(r.text) ?? {} };

@@ -70,8 +70,11 @@ the dollars are what it would have cost.
 - Before you start one, `GET /api/board/run-cost?project=demo` says which account, which program and
   which limit, and what your runs really cost so far: how many, the middle one and the highest. The
   reply to a started run says the same in `paid` and in its `line`, and a waiting plan says in
-  `plan.paid` what it cost and what is left for the change.
-- To set the limit of a project, in whole dollars from 1 to 100:
+  `plan.paid` what it cost and what is left for the change. Each has one line for a person in `short`.
+  On the film it stands over the ask box as soon as Tab turns it to cut0's own agent: "Claude answers,
+  on your account, at most $5".
+- To set the limit of a project, in whole dollars from 1 to 100: Settings, Runs, "Most a run may cost",
+  which shows what your runs really cost beside it, or
 
   ```text
   {"op": "setting", "project": "demo", "name": "run.cost_max_usd", "value": 10}
@@ -82,7 +85,8 @@ the dollars are what it would have cost.
 A run its limit ends keeps the versions it made, and its line says what it cost and what it was allowed.
 It cannot go on from where it stopped. To have the rest, ask again with a higher limit: the run's
 `again.body` is that request, ready to send to `POST /api/owner/run`, in the same team or talk. An Agent
-run then plans once more.
+run then plans once more. On the film, press `/` at the part it was about: `1` there is "Ask again" with
+the higher limit. A plan that used up its limit has "Go ahead" with a higher one.
 
 The 5 dollars are a choice, not a measurement: set your own once you see what your runs cost. cut0 goes
 by what the agent program itself reports at the end of a plan or a change. It gives the

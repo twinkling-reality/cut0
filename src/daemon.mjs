@@ -20,7 +20,7 @@ import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDept
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { sameText as same, keyRefusal } from './own-keys.mjs';
 import { logText } from './log-text.mjs';
-import { proofFor, QUESTION } from './lead-door.mjs';
+import { proofFor, proofForLane, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { agentLine, agentProgram } from './agent-program.mjs';
 import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.mjs';
@@ -45,6 +45,7 @@ import { createStream } from './stream.mjs';
 import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
+import { createChatKeys } from './agent-loop/chat-keys.mjs';
 import { createChats } from './chats.mjs';
 import { sendJson, attachJsonBuf, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
@@ -59,7 +60,9 @@ import { createMoments } from './moments.mjs';
 import { createCoverageViews } from './coverage.mjs';
 import { createCopiesViews } from './copies.mjs';
 import { createLedgerViews } from './ledger.mjs';
-import { createShotsViews } from './shots.mjs';
+import { createShotsViews, shotsOfVersion } from './shots.mjs';
+import { createChatView } from './chat-view.mjs';
+import { createFrames } from './frames.mjs';
 import { createExportChecksViews, runExportChecks } from './export-checks.mjs';
 import { createPeopleMomentsViews } from './people-moments.mjs';
 import { createSpeechMetaViews } from './speech-meta.mjs';
@@ -261,11 +264,12 @@ async function start(opts, hold, say = () => {}) {
   let versionResults = null;
   // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
+  let loop = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
     onStep: (...a) => meter?.step(...a),
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
-    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); } },
+    onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
     log, asItIs: opts.acceptLog === true,
   });
   unsecret = (t) => store.activity.unsecret(t);
@@ -391,13 +395,29 @@ async function start(opts, hold, say = () => {}) {
   keeps.follow(workFolders);
   // Listening to a clip's sound for an agent, once the owner says yes (listen.mjs).
   const listener = createListener({ store, binDir: opts.binDir ?? path.join(realData, 'bin'), log, ...(opts.listen ?? {}) });
-  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  // What a chat shows the person of their footage, from this Mac (chat-view.mjs).
+  const chatView = createChatView({
+    store, previews, dataDir: realData, log, api: `http://127.0.0.1:${port}`, boardOrigin, pathOf: (fd, st) => pathOf(fd, st),
+    shotsOf: (project, ref, reader) => {
+      const own = shotsOfVersion(store, project, ref, { limit: 1000 }, reader ?? undefined);
+      return workFolders.shots(project, own.version, { limit: 1000 }) ?? own;
+    },
+    ...(opts.chatNow ? { now: opts.chatNow } : {}),
+  });
+  // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
+  const frames = createFrames({ store, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
+  const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
+  loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
   const chats = createChats({ store, dataDir: realData, log });
+  // A chat's key is kept for its hooks alone, once the owner turns them on (agent-loop/chat-keys.mjs).
+  const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log });
+  chatKeys.ended();
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
-  const connect = createConnect({ store, door, chats, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
+  const connect = createConnect({ store, door, chats, keyDir: realKeys, chatKeys, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
   // The owner's own ingest (ingest/owner.mjs): a folder of footage added from the board starts the
   // ingest the lead's `cut0 ingest` starts, kept as the owner's doing.
   const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
@@ -632,6 +652,8 @@ async function start(opts, hold, say = () => {}) {
       p = url.pathname;
       // DNS rebinding: only our own loopback names.
       if (!hosts.has(String(req.headers.host || ''))) return sendJson(res, 403, { error: 'wrong host', line: `This server answers only on ${boardOrigin}.` });
+      // The one way in for another page: the view in a chat, with its ticket or its pass.
+      if (p.startsWith('/chat/')) return await chatView.http(req, res, p, { body: (most) => readBody(req, most) });
       const origin = req.headers.origin;
       if (!['GET', 'HEAD'].includes(req.method) && origin !== undefined && origin !== boardOrigin) {
         return sendJson(res, 403, { error: 'foreign origin', line: `Requests from ${origin} are refused.` });
@@ -649,7 +671,7 @@ async function start(opts, hold, say = () => {}) {
         try { msg = JSON.parse(text); } catch { return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } }); }
         const out = await handleMcp({ msg, headers: req.headers, door, ctx });
         if (out.body === undefined) { res.writeHead(out.status); return res.end(); }
-        return sendJson(res, out.status, out.body);
+        return sendJson(res, out.status, out.body, out.headers);
       }
 
       if (p === '/api/session/status') {
@@ -888,8 +910,10 @@ async function start(opts, hold, say = () => {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
+        // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
+        if (p === '/api/board/told') return sendJson(res, 200, loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return sendJson(res, 200, rulesView);
         const view = deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
@@ -955,7 +979,8 @@ async function start(opts, hold, say = () => {}) {
       // What the command line asks before it sends the lead's key: that this is the cut0 that knows it.
       if (p === QUESTION) {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-        const proof = proofFor(leadToken, url.searchParams.get('n'), req.socket);
+        const asks = url.searchParams.get('lane');
+        const proof = asks === null ? proofFor(leadToken, url.searchParams.get('n'), req.socket) : proofForLane(chatKeys.keyOf(asks), asks, url.searchParams.get('n'), req.socket);
         return proof ? sendJson(res, 200, { proof }) : sendJson(res, 400, { error: 'bad number', line: 'Ask with n, a random number of 32 bytes in base64url.' });
       }
 
@@ -975,8 +1000,17 @@ async function start(opts, hold, say = () => {}) {
           return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out);
         }
         if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, await door.read(ctx, url.searchParams.get('uri')));
-        if (p === '/api/tokens' && req.method === 'POST') return sendJson(res, 201, door.mint(ctx, await bodyOf()));
-        if (p === '/api/tokens/revoke' && req.method === 'POST') return sendJson(res, 200, door.revoke(ctx, await bodyOf()));
+        if (p === '/api/tokens' && req.method === 'POST') {
+          const made = door.mint(ctx, await bodyOf());
+          chatKeys.made(made.lane, made.token);
+          return sendJson(res, 201, made);
+        }
+        if (p === '/api/tokens/keep' && req.method === 'POST') return sendJson(res, 200, chatKeys.keep(ctx, await bodyOf()));
+        if (p === '/api/tokens/revoke' && req.method === 'POST') {
+          const out = door.revoke(ctx, await bodyOf());
+          chatKeys.ended();
+          return sendJson(res, 200, out);
+        }
         if (p === '/api/import/board' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
           const a = await bodyOf();
@@ -1083,6 +1117,7 @@ async function start(opts, hold, say = () => {}) {
     await door.bases.stop();
     claudeCode.stop();
     chats.stop();
+    loop.stop();
     await workFolders.stop();
     await ingest.stop();
     extractor.closeWorkers?.();

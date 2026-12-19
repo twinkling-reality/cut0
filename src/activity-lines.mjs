@@ -126,6 +126,9 @@ const CUT0 = {
   lane_checkpoint: () => 'Saved a checkpoint',
   lane_resume: () => 'Picked up where it left off',
   ingest: () => 'Ingested a folder',
+  turn_news: (a) => (a.wait === true ? 'Was woken by a decision of the owner\'s' : 'Heard what the owner decided'),
+  version_faults: () => 'Heard what is wrong with a version',
+  session_brief: (a) => (a.helper === true ? 'A helper was given the short brief' : 'Was given the short brief'),
   export_fcpxml: (a) => (a.base !== undefined && a.base !== null && a.base !== false && a.ranges === undefined && a.edits === undefined ? 'Listed a timeline from Final Cut'
     : `${a.dry_run === true ? 'Checked, without writing it,' : 'Exported'} a timeline version${word(a.name) ? ` named "${word(a.name, 80)}"` : ''}`),
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'

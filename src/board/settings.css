@@ -38,14 +38,15 @@
 .settings .st-d-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .settings .st-d-value { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .settings .st-d-value.absent, .settings .st-d-value.busy { color: var(--ink-3); }
-
-.settings .st-line .st-d-value > span { white-space: nowrap; }
+/* The line to paste into a chat's folder (chats.js): no word of it is broken but one longer than the
+   column, a path, which is whole all the same. */
+.settings .st-line .st-d-value > span { display: inline-block; max-width: 100%; vertical-align: top; }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .settings .st-d-said.refused { color: var(--ink); }
 .settings .st-d-sentence { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 .settings .st-facts { display: grid; grid-template-columns: minmax(72px, max-content) 1fr; column-gap: var(--gap); row-gap: 6px; width: 100%; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
-.settings .st-facts dt { color: var(--ink-3); white-space: nowrap; }
+.settings .st-facts dt { align-self: start; color: var(--ink-3); white-space: nowrap; }
 .settings .st-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .settings .st-facts dd.absent { color: var(--ink-3); }
 /* Changing a setting with fixed choices: key cap and word, as the panel draws a verdict's
@@ -61,6 +62,7 @@
    on the line its choice, its sentence or its value begins on; 8 over and under a sentence, none
    over one that stands on its name's line. */
 .settings .st-switches { align-items: baseline; }
+.settings .st-switches dt { align-self: baseline; }
 .settings .st-switches .st-d-sentence { margin: var(--row) 0; }
 .settings .st-switches .st-d-sentence:first-child { margin-top: 0; }
 /* Changing a typed value: the house field (the Library's search field) at the height of a row: the
@@ -72,6 +74,7 @@
 /* A number among the facts, with its key while the setting is changed and its field while it is
    typed: either stands on the number's line and moves no other. */
 .settings .st-facts:not(.st-switches) dd > .st-choices { margin: -2px 0; }
+.settings .st-facts:not(.st-switches) dd > .st-d-sentence { margin: var(--row) 0; }
 .settings .st-facts dd > .st-field { margin: -3px 0; }
 .settings .st-field::placeholder { color: var(--ink-3); }
 .settings .st-field:focus { background: var(--hair); }

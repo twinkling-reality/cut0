@@ -1,0 +1,254 @@
+// What the owner decided since a place in the log, as facts for an agent of one film: picks, noes, rules
+// made, changed and taken back, shots kept and let go, parts locked and unlocked, verdicts, answers,
+// comments, holds answered, and what they ask, a shot asked back with them.
+//
+// Read as the agent's own reads are (the reader of door-graph.mjs): a record of a class its key may not
+// have is not told, nor that there is one; a clip held back from agents is never named. What an agent
+// reported the owner said is told apart from what the owner did on the board, and is named as that
+// agent's report. Titles and names an agent or a file gave are in quotes, after who gave them.
+//
+// Only the owner's events are read, by the index the log has of them, so a million events of an analysis
+// between two turns cost nothing.
+import { FILM } from '../scenes.mjs';
+import { reaches } from '../levels.mjs';
+import { MEASURES, KEPT, LOCKED } from '../learning.mjs';
+import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
+
+const MOST_READ = 400;
+// A rule's words and the check that measures it are written side by side in one press.
+const BESIDE = 8;
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const PUT_BACK = /^Put back shot \d+ of b\d+, which b\d+ (?:lost|cut short)\.$/;
+// What goes first when not everything fits.
+const ORDER = ['ask', 'work', 'rule', 'no', 'pick', 'keep', 'verdict', 'answer', 'other', 'reported'];
+
+export const reachOf = (level) => (level === 'person' ? ', for every film of theirs' : level === 'identity' ? ', for every film of this brand' : level === 'outlet' ? ', for every film of this outlet' : '');
+
+// The version a pick or a no names, or null.
+export const versionPicked = (x) => [x?.id, x?.label].find((v) => /^b\d+$/.test(v ?? '')) ?? null;
+
+export function createNews({ store, graph, carries }) {
+  const { plain, quoted } = safeWords(carries);
+  const db = store.db;
+  const q = {
+    owner: db.prepare("SELECT id, time, kind, project, ref, class, payload FROM events WHERE actor_type = 'owner' AND id > ? AND id <= ? ORDER BY id LIMIT ?"),
+    any: db.prepare("SELECT id FROM events WHERE actor_type = 'owner' AND id > ? LIMIT 1"),
+    reported: db.prepare("SELECT id, event, time, project, class FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? AND event <= ? ORDER BY event LIMIT ?"),
+    reportedAny: db.prepare("SELECT 1 FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? LIMIT 1"),
+    passed: db.prepare("SELECT a.event, a.time, a.data, p.id AS post, p.title FROM answers a JOIN posts p ON p.id = a.post WHERE p.lane = ? AND p.project = ? AND a.author = 'relayed' AND a.event > ? AND a.event <= ? ORDER BY a.event LIMIT 50"),
+    check: db.prepare('SELECT * FROM checks WHERE id = ?'),
+    claim: db.prepare('SELECT author, class FROM claims WHERE id = ?'),
+    note: db.prepare('SELECT * FROM owner_words WHERE id = ?'),
+    post: db.prepare('SELECT id, lane, title, kind, data FROM posts WHERE id = ?'),
+  };
+
+  // The names used in the lines, for one look by one reader.
+  function names(project, reader) {
+    const version = (id) => {
+      const b = typeof id === 'string' ? store.getBranch(id) : null;
+      if (!b) return String(id);
+      const title = reader.seen(b.project, b.class) ? quoted(b.label, MOST_TITLE) : '';
+      return `version ${b.id}${title ? `, titled ${b.author === 'owner' ? '' : 'by an agent '}${title}` : ''}`;
+    };
+    const part = (id) => {
+      if (!id || id === FILM) return 'the whole film';
+      const s = store.sceneRow(project, id);
+      const name = s && reader.seen(project, s.class) ? quoted(s.name, MOST_TITLE) : '';
+      return `part ${id}${name ? `, named ${name}` : ''}`;
+    };
+    const clip = (c) => (reader.shown({ asset: c.asset, in_s: c.in_s ?? null, out_s: c.out_s ?? null }) ? `${round2(c.in_s)} to ${round2(c.out_s)} s of ${c.asset}` : null);
+    return { version, part, clip };
+  }
+
+  // The owner's words, as they are quoted, or ''.
+  const saying = (text) => { const t = quoted(text); return t ? ` In their words: ${t}` : ''; };
+
+  // One ruling in a few words, without who or when: what was picked, refused or set.
+  function ruling(p, say) {
+    // A version, an option of a question an agent asked, or what the owner named themself.
+    const own = (x) => (versionPicked(x) ? say.version(versionPicked(x)) : x?.id ? `option ${plain(x.id)}${x.label ? `, titled by an agent ${quoted(x.label, MOST_TITLE)}` : ''}` : quoted(x?.label, MOST_TITLE) || 'one item');
+    const on = p.decision ? ` on ${p.decision}` : '';
+    const where = p.scene && p.scene !== FILM ? `, for ${say.part(p.scene)}` : '';
+    const wide = reachOf(p.level);
+    switch (p.kind) {
+      case 'pick': return ['pick', `picked ${own(p.pick)}${on}${where}`];
+      case 'rejection': return ['no', p.scope === 'item' ? `said no to ${p.rejected.length ? listed(p.rejected.slice(0, 3).map(own)) : 'one item'}${on}${where}` : p.scope === 'kind' ? `said no to a kind of thing, ${quoted(p.kind_of, MOST_TITLE)}${where}${wide}` : `said no, as a standing rule${where}${wide}`];
+      case 'rule': return ['rule', `set a rule${where}${wide}`];
+      case 'correction': return ['rule', `corrected something${on}${where}${wide}`];
+      case 'delegation': return ['pick', `left a choice to the agents${on}${where}`];
+      case 'reversal': return ['rule', `took back ${listed(p.supersedes) || 'an earlier ruling'}`];
+      case 'question': return ['ask', `asked a question${on}${where}`];
+      case 'ask': return ['ask', `asked for something${on}${where}`];
+      default: return ['other', `left a note${on}${where}`];
+    }
+  }
+  const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
+
+  function since({ project, lane, after, upto, scope = null, scene = null, short = false }) {
+    const reader = graph.reader();
+    const say = names(project, reader);
+    const items = [];
+    const counts = { confirmed: 0, rejected: 0, parts: 0, claimsAt: null, partsAt: null };
+    const rows = q.owner.all(after, upto, MOST_READ + 1);
+    const more = rows.length > MOST_READ;
+    // Whether a part is one this lane works on, or one around it.
+    const near = scope?.scenes ? new Set([...scope.scenes, ...(scope.scene ? store.scenesAround?.(project, scope.scene) ?? [] : [])]) : null;
+    const mine = (id) => !near || !id || id === FILM || near.has(id);
+    const add = (group, ref, event, text) => items.push({ group, ref, event, text });
+    const rulesTold = new Map(); // a rule's words: the event that wrote them
+    let openAsks = null;
+
+    for (const e of rows.slice(0, MOST_READ)) {
+      const p = parse(e.payload) ?? {};
+      const at = `${clock(e.time)}: the owner`;
+      const here = e.project === project;
+      switch (e.kind) {
+        case 'precedent': {
+          const t = store.getPrecedent(e.ref);
+          if (!t || !reader.seen(t.project, t.class) || !['standing', 'open'].includes(t.status)) break;
+          if (!here && !((t.level ?? 'work') !== 'work' && reaches(db, project, { ...t, project: t.project }))) break;
+          // One that takes back only what was never told says nothing.
+          if (t.kind === 'reversal' && t.supersedes.every((id) => Number(id.slice(1)) > after)) break;
+          const [group, what] = ruling(t, say);
+          if (!mine(t.scene) || (short && !['rule', 'no'].includes(group))) break;
+          add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`);
+          if (t.words) rulesTold.set(plain(t.words.text).toLowerCase(), e.id);
+          break;
+        }
+        case 'check': {
+          const c = q.check.get(p.retire ?? e.ref);
+          if (!c || (!here && !reaches(db, project, { level: c.level, project: c.project, identity: c.identity, outlet: c.outlet }))) break;
+          const d = { ...(parse(c.data) ?? {}), ...((parse(c.data) ?? {}).condition ?? {}) };
+          const kept = c.measure === KEPT;
+          const locked = c.measure === LOCKED;
+          const gone = p.retire !== undefined;
+          if (gone ? c.event > after : c.status !== 'standing') break;
+          const text = d.text && (d.words_class !== 'P' || reader.seen(c.project, 'P')) ? saying(d.text) : '';
+          if (kept || locked) {
+            if (!here || !mine(d.scene)) break;
+            const span = kept ? say.clip({ asset: d.asset, in_s: d.in_s, out_s: d.out_s }) ?? 'a shot of a clip they hold back from agents' : null;
+            if (kept) add('keep', c.id, e.id, gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${d.scene ? `in ${say.part(d.scene)}` : 'anywhere in the film'}.${text}`);
+            else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`);
+            break;
+          }
+          const says = plain(MEASURES[c.measure]?.says(d.condition ?? {}) ?? c.measure);
+          const from = c.precedent ? store.getPrecedent(c.precedent) : null;
+          if (from && !reader.seen(from.project, from.class)) break;
+          const beside = items.find((x) => x.group === 'rule' && Math.abs(e.id - x.event) <= BESIDE && (gone ? / took back /.test(x.text) : true)
+            && (gone || (from && x.ref === from.id) || (d.text && rulesTold.get(plain(d.text).toLowerCase()) === x.event)));
+          if (beside) { if (!gone && !beside.text.toLowerCase().includes(`"${says.toLowerCase()}"`)) beside.text += ` cut0 measures it as: ${says}.`; break; }
+          add('rule', c.id, e.id, gone ? `${c.id}, ${at} dropped a rule: ${says}.` : `${c.id}, ${at} set a rule cut0 measures${reachOf(c.level)}: ${says}.${text}`);
+          break;
+        }
+        case 'lift': {
+          const t = p.declined ? null : store.getPrecedent(p.precedent);
+          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || t.event > after || !reaches(db, project, t)) break;
+          add('rule', t.id, e.id, `${t.id}, ${at} made an earlier ruling reach further${reachOf(p.level)}.${wordsOf(t)}`);
+          break;
+        }
+        case 'override':
+          if (here && p.rule && p.retire === undefined) add('rule', p.rule, e.id, `${p.rule}, ${at} set this rule aside in this film.${saying(p.reason)}`);
+          break;
+        case 'verdict':
+          if (!here || short) break;
+          if (/^b\d+$/.test(e.ref ?? '')) {
+            const b = store.getBranch(e.ref);
+            if (b && reader.seen(b.project, e.class) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`);
+          } else {
+            const c = q.claim.get(e.ref);
+            if (c?.author === lane && reader.seen(project, e.class)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; }
+          }
+          break;
+        case 'version_state': {
+          const b = p.verdict === undefined || short || !here ? null : store.getBranch(e.ref);
+          if (!b || !reader.seen(b.project, e.class) || !mine(b.scene)) break;
+          add('verdict', b.id, e.id, p.verdict === null ? `${b.id}, ${at} took back their verdict on ${say.version(b.id)}.` : `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict.status ?? p.verdict, 40)}.${saying(p.verdict.text)}`);
+          break;
+        }
+        case 'version_hold': {
+          const b = short || !here ? null : store.getBranch(e.ref);
+          if (!b || !reader.seen(b.project, e.class) || !mine(b.scene)) break;
+          const did = { answer: 'answered what held', lift: 'lets go ahead', decline: 'turned down the held' }[p.action] ?? 'changed the hold of';
+          add('answer', b.id, e.id, `${b.id}, ${at} ${did} ${say.version(b.id)}${p.option ? `, with option ${plain(p.option)}` : ''}.${saying(p.text)}`);
+          break;
+        }
+        case 'agent_ask': {
+          if (!here || short) break;
+          if (p.take_back) {
+            if (Number(String(p.take_back).slice(1)) <= after && (!p.lane || p.lane === lane)) add('ask', p.take_back, e.id, `${p.take_back}, ${at} took this ask back.`);
+            break;
+          }
+          openAsks ??= new Map(graph.openAsks(project, { lane, scene }).map((a) => [a.id, a]));
+          const a = openAsks.get(e.ref);
+          if (a) add('ask', a.id, e.id, asking(a, say, `${a.id}, ${at}`));
+          break;
+        }
+        case 'answer':
+        case 'comment': {
+          if (!here || short) break;
+          const post = q.post.get(e.ref);
+          if (post?.lane !== lane) break;
+          const opt = p.option !== undefined ? ` with option ${plain(p.option)}` : p.yes !== undefined ? ` with ${p.yes ? 'yes' : 'no'}` : p.state ? ` with step ${Number(p.step) + 1} ${plain(p.state)}` : '';
+          add('answer', post.id, e.id, `${post.id}, ${at} ${e.kind === 'answer' ? `answered your post${opt}` : 'wrote on your post'} (your title: ${quoted(post.title, MOST_TITLE)}).${saying(p.text)}`);
+          break;
+        }
+        case 'owner_words': {
+          const n = here && !short ? q.note.get(e.ref) : null;
+          if (!n || !reader.seen(project, n.class) || (n.asset && !reader.shown({ asset: n.asset, in_s: n.in_s, out_s: n.out_s }))) break;
+          add('other', n.id, e.id, `${n.id}, ${at} wrote a note${n.asset ? ` on ${n.in_s === null ? n.asset : say.clip(n)}` : ''}.${saying(n.text)}`);
+          break;
+        }
+        case 'scene_work':
+          if (here && e.ref === lane) add('work', e.ref, e.id, `${clock(e.time)}: the owner gave you ${p.scene ? say.part(p.scene) : p.thread ? `the thread ${p.thread}` : 'the whole film'} to work on.`);
+          break;
+        case 'project_premise':
+          if (here && !short && reader.seen(project, e.class) && p.premise) add('other', project, e.id, `${clock(e.time)}: the owner set what the film is about.${saying(p.premise)}`);
+          break;
+        case 'scene':
+          if (here && !short) { counts.parts++; counts.partsAt = e; }
+          break;
+        default:
+      }
+    }
+    if (counts.claimsAt) {
+      const { confirmed, rejected, claimsAt: e } = counts;
+      add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`);
+    }
+    if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`);
+
+    // What agents reported the owner said, never as the owner's own act.
+    for (const r of q.reported.all(project, after, upto, 50)) {
+      const t = reader.seen(r.project, r.class) ? store.getPrecedent(r.id) : null;
+      if (!t || t.relayed_by === lane || !['standing', 'open'].includes(t.status) || !mine(t.scene)) continue;
+      const [group, what] = ruling(t, say);
+      if (short && !['rule', 'no'].includes(group)) continue;
+      add('reported', t.id, r.event, `${t.id}, ${clock(t.time)}: the agent ${plain(t.relayed_by ?? 'of another chat')} reports that the owner ${what}. Its report${t.words ? ` reads ${quoted(t.words.text)}` : ' gives no words'}; the owner has not confirmed it on the board.`);
+    }
+    if (!short) {
+      for (const r of q.passed.all(lane, project, after, upto)) {
+        const p = parse(r.data) ?? {};
+        if (p.relayed_by === lane) continue;
+        add('reported', r.post, r.event, `${r.post}, ${clock(r.time)}: the agent ${plain(p.relayed_by ?? 'of another chat')} reports an answer of the owner's to your post${p.option !== undefined ? `, option ${plain(p.option)}` : ''}${p.text ? `, as ${quoted(p.text)}` : ''}; the owner has not confirmed it on the board.`);
+      }
+    }
+    items.sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group) || b.event - a.event);
+    return { items, more };
+  }
+
+  // An open ask of the owner's, with how it is answered.
+  function asking(a, say, head) {
+    const s = a.shot_back;
+    const where = a.scene && a.scene !== FILM ? ` about ${say.part(a.scene)}` : a.branch && !s ? ` about ${say.version(a.branch)}` : '';
+    if (!s) return `${head} asks${where}: ${quoted(a.text)} An answer names it: answers_asks ["${a.id}"] in propose or board_post.`;
+    const own = PUT_BACK.test(a.text) ? '' : saying(a.text);
+    if (!s.clip) return `${head} asks for a shot back, of a clip they hold back from agents now.${own}`;
+    const { version: lost, after_shot: at } = s.lost_in;
+    return `${head} asks for a shot back, whole: ${round2(s.in_s)} to ${round2(s.out_s)} s of ${s.clip}, which was shot ${s.stood.shot} of ${s.stood.version}; ${lost} ${s.state === 'gone' ? 'lost it' : 'cut it short'}${at === null || at === undefined ? '' : at ? ` (it stood after what is now shot ${at})` : ' (it stood first)'}.${own} It is answered when a version plays the shot.`;
+  }
+
+  return {
+    since, names, ruling, asking, wordsOf, saying,
+    // Whether anything of the owner's, or reported of them, came after a place: two looks at an index.
+    any: (project, after) => !!q.any.get(after) || !!q.reportedAny.get(project, after),
+  };
+}
