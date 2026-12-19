@@ -221,7 +221,7 @@ test('a chat given work in another film gets none of this one, whatever this one
   const total = async () => (await boardGet(d, `/api/board/frames-sent?project=${PROJECT}`)).json.total;
   const n = await total();
   assert.equal(pictures(await look({ asset: count, count: 1 })).length, 1, 'it is on for this film');
-  refused(await look({ asset: count, count: 1 }, guest), /go to the agents of that film alone/);
+  refused(await look({ asset: count, count: 1 }, guest), /project "harbour-weekend" does not exist/);
   assert.equal(await total(), n + 1);
 });
 

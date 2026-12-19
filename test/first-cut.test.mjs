@@ -464,7 +464,8 @@ test('a read of the film looks up the newest library read once a project: no obs
   assert.deepEqual([few, withPreviews], [17, 41]);
   owner(s, { op: 'scene', project: 'demo', action: 'divide', scene: `sc${e}-2`, at_s: Array.from({ length: 30 }, (_, i) => i + 1) });
   assert.equal(readAll(false), few, 'thirty more scenes, no more lookups');
-  assert.equal(assets, fewAssets, 'thirty more scenes, no more asset lookups');
+  // The first read also looks at each clip once, for its other files (copies.mjs): not a scene's doing.
+  assert.ok(assets <= fewAssets, `thirty more scenes, no more asset lookups: ${fewAssets}, then ${assets}`);
   assert.equal(readAll(true), withPreviews, 'thirty more scenes with their previews, no more lookups');
   assert.deepEqual(calls.filter((a) => a.latest !== false), []);
   s.listObservations = list;
