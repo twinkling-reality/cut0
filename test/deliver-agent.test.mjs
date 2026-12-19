@@ -78,9 +78,10 @@ test('it takes the export scope, and a chat bound to one film has that film alon
   assert.equal(minted.status, 201, minted.text);
   assert.equal((await ask('settle', 'status', {}, minted.json.token)).json.status, 'made');
   for (const action of ['make', 'status']) {
+    // Another film is answered as one that is not there.
     const r = await ask('asked', action, {}, minted.json.token);
-    assert.equal(r.status, 403, r.text);
-    assert.ok(!r.text.includes('Harbour'));
+    const none = await ask('nowhere', action, {}, minted.json.token);
+    assert.deepEqual([r.status, r.text], [404, none.text.replaceAll('nowhere', 'asked')]);
   }
 });
 
