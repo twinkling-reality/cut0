@@ -1,4 +1,5 @@
 // After a data folder was moved, every command looks in the key folder that goes with it: before the
+// first start there it still knows on which port that cut0 last was, and after it finds the new one. A
 // copy does not talk to the cut0 of the folder it was copied from. The commands run as a person types
 // them, with a home folder made here and with the usual port shut to them.
 import { test } from 'node:test';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { makeMedia, startTestDaemon, ROOT } from './helpers.mjs';
-import { CLI, OWN_PORT } from './service-made.mjs';
+import { CLI } from './service-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { freePort } from './free-port.mjs';
 import { listBackups } from '../src/backup.mjs';
@@ -35,10 +36,11 @@ test('a moved data folder: status, backup and ingest find its cut0 before and af
   await d.stop();
   fs.renameSync(w.at('data'), w.at('elsewhere'));
   const commands = [['status'], ['backup'], ['ingest', '--project', 'my-film', '--folder', w.at('footage')]].map((c) => [...c, '--data', w.at('elsewhere')]);
+  // Not started in its new place yet: nothing is asked, and they say how to start it on its last port.
   for (const c of commands) {
     const r = await w.cut0(...c);
     assert.equal(r.code, 1, r.all);
-    assert.match(r.stderr, new RegExp(`cannot reach cut0 at http://127\\.0\\.0\\.1:${one}: it is not running\\. Start it: CUT0_PORT=${one} CUT0_DATA=`), c[0]);
+    assert.match(r.stderr, new RegExp(`^No cut0 runs on the data folder ${w.at('elsewhere')}, so nothing was asked\\. Start it: CUT0_PORT=${one} CUT0_DATA=${w.at('elsewhere')} zsh`), c[0]);
   }
   for (const port of [two, await freePort()]) {
     d = await w.start('elsewhere', port);
@@ -68,7 +70,7 @@ test('a copy that was never started does not talk to the cut0 of the folder it w
   try {
     const r = await w.cut0('backup', '--data', w.at('copy'));
     assert.equal(r.code, 1, r.all);
-    assert.match(r.stderr, new RegExp(`cannot reach cut0 at http://127\\.0\\.0\\.1:${OWN_PORT}: it is not running`), 'it asks the usual port, not the other folder\'s cut0');
+    assert.match(r.stderr, new RegExp(`^No cut0 runs on the data folder ${w.at('copy')}, so nothing was asked\\. Start it: CUT0_DATA=${w.at('copy')} zsh`), 'it asks no other cut0, and does not name the first one\'s port');
     assert.deepEqual(listBackups(w.at('data', 'backups')), []);
     const copy = await w.start('copy', two);
     try {
