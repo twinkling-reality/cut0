@@ -161,7 +161,7 @@ function found(answers, kept = null) {
   return out;
 }
 const report = (words) => [...words].sort().map(([w, at]) => `${w}: ${at.slice(0, 3).join('  ')}`);
-const timeless = (text) => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load)":[\d.]+/g, '"$1":0');
+const timeless = (text) => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0');
 function apart(one, other) {
   const a = timeless(one), b = timeless(other);
   if (a === b) return null;

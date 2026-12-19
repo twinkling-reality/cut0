@@ -2,10 +2,10 @@
 // starts the ingest the lead's command line starts, answers at once, and the folders read says how
 // far the folder is from start to finish, or what went wrong. Every folder, clip and name here is
 // made up, in temp folders: test patterns and tones made with ffmpeg as the other ingest tests
+// make them. No network, no provider. Every port is the Mac's own free one.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, forged, tool, mint, waitFor, ROOT } from './helpers.mjs';
@@ -66,19 +66,7 @@ const quiet = (project) => waitFor(() => d.store.jobSummary(project).idle, { tim
 // The jobs of a project by kind and the kind of thing each is on.
 const kindsOf = (project) => d.store.listJobs({ project, limit: 5000 }).map((j) => `${j.kind} ${j.kind === 'scan' ? 'folder' : d.store.getAsset(j.ref)?.type}`).sort();
 
-let nextPort = 4900;
-async function freePort() {
-  for (let port = nextPort; port < 5000; port++) {
-    const free = await new Promise((resolve) => {
-      const s = net.createServer();
-      s.once('error', () => resolve(false));
-      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
-    });
-    if (free) { nextPort = port + 1; return port; }
-  }
-  throw new Error('no free port from 4900 to 4999');
-}
-const daemonFrom = async (name, opts) => startTestDaemon(name, { port: await freePort(), ...opts });
+const daemonFrom = async (name, opts) => startTestDaemon(name, { ...opts });
 const QUIET = { fcpWatch: false, fcpBases: false, claudeCode: false, workFolders: false, backup: false };
 
 before(async () => {

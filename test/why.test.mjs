@@ -2,10 +2,10 @@
 // built, a closed folder, a closed folder inside one, a damaged file, a file that went and a kind cut0
 // does not read, each as the owner and the status command read it, then each put right and tried again
 // with no finished work done twice. The tools are taken away from a PATH made here (made-tools.mjs);
+// every folder, clip and name is made up, in temp folders. No network, no provider. Every port is the Mac's own free one.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, tool, ROOT } from './helpers.mjs';
@@ -26,15 +26,8 @@ const print = console.log;
 const ok = (r, status = 201) => { assert.equal(r.status, status, `${r.status} ${r.text}`); return r.json; };
 const fresh = () => d.ingest.needs.look({ maxAge: 0 });
 
-async function freePort() {
-  for (let port = 4960; port < 5000; port++) {
-    const free = await new Promise((resolve) => { const s = net.createServer().once('error', () => resolve(false)).once('listening', () => s.close(() => resolve(true))).listen(port, '127.0.0.1'); });
-    if (free) return port;
-  }
-  throw new Error('no free port from 4960 up');
-}
 const start = async (more = {}) => startTestDaemon('why', {
-  dataDir: data, binDir: path.join(data, 'bin'), port: await freePort(), doctor: t.doctor, claudeProjects: path.join(dir, 'no-chats'),
+  dataDir: data, binDir: path.join(data, 'bin'), doctor: t.doctor, claudeProjects: path.join(dir, 'no-chats'),
   pressure: async () => 1, quiet: false, ...more,
 });
 

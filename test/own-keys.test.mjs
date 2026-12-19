@@ -19,7 +19,7 @@ let link;
 const made = { how: 'script', basis: 'judged', rough: true, silent: false, unseen: 'a test pattern' };
 before(async () => {
   dir = tempDir('own-keys');
-  d = await startTestDaemon('own-keys', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'no-chats'), workFolders: false, workFoldersSettleMs: 0 });
+  d = await startTestDaemon('own-keys', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'no-chats'), claudeCode: false, workFolders: false, workFoldersSettleMs: 0 });
   fs.mkdirSync(path.join(dir, 'footage'));
   assert.equal((await tool(d, d.leadToken, 'ingest', { project: 'film', folder: path.join(dir, 'footage'), title: 'The film' })).status, 200);
   tok = await mint(d, 'lane-a');
