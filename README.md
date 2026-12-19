@@ -1,47 +1,37 @@
 # cut0
 
-cut0 is a local daemon for macOS that keeps the memory of a video project: the footage as assets
-with content ids, what local analysis measured in it, what agents propose, and what the owner
-decided. Agents read and add to it over MCP. The owner answers on a review board. Edits leave as
-FCPXML for Final Cut Pro.
+**The storytelling layer for AI video editing.** cut0 breaks down your footage and your agents build
+versions. You shape the story and learn the techniques behind it.
 
-Footage is analysed on the owner's Mac. Agents get what cut0 found and `cut0://` addresses, never the
-footage, a frame of it or a file path. What is said in a clip goes to them, and small stills of it to
-Claude, only if the owner turns that on.
+cut0 sits between the agents you already use and the editor you finish in. Your agents go through the
+footage and build versions of each part of the film. In cut0 you see those versions side by side, with
+what changed, the reason and the technique behind it, and you choose. It runs on your Mac, opens in your
+browser, and the film goes on to Final Cut Pro.
 
-## Features
+## What you do with it
 
-- **MCP server.** Agents find, read and propose through one set of tools, over MCP or a JSON API.
-- **Event log.** One append-only SQLite log, chained with HMAC-SHA256 and checked at every start.
-- **Media ingest.** Proxies a browser can play, then loudness, motion, held frames, sound events,
-  speech to text, Vision labels and moments, in background jobs.
-- **Search.** The owner's search over moments in the footage, ranked and grouped per asset.
-- **Music analysis.** A song's tempo, beats, downbeats, sections, stops, lifts and drops, measured
-  on the Mac, for cuts to land on.
-- **Frame lookup.** A screenshot or one frame to the clip, the source time and where the film uses
-  it.
-- **Previews.** Short MP4 clips of a range, a before and after, two ranges side by side, or 2 to 4
-  options of the same moment played together in a grid.
-- **FCPXML export.** Ranges in order as FCPXML 1.14, on each media's own frame grid.
-- **Final Cut library connector.** Reads a copy of a library's newest backup and turns the changes
-  between reads into observed steps.
-- **Decision log and precedents.** Decisions put to the owner, and the owner's picks, noes and
-  rules, each with its scope, pushed to agents when they work on that scene.
-- **Checks.** Rules a detector can measure, run on every proposal of ranges and every export.
-- **Levels.** Rules and precedents at the level of a person, a brand, an outlet or one work.
-- **Owner passkeys.** WebAuthn signatures on owner actions, with recovery codes.
-- **Activity log.** Every agent call, with what it changed, and Claude Code sessions as read-only
-  lanes.
-- **Ask and Agent runs.** The owner asks in plain words; the agent answers, or plans a change that
-  arrives as a new FCPXML version.
-- **Agent roles.** Each role an agent is given keeps a mark and a history of its work.
-- **Backups.** A nightly copy of the database, the newest seven kept.
+- **Find the moment.** Search your footage by what is seen or said, and play it there.
+- **Compare every version.** Each part of the film has its versions beside it, each with its reason. Play
+  them, keep a shot, choose one, or ask for another in your own words.
+- **Learn the technique.** cut0 names the editing techniques it finds in your film and shows each place, so
+  next time you can ask for it.
+- **See who and what is in the film.** For how long each person, thing and place is seen, and what has not
+  been used yet.
+- **Catch what slipped through.** Footage used twice, a cut in the middle of a word, music over speech, a
+  jump in level.
+- **Set the rules.** What you decide once is told to your agents, and what can be measured is checked on every
+  version after that.
 
-## Requirements
+## What your agents do with it
 
-- macOS 26 with Xcode or the Command Line Tools (`swiftc`), for the Apple frameworks.
-- Node.js 24 or later. cut0 uses only Node's built-in modules: there is nothing to install.
-- `ffmpeg` and `ffprobe` on your `PATH`.
+cut0 works with any agent that connects over MCP. They search the footage, save versions with a reason, ask
+you questions, and hear what you chose and wrote. A version with a fault is told to the agent as it saves it.
+When there is something worth looking at, the agent gives you a link that opens it.
+
+Footage is analysed on your Mac. Agents get what cut0 found and `cut0://` addresses, never the footage, a
+frame of it or a file path. What is said in a clip goes to them, and small stills of it to Claude, only if
+you turn that on. A clip you hold back is told to no agent
+([what leaves the Mac, and what does not](docs/explanation/security.md)).
 
 ## Quick start
 
@@ -79,6 +69,26 @@ terminal. If the film is in Final Cut Pro already, `import-fcp` reads its librar
 its projects in order.
 
 The [tutorial](docs/getting-started.md) goes through each step.
+
+## Requirements
+
+- macOS 26 with Xcode or the Command Line Tools (`swiftc`), for the Apple frameworks. Tried on Apple silicon
+  only.
+- Node.js 24 or later. cut0 uses only Node's built-in modules: there is nothing to install.
+- `ffmpeg` and `ffprobe` on your `PATH`.
+
+## How it is built
+
+- One local daemon in Node.js with no packages to install, and Apple's own frameworks for what is seen and
+  heard.
+- One append-only log in SQLite, chained with HMAC-SHA256 and checked at every start, with a backup every
+  night.
+- An MCP server and a JSON API for agents, each with a key of its own and what it may do.
+- FCPXML 1.14 for Final Cut Pro, at the film's own frame rate, and a read of the library that
+  changes nothing in it.
+- A passkey on what only you may do, if you want one.
+
+[How cut0 works](docs/explanation/architecture.md) has the rest.
 
 ## Documentation
 
