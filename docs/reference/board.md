@@ -17,7 +17,7 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 | Library | Every clip, in groups: what is seen, who is in it, what is said, when and where it was taken, and what the film uses. A field searches what is seen or said. The chosen clip stands large, with its moments and facts. |
 | Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
 | Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
-| Techniques | The editing techniques cut0 knows, those found in the footage first, each with examples from it. And the film's own rules, with those agents suggest. |
+| Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with the number of places. Then those that only other versions have. The chosen one says what cut0 measured there and what it does to the viewer. And the film's own rules, with those agents suggest. |
 | Agents | What waits for the owner, then each agent: what it works on and the steps it took. |
 | Settings | The film's title and premise, what agents may do, what runs may cost, the footage and the connections. |
 
@@ -30,6 +30,15 @@ The words under a version say how it stands, and a tick marks the one in the fil
 `Return` opens the shots of the version in hand, or of what the part plays. This is a place inside Film:
 every shot as a picture, the film's parts with their versions at the left, and the shots a version lost
 beside those it has. `Esc` goes back to the film.
+
+## Techniques in the film
+
+`Space` plays the shot a technique stands on, in its version and with its sound; a J-cut starts where the
+sound of it comes in. `Return` goes through its places, the film's first. With nothing cut yet, the view
+shows the techniques found in the footage.
+
+A technique that stands nowhere in the film is not listed. `S` opens the search, which finds it by its
+name, by another name it has, or by what it is.
 
 ## The film as a file
 
@@ -62,6 +71,7 @@ beside those it has. `Esc` goes back to the film.
 | Name a person or a clip | `R` in Library or Breakdown | `name_person`, `asset_label` |
 | Close, verify or reopen a note | `A`, `V` or `O` in Review | `note_status`, `note_verify`, `note_reopen` |
 | Say a finding is fine as it is, or bring it back | `F` in Review | `finding_fine` |
+| Ask for a technique in another place | `/` in Techniques | `ask_agent` |
 | Make, change or drop a rule | `N` in Techniques, or `Return` on the rule | `rule` |
 | Change a setting | `Return` on it in Settings | `setting` and the settings' own ops |
 

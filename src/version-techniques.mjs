@@ -165,10 +165,10 @@ function fileSheet({ store, ctx, film, v, signals = null, movieFps = null }) {
   const { times } = filmTimes(list, place);
   const ids = new Set(list.map((s) => s.asset).filter(Boolean));
   const { clipOf, copiesOf } = copiesFor(store, v.project, ids);
-  const takenAt = store.db.prepare("SELECT value FROM observations WHERE asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1");
+  const takenAt = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1");
   const takenOf = (id) => {
     let t = null;
-    try { t = JSON.parse(takenAt.get(id)?.value ?? 'null')?.time ?? null; } catch { /* one that cannot be read says nothing */ }
+    try { t = JSON.parse(takenAt.get(v.project, id)?.value ?? 'null')?.time ?? null; } catch { /* one that cannot be read says nothing */ }
     const ms = Date.parse(t ?? ctx.assetOf(id)?.taken ?? '');
     return Number.isFinite(ms) ? ms / 1000 : null;
   };

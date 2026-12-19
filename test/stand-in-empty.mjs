@@ -11,6 +11,7 @@
 //   coverage                    Settings' share of each analysed layer
 //   stills-sent                 Settings' stills of clips that went to Claude (none, and off)
 //   work-folders                Settings' folders followed for versions (none followed)
+//   techniques                  where each technique stands (nothing cut yet)
 //   rules                       Techniques' rules of his and what waits for his answer (none)
 //   chats                       Settings' chats connected to the film (none connected)
 //   told                        Settings' what each chat was told (nothing)
@@ -37,6 +38,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/coverage': { layers: {} },
   '/api/board/stills-sent': { on: false, stills: 0, clips: 0, cost_usd: 0, last: null, max_px: 768, cap_usd: 60 },
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
+  '/api/board/techniques': { project: 'film', film: [], other: [], versions: 0, line: 'No technique was found yet.' },
   '/api/board/rules': { rules: [], suggested: [], waiting: { waiting: 0, since: null, next: null }, line: '0 standing rules; 0 suggestions waiting.' },
   '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },
   '/api/board/told': { decisions: [], chats: [] },

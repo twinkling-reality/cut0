@@ -51,6 +51,8 @@ and their places, `trans_out`, `speed`, `scale` and `titles`. See
   had them together." Against the version it was made from: "The version before had them together." Only
   where both versions settle it, so never for a technique cut0 cannot say is not there: a cutaway, a hit
   point, a punch-in, a time-lapse, a speed ramp, a freeze frame.
+- `/api/board/techniques`: where each technique stands in the film and in its other versions, which is
+  what the Techniques view shows. See below.
 - `/api/board/explain`: each method of a part says whether cut0 found it (`measured`), where first and
   how often.
 - An ask that names a technique ("J-cut here") reaches the agent with what it means, the shot it points
@@ -68,6 +70,25 @@ storyboard starts there; the shot stays the one in hand until its own picture co
 The movie cut0 makes of a followed version plays `sound_in` and `sound_out` as the file gives them, so a
 J-cut that is named is also heard. The file for Final Cut Pro of that version (`export_fcpxml` with its
 `version` alone) has them too.
+
+## Where each stands in the film
+
+`GET /api/board/techniques?project=` gives `film`, the techniques in the versions the film is made of, and
+`other`, those in its other versions. For each: `concept`, `count` and its `places` (at most 60). A place
+is the version and its part, the number of the shot there (`shots`, first and last, for one that takes
+several), the clip and what is used of it, and when it plays.
+
+A place says where it comes from. `measured: true` with `line` is what cut0 found. `measured: false` with
+`said` is what an agent called the shot in its work file or on its version, in its own words. Measured
+places come first, and a technique both found and named on a shot counts once, as found.
+
+- The film is the version picked for each part, as it was picked, and the newest where none is picked.
+- The same moment of a clip counts once, however many versions use it: in the film if it is there, else in
+  the newest version.
+- Moves of the camera (push-in, pull-back, pan and tilt) come from the analysis of the clips. They count
+  from 2 s inside the shot, and a camera held by hand only where the picture moves a lot and in many
+  directions. They stand last.
+- A hard cut is not listed.
 
 ## How often it is wrong
 

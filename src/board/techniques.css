@@ -8,6 +8,11 @@
 /* The top line is the frame's (frame.js): the film's name, how many techniques pale. */
 .techniques .tq-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* The one field, as the Library's, its key at its end until he is in it. */
+.techniques .tq-search > .field { width: 100%; }
+.techniques .tq-search > .frame-key { position: absolute; right: 5px; top: 5px; background: var(--page); color: var(--ink-3); pointer-events: none; }
+.techniques .tq-search > .field:focus + .frame-key, .techniques .tq-search > .field:not(:placeholder-shown) + .frame-key { display: none; }
+
 /* The left list is groups.js's (board.css). A technique with no picture is a line in the middle,
    under the heading of its kind: the label style; a line one row, its band reaching 8 past its words
    on each side (board.css .chosen-band). */
@@ -15,6 +20,8 @@
 .techniques .tq-col > .tq-kind:first-child { margin-top: 0; }
 .techniques .tq-line { display: flex; align-items: center; flex: none; gap: var(--row); width: calc(100% + 16px); height: 24px; margin-left: -8px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
 .techniques .tq-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.techniques .tq-line-count { flex: none; color: var(--ink-3); font-size: var(--label-size); font-weight: 400; font-variant-numeric: tabular-nums; }
+.techniques .tq-uncounted .tq-line-count { display: none; }
 .techniques .tq-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
 /* The middle: the open group's techniques, each picture a squircle at its clip's shape with its
@@ -35,11 +42,14 @@
 @supports (corner-shape: squircle) { .techniques .tq-pic, .techniques .tq-large, .techniques .tq-moment, .techniques .tq-img, .techniques .tq-video { corner-shape: squircle; } }
 /* A technique's name under its picture: whole, in two lines when it is wider than its place (its
    row is then a line higher, techniques.js), an ellipsis only past two. */
-.techniques .tq-cell-name { position: absolute; left: 0; right: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); }
+.techniques .tq-cell-words { position: absolute; left: 0; right: 0; }
+.techniques .tq-cell-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); }
 .techniques .tq-cell.chosen .tq-cell-name { color: var(--ink); }
 .techniques .tq-cell-name.left { text-align: left; }
+/* Under the name, pale: in how many places it stands. */
+.techniques .tq-cell-count { display: block; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Where a name's width in one line is measured. */
-.techniques .tq-measure { visibility: hidden; left: -10000px; right: auto; top: 0; display: block; white-space: pre; }
+.techniques .tq-measure { position: absolute; visibility: hidden; left: -10000px; right: auto; top: 0; display: block; white-space: pre; }
 /* The pointer over a technique not chosen: its picture's corner marks at low strength; over an
    example not in hand, its underline at low strength. Pressed, either gives a little (scale 0.97).
    None of it moves with Reduce motion. */
@@ -92,6 +102,8 @@
 .techniques .tq-words { display: flex; flex-direction: column; overflow: hidden; }
 .techniques .tq-name { flex: none; margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 .techniques .tq-def { flex: none; margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.techniques .tq-def.tq-here { margin-top: 2px; color: var(--ink); }
+.techniques .tq-def.tq-made { color: var(--ink-3); }
 .techniques .tq-strip { display: flex; flex: none; flex-wrap: nowrap; gap: 6px; margin-top: var(--gap); padding-bottom: 6px; overflow: hidden; }
 .techniques .tq-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
 .techniques .tq-moment:not(.pic-empty) { background: none; }
@@ -105,6 +117,12 @@
 .techniques .tq-under[hidden] { display: none; }
 /* A rule's own words and the words of his it quotes stand whole; every other value is one line. */
 .techniques .tq-name.tq-long, .techniques .tq-rows dd.tq-long { white-space: normal; overflow-wrap: anywhere; }
+
+/* The panel that asks for a technique (chapters-ask.js, its look in chapters.css) in the right box; why an
+   ask was refused is read whole. */
+.techniques .tq-ask { inset: 0; pointer-events: none; }
+.techniques .tq-ask .chapter-ask { pointer-events: auto; }
+.techniques .tq-ask .ask-by { white-space: normal; overflow: visible; }
 
 
 .techniques .tq-panel { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--page); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); }

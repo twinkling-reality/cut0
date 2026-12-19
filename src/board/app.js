@@ -3,7 +3,7 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { opens, opensBy, back, away, reloads, sheet } from './live.js';
-import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade } from './model.js';
+import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf } from './model.js';
 import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
@@ -925,7 +925,7 @@ const VIEWS = {
   breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
-  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
+  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, nameOf: (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
   agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, waiting: waitingRows, go: goKey, closed: draw }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); } }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
