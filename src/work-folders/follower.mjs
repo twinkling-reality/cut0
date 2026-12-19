@@ -978,7 +978,7 @@ export function createWorkFolders({
     const problems = [];
     for (const [folder, sw] of switches.folders) {
       if (!sw.on || !mine(sw.project)) continue;
-      if (folderProblems.has(folder)) problems.push({ id: null, folder, project: sw.project, file: null, reason: FOLDER_PROBLEM[folderProblems.get(folder)] });
+      if (folderProblems.has(folder)) problems.push({ id: null, folder, project: sw.project, file: null, kind: folderProblems.get(folder), reason: FOLDER_PROBLEM[folderProblems.get(folder)] });
       for (const [file, f] of Object.entries(state.files)) {
         if (f.problem && file.startsWith(folder + path.sep)) problems.push({ id: f.id ?? null, folder, project: sw.project, file: path.relative(folder, file), reason: f.problem, ...(f.id && versions.has(f.id) ? { version: f.id } : {}) });
       }

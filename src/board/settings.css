@@ -6,8 +6,8 @@
 
 /* The groups: the left list (groups.js, board.css), scrolling and fading as every long list. */
 
-
-.settings .st-rows { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 32px; }
+/* The rows: name left, value right, one line each, 24 apart, no boxes. */
+.settings .st-rows { display: flex; flex-direction: column; align-items: flex-start; }
 /* Every line in the box but a row stands 8 in, so the words keep one left edge and a row's band
    reaches 8 past them on each side. */
 .settings .st-rows > :not(.st-row) { margin-left: 8px; width: calc(var(--w) - 16px); }
@@ -16,6 +16,9 @@
    typed value (the title, the premise) gives way to its name. */
 .settings .st-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings .st-value { flex: 1 0 auto; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* The row that adds one stands apart from those that are there, its words in ink. */
+.settings .st-row.adds { color: var(--ink); }
+.settings .st-row.adds:not(:first-child) { margin-top: var(--gap); }
 .settings .st-row.value-gives .st-name { flex: none; }
 .settings .st-row.value-gives .st-value { flex: 1 1 0; min-width: 0; max-width: none; }
 /* A value that is not there, and one on its way to the daemon. */
@@ -23,18 +26,14 @@
 /* A value that says what is wrong: the fault colour, on words alone (board.css --fault). */
 .settings .st-value.fault, .settings .st-d-value.fault { color: var(--fault); }
 /* The chosen row: the band (board.css .chosen-band). */
-
-.settings .st-head { display: flex; align-items: center; flex: none; width: var(--w); height: 22px; margin: 12px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
-.settings .st-rows > .st-head:first-child { margin-top: 0; }
-.settings .st-head.on { color: var(--ink); }
-
+/* The count of a long part's rows not shown, and what a part with none says. */
 .settings .st-rest, .settings .st-none { display: flex; align-items: center; flex: none; width: var(--w); height: 24px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .settings .st-rest { cursor: pointer; }
 
 /* The chosen setting: its name, its value whole, then what the reads give about it as label and
    value rows (the Breakdown's). */
 /* Its name stands on the line of the first row beside it (a row's words sit 3 down in its 24). */
-.settings .st-detail { display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding-top: 3px; overflow: hidden; }
+.settings .st-detail { display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding: 3px 0; overflow: hidden; }
 .settings .st-detail > * { flex: none; max-width: 100%; }
 .settings .st-d-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .settings .st-d-value { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
@@ -70,6 +69,10 @@
 .settings .st-field { width: 100%; height: 24px; margin: 2px 0 0; padding: 0 12px; border: 0; border-radius: 8px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
 .settings .st-field:not(:last-child) { margin-bottom: -6px; }
 .settings .st-field.number { width: 72px; }
+/* A number among the facts, with its key while the setting is changed and its field while it is
+   typed: either stands on the number's line and moves no other. */
+.settings .st-facts:not(.st-switches) dd > .st-choices { margin: -2px 0; }
+.settings .st-facts dd > .st-field { margin: -3px 0; }
 .settings .st-field::placeholder { color: var(--ink-3); }
 .settings .st-field:focus { background: var(--hair); }
 @supports (corner-shape: squircle) { .settings .st-field { corner-shape: squircle; border-radius: 12px; } }

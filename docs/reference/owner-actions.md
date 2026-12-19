@@ -163,7 +163,9 @@ Each owner event records its proof:
 
 ## Settings
 
-Settings are per project, written with the `setting` op.
+Settings are per project, written with the `setting` op. Each has a row on the board: press E until
+Settings. What agents may read and what may leave this Mac is under Permissions, what a run does under
+Runs.
 
 | Setting | Values | Effect |
 | --- | --- | --- |
@@ -177,6 +179,9 @@ Settings are per project, written with the `setting` op.
 | `run.keep_awake` | `true`, `false` | Hold `/usr/bin/caffeinate -i -s -w <pid>` while runs or batches are actively running in this project, releasing immediately on idle or daemon stop. `false` by default. |
 | `run.critic` | `true`, `false` | Run the critic stage on exported versions and proposed branches before surfacing them to the owner, holding back versions that fail craft checks or diverge sharply from measured references. `false` by default. |
 | `vision.faces` | `true`, `false` | Opt-in local-only unnamed face clustering on this Mac (`person-1`, `person-2`, ..., never named) for checking whether everyone is in a cut and who is held at the end. `false` by default. |
+| `vlm.cloud` | `true`, `false` | A pass that describes clips may send Anthropic small stills of them (768 pixels at most), their times and the clip's length: never whole clips, sound, speech, file names or anything held back. Turning it on sends nothing by itself. `false` by default. See [What cut0 sends](../explanation/security.md#stills-of-clips). |
+| `vlm.cap_usd` | a whole number, 1 to 1000 | The dollars at which that pass stops for the project. 60 by default. Whoever asks for the pass, the lead's key included, may ask for less (`cap_usd`), never more. |
+| `vlm.stills_max` | a whole number, 1 to 20 | The most stills of one clip that pass sends at a time. 6 by default. Fewer may be asked for (`max_frames`), never more. |
 | `agent.film_parts` | `true`, `false` | Explicitly allows connected project lanes to write or update film parts and versions via `film_parts` even after an earlier owner `film` arrangement (while keeping normal owner authority over verdicts and scenes). `false` by default. |
 
 `run.route` `"fireworks"` and `share.speech` or `share.private` `true` are never on together for a

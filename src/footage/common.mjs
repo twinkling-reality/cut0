@@ -111,7 +111,7 @@ export function safeJson(s) {
 
 export function loadRunsIndex(store, project) {
   const rows = store.db.prepare(
-    'SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? ORDER BY event ASC',
+    "SELECT id, event, time, extractor, tool, version, params, asset FROM runs WHERE project = ? AND extractor <> 'cut0.vlm-sent' ORDER BY event ASC",
   ).all(project);
   const byId = new Map();
   const byAssetExtractor = new Map();

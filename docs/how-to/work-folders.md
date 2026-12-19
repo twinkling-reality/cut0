@@ -508,7 +508,8 @@ One shot that cannot be used does not cost you the version:
 ## Reasons before the pick
 
 You read the why in order to judge, so agents' reasons show on your board before you pick. That is
-a setting of the project, `reasons.before_pick`, on unless you turn it off:
+a setting of the project, `reasons.before_pick`, on unless you turn it off in Settings, under Runs, or
+with this action:
 
 ```json
 {"op": "setting", "project": "film", "name": "reasons.before_pick", "value": false}

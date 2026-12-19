@@ -25,9 +25,11 @@ export const BASES = ['measured', 'judged'];
 // (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
 // agent.film_parts: owner-signed delegation letting connected lanes call film_parts even when
 // owner scenes exist. vlm.cloud: opt-in cloud vision keyframes for unheld clips only (default false).
+// vlm.cap_usd and vlm.stills_max: the dollars at which that pass stops for the project, and the most
+// stills of a clip it may send; whoever asks for it may ask for less, never more (stills-sent.mjs).
 // reasons.before_pick: whether the owner's board shows agents' reasons before he picks (on unless he
 // turns it off; off, they wait for the pick: reasons.mjs).
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'reasons.before_pick': 'boolean' };
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean' };
 const SHARING = ['share.speech', 'share.private'];
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.

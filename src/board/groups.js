@@ -1,6 +1,9 @@
 // rows are chosen and where the keys are, and is told what a press or a key reached.
 //
 // What it is given:
+//   sections: [{ key, heading, count, fault, rows, alone, empty, head, fold, unfolded, extra }]
+//     rows:     [{ key, text, count, fault, lead, node, pale, skip, over }]
+//     alone:    nothing is set in under it: the heading itself is what is chosen, by the section's key
 //     empty:    a pale line shown, when open, in place of rows that cannot be listed
 //     head:     a pale line over the rows when open
 //     fold:     past this many rows, the rest folded behind one "and N more" row, unless unfolded
@@ -13,19 +16,26 @@
 //             hover band)
 // A row: `lead` an element before its words (a face), `node` an element in place of its words (a
 // field), `pale` its words in the third ink, `skip` the keys pass over it, `over` a small label on a
+// line of its own above it, for it and the rows after it. `fault`, on a row or a heading, says in a word
+// what is wrong in it, where its count stands and in its place: a number beside it would
+// read as how many did.
 //
 // One section open at a time. Pressing a closed strip opens it and closes the other; pressing the
 // open strip closes it, unless it holds the chosen row, when nothing happens. A view with one heading
 // keeps it open and its strip is not a button. Up and Down walk the rows, stepping over a closed strip
+// into it and opening it; a heading with nothing set in is one step.
 import { h } from './view.js';
 
 const chosenOf = (data) => new Set([data.chosen ?? []].flat().filter((x) => x != null));
-const sectionOf = (data, row) => (data.sections ?? []).find((s) => (s.rows ?? []).some((r) => r.key === row)) ?? null;
+const rowsOf = (s) => (s.alone ? [{ key: s.key }] : s.rows ?? []);
+const sectionOf = (data, row) => (data.sections ?? []).find((s) => rowsOf(s).some((r) => r.key === row)) ?? null;
 const single = (data) => (data.sections ?? []).length === 1;
 // The open section's key as drawn: the only section is always open.
 const openOf = (data) => (single(data) ? data.sections[0].key : data.open ?? null);
-const holds = (data, s) => (s.rows ?? []).some((r) => chosenOf(data).has(r.key));
+const holds = (data, s) => rowsOf(s).some((r) => chosenOf(data).has(r.key));
 
+// What a press reached: { open } for a strip ({ open, row } for one with nothing set in), { open, row }
+// for a row, { unfold } for a folded section's last row; null when it changes nothing.
 export function groupsPress(data, what) {
   const open = openOf(data);
   if (what.row != null) {
@@ -35,7 +45,7 @@ export function groupsPress(data, what) {
   if (what.unfold != null) return { unfold: what.unfold };
   const s = (data.sections ?? []).find((x) => x.key === what.strip);
   if (!s || single(data)) return null;
-  if (open !== s.key) return { open: s.key };
+  if (open !== s.key) return s.alone ? { open: s.key, row: s.key } : { open: s.key };
   if (holds(data, s)) return null;
   return { open: null };
 }
@@ -45,7 +55,7 @@ export function groupsPress(data, what) {
 // on its first row (or, going up, its last) and opens it.
 export function groupsStep(data, dir) {
   const order = [...(data.loose ?? []).map((r) => ({ r, section: null })),
-    ...(data.sections ?? []).flatMap((s) => (s.rows ?? []).map((r) => ({ r, section: s.key })))];
+    ...(data.sections ?? []).flatMap((s) => rowsOf(s).map((r) => ({ r, section: s.key })))];
   const from = data.cur ?? [data.chosen ?? []].flat()[0] ?? null;
   let at = order.findIndex((x) => x.r.key === from);
   if (at < 0) at = dir > 0 ? -1 : order.length;
@@ -61,8 +71,9 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
   const open = openOf(data);
   const chosen = chosenOf(data);
   const go = (what) => { const next = groupsPress(data, what); if (next) press(next); };
+  const tail = (x) => (x.fault ? h('span', { class: 'grp-count fault', text: x.fault }) : x.count == null || x.count === '' ? null : h('span', { class: 'grp-count', text: String(x.count) }));
   const row = (r) => h('button', { class: `grp-row hover-band${chosen.has(r.key) ? ' chosen-band' : ''}${r.key === data.cur ? ' cur' : ''}${r.pale ? ' pale' : ''}`, type: 'button', 'data-row': r.key, 'aria-current': chosen.has(r.key) ? 'true' : null, onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ row: r.key }) },
-    r.lead ?? null, r.node ?? h('span', { class: 'grp-text', text: r.text ?? '' }), r.count == null || r.count === '' ? null : h('span', { class: 'grp-count', text: String(r.count) }));
+    r.lead ?? null, r.node ?? h('span', { class: 'grp-text', text: r.text ?? '' }), tail(r));
   const pale = (text, attrs = {}) => h('p', { class: 'grp-pale', ...attrs, text });
   const kids = (data.loose ?? []).map(row);
   for (const s of data.sections ?? []) {
@@ -72,11 +83,11 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
     const still = single(data) || (on && hold);
     // Every heading has its bar: where he is when open, the rule's grey when closed.
     const bar = h('span', { class: `grp-bar${on ? ' here' : ''}` });
-    const parts = [bar, h('span', { class: 'grp-heading', text: s.heading }), s.count == null || s.count === '' ? null : h('span', { class: 'grp-count', text: String(s.count) })];
+    const parts = [bar, h('span', { class: 'grp-heading', text: s.heading }), tail(s)];
     kids.push(single(data)
       ? h('div', { class: 'grp-strip open still', 'data-section': s.key }, ...parts)
-      : h('button', { class: `grp-strip${on ? ' open' : ''}${still ? ' still' : ''}`, type: 'button', 'data-section': s.key, 'aria-expanded': on ? 'true' : 'false', onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ strip: s.key }) }, ...parts));
-    if (!on) continue;
+      : h('button', { class: `grp-strip${on ? ' open' : ''}${still ? ' still' : ''}`, type: 'button', 'data-section': s.key, ...(s.alone ? { 'aria-current': on ? 'true' : null } : { 'aria-expanded': on ? 'true' : 'false' }), onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ strip: s.key }) }, ...parts));
+    if (!on || s.alone) continue;
     if (s.empty) { kids.push(pale(s.empty, { 'data-empty': s.key })); continue; }
     if (s.head) kids.push(pale(s.head, { 'data-head': s.key }));
     const rows = s.rows ?? [];
@@ -93,7 +104,7 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
 // scroll that shows it whole and clear of the fades at the box's head and foot (32 each, board.css
 // .scroll-fade).
 export function groupsReveal(box, fade = 32) {
-  const r = box?.querySelector('.grp-row.cur') ?? box?.querySelector('.grp-row.chosen-band');
+  const r = box?.querySelector('.grp-row.cur') ?? box?.querySelector('.grp-row.chosen-band') ?? box?.querySelector('.grp-strip[aria-current]');
   if (!r) return;
   const b = box.getBoundingClientRect();
   const e = r.getBoundingClientRect();

@@ -1,7 +1,8 @@
 // Startup backfills, failed-job retries, and non-destructive layer re-analysis queuing.
 import { NO_DECODER_RE } from '../media.mjs';
 import { heardHeld } from '../holds.mjs';
-import { VLM_DEFAULT_CAP_USD } from '../vlm.mjs';
+import { stillsLimits } from '../stills-sent.mjs';
+import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
 import { META_READER, META_TYPES } from './common.mjs';
 
@@ -196,7 +197,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   // Nothing is thrown away: each run appends a new run record and observations to the event log.
   function reanalyseLayer(project, layer, {
     assets = null, downstream = false, backend = 'local', pass = 'clip',
-    cap_usd = VLM_DEFAULT_CAP_USD, local_server_url = null, max_frames = null,
+    cap_usd = null, local_server_url = null, max_frames = null,
     force = false, concurrency = 1, items = null, auto_server = undefined,
   } = {}) {
     const allowedTypes = LAYER_TYPES[layer];
@@ -214,12 +215,16 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       if (backend === 'cloud' && store.settingOf(project, 'vlm.cloud') !== true) {
         throw new Refusal({ field: 'vlm.cloud', fix: `cloud VLM is off for project ${project}. Enable owner setting vlm.cloud to allow downscaled unheld keyframes.` }, 403);
       }
-      if (local_server_url) {
-        let u;
-        try { u = new URL(local_server_url); } catch { throw new Refusal({ field: 'local_server_url', fix: 'local_server_url must be a valid loopback URL (http://127.0.0.1:<port>).' }, 422); }
-        if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
-          throw new Refusal({ field: 'local_server_url', fix: 'local_server_url must point to loopback (127.0.0.1 / localhost) only.' }, 422);
-        }
+      if (backend === 'cloud') {
+        // The owner's two numbers are the most there is: less may be asked for, never more.
+        const mine = stillsLimits(store, project);
+        const bad = [];
+        if (cap_usd !== null && !(typeof cap_usd === 'number' && cap_usd >= 0 && cap_usd <= mine.cap_usd)) bad.push({ field: 'cap_usd', fix: `cap_usd is a number of dollars up to ${mine.cap_usd}, where the owner set this film's stop: ask for less, or leave it out.` });
+        if (max_frames !== null && !(Number.isInteger(max_frames) && max_frames >= 1 && max_frames <= mine.stills_max)) bad.push({ field: 'max_frames', fix: `max_frames is a whole number from 1 to ${mine.stills_max}, the most stills of a clip the owner lets go: ask for fewer, or leave it out.` });
+        if (bad.length) throw new Refusal(bad, 422);
+      }
+      if (local_server_url && !addressHere(local_server_url)) {
+        throw new Refusal({ field: 'local_server_url', fix: 'local_server_url is the address of a program on this Mac: http://127.0.0.1:<port>.' }, 422);
       }
     }
     const filterSet = Array.isArray(assets) && assets.length ? new Set(assets) : null;
@@ -249,7 +254,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
           data: {
             backend,
             pass,
-            cap_usd,
+            ...(cap_usd != null ? { cap_usd } : {}),
             local_server_url,
             ...(auto_server !== undefined ? { auto_server: auto_server !== false } : {}),
             ...(max_frames != null ? { max_frames } : {}),
@@ -283,7 +288,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
         const proxy = store.jobFor('proxy', a.id, project);
         const after = ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
         const data = layer === 'vlm'
-          ? { backend, pass, cap_usd, local_server_url, ...(max_frames != null ? { max_frames } : {}), force: force === true }
+          ? { backend, pass, ...(cap_usd != null ? { cap_usd } : {}), local_server_url, ...(max_frames != null ? { max_frames } : {}), force: force === true }
           : layer === 'visual-embed'
             ? { force: force === true }
             : undefined;

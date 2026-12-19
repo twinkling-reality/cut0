@@ -1,5 +1,10 @@
 // Progressive VLM footage understanding layer (cut0.vlm) supporting BOTH:
 //   - Pass 1 (Cloud, opt-in): Anthropic Claude Sonnet Vision, strictly gated on project setting
+//     `vlm.cloud: true` (default false), strictly first-party Anthropic (never third-party routes,
+//     checked before a picture is sent), downscaled max-768px UNHELD video keyframes only (never held
+//     assets/ranges, audio, or transcripts), at most as many a clip and up to the spend the owner set
+//     (vlm.stills_max, vlm.cap_usd: whoever asks may ask for less, never more); what left is
+//     written down before it leaves (stills-sent.mjs).
 //   - Pass 2 (Local, 100% offline): Qwen3-VL-8B-Instruct GGUF via llama-mtmd-cli (or local
 //     loopback llama-server for zero-reload batch runs), under the exact same unified time-ranged
 //     schema so Cloud vs Local runs compare side-by-side in cut0://analyzers/<project>.
@@ -15,6 +20,9 @@ import { extractorActor } from './store.mjs';
 import { ffmpeg, inputOf, nicedCmd } from './media.mjs';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
+import { addressHere, postHere } from './this-mac.mjs';
+import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
+import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered, sendFailed, stillsLimits, stillsSpentUsd, within } from './stills-sent.mjs';
 
 export const VLM_CLOUD_MODEL = 'claude-sonnet-4-6';
 export const VLM_CLOUD_TOOL = 'Anthropic Claude Sonnet Vision';
@@ -22,9 +30,7 @@ export const VLM_CLOUD_VERSION = `${VLM_CLOUD_MODEL}; cloud-vlm-1`;
 export const VLM_LOCAL_MODEL = 'Qwen3-VL-8B-Instruct-Q4_K_M';
 export const VLM_LOCAL_TOOL = 'Qwen3-VL-8B-Instruct (llama-mtmd-cli)';
 export const VLM_LOCAL_VERSION = 'qwen3-vl-8b-q4_k_m; local-vlm-1';
-export const VLM_MAX_PX = 768;
-export const VLM_DEFAULT_CAP_USD = 60.0;
-export const VLM_SAFETY_MARGIN_USD = 0.50;
+export const VLM_MAX_PX = STILLS_MAX_PX;
 
 const VLM_STR_FIELDS = [
   'shot_description', 'action', 'framing', 'camera_motion',
@@ -156,15 +162,6 @@ export function parseVlmJson(text) {
   throw new Error('could not parse JSON from VLM output');
 }
 
-export function cloudVlmSpendUsd(store, project) {
-  const row = store.db.prepare(`
-    SELECT COALESCE(SUM(CAST(json_extract(params, '$.cost_usd') AS REAL)), 0) AS total
-    FROM runs
-    WHERE project = ? AND extractor = 'cut0.vlm' AND json_extract(params, '$.backend') = 'cloud'
-  `).get(project);
-  return Math.round((Number(row?.total ?? 0)) * 1e6) / 1e6;
-}
-
 export function hasCompletedVlmRun(store, project, assetId, { backend, pass = 'clip', model = null, momentRange = null } = {}) {
   const rows = store.db.prepare(`
     SELECT id, params FROM runs
@@ -278,156 +275,151 @@ function sleepMs(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export async function callAnthropicVision({
-  frames,
-  prompt,
-  model = VLM_CLOUD_MODEL,
-  apiKey = process.env.ANTHROPIC_API_KEY ?? null,
-  maxTokens = 900,
-  timeoutMs = 120000,
-}) {
-  if (!Array.isArray(frames) || !frames.length) throw new Error('no keyframes to analyze');
-  const content = [];
-  for (const fr of frames) {
-    const b64 = fs.readFileSync(fr.path).toString('base64');
-    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
-  }
+// One call to Anthropic with a clip's stills, over its API with ANTHROPIC_API_KEY, else through
+// Claude Code. `before()` is called with nothing in between before the stills go, and throws when they
+// may not go any more. A call that fails throws with what is known of it: `why` in a word or two,
+// `left`, whether the stills had gone, `cost_usd` when it is known, `most_usd` the most it could have
+// been, `again` when it is worth another try.
+const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
+const PRICE = { input: 3, output: 15, cache_write: 3.75, cache_read: 0.30 }; // $ a million tokens, Claude Sonnet
+const STILL_TOKENS = 1600; // the most a still can be to this model
+// What an error says when the connection never stood, so nothing went over it.
+const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID']);
+const OTHER_PROVIDER = 'another provider';
+const failed = (message, { why, left, cost_usd = null, most_usd = null, again = false }) => Object.assign(new Error(message), { why, left, cost_usd, most_usd, again });
+
+const underTest = () => process.env.NODE_TEST_CONTEXT !== undefined;
+const unnamed = (what) => failed(`A test named no ${what}, and cut0 never takes the real one in a test`, { why: 'none named in a test', left: false });
+function programOf(command) {
+  if (Array.isArray(command) && typeof command[0] === 'string' && command[0]) return command;
+  if (underTest()) throw unnamed('agent program');
+  return ['claude'];
+}
+
+export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, apiKey = process.env.ANTHROPIC_API_KEY ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, apiUrl = null, managedSettings = MANAGED_SETTINGS, command = null }) {
+  if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
+  const content = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
   content.push({ type: 'text', text: prompt });
+  return typeof apiKey === 'string' && apiKey.trim().length > 10
+    ? askAnthropic({ content, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl })
+    : askClaudeCode({ content, model, timeoutMs, before, managedSettings, program: programOf(command) });
+}
 
-  if (apiKey && typeof apiKey === 'string' && apiKey.trim().length > 10) {
-    let lastErr;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': apiKey.trim(),
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: maxTokens,
-          temperature: 0.1,
-          messages: [{ role: 'user', content }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (res.status === 429 || res.status === 529 || res.status >= 500) {
-        lastErr = new Error(`Anthropic HTTP ${res.status}`);
-        await sleepMs(1500 * (2 ** attempt));
-        continue;
+async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
+  if (!apiUrl && underTest()) throw unnamed('address for the API');
+  const body = JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.1, messages: [{ role: 'user', content }] });
+  // A still is at most STILL_TOKENS, and a token of text is a byte or more.
+  const words = Buffer.byteLength(content.at(-1).text) + 100;
+  const most_usd = (((content.length - 1) * STILL_TOKENS + words) * PRICE.input + maxTokens * PRICE.output) / 1e6;
+  let res;
+  let data;
+  before();
+  try {
+    res = await fetch(apiUrl ?? ANTHROPIC_API, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, body, signal: AbortSignal.timeout(timeoutMs) });
+    data = await res.json().catch((e) => { if (res.ok) throw e; return null; });
+  } catch (e) {
+    const code = e.cause?.code ?? e.code;
+    throw failed(`Anthropic could not be asked: ${code ?? e.cause?.message ?? e.message}`, { why: e.name === 'TimeoutError' ? 'no answer in time' : 'no answer', left: !NEVER_LEFT.has(code), most_usd });
+  }
+  if (!res.ok) throw failed(data?.error?.message ?? `Anthropic HTTP ${res.status}`, { why: `HTTP ${res.status}`, left: true, most_usd, again: res.status === 429 || res.status >= 500 });
+  const u = data?.usage ?? null;
+  const [input, output, write, read] = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((k) => Number(u?.[k] ?? 0));
+  return {
+    text: (data?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'),
+    model: data?.model ?? model,
+    cost_usd: u ? round6((input * PRICE.input + output * PRICE.output + write * PRICE.cache_write + read * PRICE.cache_read) / 1e6) : null,
+    most_usd, input_tokens: input + write + read, output_tokens: output,
+  };
+}
+
+const FIRST = 'Pictures of one video clip come next. Answer this with the one word: ready';
+async function askClaudeCode({ content, model, timeoutMs, before, managedSettings, program }) {
+  const env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
+  for (const k of ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) if (process.env[k] !== undefined) env[k] = process.env[k];
+  const to = providerOf(env, managedSettings);
+  if (!to.anthropic) throw failed(`Claude Code would send the stills to ${to.host ?? to.via} (from its ${to.source}), not to Anthropic, so none was sent`, { why: OTHER_PROVIDER, left: false });
+  return new Promise((resolve, reject) => {
+    const child = spawn(program[0], [
+      ...program.slice(1),
+      '-p',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--model', model,
+      '--tools', '',
+      '--permission-mode', 'dontAsk',
+      '--permission-prompts', 'none',
+      '--restricted',
+      '--no-session-persistence',
+      '--disable-slash-commands',
+      '--max-budget-usd', String(STILLS_CALL_MAX_USD),
+    ], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const say = (c) => child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: c } })}\n`);
+    let left = false;
+    let served = null;
+    let cost = null;
+    let servedModel = model;
+    let said = null;
+    let answer = null;
+    let err = '';
+    let rest = '';
+    let over = false;
+    const end = (e, value) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      if (e) { try { child.kill('SIGKILL'); } catch { /* it has ended */ } reject(e); } else resolve(value);
+    };
+    const fail = (message, why, { again = /\b(?:429|529)\b|overloaded|rate.?limit|timeout/i.test(message), known = false } = {}) => end(failed(message, { why, left, cost_usd: known || !left ? cost : null, again }));
+    const timer = setTimeout(() => fail('Claude Code took too long to answer', 'no answer in time', { again: false }), timeoutMs);
+    const other = () => fail(left ? 'Claude Code says that Anthropic does not serve it' : 'Claude Code does not say that Anthropic serves it, so no still was sent', OTHER_PROVIDER, { again: false });
+    const read = (j) => {
+      if (j.type === 'system' && j.subtype === 'init') {
+        served = j.served_by_anthropic === true;
+        if (!served) return other();
+        if (typeof j.model === 'string') servedModel = j.model;
+      } else if (j.type === 'assistant') {
+        if (typeof j.message?.model === 'string') servedModel = j.message.model;
+        const text = (j.message?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+        if (text) said = text;
+      } else if (j.type === 'result') {
+        if (Number.isFinite(j.total_cost_usd)) cost = Number(j.total_cost_usd);
+        const text = typeof j.result === 'string' && j.result.trim() ? j.result : said;
+        if (j.is_error === true || !text) return fail(`Claude Code could not answer: ${String(text ?? err).slice(0, 300)}`, 'it could not answer', { known: Number.isFinite(j.total_cost_usd) });
+        if (left) {
+          const n = (k) => Number(j.usage?.[k] ?? 0);
+          answer = { text, model: servedModel, cost_usd: Number.isFinite(j.total_cost_usd) ? round6(cost) : null, input_tokens: n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'), output_tokens: n('output_tokens') };
+          return undefined;
+        }
+        if (served !== true) return other();
+        try { before(); } catch (e) { return end(Object.assign(e, { left: false, cost_usd: cost })); }
+        left = true;
+        said = null;
+        say(content);
+        child.stdin.end();
       }
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message ?? `Anthropic API error ${res.status}`);
-      const text = (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-      const u = data.usage ?? {};
-      const inTok = Number(u.input_tokens ?? 0);
-      const outTok = Number(u.output_tokens ?? 0);
-      const cwTok = Number(u.cache_creation_input_tokens ?? 0);
-      const crTok = Number(u.cache_read_input_tokens ?? 0);
-      const costUsd = (inTok * 3 + outTok * 15 + cwTok * 3.75 + crTok * 0.30) / 1e6;
-      return {
-        text,
-        model: data.model ?? model,
-        cost_usd: Math.round(costUsd * 1e6) / 1e6,
-        input_tokens: inTok + cwTok + crTok,
-        output_tokens: outTok,
-        served_by_anthropic: true,
-      };
-    }
-    throw lastErr ?? new Error('Anthropic API failed after retries');
-  }
-
-  const cleanEnv = {};
-  for (const k of ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) {
-    if (process.env[k] !== undefined) cleanEnv[k] = process.env[k];
-  }
-  cleanEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
-
-  let lastErr;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      const res = await new Promise((resolve, reject) => {
-        const child = spawn('claude', [
-          '-p',
-          '--input-format', 'stream-json',
-          '--output-format', 'stream-json',
-          '--verbose',
-          '--model', model,
-          '--tools', '',
-          '--permission-mode', 'dontAsk',
-          '--permission-prompts', 'none',
-          '--restricted',
-          '--no-session-persistence',
-          '--disable-slash-commands',
-        ], { env: cleanEnv, stdio: ['pipe', 'pipe', 'pipe'] });
-        let out = '';
-        let err = '';
-        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} reject(new Error('Anthropic CLI vision call timed out')); }, timeoutMs);
-        child.stdout.on('data', (d) => { out += d.toString('utf8'); });
-        child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
-        child.on('error', (e) => { clearTimeout(timer); reject(e); });
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          let servedByAnthropic = null;
-          let servedModel = model;
-          let resultText = null;
-          let costUsd = 0;
-          let inputTokens = 0;
-          let outputTokens = 0;
-          let isError = false;
-          for (const line of out.trim().split('\n')) {
-            if (!line.trim()) continue;
-            let j;
-            try { j = JSON.parse(line); } catch { continue; }
-            if (j.type === 'system' && j.subtype === 'init') {
-              servedByAnthropic = j.served_by_anthropic === true;
-              if (typeof j.model === 'string') servedModel = j.model;
-            } else if (j.type === 'assistant') {
-              if (typeof j.message?.model === 'string') servedModel = j.message.model;
-              const txt = (j.message?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-              if (txt) resultText = txt;
-            } else if (j.type === 'result') {
-              isError = j.is_error === true;
-              if (typeof j.result === 'string' && j.result.trim()) resultText = j.result;
-              if (Number.isFinite(j.total_cost_usd)) costUsd = Number(j.total_cost_usd);
-              if (j.usage) {
-                inputTokens = Number(j.usage.input_tokens ?? 0) + Number(j.usage.cache_creation_input_tokens ?? 0) + Number(j.usage.cache_read_input_tokens ?? 0);
-                outputTokens = Number(j.usage.output_tokens ?? 0);
-              }
-            }
-          }
-          if (servedByAnthropic === false) {
-            reject(new Error('Refused: non-Anthropic routing detected on cloud VLM call'));
-            return;
-          }
-          if (code !== 0 || isError || !resultText) {
-            reject(new Error(`Anthropic vision CLI failed (${code}): ${(resultText || err).slice(0, 300)}`));
-            return;
-          }
-          resolve({
-            text: resultText,
-            model: servedModel,
-            cost_usd: Math.round(costUsd * 1e6) / 1e6,
-            input_tokens: inputTokens,
-            output_tokens: outputTokens,
-            served_by_anthropic: servedByAnthropic !== false,
-          });
-        });
-        child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
-      });
-      return res;
-    } catch (e) {
-      lastErr = e;
-      if (/non-Anthropic/i.test(e.message)) throw e;
-      if (/429|529|overloaded|rate.?limit|timeout/i.test(e.message) && attempt < 3) {
-        await sleepMs(2000 * (2 ** attempt));
-        continue;
+      return undefined;
+    };
+    child.stdin.on('error', () => { /* it ended before it was asked all: its end says so */ });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => {
+      rest += d;
+      for (let i = rest.indexOf('\n'); i >= 0 && !over; i = rest.indexOf('\n')) {
+        const line = rest.slice(0, i).trim();
+        rest = rest.slice(i + 1);
+        let j = null;
+        try { j = line ? JSON.parse(line) : null; } catch { /* not one of its events */ }
+        if (j && typeof j === 'object') read(j);
       }
-      throw e;
-    }
-  }
-  throw lastErr;
+    });
+    child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
+    child.on('error', (e) => fail(`Claude Code could not be started: ${e.code ?? e.message}`, 'not started', { again: false }));
+    child.on('close', (code) => {
+      if (answer && code === 0) end(null, answer);
+      else fail(`Claude Code ended (${code}) ${answer ? 'after its answer' : 'before it had answered'}: ${err.trim().slice(-300)}`, 'it ended early', { known: !!answer });
+    });
+    say([{ type: 'text', text: FIRST }]);
+  });
 }
 
 // Auto-managed loopback-only llama-server lifecycle for local Qwen3-VL-8B batch runs.
@@ -511,7 +503,7 @@ export async function startLocalVlmServer({
       return null;
     }
     try {
-      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`${url}/health`, { redirect: 'error', signal: AbortSignal.timeout(1500) });
       if (res.ok) {
         log(`vlm: auto loopback llama-server ready on ${url} (${nSlots} slot${nSlots === 1 ? '' : 's'})`);
         return handle;
@@ -540,11 +532,10 @@ export async function callLocalQwenVlm({
 }) {
   if (!Array.isArray(frames) || !frames.length) throw new Error('no keyframes to analyze');
 
+  // Optional fast path: a llama-server on this Mac, kept up for a bulk batch. The stills go to it alone
+  // (this-mac.mjs), whoever named it.
   if (localServerUrl) {
-    const parsed = new URL(localServerUrl);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
-      throw new Error('localServerUrl must be loopback only');
-    }
+    if (!addressHere(localServerUrl)) throw new Error('localServerUrl must be loopback only');
     const content = [];
     for (const fr of frames) {
       const b64 = fs.readFileSync(fr.path).toString('base64');
@@ -552,20 +543,15 @@ export async function callLocalQwenVlm({
     }
     content.push({ type: 'text', text: prompt });
     try {
-      const res = await fetch(`${localServerUrl.replace(/\/$/, '')}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: VLM_LOCAL_MODEL,
-          temperature: 0.1,
-          max_tokens: maxTokens,
-          response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message ?? `local llama-server HTTP ${res.status}`);
+      const res = await postHere(`${localServerUrl.replace(/\/$/, '')}/v1/chat/completions`, {
+        model: VLM_LOCAL_MODEL,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content }],
+      }, { timeoutMs });
+      const data = JSON.parse(res.text);
+      if (res.status !== 200) throw new Error(data?.error?.message ?? `local llama-server HTTP ${res.status}`);
       const text = data.choices?.[0]?.message?.content ?? '';
       return { text, model: VLM_LOCAL_MODEL, cost_usd: 0, input_tokens: data.usage?.prompt_tokens ?? 0, output_tokens: data.usage?.completion_tokens ?? 0 };
     } catch (e) {
@@ -622,14 +608,16 @@ export async function analyseAssetVlm({
   backend = 'local',
   pass = 'clip',
   momentRange = null,
-  capUsd = VLM_DEFAULT_CAP_USD,
-  maxFrames = 6,
+  capUsd = null,
+  maxFrames = null,
   workDir = os.tmpdir(),
   modelsDir = null,
   localServerUrl = null,
   force = false,
   callCloud = callAnthropicVision,
+  agentCommand = null,
   callLocal = callLocalQwenVlm,
+  waitMs = 1500,
 }) {
   if (backend !== 'cloud' && backend !== 'local') {
     throw new Refusal({ field: 'backend', fix: 'backend is "cloud" or "local".' }, 422);
@@ -659,12 +647,14 @@ export async function analyseAssetVlm({
     if (existing) return { status: 'skipped', reason: 'already_done', run: existing, asset: assetId };
   }
 
-  if (backend === 'cloud') {
-    const spent = cloudVlmSpendUsd(store, project);
-    if (spent >= capUsd - VLM_SAFETY_MARGIN_USD) {
-      return { status: 'budget_stopped', reason: `hard spend cap $${capUsd.toFixed(2)} reached ($${spent.toFixed(4)} spent)`, spent_usd: spent, asset: assetId };
-    }
-  }
+  // What holds is the owner's number, as it stands when a call is made; less when less was asked for.
+  const capOf = () => within(capUsd, stillsLimits(store, project).cap_usd);
+  const mostStills = () => within(maxFrames, stillsLimits(store, project).stills_max, 1);
+  const atStop = () => {
+    const spent = stillsSpentUsd(store, project);
+    return { status: 'budget_stopped', reason: `stopped at $${capOf().toFixed(2)}: $${spent.toFixed(2)} of it is spent, and a call may cost up to $${STILLS_CALL_MAX_USD.toFixed(2)}`, spent_usd: spent, asset: assetId };
+  };
+  if (backend === 'cloud' && roomUnder(store, project, capOf()) === 'stop') return atStop();
 
   const dur = Number(asset.duration) || 0;
   if (!(dur > 0)) return { status: 'skipped', reason: 'no_duration', asset: assetId };
@@ -673,13 +663,14 @@ export async function analyseAssetVlm({
     .filter((o) => o.about?.in_s != null && o.about?.out_s != null)
     .map((o) => ({ in_s: o.about.in_s, out_s: o.about.out_s }));
 
+  const most = Math.floor(backend === 'cloud' ? mostStills() : Number(maxFrames) >= 1 ? Number(maxFrames) : 6);
   const timestamps = selectUnheldTimestamps({
     durationS: dur,
     moments,
     hold: mergedHold,
     range: momentRange,
     minFrames: pass === 'moment' ? 1 : 4,
-    maxFrames: pass === 'moment' ? Math.min(3, maxFrames) : maxFrames,
+    maxFrames: pass === 'moment' ? Math.min(3, most) : most,
   });
   if (!timestamps.length) {
     return { status: 'skipped', reason: 'all_held', asset: assetId };
@@ -696,82 +687,124 @@ export async function analyseAssetVlm({
       ? VLM_PROMPT_MOMENT(momentRange[0], momentRange[1], extracted.frames.map((f) => f.t))
       : VLM_PROMPT_CLIP(extracted.frames.map((f) => f.t), dur);
 
-    const t0 = performance.now();
-    const res = backend === 'cloud'
-      ? await callCloud({ frames: extracted.frames, prompt, model: VLM_CLOUD_MODEL })
-      : await callLocal({ frames: extracted.frames, prompt, modelsDir, localServerUrl });
-    const wallMs = Math.round(performance.now() - t0);
+    const frames = extracted.frames;
 
-    const parsed = parseVlmJson(res.text);
-    const rawSegs = Array.isArray(parsed?.segments) && parsed.segments.length
-      ? parsed.segments
-      : [parsed];
+    // The answer as time-ranged segments; throws when it cannot be read.
+    const segmentsOf = (res) => {
+      const parsed = parseVlmJson(res.text);
+      const rawSegs = Array.isArray(parsed?.segments) && parsed.segments.length
+        ? parsed.segments
+        : [parsed];
 
-    const rangeLo = momentRange ? Math.max(0, momentRange[0]) : 0;
-    const rangeHi = momentRange ? Math.min(dur, momentRange[1]) : dur;
-    const normSegs = [];
-    for (let i = 0; i < rawSegs.length; i++) {
-      const defFrom = rawSegs.length === 1 ? rangeLo : round6(rangeLo + ((rangeHi - rangeLo) * i) / rawSegs.length);
-      const defTo = rawSegs.length === 1 ? rangeHi : round6(rangeLo + ((rangeHi - rangeLo) * (i + 1)) / rawSegs.length);
-      const seg = normalizeVlmShot(rawSegs[i], {
-        fromS: defFrom,
-        toS: defTo,
-        keyframesS: extracted.frames.map((f) => f.t),
-        backend,
-        model: res.model ?? targetModel,
-        pass,
-        costUsd: i === 0 ? (res.cost_usd ?? 0) : 0,
+      const rangeLo = momentRange ? Math.max(0, momentRange[0]) : 0;
+      const rangeHi = momentRange ? Math.min(dur, momentRange[1]) : dur;
+      const normSegs = [];
+      for (let i = 0; i < rawSegs.length; i++) {
+        const defFrom = rawSegs.length === 1 ? rangeLo : round6(rangeLo + ((rangeHi - rangeLo) * i) / rawSegs.length);
+        const defTo = rawSegs.length === 1 ? rangeHi : round6(rangeLo + ((rangeHi - rangeLo) * (i + 1)) / rawSegs.length);
+        const seg = normalizeVlmShot(rawSegs[i], {
+          fromS: defFrom,
+          toS: defTo,
+          keyframesS: frames.map((f) => f.t),
+          backend,
+          model: res.model ?? targetModel,
+          pass,
+          costUsd: i === 0 ? (res.cost_usd ?? 0) : 0,
+        });
+        // Clamp strictly within [0, dur] and drop any segment overlapping a partial hold.
+        seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
+        seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
+        if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
+        normSegs.push(seg);
+      }
+      return normSegs;
+    };
+
+    // The run and its observations; `sent` is the record of the stills that left for it.
+    const written = (res, normSegs, wallMs, sent = null) => {
+      const env = backend === 'cloud'
+        ? extractorActor('vlm', VLM_CLOUD_TOOL, `${res.model ?? VLM_CLOUD_MODEL}; cloud-vlm-1`)
+        : extractorActor('vlm', VLM_LOCAL_TOOL, VLM_LOCAL_VERSION);
+      const run = store.startRun(env, project, {
+        asset: asset.id,
+        params: {
+          backend,
+          provider: backend === 'cloud' ? 'anthropic' : 'local',
+          model: res.model ?? targetModel,
+          pass,
+          ...(momentRange ? { moment_range: momentRange } : {}),
+          max_px: VLM_MAX_PX,
+          keyframes: frames.length,
+          keyframes_s: frames.map((f) => f.t),
+          ...(sent && !Number.isFinite(res.cost_usd) ? { most_usd: res.most_usd ?? STILLS_CALL_MAX_USD } : { cost_usd: res.cost_usd ?? 0 }),
+          input_tokens: res.input_tokens ?? 0,
+          output_tokens: res.output_tokens ?? 0,
+          wall_ms: wallMs,
+          ...(sent ? { sent } : {}),
+        },
       });
-      // Clamp strictly within [0, dur] and drop any segment overlapping a partial hold.
-      seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
-      seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
-      if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
-      normSegs.push(seg);
+
+      const obsItems = normSegs.map((seg) => ({
+        name: 'vlm.shot',
+        about: { asset: asset.id, in: String(seg.from_s), out: String(seg.to_s), in_s: seg.from_s, out_s: seg.to_s },
+        value: seg,
+        text: vlmSearchText(seg),
+        class: 'D',
+      }));
+      if (obsItems.length) store.observe(run, obsItems);
+
+      return {
+        status: 'done',
+        run,
+        asset: asset.id,
+        backend,
+        pass,
+        model: res.model ?? targetModel,
+        segments: obsItems.length,
+        keyframes: frames.length,
+        cost_usd: res.cost_usd ?? 0,
+        wall_ms: wallMs,
+      };
+    };
+
+    if (backend === 'local') {
+      const t0 = performance.now();
+      const res = await callLocal({ frames, prompt, modelsDir, localServerUrl });
+      return written(res, segmentsOf(res), Math.round(performance.now() - t0));
     }
 
-    const env = backend === 'cloud'
-      ? extractorActor('vlm', VLM_CLOUD_TOOL, `${res.model ?? VLM_CLOUD_MODEL}; cloud-vlm-1`)
-      : extractorActor('vlm', VLM_LOCAL_TOOL, VLM_LOCAL_VERSION);
-
-    const run = store.startRun(env, project, {
-      asset: asset.id,
-      params: {
-        backend,
-        provider: backend === 'cloud' ? 'anthropic' : 'local',
-        model: res.model ?? targetModel,
-        pass,
-        ...(momentRange ? { moment_range: momentRange } : {}),
-        max_px: VLM_MAX_PX,
-        keyframes: extracted.frames.length,
-        keyframes_s: extracted.frames.map((f) => f.t),
-        cost_usd: res.cost_usd ?? 0,
-        input_tokens: res.input_tokens ?? 0,
-        output_tokens: res.output_tokens ?? 0,
-        wall_ms: wallMs,
-      },
-    });
-
-    const obsItems = normSegs.map((seg) => ({
-      name: 'vlm.shot',
-      about: { asset: asset.id, in: String(seg.from_s), out: String(seg.to_s), in_s: seg.from_s, out_s: seg.to_s },
-      value: seg,
-      text: vlmSearchText(seg),
-      class: 'D',
-    }));
-    if (obsItems.length) store.observe(run, obsItems);
-
-    return {
-      status: 'done',
-      run,
-      asset: asset.id,
-      backend,
-      pass,
-      model: res.model ?? targetModel,
-      segments: obsItems.length,
-      keyframes: extracted.frames.length,
-      cost_usd: res.cost_usd ?? 0,
-      wall_ms: wallMs,
+    // Whether these stills may still leave: asked again right before they do, since the owner may have
+    // turned it off, held the clip or lowered a number in the meantime.
+    const may = () => {
+      if (store.settingOf(project, 'vlm.cloud') !== true) return 'off';
+      const held = (h) => h === true || (Array.isArray(h) && frames.some((f) => overlaps(Math.max(0, f.t - 0.5), f.t + 0.5, h)));
+      if (held(store.heldOf(asset.id)) || (file && held(store.holdOf(asset.id, file)))) return 'held';
+      return frames.length > mostStills() ? 'too_many_stills' : null;
     };
+    const before = () => {
+      const no = may() ?? (stillsSpentUsd(store, project) + STILLS_CALL_MAX_USD > capOf() ? 'stop' : null);
+      if (no) throw Object.assign(new Error(`not sent: ${no}`), { skip: no, why: 'not sent', left: false });
+    };
+    for (let n = 0; ; n++) {
+      const sent = await beginSend({ store, project, asset: asset.id, stills: frames.length, params: { model: VLM_CLOUD_MODEL, pass }, capOf, may });
+      if (sent.stopped) return atStop();
+      if (sent.no) return { status: 'skipped', reason: sent.no, asset: assetId };
+      const t0 = performance.now();
+      let res = null;
+      let segs;
+      try {
+        res = await callCloud({ frames, prompt, model: VLM_CLOUD_MODEL, before, command: agentCommand });
+        segs = segmentsOf(res);
+      } catch (e) {
+        const known = res ?? e;
+        sendFailed({ store, project, asset: asset.id, id: sent.id, stills: frames.length, why: res ? 'its answer could not be read' : e.why ?? 'it failed', left: e.left !== false, cost_usd: known.cost_usd, most_usd: known.most_usd });
+        if (e.skip) return e.skip === 'stop' ? atStop() : { status: 'skipped', reason: e.skip, asset: assetId };
+        if (!e.again || n >= 3) throw e;
+        await sleepMs(waitMs * (2 ** n));
+        continue;
+      }
+      return sendAnswered({ store, project, id: sent.id, write: (id) => written(res, segs, Math.round(performance.now() - t0), id) });
+    }
   } finally {
     await extracted.cleanup();
   }

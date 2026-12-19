@@ -3,10 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkInput } from '../../media.mjs';
-import {
-  analyseAssetVlm, cloudVlmSpendUsd, startLocalVlmServer,
-  VLM_DEFAULT_CAP_USD, VLM_SAFETY_MARGIN_USD,
-} from '../../vlm.mjs';
+import { analyseAssetVlm, startLocalVlmServer } from '../../vlm.mjs';
+import { stillsSpentUsd } from '../../stills-sent.mjs';
 import { HELD } from '../common.mjs';
 
 export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
@@ -21,6 +19,8 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
 
   // Progressive VLM layer (cut0.vlm): supports BOTH local Qwen3-VL-8B (default, 100% offline)
   // and opt-in first-party Anthropic Cloud Vision (gated on vlm.cloud: true, unheld keyframes only,
+  // resumable progress). cap_usd and max_frames are what was asked for: the pass takes the owner's
+  // numbers wherever they are lower.
   async function vlm(job) {
     const d = job.data ?? {};
     const backend = d.backend === 'cloud' ? 'cloud' : 'local';
@@ -42,12 +42,13 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
       backend,
       pass: d.pass === 'moment' ? 'moment' : 'clip',
       momentRange: Array.isArray(d.moment_range) ? d.moment_range : null,
-      capUsd: Number.isFinite(Number(d.cap_usd)) ? Number(d.cap_usd) : VLM_DEFAULT_CAP_USD,
-      maxFrames: Number.isFinite(Number(d.max_frames)) ? Number(d.max_frames) : 6,
+      capUsd: d.cap_usd ?? null,
+      maxFrames: d.max_frames ?? null,
       workDir: dirs.work,
       modelsDir: path.join(dataDir, 'models', 'qwen3-vl-8b'),
       localServerUrl: typeof d.local_server_url === 'string' && d.local_server_url ? d.local_server_url : null,
       force: d.force === true,
+      agent: ctx.agent ?? null,
     });
     if (r.status === 'budget_stopped') return { status: 'skipped', note: r.reason, data: r };
     if (r.status === 'skipped') return { status: 'skipped', note: r.reason, data: r };
@@ -61,8 +62,8 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     const d = job.data ?? {};
     const backend = d.backend === 'cloud' ? 'cloud' : 'local';
     const pass = d.pass === 'moment' ? 'moment' : 'clip';
-    const capUsd = Number.isFinite(Number(d.cap_usd)) ? Number(d.cap_usd) : VLM_DEFAULT_CAP_USD;
-    const maxFrames = Number.isFinite(Number(d.max_frames)) ? Number(d.max_frames) : (pass === 'moment' ? 3 : 6);
+    const capUsd = d.cap_usd ?? null;
+    const maxFrames = d.max_frames ?? null;
     const explicitServerUrl = typeof d.local_server_url === 'string' && d.local_server_url ? d.local_server_url : null;
     const force = d.force === true;
     const maxConc = backend === 'cloud' ? 8 : 2;
@@ -85,14 +86,14 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     const errors = [];
     const modelsDir = path.join(dataDir, 'models', 'qwen3-vl-8b');
     const startedAt = new Date().toISOString();
-    const spendBase = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
+    const spendBase = backend === 'cloud' ? stillsSpentUsd(store, job.project) : 0;
     let lastEmitAt = 0;
 
     const emitProgress = (forceEmit = false) => {
       const nowMs = Date.now();
       if (!forceEmit && nowMs - lastEmitAt < 250) return;
       lastEmitAt = nowMs;
-      const spent = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
+      const spent = backend === 'cloud' ? stillsSpentUsd(store, job.project) : 0;
       const batchCost = Math.max(0, spent - spendBase);
       const note = `${backend} ${pass} VLM: ${processed}/${items.length} (${done} done, ${skipped} skip, ${failed} fail${backend === 'cloud' ? `, $${spent.toFixed(2)}` : ''}${budgetStopped ? ', cap hit' : ''}${quotaStopped ? ', quota stopped' : ''})`;
       if (store.setJobProgress) {
@@ -127,13 +128,6 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
 
     const worker = async () => {
       while (!isStopping() && !budgetStopped && !quotaStopped) {
-        if (backend === 'cloud') {
-          const spentNow = cloudVlmSpendUsd(store, job.project);
-          if (spentNow + (inFlight * 0.025) >= capUsd - VLM_SAFETY_MARGIN_USD) {
-            budgetStopped = true;
-            break;
-          }
-        }
         const idx = cursor++;
         if (idx >= items.length) break;
         const item = items[idx];
@@ -168,6 +162,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
                 modelsDir,
                 localServerUrl,
                 force,
+                agent: ctx.agent ?? null,
               });
               if (r.status === 'done') { done++; consecutiveFailures = 0; }
               else if (r.status === 'budget_stopped') budgetStopped = true;
@@ -200,7 +195,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     }
     emitProgress(true);
 
-    const spentUsd = backend === 'cloud' ? cloudVlmSpendUsd(store, job.project) : 0;
+    const spentUsd = backend === 'cloud' ? stillsSpentUsd(store, job.project) : 0;
     return {
       note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}`,
       data: {

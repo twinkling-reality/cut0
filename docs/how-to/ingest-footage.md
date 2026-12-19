@@ -11,9 +11,9 @@ With no film yet, or a film with no footage, press `J` (Add footage) on the film
 of the folder and press Return. The first folder makes the film, which takes the folder's name;
 change it in Settings, under Film. The pictures arrive by themselves as the clips are read in.
 
-To add another folder to the film that is open: in Settings, under Footage, choose "Add footage",
-press Return, type the full path of the folder and press Return again. Its row then says how far it
-is.
+To add another folder to the film that is open: in Settings, under Footage, Folders, choose "Add
+footage" and press Return (or press A from any folder), type the full path of the folder and press
+Return again. Its row then says how far it is.
 
 The screen sends the `ingest` action, confirmed like every owner action (with the passkey once one
 is enrolled):
@@ -103,12 +103,13 @@ clips, stills or sound were found in the folder. Fix: Put clips, stills or sound
 
 ## See what failed and why
 
-On the board, press E until Settings, then go to Footage. A folder where something is wrong stands
-first, with what is wrong in a few words. Choose it to read how much failed, why, the one step that
-fixes it, and the files it is about. `cut0 status --project demo` gives the same from the command
-line, without the files: `ingest.scans` has one entry for each folder that has something to say, and
-`ingest.failures` one for each cause: `{why, steps, clips, line, fix, ready}`. A failed job is
-counted in `failed`, never in `finished`.
+On the board, press E until Settings, then go to Footage, Folders. While something is wrong in a
+folder, Footage says Fault and Folders says Not read or Failed in the list on the left. That folder
+stands first, with what is wrong in a few words. Choose it to read how much failed, why, the one
+step that fixes it, and the files it is about. `cut0 status --project demo` gives the same from the
+command line, without the files: `ingest.scans` has one entry for each folder that has something to
+say, and `ingest.failures` one for each cause: `{why, steps, clips, line, fix, ready}`. A failed job
+is counted in `failed`, never in `finished`.
 
 | `why` | What is wrong | What fixes it |
 | --- | --- | --- |
@@ -130,7 +131,7 @@ never in the status command or in anything an agent reads.
 
 Put right what is named, then:
 
-- On the board, in Settings, Footage, choose the folder and press Return. cut0 looks at the Mac and
+- On the board, in Settings, Footage, Folders, choose the folder and press Return. cut0 looks at the Mac and
   the files first. While nothing has changed it says "Not tried." and starts nothing.
 - From the command line:
 

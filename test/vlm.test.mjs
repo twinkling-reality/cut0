@@ -10,11 +10,13 @@ import { queryRangeFacts, parseFactsQuery } from '../src/range-facts.mjs';
 import { queryFootage, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
 import {
   analyseAssetVlm,
-  cloudVlmSpendUsd,
   selectUnheldTimestamps,
   parseVlmJson,
   VLM_MAX_PX,
 } from '../src/vlm.mjs';
+import { STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, createStillsSentViews, stillsSpentUsd } from '../src/stills-sent.mjs';
+import { startTestDaemon, request, forged, boardGet } from './helpers.mjs';
+import { DAEMON } from '../src/store.mjs';
 
 function makeTempDir(prefix = 'cut0-vlm-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -103,6 +105,12 @@ test('vlm.cloud gate, hold filtering, downscaling, budget cap, resumability, sea
       (err) => err.status === 403 && /vlm\.cloud/i.test(JSON.stringify(err.problems ?? err.message)),
     );
     assert.equal(cloudCalls, 0);
+    const sent = createStillsSentViews({ store });
+    const said = (project) => sent.route('/api/board/stills-sent', new URLSearchParams(project ? { project } : {}));
+    const NONE = { stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: VLM_MAX_PX, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP };
+    assert.deepEqual(said('film'), { project: 'film', on: false, ...NONE }, 'off, and nothing went');
+    assert.equal(sent.route('/api/board/story', new URLSearchParams()), undefined);
+    for (const bad of [null, 'Not A Film', 'no-such-film']) assert.throws(() => said(bad), (e) => e.status === 400 || e.status === 404 || e.status === 422);
 
     // Enable vlm.cloud on project `film` ONLY via normal owner begin/finish.
     const setBeg = store.ownerBegin([{ op: 'setting', project: 'film', name: 'vlm.cloud', value: true }]);
@@ -186,7 +194,16 @@ test('vlm.cloud gate, hold filtering, downscaling, budget cap, resumability, sea
       },
     });
     assert.equal(cloudOpen.status, 'done');
-    assert.equal(cloudVlmSpendUsd(store, 'film'), 0.03);
+    assert.equal(stillsSpentUsd(store, 'film'), 0.03);
+
+    // What went, for the owner's Settings: the stills of both answered calls, and of one that failed with
+    // the most it could have cost (stills-out.test.mjs); this film's alone.
+    const went = said('film');
+    assert.deepEqual(went, { project: 'film', on: true, ...NONE, stills: partRes.keyframes + cloudOpen.keyframes, clips: 2, cost_usd: 0.03, last: went.last });
+    assert.ok(Math.abs(Date.parse(went.last) - Date.now()) < 120000);
+    await assert.rejects(() => analyseAssetVlm({ store, project: 'film', assetId: aOpen, file: vidOpen, backend: 'cloud', force: true, workDir: dir, callCloud: async () => { throw new Error('made up'); } }), /made up/);
+    const all = said('film');
+    assert.deepEqual([all, said('other').stills], [{ ...went, stills: went.stills + cloudOpen.keyframes, cost_usd: 0.03 + STILLS_CALL_MAX_USD, unknown_costs: 1, last: all.last }, 0]);
 
     // Resumable skip: running again without force does NOT call cloud again.
     const callsBeforeSkip = cloudCalls;
@@ -240,6 +257,7 @@ test('vlm.cloud gate, hold filtering, downscaling, budget cap, resumability, sea
     });
     assert.equal(localOpen.status, 'done');
     assert.equal(localCalls, 1);
+    assert.deepEqual(said('film'), all, 'a pass on this Mac sends nothing');
 
     // 7. Searchable via cut0://footage/film (both cloud & local preserved & queryable!)
     const fCloud = queryFootage(store, 'film', parseFootageQuery(new URLSearchParams('vlm_q=red+jacket+SUMMIT&framing=medium_wide&camera_motion=handheld')), AGENT_READER);
@@ -301,6 +319,21 @@ test('vlm.cloud gate, hold filtering, downscaling, budget cap, resumability, sea
     assert.deepEqual(store.rebuildViews().changed, []);
   } finally {
     store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the stills that went are read by the owner alone', async () => {
+  const dir = makeTempDir();
+  const d = await startTestDaemon('stills-sent', { claudeProjects: path.join(dir, 'no-chats') });
+  try {
+    d.store.createProject(DAEMON, { id: 'ferry', title: 'A made-up ferry film' });
+    const r = await boardGet(d, '/api/board/stills-sent?project=ferry');
+    assert.deepEqual([r.status, r.json], [200, { project: 'ferry', on: false, stills: 0, clips: 0, cost_usd: 0, unknown_costs: 0, last: null, max_px: VLM_MAX_PX, cap_usd: STILLS_CAP_USD, stills_max: STILLS_A_CLIP }]);
+    assert.equal((await request(`${d.api}/api/board/stills-sent?project=ferry`, { headers: forged(d) })).status, 401, 'no session');
+    assert.deepEqual([(await boardGet(d, '/api/board/stills-sent')).status, (await boardGet(d, '/api/board/stills-sent?project=no-such')).status].map((x) => x >= 400 && x < 500), [true, true]);
+  } finally {
+    await d.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

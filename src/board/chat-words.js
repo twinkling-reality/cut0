@@ -1,5 +1,8 @@
 // daemon reads the same words, so that no chat is given one of them as its title (src/roles.mjs).
 export const REFUSED = 'Key refused, connect again';
+// The same of the chats together, in the left list.
+export const REFUSED_SHORT = 'Refused';
+export const ENDED = 'The chat still calls, but its key no longer works.';
 export const OLD_REFUSED = 'Old key refused';
 export const NOT_YET = 'Not heard from yet';
 export const DISCONNECTED = 'Disconnected';
@@ -8,7 +11,7 @@ export const ADD = 'Connect a chat';
 export const numbered = (n) => `Chat ${n}`;
 export const heardWhen = (when) => `Heard ${when}`;
 
-export const SAID = [REFUSED, OLD_REFUSED, NOT_YET, DISCONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];
+export const SAID = [REFUSED, REFUSED_SHORT, ENDED, OLD_REFUSED, NOT_YET, DISCONNECTED, UNTITLED, ADD, 'Connected', 'Connect again', 'Disconnect'];
 const key = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 const WHOLE = new Set(SAID.map(key));
 // With anything after them these still read as the state of a chat.

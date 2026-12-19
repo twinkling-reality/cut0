@@ -147,7 +147,7 @@ async function ask(a, method, route, body) {
   let res;
   try {
     res = await fetch(api + route, {
-      method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      method, redirect: 'error', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) { return { why: 'none', cause: e.cause?.code ?? e.message }; }
@@ -246,7 +246,7 @@ async function markdownFiles(a) {
   for (const view of ['brief', 'precedents', 'decisions', 'glossary', 'bible']) {
     let res;
     try {
-      res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+      res = await fetch(`${api}/api/read?uri=${encodeURIComponent(`cut0://md/${a.project}/${view}`)}`, { redirect: 'error', headers: token ? { authorization: `Bearer ${token}` } : {} });
     } catch (e) {
       const { line, code } = noAnswer(api, e.cause?.code ?? e.message);
       console.error(line);

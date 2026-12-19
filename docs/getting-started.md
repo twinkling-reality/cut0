@@ -57,7 +57,8 @@ browser can play, then what is seen, said and heard in it. The first folder take
 as cut0 builds its footage reader.
 
 Reload the board and press L to see the clips in the Library. To add more folders, go from there to
-Settings, Footage, "Add footage", and type the folder's full path; or run the same command again.
+Settings, Footage, Folders, "Add footage", and type the folder's full path; or run the same command
+again.
 
 ## 5. Connect a chat
 

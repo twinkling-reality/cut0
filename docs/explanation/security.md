@@ -224,13 +224,44 @@ the owner to cut0: it can take the board's place in the live stream that often, 
 ## The network
 
 The daemon listens on loopback only and answers only to its own loopback names, which blocks DNS
-rebinding. A write from a page on another origin is refused. cut0's own code makes one kind of outbound request: the board import, which reads only from
-loopback addresses and aborts the response stream immediately past its byte cap (see
-[Parser and import limits](../reference/limits.md)). Library media resolution reads only regular
+rebinding. A write from a page on another origin is refused. cut0's own code asks only other programs on
+this Mac, with two exceptions: the public page it plays once you said yes to
+[listening to it](../how-to/listen-to-a-clip.md), which is given nothing of yours, and, once you turn it
+on yourself, [the stills of clips](#stills-of-clips). The board import reads only from loopback addresses
+and aborts the response stream immediately past its byte cap (see
+[Parser and import limits](../reference/limits.md)). No request that carries anything of a film follows
+an answer that sends it on to another address. Library media resolution reads only regular
 files inside the copied or named library bundle, never follows symbolic links inside the bundle,
 and never follows `__BackupInfo.plist`'s `originalURL` to arbitrary host paths. An agent sends what
 the door gives it to its model's provider; an Ask or Agent run does the same, as any agent lane
 does. See [Runs](../reference/runs.md#what-leaves-the-mac).
+
+### Stills of clips
+
+A pass that describes clips can send stills of them to Claude. It is off until you turn on "Send stills
+of clips to Claude" for a film (`vlm.cloud`), in Settings under Permissions, where the same is said:
+
+- **What leaves:** small stills of a clip, 768 pixels at most on the longer side, with their times and the
+  clip's length in a fixed text. Never a whole clip, sound, speech, a file name, a path or the film's
+  name, nor a still of anything you hold back, or within half a second of it.
+- **To whom:** Anthropic, at its own address with `ANTHROPIC_API_KEY`, or else through Claude Code, the
+  program cut0 was started with for its runs (`--agent`). Claude Code is first asked one thing with no picture in it, and the stills go only once it has said that
+  Anthropic serves it; it is not started at all where this Mac's managed settings send it elsewhere. cut0
+  relies on what Claude Code says of itself there.
+- **When:** only when an agent asks for descriptions of clips, with a key that may add footage (a connected
+  chat's may not), or a program with your session does. Turning it on sends nothing by itself. Right before
+  the stills of a clip leave cut0 looks again at whether it is on, what is held and your two limits.
+- **How much:** the limits are yours alone. It stops at $60 for a film and sends 6 stills of a clip at
+  most, until you set other numbers (`vlm.cap_usd`, `vlm.stills_max`). An agent, the lead's key included,
+  may ask for less, never more.
+- **What went:** every call is written down before its stills leave, so one that fails, or that cut0 does
+  not live to see the end of, is counted too. A cost that is not known counts toward the stop as the most
+  it could have been, and Settings says that it is not known.
+
+The same pass can run on this Mac instead, with a model in the data folder, and then nothing leaves. An
+agent whose key may add footage may name a program on this Mac that runs the model (`local_server_url`),
+whether the setting is on or off. cut0 gives the stills to that program only if the connection it makes
+is to this Mac's own address. What such a program does with them is outside cut0's reach.
 
 ## Where a run's model calls go
 

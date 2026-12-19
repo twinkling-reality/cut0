@@ -1,15 +1,29 @@
+// Settings: the film's title and premise, what agents may read or change, how runs go, the folders of
+// shared frame (frame.js), on the three boxes every view but the film uses
 //
+//   left     the left list (groups.js): a heading for each group with the number of things in it; the
+//            open one's parts set in under it; a group of one part is its heading alone. A group and a
+//            part with something wrong in it say so in a word where the number stands
+//   middle   the open part and nothing else, one line each, name left and value right; a part of more
+//            than eight shows seven and a line with the count of the rest, and moves along with the
+//            chosen row; Left and Right move the chosen row, in order
 //   right    the chosen setting: its name, its value, a sentence only where a read gives one, then
 //            what the reads give about it as label and value rows; while it is being changed its
 //            numbered choices, or the field, stand where the value stood; a Claude Code folder has
 //            up to three switches, so while it is changed each stands as a label and value row
+//            with its own numbered choice where the value is, and its sentence under that; the stills
+//
+// Up and Down walk the parts as in every left list, and here the last follows the first, so that no
+// part is further from where Settings opens than it was when all of them stood in one column.
 //
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
 // jobs), /api/board/explain (the premise), /api/board/film (Final Cut projects), /api/board/folders
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
+// /api/board/coverage (the share of clips each layer covers), /api/board/stills-sent (the stills of
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
+// again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
 import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -20,11 +34,13 @@ import { chatsPart, chatsElsewhere, copyLine, followChats } from './chats.js';
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'],
   'run.versions_max': { min: 1, max: 10 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
-  'vision.faces': 'boolean', 'agent.film_parts': 'boolean',
+  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.route': 'anthropic', 'run.versions_max': 4,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'vision.faces': false, 'agent.film_parts': false,
+  'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
 // one for each number key.
@@ -43,9 +59,9 @@ const LAYERS = [
   ['meta', 'Camera and date', ['video', 'image', 'audio']],
   ['prints', 'Frame lookup', ['video', 'image']],
 ];
-const STRETCH = 8;
+// A part of up to WHOLE rows is shown whole; a longer one shows WINDOW of them and the count of the rest.
+const WHOLE = 8;
 const WINDOW = 7;
-const FADE = 32;
 const FACTS = 8;
 const ACTIVE_MS = 10 * 60 * 1000;
 // How often the folders are read again while one is being read in, and the states it is that in
@@ -85,8 +101,8 @@ const folderName = (n) => String(n ?? '').replace(/^-Users-[^-]+-/, '').replace(
 const dashed = (dir) => String(dir ?? '').replace(/[^a-zA-Z0-9]/g, '-');
 // The last part of a folder's path, as its name.
 const lastPart = (dir) => String(dir ?? '').split('/').filter(Boolean).pop() ?? String(dir ?? '');
+// A setting's key in plain words: "run.max_cost" as "Run max cost".
 const wordsOf = (key) => { const s = String(key ?? '').replace(/[._-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
-const firstWord = (key) => { const i = String(key ?? '').indexOf('.'); return i > 0 ? key.slice(0, i) : null; };
 // Who wrote something, from a read's `by`: the owner as You, an agent by its name, never its lane.
 const byOf = (b) => (!b ? null : b.kind === 'owner' || b.type === 'owner' ? 'You' : typeof b.name === 'string' && b.name.trim() ? b.name.trim() : 'An agent');
 
@@ -95,15 +111,19 @@ const byOf = (b) => (!b ? null : b.kind === 'owner' || b.type === 'owner' ? 'You
 const SWITCH = (v) => (v ? 'On' : 'Off');
 const SETTING = {
   'share.speech': { label: 'Read what is said in the footage', value: SWITCH },
-  'share.private': { label: 'Read private names and notes', value: SWITCH },
+  'share.private': { label: 'Read private words, names and notes', value: SWITCH },
   'agent.film_parts': { label: 'Change the film\'s parts and versions', value: SWITCH },
   'vision.faces': { label: 'Find faces', value: SWITCH },
+  'vlm.cloud': { label: 'Send stills of clips to Claude', value: SWITCH },
+  'vlm.stills_max': { label: 'Stills a clip', value: (v) => `${v} at most` },
+  'vlm.cap_usd': { label: 'Stops at', value: (v) => `$${v}` },
   'run.route': { label: 'Own agent\'s provider', value: (v) => (v === 'fireworks' ? 'Fireworks, Nexus Auto' : 'Anthropic') },
   'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
   'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
   'run.start_after_s': { label: 'A planned run starts', value: (v) => (Number(v) > 0 ? `After ${span(v)}` : 'When you say go') },
   'run.critic': { label: 'Check versions before showing them', value: SWITCH },
   'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
+  'reasons.before_pick': { label: 'Show agents\' reasons before I pick', value: SWITCH },
 };
 const ON_OFF = [[true, 'On'], [false, 'Off']];
 // The three switches of a Claude Code folder, and what is said with the second and the third.
@@ -114,8 +134,8 @@ const VERSIONS = 'Follow its version files';
 const VERSIONS_LINE = 'Reads the version files agents save in this folder. cut0 never writes there.';
 // What stands in the third's place on a folder whose path cut0 does not have, so it cannot be
 // switched there: the whole of it while its chats are not read, its second half once they are.
-const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder by its full path below.';
-const NO_PATH_ON_LINE = 'Add the folder by its full path below.';
+const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder in Folders followed for versions.';
+const NO_PATH_ON_LINE = 'Add the folder in Folders followed for versions.';
 const ONLY_READ = 'cut0 only reads this chat, so there is nothing to disconnect.';
 
 // The daemon's reason for a refusal in the screen's own words: each setting by its name here, each
@@ -137,6 +157,8 @@ function plain(line, project) {
 // ---------- open and close ----------
 
 // Opens Settings over the board: `api` the board's daemon calls, `project` the film, `title` its
+// name for the top line, `closed` called once it is gone, `open` the key of the group it opens at, on
+// its first part (film, when there is no such group). A host element may be given first.
 export async function openSettings(hostOrDeps, maybeDeps) {
   const host = hostOrDeps instanceof Element ? hostOrDeps : document.body;
   const { api, project, title = null, closed = () => {}, open = null } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
@@ -144,9 +166,9 @@ export async function openSettings(hostOrDeps, maybeDeps) {
   S = {
     api, project, title, closed, host,
     d: {}, failed: new Set(),
-    open: 'film', start: open, at: {}, win: new Map(),
+    open: 'film', start: open, at: {}, from: 0,
     editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
-    groups: [], rows: [], cur: null, timer: 0, moved: null,
+    groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null,
   };
   const me = S;
   await styled();
@@ -155,7 +177,7 @@ export async function openSettings(hostOrDeps, maybeDeps) {
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), load, close: stopEditing, draw });
+  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), on: () => groupOf(me.open)?.key === 'connected', load, close: stopEditing, draw });
   await load();
 }
 
@@ -189,6 +211,7 @@ const READS = {
   folders: (p) => `/api/board/folders?${new URLSearchParams({ project: p })}`,
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p })}`,
   coverage: (p) => `/api/board/coverage?${new URLSearchParams({ project: p })}`,
+  stills: (p) => `/api/board/stills-sent?${new URLSearchParams({ project: p })}`,
   cc: () => '/api/board/claude-code',
   wf: (p) => `/api/board/work-folders?${new URLSearchParams({ project: p })}`,
   lanes: () => '/api/board/lanes',
@@ -233,11 +256,13 @@ const folderKey = (x) => `folder:${x.id ?? x.path}`;
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 
+// ---------- the groups, their parts and their rows ----------
 
 const projectOf = () => (S.d.state?.projects ?? []).find((p) => p.id === S.project) ?? null;
 const settingOf = (name) => { const v = projectOf()?.settings?.[name]; return v === undefined ? DEFAULTS[name] : v; };
 const waiting = (k) => !S.d[k] && !S.failed.has(k);
 const unread = (k) => (S.failed.has(k) ? 'Could not be read' : null);
+// What a part with no rows says: nothing while its read is on its way, that it failed, or `none`.
 const noneOf = (k, none) => (waiting(k) ? '' : unread(k) ?? none);
 const settingOp = (name) => (value) => ({ op: 'setting', project: S.project, name, value });
 
@@ -255,6 +280,10 @@ function shareOf(c) {
 // A row: { key, name, value, absent, fault, sentence, facts, change, layer, blocked, valueGives }.
 //   absent     the value is not there ("None yet"): drawn pale
 //   fault      the value says what is wrong: drawn in the fault colour
+//   word       the same in one word, for the part and the group it is in
+//   facts      [label, value, absent], each only when it has a value (no read says when a setting
+//              was changed or by whom; what agents may do says who they are)
+//   change     { kind: 'choice', options: [[value, word]], now, op, again, numbers } for fixed choices
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
@@ -264,7 +293,7 @@ function shareOf(c) {
 //              answered, `refused` says a refusal in its own words
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
-function settingRow(name) {
+function settingRow(name, facts = []) {
   const m = SETTING[name];
   const kind = ALLOWED[name];
   const v = settingOf(name);
@@ -275,7 +304,41 @@ function settingRow(name) {
       : name === 'run.start_after_s' ? { kind: 'choice', options: WAITS.map((x) => [x, m.value(x)]), now: v, op, again }
         // A number as it is typed; anything that is not a whole number goes as typed and the daemon says why not.
         : { kind: 'number', text: String(v), max: 6, op: (t) => op(/^\d+$/.test(t) ? Number(t) : t), again };
-  return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts: [], change };
+  return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts, change };
+}
+
+// What sending stills to Claude sends, to whom and what it never sends (vlm.mjs and stills-sent.mjs,
+// where each of these is held to), the owner's two limits, which are the most there is whoever asks,
+// then what went: while it is on, and after that for as long as any did. A cost that is not known
+// counts as the most it could have been, and the words say so.
+const dollars = (v) => (v > 0 && v < 0.01 ? 'Less than $0.01' : `$${Number(v).toFixed(2).replace(/\.00$/, '')}`);
+function stillsFacts() {
+  const s = S.d.stills;
+  const sent = Number(s?.stills) || 0;
+  const limit = (name) => SETTING[name].value(settingOf(name));
+  const facts = [
+    ['What leaves', 'Small stills of clips, with their times and the clip\'s length'],
+    ['Goes to', 'Anthropic, who make Claude'],
+    ['Never sent', 'Whole clips, sound, speech, file names, anything held back'],
+    ['While off', 'cut0 sends no pictures of clips anywhere'],
+    ['When on', 'Only when an agent asks for descriptions of clips'],
+    [SETTING['vlm.stills_max'].label, `${limit('vlm.stills_max')}${s ? `, each ${s.max_px} pixels at most` : ''}`],
+    [SETTING['vlm.cap_usd'].label, `${limit('vlm.cap_usd')} for this film`],
+  ];
+  if (!s) return facts;
+  const cost = dollars(s.cost_usd).replace(/^L/, 'l');
+  if (sent) facts.push(['Sent', `${plural(sent, 'still')} of ${plural(s.clips, 'clip')}, for ${s.unknown_costs ? `${cost} at most, ${plural(s.unknown_costs, 'cost')} not known` : `${cost}, last on ${dayOf(s.last)}`}`]);
+  else if (settingOf('vlm.cloud')) facts.push(['Sent', 'None yet', true]);
+  return facts;
+}
+// The row: on and off, and its two numbers.
+function stillsRow() {
+  const r = settingRow('vlm.cloud', stillsFacts());
+  r.change.numbers = ['vlm.stills_max', 'vlm.cap_usd'].map((name) => {
+    const { text, max, op, again } = settingRow(name).change;
+    return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name)), text, max, op, again };
+  });
+  return r;
 }
 
 // What the folders read gives about a folder of footage: while it is read in how far it is; then, for
@@ -320,14 +383,24 @@ const tryAgain = (x) => ({
   refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
 });
 
-const addRow = (key, name, op, again, how = { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024 }) => ({ key, name, value: '', facts: [], change: { ...how, op, again } });
+const addRow = (key, name, op, again, how = { kind: 'text', label: 'Add', text: '', hint: 'Full path of the folder', max: 1024 }, facts = []) => ({ key, name, value: '', facts, change: { ...how, op, again } });
 
+// What is wrong in a part stands first in it; and what is wrong with the first of them, in a word.
+const wrongFirst = (rows) => [...rows.filter((r) => r.fault), ...rows.filter((r) => !r.fault)];
+const wordOf = (rows) => rows.find((x) => x.word)?.word ?? null;
+
+// The groups, each { key, title, parts }. A part is { key, name, rows, read, word, last, none }: `name`
+// its words in the left list (a group's only part needs none and has the group's key), `read` the read
+// its rows come from, so that they are not counted before they are in, `word` what is wrong with one of
+// them, `last` the row that adds one, which is always shown however many there are, `none` said in
+// place of no rows.
 function groupsOf() {
   const p = projectOf();
   const st = S.d.state;
   const counts = p?.assets ?? {};
   const jobs = st?.jobs?.by_kind ?? {};
 
+  // Film: its title, its premise, its Final Cut projects, its clips.
   const title = p?.title ?? S.title ?? '';
   const film = [{
     key: 'title', name: 'Title', value: st ? title || 'None yet' : '', absent: !title, valueGives: true,
@@ -345,10 +418,10 @@ function groupsOf() {
   const found = f?.projects?.length ?? 0;
   const chosen = f?.chosen?.length ?? 0;
   film.push({ key: 'fcp', name: 'Final Cut projects', value: f ? (found ? `${chosen || 'None'} of ${found} in the film` : 'None found') : unread('film') ?? '', absent: !found });
-
-  const clips = counts.video ?? 0;
   const also = [counts.image ? plural(counts.image, 'still') : null, counts.audio ? plural(counts.audio, 'sound') : null].filter(Boolean);
-  const footage = [{ key: 'clips', name: 'Clips', value: st ? [String(clips), ...also].join(', ') : '' }, settingRow('vision.faces')];
+  film.push({ key: 'clips', name: 'Clips', value: st ? [String(counts.video ?? 0), ...also].join(', ') : '' });
+
+  // Footage: the folders the clips come from, the layers analysed.
   // A folder is said by its clips. One that is not in stands first and says how far it is, or what is
   // wrong, in the read's own words; on the right the numbers behind it, why, and what fixes it
   // (folderFacts). Why nothing moves now is its sentence.
@@ -356,10 +429,12 @@ function groupsOf() {
   const moving = (x) => MOVING.has(x.ingest?.state);
   const leftOut = (x) => (x.ingest?.problems ?? []).filter((p) => !p.fault).reduce((s, p) => s + (p.files ?? 0), 0);
   const isIn = (x) => [plural(x.count ?? 0, 'clip'), leftOut(x) ? `${leftOut(x)} not read` : null].filter(Boolean).join(', ');
+  // What is wrong in it, in a word for the left list: steps that failed, or files that were not read.
+  const wrongIn = (x) => { const p = x.ingest?.problems?.[0]; return notIn(x) && !moving(x) && p?.ready !== true ? { fault: true, word: p?.steps ? 'Failed' : 'Not read' } : {}; };
   const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a))).map((x) => ({
     key: folderKey(x), name: x.name || x.path,
     value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), absent: !!x.ingest && !notIn(x) && !x.count,
-    fault: notIn(x) && !moving(x) && x.ingest.problems?.[0]?.ready !== true,
+    ...wrongIn(x),
     sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
   }));
   const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders']);
@@ -385,15 +460,17 @@ function groupsOf() {
     });
   }
 
-  const permissions = ['share.speech', 'share.private', 'agent.film_parts'].map(settingRow);
-  const runs = ['run.route', 'run.provider', 'run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake'].map(settingRow);
+  const agents = [['Who', 'This film\'s agents, and those with no film']];
+  const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), stillsRow()];
+  const runs = ['run.route', 'run.provider', 'run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n));
 
-  const connections = [];
+  // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;
-  const byName = (a, b) => Number(!!a.skipped) - Number(!!b.skipped) || String(a.name).localeCompare(String(b.name));
+  const byName = (a, b) => Number(!!b.on && !b.skipped) - Number(!!a.on && !a.skipped) || Number(!!a.skipped) - Number(!!b.skipped) || String(a.name).localeCompare(String(b.name));
   const ccAll = (cc?.folders ?? []).slice().sort(byName);
   // The folders followed for version files (the work folders read gives each by its real path).
   // One is a Claude Code folder's own when the read names that folder for it, or when its path
+  // gives that folder's name; the others stand in their own part.
   const wf = S.d.wf;
   const mine = new Map();
   const loose = [];
@@ -403,12 +480,18 @@ function groupsOf() {
     if (ccNames.has(name) && !mine.has(name)) mine.set(name, f); else loose.push(f);
   }
   // What the read says is wrong in a folder, in its own words: the first as the row's sentence (a
+  // file's with the file's name before it, as the read gives both), and the others among the facts.
   const problemsOf = (f) => (wf?.problems ?? []).filter((x) => x?.folder === f.folder && typeof x.reason === 'string' && x.reason.trim());
   const problemLine = (x) => (!x ? null : !x.warning && typeof x.file === 'string' && x.file ? `${x.file}: ${x.reason.trim()}` : x.reason.trim().charAt(0).toUpperCase() + x.reason.trim().slice(1));
+  // A folder that is followed and is itself what is wrong says so in its row's value, and in a word in
+  // the left list.
+  const FOLDER_WRONG = { gone: ['Gone', 'Gone'], truncated: ['Partly read', 'Partly'] };
+  const wrongOf = (f) => (f?.on ? problemsOf(f).map((x) => (x.file == null ? FOLDER_WRONG[x.kind] : null)).find(Boolean) ?? null : null);
   const versionFacts = (f) => {
     const n = Number(f.versions) || 0;
-    const wrong = problemsOf(f).length;
-    return [f.on || n ? ['Versions', n ? String(n) : 'None yet', !n] : null, wrong > 1 ? ['Problems', String(wrong)] : null];
+    const also = problemsOf(f).slice(1);
+    const told = also.slice(0, also.length > 2 ? 1 : 2);
+    return [f.on || n ? ['Versions', n ? String(n) : 'None yet', !n] : null, ...told.map((x) => ['Also', problemLine(x)]), also.length > told.length ? ['Also', `${also.length - told.length} more`] : null];
   };
   const folderOp = (folder) => (v) => ({ op: 'work_folder', project: S.project, ...folder, on: v });
   const ccRow = (x) => {
@@ -422,7 +505,7 @@ function groupsOf() {
     else if (wf && x.has_path === true) switches.push({ name: VERSIONS, now: false, sentence: VERSIONS_LINE, op: folderOp({ claude_code_folder: x.name }), again: ['wf'] });
     else if (wf) switches.push({ name: VERSIONS, sentence: x.on ? NO_PATH_ON_LINE : NO_PATH_LINE });
     return {
-      key: `cc:${x.name}`, name: folderName(x.name), value: x.skipped ? 'Never read' : x.on ? 'On' : 'Off', absent: !!x.skipped,
+      key: `cc:${x.name}`, name: folderName(x.name), value: wrongOf(f)?.[0] ?? (x.skipped ? 'Never read' : x.on ? 'Followed' : f?.on ? 'Versions only' : 'Not followed'), fault: !!wrongOf(f), word: wrongOf(f)?.[1], absent: !!x.skipped && !wrongOf(f),
       // Why a folder is never read: the read's own sentence. Else what is wrong in it for its version files.
       sentence: typeof x.skipped === 'string' && x.skipped.trim() ? x.skipped.trim() : f ? problemLine(problemsOf(f)[0]) : null,
       facts: [x.sessions != null ? ['Sessions', String(x.sessions)] : null, x.on && x.since ? ['Since', dayOf(x.since)] : null, x.on && x.project && x.project !== S.project ? ['Film', 'Followed for another film'] : null,
@@ -430,23 +513,17 @@ function groupsOf() {
       change: x.skipped ? null : { kind: 'switches', switches },
     };
   };
-  if (!ccAll.length) connections.push({ head: 'Claude Code folders', rows: [], none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') });
-  else {
-    const on = ccAll.filter((x) => x.on && !x.skipped);
-    const off = ccAll.filter((x) => !x.on || x.skipped);
-    connections.push({ head: 'Claude Code folders followed', rows: on.map(ccRow), none: 'None yet' });
-    if (off.length) connections.push({ head: 'Claude Code folders not followed', rows: off.map(ccRow) });
-  }
   // The folders followed for version files that are no Claude Code folder's own, those on first;
   // then the row that adds one by its path, typed.
   const wfRow = (f) => ({
-    key: `wf:${f.folder}`, name: lastPart(f.folder), value: f.on ? 'On' : 'Off', sentence: problemLine(problemsOf(f)[0]),
+    key: `wf:${f.folder}`, name: lastPart(f.folder), value: wrongOf(f)?.[0] ?? (f.on ? 'On' : 'Off'), fault: !!wrongOf(f), word: wrongOf(f)?.[1], sentence: problemLine(problemsOf(f)[0]),
     facts: [['Path', f.folder], f.on && f.since ? ['Since', dayOf(f.since)] : null, ...versionFacts(f)],
     change: { kind: 'choice', options: ON_OFF, now: !!f.on, op: folderOp({ folder: f.folder }), again: ['wf'] },
   });
   const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf']);
   const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
-  connections.push({ head: 'Folders followed for versions', rows: loose.slice().sort(byPath).map(wfRow), last: wf ? addFolder : null, none: noneOf('wf', '') });
+  const ccRows = wrongFirst(ccAll.map(ccRow));
+  const wfRows = wrongFirst(loose.slice().sort(byPath).map(wfRow));
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
   const asChat = new Set((S.d.chats?.chats ?? []).map((c) => c.lane));
@@ -455,7 +532,7 @@ function groupsOf() {
   const live = (lanes ?? []).filter((l) => !asChat.has(l.lane)).filter((l) => (l.tokens?.live ?? 0) > 0 || (l.last_call && now - Date.parse(l.last_call) < ACTIVE_MS))
     .sort((a, b) => String(b.last_call ?? '').localeCompare(String(a.last_call ?? '')));
   const clientOf = (l) => (l.client && typeof l.client === 'object' && typeof l.client.name === 'string' && l.client.name.trim() ? CLIENTS[l.client.name.trim()] ?? l.client.name.trim() : null);
-  connections.push(chatsPart(S, { row: addRow, when: whenOf, none: noneOf('chats', ''), of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), client: clientOf(l), work: l.work?.scene_name } : {}; } }));
+  const chats = chatsPart(S, { row: addRow, when: whenOf, none: noneOf('chats', ''), of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), client: clientOf(l), work: l.work?.scene_name } : {}; } });
   const agentRow = (l) => {
     const name = titles.get(l.lane) ?? (typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null);
     const model = modelOf(l.model);
@@ -466,39 +543,37 @@ function groupsOf() {
       facts: [client ? ['Client', [client, l.client.version].filter(Boolean).join(' ')] : null, l.first_call ? ['First call', dayOf(l.first_call)] : null, l.last_call ? ['Last call', whenOf(l.last_call, now)] : null],
     };
   };
-  if (!live.length) { if (!asChat.size) connections.push({ head: 'Agents connected now', rows: [], none: noneOf('lanes', 'No agent is connected now') }); }
-  else {
-    const by = new Map();
-    for (const l of live) { const c = clientOf(l); if (!by.has(c)) by.set(c, []); by.get(c).push(l); }
-    for (const [c, list] of [...by].sort((a, b) => Number(a[0] != null) - Number(b[0] != null))) connections.push({ head: c ? `${c} agents connected now` : 'Agents connected now', rows: list.map(agentRow) });
-  }
-
   // Any setting the daemon holds that this screen does not name: its key in plain words and its
   // value, so nothing it can switch is hidden. A true or false is changed here; any other value is
+  // shown only, since no read gives its choices.
   const others = Object.keys(p?.settings ?? {}).filter((n) => !SETTING[n]).sort().map((n) => {
     const v = p.settings[n];
     return {
-      key: `other:${n}`, word: firstWord(n), name: wordsOf(n),
+      key: `other:${n}`, name: wordsOf(n),
       value: typeof v === 'boolean' ? SWITCH(v) : typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v),
       change: typeof v === 'boolean' ? { kind: 'choice', options: ON_OFF, now: v, op: settingOp(n), again: ['state'] } : null,
     };
   });
-  let other = [{ rows: others }];
-  if (others.length > STRETCH) {
-    const words = [...new Set(others.map((r) => r.word).filter(Boolean))];
-    other = [{ rows: others.filter((r) => !r.word) }, ...words.map((w) => ({ head: wordsOf(w), rows: others.filter((r) => r.word === w) }))].filter((x) => x.rows.length);
-  }
-
+  const alone = (key, title, rows) => ({ key, title, parts: [{ key, rows }] });
   return [
-    { key: 'film', title: 'Film', parts: [{ rows: film }] },
-    { key: 'footage', title: 'Footage', parts: [{ rows: footage }, { head: 'Folders', rows: folders, last: S.d.folders ? addFootage : null, none: noneOf('folders', 'None yet') }, { head: 'Analysed', rows: layers, none: noneOf('analyzers', 'Nothing analysed yet') }] },
-    { key: 'agents', title: 'Permissions', parts: [{ rows: permissions }] },
-    { key: 'runs', title: 'Runs', parts: [{ rows: runs }] },
-    { key: 'connected', title: 'Connections', parts: connections },
-    ...(others.length ? [{ key: 'other', title: 'Other', parts: other }] : []),
+    alone('film', 'Film', film),
+    alone('permissions', 'Permissions', permissions),
+    alone('runs', 'Runs', runs),
+    { key: 'footage', title: 'Footage', parts: [
+      { key: 'folders', name: 'Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
+      { key: 'analysed', name: 'Analysed', read: 'analyzers', rows: layers, none: noneOf('analyzers', 'Nothing analysed yet') },
+    ] },
+    { key: 'connected', title: 'Connections', parts: [
+      { key: 'chats', name: 'Chats', read: 'chats', ...chats },
+      { key: 'versions', name: 'Folders followed for versions', read: 'wf', rows: wfRows, word: wordOf(wfRows), last: wf ? addFolder : null, none: noneOf('wf', '') },
+      { key: 'claude-code', name: 'Claude Code folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
+      { key: 'connected-now', name: 'Agents connected now', read: 'lanes', rows: live.map(agentRow), none: noneOf('lanes', asChat.size ? 'No other agent is connected now' : 'No agent is connected now') },
+    ] },
+    ...(others.length ? [alone('other', 'Other', others)] : []),
   ];
 }
-const rowsOf = (g) => g.parts.flatMap((x) => (x.last ? [...x.rows, x.last] : x.rows));
+// The group a part is in, by the part's key.
+const groupOf = (key) => S.groups.find((g) => g.parts.some((x) => x.key === key)) ?? null;
 
 // Where Settings was asked to open (`start`): at that group once it is drawn and, when there is nothing
 // in it yet to add to, on its row that adds one, by the reads that say so. Until they are in Return does
@@ -510,7 +585,7 @@ const STARTS = {
 function startAt(groups) {
   if (S.start === null) return;
   const at = Object.hasOwn(STARTS, S.start) ? STARTS[S.start] : { reads: ['state'], row: () => null };
-  if (groups.some((g) => g.key === S.start)) S.open = S.start;
+  S.open = groups.find((g) => g.key === S.start)?.parts[0].key ?? S.open;
   if (at.reads.some(waiting)) return;
   const key = at.row();
   if (key) S.at[S.open] = { key, i: 0 };
@@ -548,96 +623,89 @@ function draw() {
   const P = S.parts;
   // The film's name as on the film; SETTINGS is said once, in the row of views.
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: projectOf()?.title ?? S.title ?? '' })], viewsRow('settings'));
-  const groups = groupsOf();
-  S.groups = groups;
-  startAt(groups);
-  const g = groups.find((x) => x.key === S.open) ?? groups[0];
-  S.open = g.key;
-  const rows = rowsOf(g);
+  S.groups = groupsOf();
+  startAt(S.groups);
+  const parts = S.groups.flatMap((g) => g.parts);
+  const part = parts.find((x) => x.key === S.open) ?? parts[0];
+  S.open = part.key;
+  if (part.key !== S.part) S.from = 0;
+  S.part = part.key;
+  const rows = part.last ? [...part.rows, part.last] : part.rows;
   S.rows = rows;
-  const kept = S.at[g.key];
+  S.last = part.last ?? null;
+  // The chosen row is kept by its key, so it stays chosen when a change moves it.
+  const kept = S.at[part.key];
   const i = rows.findIndex((r) => r.key === kept?.key);
   const cur = rows[i >= 0 ? i : clamp(kept?.i ?? 0, 0, rows.length - 1)] ?? null;
-  S.at[g.key] = cur ? { key: cur.key, i: rows.indexOf(cur) } : null;
+  S.at[part.key] = cur ? { key: cur.key, i: rows.indexOf(cur) } : null;
   S.cur = cur;
   if (S.editing && S.editing.key !== cur?.key) stopEditing();
-  drawGroups(lay, groups, g);
-  drawRows(lay, g, cur);
+  drawGroups(lay);
+  drawRows(lay, part, cur);
   drawDetail(lay, cur);
   frameBar(P.commands, lay.fr, commandsOf(cur), command);
 }
 
-const groupsData = (groups, open) => ({ loose: groups.map((g) => ({ key: g.key, text: g.title, count: rowsOf(g).length })), chosen: open?.key ?? null });
-function drawGroups(lay, groups, open) {
+// What is wrong is said by the part, in its own word; its heading says only that there is a fault.
+// A part with no rows and nothing to add is pale, and the keys pass over it.
+const countOf = (x) => (x.read && !S.d[x.read] ? null : x.rows.length);
+function groupsData() {
+  const sections = S.groups.map((g) => {
+    const counts = g.parts.map(countOf);
+    const strip = { key: g.key, heading: g.title, count: counts.includes(null) ? null : counts.reduce((a, b) => a + b, 0), fault: g.parts.some((x) => x.word) ? 'Fault' : null };
+    if (g.parts.length === 1) return { ...strip, alone: true };
+    return { ...strip, rows: g.parts.map((x, i) => ({ key: x.key, text: x.name, count: counts[i], fault: x.word, pale: counts[i] === 0 && !x.last, skip: counts[i] === 0 && !x.last })) };
+  });
+  return { sections, open: groupOf(S.open)?.key ?? null, chosen: S.open };
+}
+function drawGroups(lay) {
   const box = S.parts.groups;
-  box.replaceChildren(groupsList(groupsData(groups, open), (next) => { if (next.row) openGroup(next.row); }, { label: 'Groups' }));
+  box.replaceChildren(groupsList(groupsData(), (next) => openPart(next.row ?? firstOf(next.open)), { label: 'Groups' }));
   Object.assign(box.style, { left: `${lay.groups.x}px`, top: `${lay.top}px`, width: `${lay.groups.w}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
 }
 
-function drawRows(lay, g, cur) {
+// The open part's rows. One of more than WHOLE shows WINDOW of them, the ones round the chosen row,
+// with the count of those before and after as pale lines; the row that adds one stands after them, and
+// choosing it moves nothing.
+function drawRows(lay, part, cur) {
   const box = S.parts.rows;
-  const kids = [];
-  const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}`, type: 'button', 'data-row': r.key, onclick: () => choose(r.key) },
+  const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`, type: 'button', 'data-row': r.key, onclick: () => press(r) },
     h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: r.value }));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
-  g.parts.forEach((part, k) => {
-    const id = `${g.key}/${k}`;
-    const n = part.rows.length;
-    const c = part.rows.indexOf(cur);
-    const within = c >= 0 || (!!part.last && part.last === cur);
-    if (part.head) kids.push(h('p', { class: `st-head${within ? ' on' : ''}`, text: part.head }));
-    let from = 0;
-    let to = n;
-    if (n > STRETCH) {
-      const was = within ? S.win.get(id) ?? 0 : 0;
-      from = clamp(c < 0 ? was : clamp(was, c - WINDOW + 1, c), 0, n - WINDOW);
-      to = from + WINDOW;
-      if (within) S.win.set(id, from); else S.win.delete(id);
-    }
-    if (from > 0) kids.push(rest(from, 'before', part.rows[from - 1]));
-    for (const r of part.rows.slice(from, to)) kids.push(rowEl(r));
-    if (to < n) kids.push(rest(n - to, 'more', part.rows[to]));
-    if (!n && part.none) kids.push(h('p', { class: 'st-none', text: part.none }));
-    if (part.last) kids.push(rowEl(part.last));
-  });
-  const top = box.scrollTop;
-  box.replaceChildren(...kids);
+  const n = part.rows.length;
+  const c = part.rows.indexOf(cur);
+  if (n <= WHOLE) S.from = 0;
+  else if (c >= 0) S.from = clamp(S.from, c - WINDOW + 1, c);
+  const from = clamp(S.from, 0, Math.max(0, n - WINDOW));
+  const to = n > WHOLE ? from + WINDOW : n;
+  box.replaceChildren(...[
+    from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
+    ...part.rows.slice(from, to).map(rowEl),
+    to < n ? rest(n - to, 'more', part.rows[to]) : null,
+    !n && part.none ? h('p', { class: 'st-none', text: part.none }) : null,
+    part.last ? rowEl(part.last) : null,
+  ].filter(Boolean));
   // A row reaches 8 past its words on each side for its band; the words keep their place.
   box.style.setProperty('--w', `${lay.rows.w + 16}px`);
-  Object.assign(box.style, { left: `${lay.rows.x - 8}px`, top: `${lay.top}px`, width: `${lay.rows.w + 30}px`, height: `${lay.end - lay.top}px` });
-  box.scrollTop = top;
-  const el = cur && box.querySelector(`[data-row="${CSS.escape(cur.key)}"]`);
-  let a = 0;
-  if (el) {
-    let first = el;
-    while (first.previousElementSibling && !first.previousElementSibling.matches('.st-row')) first = first.previousElementSibling;
-    const last = el.nextElementSibling?.matches('.st-rest') ? el.nextElementSibling : el;
-    a = first.previousElementSibling ? first.offsetTop : 0;
-    const b = last.offsetTop + last.offsetHeight;
-    if (a < box.scrollTop + FADE) box.scrollTop = Math.max(0, a - FADE);
-    else if (b > box.scrollTop + box.clientHeight - FADE) box.scrollTop = b - box.clientHeight + FADE;
-  }
-  box.style.paddingBottom = '';
-  const y = box.scrollTop;
-  const tops = [...box.children].map((x) => x.offsetTop);
-  const on = tops.find((t) => t >= y - 0.5);
-  const back = tops.filter((t) => t <= y + 0.5).at(-1);
-  const to = on != null && (a === 0 || a - on >= FADE) ? on : back;
-  if (y > 0 && to != null && Math.abs(to - y) >= 0.5) {
-    const max = box.scrollHeight - box.clientHeight;
-    if (to > max) box.style.paddingBottom = `${FADE + to - max}px`;
-    box.scrollTop = to;
-  }
+  Object.assign(box.style, { left: `${lay.rows.x - 8}px`, top: `${lay.top}px`, width: `${lay.rows.w + 30}px`, maxHeight: `${lay.end - lay.top}px` });
   fadeHead(box);
 }
 
 const picksOf = (c) => (c.kind === 'switches' ? c.switches.filter((sw) => sw.op).flatMap((sw) => ON_OFF.map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again })))
-  : c.options.map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })));
+  : [...c.options.map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })), ...(c.numbers ?? []).map((number) => ({ number, word: number.word }))]);
 // A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.
 const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : ''}`, type: 'button', 'data-pick': String(n), onclick: () => pick(n) },
   h('span', { class: 'frame-key', text: String(n) }), h('span', { class: 'frame-label', text: word }));
+
+function numberAt(r, e, label) {
+  const i = e ? (r.change?.numbers ?? []).findIndex((x) => x.name === label) : -1;
+  if (i < 0) return null;
+  const n = r.change.numbers[i];
+  if (e.number) return e.number === n.name ? h('dd', {}, S.field) : null;
+  return h('dd', {}, h('div', { class: 'st-choices' }, choiceEl(r.change.options.length + i + 1, n.word, false)));
+}
 
 // The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
 // was said about the last change, a sentence only when a read gives one, then its facts.
@@ -648,9 +716,9 @@ function drawDetail(lay, r) {
   if (r) {
     kids.push(h('p', { class: 'st-d-name', text: r.name }));
     if (e?.kind === 'choice') {
-      kids.push(h('div', { class: 'st-choices' }, ...picksOf(r.change).map((o, i) => choiceEl(i + 1, o.word, o.v === o.now))));
-    } else if (e && e.kind !== 'switches') kids.push(S.field);
-    else if (!e && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+      kids.push(h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now))));
+    } else if (e && e.kind !== 'switches' && !e.number) kids.push(S.field);
+    else if ((!e || e.number) && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     if (r.sentence) kids.push(h('p', { class: 'st-d-sentence', text: r.sentence }));
@@ -665,7 +733,7 @@ function drawDetail(lay, r) {
         sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
     ]);
     const facts = (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
-    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), h('dd', { class: absent ? 'absent' : null, text: v })])));
+    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), numberAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
   }
   box.replaceChildren(...kids);
   box.dataset.row = r?.key ?? '';
@@ -682,12 +750,12 @@ function commandsOf(r) {
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
   if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
-  const cmds = [];
-  if (S.groups.length > 1) cmds.push({ id: 'groups', keys: ['↑', '↓'], label: 'Groups' });
+  const cmds = [{ id: 'groups', keys: ['↑', '↓'], label: 'Groups' }];
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
   if (r && !S.busy) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
     else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
+    if (S.last && r !== S.last) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
   }
   return cmds;
 }
@@ -695,8 +763,9 @@ function command(id) {
   if (id === 'cancel') { stopEditing(); draw(); return; }
   if (id === 'save') return save();
   if (id === 'change') return change();
+  if (id === 'add') return add();
   if (id === 'analyse') return analyse();
-  if (id === 'groups') return stepGroup(1);
+  if (id === 'groups') return stepPart(1, true);
   if (id === 'rows') return stepRow(1);
 }
 
@@ -720,8 +789,9 @@ function onKey(ev) {
   }
   if (k === 'Escape') { done(); return closeSettings(); }
   if (k === 'r' || k === 'R') { done(); return analyse(); }
-  if (k === 'ArrowUp') { done(); return stepGroup(-1); }
-  if (k === 'ArrowDown') { done(); return stepGroup(1); }
+  if (k === 'a' || k === 'A') { done(); if (!ev.repeat) add(); return; }
+  if (k === 'ArrowUp') { done(); return stepPart(-1, !ev.repeat); }
+  if (k === 'ArrowDown') { done(); return stepPart(1, !ev.repeat); }
   if (k === 'ArrowLeft') { done(); return stepRow(-1); }
   if (k === 'ArrowRight') { done(); return stepRow(1); }
   if (k === 'Enter') { done(); return change(); }
@@ -729,17 +799,33 @@ function onKey(ev) {
 
 // ---------- choosing ----------
 
-function openGroup(key) {
-  if (key === S.open || !S.groups.some((g) => g.key === key)) return;
+function openPart(key) {
+  if (key === S.open || !groupOf(key)) return;
   S.open = key;
   S.start = null;
   stopEditing();
-  S.parts.rows.scrollTop = 0;
   draw();
 }
-function stepGroup(d) {
-  const to = groupsStep(groupsData(S.groups, S.groups.find((g) => g.key === S.open)), d);
-  if (to) openGroup(to.row);
+// Where a group pressed by its heading opens: at its part with something wrong in it, else its first.
+const firstOf = (key) => { const { parts } = S.groups.find((g) => g.key === key); return (parts.find((x) => x.word) ?? parts[0]).key; };
+// Up and Down go from part to part and, past the last or the first, round to the other end; a key held
+// down stops there.
+function stepPart(d, round) {
+  const data = groupsData();
+  const to = groupsStep(data, d) ?? (round ? groupsStep({ ...data, chosen: null }, d) : null);
+  if (to) openPart(to.row);
+}
+// A press on a row chooses it. One that only opens a field has nothing to show before that, so it
+// opens at once; nothing is sent until Return.
+function press(r) {
+  choose(r.key);
+  if (r.change?.hint && S.cur?.key === r.key) change();
+}
+// A, from any row of a part that can be added to: its row that adds one, chosen and started.
+function add() {
+  if (!S.last || S.busy) return;
+  choose(S.last.key);
+  change();
 }
 function choose(key) {
   const i = S.rows.findIndex((r) => r.key === key);
@@ -772,15 +858,18 @@ function change() {
   S.editing = { key: r.key, kind: c.kind };
   if (c.kind !== 'choice' && c.kind !== 'switches') {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
-    S.field = h('input', { class: `st-field${c.kind === 'number' ? ' number' : ''}`, type: 'text', value: S.typed.get(r.key) ?? c.text ?? '', placeholder: c.hint ?? null, maxlength: String(c.max ?? 200), spellcheck: 'false', autocomplete: 'off', 'aria-label': r.name, inputmode: c.kind === 'number' ? 'numeric' : null });
-    draw();
-    S.field.setSelectionRange(S.field.value.length, S.field.value.length);
-    return;
+    return openField(S.typed.get(r.key) ?? c.text ?? '', { number: c.kind === 'number', hint: c.hint, max: c.max, label: r.name });
   }
   draw();
   // A folder's switches are read again as they open: the daemon learns a folder's path a while
   // after its chats are first read and says so nowhere else, so the third switch may be there now.
   if (c.kind === 'switches') load(['cc']);
+}
+
+function openField(text, { number, hint = null, max = 200, label }) {
+  S.field = h('input', { class: `st-field${number ? ' number' : ''}`, type: 'text', value: text, placeholder: hint, maxlength: String(max), spellcheck: 'false', autocomplete: 'off', 'aria-label': label, inputmode: number ? 'numeric' : null });
+  draw();
+  S.field.setSelectionRange(S.field.value.length, S.field.value.length);
 }
 
 // A number key on an open choice: the one it is on already goes back with nothing sent; another is
@@ -790,6 +879,10 @@ function pick(n) {
   if ((S.editing?.kind !== 'choice' && S.editing?.kind !== 'switches') || !r?.change) return;
   const o = picksOf(r.change)[n - 1];
   if (!o) return;
+  if (o.number) {
+    S.editing = { key: r.key, kind: 'number', number: o.number.name };
+    return openField(o.number.text, { number: true, max: o.number.max, label: o.number.name });
+  }
   stopEditing();
   if (o.v === o.now) { draw(); return; }
   return send(r, o.op(o.v), o.again);
@@ -802,10 +895,11 @@ function save() {
   if (e?.kind === 'line') return copyLine(S.field);
   if (!e || e.kind === 'choice' || e.kind === 'switches' || !r?.change) return;
   const text = String(S.field?.value ?? '').trim();
+  const c = e.number ? r.change.numbers.find((x) => x.name === e.number) : r.change;
   stopEditing();
   S.typed.delete(r.key);
-  if (text === String(r.change.text ?? '').trim()) { draw(); return; }
-  return send(r, r.change.op(text), r.change.again, r.change.hint ? text : null);
+  if (text === String(c.text ?? '').trim()) { draw(); return; }
+  return send(r, c.op(text), c.again, c.hint ? text : null);
 }
 
 // One owner op through begin and finish, as the Library sends asset_label, or an act with a route of

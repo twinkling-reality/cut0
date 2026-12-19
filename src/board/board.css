@@ -158,6 +158,8 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .grp-over { display: flex; align-items: flex-end; min-height: 24px; margin: 0; padding: 0 8px 3px 16px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .grp-more .grp-text { color: var(--ink-3); }
 .grp-row.chosen-band .grp-count { color: var(--ink); font-weight: 400; }
+/* A word in a count's place: something in it went wrong. The fault colour, on words alone. */
+:is(.grp-strip, .grp-row) > .grp-count.fault { color: var(--fault); }
 .grp-strip:focus-visible, .grp-row:focus-visible { outline: 1px solid var(--ink); outline-offset: -1px; }
 
 /* The chosen row in any list of words, in every view (the left list's rows

@@ -45,9 +45,9 @@ same folder.
 
 ## Connect a chat from the board
 
-In Settings, under Connections, choose Connect a chat and press Return. cut0 connects a chat to the
-open film and shows the same `claude mcp add` line once. Return copies it. Paste it in Terminal, in
-the chat's folder, then restart the chat.
+In Settings, under Connections, Chats, choose Connect a chat and press Return, or press A from any
+chat. cut0 connects a chat to the open film and shows the same `claude mcp add` line once. Return
+copies it. Paste it in Terminal, in the chat's folder, then restart the chat.
 
 The line holds the chat's token. The board keeps it in memory only, on the screen and nowhere else:
 it is gone when you press Esc, choose another row, leave Settings or load the page again, and by
@@ -67,6 +67,9 @@ work. The list holds every chat with a token that works only in the open film, s
 
 To disconnect one, choose it, press Return and pick Disconnect. Its token ends, and so do those of
 the lanes it minted. cut0 shows the `claude mcp remove` line, to paste in the same folder.
+
+While a chat calls with a token that has ended, Connections says Fault and Chats says Refused in the
+list on the left, and that chat stands first.
 
 A Claude Code chat that cut0 only reads, from a folder followed under Connections, has no token, so
 there is nothing to disconnect: turn its folder off instead. A chat connected to another film is
