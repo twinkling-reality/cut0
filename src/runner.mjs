@@ -214,6 +214,7 @@ export function createRunner({
     starts: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} ORDER BY id DESC LIMIT ?`),
     startsIn: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? ORDER BY id DESC LIMIT ?`),
     startsOfTeam: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id DESC LIMIT ?`),
+    askedAgain: db.prepare(`SELECT lane FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? AND time >= ? AND json_extract(args, '$.again_of') = ? LIMIT 1`),
     startsOfAskThread: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.ask_thread') = ? ORDER BY id ASC`),
     teamFirst: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id LIMIT 1`),
     lanesOfAsset: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.media') m WHERE c.${R} AND json_extract(m.value, '$.asset') = ?`),
@@ -1058,7 +1059,7 @@ export function createRunner({
       team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
-      limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}),
+      limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(internal?.againOf ? { again_of: internal.againOf } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
     spawnAgent(run, args, promptFor({ ...r, askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
@@ -1192,6 +1193,8 @@ export function createRunner({
     const still = () => {
       const s = stateOf(id);
       if (s.status !== 'incomplete' || s.end?.reason !== 'cost') throw new Refusal({ field: 'run', fix: `${id} was not ended by its limit: ask again with POST /api/owner/run.` }, 409);
+      const as = q.askedAgain.get(startRow.project, startRow.time, id)?.lane;
+      if (as) throw new Refusal({ field: 'run', fix: `${id} was asked again already, as ${as}.` }, 409);
       busy();
     };
     still();
@@ -1203,7 +1206,7 @@ export function createRunner({
   function applyAgain(p) {
     const row = q.start.get(p.run);
     const { body } = againWith(row, argsOf(row), costOf(p.run).counts, limitOfRun(row));
-    return start({ ...body, cost_max_usd: p.cost_max_usd }, { agreed: true });
+    return start({ ...body, cost_max_usd: p.cost_max_usd }, { agreed: true, againOf: p.run });
   }
   function allowDraft(input, request) {
     const { ruling, run: id, for: until, text } = input ?? {};

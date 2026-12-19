@@ -103,6 +103,26 @@ test('a plan agreed to from two windows at once is agreed to once, in the record
   assert.deepEqual([decisions(other), (await ended(other)).status], [0, 'planned']);
 });
 
+test('a run that its limit ended is asked again once: from a second window it is refused, and no second run is paid', async () => {
+  const run = await started({ mode: 'ask', text: script('once', [init, result(undefined, 5.02, { subtype: 'error_max_budget_usd', is_error: true })]) });
+  const { op } = (await ended(run)).again;
+  const runs = () => d.store.db.prepare("SELECT COUNT(*) AS n FROM calls WHERE tool = 'run_start'").get().n;
+  const before = runs();
+  const begun = [];
+  for (let i = 0; i < 2; i++) begun.push((await owner('begin', { ops: [op] })).json);
+  const all = [];
+  for (const b of begun) {
+    all.push(await owner('finish', { challenge: b.challenge, events: b.events }));
+    for (const r of all.at(-1).json?.runs ?? []) await ended(r.run);
+  }
+  assert.deepEqual(all.map((r) => r.status), [201, 409], all.map((r) => r.text).join('\n'));
+  const next = all[0].json.runs[0].run;
+  assert.equal(all[1].json.problems[0].fix, `${run} was asked again already, as ${next}.`);
+  assert.equal((await owner('begin', { ops: [op] })).status, 409, 'nor later');
+  assert.deepEqual([runs(), decisions(run)], [before + 1, 1]);
+  assert.equal((await owner('begin', { ops: [(await ended(next)).again.op] })).status, 200, 'the new one can be, when its own limit ended it');
+});
+
 test('with a passkey, the session alone starts nothing above the saved limit; asked again and go ahead, it signs', async () => {
   assert.equal((await ownerPost(d, 'setting', { project: 'demo', name: 'run.cost_max_usd', value: 1 })).status, 201);
   const dear = script('dear', [init, result(undefined, 1.02, { subtype: 'error_max_budget_usd', is_error: true })]);
@@ -118,7 +138,8 @@ test('with a passkey, the session alone starts nothing above the saved limit; as
   const by = await owner('finish', { challenge: session.challenge, events: session.events });
   assert.equal(by.status, 201, by.text);
   const second = by.json.runs[0].run;
-  assert.deepEqual([(await ended(second)).limit_usd, (await ended(second)).thread, given('dear')], [3, v.thread, '3']);
+  const w = await ended(second);
+  assert.deepEqual([w.limit_usd, w.thread, given('dear')], [3, v.thread, '3']);
 
   const key = softAuthenticator();
   const enrol = await owner('passkey/begin', {});
@@ -129,12 +150,12 @@ test('with a passkey, the session alone starts nothing above the saved limit; as
     assert.deepEqual([no.status, no.json.problems?.[0]?.code], [401, 'passkey-required'], no.text);
   }
   assert.equal(given('dear'), '3', 'nothing was started');
-  const bare = (await owner('begin', { ops: [v.again.op] })).json;
+  const bare = (await owner('begin', { ops: [w.again.op] })).json;
   assert.equal((await owner('finish', { challenge: bare.challenge, events: bare.events })).status, 401);
   // At or under the saved limit the session is enough, as it is for a run that says none.
   await ended(await started({ mode: 'ask', text: dear, cost_max_usd: 1 }));
   assert.equal(given('dear'), '1');
-  const again = await signed({ ...v.again.op, cost_max_usd: 4 });
+  const again = await signed({ ...w.again.op, cost_max_usd: 4 });
   assert.equal(again.status, 201, again.text);
   await ended(again.json.runs[0].run);
   assert.equal(given('dear'), '4');
@@ -144,5 +165,5 @@ test('with a passkey, the session alone starts nothing above the saved limit; as
   assert.deepEqual([given('full'), p.plan.paid.go_usd], ['1', 2]);
   // Only a run its limit ended, and only with more than it had.
   assert.equal((await owner('begin', { ops: [{ op: 'run_again', run: waits }] })).status, 409);
-  assert.equal((await owner('begin', { ops: [{ op: 'run_again', run: first, cost_max_usd: 1 }] })).status, 422);
+  assert.equal((await owner('begin', { ops: [{ op: 'run_again', run: again.json.runs[0].run, cost_max_usd: 1 }] })).status, 422);
 });
