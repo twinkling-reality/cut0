@@ -142,7 +142,8 @@ export function openStore(file, {
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
     ownerEvent: db.prepare("SELECT 1 FROM events WHERE id = ? AND actor_type = 'owner'"),
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
-    assetPath: db.prepare('SELECT * FROM asset_paths WHERE project = ? AND path = ?'),
+    // Also of a clip that is out of the film: found again where it was, it is not written down again.
+    assetPath: db.prepare('SELECT * FROM main.asset_paths WHERE project = ? AND path = ?'),
     inProject: db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ? LIMIT 1'),
     // A hold reaches a clip that is out of its film too (clips-out.mjs).
     pathsOf: db.prepare('SELECT path FROM main.asset_paths WHERE asset = ?'),

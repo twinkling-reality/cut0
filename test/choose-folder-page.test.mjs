@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { tmpDir, startTestDaemon, makeMedia, boardGet, waitFor } from './helpers.mjs';
+import { startTestDaemon, makeMedia, boardGet, waitFor } from './helpers.mjs';
+import { tempDir } from './temp-folder.mjs';
 import { openPage } from './next-page.mjs';
 import { DAEMON, agentActor } from '../src/store.mjs';
 
@@ -27,7 +28,7 @@ const FIRST = `const t = (e) => e?.textContent ?? null; const cmd = (c) => [...c
 const SETTINGS = `const t = (s) => document.querySelector('.st-detail ' + s)?.textContent ?? null;
   return { row: t('.st-d-name'), value: t('.st-d-value'), said: t('.st-d-said'), fault: !!document.querySelector('.st-detail .st-d-said.refused'), field: !!document.querySelector('.st-field'), cmds: [...document.querySelectorAll('.settings .frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent) };`;
 async function made(name, { program = true } = {}) {
-  const dir = tmpDir(name);
+  const dir = tempDir(name);
   const file = path.join(dir, 'answer.json');
   const d = await startTestDaemon(name, { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats'), ...(program ? { chooser: { command: [process.execPath, FAKE, file] } } : {}) });
   return {

@@ -5,6 +5,7 @@ import { Refusal, isStr } from './refusal.mjs';
 import { PRIVATE } from './graph.mjs';
 import { ASSET_ID, mergeHolds } from './records.mjs';
 import { fileLinks } from './newest.mjs';
+import { standsIn } from './copies.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { overlaps, underHold, mutedBy } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
@@ -45,7 +46,8 @@ const once = (fn) => {
 
 // ---------- Shared project data caches & hold checking ----------
 
-export function createProjectContext(store, project, reader) {
+// whole: a clip that is out of the film with a folder is itself, and not the copy that stands in for it.
+export function createProjectContext(store, project, reader, { whole = false } = {}) {
   const assetOf = once((id) => store.getAsset(id));
   const readStore = Object.assign(Object.create(store), { getAsset: assetOf });
   const muted = mutedBy(store);
@@ -185,7 +187,8 @@ export function createProjectContext(store, project, reader) {
     return false;
   }
 
-  const canonicalAsset = (assetId) => (assetId ? fcpFileMap.get(assetId) ?? assetId : null);
+  const standIn = whole ? (id) => id : standsIn(store, project);
+  const canonicalAsset = (assetId) => (assetId ? standIn(fcpFileMap.get(assetId) ?? assetId) : null);
 
   // Sequence names (fcp.name, Class P), loaded lazily per requested sequence.
   const seqNames = new Map();

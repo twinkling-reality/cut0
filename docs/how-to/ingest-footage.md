@@ -60,6 +60,13 @@ film and how many stay, and Return takes the folder out. Only you can; no agent 
   more. What was running for them stops.
 - A clip that another folder of the film holds too stays. So does one a version uses, until that version is
   dropped or replaced by a newer one; a shot you kept, and one you asked back, hold their clip as well.
+- Where the film has the same clip as another file in another folder, that file stands in for it: in the
+  counts, and in a version that was dropped. A version that stands keeps the file it was cut from.
+- A Final Cut library that is connected stays connected, but has no say in this: what it calls a clip that is
+  out is out too, and reading it again brings nothing back. A clip comes back by itself when a timeline
+  uses it. One the library brought in before its folder was added stays.
+- A name you gave somebody stays with them in the clips that are left. Who is only seen in clips that are
+  out is not listed until the folder is back.
 - The same folder added again has everything back: the clips, what was found in them, their labels and your
   notes. Nothing is analysed twice; what had not finished goes on.
 - A film on another project that has the same clips keeps them.

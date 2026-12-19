@@ -8,6 +8,7 @@
 // what exists.
 import fs from 'node:fs';
 import path from 'node:path';
+import { standsIn } from './copies.mjs';
 import { Refusal, checkLane, isStr, unknownFields, didYouMean } from './refusal.mjs';
 import { askFor, strangers, whatTools } from './tool-list.mjs';
 import { isKey, keyRefusal } from './own-keys.mjs';
@@ -225,12 +226,15 @@ export function createDoor({
   const anyClipOut = store.db.prepare('SELECT 1 FROM main.clips_out LIMIT 1');
   const left = store.db.prepare('SELECT 1 FROM main.clips_out o WHERE o.asset = ? AND NOT EXISTS (SELECT 1 FROM asset_paths p WHERE p.asset = o.asset) LIMIT 1');
   const leftOne = store.db.prepare('SELECT 1 FROM main.clips_out WHERE project = ? AND asset = ?');
+  const leftWhere = store.db.prepare('SELECT project FROM main.clips_out WHERE asset = ?');
+  const copyLeft = (id, project) => (project ? [project] : leftWhere.all(id).map((r) => r.project)).map((p) => standsIn(store, p)(id)).find((x) => x !== id && store.heldOf(x) !== true) ?? null;
   function stillIn(a) {
     if (!anyClipOut.get()) return;
     const project = isStr(a?.project) ? a.project : null;
     for (const x of namedIn(a)) {
       if (!x.asset || !(project ? leftOne.get(project, x.asset) : left.get(x.asset))) continue;
-      throw new Refusal({ field: x.field, code: 'clip-out', fix: `${x.asset} is not in the film any more: the owner took the folder it came from out. Work with the clips that are in it.` }, 410);
+      const copy = copyLeft(x.asset, project);
+      throw new Refusal({ field: x.field, code: 'clip-out', fix: `${x.asset} is not in the film any more: the owner took the folder it came from out. ${copy ? `${copy} is another file of the same clip: work with that.` : 'Work with the clips that are in it.'}` }, 410);
     }
   }
   const declaredScene = (a) => () => {

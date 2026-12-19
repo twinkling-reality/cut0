@@ -5,7 +5,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tmpDir, makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, tool, mint, waitFor } from './helpers.mjs';
+import { makeMedia, startTestDaemon, request, board, boardGet, ownerPost, bearer, tool, mint, waitFor } from './helpers.mjs';
+import { tempDir } from './temp-folder.mjs';
 import { agentActor } from '../src/store.mjs';
 import { MODERN } from '../src/mcp.mjs';
 
@@ -24,7 +25,7 @@ const clipsIn = (folder) => d.store.db.prepare('SELECT DISTINCT asset FROM main.
   .filter((id) => d.store.assetPaths(id, 'film', { ever: true }).some((p) => p.path.startsWith(`${folder}/`))).sort();
 
 before(async () => {
-  dir = tmpDir('folder-out-live');
+  dir = tempDir('folder-out-live');
   for (const [name, files] of Object.entries({ first: ['clip30.mp4', 'late.mp4', 'tone.wav'], second: ['clip2398.mov'] })) {
     F[name] = path.join(dir, `made-up-${name}`);
     await makeMedia(F[name], files);

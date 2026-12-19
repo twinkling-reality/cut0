@@ -15,6 +15,7 @@ import { checkFace } from './presence-store.mjs';
 import { Refusal } from './refusal.mjs';
 import { overlaps } from './holds.mjs';
 import { forgettable } from './newest.mjs';
+import { clipsOut } from './clips-out.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
 import {
@@ -44,11 +45,14 @@ const faceOf = (x) => ({ asset: x.asset, t: Math.round(x.t * 1000) / 1000, ...(A
 
 // ---------- what was found ----------
 
+// Every face of a project that counts, with the numbers it is told apart by, also of the clips that are out
+// of the film with a folder: so who is who, their numbers and what the owner said of a face are the same
+// while it is out. peopleOf tells of those clips to nobody.
 // Gives { source, detections, spansOf }.
 function facesFound(store, project, ctx, { extractor = null } = {}) {
-  const has = (name) => !!store.db.prepare(`SELECT 1 FROM observations WHERE project = ? AND name = ? AND asset IS NOT NULL LIMIT 1`).get(project, name);
+  const has = (name) => !!store.db.prepare('SELECT 1 FROM main.observations WHERE project = ? AND name = ? AND asset IS NOT NULL LIMIT 1').get(project, name);
   const source = extractor === 'cut0.faces-reid' || (extractor === null && has(FINER)) ? FINER : PLAIN;
-  const rows = store.db.prepare(`SELECT o.asset AS asset, o.value AS value, o.class AS class, r.params AS params FROM observations o LEFT JOIN runs r ON r.id = o.run
+  const rows = store.db.prepare(`SELECT o.asset AS asset, o.value AS value, o.class AS class, r.params AS params FROM main.observations o LEFT JOIN main.runs r ON r.id = o.run
     WHERE o.project = ? AND o.name = ? AND o.asset IS NOT NULL ORDER BY CAST(substr(o.run, 2) AS INTEGER) DESC, o.event DESC`).all(project, source);
   const seen = new Set();
   const detections = [];
@@ -249,6 +253,17 @@ function mark(store, project) {
   ].join('|');
 }
 
+// A person in these clips alone.
+function inClips(p, open) {
+  const clips = p.clips.filter((c) => open(c.asset));
+  const appearances = p.appearances.filter((x) => open(x.asset));
+  return {
+    ...p, assets: p.assets.filter(open), asset_count: clips.length, clips, appearances, appearance_count: appearances.length,
+    track_count: p.tracks.filter((t) => open(t.asset)).length, recurring: clips.length >= 2 || appearances.length >= 3,
+    total_seconds: Math.round(clips.reduce((n, c) => n + c.seconds, 0) * 100) / 100,
+  };
+}
+
 function group(store, project, found, said, ctx) {
   const rules = faceRules(found.source === FINER);
   const clusters = clusterFaceDetections(found.detections, { ...rules.how, spansOf: found.spansOf, arrange: arrangeBy(said, { threshold: rules.how.threshold, canonical: ctx.canonicalAsset }) });
@@ -273,40 +288,39 @@ export function peopleOf(store, project, { extractor = null } = {}) {
   const was = all.get(k);
   if (was?.now === now) return was.value;
 
-  const ctx = createProjectContext(store, project, { owner: true, seen: () => true, shown: () => true });
+  const ctx = createProjectContext(store, project, { owner: true, seen: () => true, shown: () => true }, { whole: true });
   const found = facesFound(store, project, ctx, { extractor });
-  const people = group(store, project, found, saidOf(store, project), ctx);
+  const whole = group(store, project, found, saidOf(store, project), ctx);
   const { threshold } = faceRules(found.source === FINER).how;
-  const middles = people.filter((p) => p.tracks.length > 1).map((p) => ({ p, at: centroidOf(p.tracks) }));
-  const othersOf = (p) => middles.filter((m) => m.p !== p).map((m) => m.at);
+  const middles = whole.filter((p) => p.tracks.length > 1).map((p) => ({ p, at: centroidOf(p.tracks) }));
+  const othersOf = (p) => middles.filter((m) => m.p.id !== p.id).map((m) => m.at);
   const sureOf = (p, from = []) => new Set((p.pieces ?? [p.tracks]).flatMap((piece) => {
     const its = p.tracks.filter((t) => p.tracks === piece || piece.has(t));
     return its.length > 1 ? [...sureTracks(its, othersOf(p), threshold, from.filter((t) => its.includes(t)))] : its;
   }));
-  for (const p of people) {
+  for (const p of whole) {
     const likely = likelyClips(p.tracks, sureOf(p));
     for (const c of p.clips) if (likely.has(c.asset)) c.likely = true;
   }
+  const gone = clipsOut(store.db, project);
+  const people = gone.size ? whole.filter((p) => p.assets.some((a) => !gone.has(a))).map((p) => inClips(p, (a) => !gone.has(a))) : whole;
   let keys = null;
   const value = {
     enabled: true, source: found.source, rules: faceRules(found.source === FINER), people,
-    since: store.db.prepare("SELECT MAX((SELECT COALESCE(MAX(event), 0) FROM observations WHERE project = ?1 AND name IN ('vision.faces', 'vision.faces_reid')), (SELECT COALESCE(MAX(event), 0) FROM holds), (SELECT COALESCE(MAX(event), 0) FROM person_links WHERE project = ?1)) AS e").get(project).e,
+    since: store.db.prepare("SELECT MAX((SELECT COALESCE(MAX(event), 0) FROM main.observations WHERE project = ?1 AND name IN ('vision.faces', 'vision.faces_reid')), (SELECT COALESCE(MAX(event), 0) FROM holds), (SELECT COALESCE(MAX(event), 0) FROM person_links WHERE project = ?1)) AS e").get(project).e,
     // The people a reader may be told of, less the clips whose faces are the owner's alone.
     seenBy(reader) {
       const closed = reader.owner ? [] : [...found.clips].filter(([, c]) => !reader.seen(project, c.class)).map(([a]) => a);
       if (!closed.length) return people;
-      const open = (x) => !closed.includes(x.asset ?? x);
-      return people.filter((p) => p.assets.some(open)).map((p) => {
-        const clips = p.clips.filter(open);
-        return { ...p, assets: p.assets.filter(open), asset_count: clips.length, clips, appearances: p.appearances.filter(open), total_seconds: Math.round(clips.reduce((n, c) => n + c.seconds, 0) * 100) / 100 };
-      });
+      const open = (asset) => !closed.includes(asset);
+      return people.filter((p) => p.assets.some(open)).map((p) => inClips(p, open));
     },
     named: (reader) => new Map(people.filter((p) => p.name && (reader.owner || reader.seen(project, p.name.class))).map((p) => [p.id, p.name])),
     // The person a key stands for: one the owner named, or the one whose face the key was made of.
     byKey(key) {
       const hit = people.find((p) => p.person_key === key);
       if (hit) return hit;
-      if (!keys) { keys = new Map(); for (const p of people) for (const a of p.appearances) { const x = keyOfFace(a); keys.set(x, keys.has(x) ? null : p); } }
+      if (!keys) { keys = new Map(); for (const all of whole) for (const a of all.appearances) { const x = keyOfFace(a); keys.set(x, keys.has(x) ? null : people.find((p) => p.id === all.id) ?? null); } }
       return keys.get(key) ?? null;
     },
     // A person, asked by clips they are known to be in: the clips that are sure beside those and the ones that

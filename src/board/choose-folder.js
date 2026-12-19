@@ -44,13 +44,15 @@ export async function lookIn(api, folder, project = null) {
 }
 // The question before a folder is taken out of the film, from what it would do (/api/owner/leaving).
 export function leavingWords({ name, clips, stay, shared }) {
-  const its = clips === 1 ? 'Its clip' : `Its ${clips} clips`;
-  const leave = clips > 1 ? 'leave' : 'leaves';
-  return [`Take ${name} out?`,
-    !clips ? (shared ? 'Its clips are in another folder of the film and stay.' : 'No clip leaves the film.')
-      : stay === clips ? `${its} ${clips === 1 ? 'is used in a version and stays' : 'are used in versions and stay'}.`
-        : `${its} ${leave} the film.${stay ? ` ${stay} of them ${stay === 1 ? 'is used in a version and stays' : 'are used in versions and stay'}.` : ''}`,
-    'The files stay where they are.'].join(' ');
+  const all = clips + shared;
+  const gone = clips - stay;
+  const its = all === 1 ? 'Its clip' : `Its ${all} clips`;
+  const used = stay === 1 ? 'is used in a version and stays' : 'are used in versions and stay';
+  const what = gone === all && all ? `${its} ${all === 1 ? 'leaves' : 'leave'} the film.`
+    : gone ? `${gone} of its ${all} clips ${gone === 1 ? 'leaves' : 'leave'} the film.${stay ? ` ${stay} ${used}.` : ''}`
+      : stay === all && all ? `${its} ${used}.`
+        : shared && !stay ? `${all === 1 ? 'Its clip is' : 'Its clips are'} in another folder of the film and ${all === 1 ? 'stays' : 'stay'}.` : 'No clip leaves the film.';
+  return [`Take ${name} out?`, what, 'The files stay where they are.'].join(' ');
 }
 // cut0's reason as a sentence of its own, without the word it puts before it.
 export const saidOf = (line) => { const t = String(line ?? '').replace(/^Refused: /, ''); return t && t[0].toUpperCase() + t.slice(1); };

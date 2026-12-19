@@ -35,6 +35,7 @@ import { checkShape } from '../door-filter.mjs';
 import { CHANGED, folderPlace, stillAt } from './place.mjs';
 import { createFolderIngest, scanSaid } from './folder.mjs';
 import { OUT, leaving } from '../clips-out.mjs';
+import { copyIndexOf } from '../copies.mjs';
 import { listMedia } from './common.mjs';
 import { problemsOf } from './again.mjs';
 import { problemSaid } from './why.mjs';
@@ -244,7 +245,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
   return {
     draft: ingestDraft,
     look,
-    leaving: (input) => { const c = inFilm(input, 'asking what a folder would take with it'); return { name: path.basename(c.folder), ...leaving(store.db, c.project, c.folder) }; },
+    leaving: (input) => { const c = inFilm(input, 'asking what a folder would take with it'); return { name: path.basename(c.folder), ...leaving(store.db, c.project, c.folder, copyIndexOf(store, c.project).siblingsOf) }; },
     progress: (project, folder) => folderProgress(store, project, folder, { wait: wait(), needs: ingest.needs }),
 
     // After an owner action is written: start the ingest of each folder in it, as `cut0 ingest`

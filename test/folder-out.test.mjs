@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { tmpDir } from './helpers.mjs';
+import { tempDir } from './temp-folder.mjs';
 import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { VIEW_TABLES } from '../src/store-schema.mjs';
 import { createOwnerIngest } from '../src/ingest/owner.mjs';
@@ -25,7 +25,7 @@ const SPEECH = extractorActor('speech', 'made', '1');
 const LANE = agentActor('cutter');
 const idOf = (n) => `a${n.toString(16).padStart(16, '0')}`;
 const stores = [];
-function open(name, file = path.join(tmpDir(`folder-out-${name}`), 'cut0.db')) {
+function open(name, file = path.join(tempDir(`folder-out-${name}`), 'cut0.db')) {
   const s = openStore(file);
   createOwnerIngest({ store: s, ingest: { stopHidden() {}, folder: () => ({ id: 1 }), needs: null }, dataDir: path.dirname(file) });
   keepsOf(s);

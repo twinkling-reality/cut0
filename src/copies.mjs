@@ -8,12 +8,17 @@
 // bitrate copy as `canonical`, and exposes a fast bidirectional map so a use of any copy counts as a use
 // of every linked copy across moments, ledger, presence, media, and continuity reads.
 //
+// The files that are out of the film with a folder (clips-out.mjs) are looked at with the others, so that two
+// files stay one clip when the one both were told by is out. No answer has them, but for canonicalOf and
+// siblingsOf, which give for such a file the ones that stand in for it.
+//
 //   GET /api/board/copies?project=<id>[&asset=<aid>]   owner board read
 //   read("cut0://copies/<project>[?asset=<aid>]")      agent door read
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { kept } from './newest.mjs';
+import { clipsOut } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 
@@ -30,7 +35,7 @@ const buildCopyIndex = kept(
 function prints(store, project) {
   let ve = 0;
   try {
-    ve = store.db.prepare('SELECT COUNT(*) AS c FROM visual_embeddings WHERE project = ?').get(project)?.c ?? 0;
+    ve = store.db.prepare('SELECT COUNT(*) AS c FROM main.visual_embeddings WHERE project = ?').get(project)?.c ?? 0;
   } catch { /* optional */ }
   return ve;
 }
@@ -406,7 +411,8 @@ export function linkedTo(store, project, asset, among = null) {
 export const pairsOf = (store, project) => linksAmong(store, project, videosOf(store, project, { out: true })).map(({ a, b }) => [a, b]);
 
 function readCopyIndex(store, project) {
-  const videos = videosOf(store, project);
+  const gone = clipsOut(store.db, project);
+  const videos = videosOf(store, project, { out: gone.size > 0 });
   const confirmedEdges = linksAmong(store, project, videos);
 
   // Step 3: union-find into connected copy groups; pick best copy as canonical.
@@ -452,9 +458,12 @@ function readCopyIndex(store, project) {
     .map((ids) => ids.map((id) => byId.get(id)).filter(Boolean).sort((x, y) => y.quality - x.quality || x.id.localeCompare(y.id)))
     .sort((a, b) => a[0].id.localeCompare(b[0].id));
 
-  for (const members of sortedClusters) {
-    if (members.length < 2) continue;
+  for (const files of sortedClusters) {
+    const members = files.filter((m) => !gone.has(m.id));
     const canonical = members[0];
+    if (!canonical) continue;
+    for (const m of files) if (gone.has(m.id)) { canonicalOf.set(m.id, canonical.id); siblingsOf.set(m.id, members.map((x) => x.id)); }
+    if (members.length < 2) continue;
     const groupId = `copy-${gid++}`;
     const memberIds = members.map((m) => m.id);
     const copies = members.map((m) => {
@@ -492,7 +501,7 @@ function readCopyIndex(store, project) {
     siblingsOf,
     groupOf,
     group_count: groups.length,
-    linked_asset_count: canonicalOf.size,
+    linked_asset_count: groupOf.size,
   };
 }
 
@@ -500,10 +509,22 @@ export function copyIndexOf(store, project) {
   return buildCopyIndex(store, project);
 }
 
+// For a file that is out of the film with its folder, the file of the same clip that is left. Every other
+// id as it is: so a version that names the one shows the other, at the same times, which are a picture or
+// two apart at most.
+export function standsIn(store, project) {
+  const gone = clipsOut(store.db, project);
+  if (!gone.size) return (id) => id;
+  const { canonicalOf } = copyIndexOf(store, project);
+  return (id) => (gone.has(id) ? canonicalOf.get(id) ?? id : id);
+}
+
 // What the read of one clip says of its being a copy: which clip it is another file of, and how much
+// later it shows the same. null for a clip that is none, or when the other is held
+// or out of the film.
 export function copyOf(store, project, asset) {
   const link = store.listObservations({ project, asset, name: 'copy.of', full: true })[0]?.value;
-  if (!link?.of || store.heldOf(link.of) === true) return null;
+  if (!link?.of || store.heldOf(link.of) === true || !store.inProject(project, link.of)) return null;
   const off = link.offset_s ?? 0;
   return {
     of: link.of, offset_s: off,

@@ -36,6 +36,7 @@ import { finalCutStepsOfRead } from './steps.mjs';
 import { guideForRead } from './guides.mjs';
 import { mediaIdsOf, liveLibraryOf } from './media-files.mjs';
 import { nicedCmd, inspect, copyIntoStoreNamed, probeOf, resolveAsset, inside, toolVersion } from '../media.mjs';
+import { clipsOut } from '../clips-out.mjs';
 import { adopt } from '../heavy/job.mjs';
 import { extractorActor, DAEMON } from '../store.mjs';
 import { Refusal } from '../refusal.mjs';
@@ -556,7 +557,8 @@ export function playedAssetUids(doc) {
 // earlier runs, used when reading database-only automatic backups that contain no Original Media.
 export function priorFcpFilesByAsset(store, project) {
   const out = {};
-  const rows = store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project);
+  // Also of an entry that is out of the film with its clip: a read says the same of the library meanwhile.
+  const rows = store.db.prepare("SELECT asset, value FROM main.observations WHERE project = ? AND name = 'fcp.file' ORDER BY event DESC").all(project);
   for (const r of rows) {
     if (!r.asset || out[r.asset]) continue;
     try {
@@ -600,8 +602,11 @@ function knownFilesIndex(store, allowedRoots, project = null) {
   return out;
 }
 
+// Local-file (ingested, non-fcp://) asset ids already present in a project, with those that are out of it
+// with a folder: the library has them still, and only a timeline that uses one brings it back
+// (clips-out.mjs).
 function knownFileAssetIds(store, project) {
-  return store.db.prepare("SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
+  return store.db.prepare("SELECT DISTINCT p.asset FROM main.asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path NOT LIKE 'fcp://%'")
     .all(project).map((r) => r.asset);
 }
 
@@ -772,13 +777,15 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
     if (!hashActor) hashActor = extractorActor('hash', 'sha256', `ffmpeg ${await toolVersion()}`);
     return hashActor;
   };
+  const out = clipsOut(store.db, project);
+  const known = (id) => store.inProject(project, id) || out.has(id);
   const takeIn = ingest?.takeIn ?? store.recordAsset;
   const ensureProject = () => { if (!store.getProject(project)) store.createProject(DAEMON, { id: project }); };
 
   // 1) Tie any played asset already ingested in another cut0 project (even if this was a backup read).
   for (const uid of playedUids) {
     const cid = ids[uid]?.content_id;
-    if (!cid || store.inProject(project, cid)) continue;
+    if (!cid || known(cid)) continue;
     const existing = store.getAsset(cid);
     if (!existing || existing.type === 'sequence') continue;
     const localPath = store.assetPaths(cid).find((p) => p.path.startsWith('/') && !p.reference)?.path ?? null;
@@ -797,7 +804,7 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
   for (const item of toIngest) {
     const { uid, content_id: sampled, path: srcPath } = item;
     if (!srcPath) continue;
-    if (store.inProject(project, sampled)) continue;
+    if (known(sampled)) continue;
     let real;
     try {
       const lst = fs.lstatSync(srcPath);
@@ -806,9 +813,9 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
     } catch { continue; }
     let resolved;
     try { resolved = await resolveAsset(store, real, sampled, { project }); } catch { continue; }
-    const { id: actualId, full, known, split } = resolved;
+    const { id: actualId, full, known: knownHash, split } = resolved;
     if (split && ids[uid]) ids[uid].content_id = actualId;
-    if (store.inProject(project, actualId)) continue;
+    if (known(actualId)) continue;
     let targetPath = real;
     let cloned = false;
     const heldAtSrc = store.holdOf(actualId, real) === true;
@@ -834,7 +841,7 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
     const { asset, added } = await takeIn(await getProbeActor(), project, {
       id: actualId, path: targetPath, reference: false, type: info.type, probe: probeOf(info),
     });
-    if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await getHashActor(), actualId, full);
+    if (full && !asset.full_hash && (!knownHash || knownHash === full)) store.assetHash(await getHashActor(), actualId, full);
     if (added) {
       addedCount++;
       ingest?.queueAsset?.(project, asset, null);

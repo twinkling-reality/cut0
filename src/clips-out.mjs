@@ -10,6 +10,8 @@
 // A word search cannot read through a view: its two reads (store.mjs, moment-search.mjs) ask STAYS.
 //
 // A clip is out when every place it was found at in this film lies under a folder taken out, and no
+// version still names it. What a Final Cut library calls that clip is out and back with it: the library
+// stays connected, and brings a clip back by using it in a timeline, not by having it. It is worked out from the tables alone, so it is the same after each event
 // as when all of the log is read again.
 import path from 'node:path';
 import { byRun } from './newest.mjs';
@@ -86,6 +88,9 @@ export function show(db) {
   for (const table of [...Object.keys(HIDDEN), FOLDERS]) if (have.has(table)) db.exec(`DROP VIEW temp.${table}`);
 }
 
+// The clips of a film that are out, for a read that looks through all of it and leaves them out at the end.
+export const clipsOut = (db, project) => new Set(db.prepare('SELECT asset FROM main.clips_out WHERE project = ?').all(project).map((r) => r.asset));
+
 const under = (file, folder) => file.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const IDS = /\ba[0-9a-f]{16}\b/g;
@@ -161,6 +166,13 @@ function clipsNamed(names, files) {
   return out;
 }
 
+// What the Final Cut libraries of a film call its clips: the id of an entry in a library, with the clip its
+// newest record names.
+function entriesOf(db, project, files) {
+  const newest = db.prepare("SELECT value FROM main.observations WHERE project = ? AND asset = ? AND name = 'fcp.file' ORDER BY event DESC LIMIT 1");
+  return files.filter((f) => f.path.startsWith('fcp://')).map((f) => [f.asset, parse(newest.get(project, f.asset)?.value ?? null)?.asset]).filter(([, clip]) => clip);
+}
+
 // What is out of a film, or would be with one more folder taken out: { out, held }, two Sets of clips.
 // out: those that are out. held: those that would be, and stay because a version names them.
 export function outOf(db, project, { take = null } = {}) {
@@ -175,24 +187,34 @@ export function outOf(db, project, { take = null } = {}) {
   for (const id of stay) out.delete(id);
   if (!out.size) return { out, held: new Set() };
   const named = namedByVersions(db, project, files);
+  const entries = entriesOf(db, project, files);
+  for (const [entry, clip] of entries) if (named.has(entry)) named.add(clip);
   const held = new Set([...out].filter((id) => named.has(id)));
   for (const id of held) out.delete(id);
+  for (const [entry, clip] of entries) if (out.has(clip)) out.add(entry);
   return { out, held };
 }
 
 // What taking a folder out would do, for the question before it: { clips, stay, shared }. clips: those
 // that are in this film through this folder alone; stay: how many of them stay, because a version uses
-export function leaving(db, project, folder) {
+// them; shared: how many more are in another folder of the film too, the same file or another of the same
+// clip (siblingsOf of copies.mjs), and stay with that.
+export function leaving(db, project, folder, siblingsOf = new Map()) {
   const { out, held } = outOf(db, project, { take: folder });
-  const mine = new Set(db.prepare('SELECT asset, path FROM asset_paths WHERE project = ?').all(project).filter((f) => under(f.path, folder)).map((f) => f.asset));
+  const files = db.prepare('SELECT asset, path FROM asset_paths WHERE project = ?').all(project);
+  const mine = new Set(files.filter((f) => under(f.path, folder)).map((f) => f.asset));
   const stay = [...mine].filter((id) => held.has(id)).length;
-  const clips = [...mine].filter((id) => out.has(id)).length + stay;
-  return { clips, stay, shared: mine.size - clips };
+  const copied = [...mine].filter((id) => out.has(id) && siblingsOf.get(id)?.some((x) => !out.has(x)));
+  const clips = [...mine].filter((id) => out.has(id)).length + stay - copied.length;
+  // What is left stays with another place: a folder, or a Final Cut library that brought the clip in itself.
+  const others = db.prepare('SELECT path FROM folders WHERE project = ? AND path <> ?').all(project, folder).map((r) => r.path);
+  const shared = new Set(files.filter((f) => mine.has(f.asset) && !out.has(f.asset) && !held.has(f.asset) && others.some((o) => under(f.path, o))).map((f) => f.asset)).size;
+  return { clips, stay, shared: shared + copied.length };
 }
 
 // Whether an event can change which clips of its film are out.
 const VERSIONS = new Set(['branch', 'version_state', 'precedent', 'check', 'agent_ask', 'agent_ask_reply']);
-const NAMES = new Set(['work_folder.version', 'fcp.use']);
+const NAMES = new Set(['work_folder.version', 'fcp.use', 'fcp.file']);
 export function moves(kind, payload) {
   if (kind === 'connector') return payload.source === OUT;
   if (kind === 'folder' || kind === 'asset-path' || VERSIONS.has(kind)) return true;
@@ -202,7 +224,7 @@ export function moves(kind, payload) {
 
 // clips_out of one film brought up to what the tables say. True when it changed.
 export function settle(db, project) {
-  const was = new Set(db.prepare('SELECT asset FROM main.clips_out WHERE project = ?').all(project).map((r) => r.asset));
+  const was = clipsOut(db, project);
   const { out } = outOf(db, project);
   const gone = [...out].filter((id) => !was.has(id));
   const back = [...was].filter((id) => !out.has(id));
