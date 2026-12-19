@@ -50,7 +50,9 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
 export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, timing: { stepMs = SETTLE_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, quoted, clean } = safeWords(carries);
-  const told = createTold({ db: store.db, now });
+  // Its tables come within a write of the store's own, so the store knows them for its own and a stop
+  // right after keeps the state the next start is fast by.
+  const told = store.atomic(() => createTold({ db: store.db, now }));
   const news = createNews({ store, graph, carries });
   const faults = createFaults({ store, graph, follows, news, carries });
   const brief = createBrief({ store, graph, follows, news, carries });
