@@ -87,6 +87,9 @@ From a terminal, `node bin/cut0.mjs connect --lane editor --project my-film` pri
 The chat needs no telling how: cut0 tells it which film it works on and what it may do. It gets
 measurements, ids and `cut0://` addresses, never your files or their paths.
 
+The chat runs on your own Claude account, and so does anything you ask cut0 itself to do, up to 5 dollars
+for one run until you set another limit ([What a run costs](how-to/runs.md#what-a-run-costs)).
+
 ## 6. Get a film
 
 The board shows your clips until the film has a scene with a version in it. A version comes in one of

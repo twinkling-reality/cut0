@@ -33,7 +33,7 @@ test('one place decides: the usual program for a person\'s own cut0 alone, and n
   }
   assert.equal(trialOf({ dataDir: '/home/somebody/tmp/film', env }), null);
   for (const named of [[], [''], ['a', 1], 'claude']) assert.throws(() => agentProgram({ named }), /the agent is a program: its name or path/);
-  assert.equal(agentLine({ command: ['claude'] }), 'Ask and Agent runs start claude, and each can cost money. To use another program: --agent <program>.');
+  assert.equal(agentLine({ command: ['claude'] }), 'Ask and Agent runs start claude on your own account: each can cost money. To use another program: --agent <program>.');
 });
 
 test('a test daemon with no agent named starts none, by a request or by a batch, and says why', async () => {
@@ -77,7 +77,7 @@ test('cut0 serve says at its start which agent program it uses, and none for a f
   const env = { HOME: path.join(dir, 'home'), PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? '/tmp' };
   fs.mkdirSync(env.HOME);
   assert.match(await start('a', [], env), /no Ask or Agent run can start: cut0 starts no agent here: its data folder is in the temp folder/);
-  assert.match(await start('b', ['--agent', STUB], env), /Ask and Agent runs start .*stub-agent\.mjs, and each can cost money\./);
+  assert.match(await start('b', ['--agent', STUB], env), /Ask and Agent runs start .*stub-agent\.mjs on your own account: each can cost money, up to \$5 unless you set another limit \(run\.cost_max_usd\)\./);
 });
 
 test('claude by its name is a stand-in that refuses, in every test', async () => {

@@ -435,7 +435,11 @@ export function createStreamHandler({ store, door, q, key, note, kill, log, MODE
         else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
         else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
         else if (s.kind === 'tool_result') onResult(run, s);
-        else if (s.kind === 'result') run.result = s;
+        else if (s.kind === 'result') {
+          run.result = s;
+          // The program was given the limit and stops at it; one that reports more and goes on is ended here.
+          if (typeof s.cost === 'number' && run.limitUsd && run.spentUsd + s.cost > run.limitUsd) kill(run, 'cost');
+        }
       }
     } catch (e) {
       run.garbled++;

@@ -115,16 +115,17 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
     import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./store-chain.mjs'),
-    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'),
+    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'),
   ]);
   return {
     defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, eventsLeft: keys.eventsLeft, newerLog: check.newerLog, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, markOf: backup.markOf, DEFAULT_PORT: daemon.DEFAULT_PORT,
     SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
     LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
+    FREE_LINE: cost.FREE_LINE, RUN_LIMIT: `${cost.usd(cost.DEFAULT_COST_MAX_USD)} unless you set another limit for a film (${cost.COST_SETTING})`,
     FIREWORKS_KEY_FILE: route.FIREWORKS_KEY_FILE, MANAGED_SETTINGS: route.MANAGED_SETTINGS,
     claudeRoot: claude.defaultRoot, SCHEMA_KEYED: records.SCHEMA_KEYED,
     // An unattended batch stops under this much free space (its default min_free_gb), so the
@@ -611,8 +612,9 @@ export async function runDoctor(opts = {}, deps = {}) {
     const agentFile = once(() => which(agent));
     add('runs.agent', 'Claude Code', 'Ask and Agent runs', 'optional', async () => {
       if (opts.noAgent) return { ok: false, line: `No Ask or Agent run can start: ${opts.noAgent}`, fix: 'Start cut0 with --agent claude; its runs can cost money.' };
+      if (opts.freeAgent) return { ok: true, line: parts.FREE_LINE };
       const file = await agentFile();
-      return file ? { ok: true, line: `${agent} is at ${file}.` }
+      return file ? { ok: true, line: `${agent} is at ${file}. Each run goes on your own account with it, and stops at ${parts.RUN_LIMIT}.` }
         : { ok: false, line: `${agent} is not ${agent.includes('/') ? 'a program on this Mac' : 'on your PATH'}, so an Ask or Agent run cannot start.`, fix: 'Install Claude Code (https://claude.com/claude-code), or name the program: --agent <program>.' };
     });
     add('route.anthropic', 'Route anthropic', 'Ask and Agent runs', 'optional', async () => {

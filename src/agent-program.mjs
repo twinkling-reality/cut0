@@ -47,6 +47,6 @@ export function agentCommand(agent) {
 }
 
 // What cut0 says of it as it starts.
-export const agentLine = (agent) => (agent.command
-  ? `Ask and Agent runs start ${agent.command[0]}, and each can cost money. To use another program: --agent <program>.`
+export const agentLine = (agent, limit = '') => (agent.command
+  ? `Ask and Agent runs start ${agent.command[0]} on your own account: each can cost money${limit}. To use another program: --agent <program>.`
   : `no Ask or Agent run can start: ${agent.why}`);

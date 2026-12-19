@@ -185,6 +185,11 @@ test('createDemo builds a synthetic film with parts, roles, versions, threads, a
     assert.ok(foundConcepts.has('j-cut') && foundConcepts.has('l-cut'), `concepts: ${[...foundConcepts].join(', ')}`);
     assert.ok(comp.steps.some((s) => s.concept === 'j-cut' && s.film_range && s.film_range.out_s > s.film_range.in_s));
 
+    // What it says of money: its agent is a stand-in, on nobody's account.
+    const money = (await boardGet(demo.daemon, '/api/board/run-cost?project=demo-film')).json;
+    assert.deepEqual([money.can_start, money.paid.free, money.paid.account, money.so_far], [true, true, null, null]);
+    assert.match(money.paid.line, /it asks no model and costs nothing\.$/);
+
     // 4. Live working Agent run: status running, active running[] call, active sub-agent.
     const liveRes = await boardGet(demo.daemon, `/api/board/runs/${demo.runs.live}`);
     assert.equal(liveRes.status, 200, liveRes.text);

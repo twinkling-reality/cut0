@@ -47,7 +47,7 @@ events of kind `passkey` in the log, read from it at every start; only the owner
 See [Enrol and manage passkeys](../how-to/passkeys.md).
 
 A few actions stay session actions even with a passkey enrolled because they write nothing to the
-log of record: starting a run (`POST /api/owner/run`, which spends model budget only and is visible
+log of record: starting a run (`POST /api/owner/run`, which spends money up to its limit only and is visible
 to the owner and stoppable at once), stopping a running run (`POST /api/owner/run/stop` on a live
 run), holding an auto-starting plan (`POST /api/owner/run/hold`), and revealing hidden reasons
 (`reveal`). Agreeing to a plan (`run_go`), declining a waiting plan (`run_decline`), and picking a

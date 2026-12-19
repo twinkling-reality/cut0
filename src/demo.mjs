@@ -226,7 +226,7 @@ export async function createDemo(opts = {}) {
     quiet: opts.quiet ?? true,
     pollMs: 100,
     loadLimit: Infinity,
-    agent: { command: [process.execPath, DEMO_AGENT], limits: { ask: 60, plan: 60, agent: 3600 } },
+    agent: { command: [process.execPath, DEMO_AGENT], free: true, limits: { ask: 60, plan: 60, agent: 3600 } },
   });
 
   try {

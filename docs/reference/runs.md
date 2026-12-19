@@ -95,6 +95,33 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   with `policy.keep_awake: true`, cut0 spawns `/usr/bin/caffeinate -i -s -w <pid>` only while runs
   or an active batch are running, releasing it immediately via `SIGTERM` on idle or daemon stop.
 
+## The money limit of a run
+
+- The limit is the setting `run.cost_max_usd` (whole dollars, 1 to 100; 5 until it is set), or
+  `cost_max_usd` given for that run at its start or its go. It covers the plan and the change together.
+  `run_start` and `run_go` record it as `limit_usd` (`limit_by: "run"` when it was given at the start).
+- Each phase gets `--max-budget-usd` with what is left: the limit, less what the plan reported
+  (`cost_usd`), rounded down to a cent. With nothing left the go is refused (409, field `cost_max_usd`),
+  nothing starts, and the plan still waits. A higher limit for that run goes with the go.
+- cut0 adds up what the program reports (`total_cost_usd`). A run that the program ends for its budget
+  (`error_max_budget_usd`), or that reports more than its limit and has not finished, ends `incomplete`
+  with the reason `cost`, `spent_usd` and `limit_usd`, and its versions are kept, each with its Final Cut
+  Pro guide. An answer or a change that was finished counts as done, also over the limit. Between two
+  reports cut0 sees no cost.
+- A summary and a run's view carry `cost_usd` and `limit_usd`, and for such a run `stopped_by: "cost"`
+  and `again`: `to`, `body` (the same request in the same team or talk, with a higher `cost_max_usd`),
+  `least_usd` and `most_usd`. It is a new run: cut0 keeps no session of the agent (`--no-session-persistence`).
+- A batch counts such a task as done when it left versions, and otherwise as failed (reason `cost`). It
+  does not try it again.
+- `GET /api/board/run-cost?project=` (the owner's session) gives, before a run:
+
+  | Field | What it is |
+  | --- | --- |
+  | `limit` | `usd`, the limit now; `by`, `"owner"` when it was set, else `"cut0"`; `setting`, `default_usd`, `min_usd`, `max_usd`. |
+  | `can_start`, `why` | Whether a run can start, and when not, why in one line. |
+  | `paid` | `account` (`"Claude"`, `"Fireworks"`, or null for another program), `program`, `limit_usd`, and `line`, the same in words. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`. In the example film it is `free: true`, with a line and no account, program or limit. |
+  | `so_far` | What the ended runs of all projects cost, as their program reported it: `runs`, `middle_usd`, `highest_usd`, and the same for `ask` and `agent` alone. Null while there is none. |
+
 ## Unattended batches
 
 - The owner op `batch` (`start`, `pause`, `resume`, `stop`, signed with a passkey once enrolled)
@@ -156,7 +183,7 @@ claude -p --output-format stream-json --verbose \
   --tools "" --allowedTools mcp__cut0__find,mcp__cut0__read,mcp__cut0__brief \
   --permission-mode dontAsk --permission-prompts none \
   --restricted --no-session-persistence --disable-slash-commands \
-  --system-prompt "<cut0's instructions for the phase>" [--model <name>] [--max-budget-usd <n>]
+  --system-prompt "<cut0's instructions for the phase>" [--model <name>] --max-budget-usd <what is left>
 ```
 
 Making a change adds `mcp__cut0__propose,mcp__cut0__export_fcpxml` to the allowed tools. These

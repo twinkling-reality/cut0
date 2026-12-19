@@ -21,7 +21,7 @@ export const UNMET_DEP = new Set(['blocked', 'failed', 'skipped', 'stopped']);
 export const TRANSIENT_STATUSES = new Set([429, 502, 503, 529]);
 export const AUTH_STATUSES = new Set([401, 403]);
 export const TRANSIENT_TEXT = /\b(?:API Error:?\s*|HTTP\s+|status\s+)(429|502|503|529)\b|overloaded_error|rate_limit_error/i;
-export const MACHINE_REASON_RE = /^(?:owner_stopped|stopped|declined|interrupted(?:-with-exports)?|standing-noes|ruling-conflict|plan-waiting|held|missing-input|versions|timeout|failed|turn|finished|max_runs|max_minutes|stop_at|max_cost_usd|max_versions|max_consecutive_failures|min_free_gb|battery|owner)(?: \(\d{3}\)| \d{3})?$/;
+export const MACHINE_REASON_RE = /^(?:owner_stopped|stopped|declined|interrupted(?:-with-exports)?|standing-noes|ruling-conflict|plan-waiting|held|missing-input|versions|cost|timeout|failed|turn|finished|max_runs|max_minutes|stop_at|max_cost_usd|max_versions|max_consecutive_failures|min_free_gb|battery|owner)(?: \(\d{3}\)| \d{3})?$/;
 
 export const DEFAULT_BATCH_LIMITS = Object.freeze({
   max_runs: 100,

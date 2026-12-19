@@ -23,6 +23,7 @@ import { logText } from './log-text.mjs';
 import { proofFor, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { agentLine, agentProgram } from './agent-program.mjs';
+import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.mjs';
 import { createIngest } from './ingest.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { createExtractor } from './extract.mjs';
@@ -471,7 +472,7 @@ async function start(opts, hold, say = () => {}) {
   const doctorOptions = () => ({
     dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
-    ...(agent.command ? { agent: agent.command[0] } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
+    ...(agent.command ? { agent: agent.command[0], freeAgent: opts.agent?.free === true } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
     ...(opts.doctor?.options ?? {}),
   });
   const doctorViews = createDoctorViews({ options: doctorOptions, deps: opts.doctor?.deps ?? {} });
@@ -1110,7 +1111,7 @@ async function start(opts, hold, say = () => {}) {
     throw e;
   }
   log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
-  log(agentLine(agent));
+  log(opts.agent?.free ? FREE_LINE : agentLine(agent, `, up to ${usd(DEFAULT_COST_MAX_USD)} unless you set another limit (${COST_SETTING})`));
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {

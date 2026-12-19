@@ -60,6 +60,35 @@ then agree to the plan with `run/go`. The no still stands for every other run. T
 send `{"op": "allow", "ruling": "t12", "for": "good"}` instead: it is recorded as a reversal of the
 no.
 
+## What a run costs
+
+A run goes on your own account: the Claude account you are signed in to with the agent program, or your
+Fireworks account when the project's runs go there. cut0 pays for nothing. One run, its plan and its
+change together, stops at 5 dollars until you set another limit. On a plan with no bill for each run,
+the dollars are what it would have cost.
+
+- Before you start one, `GET /api/board/run-cost?project=demo` says which account, which program and
+  which limit, and what your runs really cost so far: how many, the middle one and the highest. The
+  reply to a started run says the same in `paid` and in its `line`, and a waiting plan says in
+  `plan.paid` what it cost and what is left for the change.
+- To set the limit of a project, in whole dollars from 1 to 100:
+
+  ```text
+  {"op": "setting", "project": "demo", "name": "run.cost_max_usd", "value": 10}
+  ```
+
+- For one run alone, give `"cost_max_usd": 10` when you start it, or when you agree to its plan.
+
+A run its limit ends keeps the versions it made, and its line says what it cost and what it was allowed.
+It cannot go on from where it stopped. To have the rest, ask again with a higher limit: the run's
+`again.body` is that request, ready to send to `POST /api/owner/run`, in the same team or talk. An Agent
+run then plans once more.
+
+The 5 dollars are a choice, not a measurement: set your own once you see what your runs cost. cut0 goes
+by what the agent program itself reports at the end of a plan or a change. It gives the
+program the limit, and how closely a run keeps to it is up to the program: one that does not know
+`--max-budget-usd` can spend past it until it reports or until its time is up.
+
 ## How many versions a run makes
 
 A plan says how many versions it will make, shown as `plan.versions`; one when it says none.
@@ -86,7 +115,7 @@ board sends `{"op": "run_go", "run", "plan"?}`, `{"op": "run_decline", "run"}`, 
 the passkey, and the reply of `POST /api/owner/finish` carries what the run did in `runs`.
 Starting a run (`POST /api/owner/run`), holding a waiting plan (`POST /api/owner/run/hold`), and
 stopping a running run (`POST /api/owner/run/stop` while live) stay session actions: starting a run
-spends budget only, writes nothing to the log of record, and the owner sees and can stop it.
+spends money up to its limit only, writes nothing to the log of record, and the owner sees and can stop it.
 
 ## Follow a run
 

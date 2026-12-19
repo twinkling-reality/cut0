@@ -11,6 +11,7 @@
 //   lineFor('Read', { file_path }, { status: 500 })               Read a .mjs file (failed)
 import path from 'node:path';
 import { redactText } from './redact.mjs';
+import { usd } from './run-cost.mjs';
 
 const LINE_MAX = 200;
 const QUOTE_MAX = 80;
@@ -175,6 +176,12 @@ const END = {
     if (a.reason === 'standing-noes') {
       const ids = Array.isArray(a.rulings) ? a.rulings.map((x) => word(x)).filter(Boolean) : [];
       return `Finished incomplete: ${plural(Number.isInteger(a.refused) ? a.refused : 0, 'export')} refused for the owner's standing noes${ids.length ? ` (${ids.join(', ')})` : ''}. It asks the owner: allow a no for a run, or leave it.`;
+    }
+    if (a.reason === 'cost') {
+      const spent = Number.isFinite(a.spent_usd) ? a.spent_usd : a.cost_usd;
+      const made = Array.isArray(a.exports) ? a.exports.length : 0;
+      const kept = made ? `The ${made === 1 ? 'version' : `${made} versions`} it made ${made === 1 ? 'is' : 'are'} kept.` : a.mode !== 'agent' ? 'It gave no answer.' : a.phase === 'plan' ? 'It gave no plan.' : 'It made no version.';
+      return `Stopped by its limit: it cost ${Number.isFinite(spent) ? usd(spent) : 'an amount it did not say'} of the ${Number.isFinite(a.limit_usd) ? usd(a.limit_usd) : 'most'} it may. ${kept} To go on, ask again with a higher limit for that run.`;
     }
     return a.mode !== 'agent' ? 'Finished without an answer' : a.phase === 'plan' ? 'Finished without a plan' : 'Finished without a new version';
   },

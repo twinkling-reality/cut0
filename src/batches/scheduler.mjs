@@ -492,6 +492,16 @@ export function createBatches({
         if (freshBatch.policy.prerender) triggerPrerender(freshBatch.project, exportsList);
         return;
       }
+      // Its own money limit ended it: the versions it made are kept; with none, it failed, and is not
+      // tried again, which would spend the same again.
+      if (endArgs.reason === 'cost') {
+        store.recordBatchState(freshBatch.project, freshBatch.id, {
+          op: 'task', key: task.key, status: exportsList.length ? 'done' : 'failed', run: runId, exports: exportsList,
+          cost_usd: totalTaskCost, reason: 'cost', consecutive_failures: exportsList.length ? 0 : freshBatch.consecutive_failures + 1, milestone,
+        });
+        if (freshBatch.policy.prerender && exportsList.length) triggerPrerender(freshBatch.project, exportsList);
+        return;
+      }
       const ansRow = q.newestCall.get(runId, 'run_answer');
       const ansLine = ansRow ? (json(ansRow.args)?.reply?.line ?? null) : null;
       store.recordBatchState(freshBatch.project, freshBatch.id, {
