@@ -6,7 +6,7 @@ import { onlyTakes } from '../addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from '../records.mjs';
 import { underHold, mutedBy } from '../holds.mjs';
 import { scopeOf } from '../scene-work.mjs';
-import { FACE_CLUSTERING_VERSION } from '../faces.mjs';
+import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { visualEmbeddingStats } from '../visual-search.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT,

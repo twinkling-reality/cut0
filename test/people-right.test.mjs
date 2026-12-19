@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { tmpDir } from './helpers.mjs';
 import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
-import { clusterFaceDetections, faceRules } from '../src/faces.mjs';
+import { clusterFaceDetections, faceRules } from '../src/face-groups.mjs';
 import { peopleOf } from '../src/people.mjs';
 import { onScreen, onScreenOfList, seenIn } from '../src/on-screen.mjs';
 import { presenceOfProject } from '../src/presence.mjs';

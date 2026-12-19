@@ -1,7 +1,8 @@
 // Incremental per-asset footage profile cache with fine-grained SQLite event watermarks.
 import { round6, rangeUri } from '../records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
-import { facesOfProject, FACE_CLUSTERING_VERSION } from '../faces.mjs';
+import { facesOfProject } from '../faces.mjs';
+import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { filmUsesByAsset } from '../moments.mjs';
 import { forgettable, found } from '../newest.mjs';
 import {

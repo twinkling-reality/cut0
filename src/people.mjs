@@ -14,7 +14,7 @@ import { createProjectContext } from './timeline-expand.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
 import {
   decodeFacePrint, clusterFaceDetections, centroidOf, l2Distance, faceRules, AURAFACE_MIN_DET_SCORE, AURAFACE_MIN_BOX_H,
-} from './faces.mjs';
+} from './face-groups.mjs';
 
 const FINER = 'vision.faces_reid';
 const PLAIN = 'vision.faces';
