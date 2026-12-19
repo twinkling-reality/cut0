@@ -158,7 +158,7 @@ test('the storyboard of a version: its shots in Review\'s grid, its movie, what 
       assert.deepEqual([words.name, words.sub, words.sentence], [song[0].what, '1 of 16', song[0].why], `${size}: what, which of how many, why`);
       await p.wait("return document.querySelector('.sv-rows dd[data-row=clip]')");
       words = await p.ev(wordsJs);
-      assert.deepEqual(words.facts, { Join: song[0].join, Method: song[0].method, Clip: 'Clip 0 on the road', Length: '0.5 s', Part: 'Arrival' }, `${size}: the shot's facts, the clip by its label`);
+      assert.deepEqual(words.facts, { Technique: `${song[0].method}, its agent says`, Join: song[0].join, Clip: 'Clip 0 on the road', Length: '0.5 s', Part: 'Arrival' }, `${size}: the shot's facts, the clip by its label`);
       assert.equal(await p.ev(videoJs), null, `${size}: the still, not the movie, for a shot in hand`);
       for (let k = 1; k <= 3; k++) {
         await p.key('right');

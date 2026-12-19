@@ -6,8 +6,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readVersion } from '../src/work-folders/version-file.mjs';
 import { findTechniques, sheetOfFile } from '../src/techniques.mjs';
+import { extractorActor } from '../src/store.mjs';
 import { madeFilm, ok, P, CLIPS } from './loop-made.mjs';
-import { request, bearer } from './helpers.mjs';
+import { bearer, mint, request, tool } from './helpers.mjs';
 
 // ---------- the file ----------
 
@@ -138,11 +139,11 @@ test('a followed version says its J-cut on the shot, against the version before 
   const lines = [[2, 'j-cut', 'The sound comes in 12 frames before the picture.'], [3, 'l-cut', 'The sound of the shot before goes on for 25 frames under this one.']];
   assert.deepEqual(told(r), lines);
   // The first version says where the sound of shot 2 starts and not where it ends: one difference, not two.
-  assert.deepEqual(r.techniques_changed.changes.map((x) => [x.shot, x.line]), [[2, 'The sound comes in 12 frames before the picture; in v1 with it.']]);
+  assert.deepEqual(r.techniques_changed.changes.map((x) => [x.shot, x.line]), [[2, 'The sound comes in 12 frames before the picture. The version before had them together.']]);
   const read = ok(await request(`${f.d.api}/api/read?uri=${encodeURIComponent(`cut0://shots/${P}/${two}`)}`, { headers: bearer(maker) }));
   assert.deepEqual(told(read), lines);
   const c = await f.board(`/api/board/compare?project=${P}&a=${one}&b=${two}`);
-  assert.deepEqual(c.techniques.changes.map((x) => [x.concept, x.line]), [['j-cut', `The sound comes in 12 frames before the picture; in ${one} with it.`]]);
+  assert.deepEqual(c.techniques.changes.map((x) => [x.concept, x.line]), [['j-cut', `The sound comes in 12 frames before the picture. ${one} had them together.`]]);
   // Picked, it is told at its place in the film.
   await f.owned('precedent', { kind: 'pick', scene: f.S.Opening, branches: [one, two], pick: two, text: 'this one' });
   assert.deepEqual(told(await shotsOf('film')).slice(0, 2), lines);
@@ -174,6 +175,23 @@ test('another place of the sound is another cut, and a value that cannot be read
   await f.save('market-v1', shots({ sound_in: 'early' }));
   assert.deepEqual(f.d.workFolders.status().versions.find((v) => v.branch === b).left_out, ['shots.sound_in']);
   assert.deepEqual(told(await shotsOf(b)), []);
+});
+
+test('the file for Final Cut Pro of a version, asked for by its name alone, has its sound where the version has it', async () => {
+  const probe = extractorActor('probe', 'ffprobe', 'test');
+  for (const n of ['one', 'two', 'three']) f.d.store.recordAsset(probe, P, { id: `a00000000000000${{ one: 'e1', two: 'e2', three: 'e3' }[n]}`, path: `/made/${P}/${n}.mov`, type: 'video', probe: { duration: 10, width: 1920, height: 1080, fps: 25, rate: '25', sound: { rate: 48000, channels: 2 } } });
+  const token = await mint(f.d, 'lane-cutter', ['read', 'export']);
+  const made = async (version) => {
+    const r = ok(await tool(f.d, token, 'export_fcpxml', { project: P, name: `the file of ${version}`, version }));
+    assert.equal(r.version, version);
+    return f.d.store.getExport(r.id).clips.map((c) => c.audio ?? null);
+  };
+  const b = await f.save('evening-v8', f.cut(['one', 1, 3, { sound_in: 1, sound_out: 2.52 }], ['two', 2, 4, { sound_in: 1.52, sound_out: 4 }], ['three', 5, 7, { sound_in: 5, sound_out: 8 }]));
+  // Frames its sound comes in before the picture, and how long it runs. The last one ends with the version, as in its movie.
+  assert.deepEqual(await made(b), [{ lead: 0, frames: 38 }, { lead: 12, frames: 62 }, null]);
+  assert.deepEqual(await made(await f.save('evening-v9', f.cut(['one', 1, 3, { sound_in: 0 }], ['two', 2, 4], ['three', 0, 2, { sound_in: 0, sound_out: 2 }]))), [null, null, null], 'no sound before the version begins');
+  await f.owned('hold', { asset: 'a00000000000000e2', hold: [[9, 9.5]] });
+  assert.deepEqual(await made(b), [{ lead: 0, frames: 38 }, null, null], 'held in part, its sound stays with its picture');
 });
 
 test('a sound that is held back from agents is not told to one', async () => {

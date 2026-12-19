@@ -206,6 +206,12 @@ test('every check of a cut runs on a followed version, also with a rendered piec
   assert.deepEqual((await found(await f.save('Opening', 'v6', cut(['loud', 1, 4, { trans_out: 'dissolve:12' }], ['quiet', 1, 4])))).level, []);
   assert.deepEqual((await found(await f.save('Opening', 'v7', cut(['loud', 1, 4], ['quiet', 1, 4], ['net', 1, 3]), { pieces: [{ from_s: 3, to_s: 6, file: 'map.mov', what: 'a map' }] }))).level, []);
   assert.deepEqual((await found(await f.save('Opening', 'v8', cut(['talk', 1, 3], ['talk', 3, 6.5])))).word, []);
+  // Nor does the sound change at a cut that one sound goes over: the next one's, heard before its picture, or the last one's.
+  assert.deepEqual((await found(await f.save('Opening', 'v9', cut(['loud', 1, 4], ['quiet', 1, 4, { sound_in: 0.5 }], ['loud', 1, 4])))).level.map(([t]) => t), [6]);
+  const apart = await f.save('Opening', 'v10', cut(['loud', 1, 4, { sound_out: 5 }], ['quiet', 1, 4], ['loud', 1, 4, { sound_in: 0 }]));
+  assert.deepEqual((await found(apart)).level, []);
+  await f.pick('Opening', apart);
+  assert.deepEqual((await f.board('continuity')).join_level_jump, [], 'in the film too');
 });
 
 // ---------- told as a version is saved ----------

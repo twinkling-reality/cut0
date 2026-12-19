@@ -215,7 +215,7 @@ function againstBefore(store, project, entry, reader) {
   if (!before) return {};
   try {
     const was = versionEntry(store, project, before, reader, true);
-    return { techniques_changed: { against: before, changes: differences(was.read, entry.read, sameShots(was.active, entry.active), before).map(changeSaid) } };
+    return { techniques_changed: { against: before, changes: differences(was.read, entry.read, sameShots(was.active, entry.active)).map(changeSaid) } };
   } catch (e) { if (e instanceof Refusal) return {}; throw e; }
 }
 // A change as it stands with the shots of the newer version.

@@ -782,7 +782,7 @@ function wordsWide(column) {
   return Math.ceil(wide) + 1;
 }
 
-const GIVES = ['Made', 'Agent', 'Method', 'Shots', 'State', 'Film', 'Posted', 'Verdict', 'Version'];
+const GIVES = ['Made', 'Agent', 'Also', 'Technique', 'Shots', 'State', 'Film', 'Posted', 'Verdict', 'Version'];
 function fitFacts(column, room, said = []) {
   const list = column.querySelector('.reading-list');
   const over = () => column.scrollHeight > room;
@@ -989,7 +989,10 @@ export function readingOf(st, ch, on = null, playing = false) {
     const exPart = Array.isArray(st.explain?.film?.arc) ? st.explain.film.arc.find((p) => p?.id === ch.part.id) ?? null : null;
     const heldBy = exPart?.version?.id ? [v.branch, v.id].includes(exPart.version.id) : true;
     const named = (Array.isArray(exPart?.methods) ? exPart.methods : []).filter((m) => heldBy || m?.measured === undefined);
-    const methods = [...named.filter((m) => m?.measured !== false), ...named.filter((m) => m?.measured === false)].map((m) => [m?.label || m?.concept, m?.measured === false]).filter(([x]) => x).map(([x, by]) => (by ? `${x} (says its agent)` : x)).slice(0, 4);
+    const labels = (own) => named.filter((m) => (m?.measured === false) === own).map((m) => m?.label || m?.concept).filter(Boolean);
+    const found = labels(false).slice(0, 4);
+    const claimed = labels(true).slice(0, 4 - found.length);
+    const word = claimed.length ? `${claimed.join(', ').replace(/, ([^,]*)$/, ' and $1')}, its agent says` : null;
     const notes = (Array.isArray(exPart?.open_notes) ? exPart.open_notes : []).filter((n) => typeof n?.text === 'string' && n.text.trim()).sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
     const noteText = notes.length ? `${notes[0].text.trim()}${notes.length > 1 ? ` (and ${notes.length - 1} more)` : ''}` : null;
     const premise = st.explain?.film?.premise;
@@ -1005,14 +1008,15 @@ export function readingOf(st, ch, on = null, playing = false) {
       ...(ch.down ? [['Made', dayOf(v.date ?? v.saved ?? v.time), 'made'], ['Verdict', verdictWords(v.verdict), 'verdict'], ['Export', v.file?.name, 'export']] : []),
       ['Shots', shots > 0 ? String(shots) : null, 'shots'],
       ['What it does', does === v.reason ? null : does, 'direction'],
-      ['Method', methods.join(', '), 'method'],
+      ['Technique', found.join(', ') || word, 'technique'],
+      ['Also', found.length ? word : null, 'also'],
       ['Why', v.reason || (exPart?.reason_status === 'hidden' ? 'Hidden until picked' : null), v.reason ? 'reason' : 'kept'],
       ['Note', noteText, 'notes'],
       ['Agent', (onlyNumber(v.writer) && st.agents?.titleOf(v.lane)) || v.writer, 'maker'],
       ['Posted', posted?.title, 'posted'],
     ].filter(([k, t]) => t && (!playing || BESIDE.has(k)));
     if (playing && rows.length < 2) return null;
-    for (const k of ['Shots', 'Method', 'Note']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
+    for (const k of ['Shots', 'Also', 'Technique', 'Note']) if (!ch.down && rows.length > 8 && rows.some((r) => r[0] === k)) rows.splice(rows.findIndex((r) => r[0] === k), 1);
     const cell = (t, c) => (c === 'posted' ? h('dd', { class: 'reading-posted' }, h('button', { class: 'reading-download', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => on?.chapter?.('post'), text: t }))
       : c === 'export' ? fileCell(v.file) : c === 'movie' ? movieCell(st.movie, on) : h('dd', { class: `reading-${c}`, text: t }));
     lines.push(h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), cell(t, c)])));

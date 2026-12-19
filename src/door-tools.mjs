@@ -33,6 +33,7 @@ import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { outstanding } from './presence.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './read-budget.mjs';
 import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
 import { BEST, BESIDE, pageOf } from './footage/short.mjs';
@@ -130,6 +131,31 @@ export function createDoorTools({
     if (!b || b.project !== a.project || !graph.seen(b.project, b.class)) throw new Refusal({ field: 'version', fix: `there is no version ${a.version} in project ${a.project}: read the story for its versions.` }, 404);
     if (!b.ranges.length) throw new Refusal({ field: 'version', fix: `${b.id} has no ranges yet, so there is nothing to write: propose a version with ranges first.` }, 409);
     return b;
+  }
+  // What a version plays, as the ranges of an export. Where its file says that a shot's sound comes in or
+  // ends apart from the picture, the range says so too, as far as the version's movie plays it: inside the
+  // clip and the version (preview-plan.mjs). A shot the owner holds part of keeps its sound with the picture,
+  // and so does every shot over the owner's own timeline, whose edits are worked out from pictures.
+  function rangesToWrite(b, base) {
+    const sounds = (base ? null : versionShotsOf(store).playing(b.id, b.project, {})?.sounds) ?? [];
+    const spans = b.ranges.map((r) => [readTime(r.in), readTime(r.out)]);
+    const whole = spans.every(([from, to]) => from && to) ? spans.reduce((n, [from, to]) => n.add(to.sub(from)), seconds(0)) : null;
+    let at = seconds(0);
+    return b.ranges.map((r, i) => {
+      const range = { asset: r.asset, in: r.in, out: r.out };
+      const asset = whole && sounds[i] ? store.getAsset(r.asset) : null;
+      const [from, to] = spans[i];
+      const before = at;
+      if (whole) at = at.add(to.sub(from));
+      if (!asset?.sound || asset.type !== 'video' || store.holdOf(asset.id, store.assetPaths(asset.id, b.project)[0]?.path)) return range;
+      const least = from.sub(before);
+      const most = [from.add(whole.sub(before)), seconds(asset.media?.duration_exact ?? asset.duration_exact ?? asset.duration ?? 0)].reduce((x, y) => (y.cmp(x) < 0 ? y : x));
+      const said = [sounds[i].in === null ? from : readTime(sounds[i].in), sounds[i].out === null ? to : readTime(sounds[i].out)];
+      const start = said[0].cmp(least) < 0 ? least : said[0];
+      const end = said[1].cmp(most) > 0 ? most : said[1];
+      if (end.cmp(start) <= 0 || (start.cmp(from) === 0 && end.cmp(to) === 0)) return range;
+      return { ...range, audioStart: start.toString(), audioDuration: end.sub(start).toString() };
+    });
   }
   // Whether a list of clips plays what a version plays: the same files, in and out to the millisecond.
   const near = (x, y) => { const [p, q] = [readTime(x), readTime(y)]; return p !== null && q !== null && Math.abs(p.sub(q).toNumber()) < 0.001; };
@@ -1211,7 +1237,7 @@ export function createDoorTools({
       need(ctx, 'export');
       store.needProject(a.project);
       const named = versionNamed(a);
-      if (named && a.ranges === undefined && a.edits === undefined && a.cut_list === undefined) a = { ...a, ranges: named.ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out })) };
+      if (named && a.ranges === undefined && a.edits === undefined && a.cut_list === undefined) a = { ...a, ranges: rangesToWrite(named, a.base) };
       const withBase = a.base !== undefined && a.base !== null && a.base !== false;
       if (a.edits !== undefined && !withBase) throw new Refusal({ field: 'edits', fix: 'edits are edits of a base, the owner\'s own timeline: give base too (its id and base_version, from the listing), or give ranges alone.' });
       if (a.edits !== undefined && a.ranges !== undefined) throw new Refusal({ field: 'edits', fix: 'give ranges (a version: cut0 works out the edits) or edits (your own), not both.' });

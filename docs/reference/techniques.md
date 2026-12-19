@@ -31,8 +31,8 @@ nothing. So a technique that is missing is not a sign that it is not used.
 These need to know what is in the picture, what is meant, or what a viewer feels, so they stay the
 word of the agent that names them: a match cut by shape or look, cutting on action, a reaction shot, a
 callback, a smash cut, a hidden cut, voice-over against sound from the scene. Wherever cut0 shows an
-agent's word for one beside its own, it is marked as the agent's (`measured: false`, and "says its
-agent" on the screen).
+agent's word for one beside its own, it is marked as the agent's (`measured: false`, and on the screen
+"Reaction shot, its agent says").
 
 For a version followed from a work folder the file says nothing about its songs, so cut0 finds no
 montage and no cut on the beat in it. A J-cut or an L-cut is found where a shot says where its sound
@@ -47,8 +47,10 @@ and their places, `trans_out`, `speed`, `scale` and `titles`. See
   `techniques`, and the version `techniques` (`counts`, and `whole` for a montage or a cold open). A
   version made from another says how it differs from it in `techniques_changed`.
 - `cut0://compare/<project>/<a>/<b>` and `/api/board/compare`: `techniques.changes`, one line for each
-  shot both versions hold that differs, such as "The sound comes in 12 frames before the picture; in b4
-  with it." Only where both versions settle it.
+  shot both versions hold that differs, such as "The sound comes in 12 frames before the picture. b4
+  had them together." Against the version it was made from: "The version before had them together." Only
+  where both versions settle it, so never for a technique cut0 cannot say is not there: a cutaway, a hit
+  point, a punch-in, a time-lapse, a speed ramp, a freeze frame.
 - `/api/board/explain`: each method of a part says whether cut0 found it (`measured`), where first and
   how often.
 - An ask that names a technique ("J-cut here") reaches the agent with what it means, the shot it points
@@ -64,7 +66,8 @@ the sound of the shot before in the ear, short enough that the cut comes soon. S
 storyboard starts there; the shot stays the one in hand until its own picture comes.
 
 The movie cut0 makes of a followed version plays `sound_in` and `sound_out` as the file gives them, so a
-J-cut that is named is also heard.
+J-cut that is named is also heard. The file for Final Cut Pro of that version (`export_fcpxml` with its
+`version` alone) has them too.
 
 ## How often it is wrong
 

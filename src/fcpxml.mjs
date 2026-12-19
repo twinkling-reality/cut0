@@ -795,8 +795,12 @@ function splitOf(c, i, { a, tIn, at, seq, frames }) {
   const fd = new Q(1n).div(seq);
   const aIn = c.audioStart === undefined ? Q.of(c.in) : Q.of(c.audioStart);
   const len = c.audioDuration === undefined ? Q.of(c.out).sub(aIn) : Q.of(c.audioDuration);
-  const lead = nearestFrame(tIn.sub(aIn), seq);
-  const n = nearestFrame(len, seq);
+  let lead = nearestFrame(tIn.sub(aIn), seq);
+  let n = nearestFrame(len, seq);
+  const early = tIn.sub(fd.mul(lead));
+  if (aIn.n >= 0n && ((early.n < 0n && early.add(fd).n >= 0n) || (at - lead === -1n && Q.of(c.in).sub(aIn).sub(fd.mul(at)).cmp(fd) < 0))) { lead -= 1n; n -= 1n; }
+  const past = tIn.sub(fd.mul(lead)).add(fd.mul(n)).sub(a.whole);
+  if (past.n > 0n && past.cmp(fd) < 0 && aIn.add(len).cmp(a.whole) <= 0) n -= 1n;
   if (n < 1n) throw new Refusal({ field, fix: `its sound would run ${len.toNumber().toFixed(3)} s: give an audioDuration of at least one frame (${fd.toNumber().toFixed(4)} s).` });
   const from = tIn.sub(fd.mul(lead));
   if (from.n < 0n || from.add(fd.mul(n)).cmp(a.whole) > 0) throw new Refusal({ field, fix: `its sound would run ${from.toNumber().toFixed(3)} s to ${from.add(fd.mul(n)).toNumber().toFixed(3)} s of ${c.asset.id}, which is ${a.whole.toNumber().toFixed(3)} s long: keep audioStart and audioDuration inside the media.` });

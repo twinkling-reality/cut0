@@ -183,7 +183,11 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       if (rangeStart === null || startAt.cmp(rangeStart) < 0) rangeStart = startAt;
       if (!timelineRate && expanded.rate) timelineRate = expanded.rate;
       const seqSet = new Map();
-      for (const it of expanded.items) {
+      // Where its file has the sound of a shot apart from its picture, in the film too.
+      const apart = new Map(shown.filter((x) => !x.inside && (x.splitLeadS || x.splitTrailS)).map((x) => [x.at.toString(), x]));
+      for (const laid of expanded.items) {
+        const said = laid.sequence ? null : apart.get(laid.at.toString());
+        const it = said && said.asset === laid.asset ? { ...laid, splitLeadS: said.splitLeadS, splitTrailS: said.splitTrailS } : laid;
         allItems.push(it);
         if (it.sequence && it.run && !seqSet.has(`${it.sequence}\0${it.run}`)) {
           seqSet.set(`${it.sequence}\0${it.run}`, { sequence: it.sequence, run: it.run, shiftQ: startAt });

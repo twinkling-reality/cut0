@@ -739,16 +739,23 @@ const nameOfBranch = (b) => {
   const at = b && readOf(here())?.since?.before;
   return rowOfBranch(b)?.name ?? (at && at.keys.includes(b) ? at.name : null);
 };
+// The techniques of a shot, as rows: those cut0 found first, the most telling before the others, two at
+// most, each by its name and then what it does there in one line, with how the version before had it where
+// that differs; one the version before had and this one has not says so. Then the one its agent names, as
+// the agent's word, unless cut0 found that very one.
 const TECHNIQUES = 2;
 function techniquesOf(read, s) {
-  const { against = null, changes = [] } = read.techniques ?? {};
-  const named = (line) => (against ? line.replace(` in ${against} `, ` in ${nameOfBranch(against) ?? 'the version before'} `) : line);
-  const words = (label, line) => [{ text: label, name: true }, ` ${plain(named(line))}`];
+  const { changes = [] } = read.techniques ?? {};
+  const words = (label, line) => [{ text: label, name: true }, ` ${plain(line)}`];
   const here = changes.filter((x) => x.shot === s.index);
-  return [
-    ...(Array.isArray(s.techniques) ? s.techniques : []).map((t) => words(t.label, here.find((x) => x.concept === t.concept)?.line ?? t.line)),
+  const found = Array.isArray(s.techniques) ? s.techniques : [];
+  const rows = [
+    ...found.map((t) => words(t.label, here.find((x) => x.concept === t.concept)?.line ?? t.line)),
     ...here.filter((x) => !x.now).map((x) => words(`No ${x.label} now`, x.line)),
-  ].slice(0, TECHNIQUES);
+  ].slice(0, TECHNIQUES).map((t, i) => [i ? 'Also' : 'Technique', t, i ? 'also' : 'technique']);
+  const word = said(s.method)?.replace(/\.$/, '');
+  if (word && !found.some((t) => t.label.toLowerCase() === word.toLowerCase())) rows.push([rows.length ? 'Also' : 'Technique', `${word}, its agent says`, 'agent-technique']);
+  return rows;
 }
 const keptRecord = (id) => R.keeps.kept.find((c) => c.id === id) ?? null;
 // When he kept a shot this version lost or cut short; and that the version changed since, when it is
@@ -1313,8 +1320,8 @@ function wordsOf(row) {
     const his = keptHere(row, read, s);
     const lose = his?.short ?? null;
     facts.push(lose ? ['Lost', [...lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `, since ${nameOfBranch(lose.stood.version)}`].filter(Boolean), 'lost'] : ['Change', changeOf(s, read.frame), 'change'],
-      ...techniquesOf(read, s).map((t, i) => [i ? 'Also' : 'Technique', t, i ? 'also' : 'technique']),
-      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method) ? `${said(s.method).replace(/\.$/, '')} (says its agent)` : null, 'method'],
+      ...techniquesOf(read, s),
+      ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'],
       ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
@@ -1372,6 +1379,7 @@ function wordsOf(row) {
   const rows = facts.filter(([, b]) => b?.length);
   // Eight at most at rest, as on the film: where it comes from gives way.
   if (rows.length > 8 && rows.at(-1)[2] === 'from') rows.pop();
+  // On a shot the second technique cut0 found does, then the name of its part.
   for (const id of ['also', 'part']) if (rows.length > 8 && rows.some((r) => r[2] === id)) rows.splice(rows.findIndex((r) => r[2] === id), 1);
   for (const [a, b, id] of rows) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: TWO_LINES.has(id) ? 'two' : null }, ...pieces(b)));
   if (dl.childElementCount) kids.push(dl);

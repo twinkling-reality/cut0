@@ -181,19 +181,21 @@ function moveAt(look, t, a, b) {
 
 // ---------- the rules ----------
 // Everything found in a sheet, and for each shot what is settled not to be there, with what is there
+// instead. { found: [...], settled: Map(shot -> Map(concept -> { line, was, value })) }
 export function findTechniques(sheet) {
   const { fps, frame } = sheet;
   const pics = picturesOf(sheet);
   const found = [];
   const settled = new Map();
-  const yes = (concept, shot, at, line, is, numbers, more = {}) => {
+  // was: what a version did, after its name, where another one differs from it (differences below).
+  const yes = (concept, shot, at, line, was, numbers, more = {}) => {
     if (shot === null) return;
-    found.push({ concept, shot, at_s: r3(at), ...(fps ? { at_frame: Math.round(at * fps) } : {}), numbers, line, is, ...more });
+    found.push({ concept, shot, at_s: r3(at), ...(fps ? { at_frame: Math.round(at * fps) } : {}), numbers, line, was, ...more });
   };
-  const no = (concept, shot, line, is, value = null) => {
+  const no = (concept, shot, line, was, value = null) => {
     if (shot === null) return;
     if (!settled.has(shot)) settled.set(shot, new Map());
-    settled.get(shot).set(concept, { line, is, value });
+    settled.get(shot).set(concept, { line, was, value });
   };
   // Where nothing is known of the sound: at the border of two parts, and in a part whose version file
   // says nothing of it.
@@ -223,9 +225,9 @@ export function findTechniques(sheet) {
         const lead = t - first.at;
         const heard = lead <= frame / 2 || sheet.heard(first, first.at, t);
         if (lead <= R.SOUND_EARLY_S) {
-          if (lead > -frame / 2) no('j-cut', n.shot, lead < frame / 2 ? 'The sound comes in with the picture.' : `The sound comes in ${short(lead, fps)} before the picture.`, lead < frame / 2 ? 'with it' : `${short(lead, fps)} before it`, lead);
+          if (lead > -frame / 2) no('j-cut', n.shot, lead < frame / 2 ? 'The sound comes in with the picture.' : `The sound comes in ${short(lead, fps)} before the picture.`, lead < frame / 2 ? 'had them together' : `had it ${short(lead, fps)} before the picture`, lead);
         } else if (first.at >= p.at - frame / 2 && heard && !inStep(n, first.at - frame, t)) {
-          yes('j-cut', n.shot, first.at, `The sound comes in ${short(lead, fps)} before the picture.`, `${short(lead, fps)} before it`, sized(lead), { value: lead, cut_s: r3(t) });
+          yes('j-cut', n.shot, first.at, `The sound comes in ${short(lead, fps)} before the picture.`, `had it ${short(lead, fps)} before the picture`, sized(lead), { value: lead, cut_s: r3(t) });
         }
       }
     }
@@ -237,34 +239,34 @@ export function findTechniques(sheet) {
         const trail = last.end - t;
         const heard = trail <= frame / 2 || sheet.heard(last, t, last.end);
         if (trail <= R.SOUND_LATE_S) {
-          if (trail > -frame / 2) no('l-cut', n.shot, trail < frame / 2 ? 'The sound of the shot before ends with its picture.' : `The sound of the shot before goes on for ${short(trail, fps)} under this one.`, trail < frame / 2 ? 'it ends with its picture' : `it goes on for ${short(trail, fps)}`, trail);
+          if (trail > -frame / 2) no('l-cut', n.shot, trail < frame / 2 ? 'The sound of the shot before ends with its picture.' : `The sound of the shot before goes on for ${short(trail, fps)} under this one.`, trail < frame / 2 ? 'ended it with its picture' : `let it go on for ${short(trail, fps)}`, trail);
         } else if (last.end <= n.end + frame / 2 && heard && !inStep(p, t, last.end + frame)) {
-          yes('l-cut', n.shot, t, `The sound of the shot before goes on for ${short(trail, fps)} under this one.`, `it goes on for ${short(trail, fps)}`, sized(trail), { value: trail, to_s: r3(last.end) });
+          yes('l-cut', n.shot, t, `The sound of the shot before goes on for ${short(trail, fps)} under this one.`, `let it go on for ${short(trail, fps)}`, sized(trail), { value: trail, to_s: r3(last.end) });
         }
       }
     }
   }
 
   // A jump inside one shot, and the same view again but larger.
-  for (const p of pics) for (const n of p.joined ?? []) no('jump-cut', n, 'The shot plays straight on over this cut.', 'it plays straight on');
+  for (const p of pics) for (const n of p.joined ?? []) no('jump-cut', n, 'The shot plays straight on over this cut.', 'played straight on');
   for (let i = 1; i < pics.length; i++) {
     const c = cutAt(i);
     if (!c) continue;
     const [p, n] = c;
     if (!footage(p) || !footage(n)) continue;
-    if (p.clip !== n.clip) { no('jump-cut', n.shot, 'This shot is another clip than the one before it.', 'no jump'); continue; }
+    if (p.clip !== n.clip) { no('jump-cut', n.shot, 'This shot is another clip than the one before it.', 'had another clip before it'); continue; }
     if (p.still || n.still || p.in === null || n.in === null || p.speed !== n.speed || p.of.retimed || n.of.retimed) continue;
     const gone = n.in - p.out;
     const larger = typeof p.of.scale === 'number' && typeof n.of.scale === 'number' && p.of.scale > 0 ? n.of.scale / p.of.scale : null;
     const way = gone > frame / 2 ? travelled(sheet.look(p.clip), p.out, n.in) : { shift: 0, grow: 0, fast: 0 };
     const still = way && way.shift <= R.VIEW_SHIFT && Math.abs(way.grow) <= R.VIEW_GROW && way.fast < R.PAN_MOST;
     if (larger !== null && larger >= R.PUNCH_LEAST && gone >= -frame / 2 && gone <= R.JUMP_MOST_S && still && p.of.reframe === n.of.reframe) {
-      yes('punch-in', n.shot, n.at, `The same view, ${r2(larger)} times as large from here.`, `${r2(larger)} times as large`, { times_as_large: r2(larger) }, { value: larger });
+      yes('punch-in', n.shot, n.at, `The same view, ${r2(larger)} times as large from here.`, `had it ${r2(larger)} times as large`, { times_as_large: r2(larger) }, { value: larger });
       continue;
     }
-    if (gone < frame / 2) { if (gone > -frame / 2) no('jump-cut', n.shot, 'The shot plays straight on over this cut.', 'it plays straight on'); continue; }
+    if (gone < frame / 2) { if (gone > -frame / 2) no('jump-cut', n.shot, 'The shot plays straight on over this cut.', 'played straight on'); continue; }
     if (p.look !== n.look || gone < R.JUMP_LEAST_S || gone > R.JUMP_MOST_S || !still) continue;
-    yes('jump-cut', n.shot, n.at, `${cap(short(gone, fps))} of the same shot ${short(gone, fps) === '1 frame' ? 'is' : 'are'} left out, and the camera stands where it stood.`, `${short(gone, fps)} are left out`,
+    yes('jump-cut', n.shot, n.at, `${cap(short(gone, fps))} of the same shot ${short(gone, fps) === '1 frame' ? 'is' : 'are'} left out, and the camera stands where it stood.`, `left out ${short(gone, fps)} of one shot here`,
       { left_out_s: r3(gone), ...(fps ? { left_out_frames: Math.round(gone * fps) } : {}), camera_shift: r3(way.shift) }, { value: gone });
   }
 
@@ -280,7 +282,7 @@ export function findTechniques(sheet) {
     const runs = under.some((s) => s.at <= x.at + frame && s.end >= x.end - frame && sheet.heard(s, x.at, x.end));
     // It stops somewhere under the other picture, or cut0 does not know: then nothing is said of it.
     const stops = under.length > 0 && !under.some((s) => s.from_unknown || s.to_unknown || (s.at < x.end - frame && s.end > x.at + frame));
-    yes('cutaway', x.shot, x.at, `The picture leaves the shot for ${tenths(away)}${runs ? ' while its sound goes on' : ''}, and comes back to it.`, `the picture leaves for ${tenths(away)}`, { away_s: r3(away), ...(runs || stops ? { sound_goes_on: runs } : {}) }, { value: away, to_s: r3(x.end), ...(x.over ? { over: true } : {}) });
+    yes('cutaway', x.shot, x.at, `The picture leaves the shot for ${tenths(away)}${runs ? ' while its sound goes on' : ''}, and comes back to it.`, `left the shot for ${tenths(away)}`, { away_s: r3(away), ...(runs || stops ? { sound_goes_on: runs } : {}) }, { value: away, to_s: r3(x.end), ...(x.over ? { over: true } : {}) });
   }
 
   // The camera moves the same way before the cut and after it.
@@ -294,10 +296,10 @@ export function findTechniques(sheet) {
     if (!a || !b) continue;
     const [sa, sb] = [Math.hypot(...a), Math.hypot(...b)];
     const pans = (s) => s >= R.PAN_LEAST && s < R.PAN_MOST;
-    if (!pans(sa) || !pans(sb)) { no('match-cut', n.shot, 'The camera does not move the same way on both sides of the cut.', 'it does not'); continue; }
+    if (!pans(sa) || !pans(sb)) { no('match-cut', n.shot, 'The camera does not move the same way on both sides of the cut.', 'did not have the same movement on both sides'); continue; }
     if ((a[0] * b[0] + a[1] * b[1]) / (sa * sb) < R.SAME_WAY || Math.max(sa, sb) / Math.min(sa, sb) > R.SAME_SPEED) continue;
     const way = Math.abs(a[0]) >= Math.abs(a[1]) ? (a[0] > 0 ? 'right' : 'left') : (a[1] > 0 ? 'down' : 'up');
-    yes('match-cut', n.shot, n.at, `The camera moves ${way} at about the same speed on both sides of the cut.`, 'it does', { way, before: r3(sa), after: r3(sb) }, { value: 1 });
+    yes('match-cut', n.shot, n.at, `The camera moves ${way} at about the same speed on both sides of the cut.`, 'had the same movement on both sides', { way, before: r3(sa), after: r3(sb) }, { value: 1 });
   }
 
   // A shot that stays.
@@ -310,8 +312,8 @@ export function findTechniques(sheet) {
     if (pics.slice(Math.max(1, i - 1), i + 3).some((q) => Math.abs(pics[q.i - 1].end - q.at) > EPS)) continue;
     const [stays, longest] = [p.end - p.at, Math.max(...near.map((q) => q.end - q.at))];
     if (stays >= R.HOLD_LEAST_S && stays >= R.HOLD_TIMES * longest) {
-      yes('hold', p.shot, p.at, `It stays ${tenths(stays)}; the longest of the ${near.length} shots around it stays ${tenths(longest)}.`, `it stays ${tenths(stays)}`, { stays_s: r3(stays), longest_around_s: r3(longest), around: near.length }, { value: stays, to_s: r3(p.end) });
-    } else no('hold', p.shot, `It stays ${tenths(stays)}; the longest of the ${near.length} shots around it stays ${tenths(longest)}.`, `it stays ${tenths(stays)}`, stays);
+      yes('hold', p.shot, p.at, `It stays ${tenths(stays)}; the longest of the ${near.length} shots around it stays ${tenths(longest)}.`, `showed it for ${tenths(stays)}`, { stays_s: r3(stays), longest_around_s: r3(longest), around: near.length }, { value: stays, to_s: r3(p.end) });
+    } else no('hold', p.shot, `It stays ${tenths(stays)}; the longest of the ${near.length} shots around it stays ${tenths(longest)}.`, `showed it for ${tenths(stays)}`, stays);
   }
 
   // Cuts under a song of the version's own.
@@ -333,20 +335,20 @@ export function findTechniques(sheet) {
       const meant = atLeast(cuts.length, on, chance) <= R.BEAT_CHANCE;
       near.forEach((x, i) => {
         const off = Math.round(x.off) || 0;
-        const off2 = off === 0 ? 'on it' : `${many(Math.abs(off), 'frame')} ${off > 0 ? 'after' : 'before'} it`;
-        if (!x.on) { no('cut-on-beat', x.n.shot, `The cut is ${many(Math.abs(off), 'frame')} ${off > 0 ? 'after' : 'before'} the nearest beat.`, off2, x.off); return; }
+        const was = off === 0 ? 'had it on the beat' : `had it ${many(Math.abs(off), 'frame')} ${off > 0 ? 'after' : 'before'} the beat`;
+        if (!x.on) { no('cut-on-beat', x.n.shot, `The cut is ${many(Math.abs(off), 'frame')} ${off > 0 ? 'after' : 'before'} the nearest beat.`, was, x.off); return; }
         const a = Math.max(0, Math.min(i - (R.BEAT_AROUND - 1) / 2, near.length - R.BEAT_AROUND));
         const around = near.slice(a, a + R.BEAT_AROUND);
         const need = around.length < R.BEAT_AROUND ? around.length : R.BEAT_AROUND_ON;
         if (!meant || around.filter((y) => y.on).length < need) return;
         const down = s.downbeats.length ? Math.abs(nearest(s.downbeats, x.n.at) - x.n.at) * fps <= R.BEAT_FRAMES + 1e-3 : null;
-        yes('cut-on-beat', x.n.shot, x.n.at, `The cut is ${off === 0 ? 'on' : `${many(Math.abs(off), 'frame')} from`} ${down ? 'the first beat of a bar' : 'a beat'}; ${on === cuts.length ? 'every cut' : `${on} of the ${cuts.length} cuts`} under the song ${on === cuts.length ? 'is' : 'are'} on one.`, off2,
+        yes('cut-on-beat', x.n.shot, x.n.at, `The cut is ${off === 0 ? 'on' : `${many(Math.abs(off), 'frame')} from`} ${down ? 'the first beat of a bar' : 'a beat'}; ${on === cuts.length ? 'every cut' : `${on} of the ${cuts.length} cuts`} under the song ${on === cuts.length ? 'is' : 'are'} on one.`, was,
           { off_frames: off, first_of_bar: down, on_a_beat: on, cuts: cuts.length }, { value: x.off });
       });
     }
     for (const m of s.marks) {
       const hit = fps ? cuts.find((n) => Math.abs(n.at - m.t) * fps <= R.BEAT_FRAMES + 1e-3) : null;
-      if (hit) yes('hit-point', hit.shot, hit.at, `The cut lands on the ${m.kind} of the song.`, `on the ${m.kind}`, { mark: m.kind, off_frames: Math.round((hit.at - m.t) * fps) }, { value: 1 });
+      if (hit) yes('hit-point', hit.shot, hit.at, `The cut lands on the ${m.kind} of the song.`, `had it on the ${m.kind}`, { mark: m.kind, off_frames: Math.round((hit.at - m.t) * fps) }, { value: 1 });
     }
   }
 
@@ -365,7 +367,7 @@ export function findTechniques(sheet) {
       const spans = Math.max(...times) - Math.min(...times);
       if (spans < R.MONTAGE_FILMED_S) continue;
       const lasts = run.at(-1).end - run[0].at;
-      yes('montage', run[0].shot, run[0].at, `${many(run.length, 'shot')} in ${tenths(lasts)} under one song, filmed over ${long(spans)}.`, `${many(run.length, 'shot')} in ${tenths(lasts)}`, { shots: run.length, lasts_s: r3(lasts), filmed_over_s: Math.round(spans) },
+      yes('montage', run[0].shot, run[0].at, `${many(run.length, 'shot')} in ${tenths(lasts)} under one song, filmed over ${long(spans)}.`, `had ${many(run.length, 'shot')} in ${tenths(lasts)}`, { shots: run.length, lasts_s: r3(lasts), filmed_over_s: Math.round(spans) },
         { value: run.length, to_s: r3(run.at(-1).end), shots: [run[0].shot, run.at(-1).shot], whole: true });
       break;
     }
@@ -384,26 +386,27 @@ export function findTechniques(sheet) {
     const concept = first || last ? 'fade' : j.concept;
     if (concept === 'fade' && !first && !last) continue;
     const words = { dissolve: `The two shots run into each other over ${short(lasts, fps)}.`, fade: `The picture fades ${first ? 'in' : 'out'} over ${short(lasts, fps)}.`, 'dip-to-color': `The picture goes through a plain colour for ${short(lasts, fps)}.` }[concept];
-    yes(concept, at.shot, j.at, lasts > 0 ? words : words.replace(/ (?:over|for) .*\.$/, '.'), lasts > 0 ? `over ${short(lasts, fps)}` : 'so too', lasts > 0 ? { lasts_s: r3(lasts), ...(fps ? { lasts_frames: Math.round(lasts * fps) } : {}) } : {}, { value: lasts, to_s: r3(j.end) });
+    yes(concept, at.shot, j.at, lasts > 0 ? words : words.replace(/ (?:over|for) .*\.$/, '.'), { dissolve: 'had a dissolve', fade: 'had a fade', 'dip-to-color': 'went through a plain colour' }[concept] + (lasts > 0 ? ` ${concept === 'dip-to-color' ? 'for' : 'of'} ${short(lasts, fps)}` : ''), lasts > 0 ? { lasts_s: r3(lasts), ...(fps ? { lasts_frames: Math.round(lasts * fps) } : {}) } : {}, { value: lasts, to_s: r3(j.end) });
   }
-  for (let i = 1; i < pics.length; i++) if (cutAt(i)) for (const c of ['dissolve', 'fade', 'dip-to-color']) no(c, pics[i].shot, 'A plain cut.', 'it is a plain cut');
+  for (let i = 1; i < pics.length; i++) if (cutAt(i)) for (const c of ['dissolve', 'fade', 'dip-to-color']) no(c, pics[i].shot, 'A plain cut.', 'had a plain cut');
 
   // The speed a shot plays at, where the version says it.
   for (const s of sheet.shots) {
     if (s.held || !s.clip) continue;
     const of = (v) => `${Math.round(v)} percent of its speed`;
+    const played = (v) => (Math.round(v) === 100 ? 'played it at full speed' : `played it at ${Math.round(v)} percent`);
     if (s.speeds?.length > 1) {
       const real = s.speeds.filter((v) => v > 0);
       const [least, most] = [Math.min(...real), Math.max(...real)];
-      if (s.speeds.includes(0)) yes('freeze-frame', s.n, s.at, 'One frame of the shot is held still.', 'a frame is held still', { speeds: s.speeds }, { value: 0 });
-      if (real.length > 1 && s.smooth && most >= R.RAMP_TIMES * least) yes('speed-ramp', s.n, s.at, `The speed goes from ${Math.round(real[0])} to ${Math.round(real.at(-1) === real[0] ? (real[0] === least ? most : least) : real.at(-1))} percent inside the shot.`, 'the speed changes', { speeds: s.speeds }, { value: most / least });
+      if (s.speeds.includes(0)) yes('freeze-frame', s.n, s.at, 'One frame of the shot is held still.', 'held one frame still', { speeds: s.speeds }, { value: 0 });
+      if (real.length > 1 && s.smooth && most >= R.RAMP_TIMES * least) yes('speed-ramp', s.n, s.at, `The speed goes from ${Math.round(real[0])} to ${Math.round(real.at(-1) === real[0] ? (real[0] === least ? most : least) : real.at(-1))} percent inside the shot.`, 'changed the speed inside the shot', { speeds: s.speeds }, { value: most / least });
       continue;
     }
     if (typeof s.speed !== 'number') continue;
-    if (s.speed === 0) yes('freeze-frame', s.n, s.at, `One frame is held still for ${tenths(s.end - s.at)}.`, 'it is held still', { stays_s: r3(s.end - s.at) }, { value: 0, to_s: r3(s.end) });
-    else if (s.speed > 0 && s.speed <= R.SLOW_MOST) yes('slow-motion', s.n, s.at, `It plays at ${of(s.speed)}.`, of(s.speed), { speed: s.speed }, { value: s.speed, to_s: r3(s.end) });
-    else if (s.speed >= R.FAST_LEAST) yes('time-lapse', s.n, s.at, `It plays ${r2(s.speed / 100)} times as fast.`, `${r2(s.speed / 100)} times as fast`, { speed: s.speed }, { value: s.speed, to_s: r3(s.end) });
-    if (s.speed > R.SLOW_MOST) no('slow-motion', s.n, `It plays at ${of(s.speed)}.`, of(s.speed), s.speed);
+    if (s.speed === 0) yes('freeze-frame', s.n, s.at, `One frame is held still for ${tenths(s.end - s.at)}.`, `held it still for ${tenths(s.end - s.at)}`, { stays_s: r3(s.end - s.at) }, { value: 0, to_s: r3(s.end) });
+    else if (s.speed > 0 && s.speed <= R.SLOW_MOST) yes('slow-motion', s.n, s.at, `It plays at ${of(s.speed)}.`, played(s.speed), { speed: s.speed }, { value: s.speed, to_s: r3(s.end) });
+    else if (s.speed >= R.FAST_LEAST) yes('time-lapse', s.n, s.at, `It plays ${r2(s.speed / 100)} times as fast.`, `played it ${r2(s.speed / 100)} times as fast`, { speed: s.speed }, { value: s.speed, to_s: r3(s.end) });
+    if (s.speed > R.SLOW_MOST) no('slow-motion', s.n, `It plays at ${of(s.speed)}.`, played(s.speed), s.speed);
   }
 
   // The film starts before its titles, with something filmed later than what comes after them.
@@ -416,7 +419,7 @@ export function findTechniques(sheet) {
     if (open.length && after.length === 3 && ![...a, ...b].includes(null)) {
       const later = Math.min(...a) - Math.max(...b);
       if (later >= R.OPEN_LATER_S) {
-        yes('cold-open', open[0].shot, open[0].at, `It opens with ${many(open.length, 'shot')} filmed ${long(later)} after what follows the title.`, `it opens with ${many(open.length, 'shot')} from later`, { shots: open.length, title_at_s: r3(title.at), filmed_later_s: Math.round(later) },
+        yes('cold-open', open[0].shot, open[0].at, `It opens with ${many(open.length, 'shot')} filmed ${long(later)} after what follows the title.`, `opened with ${many(open.length, 'shot')} from later`, { shots: open.length, title_at_s: r3(title.at), filmed_later_s: Math.round(later) },
           { value: open.length, to_s: r3(title.at), shots: [open[0].shot, open.at(-1).shot], whole: true });
       }
     }
@@ -471,7 +474,9 @@ export function countsOf(read) {
 }
 
 // How two versions of a part differ in what cut0 finds, shot by shot: pairs are [shot in a, shot in b].
-export function differences(a, b, pairs, other = 'the other version') {
+// Said from b's side: what it does now, then what a did. other: a's name, as a sentence starts with it.
+// Only where both are settled.
+export function differences(a, b, pairs, other = 'The version before') {
   const at = (read) => { const m = new Map(); for (const x of read.found) if (!x.whole) m.set(`${x.shot} ${x.concept}`, m.get(`${x.shot} ${x.concept}`) ?? x); return m; };
   const [fa, fb] = [at(a), at(b)];
   // One frame is the least that can differ.
@@ -481,12 +486,12 @@ export function differences(a, b, pairs, other = 'the other version') {
     for (const concept of FOUND) {
       const [x, y] = [fa.get(`${na} ${concept}`) ?? null, fb.get(`${nb} ${concept}`) ?? null];
       const [p, q] = [x ?? a.settled.get(na)?.get(concept) ?? null, y ?? b.settled.get(nb)?.get(concept) ?? null];
-      if ((!x && !y) || !p || !q || p.is === q.is) continue;
+      if ((!x && !y) || !p || !q || p.was === q.was) continue;
       // Both have it: told when what it rests on differs, for the techniques that have a size.
       if (x && y && (!SIZED.has(concept) || Math.abs(x.value - y.value) < step)) continue;
       out.push({
         concept, label: nameOf(concept), shot_a: na, shot_b: nb, in_a: !!x, in_b: !!y, ...(x ? { a: x.numbers } : {}), ...(y ? { b: y.numbers } : {}),
-        line: `${q.line.replace(/\.$/, '')}; in ${other} ${p.is}.`,
+        line: `${q.line} ${other} ${p.was}.`,
       });
     }
   }

@@ -77,6 +77,7 @@ function seenOf(s, lasts, frame) {
   return s.speed === undefined ? [s.out - plays, s.in + plays, false] : [s.in, s.in + plays, true];
 }
 // Shots laid one after the other from a moment on, by their rec at a frame rate, else by their lengths:
+// those of a clip cut0 has, as shownBy gives them. lead and trail: how long before its picture the file
 function laid(shots, fps, from) {
   const known = fps !== null || shots.every(timed);
   let t = from;
@@ -86,7 +87,7 @@ function laid(shots, fps, from) {
     if (!s.asset || s.unusable || !timed(s)) return [];
     const [a, b, sure] = fps ? seenOf(s, end - at, 1 / fps) : [s.in, s.out, true];
     const eased = s.transition_out && s.transition_out.kind !== 'cut';
-    return b - a > 1e-6 ? [{ shot: i + 1, asset: s.asset, in: a, out: b, at, end, sure: sure && known, ...(eased ? { eased } : {}) }] : [];
+    return b - a > 1e-6 ? [{ shot: i + 1, asset: s.asset, in: a, out: b, at, end, sure: sure && known, ...(eased ? { eased } : {}), ...(s.sound_in < s.in ? { lead: s.in - s.sound_in } : {}), ...(s.sound_out > s.out ? { trail: s.sound_out - s.out } : {}) }] : [];
   });
 }
 

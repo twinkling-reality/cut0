@@ -2,7 +2,7 @@
 import { round6 } from '../records.mjs';
 import { seconds } from '../time.mjs';
 import { clipLoudness, round2 } from '../compare.mjs';
-import { DUCK_OVERLAP_MIN_S, DUCK_DB_THRESHOLD, rangeEntry } from './context.mjs';
+import { DUCK_OVERLAP_MIN_S, DUCK_DB_THRESHOLD, SPLIT_BRIDGE_MIN_S, rangeEntry } from './context.mjs';
 
 export function checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, sceneNameOf }) {
   const loudness_jumps = [];
@@ -12,6 +12,8 @@ export function checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, scene
     if (prev.kind === 'gap' || next.kind === 'gap') continue;
     // Over a dissolve the sound goes from one to the other.
     if (!prev.end.eq(next.at) || prev.eased) continue;
+    // A sound that comes in before its picture, or goes on after it, does not change at the cut.
+    if ((next.splitLeadS ?? 0) >= SPLIT_BRIDGE_MIN_S || (prev.splitTrailS ?? 0) >= SPLIT_BRIDGE_MIN_S) continue;
     if (!isOwner && (prev.held || next.held)) continue;
     const lv = clipLoudness(ctx, prev, 'out');
     const rv = clipLoudness(ctx, next, 'in');

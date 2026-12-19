@@ -1283,7 +1283,7 @@ export function createWorkFolders({
       const read = techniquesOf(v, ctx, film, sigMap);
       full = withTechniques(full, read);
       // Against the version before, shot by shot, where both are known.
-      if (since.link.before) full.techniques_changed = { against: since.link.before.branch ?? since.link.before.id, changes: differences(techniquesOf(since.link.before, ctx, film), read, since.link.to.flatMap((j, i) => (j === null ? [] : [[j + 1, i + 1]])), since.link.before.version).map(changeSaid) };
+      if (since.link.before) full.techniques_changed = { against: since.link.before.branch ?? since.link.before.id, changes: differences(techniquesOf(since.link.before, ctx, film), read, since.link.to.flatMap((j, i) => (j === null ? [] : [[j + 1, i + 1]]))).map(changeSaid) };
       shotsCache.map.set(v.id, full);
     }
     // Its movie is looked up at each read: a signed address is never handed out stale.

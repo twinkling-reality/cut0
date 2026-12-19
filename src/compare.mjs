@@ -399,7 +399,7 @@ export function compareVersions(store, project, refA, refB, { reader, techniques
     const [a, b] = [[tlA, inFilmOrder(shotsA)], [tlB, inFilmOrder(shotsB)]].map(([tl, active]) => ({
       active, read: techniquesIn({ store, project, ctx, film, ref: tl.ref, scene: tl.scene ?? null, tl, active, copies, fps: rateFor(store, project, tl.rate).fps }),
     }));
-    found = { a: countsOf(a.read), b: countsOf(b.read), changes: differences(a.read, b.read, pairs.map((p) => [a.active.indexOf(p.a) + 1, b.active.indexOf(p.b) + 1]), tlA.kind === 'sequence' ? 'the other' : tlA.ref) };
+    found = { a: countsOf(a.read), b: countsOf(b.read), changes: differences(a.read, b.read, pairs.map((p) => [a.active.indexOf(p.a) + 1, b.active.indexOf(p.b) + 1]), tlA.kind === 'sequence' ? 'The other' : tlA.ref) };
   }
   return {
     project,
