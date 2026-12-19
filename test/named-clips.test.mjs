@@ -104,10 +104,11 @@ test('a version file of a followed folder is proposed by its name', async () => 
 test('a name with another ending is the one clip it fits, the same in a version file and in what is proposed', async () => {
   const at = async (kind, body) => (await ownerPost(d, kind, { project: 'film', ...body })).status;
   add('film', 20, 'pan.mp4'); add('film', 21, 'reef.mp4'); add('film', 22, 'reef.mov'); add('film', 23, 'twice.mp4'); add('film', 24, 'twice.mxf');
+  add('film', 28, 'cafe\u0301 door.mp4'); // an accent written apart, as a Mac's older disks gave it
   add('film', 25, 'hidden.mp4'); add('film', 26, 'veiled.mp4'); add('film', 27, 'veiled.mxf');
   for (const i of [25, 27]) assert.ok(await at('hold', { asset: id(i), hold: true }) < 300);
-  const shots = [{ media: 'pan.mov', in: 2, out: 4 }, { media: 'reef.mov', in: 1, out: 3 }];
-  const want = [id(20), id(22)];
+  const shots = [{ media: 'pan.mov', in: 2, out: 4 }, { media: 'reef.mov', in: 1, out: 3 }, { media: 'caf\u00e9 door.mp4', in: 0, out: 1 }]; // the last two by their whole name
+  const want = [id(20), id(22), id(28)];
   const have = new Set(d.store.listBranches({ project: 'film' }).map((b) => b.id));
   save('cuts/Opening-v7.json', { part: 'Opening', version: 'v7', shots });
   d.workFolders.tick(); d.workFolders.tick();
@@ -115,9 +116,9 @@ test('a name with another ending is the one clip it fits, the same in a version 
   assert.deepEqual(followed.ranges.map((r) => r.asset), want);
   save('cuts/reef-cut.json', { part: 'nowhere else', version: 'v1', shots });
   const filed = await propose({ branches: [{ scene: 'Tide', label: 'The reef', rationale: 'calm', version_file: 'reef-cut.json' }] });
-  assert.deepEqual(filed.json.named, [{ at: 'branches[0].version_file', ranges: [`cut0://range/${id(20)}/2-4`, `cut0://range/${id(22)}/1-3`], other_ending: [1] }], filed.text);
+  assert.deepEqual(filed.json.named, [{ at: 'branches[0].version_file', ranges: [`cut0://range/${id(20)}/2-4`, `cut0://range/${id(22)}/1-3`, `cut0://range/${id(28)}/0-1`], other_ending: [1] }], filed.text);
   const said = await propose(version(shots.map(({ media, ...r }) => ({ file: media, ...r })), { label: 'by name' }));
-  assert.deepEqual(said.json.named, [{ at: 'branches[0].ranges[0]', asset: id(20), other_ending: true }, { at: 'branches[0].ranges[1]', asset: id(22) }], said.text);
+  assert.deepEqual(said.json.named, [{ at: 'branches[0].ranges[0]', asset: id(20), other_ending: true }, { at: 'branches[0].ranges[1]', asset: id(22) }, { at: 'branches[0].ranges[2]', asset: id(28) }], said.text);
   assert.match(said.json.line, /another ending[^]*Check that it is the clip you mean/);
   assert.doesNotMatch(said.text, /\.mp4/, 'not which ending cut0 has');
   for (const r of [filed, said]) assert.deepEqual(d.store.getBranch(r.json.records.branches[0]).ranges.map((x) => x.asset), want);
