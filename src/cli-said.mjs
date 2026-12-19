@@ -192,13 +192,18 @@ export const holderOf = async (dir) => (await import('./folder-lock.mjs')).folde
 
 // Why a start failed, in one line, or null when it is a fault in cut0: what the error says, else
 // what the doctor finds wrong (check() gives its list of what stops a start).
-export async function whyNotStarted(e, { port, data, named = [], check }) {
+export async function whyNotStarted(e, { port, data, named = [], check, free }) {
   if (e?.syscall === 'listen') {
     if (e.code === 'EADDRINUSE') return `Port ${port} is taken. Stop the program on it, or start cut0 on another port: ${startStep({ port: port + 1 })}`;
     if (e.code === 'EACCES') return `Port ${port} is kept for the system. Start cut0 on one from 1024 up, for example ${startStep({ port: 4757 })}`;
   }
   const said = plainError(e, { named, data });
   if (said && e?.code === undefined) return said.line;
+  // Before the doctor, who cannot open the database on a full disk either and would look for a fault in it.
+  const { diskFull, noRoomAt, unopened } = await import('./sqlite-safe.mjs');
+  const here = noRoomAt(data, free);
+  if (here && (diskFull(e) || unopened(e))) return `cut0 did not start. The disk ${data} is on is full. Free some space, then run this again.`;
+  if (diskFull(e)) return `cut0 did not start. ${said?.line ?? 'A disk it writes to is full. Free some space, then run this again.'}`;
   const stop = (await check().catch(() => null))?.checks.find((c) => c.required && c.state === 'missing');
   if (stop) return `cut0 did not start. ${stop.line}${stop.fix ? ` ${stop.fix}` : ''}`;
   return said ? `cut0 did not start. ${said.line}` : null;

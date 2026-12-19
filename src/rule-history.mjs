@@ -25,6 +25,7 @@ import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
+import { eventClass } from './private-source.mjs';
 
 // The fewest versions of a part that say more than what each of them was.
 export const FEWEST_VERSIONS = 3;
@@ -160,6 +161,7 @@ function createRuleHistory({ store }) {
       out.push({ id: r.id, time: d.said_at ?? r.time, text, kind: r.kind, topics: parse(r.topics) ?? [] });
     }
     for (const r of q.said.all(project)) {
+      r.class = eventClass(db, r.id, r.class);
       const d = parse(r.payload) ?? {};
       const text = d.text ?? d.note ?? '';
       if (!text || !e.seen(r.class)) continue;

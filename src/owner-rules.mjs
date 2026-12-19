@@ -38,7 +38,7 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
-import { MEASURES, ONE_PRESS, checkDraft, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
+import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, droppedOf, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
 import { keepsOf } from './keeps.mjs';
@@ -547,6 +547,7 @@ export function createOwnerRules({ store }) {
   const precedent = (project, body) => store.precedentDraft(OWNER, project, body);
   // words: P for a check that carries the words of a private rule.
   const check = (project, body, words = 'D') => ({ kind: 'check', project, ref_prefix: 'q', about: null, class: words, payload: { ...checkDraft(db, project, body), ...(words === 'P' ? { words_class: words } : {}) } });
+  const privateRule = (r) => r.t?.class === 'P' || r.qs.some((c) => checkWordsClass(db, c.row) === 'P');
   const rule = (text, level, rest = {}) => ({ kind: 'rule', text, ...(level !== 'work' ? { level } : {}), ...rest });
   const reversal = (t) => precedent(t.project, { kind: 'reversal', supersedes: [t.id], topics: parse(t.topics) ?? [], ...((t.level ?? 'work') !== 'work' ? { level: t.level } : {}) });
   // A new rule in his words, with the checks its words (or the ones given) make.
@@ -582,7 +583,9 @@ export function createOwnerRules({ store }) {
     const home = homeOf(r);
     const words = text !== undefined && text !== textOf(r) ? text : null;
     const list = words === null || plainWords(words) === plainWords(textOf(r)) ? r.qs.map((c) => ({ measure: c.measure, condition: c.condition })) : readRule(words, r.qs);
-    const from = { origin: r.id, ...(r.t?.class === 'P' ? { class: 'P' } : {}) };
+    // A rule written anew in the place of another is as private as that one was, and so is its check.
+    // The same for a rule whose words he took back by themselves: its check has them still.
+    const from = { origin: r.id, ...(privateRule(r) ? { class: 'P' } : {}) };
     // A rule of another film, for this film alone: written here, and dropped for the rest.
     if (reach === 'work' && home !== project) return [...written(project, words ?? textOf(r), 'work', list, from), ...dropped(r)];
     if (words === null && reach === r.level) throw new Refusal({ field: 'rule', fix: 'nothing to change: give other words (text) or another reach (level).' });
@@ -638,7 +641,9 @@ export function createOwnerRules({ store }) {
       return [first, check(project, kept ? { proposal: s.id, ...kept.condition, level, text } : { decline: s.id }), ...rest];
     }
     const { cites } = s;
-    return written(project, text ?? s.text, level, list, { cites, topics: [s.topic] }, { precedent: cites.at(-1), cites });
+    // Made of rulings of his, one of them private: private too, as offered and in other words.
+    const kept = cites.some((id) => q.precedent.get(id)?.class === 'P') ? { class: 'P' } : {};
+    return written(project, text ?? s.text, level, list, { cites, topics: [s.topic], ...kept }, { precedent: cites.at(-1), cites });
   }
 
   function drafts(input = {}) {

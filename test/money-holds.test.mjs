@@ -123,6 +123,74 @@ test('a run that its limit ended is asked again once: from a second window it is
   assert.equal((await owner('begin', { ops: [(await ended(next)).again.op] })).status, 200, 'the new one can be, when its own limit ended it');
 });
 
+test('a run whose second one failed, was stopped or was turned down is asked again; not while that one goes, nor once it ended well', async () => {
+  const over = [init, result(undefined, 5.02, { subtype: 'error_max_budget_usd', is_error: true })];
+  const text = script('retry', over);
+  const run = await started({ mode: 'ask', text });
+  const op = (await ended(run)).again.op;
+  const offered = async () => !!(await ended(run)).again;
+  const refused = async (as) => {
+    const r = await owner('begin', { ops: [op] });
+    assert.deepEqual([r.status, r.json.problems?.[0]?.fix, await offered()], [409, `${run} was asked again already, as ${as}.`, false], r.text);
+  };
+  const again = async (lines) => {
+    script('retry', lines);
+    const r = await ownerPost(d, 'run_again', { run, cost_max_usd: op.cost_max_usd });
+    assert.equal(r.status, 201, r.text);
+    return r.json.runs[0].run;
+  };
+  const broke = await again([init, result('API Error: 529 overloaded', 0, { is_error: true, api_error_status: 529 })]);
+  assert.deepEqual([(await ended(broke)).status, (await ended(broke)).again, await offered()], ['failed', undefined, true]);
+  fs.rmSync(path.join(scripts, 'retry.witness.json'), { force: true });
+  const slow = await again([init, { stub: 'hang' }]);
+  await waitFor(() => fs.existsSync(path.join(scripts, 'retry.witness.json')));
+  await refused(slow);
+  await owner('run/stop', { run: slow });
+  assert.deepEqual([(await ended(slow)).status, await offered()], ['stopped', true]);
+  const well = await again([init, result('The opening holds.', 0.2)]);
+  await ended(well);
+  await refused(well);
+
+  // A change is planned first: the new one waits for him, and he may turn it down.
+  const change = await started({ mode: 'agent', text: script('retry-change.plan', over) });
+  const c = (await ended(change)).again.op;
+  script('retry-change.plan', [init, result('Trim the first clip', 0.1)]);
+  const plans = (await ownerPost(d, 'run_again', { run: change, cost_max_usd: c.cost_max_usd })).json.runs[0].run;
+  await ended(plans);
+  assert.equal((await owner('begin', { ops: [c] })).status, 409);
+  assert.equal((await ownerPost(d, 'run_decline', { run: plans })).status, 201);
+  assert.equal((await owner('begin', { ops: [c] })).status, 200);
+});
+
+test('the request a run gives beside asking again starts one run, as the act does, and neither after the other', async () => {
+  const over = [init, result(undefined, 5.02, { subtype: 'error_max_budget_usd', is_error: true })];
+  const runs = () => d.store.db.prepare("SELECT COUNT(*) AS n FROM calls WHERE tool = 'run_start'").get().n;
+  const first = await started({ mode: 'ask', text: script('by-address', over) });
+  const { op, to, body } = (await ended(first)).again;
+  assert.equal(to, '/api/owner/run');
+  script('by-address', [init, { stub: 'sleep', ms: 300 }, result('The opening holds.', 0.2)]);
+  const n = runs();
+  // Sent three times at once, again while it goes and again when it has ended.
+  const all = await Promise.all([1, 2, 3].map(() => owner('run', body)));
+  assert.deepEqual(all.map((r) => r.status).sort(), [202, 409, 409], all.map((r) => r.text).join('\n'));
+  const next = all.find((r) => r.status === 202).json.run;
+  await ended(next);
+  const late = await owner('run', body);
+  assert.deepEqual([late.status, late.json.problems?.[0]?.fix], [409, `${first} was asked again already, as ${next}.`]);
+  assert.deepEqual([(await owner('begin', { ops: [op] })).status, runs()], [409, n + 1]);
+
+  // The act first, and then the request.
+  const other = await started({ mode: 'ask', text: script('by-address', over) });
+  const w = (await ended(other)).again;
+  const as = (await ownerPost(d, 'run_again', { run: other, cost_max_usd: w.op.cost_max_usd })).json.runs[0].run;
+  await ended(as);
+  assert.equal((await owner('run', w.body)).status, 409);
+  // Only what a run its limit ended gives, with more than that run had.
+  const v = (await ended(as)).again;
+  for (const cost_max_usd of [1, undefined]) assert.equal((await owner('run', { ...v.body, cost_max_usd })).status, 422);
+  assert.equal((await owner('run', { ...v.body, again: next })).status, 409);
+});
+
 test('with a passkey, the session alone starts nothing above the saved limit; asked again and go ahead, it signs', async () => {
   assert.equal((await ownerPost(d, 'setting', { project: 'demo', name: 'run.cost_max_usd', value: 1 })).status, 201);
   const dear = script('dear', [init, result(undefined, 1.02, { subtype: 'error_max_budget_usd', is_error: true })]);

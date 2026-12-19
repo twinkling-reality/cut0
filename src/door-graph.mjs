@@ -64,7 +64,7 @@ import { queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject,
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
-import { checkWordsClass, countersOf, createChecks, MEASURES } from './learning.mjs';
+import { checkWordsClass, countersOf, createChecks, MEASURES, wordless } from './learning.mjs';
 import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
@@ -331,7 +331,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const compact = (p) => compactLine(p, p.line ?? precedentLine(p));
   // A pushed precedent says when an override in this work or its outlet sets it aside here.
   const overriddenIn = (project) => {
-    const o = store.overridesIn(project);
+    const o = asides(project);
     if (!o.size) return (p) => p;
     return (p) => (o.has(p.id) ? { ...p, overridden_here: o.get(p.id) } : p);
   };
@@ -421,7 +421,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
     const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }) : [];
     const above = store.standingFor({ project, scene: null, topics: [], projects: seen, otherOnly: true });
-    const o = store.overridesIn(project);
+    const o = asides(project);
     const out = [];
     const pushCompact = (p) => {
       if (!seen(p.project, p.class)) return;
@@ -444,20 +444,46 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   const rangeShown = (r) => seen(r.project, r.class) && shown({ asset: r.asset, in_s: r.in_s, out_s: r.out_s });
   const refShown = (r) => (r.asset && heldOf(r.asset) ? { ...r, asset: undefined, range: undefined, withheld: HELD.withheld } : r);
-  // Where a work sits, each record labelled with its level, as an agent may see it.
   const checkRow = (id) => store.db.prepare('SELECT * FROM checks WHERE id = ?').get(id);
+  // What rests on something the owner keeps private (private-source.mjs) is told without its words: the
+  // reason for setting a private rule aside, the quote and the reasons of a suggestion made from one. Nor
+  // does a key that may not have the owner's chats read what was quoted from one. Nor the proof of his act,
+  // which is a hash over them.
+  const WORDS = { check_proposal: ['quote', 'said', 'why'], lift: ['why'], override: ['reason'], conflict: ['why'] };
+  const filmOf = (r) => r.project ?? (/^q/.test(r.rule ?? '') ? checkRow(r.rule) : store.getPrecedent(r.rule))?.project ?? null;
+  const wordsSeen = (r) => seen(filmOf(r), r.class ?? 'D') && (!r.heard || allows('P'));
+  function worded(r) {
+    if (!r || !WORDS[r.type] || wordsSeen(r)) return r;
+    const out = { ...r, ...PRIVATE };
+    for (const k of [...WORDS[r.type], 'owner']) delete out[k];
+    return out;
+  }
+  // The rules set aside in a work, each with the override that does it, as this reader may have it.
+  const asides = (project) => new Map([...store.overridesIn(project)].map(([rule, o]) => {
+    const { reason, withheld } = worded(store.getLevelRecord('override', o.id));
+    return [rule, withheld ? { id: o.id, level: o.level, withheld } : { ...o, reason }];
+  }));
+  const clashShown = (x) => {
+    const r = x.type === 'reported' ? worded(store.getLevelRecord('conflict', x.id)) : null;
+    return r?.withheld ? { ...x, line: `${r.author} reports that ${x.between.join(' and ')} clash.`, withheld: r.withheld } : x;
+  };
+  // A check made from, or with, a precedent this agent may not read keeps its id, its condition and its
+  // clip, which the agent needs to comply; never the owner's words on it.
+  const checkShown = (c) => ((!c.text && !c.quote) || (seen(c.project, checkWordsClass(store.db, checkRow(c.id))) && (!c.heard || allows('P'))) ? c : wordless(c));
+  // Where a work sits, each record labelled with its level, as an agent may see it.
   function levelsView(project) {
     const l = store.levelsOf(project);
     const refs = l.references;
     // A rule the owner took as a check alone is told here: what it measures, and his own words for it
     // (never those of a rule this reader may not read).
-    const told = (c) => {
+    const set = asides(project);
+    const told = ({ overridden_here: _o, ...c }) => {
       const row = checkRow(c.id);
       const { text } = JSON.parse(row?.data ?? '{}');
-      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(text && seen(row.project, checkWordsClass(store.db, row)) ? { text } : {}) };
+      return { ...c, says: MEASURES[c.measure]?.says(c.condition) ?? c.measure, ...(text && seen(row.project, checkWordsClass(store.db, row)) ? { text } : {}), ...(set.has(c.id) ? { overridden_here: set.get(c.id) } : {}) };
     };
     return {
-      ...l, checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, p)), open_setups: l.open_setups.filter(rangeShown),
+      ...l, overrides: l.overrides.map(({ rule }) => ({ ...set.get(rule), rule })), conflicts: l.conflicts.map(clashShown), lift_proposals: l.lift_proposals.map(worded), checks: l.checks.map(told), check_proposals: l.check_proposals.filter((p) => restsOn(store.db, project, p, (a) => store.holdsAct(project, a)).enough).map((p) => citing(project, worded(p))), open_setups: l.open_setups.filter(rangeShown),
       references: { person: refs.person.map(refShown), identity: refs.identity.map(refShown), work: refs.work.map(refShown) },
     };
   }
@@ -465,7 +491,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const r = store.getLevelRecord(type, id);
     if (!r) return null;
     if (['setup', 'payoff'].includes(type)) return rangeShown(r) ? r : null;
-    return type === 'reference' ? refShown(r) : r;
+    return type === 'reference' ? refShown(r) : worded(r);
   }
   function identityShown(id) {
     const v = store.identityView(id);
@@ -473,7 +499,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const ps = (ids) => ids.map((x) => precedentView(store.getPrecedent(x))).filter(Boolean).map(compact);
     return {
       ...v, precedents: ps(v.precedents), outlet_precedents: ps(v.outlet_precedents), person_precedents: ps(v.person_precedents),
-      setups: v.setups.filter(rangeShown), payoffs: v.payoffs.filter(rangeShown), look_book: v.look_book.map(refShown),
+      setups: v.setups.filter(rangeShown), payoffs: v.payoffs.filter(rangeShown), look_book: v.look_book.map(refShown), overrides: v.overrides.map(worded),
     };
   }
   const relayKey = (a) => Object.keys(RELAY_LEVELS).find((k) => a?.[k] !== undefined) ?? null;
@@ -673,6 +699,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         locked: item.locked, line: held ? 'This version loses a shot the owner keeps: broken lists it.' : item.line, read: `cut0://branch/${item.branch}`, all_problems: problemsAt(item.project, item.branch),
       };
     }
+    if (item.type === 'lift' && !seen(item.project, item.class ?? 'D')) return { ...item, reason: undefined, ...PRIVATE };
     if (item.type === 'verdict' && item.branch) {
       if (seen(item.project, item.class)) return item;
       return { event: item.event, type: item.type, project: item.project, branch: item.branch, time: item.time, author: item.author, ...PRIVATE };
@@ -883,7 +910,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ...b.levels.checks.filter((x) => !x.overridden_here).map((x) => `- Rule **${x.id}** (${x.level}), measured: ${one(x.text ?? x.says)}`),
         ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
         ...b.levels.conflicts.map((x) => `- Conflict: ${one(x.line)}`),
-        ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here: "${one(x.reason)}"`), '',
+        ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here${x.reason ? `: "${one(x.reason)}"` : '. Why is withheld here'}`), '',
         '## Continuity', '',
         `Duplicate footage: ${b.continuity.duplicate_footage}, flash frames: ${b.continuity.flash_frames}, gaps: ${b.continuity.gaps}, loudness jumps: ${b.continuity.loudness_jumps}. `
           + (b.continuity.beat_sync.available
@@ -978,9 +1005,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
     if ((m = /^cut0:\/\/checks\/([^/]+)$/.exec(uri))) {
       store.needProject(m[1]);
-      // clip, which the agent needs to comply; never the owner's words on it.
-      const shownCheck = (c) => citing(m[1], !c.text || seen(c.project, checkWordsClass(store.db, checkRow(c.id))) ? c : { ...c, text: undefined });
-      return { uri, checks: createChecks({ store }).list(m[1]).map(shownCheck), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
+      return { uri, checks: createChecks({ store }).list(m[1]).map((c) => citing(m[1], checkShown(c))), use: 'Standing checks run on every proposal of ranges and on export_fcpxml; failures come back in checks.failed.' };
     }
     if (uri === 'cut0://identities') return { uri, identities: store.listIdentities() };
     if ((m = /^cut0:\/\/identity\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, ...found(identityShown(m[1]), 'identity', m[1]) };
@@ -1612,7 +1637,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     list('Rules of this identity', v.precedents.filter((p) => p.status === 'standing').map(rule));
     list('Rules of its outlets', v.outlet_precedents.filter((p) => p.status === 'standing').map(rule));
     list('Rules for everything the owner makes', v.person_precedents.filter((p) => p.status === 'standing').map(rule));
-    list('Overrides of these rules', v.overrides.map((o) => `- **${o.id}** in ${o.project ?? o.outlet} sets aside ${o.rule}: "${one(o.reason)}"`), 'None.');
+    list('Overrides of these rules', v.overrides.map((o) => `- **${o.id}** in ${o.project ?? o.outlet} sets aside ${o.rule}${o.reason ? `: "${one(o.reason)}"` : '. Why is withheld here'}`), 'None.');
     list('Open setups', v.setups.filter((s) => s.status === 'open').map((s) => `- **${s.id}** in ${s.project}: ${one(s.promise)}${s.arc ? ` (arc ${s.arc})` : ''}`), 'None.');
     list('Paid setups', v.setups.filter((s) => s.status === 'paid').map((s) => `- **${s.id}** in ${s.project}: ${one(s.promise)}, paid by ${s.by}`), 'None.');
     list('Look book', v.look_book.map((r) => `- **${r.id}** ${one(r.reason)}${r.url ? ` (${r.url})` : ''}${r.ai_made ? ', made by AI' : ''}`));

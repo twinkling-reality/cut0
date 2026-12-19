@@ -89,4 +89,5 @@ against its key: cut0 does that itself when it starts, and says so when they do 
 | you may not read it, or not write it | Its permissions were changed. The step is one `chmod`. |
 | macOS does not let this program open it | Allow the app you run cut0 from in System Settings, or unlock the file. |
 | could not be read | The disk may be away or have an error. Nothing is wrong with the file yet. |
+| cannot be opened, the disk is full | SQLite needs a little room beside it. Free some space; that does not mean that it is damaged. |
 | damaged | SQLite found it broken each time it was asked. [Restore a backup](back-up-and-restore.md#restore-a-backup), which keeps the old one. |

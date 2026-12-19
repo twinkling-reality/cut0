@@ -12,6 +12,7 @@
 import { FILM } from '../scenes.mjs';
 import { reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
+import { eventClass } from '../private-source.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
@@ -119,6 +120,7 @@ export function createNews({ store, graph, carries }) {
       if (fresh >= MOST_READ) { read = last; break; }
       last = e.id;
       const p = parse(e.payload) ?? {};
+      const cls = eventClass(db, e.id, e.class);
       const at = `${clock(e.time)}: the owner`;
       const here = e.project === project;
       switch (e.kind) {
@@ -173,27 +175,27 @@ export function createNews({ store, graph, carries }) {
           break;
         }
         case 'override':
-          if (here && p.rule && p.retire === undefined) add('rule', p.rule, e.id, `${p.rule}, ${at} set this rule aside in this film.${saying(p.reason)}`);
+          if (here && p.rule && p.retire === undefined) add('rule', p.rule, e.id, `${p.rule}, ${at} set this rule aside in this film.${reader.seen(project, cls) ? saying(p.reason) : ''}`);
           break;
         case 'verdict':
           if (!here || short) break;
           if (/^b\d+$/.test(e.ref ?? '')) {
             const b = store.getBranch(e.ref);
-            if (b && reader.seen(b.project, e.class) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`);
+            if (b && reader.seen(b.project, cls) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`);
           } else {
             const c = q.claim.get(e.ref);
-            if (c?.author === lane && reader.seen(project, e.class)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; counts.claimsFrom ??= e.id; }
+            if (c?.author === lane && reader.seen(project, cls)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; counts.claimsFrom ??= e.id; }
           }
           break;
         case 'version_state': {
           const b = p.verdict === undefined || short || !here ? null : store.getBranch(e.ref);
-          if (!b || !reader.seen(b.project, e.class) || !mine(b.scene)) break;
+          if (!b || !reader.seen(b.project, cls) || !mine(b.scene)) break;
           add('verdict', b.id, e.id, p.verdict === null ? `${b.id}, ${at} took back their verdict on ${say.version(b.id)}.` : `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict.status ?? p.verdict, 40)}.${saying(p.verdict.text)}`);
           break;
         }
         case 'version_hold': {
           const b = short || !here ? null : store.getBranch(e.ref);
-          if (!b || !reader.seen(b.project, e.class) || !mine(b.scene)) break;
+          if (!b || !reader.seen(b.project, cls) || !mine(b.scene)) break;
           const did = { answer: 'answered what held', lift: 'lets go ahead', decline: 'turned down the held' }[p.action] ?? 'changed the hold of';
           add('answer', b.id, e.id, `${b.id}, ${at} ${did} ${say.version(b.id)}${p.option ? `, with option ${plain(p.option)}` : ''}.${saying(p.text)}`);
           break;
@@ -228,7 +230,7 @@ export function createNews({ store, graph, carries }) {
           if (here && e.ref === lane) add('work', e.ref, e.id, `${clock(e.time)}: the owner gave you ${p.scene ? say.part(p.scene) : p.thread ? `the thread ${p.thread}` : 'the whole film'} to work on.`);
           break;
         case 'project_premise':
-          if (here && !short && reader.seen(project, e.class) && p.premise) add('other', project, e.id, `${clock(e.time)}: the owner set what the film is about.${saying(p.premise)}`);
+          if (here && !short && reader.seen(project, cls) && p.premise) add('other', project, e.id, `${clock(e.time)}: the owner set what the film is about.${saying(p.premise)}`);
           break;
         case 'scene':
           if (here && !short) { counts.parts++; counts.partsAt = e; counts.partsFrom ??= e.id; }

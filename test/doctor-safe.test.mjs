@@ -78,6 +78,15 @@ test('a folder macOS keeps this program out of is said to be that, and no step t
   await w.stop(c);
 });
 
+test('a database that cannot be opened on a full disk is said to be that, and the disk is not called broken', async () => {
+  const w = await used('ds-full');
+  const unread = { lookAtLog: async () => ({ why: 'unread', error: 'disk I/O error' }) };
+  const seen = async (free) => of(await ask(w, {}, { parts: unread, statfs: async () => ({ bavail: free / 4096, bsize: 4096 }) }), 'database');
+  const full = await seen(8192);
+  assert.deepEqual([full.state, full.line, full.fix], ['missing', 'cut0.db cannot be opened: the disk it is on is full. That does not mean that it is damaged.', 'Free some space on that disk, then run this again.']);
+  assert.match((await seen(10 * 1024 ** 3)).fix, /First Aid/, 'with room on it, the fault is another one');
+});
+
 test('only a database that is damaged, seen more than once, is pointed to the page about backups', async () => {
   const w = await used('ds-damaged');
   const db = path.join(w.data, 'cut0.db');

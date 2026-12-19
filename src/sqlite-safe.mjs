@@ -2,12 +2,21 @@
 //
 // SQLite can undo a whole transaction by itself when a write in it fails, as it does when the disk has
 // no room. A ROLLBACK after that fails in its own right, and its words hide what was wrong.
+import fs from 'node:fs';
 
 // Undo the transaction a failed write was in, when there still is one.
 export function undo(db) { if (db.isTransaction !== false) db.exec('ROLLBACK'); }
 
 // Whether something failed because the disk is full. It may work as it is once there is room again.
 export const diskFull = (e) => e?.code === 'ENOSPC' || ((e?.errcode ?? 0) & 0xff) === 13 || /database or disk is full/.test(e?.message ?? '');
+// Whether the disk a folder is on has no room to open a database in: SQLite needs a little beside the file,
+// and without it says no more than "disk I/O error", or that the file cannot be opened. A disk that takes no
+// byte more still names some as free (1.9 MB on a small APFS disk), so full is under 32 MB.
+export function noRoomAt(dir, free = (at) => { const s = fs.statfsSync(at); return s.bavail * s.bsize; }) {
+  try { return free(dir) < 32 * 1024 * 1024; } catch { return false; }
+}
+const UNOPENED = new Set([10, 14]);
+export const unopened = (e) => UNOPENED.has((e?.errcode ?? 0) & 0xff);
 // Said to whoever sent what could not be written.
 export const FULL_LINE = 'Not saved: the disk cut0 keeps its data on is full. Make room on it, then send this again.';
 

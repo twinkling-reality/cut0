@@ -195,9 +195,10 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   answer.classList.toggle('refused', x?.state === 'refused');
   answer.classList.toggle('step', working);
   // 5. A verdict's four choices; or, while cut0's own run works, 1 STOP (cut0 cannot stop another's); or,
+  // for one its money limit ended, 1 to ask the same again with more, unless something after it answers.
   const stop = working && x.who === OWN && mode === 'ask';
   if (stop) panel.dataset.stop = x.run; else delete panel.dataset.stop;
-  const more = x?.state === 'limit' && x.most > 0 && mode === 'ask' && exchanges.slice(0, at).every((y) => y.state === 'refused');
+  const more = x?.state === 'limit' && x.most > 0 && mode === 'ask' && exchanges.slice(0, at).every((y) => ['refused', 'stopped', 'ended'].includes(y.state));
   if (more) panel.dataset.again = x.run; else delete panel.dataset.again;
   choices.replaceChildren(...(mode === 'verdict' ? VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
     h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))

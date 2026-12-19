@@ -21,6 +21,7 @@ import { LEVELS, LOCKS, placementOf, reaches } from './levels.mjs';
 import { flushActivityDb } from './activity.mjs';
 import { checkHeardQuote } from './claude-code/heard.mjs';
 import { FEWEST_ACTS, MOST_ACTS, actIn, lengthsOf, restsOn } from './act-records.mjs';
+import { eventClass, recordClass } from './private-source.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
@@ -311,7 +312,8 @@ export function checkProposalDraft(db, project, input, fail, { mayCite = () => t
     const before = same(db.prepare("SELECT id, status, by, data FROM level_records WHERE kind = 'check_proposal' AND project = ? AND json_extract(data, '$.measure') = ? AND status IN ('open', 'declined')").all(project, measure)
       .filter((r) => r.status === 'declined' || restsOn(db, project, JSON.parse(r.data), holds).enough));
     if (before?.status === 'declined') {
-      const reason = db.prepare("SELECT json_extract(payload, '$.reason') AS r FROM events WHERE id = ?").get(Number(String(before.by).slice(1)))?.r;
+      const at = Number(String(before.by).slice(1));
+      const reason = eventClass(db, at) === 'D' ? db.prepare("SELECT json_extract(payload, '$.reason') AS r FROM events WHERE id = ?").get(at)?.r : null;
       fail('measure', `the owner declined this as ${before.id}${reason ? ` ("${reason}")` : ''}: it is not offered again. Leave it, or propose a rule from new words of his.`);
     } else if (before) fail('measure', `${before.id} proposes the same and is open: wait for the owner.`);
     const stands = db.prepare("SELECT id, level, project, identity, outlet, data FROM checks WHERE status = 'standing' AND measure = ?").all(measure)
@@ -382,14 +384,15 @@ export function applyCheck(db, ev, p) {
 // The checks of one text follow the rule written with them in one press, with at most a reversal between:
 // how many events before a check that rule may stand.
 export const ONE_PRESS = 8;
+// The class of the words a check carries (his own, and those a suggestion quoted), for who may read them:
+// private when it says so, and when what it rests on is (private-source.mjs).
 export function checkWordsClass(db, row) {
   const p = JSON.parse(row.data);
-  if (!p.text) return 'D';
-  if (p.words_class === 'P' || (row.precedent && db.prepare('SELECT class FROM precedents WHERE id = ?').get(row.precedent)?.class === 'P')) return 'P';
-  const beside = db.prepare("SELECT class FROM precedents WHERE project = ? AND event < ? AND event >= ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1")
-    .get(row.project, row.event, row.event - ONE_PRESS, p.text);
-  return beside?.class === 'P' ? 'P' : 'D';
+  if (!p.text && !p.quote) return 'D';
+  return p.words_class === 'P' ? 'P' : eventClass(db, row.event);
 }
+// A check as a reader has it that may not have those words: what it measures alone.
+export const wordless = ({ text: _t, quote: _q, said: _s, ...c }) => c;
 
 export function checkOut(row) {
   if (!row) return null;
@@ -691,14 +694,17 @@ export function droppedOf(db, project) {
 const plainWords = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 // The same words: equal, or one inside the other when it is long enough to say something.
 const sameWords = (a, b) => { const [x, y] = [plainWords(a), plainWords(b)].sort((p, q) => p.length - q.length); return !!x && (x === y || (x.length >= 12 && ` ${y} `.includes(` ${x} `))); };
+const recordOf = (id) => /^y\d+$/.test(id);
 // The dropped suggestion a new proposal rests on again, or null: the same words of his, or a rule of
 // the same measure from the same record of them.
 function droppedOn(db, project, { measure, quote, heard, precedent }) {
   for (const d of droppedOf(db, project)) {
     const texts = d.quote ? [d.quote] : d.precedents.map((id) => JSON.parse(db.prepare('SELECT data FROM precedents WHERE id = ?').get(id)?.data ?? '{}').text);
-    if (texts.some((t) => sameWords(t, quote))) return d.id;
-    if (d.precedents.includes(precedent) && (d.measure ?? measure) === measure) return d.id;
-    if (heard && d.heard === heard && d.measure === measure) return d.id;
+    // One made of private rulings of his goes by no name: it has their topic in it.
+    const id = d.precedents.some((x) => recordClass(db, x) !== 'D') && !recordOf(d.id) ? 'one made of rulings he keeps private' : d.id;
+    if (texts.some((t) => sameWords(t, quote))) return id;
+    if (d.precedents.includes(precedent) && (d.measure ?? measure) === measure) return id;
+    if (heard && d.heard === heard && d.measure === measure) return id;
   }
   return null;
 }

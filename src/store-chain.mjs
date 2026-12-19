@@ -7,6 +7,7 @@ import { SCHEMA_KEYED, mergeHolds, round6 } from './records.mjs';
 import { momentRows, cleanText } from './moment-search.mjs';
 import { applyGraph } from './graph.mjs';
 import { applyCheck } from './learning.mjs';
+import { classFrom } from './private-source.mjs';
 import { applyLevels } from './levels.mjs';
 import { applyRoles } from './roles.mjs';
 import { applyScenes } from './scenes.mjs';
@@ -445,6 +446,7 @@ export function eval2(s) {
 
 export function prepApply(db) {
   return {
+    keptPrivate: db.prepare('INSERT OR REPLACE INTO kept_private (event, class) VALUES (?, ?)'),
     touchLane: db.prepare('INSERT INTO lanes (name, first_time, last_time) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET last_time = excluded.last_time'),
     touchProject: db.prepare('UPDATE projects SET last_worked = CASE WHEN last_worked IS NULL OR last_worked < ? THEN ? ELSE last_worked END WHERE id = ?'),
     project: db.prepare('INSERT OR IGNORE INTO projects (id, event, time, actor, title) VALUES (?, ?, ?, ?, ?)'),
@@ -520,6 +522,13 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
   const touchLane = (name, time) => vq.touchLane.run(name, time, time);
 
   const p = JSON.parse(ev.payload);
+  // One that rests on something private and stands open in the log, as from before cut0 saw to it, is read
+  // as private in every view.
+  const cls = classFrom(db, { id: ev.id, kind: ev.kind, project: ev.project, type: ev.actor_type, ref: ev.ref, class: ev.class, payload: p });
+  if (cls !== ev.class) {
+    vq.keptPrivate.run(ev.id, cls);
+    ev = { ...ev, class: cls };
+  }
   switch (ev.kind) {
     case 'project':
       vq.project.run(ev.project, ev.id, ev.time, makerOf(ev, p), p.title);

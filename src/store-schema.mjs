@@ -7,6 +7,7 @@ import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.
 import { CALLS } from './activity.mjs';
 import { MOMENT_SEARCH } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES } from './learning.mjs';
+import { PRIVATE_VIEWS, PRIVATE_TABLES } from './private-source.mjs';
 import { LOG_FORMAT } from './log-format.mjs';
 import { LEVEL_KINDS, LEVEL_TRIGGERS, LEVEL_VIEWS, LEVEL_TABLES } from './levels.mjs';
 import { ROLE_KINDS, ROLE_VIEWS, ROLE_TABLES } from './roles.mjs';
@@ -142,6 +143,7 @@ CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, sc
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 ${MOMENT_SEARCH}
 ${CHECK_VIEWS}
+${PRIVATE_VIEWS}
 ${LEVEL_VIEWS}
 ${ROLE_VIEWS}
 ${SCENE_VIEWS}
@@ -288,7 +290,7 @@ export const planOf = (kind, data = null) => {
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
+  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   log_format: LOG_FORMAT,

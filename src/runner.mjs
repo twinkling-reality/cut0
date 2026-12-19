@@ -214,7 +214,8 @@ export function createRunner({
     starts: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} ORDER BY id DESC LIMIT ?`),
     startsIn: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? ORDER BY id DESC LIMIT ?`),
     startsOfTeam: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id DESC LIMIT ?`),
-    askedAgain: db.prepare(`SELECT lane FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? AND time >= ? AND json_extract(args, '$.again_of') = ? LIMIT 1`),
+    // The newest run that a run its limit ended was asked again as; lane is null when there is none.
+    askedAgain: db.prepare(`SELECT lane, max(id) AS id FROM calls WHERE tool = 'run_start' AND ${R} AND project = ? AND time >= ? AND json_extract(args, '$.again_of') = ?`),
     startsOfAskThread: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.ask_thread') = ? ORDER BY id ASC`),
     teamFirst: db.prepare(`SELECT * FROM calls WHERE tool = 'run_start' AND ${R} AND json_extract(args, '$.team.id') = ? ORDER BY id LIMIT 1`),
     lanesOfAsset: db.prepare(`SELECT DISTINCT c.lane FROM calls c, json_each(c.result, '$.media') m WHERE c.${R} AND json_extract(m.value, '$.asset') = ?`),
@@ -1036,6 +1037,12 @@ export function createRunner({
     if (r.ownLimit > saved && internal?.agreed !== true && store.hasPasskey()) {
       throw new Refusal({ field: 'cost_max_usd', code: 'passkey-required', fix: `a passkey is enrolled, and ${usd(r.ownLimit)} is above the saved limit of ${usd(saved)}: leave cost_max_usd out, or save a higher ${COST_SETTING} with the passkey. To ask again after a run its limit ended, send {"op": "run_again", "run": ..., "cost_max_usd": ${r.ownLimit}} through POST /api/owner/begin, sign the challenge with the passkey, then POST /api/owner/finish.` }, 401);
     }
+    // The request beside run_again (againWith) names the run it asks again: refused where that act is, so once.
+    let againOf = internal?.againOf ?? null;
+    if (!againOf && body.again !== undefined && body.again !== null) {
+      if (askAgain(body.again, r.limitUsd).startRow.project !== r.project) throw new Refusal({ field: 'again', fix: `${body.again} works in another film: again is the run of this one that is asked again.` });
+      againOf = body.again;
+    }
     agentCommand(agent);
     const slotCap = Number.isInteger(internal?.maxConcurrent)
       ? Math.max(maxRuns, Math.min(internal.maxConcurrent, batchMaxRuns))
@@ -1059,7 +1066,7 @@ export function createRunner({
       team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
-      limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(internal?.againOf ? { again_of: internal.againOf } : {}),
+      limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(againOf ? { again_of: againOf } : {}),
     }, { cls: 'P', model: r.model });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
     spawnAgent(run, args, promptFor({ ...r, askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider) }));
@@ -1186,21 +1193,35 @@ export function createRunner({
     if (!o) throw new Refusal({ field: 'version', fix: `version is one of ${s.end.options.map((x) => `${x.version} (${x.label})`).join(' or ')}.` });
     return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) }, check: onceOf(id, still) };
   }
+  // The run that stands for one its limit ended, or null when that one can be asked again. While the new run
+  // goes, and once it ended well, a second would be paid for the same; one that its own limit ended is asked
+  // again itself. One that failed, was stopped or was turned down gave him nothing: the first can be asked anew.
+  function askedAs(startRow) {
+    const as = q.askedAgain.get(startRow.project, startRow.time, startRow.lane)?.lane ?? null;
+    if (!as) return null;
+    const { status, end } = stateOf(as);
+    return ['running', 'planned', 'held', 'choose', 'done'].includes(status) || end?.reason === 'cost' ? as : null;
+  }
   // A run that its limit ended, asked again with a higher limit for the new run: an act, so that the
-  function againDraft(input, request) {
-    const id = input?.run;
+  // passkey stands before a limit above the saved one. The request beside it is looked at the same way.
+  function askAgain(id, asked) {
     const startRow = needRun(id);
     const still = () => {
       const s = stateOf(id);
       if (s.status !== 'incomplete' || s.end?.reason !== 'cost') throw new Refusal({ field: 'run', fix: `${id} was not ended by its limit: ask again with POST /api/owner/run.` }, 409);
-      const as = q.askedAgain.get(startRow.project, startRow.time, id)?.lane;
+      const as = askedAs(startRow);
       if (as) throw new Refusal({ field: 'run', fix: `${id} was asked again already, as ${as}.` }, 409);
       busy();
     };
     still();
     const { least_usd, most_usd, op } = againWith(startRow, argsOf(startRow), costOf(id).counts, limitOfRun(startRow));
-    const limitUsd = checkRunLimit(input.cost_max_usd) ?? op.cost_max_usd;
+    const limitUsd = checkRunLimit(asked) ?? op.cost_max_usd;
     if (limitUsd < least_usd) throw new Refusal({ field: 'cost_max_usd', fix: `cost_max_usd is from ${least_usd} to ${most_usd} here: ${id} used up its limit of ${usd(limitOfRun(startRow))}.` });
+    return { startRow, limitUsd, still };
+  }
+  function againDraft(input, request) {
+    const id = input?.run;
+    const { startRow, limitUsd, still } = askAgain(id, input?.cost_max_usd);
     return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'again', run: id, cost_max_usd: limitUsd, request: requestMeta(request) }, check: onceOf(id, still) };
   }
   function applyAgain(p) {
@@ -1390,6 +1411,7 @@ export function createRunner({
   // A run that its limit ended does not go on by itself: cut0 keeps no session of the agent. What was asked
   // can be asked again in one step, in the same team and the same talk, with a higher limit for that run: op
   // is that step as an owner's act, which the passkey signs where one is enrolled; body is the same request
+  // for the run address, which takes no limit above the saved one there, and starts it once, as the act does.
   function againWith(row, a, spent, limit) {
     const least = Math.min(COST_RANGE.max, Math.max(limit ?? 0, Math.ceil(spent ?? 0)) + 1);
     const most = Math.min(COST_RANGE.max, Math.max(least, (limit ?? 0) * 2));
@@ -1398,7 +1420,7 @@ export function createRunner({
       body: {
         mode: a.mode, project: row.project, text: a.request, ...(a.range ? { range: a.range } : {}), ...(a.model ? { model: a.model } : {}), ...(a.team?.id ? { team: a.team.id } : {}),
         ...(a.agent?.role ? { role: a.agent.role } : {}), ...(a.ask_thread ? { thread: a.ask_thread } : a.work?.scene ? { scene: a.work.scene } : a.work?.thread ? { thread: a.work.thread } : {}),
-        ...(a.branch ? { branch: a.branch } : a.version ? { version: a.version } : {}), ...(a.critic ? { critic: true } : {}), cost_max_usd: most,
+        ...(a.branch ? { branch: a.branch } : a.version ? { version: a.version } : {}), ...(a.critic ? { critic: true } : {}), cost_max_usd: most, again: row.lane,
       },
     };
   }
@@ -1507,7 +1529,7 @@ export function createRunner({
           };
         }),
       } : {}),
-      turns, cost_usd: costUsd, ...(cost.known ? {} : { cost_known: false }), limit_usd: limitUsd, ...(stoppedByLimit ? { stopped_by: 'cost', again: againWith(row, a, cost.counts, limitUsd) } : {}), agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
+      turns, cost_usd: costUsd, ...(cost.known ? {} : { cost_known: false }), limit_usd: limitUsd, ...(stoppedByLimit ? { stopped_by: 'cost', ...(askedAs(row) ? {} : { again: againWith(row, a, cost.counts, limitUsd) }) } : {}), agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
       provider: ready.provider ?? a.provider ?? null,
       served: formatServed(ready.provider, planArgs.models, e.models, ready.model ?? a.model),
       steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: endedTime,

@@ -33,6 +33,7 @@ import { validateConnector } from './claude-code/settings.mjs';
 import { LATEST_WITH } from './moment-search.mjs';
 import { byRun, newestRuns } from './newest.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
+import { classFrom, eventClass } from './private-source.mjs';
 import { levelStore } from './levels.mjs';
 import { roleStore } from './roles.mjs';
 import { relayGuard } from './relays.mjs';
@@ -341,6 +342,8 @@ export function openStore(file, {
       about_out: env.about?.out === undefined || env.about?.out === null ? null : String(env.about.out),
       derived_from: JSON.stringify(env.derived ?? []), class: env.class ?? 'D', payload: JSON.stringify(body),
     };
+    // What rests on something private is private. The owner's has its class already, in what he signed.
+    if (env.type !== 'owner') row.class = classFrom(db, { kind, project: row.project, type: env.type, ref, class: row.class, payload });
     // The last door before the log, for what the owner or an agent wrote, whichever way it came.
     const held = env.type === 'owner' || env.type === 'agent' ? keyIn(row.payload) : null;
     if (held) throw keyRefusal(held);
@@ -894,7 +897,7 @@ export function openStore(file, {
     if (!Object.hasOwn(own, op)) throw new Refusal({ field: 'op', fix: `op is one of ${Object.keys(own).join(', ')}.` });
     const built = own[op](input, request);
     const time = new Date().toISOString();
-    const drafts = (Array.isArray(built) ? built : [built]).map((d) => ({ ...d, time }));
+    const drafts = (Array.isArray(built) ? built : [built]).map((d) => ({ ...d, class: classFrom(db, { ...d, type: 'owner' }), time }));
     // What the owner marks private is kept private or refused, never stored where every agent reads it.
     const kept = { D: 0, P: 1, N: 2 };
     if (kept[input?.class] > 0 && drafts.some((d) => kept[d.class] < kept[input.class])) {
@@ -1452,6 +1455,7 @@ export function openStore(file, {
       const more = rows.length > limit;
       const versionAt = db.prepare('SELECT label, scene, class FROM branches WHERE id = ?');
       const items = rows.slice(0, limit).map((r) => {
+        r.class = eventClass(db, r.id, r.class);
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
           const model = v.model ?? (v.relayed_by ? store.activity?.laneModel?.(v.relayed_by) ?? null : null);
@@ -1488,7 +1492,7 @@ export function openStore(file, {
         }
         if (r.kind === 'lift') {
           const { declined, from: _f, ...rest } = v;
-          return { event: id, type: 'lift', project: r.project, outcome: declined ? 'declined' : 'lifted', ...rest };
+          return { event: id, type: 'lift', project: r.project, outcome: declined ? 'declined' : 'lifted', ...(r.class === 'D' ? {} : { class: r.class }), ...rest };
         }
         const target = r.kind === 'verdict' ? q.claim.get(r.ref) : q.postRow.get(r.ref);
         const about = r.kind === 'verdict' ? { claim: r.ref, predicate: target?.predicate, subject: target?.subject } : { post: r.ref, post_title: target?.title, post_kind: target?.kind };

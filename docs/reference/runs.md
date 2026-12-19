@@ -116,8 +116,12 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - A summary and a run's view carry `cost_usd` (null, with `cost_known: false`, when a phase did not say it,
   as one stopped on its way) and `limit_usd`, and for a run ended by its limit `stopped_by: "cost"` and
   `again`: `op`, the owner's act that asks the same again in the same team or talk with a higher limit
-  (`run_again`), `to` and `body`, the same as a request without a passkey, `least_usd` and `most_usd`. It is a new run: cut0 keeps no session of the agent (`--no-session-persistence`).
-  Each run is asked again once: a second `run_again` for it is refused and names the new run.
+  (`run_again`), `to` and `body`, the same as a request without a passkey, `least_usd` and `most_usd`.
+  The body names that run (`again`), so it starts a run only where the act would: sent twice, the second is
+  refused (409), also after the act. It is a new run: cut0 keeps no session of the agent (`--no-session-persistence`).
+  While the new run goes, and once it ended well or by its own limit, a second `run_again` is refused and names
+  it, and the first run's view has no `again`. When the new one failed, was stopped or was declined, the first
+  can be asked again.
 - A batch counts such a task as done when it left versions, and otherwise as failed (reason `cost`). It
   does not try it again. Against its own `max_cost_usd` it counts a run that did not say its cost as all that
   run was given, and says so in `cost_not_known` (`runs`, `counts_usd`), beside `reported_cost_usd`.

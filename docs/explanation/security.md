@@ -150,7 +150,8 @@ Every event has a class:
   custom effect names, only when the owner turns on `share.private`. Custom template and effect
   parameter names are never stored in class D observations. A search that leaves class P out says so in
   its answer, in the same words whether or not something would have matched. An owner action that has
-  nothing to keep private refuses class P. What the owner typed in the chats cut0
+  nothing to keep private refuses class P. What is written from a class P record, or repeats its words,
+  is class P too ([Story records](story-records.md)). What the owner typed in the chats cut0
   follows is class P with a rule of its own: the agents of that film read it, and an agent whose work is in
   another film never does.
 - **N**, never: file paths, file names and proxies never leave the Mac through the door.

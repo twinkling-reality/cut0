@@ -602,7 +602,7 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     if (!row) return null;
     const p = JSON.parse(row.data);
     const { retire: _r, ...rest } = p;
-    if (row.kind === 'check_proposal') return { id: row.id, type: 'check_proposal', time: row.time, author: row.author, project: row.project, status: row.status, ...(row.by ? { by: row.by } : {}), ...rest };
+    if (row.kind === 'check_proposal') return { id: row.id, type: 'check_proposal', time: row.time, author: row.author, project: row.project, status: row.status, ...(row.by ? { by: row.by } : {}), ...(row.class === 'D' ? {} : { class: row.class }), ...rest };
     return { id: row.id, type: row.kind === 'lift_proposal' ? 'lift' : row.kind, uri: `cut0://${row.kind === 'lift_proposal' ? 'lift' : row.kind}/${row.id}`, time: row.time, author: row.author, ...(row.project ? { project: row.project } : {}), status: row.status, ...(row.by ? { by: row.by } : {}), class: row.class, ...rest };
   };
   const records = (kind, where = '', ...args) => all(`SELECT * FROM level_records WHERE kind = ? ${where} ORDER BY event`, kind, ...args).map(recordOut);

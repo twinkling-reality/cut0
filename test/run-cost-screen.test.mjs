@@ -139,6 +139,15 @@ test('a run its limit ended says so and goes on one way: the same again with mor
       assert.deepEqual((await panel()).choices, ['1 Ask again, at most $20 more'], at);
       await p.key('Up', 300);
       assert.deepEqual([(await panel()).by, (await panel()).choices], [STOPPED, []], at);
+      // The new one broke instead: the first is the way on again.
+      f.runs[1] = { ...f.runs[1], mode: 'ask', status: 'failed', stopped_by: undefined, again: undefined, cost_usd: 0 };
+      await p.key('Esc', 300);
+      await p.tab.send('Page.reload');
+      await p.ready();
+      await p.key('/', 400);
+      assert.deepEqual((await panel()).choices, [], at);
+      await p.key('Up', 300);
+      assert.deepEqual([(await panel()).by, (await panel()).choices], [STOPPED, ['1 Ask again, at most $10 more']], at);
       await close();
     }
   } finally { await chrome.close(); await closeAll(); }

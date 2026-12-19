@@ -176,6 +176,18 @@ test('a fault in cut0 keeps its trace', async () => {
   assert.equal(await whyNotStarted(new TypeError('x is undefined'), { port: 4900, data: '/made/data', check: async () => { throw new Error('no'); } }), null);
 });
 
+test('a start on a full disk says that the disk is full, whatever SQLite calls it', async () => {
+  // As the doctor has it, who cannot open the database there either.
+  const check = async () => ({ checks: [{ required: true, state: 'missing', line: 'cut0.db could not be read (disk I/O error).', fix: 'See that its disk has no errors.' }] });
+  const why = (e, left) => whyNotStarted(Object.assign(new Error('made up'), e), { port: 4900, data: '/made/data', check, free: () => left });
+  const FULL = 'cut0 did not start. The disk /made/data is on is full. Free some space, then run this again.';
+  // Making room for the file it shares, writing to the log, opening a file beside it, and cut0's own files.
+  for (const e of [{ code: 'ERR_SQLITE_ERROR', errcode: 4874 }, { code: 'ERR_SQLITE_ERROR', errcode: 13 }, { code: 'ERR_SQLITE_ERROR', errcode: 14 }, { code: 'ENOSPC' }]) assert.equal(await why(e, 1_900_000), FULL, e.errcode ?? e.code);
+  assert.match(await why({ code: 'ERR_SQLITE_ERROR', errcode: 4874 }, 5e9), /no errors/, 'a disk with room on it has another fault');
+  // His keys are on another disk than his data.
+  assert.equal(await why({ code: 'ENOSPC' }, 5e9), 'cut0 did not start. A disk it writes to is full. Free some space, then run this again.');
+});
+
 test('serve says why it did not start and opens nothing when the port or the data folder is taken', async () => {
   said(await cut0(['serve', '--port', 'abc', '--data', path.join(dir, 's0')]), 2, /--port abc is not a port/);
   said(await cut0(['serve', '--port', '99999', '--data', path.join(dir, 's0')]), 2, /99999 is not a port/);

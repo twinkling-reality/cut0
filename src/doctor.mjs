@@ -115,11 +115,11 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost, upkeep] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost, upkeep, safe] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
     import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./store-chain.mjs'),
-    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'), import('./upkeep.mjs'),
+    import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'), import('./upkeep.mjs'), import('./sqlite-safe.mjs'),
   ]);
   return {
     defaultKeyDir: daemon.defaultKeyDir, keyDirOf: keys.keyDirOf, keysFromOutside: keys.keysFromOutside, readRecord: keys.readRecord, eventsLeft: keys.eventsLeft, newerLog: check.newerLog, keptSaid: upkeep.keptSaid, listBackups: backup.listBackups, backupsSeen: backup.backupsSeen, markOf: backup.markOf, DEFAULT_PORT: daemon.DEFAULT_PORT,
@@ -133,7 +133,7 @@ async function engineParts() {
     FREE_FLOOR_GB: batches.DEFAULT_BATCH_LIMITS.min_free_gb,
     siglipDir: visual.defaultSiglipModelsDir, CAFFEINATE: awake.DEFAULT_CAFFEINATE,
     agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir, installCommand: service.installCommand, readAgent: service.readAgent,
-    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, linkBreak: look.linkBreak, openToLook: look.openToLook, readHeadFile: chain.readHeadFile, command: keys.command,
+    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, linkBreak: look.linkBreak, openToLook: look.openToLook, noRoomAt: safe.noRoomAt, readHeadFile: chain.readHeadFile, command: keys.command,
   };
 }
 
@@ -256,6 +256,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     const kept = silent.length ? null : await head();
     return parts.lookAtLog(at(dbFile), { at: kept?.id ?? null, own: opts.running === true, busyMs: Math.min(3000, Math.max(500, d.limitMs - 1000)) });
   });
+  const noRoom = async () => { const st = await d.statfs(at(realData)).catch(() => null); return !!st && parts.noRoomAt(realData, () => Number(st.bavail) * Number(st.bsize)); };
   // Which cut0 has this data folder, or null.
   const holder = once(async () => { try { return await parts.folderHolder(at(realData)); } catch { return null; } });
   const macos = once(async () => {
@@ -357,6 +358,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     if (l.why === 'macos') return no('macOS does not let this program open cut0.db: the app you run this from may not use that folder, or the file is locked in the Finder.', `${PRIVACY} To unlock the file: chflags nouchg ${db}`);
     if (l.why === 'busy') return no('cut0.db is busy: another program held it all the time this looked.', 'Wait a moment and run cut0 doctor again. If it says the same, close what has the file open: a database browser, a copy or a sync.');
     if (l.why === 'damaged') return no(`cut0.db is damaged (${l.error}).`, `Leave it where it is. This lists your backups, and then puts in the one you name and keeps this one beside it (${RESTORE}): ${parts.command('restore', '--data', dataDir, ...(opts.keyDir ? ['--keys', givenKeys] : []))}`);
+    if (l.why && await noRoom()) return no('cut0.db cannot be opened: the disk it is on is full. That does not mean that it is damaged.', 'Free some space on that disk, then run this again.');
     if (l.why) return no(`cut0.db could not be read (${l.error}); that does not mean that it is damaged.`, 'Leave it as it is and run cut0 doctor again. If it says the same, see that the disk it is on is connected and has no errors (Disk Utility, First Aid).');
     if (l.schema !== null && l.schema > parts.SCHEMA_KEYED) {
       return { ok: false, line: `cut0.db was written by a newer cut0 (its log is at version ${l.schema}; this clone knows up to ${parts.SCHEMA_KEYED}).`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };

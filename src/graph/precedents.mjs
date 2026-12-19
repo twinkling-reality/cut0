@@ -5,6 +5,7 @@ import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { pointedRight } from '../question-fields.mjs';
+import { classFrom } from '../private-source.mjs';
 import { checkHeardQuote } from '../claude-code/heard.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
@@ -169,12 +170,10 @@ export function createPrecedentStore(ctx, h) {
       c.fail('scope', `a paraphrase cannot set scope "${scope}": quote the owner verbatim, or record scope "item" and ask the owner to confirm the wider rule on the board.`);
     }
     const supersedes = c.list(input.supersedes, 'supersedes', { max: 20 });
-    const replaced = [];
     supersedes.forEach((id, i) => {
       const row = typeof id === 'string' ? get('SELECT * FROM precedents WHERE id = ?', id) : null;
       const f = `supersedes[${i}]`;
       if (!row || row.project !== project) return c.fail(f, `precedent ${JSON.stringify(id)} does not exist in project ${project}.`);
-      replaced.push(row.class);
       if (row.superseded_by) return c.fail(f, `precedent ${id} was already replaced by ${row.superseded_by}: supersede that one.`);
       // A relayed record never changes what the owner decided, and never loosens a standing no,
       // whoever recorded it: a relay only makes things stricter. Only the owner does, on the board.
@@ -229,8 +228,10 @@ export function createPrecedentStore(ctx, h) {
         WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf({ ...JSON.parse(x.data), scene: x.scene ?? undefined }) === key) : false;
       if (lifted) c.fail('text', 'the owner lifted this for good; only the owner can give it again. Post a decision asking the owner.');
     }
-    const wanted = c.cls(input.class);
-    const cls = [d?.class, ...(versions ?? []).map((r) => r.class), ...replaced].includes('P') ? 'P' : wanted;
+    // A ruling on a class P decision, or among versions one of which is class P, carries their words and
+    // labels; one that supersedes, reverses, cites or comes from a class P ruling says it over again: it
+    // is class P too, whatever class is asked for (private-source.mjs). Asked for class P, any ruling is.
+    const cls = classFrom(db, { kind: 'precedent', project, class: c.cls(input.class), payload: { decision: d?.id, branches: versions?.map((r) => r.id), supersedes, cites, origin } });
     // Where it applies: this work unless the owner says otherwise (levels.mjs).
     const lv = precedentLevel(db, env, project, input);
     c.problems.push(...lv.problems);

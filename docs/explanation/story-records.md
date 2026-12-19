@@ -243,6 +243,14 @@ among versions one of which is class P, is class P itself, as it carries their w
 and so is one that supersedes or reverses a class P ruling, as it names it. The owner makes any
 pick private by asking for class P.
 
+The same holds for whatever is written from something private: a rule the owner makes of private
+rulings, as a suggestion offers it or in his own words, or narrows from one; its check; a suggestion
+that names a private record, or repeats private words an agent read while they were shared; a lift;
+the reason for setting a private rule aside; a clash reported with one; the payoff of a private setup;
+and an answer to a private version, note or part. It follows from what a record names, so it holds for
+a log from before too, whose events stay as they were written. An agent still reads that such a check,
+override or suggestion is there, and the numbers it has to keep to, without the words.
+
 Until the owner picks, every option's reasons wait, marked "hidden until you pick": its note, its
 branch's rationale, the why of the steps made for it and the maker's recommendation, so the owner
 compares what each shows first. People learn more when they decide before they see the answer, so

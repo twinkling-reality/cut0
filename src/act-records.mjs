@@ -29,7 +29,8 @@ const ASK = "SELECT id, event, time, class, branch, scene, text, shot_back FROM 
 const PICK = "SELECT id, event, time, class, scene, data FROM precedents WHERE project = ? AND status IN ('standing', 'open') AND kind = 'pick' AND author = 'owner'";
 // The event of a verdict or a drop is the act's own time, not that of the version or the suggestion.
 const VERDICT = "SELECT branch, project, verdict, verdict_class, verdict_owner_event AS event FROM branch_states WHERE project = ? AND verdict_owner_event IS NOT NULL AND verdict IS NOT NULL";
-const DROP = `SELECT r.id AS id, r.kind AS kind, r.target AS target, r.data AS data, e.id AS event, e.time AS time, e.payload AS payload
+const DROP = `SELECT r.id AS id, r.kind AS kind, r.target AS target, r.data AS data, e.id AS event, e.time AS time, e.payload AS payload,
+  coalesce((SELECT k.class FROM kept_private k WHERE k.event = e.id), e.class) AS class
   FROM level_records r JOIN events e ON e.id = CAST(substr(r.by, 2) AS INTEGER) AND e.actor_type = 'owner'
   WHERE r.project = ? AND r.kind IN ('check_proposal', 'lift_proposal') AND r.status = 'declined' AND r.by LIKE 'e%'`;
 const LABEL = 'SELECT asset, label, class, time, event FROM asset_labels WHERE project = ? AND label IS NOT NULL';
@@ -41,7 +42,7 @@ const act = {
   asked_back: (r) => { const s = parse(r.shot_back); return { id: r.id, event: r.event, time: r.time, class: r.class, branch: r.branch, scene: r.scene, shot_back: s, words: /^Put back shot \d+ of b\d+, which b\d+ (lost|cut short)\.$/.test(r.text) ? null : r.text, words_class: r.class }; },
   picked: (r) => { const p = parse(r.data) ?? {}; return { id: r.id, event: r.event, time: r.time, class: r.class, scene: r.scene, pick: p.pick, decision: p.decision ?? null, branches: p.branches ?? null, options: p.options ?? null, question: p.question ?? null, rejected: p.rejected ?? [], words: p.text ?? null, words_class: r.class }; },
   gave_verdict: (r) => { const v = parse(r.verdict) ?? {}; return { id: `e${r.event}`, event: r.event, time: v.at ?? null, class: r.verdict_class ?? 'P', branch: r.branch, verdict: v.status ?? null, words: v.text ?? null, words_class: r.verdict_class ?? 'P' }; },
-  dropped_suggestion: (r) => { const p = parse(r.data) ?? {}; const why = parse(r.payload)?.reason ?? null; return { id: r.id, event: r.event, time: r.time, class: 'D', of: r.kind, precedent: r.target ?? p.precedent ?? null, measure: p.measure ?? null, condition: p.condition ?? null, level: p.level ?? null, words: why, words_class: 'D' }; },
+  dropped_suggestion: (r) => { const p = parse(r.data) ?? {}; const why = parse(r.payload)?.reason ?? null; return { id: r.id, event: r.event, time: r.time, class: 'D', of: r.kind, precedent: r.target ?? p.precedent ?? null, measure: p.measure ?? null, condition: p.condition ?? null, level: p.level ?? null, words: why, words_class: r.class }; },
   corrected_label: (r) => ({ id: `e${r.event}`, event: r.event, time: r.time, class: r.class, asset: r.asset, label: r.label, words: null, words_class: r.class }),
 };
 
