@@ -1171,7 +1171,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (!plm) throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>[?place=&asset=&inferred_only=true&max_gap_s=&limit=].' });
       let proj;
       try { proj = decodeURIComponent(plm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'places address is cut0://places/<project>.' }); }
-      const where = { uri, ...projectPlaces(store, proj, parsePlacesQuery(query), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      // Asked without a limit, the clips of each place are counted over the whole film, then shortened.
+      const where = { uri, ...projectPlaces(store, proj, { ...parsePlacesQuery(query), ...(query.has('limit') ? {} : { limit: Infinity }) }, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
       return query.has('limit') ? where : placesForAgent(where, { project: proj, query: query.toString() });
     }
     if (uri.startsWith('cut0://song-maps/')) {

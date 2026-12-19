@@ -168,7 +168,8 @@ export function factsForAgent(res, { project, query = '', budget = BUDGET.facts 
   if (!Array.isArray(res.facts) || tokensOf(res) <= budget) return res;
   const more = `cut0://facts/${project}?${query ? `${query}&` : ''}limit=<n>, or narrow it with asset=, kind=, label= or q=`;
   const out = fitList({ ...res, facts: res.facts.map(slimFact), short: `Only each fact's word is here. Its numbers: ${more}` }, 'facts', budget, more);
-  return { ...out, count: out.facts.length };
+  const left = Math.max(0, (res.total ?? res.facts.length) - out.facts.length);
+  return { ...out, count: out.facts.length, ...(left ? { facts_left_out: { count: left, read: more } } : {}) };
 }
 
 export function analyzersForAgent(res, { project, budget = BUDGET.analyzers } = {}) {
