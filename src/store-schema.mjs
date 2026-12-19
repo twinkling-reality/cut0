@@ -158,6 +158,7 @@ CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
 CREATE INDEX IF NOT EXISTS asset_tags_proj_tag ON asset_tags (project, tag, asset);
 CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
 CREATE INDEX IF NOT EXISTS observations_proj_name ON observations (project, name, asset, in_s, event);
+CREATE INDEX IF NOT EXISTS observations_run_asset ON observations (run, asset, project);
 CREATE INDEX IF NOT EXISTS exports_author ON exports (author, project);
 CREATE INDEX IF NOT EXISTS exports_proj_event ON exports (project, event);
 CREATE INDEX IF NOT EXISTS posts_proj_kind_event ON posts (project, kind, superseded_by, event, id);

@@ -143,19 +143,35 @@ export function loadRunsIndex(store, project) {
     eArr.push(rec);
   }
   if (batchRunIds.length) {
+    const by = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'observations_run_asset'").get() ? 'INDEXED BY observations_run_asset' : '';
+    let first = null;
+    const firstIn = (run, asset) => (first ??= store.db.prepare('SELECT name, event FROM observations WHERE run = ? AND asset = ? AND project = ? ORDER BY name, event LIMIT 1')).get(run, asset, project);
     for (let i = 0; i < batchRunIds.length; i += 500) {
       const chunk = batchRunIds.slice(i, i + 500);
       const links = store.db.prepare(
-        `SELECT DISTINCT asset, run FROM observations WHERE project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
+        `SELECT DISTINCT asset, run FROM observations ${by} WHERE project = ? AND asset IS NOT NULL AND run IN (${chunk.map(() => '?').join(',')})`,
       ).all(project, ...chunk);
+      const clips = new Map();
       for (const l of links) {
-        const rec = byId.get(l.run);
-        if (!rec) continue;
-        rec.assets.add(l.asset);
-        const k = `${l.asset}\0${rec.extractor}`;
-        let arr = byAssetExtractor.get(k);
-        if (!arr) { arr = []; byAssetExtractor.set(k, arr); }
-        if (!arr.includes(rec)) arr.push(rec);
+        const recs = clips.get(l.asset);
+        if (recs) recs.push(byId.get(l.run));
+        else clips.set(l.asset, [byId.get(l.run)]);
+      }
+      // Clip by clip, and what several extractors found in one clip by the name of what they found: lists
+      // made from this keep that order whichever way the rows were read.
+      for (const asset of [...clips.keys()].sort()) {
+        const recs = clips.get(asset);
+        if (recs.some((r) => r.extractor !== recs[0].extractor)) {
+          const found = new Map(recs.map((r) => [r, firstIn(r.id, asset)]));
+          recs.sort((a, b) => (found.get(a).name < found.get(b).name ? -1 : found.get(a).name > found.get(b).name ? 1 : found.get(a).event - found.get(b).event));
+        }
+        for (const rec of recs) {
+          rec.assets.add(asset);
+          const k = `${asset}\0${rec.extractor}`;
+          let arr = byAssetExtractor.get(k);
+          if (!arr) { arr = []; byAssetExtractor.set(k, arr); }
+          arr.push(rec);
+        }
       }
     }
     for (const arr of byAssetExtractor.values()) {
