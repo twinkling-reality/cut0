@@ -1,6 +1,7 @@
 //
 //
 import { h, modelName } from './view.js';
+import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { createAgents, doingNow } from './chapters-agents.js';
 import { fadeHead } from './fade.js';
@@ -84,13 +85,7 @@ export function agentsViewChanged() {
   me.soon = requestAnimationFrame(() => { me.soon = 0; if (V === me) draw(); });
 }
 
-function styled() {
-  if (document.querySelector('link[data-agents-view]')) return Promise.resolve();
-  const link = h('link', { rel: 'stylesheet', href: '/agents-view.css', 'data-agents-view': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return done;
-}
+const styled = () => sheet('agents-view');
 
 function build() {
   const el = h('section', { class: 'agents-view', 'aria-label': 'Agents' });

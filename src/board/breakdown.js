@@ -18,6 +18,7 @@
 //
 // Reads a newer daemon also answers; one that is refused or missing leaves the view without what
 import { h } from './view.js';
+import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -258,11 +259,7 @@ async function readSongs(me) {
 function styled() {
   const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
   const font = face ? document.fonts.load(`11px ${face}`).catch(() => {}) : Promise.resolve();
-  if (document.querySelector('link[data-breakdown]')) return font;
-  const link = h('link', { rel: 'stylesheet', href: '/breakdown.css', 'data-breakdown': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return Promise.all([done, font]);
+  return Promise.all([sheet('breakdown'), font]);
 }
 
 // ---------- the read, as the view uses it ----------
@@ -823,6 +820,8 @@ async function saveName(text) {
   try { await me.api.act([{ op: 'name_person', project: me.project, person: r.id, name: next }]); } catch (e) {
     if (B !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    // The field is back with what he typed, while the person is still in hand.
+    if (!me.renaming && chosenPerson()?.id === r.id) me.renaming = r;
     draw();
     return;
   }

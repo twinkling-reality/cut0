@@ -2,6 +2,7 @@
 // (never readable by page script), surviving reloads, extra tabs, and daemon restarts. First-page
 // /api/owner/begin and /finish as before.
 import { sseParser } from './model.js';
+import { opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
 
 export class Refused extends Error {
   constructor(line, status = 0, error = null, problems = []) {
@@ -17,22 +18,55 @@ export class Refused extends Error {
   get gone() { return this.status === 401 && this.error === 'no owner session'; }
 }
 
-async function answer(r) {
+function answer(r, text) {
   let body = null;
-  try { body = await r.json(); } catch { /* no body */ }
+  try { body = JSON.parse(text); } catch { /* no body */ }
   if (!r.ok) throw new Refused(body?.line ?? body?.fix ?? body?.error ?? `cut0 answered ${r.status}.`, r.status, typeof body?.error === 'string' ? body.error : null, body?.problems);
   return body;
 }
 
+async function call(path, init, held = null) {
+  for (let tries = 0; ; tries++) {
+    let r;
+    let text;
+    try {
+      r = await fetch(path, init);
+      text = await r.text();
+    } catch (e) {
+      if (!held || !opens()) { lost(); throw e; }
+      if (!(await lost()) && tries) throw e;
+      held();
+      await whole();
+      continue;
+    }
+    try { return answer(r, text); } catch (e) {
+      if (!e.gone) throw e;
+      const out = refused();
+      if (!held || !opens() || (!(await out) && tries)) throw e;
+      held();
+      await whole();
+    }
+  }
+}
+// A read that waits is one, however often the page asks for it meanwhile.
+const waiting = new Map();
+function reading(path, init) {
+  const key = `${path} ${init.body ?? ''}`;
+  if (waiting.has(key)) return waiting.get(key);
+  const p = call(path, init, () => waiting.set(key, p)).finally(() => { if (waiting.get(key) === p) waiting.delete(key); });
+  return p;
+}
+
 export function createApi() {
-  const post = (path, body = {}) => fetch(path, {
+  // The reads that are sent as a POST (pictures and previews asked for) are under /api/board.
+  const post = (path, body = {}) => (path.startsWith('/api/board/') ? reading : call)(path, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-  }).then(answer);
+  });
   return {
-    status: () => fetch('/api/session/status', { credentials: 'same-origin' }).then(answer),
+    status: () => call('/api/session/status', { credentials: 'same-origin' }),
     async open(code) {
       await post('/api/session', { code });
     },
@@ -42,7 +76,7 @@ export function createApi() {
       if (!cred) throw new Refused('Sign-in cancelled: the passkey was not given.');
       return post('/api/session/passkey/finish', { assertion: cred.toJSON() });
     },
-    read: (path) => fetch(path, { credentials: 'same-origin' }).then(answer),
+    read: (path) => reading(path, { credentials: 'same-origin' }).then((x) => { opened(); return x; }),
     post,
     async act(ops) {
       const begin = await post('/api/owner/begin', { ops });
@@ -55,6 +89,9 @@ export function createApi() {
       return post('/api/owner/finish', body);
     },
     // The live stream: each message parsed, then given to onMessage. It reconnects after the
+    // server's retry with the last id read, or once cut0 answers again where it does not; a busy
+    // server (429) is tried again after 10 s; a session that is gone (401) is said (`gone`), and the
+    // stream goes on once there is one again. Returns a function that stops it.
     stream(onMessage) {
       let stopped = false;
       let ctrl = null;
@@ -62,28 +99,36 @@ export function createApi() {
       (async () => {
         while (!stopped) {
           let wait = 2000;
+          let off = null;
           try {
-            ctrl = new AbortController();
+            const mine = ctrl = new AbortController();
+            off = streaming(() => mine.abort());
             const r = await fetch('/api/owner/stream', { credentials: 'same-origin', headers: last ? { 'last-event-id': last } : {}, signal: ctrl.signal });
-            if (r.status === 401) { onMessage({ event: 'gone', data: {} }); return; }
-            if (r.status === 429) wait = 10000;
+            if (r.status === 401) { onMessage({ event: 'gone', data: {} }); await refused(); } else if (r.status === 429) wait = 10000;
             else if (r.ok && r.body) {
+              opened();
+              heard();
               const p = sseParser((m) => {
                 last = m.id || last;
                 let data = null;
                 try { data = JSON.parse(m.data); } catch { /* not JSON */ }
+                told({ event: m.event, data });
                 onMessage({ event: m.event, data });
               });
               const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
               for (;;) {
                 const { value, done } = await reader.read();
                 if (done) break;
+                heard();
                 p.push(value);
               }
               wait = p.retry() ?? wait;
             }
-          } catch { if (stopped) return; }
+            if (r.ok) lost();
+          } catch { if (stopped) return; lost(); }
+          off?.();
           await new Promise((res) => setTimeout(res, wait));
+          await whole();
         }
       })();
       return () => { stopped = true; ctrl?.abort(); };

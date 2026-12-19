@@ -86,7 +86,7 @@ its reading-in stands (`state`), the same in a few plain words with how much of 
 | `finding` | The scan looks at each file in the folder. | "Finding clips, 25 percent" |
 | `reading` | The jobs on its clips (proxies, then the analysis) are not all finished. | "Reading in, 14 percent" |
 | `done` | Every job on its clips finished. | "Read in", or "Nothing read in" |
-| `partly` | Nothing runs any more, and some steps failed or some files were left out. | "ffmpeg is missing", "2 files damaged" |
+| `partly` | Nothing runs any more, and some tasks failed or some files were left out. | "ffmpeg is missing", "2 files damaged" |
 | `failed` | The scan failed: nothing in the folder was looked at. | "Folder not there", "ffprobe is missing" |
 
 Two more fields say what the line leaves out:
@@ -94,7 +94,7 @@ Two more fields say what the line leaves out:
 - `waiting`: why nothing moves now, while the folder is not finished and ingest waits for the Mac:
   "This Mac is busy now. Reading in goes on by itself when it is not." The ingest line of `cut0
   status --project` names what it waits on (load or memory).
-- `wrong`: what went wrong, in whole sentences: "10 steps failed: ffmpeg is missing. Fix: brew install
+- `wrong`: what went wrong, in whole sentences: "10 tasks failed: ffmpeg is missing. Fix: brew install
   ffmpeg.", "The folder is not there any more. Fix: Put it back."
 
 A scan that cannot read its folder fails and says why, however the folder was added; it is never
@@ -106,10 +106,12 @@ clips, stills or sound were found in the folder. Fix: Put clips, stills or sound
 On the board, press E until Settings, then go to Footage, Folders. While something is wrong in a
 folder, Footage says Fault and Folders says Not read or Failed in the list on the left. That folder
 stands first, with what is wrong in a few words. Choose it to read how much failed, why, the one
-step that fixes it, and the files it is about. `cut0 status --project demo` gives the same from the
-command line, without the files: `ingest.scans` has one entry for each folder that has something to
-say, and `ingest.failures` one for each cause: `{why, steps, clips, line, fix, ready}`. A failed job
-is counted in `failed`, never in `finished`.
+step that fixes it, and the files it is about. A task is one piece of work on one clip, as in Final
+Cut Pro's Background Tasks: its proxy, its speech, its pictures. Under Analysed, a layer that failed
+on clips says on how many and why, also when no clip has it. `cut0 status --project demo` gives the
+same from the command line, without the files: `ingest.scans` has one entry for each folder that has
+something to say, and `ingest.failures` one for each cause: `{why, steps, clips, line, fix, ready}`.
+A failed job is counted in `failed`, never in `finished`.
 
 | `why` | What is wrong | What fixes it |
 | --- | --- | --- |
@@ -141,11 +143,11 @@ node bin/cut0.mjs ingest --project demo --retry-failed ffmpeg   # only what fail
 node bin/cut0.mjs ingest --project demo --retry-failed all      # every failed job
 ```
 
-Only what failed is queued, with the moments that are made from it. A step that finished is not run
+Only what failed is queued, with the moments that are made from it. A task that finished is not run
 again, and a folder that is looked through again takes in only the files that are not in yet.
 
 When a tool that was missing is there at the next start, or at the next `cut0 doctor`, cut0 says that
-the steps can be tried again. It never starts them alone.
+the tasks can be tried again. It never starts them alone.
 
 ## Tune how ingest uses the Mac
 

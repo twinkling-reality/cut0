@@ -2,6 +2,7 @@
 // or the owner's passkey (the session is a cookie the page never reads), reads the film's story and
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
+import { opens, opensBy, back, away, reloads, sheet } from './live.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal } from './model.js';
 import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
@@ -82,8 +83,17 @@ async function readPost(id) {
   if (p) { keepPost(p); rowOut(); draw(); }
 }
 
+// cut0 does not know him: the page says so in its own place. One that is in use stays as it is, its
+// top line says it (live.js), and what he did is refused there like any other act.
+function gone(e) {
+  if (!(e instanceof Refused && e.gone)) return false;
+  st.gone = true;
+  if (opens()) return false;
+  draw();
+  return true;
+}
 function draw() {
-  if (st.gone) {
+  if (st.gone && !opens()) {
     if (!st.canSignIn) return only(root, NO_SESSION);
     return only(root, st.signInNote || 'Sign in with your passkey to open the board.', {
       label: 'Sign in with passkey',
@@ -168,7 +178,7 @@ async function reread() {
     storyShots(story);
     askPreviews();
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
     say(`The story could not be read. ${e.line ?? ''}`.trim());
   }
 }
@@ -249,7 +259,7 @@ async function firstSend() {
       project ??= made.id;
     }
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.ask.busy = false; st.gone = true; draw(); return; }
+    if (gone(e)) { st.ask.busy = false; return; }
     return say1(e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.');
   }
   st.ask.busy = false;
@@ -288,7 +298,7 @@ async function askPreviews() {
       changed = true;
     }
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
   }
   if (changed) { setRead(st.read); draw(); chapterReady(); }
   const waits = wanted.filter((p) => p.status !== 'failed' && p.status !== 'ready').map((p) => (later.get(p.id) ?? now) - now);
@@ -383,7 +393,7 @@ async function askStills() {
       stillLater.set(id, Date.now() + (status === 'ready' ? 0 : status === 'pending' ? 250 : status === 'waiting' ? 1000 : status === 'none' || status === 'refused' ? 60000 : 15000));
     });
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; stillsBusy = false; draw(); return; }
+    if (gone(e)) { stillsBusy = false; return; }
   }
   stillsBusy = false;
   draw();
@@ -404,7 +414,7 @@ async function act(make) {
   try {
     await api.act([made.op]);
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
     setRead(before);
     if (e instanceof Refused) { await reread(); say(refusalWords(made.op, e, st.film)); return; }
     say('cut0 could not be reached. Nothing was changed.');
@@ -420,7 +430,7 @@ const on = {
     if (!n) return;
     if (v.run) {
       try { await api.act([{ op: 'run_pick', run: v.run, version: v.export }]); } catch (e) {
-        if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+        if (gone(e)) return;
         say(e instanceof Refused ? refusalWords(null, e, st.film) : 'cut0 could not be reached. Nothing was changed.');
       }
       reread();
@@ -586,7 +596,7 @@ function chapterDo(id) {
 // One answer, sent once. At once it stands where the question was and the thing waits no more; a
 // refusal puts the question back with the daemon's words. Nothing else moves: the corner names the
 async function answer(x, question, { send, done }) {
-  if (st.opBusy) return;
+  if (st.opBusy) return null;
   st.opBusy = true;
   if (done) {
     st.sent.add(x.key);
@@ -605,10 +615,11 @@ async function answer(x, question, { send, done }) {
   try {
     if (send.route) await api.post(send.route, send.body); else await api.act([send].flat());
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; st.opBusy = false; draw(); return; }
-    back(!(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(send.op) ? refusalWords(send, e, st.film) : e.line);
+    if (gone(e)) { st.opBusy = false; return null; }
+    const line = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(send.op) ? refusalWords(send, e, st.film) : e.line;
+    back(line);
     if (e instanceof Refused) reread();
-    return;
+    return line;
   }
   st.opBusy = false;
   if (x.kind === 'listen') st.listens = st.listens.filter((l) => l.id !== x.of.id);
@@ -617,6 +628,7 @@ async function answer(x, question, { send, done }) {
   st.sent.delete(x.key);
   rowOut();
   draw();
+  return null;
 }
 // J: to the next thing that waits for him, on the film, whatever view he is in; the one he leaves
 // unanswered is passed by in this walk and goes on waiting.
@@ -741,7 +753,15 @@ async function panelSend() {
     if (!text) { st.ask.line = st.ask.mode === 'answer' ? 'Type your answer first.' : 'Type your comment first.'; draw(); return; }
     const send = w.write(text);
     // An answer stands where the question was, as one on a number does; a comment under what it is on.
-    if (st.ask.mode === 'answer') { on.askCancel(); answer(x, w.question, { send, done: text }); return; }
+    // One that was not taken is back in the field with the reason, while the question is still in hand.
+    if (st.ask.mode === 'answer') {
+      on.askCancel();
+      const line = await answer(x, w.question, { send, done: text });
+      if (!line || st.ask.on || chosenOf(st)?.thing?.key !== x.key) return;
+      on.panelOpen('answer');
+      if (st.ask.on) { st.said = ''; Object.assign(st.ask, { text, line }); draw(); }
+      return;
+    }
     op = send;
     said = 'Comment sent.';
   } else if (st.ask.mode === 'verdict') {
@@ -761,7 +781,7 @@ async function panelSend() {
     await api.act([op]);
   } catch (e) {
     st.ask.busy = false;
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
     st.ask.line = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.';
     draw();
     return;
@@ -783,7 +803,7 @@ on.runStop = async (run) => {
     await api.post('/api/owner/run/stop', { run });
   } catch (e) {
     st.ask.stopping = null;
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
     // cut0's words name the run by its id ("run-8 has ended already."); he reads "This run".
     st.ask.line = e instanceof Refused ? String(e.line).replace(/\brun-\d+\b/g, 'this run').replace(/^this run/, 'This run') : 'cut0 could not be reached. Nothing was sent.';
     draw();
@@ -825,6 +845,7 @@ on.askCancel = () => {
   if (!st.ask.on) return;
   st.ask.on = false;
   st.ask.text = '';
+  if (st.ask.refused) st.ask.refused.held = false;
   root.querySelector('.chapter-ask-field')?.blur();
   draw();
   if (madeElsewhere) { madeElsewhere = false; openFilm().catch(() => {}); }
@@ -850,9 +871,15 @@ on.askSend = async () => {
       if (typeof started?.run === 'string') st.ask.sent.run = started.run;
     } else await api.act([{ op: 'ask_agent', project: st.project, text, ...where }]);
   } catch (e) {
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
+    if (gone(e)) return;
     st.ask.sent = null;
-    st.ask.refused = { part, text, line: e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.' };
+    // What was not at fault in his words is back in the field, to send again once that is put right.
+    const unsent = !(e instanceof Refused) || e.gone;
+    const held = !st.ask.text && (unsent || e.status >= 500);
+    if (held) st.ask.text = text;
+    // Why it was not saved, without the words before it: its label says them.
+    const unsaved = !unsent && e.status >= 500 && /^(?:refused: )?not saved: (.)([^]*)$/i.exec(e.line);
+    st.ask.refused = { part, text, held, by: unsent ? 'Not sent' : unsaved ? 'Not saved' : 'Refused by cut0', line: e.gone ? opensBy() : unsent ? 'cut0 could not be reached.' : unsaved ? unsaved[1].toUpperCase() + unsaved[2] : e.line };
     draw();
     return;
   }
@@ -874,6 +901,35 @@ onShape(() => {
 });
 // A hidden tab asks for nothing; shown again, it draws.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && st.read) draw(); });
+// cut0 does not answer: which calls run now is not known.
+away(() => st.agents?.message({ event: 'running', data: { running: [] } }));
+// cut0 answers again, or this Mac woke: all the page shows is read again (live.js says it meanwhile).
+back(() => {
+  st.gone = false;
+  if (!st.read) return null;
+  techniquesChanged();
+  return Promise.all([reread(), st.agents?.load()]);
+});
+const TYPED = 'cut0.typed';
+addEventListener('pagehide', () => {
+  if (!reloads() || !st.ask.on || !st.ask.text.trim()) return;
+  const { mode, pick, text, to } = st.ask;
+  const { focus, pick: at, thing, loose } = st.chap;
+  sessionStorage.setItem(TYPED, JSON.stringify({ project: st.project, part: chosenOf(st)?.part?.id ?? null, chap: { focus, pick: at, thing, loose }, ask: { mode, pick, text, to } }));
+});
+function typedBack() {
+  let was = null;
+  try { was = JSON.parse(sessionStorage.getItem(TYPED)); } catch { /* none kept */ }
+  sessionStorage.removeItem(TYPED);
+  if (!was || was.project !== st.project || typeof was.ask?.text !== 'string') return;
+  const i = (st.row.parts ?? []).findIndex((p) => p.id === was.part);
+  if (was.part && i < 0) return;
+  Object.assign(st.chap, was.chap, i < 0 ? {} : { chosen: i });
+  if (firstMinute()) firstAct(was.ask.mode); else on.panelOpen(was.ask.mode);
+  if (!st.ask.on) return;
+  Object.assign(st.ask, was.ask);
+  draw();
+}
 
 async function bootBoard() {
   await openFilm();
@@ -881,7 +937,10 @@ async function bootBoard() {
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
   if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
+  else if (!linked) typedBack();
   live();
+  // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
+  for (const name of ['library', 'breakdown', 'review', 'techniques', 'agents-view', 'settings', 'shots']) sheet(name);
 }
 // The film on the screen: the one named (made here a moment ago), else the one that opens by itself.
 async function openFilm(made = null) {

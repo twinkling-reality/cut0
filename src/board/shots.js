@@ -80,6 +80,7 @@
 // The live stream says nothing of a keep or a lock, so they are read again after each act, and when
 // the page comes back into view.
 import { h } from './view.js';
+import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -354,11 +355,7 @@ export function closeShots() {
 function styled() {
   const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
   const font = face ? document.fonts.load(`600 13px ${face}`).catch(() => {}) : Promise.resolve();
-  if (document.querySelector('link[data-shots]')) return font;
-  const link = h('link', { rel: 'stylesheet', href: '/shots.css', 'data-shots': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return Promise.all([done, font]);
+  return Promise.all([sheet('shots'), font]);
 }
 
 function build() {

@@ -1,0 +1,197 @@
+// What the page knows of cut0 itself: whether it answers, whether it still knows him, whether its
+// page is the one open here, whether it can save, and whether this Mac slept. It is said once, in the
+// top line beside the film's name (frame.js gives the place: sayOn), with what to do, and goes by
+// itself when it is no longer so. Only what is known is said: each state below is one cut0 gave or
+// one measured here.
+//
+//   stopped   cut0 was asked whether it is there and nothing took the call
+//   silent    it took the call and did not answer in ANSWER_MS
+//   closed    it answers and does not know him any more (keys of its own, or signed out elsewhere)
+//   other     it answers with another page than the one open here (the mark in the stream's hello)
+//   broken    its log does not hold together, so it saves nothing (the stream's `log`). It comes before
+//             all the others: started again as it is, cut0 would not save either
+//   asleep    the clock moved on and the time the page ran did not: this Mac slept
+//
+// A request that nothing answers is why cut0 is asked (lost), never by itself a reason to say so.
+// While it does not answer it is asked again each AGAIN_MS, and what the page wanted to read waits
+// for it (api.js); once it answers again every `back` is run, so the page is brought up to date.
+
+const AGAIN_MS = 2000;
+const ANSWER_MS = 10000;
+// The stream says something at least each 15 s (stream.mjs heartbeatMs): three of them missed.
+const SILENT_MS = 45000;
+const WATCH_MS = 2000;
+// A clock put right by hand or by the network moves by less.
+const SLEPT_MS = 30000;
+// A catching up stands long enough to be read.
+const READ_MS = 2000;
+
+const fault = (text) => ({ text, fault: true });
+const K = { open: false, down: null, closed: false, passkey: false, other: false, broken: false, asleep: false, page: null };
+export const opensBy = () => (K.passkey ? 'This page needs opening again.' : 'This page needs a new link.');
+function words() {
+  if (K.broken) return [fault('cut0 cannot save.'), 'Stop it, then in Terminal: cut0 doctor'];
+  if (K.down === 'stopped') return [fault('cut0 is not running.'), 'In Terminal: zsh scripts/dev.zsh start'];
+  if (K.down) return [fault('cut0 is not answering.'), 'Trying again.'];
+  if (K.closed) return [opensBy(), K.passkey ? 'Reload it.' : 'In Terminal: cut0 board-link'];
+  if (K.other) return ['cut0 was updated.', 'Reload this page.'];
+  return K.asleep ? ['This Mac was asleep.', 'Catching up.'] : null;
+}
+let said = null;
+let line = () => {};
+export const sayOn = (f) => { line = f; };
+function tell() {
+  const next = words();
+  if (JSON.stringify(next) === JSON.stringify(said)) return;
+  said = next;
+  line(next);
+}
+
+const backs = new Set();
+const aways = new Set();
+const streams = new Set();
+let waits = [];
+let going = null;
+let timer = 0;
+let leaving = 0;
+const settled = () => { const list = waits; waits = list.filter((w) => !w.when()); for (const w of list) if (w.when()) w.go(); };
+const until = (when) => (when() ? Promise.resolve() : new Promise((go) => waits.push({ when, go })));
+const again = () => { clearTimeout(timer); timer = setTimeout(look, AGAIN_MS); };
+
+// cut0 is asked whether it is there, and whether it knows him: whether it does not answer.
+function look() { going ??= asked().finally(() => { going = null; }); return going; }
+async function asked() {
+  clearTimeout(timer);
+  let s = null;
+  let down = null;
+  try {
+    const r = await fetch('/api/session/status', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS) });
+    s = await r.json().catch(() => null);
+  } catch (e) { down = e?.name === 'TimeoutError' ? 'silent' : 'stopped'; }
+  // The page is going: its own requests were cut short, and that says nothing of cut0.
+  if (leaving) return false;
+  const was = K.down !== null || K.closed;
+  // What the page says of this moment (who works, what runs) is not known while cut0 is away.
+  if (down && !K.down) for (const f of aways) f();
+  K.down = down;
+  document.documentElement.toggleAttribute('data-away', !!down);
+  if (!down) { K.closed = K.open && s?.signed_in === false; K.passkey = s?.can_passkey_signin === true; }
+  if (down || K.closed) again();
+  tell();
+  settled();
+  if (!down && !K.closed && (was || K.asleep)) catchUp();
+  return down !== null;
+}
+async function catchUp() {
+  const read = K.asleep ? new Promise((go) => setTimeout(go, READ_MS)) : null;
+  await Promise.allSettled([read, ...[...backs].map((f) => f())]);
+  // It went again meanwhile: what comes after that catches up.
+  if (K.down || K.closed) return;
+  K.asleep = false;
+  tell();
+}
+
+// Whether this Mac slept: the clock on the wall against the page's own, which stands still with the
+// Mac; and whether the stream says anything, where one is open.
+const now = () => ({ wall: Date.now(), page: performance.now() });
+let last = null;
+let heardAt = 0;
+// How long the stream may say nothing: shorter until it is open.
+let quiet = SILENT_MS;
+function watch() {
+  const t = now();
+  const slept = last && (t.wall - last.wall) - (t.page - last.page) > SLEPT_MS;
+  last = t;
+  if (slept) {
+    K.asleep = true;
+    look();
+  } else if (streams.size && !K.down && t.page - heardAt > quiet) {
+    heardAt = t.page;
+    // It answers, so the stream alone is dead: it is opened again.
+    look().then((down) => { if (!down) for (const f of streams) f(); });
+  }
+}
+
+// ---------- what api.js tells ----------
+
+// The page is in use: something cut0 keeps for him was read. Before that nothing is said here: a page
+// that never opened says so itself (app.js).
+export function opened() {
+  if (K.open) return;
+  K.open = true;
+  last = now();
+  setInterval(watch, WATCH_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
+  // A download leaves as a page does and stays: the page is taken to be here again soon after.
+  const leave = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; }, 3000); };
+  addEventListener('beforeunload', leave);
+  addEventListener('pagehide', leave);
+}
+// A request was not answered: whether cut0 does not answer now.
+export function lost() {
+  if (leaving || !K.open) return Promise.resolve(false);
+  return K.down ? Promise.resolve(true) : look();
+}
+// It answered that it does not know him: whether that is so. It is asked before anything is said, as
+export async function refused() {
+  if (!K.open) return false;
+  if (!K.closed) await look();
+  return K.closed;
+}
+// The stream: asked for (`dead` ends it, and it is asked for again), what it said, and the two
+// messages about cut0 itself.
+export const streaming = (dead) => { streams.add(dead); heardAt = performance.now(); quiet = ANSWER_MS; return () => streams.delete(dead); };
+export const heard = () => { heardAt = performance.now(); quiet = SILENT_MS; };
+const MENDED_MS = 500;
+let mended = 0;
+export function told(msg) {
+  if (msg?.event === 'hello') {
+    if (typeof msg.data?.page === 'string') { K.page ??= msg.data.page; K.other = msg.data.page !== K.page; }
+    clearTimeout(mended);
+    if (K.broken) mended = setTimeout(() => { K.broken = false; tell(); }, MENDED_MS);
+  } else if (msg?.event === 'log') {
+    clearTimeout(mended);
+    K.broken = msg.data?.whole === false && msg.data.saves !== true;
+  }
+  tell();
+}
+
+// ---------- what the page asks ----------
+
+export const opens = () => K.open;
+// Once cut0 answers and knows him.
+export const whole = () => until(() => !K.down && !K.closed);
+// Run each time cut0 answers again, or this Mac woke: bring what it shows up to date.
+export const back = (f) => { backs.add(f); return () => backs.delete(f); };
+// Run when cut0 does not answer any more.
+export const away = (f) => { aways.add(f); return () => aways.delete(f); };
+// Whether he may open the page again for what is said here: what he is typing is then kept (app.js).
+export const reloads = () => !!K.down || K.closed || K.other;
+// A picture that did not load because cut0 was not there loads once it is.
+export function keepTrying(img) {
+  img.addEventListener('error', async () => {
+    const { src } = img;
+    if (!src || !(await lost())) return;
+    await whole();
+    if (img.src === src) img.src = src;
+  });
+}
+// A view's own sheet, `/<name>.css`, once: here before the view draws. One that did not come because
+// cut0 was not there comes once it is, and the view opens then; one that cannot be had at all is asked
+// for again with the next opening.
+const sheets = new Map();
+export function sheet(name) {
+  if (!sheets.has(name)) sheets.set(name, come(name));
+  return sheets.get(name);
+}
+async function come(name) {
+  for (;;) {
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `/${name}.css` });
+    link.setAttribute(`data-${name}`, '');
+    const came = await new Promise((r) => { link.onload = () => r(true); link.onerror = () => r(false); document.head.append(link); });
+    if (came) return;
+    link.remove();
+    if (!(await lost())) { sheets.delete(name); return; }
+    await whole();
+  }
+}

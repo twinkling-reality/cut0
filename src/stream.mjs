@@ -21,6 +21,8 @@
 //            pick, agents' scene changes waiting for an answer,
 //            and agents' requests to listen to a clip
 //   jobs     ingest progress
+//   log      only when the event log does not hold together: the first event that shows it, the line
+//            for the owner, and whether cut0 writes to it all the same; whole again, it says so
 //   followed the Claude Code sessions followed now, each with its lanes and its task list (only
 //            when the daemon gives a source of them)
 //   work_folders the work folders followed now: how many are on, how many versions were found
@@ -30,6 +32,10 @@
 // running and followed are made again when the activity log's watchers are told (a row, a link, a
 // call in flight starting or ending); agents and waiting also after each event, and agents on a slow timer, for a
 // role going from active to idle; jobs each second.
+// Control: hello first (with the cursor, and `page`, the mark of the board's files as they are now:
+// a page that met another mark before was opened on other files), resync (read the views again; the
+// stream goes on from the head), close (the stream ends: cut0 is stopping, or a newer stream took
+// its place), and a comment at each heartbeat.
 //
 // A wake-up reads what comes after each client's cursor from the database, so live delivery and
 // resume are one path, and a write that was rolled back is never sent. A connection that stops
@@ -88,7 +94,7 @@ const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : '
 // listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
 // followed now (claude-code/connector.mjs), or null for none; workFolders(): the work folders
 // followed now (work-folders/follower.mjs), or null for none.
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, log = () => {}, ...options } = {}) {
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, page = null, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
   const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : [])];
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
@@ -186,6 +192,8 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     id: ev.id, time: ev.time, kind: ev.kind, project: ev.project, ref: ev.ref, class: ev.class, by: ev.actor, data: DATA[ev.kind](JSON.parse(ev.payload)),
   });
 
+  // Whether the log was broken at any time since this stream was made.
+  let broke = false;
   const SOURCES = {
     running: () => ({
       running: store.activity.running().map((r) => ({
@@ -228,7 +236,11 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       batches: store.batchProgressSummary?.() ?? null,
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
-    log: () => { const t = store.logTrouble?.(); return t ? { whole: false, event: t.event, line: t.line } : undefined; },
+    log: () => {
+      const t = store.logTrouble?.();
+      broke ||= !!t;
+      return t ? { whole: false, saves: t.saves, event: t.event, line: t.line } : broke ? { whole: true } : undefined;
+    },
     followed: () => ({ sessions: followed() }),
     work_folders: () => workFolders(),
   };
@@ -397,9 +409,10 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       const from = { event: after.event, call: after.call };
       if (behind(from, o.backlogMax + 1) > o.backlogMax) { why = 'behind'; skipped = behind(from, Number.MAX_SAFE_INTEGER); } else Object.assign(c, from);
     }
+    const mark = page?.();
     send(c, frame({
       retry: o.retryMs, id: idOf(c), event: 'hello',
-      data: JSON.stringify({ line: 'What agents are doing, as it happens. Send the id of the last message read back as Last-Event-ID to go on from there.', resumed: !!after && !why, heartbeat_s: o.heartbeatMs / 1000 }),
+      data: JSON.stringify({ line: 'What agents are doing, as it happens. Send the id of the last message read back as Last-Event-ID to go on from there.', resumed: !!after && !why, heartbeat_s: o.heartbeatMs / 1000, ...(mark ? { page: mark } : {}) }),
     }));
     if (why) resync(c, why, skipped);
     compute(states);

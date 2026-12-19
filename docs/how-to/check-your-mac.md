@@ -76,7 +76,7 @@ environment.
 
 The database is opened read-only. `doctor` compares the log's newest event with the log head in the key
 folder, so it says when events are missing at the end or the key folder belongs to another log, and
-counts the steps of ingest that failed for a tool that is missing. It does not read the whole log
+counts the tasks of ingest that failed for a tool that is missing. It does not read the whole log
 against its key: cut0 does that itself when it starts, and says so when they do not match.
 
 ## When the database cannot be read

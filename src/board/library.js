@@ -9,6 +9,7 @@
 //                then what was found in it as label and value rows
 //
 import { h } from './view.js';
+import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -151,13 +152,7 @@ export function closeLibrary() {
 }
 
 // The Library's own sheet, once, before it first draws.
-function styled() {
-  if (document.querySelector('link[data-library]')) return Promise.resolve();
-  const link = h('link', { rel: 'stylesheet', href: '/library.css', 'data-library': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return done;
-}
+const styled = () => sheet('library');
 
 function seenOf(p) {
   const by = new Map();
@@ -963,7 +958,10 @@ function goTo(scene) {
 // ---------- rename ----------
 
 function renameBox(value) {
-  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
+  const it = L.renaming;
+  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value: it.text ?? value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
+  input.addEventListener('input', () => { Object.assign(it, { text: input.value, at: input.selectionStart }); });
+  if (it.text != null) { const at = it.at ?? it.text.length; input.setSelectionRange(at, at); }
   return input;
 }
 async function saveRename(text) {
@@ -979,6 +977,8 @@ async function saveRename(text) {
   try { await me.api.act([op]); } catch (e) {
     if (L !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    // What he typed is in its field again, while what it names is still in hand.
+    if (!me.renaming && (r.kind === 'clip' ? chosenClip() : curRow()?.person)?.id === r.id) me.renaming = { ...r, text };
     draw();
     return;
   }

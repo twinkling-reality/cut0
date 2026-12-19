@@ -87,7 +87,8 @@ export function still(st, r) {
       const now = st.row.byKey.get(r.key);
       if (el && now && el.firstChild !== mine && (!el.firstChild || el.firstChild === was)) el.replaceChildren(mine);
     };
-    mine.decode().then(ready, () => {});
+    // One that did not load because cut0 was not there comes once it is (live.js keepTrying).
+    mine.decode().then(ready, () => mine.addEventListener('load', ready, { once: true }));
     return was;
   }
   return img._ready ? img : null;

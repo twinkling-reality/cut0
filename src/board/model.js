@@ -251,6 +251,20 @@ function proposalOf(p) {
   };
 }
 
+// The frame of the film at a time in it, in seconds: the ask for the smallest scene that plays there,
+// from as far into what it plays as the time is into the scene. FRAME_S long, two or three frames, so
+// the first picture of a wider stretch never stands in for a moment where the film shows none. Null
+const FRAME_S = 0.1;
+export function frameAsk(film, t) {
+  if (!film || typeof t !== 'number' || !Number.isFinite(t)) return null;
+  let at = null;
+  for (let n = film.root; n; n = n.children.find((c) => t >= c.in && t < c.out)) if (n.preview?.ask?.of && t >= n.in && t < n.out) at = n;
+  if (!at) return null;
+  const { ask } = at.preview;
+  const from = r6(seconds(ask.of.in) + t - at.in);
+  return { ...ask, of: { ...ask.of, in: from, out: r6(from + FRAME_S) } };
+}
+
 // Words an agent wrote as markdown, as the owner reads them: each line plain, its marks gone, a blank
 // line between two kept as one.
 const MARKS = /^\s*(?:#{1,6}\s+|[-*+]\s+|>\s?)/;

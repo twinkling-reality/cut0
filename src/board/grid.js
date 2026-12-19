@@ -3,6 +3,7 @@
 // stills asked for them and kept.
 import { frameOf } from './frame.js';
 import { still } from './canvas.js';
+import { lost } from './live.js';
 import { MOVE, calmNow } from './motion.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -104,12 +105,17 @@ export function stillsKeeper(api, draw) {
     const coming = k.pics.media.get(`still:${at}`);
     if (!img && !k.coming.has(coming)) {
       k.coming.add(coming);
-      coming.decode().then(() => {
+      const come = () => {
         if (k.done) return;
         k.coming.delete(coming);
         draw();
         if (coming.isConnected && !calmNow()) coming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
-      }, () => { if (!k.done) { k.coming.delete(coming); k.stills.set(key, { url: null, status: 'none' }); draw(); } });
+      };
+      // One that did not load because cut0 was not there is on its way still, and comes once it is.
+      coming.decode().then(come, async () => {
+        if (await lost()) { coming.addEventListener('load', come, { once: true }); return; }
+        if (!k.done) { k.coming.delete(coming); k.stills.set(key, { url: null, status: 'none' }); draw(); }
+      });
     }
     return img;
   };

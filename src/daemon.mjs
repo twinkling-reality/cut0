@@ -40,6 +40,7 @@ import { createClaudeCode } from './claude-code/connector.mjs';
 import { createWorkFolders } from './work-folders/follower.mjs';
 import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
+import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
 import { createChats } from './chats.mjs';
@@ -420,8 +421,11 @@ async function start(opts, hold, say = () => {}) {
   });
   // Durable unattended batches driven sequentially by the daemon (batches.mjs).
   batches = createBatches({ store, runner, previews, door, dataDir: realData, log, onActiveChange: syncKeepAwake, ...(opts.batches ?? {}) });
+  // The board's files: the folder --board names, else the page in src/board. The page holds no data
+  // itself; it trades the link's one-time code for the session and reads the board with it.
+  const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story });
   createScenePlans({ store });
@@ -597,9 +601,6 @@ async function start(opts, hold, say = () => {}) {
     }
   };
 
-  // The board's files: the folder --board names, else the page in src/board. The page holds no data
-  // itself; it trades the link's one-time code for the session and reads the board with it.
-  const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // A file of the page: a kind a page is made of, inside the folder where its links lead, with no
   // dot at the start of any name on the way, asked for or resolved.
   const dotted = (parts) => parts.some((x) => x.startsWith('.'));

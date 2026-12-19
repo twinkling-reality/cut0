@@ -1,6 +1,7 @@
 //
 //
 import { h } from './view.js';
+import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -118,13 +119,7 @@ export function closeTechniques() {
 // The log moved on (app.js, from the live stream): the rules are read again (rules.js follow).
 export function techniquesChanged() { T?.rules.follow(); }
 
-function styled() {
-  if (document.querySelector('link[data-techniques]')) return Promise.resolve();
-  const link = h('link', { rel: 'stylesheet', href: '/techniques.css', 'data-techniques': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return done;
-}
+const styled = () => sheet('techniques');
 
 async function clipsOf(api, project) {
   const clips = new Map();

@@ -7,7 +7,7 @@
 // looked at first: while a tool is still missing or a folder still closed, what failed for it is
 // left as it is, and the answer says so.
 import { Refusal } from '../refusal.mjs';
-import { failedSteps, createStepLook, createTally, tallyScan, tallySteps, problemSaid, count, WHYS } from './why.mjs';
+import { failedSteps, createStepLook, createTally, tallyScan, tallySteps, problemSaid, count, isNeed, FILE_WHYS, WHYS } from './why.mjs';
 import { NEEDS } from '../needs.mjs';
 
 const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -57,7 +57,7 @@ export function createTryAgain({ store, needs, extractor, retryFailed, handledBy
     const left = problemsOf(store, project, { folder, needs, shut }).filter((p) => p.why !== 'kind');
     // said: for a folder what was started, for a project what is still wrong. Neither names a file.
     const said = folder === null ? left.map(({ said: words, ...p }) => problemSaid(p)) : [
-      out.requeued ? `${count(out.requeued, 'step')} queued again.` : null, scans.length ? 'Looking through the folder again.' : null,
+      out.requeued ? `${count(out.requeued, 'task')} queued again.` : null, scans.length ? 'Looking through the folder again.' : null,
     ].filter(Boolean);
     return { ...out, scans: scans.length, said: said.join(' ') };
   };
@@ -76,3 +76,23 @@ export function problemsOf(store, project, { folder = null, needs = null, shut, 
 // Whether anything in a project failed for a tool, so that the tools are worth asking about.
 export const waitsOnTool = (store, project = null) => !!store.db.prepare(`SELECT 1 FROM jobs WHERE status = 'failed' ${project ? 'AND project = ?' : ''}
   AND json_extract(data, '$.why') IN (${Object.keys(NEEDS).map(() => '?').join(', ')}) LIMIT 1`).get(...(project ? [project] : []), ...Object.keys(NEEDS));
+
+// What failed in a project by what was being made of its clips, the kind of job: { <kind>: { clips,
+// why, ready, reason, fix } }, with `now` in place of both where what stopped it is put right. The
+// cause is the one to fix first, in a few plain words; it names no file.
+export function failedKinds(store, project, { needs = null, shut } = {}) {
+  const look = createStepLook(store, project, { needs, shut });
+  const kinds = new Map();
+  for (const s of failedSteps(store, project)) {
+    const { why, ready } = look(s);
+    if (!kinds.has(s.kind)) kinds.set(s.kind, { clips: 0, tally: createTally({ needs }) });
+    const k = kinds.get(s.kind);
+    k.clips += 1;
+    k.tally.add(why, ready, { steps: 1, ...(why === 'other' ? { said: s.error } : {}), ...(FILE_WHYS.includes(why) ? { ref: s.ref } : {}) });
+  }
+  return Object.fromEntries([...kinds].map(([kind, { clips, tally }]) => {
+    const [p] = tally.list();
+    const reason = isNeed(p.why) ? p.say ?? p.row : p.why === 'other' ? p.said ?? 'The reason was not kept.' : p.line;
+    return [kind, { clips, why: p.why, ready: p.ready, ...(p.ready ? { now: p.now } : { reason, ...(p.fix ? { fix: p.fix } : {}) }) }];
+  }));
+}

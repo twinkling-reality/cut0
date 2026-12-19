@@ -2,6 +2,7 @@
 // page without a session. The side margins, the top line and the command row come from here only, so
 // changing view changes what is inside the frame and never the frame itself.
 import { h } from './view.js';
+import { sayOn } from './live.js';
 
 export const FRAME = { side: 0.05, line: 0.05, lineLeast: 44, under: 16, bar: 0.08, keys: 22 };
 
@@ -66,9 +67,24 @@ addEventListener('keydown', (ev) => {
 // The top line on `el`: on the left what is shown, the film's name first; on the right the row of
 export function frameLine(el, fr, left, door = null) {
   el.classList.add('frame-line');
-  el.replaceChildren(h('div', { class: 'frame-line-left' }, ...left), ...(door ? [door] : []));
+  el.replaceChildren(sayBeside(h('div', { class: 'frame-line-left' }, ...left)), ...(door ? [door] : []));
   Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
   return el;
+}
+
+// What is wrong with cut0 itself (live.js): a few words beside the film's name, in place of the count
+// that stands there, on every top line of the page for as long as it is so. `parts`: each the words,
+let beside = null;
+sayOn((parts) => {
+  beside = parts;
+  for (const left of document.querySelectorAll('.frame-line-left')) sayBeside(left);
+});
+function sayBeside(left) {
+  left.querySelector('.frame-said')?.remove();
+  const on = !!beside && !!left.querySelector('.frame-title');
+  left.classList.toggle('says', on);
+  if (on) left.append(h('span', { class: 'frame-said' }, ...beside.flatMap((x, i) => [i ? ' ' : '', x.fault ? h('span', { class: 'frame-fault', text: x.text }) : x])));
+  return left;
 }
 
 export function only(root, line, action = null, film = null) {

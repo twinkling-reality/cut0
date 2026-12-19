@@ -137,10 +137,16 @@ test('no ffmpeg: the steps that need it fail for that, the steps after them too,
   assert.deepEqual([...new Set(failed.map((j) => `${j.data.why}: ${j.error}`))], ['ffmpeg: ffmpeg is missing. Fix: brew install ffmpeg']);
   assert.ok(failed.some((j) => j.kind === 'speech'), 'a step whose sound step failed is not told as finished');
   assert.deepEqual(row.steps, { finished: row.steps.total - failed.length, total: row.steps.total, failed: failed.length });
-  assert.equal(row.wrong, `${failed.length} steps failed: ffmpeg is missing. Fix: brew install ffmpeg.`);
+  assert.equal(row.wrong, `${failed.length} tasks failed: ffmpeg is missing. Fix: brew install ffmpeg.`);
   const s = await f.status();
   assert.equal(s.line, `ingest idle: ${s.total - failed.length} of ${s.total} jobs finished, ${failed.length} failed`);
-  assert.deepEqual(s.failures, [{ why: 'ffmpeg', steps: failed.length, line: `${failed.length} steps failed: ffmpeg is missing.`, fix: 'brew install ffmpeg' }]);
+  assert.deepEqual(s.failures, [{ why: 'ffmpeg', steps: failed.length, line: `${failed.length} tasks failed: ffmpeg is missing.`, fix: 'brew install ffmpeg' }]);
+  // What failed of each layer, so that one no clip has is known from one never looked for.
+  const layers = async () => ok(await boardGet(d, `/api/board/folders?project=${f.project}`), 200).failed;
+  const of = (kind) => failed.filter((j) => j.kind === kind).length;
+  const told = await layers();
+  assert.deepEqual(Object.keys(told).sort(), [...new Set(failed.map((j) => j.kind))].sort());
+  for (const kind of ['loudness', 'speech']) assert.deepEqual(told[kind], { clips: of(kind), why: 'ffmpeg', ready: false, reason: 'ffmpeg is missing', fix: 'brew install ffmpeg' }, kind);
   const asset = failed.find((j) => j.kind === 'loudness').ref;
   const reasonOf = async () => ok(await boardGet(d, `/api/board/asset/${asset}/record?project=${f.project}`), 200).jobs.find((j) => j.kind === 'loudness').reason;
   assert.deepEqual(await reasonOf(), { why: 'ffmpeg', ready: false, line: 'ffmpeg is missing.', fix: 'brew install ffmpeg' });
@@ -150,19 +156,21 @@ test('no ffmpeg: the steps that need it fail for that, the steps after them too,
   const lead = (retry) => tool(d, d.leadToken, 'ingest', { project: f.project, retry_failed: retry });
   const none = ok(await lead(true), 200);
   assert.equal(none.requeued, 0);
-  assert.match(none.line, /^Queued 0 failed jobs of film-\d+ again; \d+ failed jobs left as they are\. \d+ steps failed: ffmpeg is missing\. Fix: brew install ffmpeg\.$/);
+  assert.match(none.line, /^Queued 0 failed jobs of film-\d+ again; \d+ failed jobs left as they are\. \d+ tasks failed: ffmpeg is missing\. Fix: brew install ffmpeg\.$/);
   assert.equal((await lead('python')).status, 422);
   t.put('ffmpeg');
   await fresh();
-  assert.deepEqual(await reasonOf(), { why: 'ffmpeg', ready: true, line: 'ffmpeg is here now: the step can be tried again.', fix: null });
+  assert.deepEqual(await reasonOf(), { why: 'ffmpeg', ready: true, line: 'ffmpeg is here now: it can be tried again.', fix: null });
   const now = await f.status();
   assert.deepEqual([now.failures[0].ready, now.failures[0].fix], [true, undefined]);
   assert.equal(now.again, `node bin/cut0.mjs ingest --project ${f.project} --retry-failed`);
+  assert.deepEqual((await layers()).loudness, { clips: of('loudness'), why: 'ffmpeg', ready: true, now: 'ffmpeg is here' });
   const before = f.finished();
   assert.equal(ok(await lead('ffmpeg'), 200).requeued, failed.length);
   await d.ingest.idle();
   assert.deepEqual(before.filter((x) => !f.finished().includes(x)), []);
   assert.equal((await f.row()).state, 'done');
+  assert.deepEqual(await layers(), {}, 'nothing failed any more');
 });
 
 test('a tool that is there and does not start is told as that, with the step that repairs it', async () => {
@@ -312,9 +320,9 @@ test('a failure cut0 has no cause for keeps the tool\'s own words, with no path 
   const j = f.job('motion');
   d.store.db.prepare("UPDATE jobs SET status = 'failed', error = ? WHERE id = ?").run(`something odd in ${f.folder}/late.mp4: try later`, j.id);
   const row = await f.row();
-  assert.deepEqual([row.line, row.problems[0].line, row.problems[0].said, row.problems[0].again], ['1 step failed', '1 step failed.', 'Something odd in a file: try later.', true]);
+  assert.deepEqual([row.line, row.problems[0].line, row.problems[0].said, row.problems[0].again], ['1 task failed', '1 task failed.', 'Something odd in a file: try later.', true]);
   const s = await f.status();
-  assert.deepEqual(s.failures, [{ why: 'other', steps: 1, line: '1 step failed.' }]);
+  assert.deepEqual(s.failures, [{ why: 'other', steps: 1, line: '1 task failed.' }]);
   // The command line leaves it, as cut0 knows of nothing that was put right; the owner's own press tries it.
   assert.equal(ok(await tool(d, d.leadToken, 'ingest', { project: f.project, retry_failed: true }), 200).requeued, 0);
   await putRight(f, { steps: 1 });
@@ -345,14 +353,14 @@ test('a tool that is there at the next start, and at the next cut0 doctor, is sa
   t.put('ffmpeg');
   const now = await doctor();
   assert.deepEqual(now.again.filter((x) => x.project === f.project), [{
-    project: f.project, need: 'ffmpeg', steps: failed, folders: 0, line: `${f.project}: ${failed} steps failed, and ffmpeg is here now.`, fix: `node bin/cut0.mjs ingest --project ${f.project} --retry-failed`,
+    project: f.project, need: 'ffmpeg', steps: failed, folders: 0, line: `${f.project}: ${failed} tasks failed, and ffmpeg is here now.`, fix: `node bin/cut0.mjs ingest --project ${f.project} --retry-failed`,
   }]);
-  assert.match(doctorText(now), new RegExp(`To try again\\n {2}${f.project}: ${failed} steps failed, and ffmpeg is here now\\.\\n {14}Try again: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
+  assert.match(doctorText(now), new RegExp(`To try again\\n {2}${f.project}: ${failed} tasks failed, and ffmpeg is here now\\.\\n {14}Try again: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
   logs.length = 0;
   d = await start();
   for (let i = 0; i < 100 && !logs.some((l) => l.includes(`${f.project}: `)); i++) await new Promise((r) => setTimeout(r, 50));
   const line = logs.find((l) => l.includes(`${f.project}: `));
-  assert.match(line ?? '', new RegExp(`${f.project}: ${failed} steps can be tried again: ffmpeg is here now\\. Nothing was started: in Settings, Footage, press Return on the folder, or run: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
+  assert.match(line ?? '', new RegExp(`${f.project}: ${failed} tasks can be tried again: ffmpeg is here now\\. Nothing was started: in Settings, Footage, press Return on the folder, or run: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
   await d.ingest.idle();
   assert.equal((await f.row()).steps.failed, failed, 'nothing started alone');
   assert.equal(f.job('meta').id, meta);

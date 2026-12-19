@@ -107,7 +107,7 @@ changes nothing and fetches nothing. The options mean what they mean for `serve`
 you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops
 cut0 from starting, 1 when something does, 2 for an option it does not know or cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
 
-When steps of ingest failed for a tool that is there now, the list ends with "To try again": how many,
+When tasks of ingest failed for a tool that is there now, the list ends with "To try again": how many,
 in which project, and the command that queues them. It is only said; nothing is started.
 
 `--json` prints `{ok, line, stops, counts, data, keys, port, checks, again?}`:

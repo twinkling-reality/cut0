@@ -133,6 +133,7 @@
 .chapters .ask-field-box { position: relative; flex: none; }
 .chapters .chapter-ask-field { width: 100%; }
 .chapters .ask-model { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; pointer-events: none; }
+:root[data-away] .chapters .ask-model { visibility: hidden; }
 
 .chapters .chapter-asked { margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); }
 .chapters .chapter-asked dd.asked-question, .chapters .chapter-asked dd.asked-who { -webkit-line-clamp: 2; }

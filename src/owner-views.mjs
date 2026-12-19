@@ -46,6 +46,7 @@ import { keepsOf } from './keeps.mjs';
 import { attachJsonBuf } from './media.mjs';
 import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
 import { folderProgress } from './ingest/owner.mjs';
+import { failedKinds } from './ingest/again.mjs';
 import { createStepLook, jobReason } from './ingest/why.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -177,6 +178,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
 
   // Each folder that was added to the project (by the owner's ingest or the lead's) also says how
   // far its reading-in is (ingest/owner.mjs folderProgress), and what failed or was left out in it,
+  // the files by name; a folder clips only sit in says none. `failed` says what failed in the whole
+  // project by the kind of job, so that a layer no clip has is known from one that was never looked for.
   const looked = (project, read) => { const look = ingest()?.look; return look ? look(project).then(read) : read(); };
   function folders(q) {
     const project = q.get('project');
@@ -192,6 +195,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const far = added.has(f.path) ? folderProgress(store, project, added.get(f.path), { wait, needs, names: true }) : null;
         return far ? { ...f, ingest: far } : f;
       }),
+      failed: failedKinds(store, project, { needs }),
     };
   }
 

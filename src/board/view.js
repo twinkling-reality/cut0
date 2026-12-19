@@ -1,3 +1,5 @@
+import { keepTrying } from './live.js';
+
 // children (text from the daemon is set as text, never parsed as HTML).
 export function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -10,6 +12,7 @@ export function h(tag, props = {}, ...kids) {
     else e.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  if (tag === 'img') keepTrying(e);
   return e;
 }
 

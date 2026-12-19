@@ -76,7 +76,7 @@ const DAMAGED = /Invalid data found when processing input|moov atom not found|me
 export async function explain(e, { needs = null, file = null } = {}) {
   // A folder's scan says it in its own words.
   if (e?.said) return { why: e.why, error: e.message };
-  if (e?.after?.status === 'failed') return { why: whyOf(e.after), error: e.after.error || 'The step before it failed', ...(e.after.data?.saw ? { saw: e.after.data.saw } : {}) };
+  if (e?.after?.status === 'failed') return { why: whyOf(e.after), error: e.after.error || 'The task before it failed', ...(e.after.data?.saw ? { saw: e.after.data.saw } : {}) };
   const said = `${e?.stderr ?? ''}\n${e?.message ?? ''}`;
   const tool = e?.missing ?? e?.broken;
   const need = (why, how) => {
@@ -146,7 +146,7 @@ const ONE_NOW = { denied: 'Its file can be opened now', link: 'Its file can be o
 export function jobReason(job, { look, needs = null }) {
   if (job?.status !== 'failed') return null;
   const { why, ready } = look({ why: whyOf(job), ref: job.ref, saw: job.data?.saw ?? null });
-  if (ready) return { why, ready, line: `${cap(isNeed(why) ? NEEDS[why].now : ONE_NOW[why])}: the step can be tried again.`, fix: null };
+  if (ready) return { why, ready, line: `${cap(isNeed(why) ? NEEDS[why].now : ONE_NOW[why])}: it can be tried again.`, fix: null };
   if (isNeed(why)) {
     const { say, fix } = needs?.state(why) ?? needSaid(why);
     return { why, ready, line: sentence(say), fix };
@@ -213,7 +213,7 @@ function told(g, needs) {
   const files = g.files + g.refs.size;
   const things = [g.folders ? count(g.folders, 'folder') : null, files ? count(files, 'file') : null].filter(Boolean).join(' and ');
   const first = g.folders ? count(g.folders, 'folder') : count(files, 'file');
-  const steps = count(g.steps, 'step');
+  const steps = count(g.steps, 'task');
   const n = g.folders + files;
   if (isNeed(g.why)) {
     const what = [g.steps ? steps : null, g.files ? count(g.files, 'file') : null].filter(Boolean).join(' and ');

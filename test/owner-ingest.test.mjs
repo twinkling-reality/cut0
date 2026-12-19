@@ -454,7 +454,7 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     store.finishJob(steps[2], 'skipped');
     // The clip beside the folder still waits: it is not this folder's. A folder read in waits for nothing.
     // A step that failed is not one that finished, and the folder is not told as read in.
-    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'partly', line: '1 step failed', unreadable: 1, wrong: '1 step failed and 1 file could not be read. Made-up reason.', job: scan.id, steps: { finished: 2, total: 3, failed: 1 } });
+    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'partly', line: '1 task failed', unreadable: 1, wrong: '1 task failed and 1 file could not be read. Made-up reason.', job: scan.id, steps: { finished: 2, total: 3, failed: 1 } });
     // A step that is run again counts once, as its newest run: the one that failed is not held against it.
     const rerun = job(ids[0], 'vision');
     assert.deepEqual([far().line, far().steps], ['Reading in, 66 percent', { finished: 2, total: 3, failed: 0 }]);

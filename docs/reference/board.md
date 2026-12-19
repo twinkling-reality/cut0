@@ -35,6 +35,25 @@ the line names the scenes, threads and agents it gives by id as the board names 
 scene cut0 is still saving waits; an act that cannot apply (a merge of a section's first scene, a split
 off the scene) is never sent.
 
+## When cut0 is not there
+
+What is wrong with cut0 itself stands in the top line, beside the film's name in place of the count,
+with what to do, on every view, for as long as it is so:
+
+| It says | When |
+| --- | --- |
+| cut0 cannot save. Stop it, then in Terminal: cut0 doctor | Its event log does not hold together, so nothing sent is kept. It stands before all the others. |
+| cut0 is not running. In Terminal: zsh scripts/dev.zsh start | Nothing answers. |
+| cut0 is not answering. Trying again. | cut0 takes the call and gives no answer in 10 seconds. |
+| This page needs a new link. In Terminal: cut0 board-link | cut0 answers and does not know the owner any more. With a passkey enrolled: This page needs opening again. Reload it. Signed in from another tab, the page goes on by itself. |
+| cut0 was updated. Reload this page. | It was started with other page files than the ones open here. |
+| This Mac was asleep. Catching up. | Until the page is read again. |
+
+Meanwhile the page stays as it is. What it was about to read waits and is asked again every two
+seconds; once cut0 answers the line goes and the page is brought up to date. What the owner sends
+is refused where it was typed, and the words stay in the field; those typed in the ask come back when
+the page is reloaded for one of these.
+
 ## What waits for the owner
 
 While something waits for the owner, the last place of the command row names the next one: `J`, the

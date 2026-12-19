@@ -14,6 +14,7 @@ import { PRIVATE } from './graph.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
+import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const STATUS_FILTERS = new Set(['open', 'answered', 'all']);
@@ -58,6 +59,13 @@ function buildProjectNotes(store, project, reader) {
     const r = roleCache.get(actor);
     const kind = r?.role && String(r.role).toLowerCase() === 'critic' ? 'critic' : 'agent';
     return { kind, lane: actor, ...(r?.role ? { role: r.role } : {}), ...(r?.name ? { name: r.name } : {}) };
+  };
+
+  // What he said of a version that plays something else now: { changed_since: { at, line } }, else {}.
+  const shots = versionShotsOf(store);
+  const changedSince = (version, when, by) => {
+    const x = typeof version === 'string' && /^b\d+$/.test(version) ? sinceFor(sinceSaid(shots.changedSince(version, when), by === 'owner' || by === 'relayed' ? 'owner' : by), reader) : null;
+    return x ? { changed_since: x } : {};
   };
 
   const sceneNameOf = (sid) => {
@@ -174,6 +182,8 @@ function buildProjectNotes(store, project, reader) {
       at: r.time,
       sequence: d.sequence ?? null,
       t: localT,
+      // A note he wrote on a version, which plays something else since.
+      ...changedSince(d.sequence, saidWhen(r.event, r.author === 'relayed' ? d.said_at : null), r.author),
       time_anchored: d.sequence !== undefined || localT !== null || res !== null,
       pin,
       answered_by: [],
@@ -266,6 +276,8 @@ function buildProjectNotes(store, project, reader) {
         ...(st.reason ? { reason: st.reason } : {}),
         by: byOf(st.by),
         at: st.time,
+        // The version he said it of: the one he named, else the newest answer there was.
+        ...changedSince(st.version ?? n.answered_by.filter((a) => a._event <= st.event).at(-1)?.id, saidWhen(st.event), st.by),
       };
       if (st.status === 'open') {
         // Reopened by owner: stays open unless a strictly newer version/export answered it after the reopen event.

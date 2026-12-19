@@ -131,7 +131,7 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== path.basename(folder); i++) { await p.ev("document.querySelector('.st-row[data-row^=\"folder:\"]').click();"); await pause(100); }
         let r = await p.ev(DETAIL);
         assert.deepEqual([r.value, r.fault, r.facts.at(-2), r.facts.at(-1), r.commands], ['ffmpeg is missing', true, ['Fix', 'brew install ffmpeg'], ['Path', folder], ['Groups', 'Settings', 'Try again', 'Add footage']]);
-        const [, failed, total] = /^(\d+) of (\d+) steps$/.exec(r.facts[0][1]);
+        const [, failed, total] = /^(\d+) of (\d+) tasks$/.exec(r.facts[0][1]);
         assert.ok(r.facts[0][0] === 'Failed' && Number(failed) > 0 && Number(failed) < Number(total), r.facts[0][1]);
         await p.shot('ffmpeg-is-missing');
 

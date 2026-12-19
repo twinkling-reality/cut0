@@ -17,15 +17,17 @@
 // position bar), one line under each (the time in the film, or a stretch of a clip), and the
 // sentence is said once, on the right. FLAGS is always so: its reasons are not shown.
 //
+// /api/board/story (the film's parts, for the frame of the film at a time), /api/board/stills (the pictures)
 // /api/board/export-checks, /api/board/taste, /api/board/flags (a kind's proposals a page at a time,
 // when its row is chosen), /api/board/media (the clips' labels, for the rows of FLAGS),
 // /api/board/readback, /api/board/edit-table and /api/board/shots (the film's shots: the clip and
 // the time inside it at a time in the film, for the exact picture of what names no clip itself).
 import { h } from './view.js';
+import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
-import { normalize } from './model.js';
+import { normalize, frameAsk } from './model.js';
 import { previewOf } from './canvas.js';
 import { setPicture } from './picture.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
@@ -421,7 +423,7 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
     labels: null,
     // The film's shots in film order and by row: null until read, false when they cannot be.
     shots: null,
-    open: null, row: null, list: [], lines: [], linesH: 0, tiles: false, tl: null, els: new Map(), chosen: 0, unfolded: null, nothingOpen: false, sending: false, rows: [],
+    open: null, row: null, his: false, list: [], lines: [], linesH: 0, tiles: false, tl: null, els: new Map(), chosen: 0, unfolded: null, nothingOpen: false, sending: false, rows: [],
     // The pictures: the film's parts (null until read, false when they cannot be), and the stills
     // asked and kept for this view (grid.js).
     film: null, k: stillsKeeper(api, () => draw()),
@@ -472,10 +474,12 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   me.cont = cont;
   me.notes = notes;
   me.checks = cont?.failed === undefined ? checksOf(cont) : { by: new Map(), found: [], nothing: [] };
-  const open = (notes?.notes ?? []).filter((n) => STATE(n) === 'open').length;
-  if (open) { me.open = 'notes'; me.row = 'note:open'; }
-  else if (me.checks.found.length) { me.open = 'checks'; me.row = `check:${me.checks.found[0]}`; }
-  else { me.open = 'notes'; me.row = (notes?.notes ?? []).length ? `note:${STATE(notes.notes[0])}` : null; }
+  // At rest: the open notes when there are any, else the check with the most findings. What he
+  // pressed while these were read stays as he pressed it.
+  const first = notes?.notes ?? [];
+  const row = first.some((n) => STATE(n) === 'open') ? 'note:open' : me.checks.found.length ? `check:${me.checks.found[0]}` : first.length ? `note:${STATE(first[0])}` : null;
+  if (!me.his) me.open = row?.startsWith('check:') ? 'checks' : 'notes';
+  me.row ??= row;
   relist();
   draw();
 }
@@ -499,11 +503,7 @@ export function closeReview() {
 function styled() {
   const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
   const font = face ? document.fonts.load(`600 13px ${face}`).catch(() => {}) : Promise.resolve();
-  if (document.querySelector('link[data-review]')) return font;
-  const link = h('link', { rel: 'stylesheet', href: '/review.css', 'data-review': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return Promise.all([done, font]);
+  return Promise.all([sheet('review'), font]);
 }
 
 function build() {
@@ -603,6 +603,7 @@ function relist() {
   R.linesH = R.list.length ? y + 32 - LINE_GAP : 0;
 }
 function pickRow(key) {
+  R.his = true;
   if (R.row === key) return;
   R.row = key;
   R.open = groupOf(key);
@@ -681,28 +682,35 @@ function ownAsk(x) {
   if (x.clip) return clipAsk(R.project, x.clip.asset, x.clip.at, x.clip.end);
   return pin?.clip?.asset && num(pin.source_s) != null ? clipAsk(R.project, pin.clip.asset, pin.source_s, pin.clip.out_s) : null;
 }
+// The asks that could give a finding's or note's picture, the most exact first, each of the moment it
+// names and of no other: the clip it names itself; else the clip of the shot it is in, as far into
+// what the shot uses of the clip as its time is into the shot (at the shot's own speed); else the
+// frame of the film at its time (model.js frameAsk). What names a part and no time has the part's own.
 function asksOf(x) {
   const out = [];
   const own = ownAsk(x);
+  const s = own ? null : shotOf(x);
   if (own) out.push(own);
-  else {
-    const s = shotOf(x);
-    if (s) {
-      const speed = s.film_out_s > s.film_in_s && s.source_out_s > s.source_in_s ? (s.source_out_s - s.source_in_s) / (s.film_out_s - s.film_in_s) : 1;
-      out.push(clipAsk(R.project, s.clip, s.source_in_s + Math.max(0, x.film_s - s.film_in_s) * speed, s.source_out_s));
-    }
-    if (typeof x.raw.to_asset === 'string') out.push(clipAsk(R.project, x.raw.to_asset, 0, null));
+  else if (s) {
+    const speed = s.film_out_s > s.film_in_s && s.source_out_s > s.source_in_s ? (s.source_out_s - s.source_in_s) / (s.film_out_s - s.film_in_s) : 1;
+    out.push(clipAsk(R.project, s.clip, s.source_in_s + Math.max(0, x.film_s - s.film_in_s) * speed, s.source_out_s));
   }
-  const at = partIn(x);
-  const part = R.film && at?.id ? partAsk(R.film.byId.get(at.id)) : null;
-  if (part) out.push(part);
+  const frame = x.film_s != null ? frameAsk(R.film, x.film_s) : R.film && x.part?.id ? partAsk(R.film.byId.get(x.part.id)) : null;
+  if (frame) out.push(frame);
   return out;
 }
 // A finding's or note's picture at a place on the screen (its row, or large): its still once
+// decoded (null while it is on its way, or when none has one: `none`), from the most exact ask that
+// has one. A picture of another moment never stands in: the place stays, empty. Nothing at all for
+// what names no moment and no part. `wanted`: a still not there yet is put among those to ask for.
 function pictureOf(x, place, wanted = true) {
-  if (x && R.shots === null && !ownAsk(x) && (x.film_s != null || x.shot != null)) return { img: null };
-  const pic = x && R.film === null && (x.part ? x.part.id : x.film_s != null) ? { img: null } : null;
-  return R.k.pick(x ? asksOf(x) : [], place, wanted, pic);
+  if (!x) return null;
+  const own = ownAsk(x);
+  if (!own && x.film_s == null && x.shot == null && !x.part?.id) return null;
+  // Its exact picture may come through the shots, then through the film's parts: until each is read
+  // its place waits.
+  if (R.shots === null && !own && (x.film_s != null || x.shot != null)) return { img: null };
+  return R.k.pick(asksOf(x), place, wanted, { img: null, none: R.film !== null });
 }
 // ---------- drawing ----------
 
@@ -757,6 +765,7 @@ function groupsData() {
 function pressGroups(next) {
   if (next.unfold) { R.unfolded = next.unfold; return draw(); }
   if (next.row) return pickRow(next.row);
+  R.his = true;
   R.open = next.open;
   draw();
 }
@@ -850,7 +859,7 @@ function drawTiles(lay) {
     Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${8 + r * rowH}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
     const pic = pictureOf(x, `${R.row} ${i}`, true);
     const [pw, ph] = sizeIn(cw, pic?.img);
-    setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
+    setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic && !pic.none ? 'waiting' : 'none');
     Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
     el.lastChild.style.top = `${cw + UNDER}px`;
     if (i === R.chosen) mark = { x: 8 + k * (cw + GAP) + (cw - pw) / 2, y: 8 + r * rowH + cw - ph, w: pw, h: ph };
@@ -916,6 +925,8 @@ function lines2(el, text, w) {
 // A row's small picture, sized as the Library sizes the picture of a search result: every one in
 // one slot, so the words line up; 48 high, at its own shape, at most the slot wide. Its still is
 // asked for only while the row is in view, and kept for this row of this list. A row with no
+// picture of its moment keeps its slot, empty; one that names no moment has no slot, and its words
+// start where the picture would.
 const SLOT_W = 64;
 const SLOT_H = 48;
 function drawLine(el, i, inView) {
@@ -926,9 +937,10 @@ function drawLine(el, i, inView) {
   if (!pic) slot?.remove();
   else {
     if (!slot) { slot = h('span', { class: 'rv-slot' }, h('span', { class: 'rv-pic' })); el.prepend(slot); }
+    // A picture on its way, or with none, is given the room of a wide one.
     const a = pic.img ? shapeOf(pic.img) : 16 / 9;
     const pw = Math.min(SLOT_W, SLOT_H * a);
-    setPicture(slot.firstChild, pw, a >= 1 ? pw / a : SLOT_H, pic.img);
+    setPicture(slot.firstChild, pw, a >= 1 ? pw / a : SLOT_H, pic.img, pic.none ? 'none' : 'waiting');
   }
   // The words' lines, for the room left beside the picture (inside the 8 the band reaches each side).
   const text = el.querySelector('.rv-text');
@@ -980,8 +992,13 @@ function wordsOf(x) {
   if (x.kind === 'note') {
     const n = x.raw;
     const st = STATE(n);
-    kids.push(h('p', { class: 'rv-by', text: [byOf(n.by), when(n.at)].filter(Boolean).join(', ') }), h('p', { class: 'rv-sentence', text: x.line }));
-    rows.push(['State', st === 'verified' ? 'Answered, and you checked it' : st === 'answered' ? 'Answered' : 'Open', 'state']);
+    // Beside what he said of a version, where the version plays something else since: the read's own
+    // line, as the version's page says it (kept.js byYou).
+    const said = (words, since) => [words, since?.line].filter(Boolean).join(', ');
+    kids.push(h('p', { class: 'rv-by', text: said([byOf(n.by), when(n.at)].filter(Boolean).join(', '), n.changed_since) }), h('p', { class: 'rv-sentence', text: x.line }));
+    // Checked, or opened again: his own word on the answer. Answered alone is not.
+    const his = st === 'verified' || (st === 'open' && n.owner_state?.status === 'open');
+    rows.push(['State', said(st === 'verified' ? 'Answered, and you checked it' : st === 'answered' ? 'Answered' : 'Open', his ? n.owner_state?.changed_since : null), 'state']);
     if (n.latest_answer) rows.push(['Answer', `${n.latest_answer.label ?? (n.latest_answer.kind === 'export' ? 'an export' : 'a new version')}, by ${byOf(n.latest_answer.by).replace(/^You$/, 'you')}`, 'answer']);
   } else {
     const k = kindOf(x);
@@ -1003,6 +1020,8 @@ function wordsOf(x) {
 
 // The right box, as the Library fills it for its chosen clip (library.js drawChosen, the same
 // numbers): the picture as large as it can be at its own shape, the words under it (wide) or beside
+// it (upright), never down onto the commands. A picture on its way, or with none, has the
+// room of a wide one; what names no moment has its words from the top.
 function drawChosen(lay, H) {
   const P = R.parts;
   const x = chosen();
@@ -1038,7 +1057,7 @@ function drawChosen(lay, H) {
   }
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
-  setPicture(P.large, pw, ph, pic.img);
+  setPicture(P.large, pw, ph, pic.img, pic.none ? 'none' : 'waiting');
 }
 
 // ---------- commands and keys ----------

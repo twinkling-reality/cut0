@@ -25,6 +25,7 @@
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
 // again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
 import { h, modelName as modelOf } from './view.js';
+import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -195,13 +196,7 @@ export function closeSettings() {
   was.closed();
 }
 
-function styled() {
-  if (document.querySelector('link[data-settings]')) return Promise.resolve();
-  const link = h('link', { rel: 'stylesheet', href: '/settings.css', 'data-settings': '' });
-  const done = new Promise((r) => { link.onload = r; link.onerror = r; });
-  document.head.append(link);
-  return done;
-}
+const styled = () => sheet('settings');
 
 // Every read at once; each draws when it comes. A read that fails says so in its own place.
 const READS = {
@@ -291,6 +286,7 @@ function shareOf(c) {
 //              nothing to choose; `op` makes the owner op (or `post` is the route that takes the act
 //              and its body), `again` names the reads it changes, `took` takes what the daemon
 //              answered, `refused` says a refusal in its own words
+//   layer      an analysed layer, which R queues again; `fresh` when it has no earlier results
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
 function settingRow(name, facts = []) {
@@ -342,6 +338,7 @@ function stillsRow() {
 }
 
 // What the folders read gives about a folder of footage: while it is read in how far it is; then, for
+// the first thing wrong, how many tasks or files, why (when its value does not say it) and the one
 // step that fixes it, or what was put right since; the files left out, by name; anything else wrong
 // in a line each, or all in one when there is much; and its path.
 const LINE = 52;
@@ -355,12 +352,12 @@ function folderFacts(x, moving) {
   const { files, steps, state, problems = [] } = x.ingest ?? {};
   const facts = [];
   if (files) facts.push(['Files', `${files.done} of ${files.total}`]);
-  if (state === 'reading') facts.push(['Steps', `${steps.finished} of ${steps.total}`]);
+  if (state === 'reading') facts.push(['Tasks', `${steps.finished} of ${steps.total}`]);
   // While it is read in only a step that failed is told with its fix; what was left out waits its turn.
   const p = moving ? problems.find((o) => o.steps && o.fault) : problems[0];
   const also = problems.filter((o) => o !== p);
   if (p) {
-    if (p.steps) facts.push(['Failed', moving ? plural(p.steps, 'step') : `${p.steps} of ${plural(steps.total, 'step')}`]);
+    if (p.steps) facts.push(['Failed', moving ? plural(p.steps, 'task') : `${p.steps} of ${plural(steps.total, 'task')}`]);
     else if (p.files && !/^\d/.test(p.row)) facts.push(['Not read', plural(p.files, 'file')]);
     const why = p.said ?? (!p.fault ? p.line : moving && !/ failed$/.test(p.row) ? p.say ?? p.row : null);
     if (why) facts.push(['Reason', bare(why)]);
@@ -444,18 +441,27 @@ function groupsOf() {
     const made = inv.filter((g) => g.extractor === `cut0.${layer}`).sort((a, b) => String(b.last_time ?? '').localeCompare(String(a.last_time ?? '')));
     const j = jobs[layer] ?? {};
     const going = (j.running ?? 0) + (j.queued ?? 0);
-    if (!made.length && !going) continue;
+    // What failed of it (the folders read, by the kind of job). Where every clip failed the row says
+    // how many, and one cause stands in the fault colour once: in its folder's row, else in the first
+    // layer that failed for it.
+    const broke = S.d.folders?.failed?.[layer] ?? null;
+    if (!made.length && !going && !broke) continue;
+    const none = !!broke && !made.length && !going;
     const total = types.reduce((s, t) => s + (counts[t] ?? 0), 0);
     const now = made[0];
     // What it looked at and when; never the analysing program's name or version.
     const facts = [];
     if (now) facts.push(['Last run', [dayOf(now.last_time), now.runs ? plural(now.runs, 'run') : null].filter(Boolean).join(', ')]);
-    for (const g of made.slice(1, 4)) facts.push(['Earlier', [plural(g.assets, 'clip'), dayOf(g.last_time)].filter(Boolean).join(', ')]);
-    if (made.length > 4) facts.push(['Earlier', `and ${made.length - 4} more`]);
+    if (broke) facts.push(none ? null : ['Failed', plural(broke.clips, 'clip')], broke.reason ? ['Reason', bare(broke.reason)] : null, broke.fix ? ['Fix', bare(broke.fix)] : broke.now ? ['Now', broke.now] : null);
+    const earlier = broke ? 3 : 4;
+    for (const g of made.slice(1, earlier)) facts.push(['Earlier', [plural(g.assets, 'clip'), dayOf(g.last_time)].filter(Boolean).join(', ')]);
+    if (made.length > earlier) facts.push(['Earlier', `and ${made.length - earlier} more`]);
     if (going) facts.push(['Now', `Analysing ${plural(going, 'clip')}${j.running ? `, ${j.running} at work` : ''}`]);
     const share = shareOf(S.d.coverage?.layers?.[layer]);
+    const fault = none && !broke.ready && !folders.some((x) => x.fault) && !layers.some((x) => x.fault && x.why === broke.why);
     layers.push({
-      key: `layer:${layer}`, layer, name: word, value: share ?? (now ? `${now.assets} of ${plural(total, 'clip')}` : 'Not yet'), absent: share ? share === 'None' : !now, facts,
+      key: `layer:${layer}`, layer, name: word, value: none ? `${plural(broke.clips, 'clip')} failed` : share ?? (now ? `${now.assets} of ${plural(total, 'clip')}` : 'Not yet'), absent: !none && (share ? share === 'None' : !now),
+      fault, word: fault ? 'Failed' : null, why: broke?.why, fresh: !made.length, facts: facts.filter(Boolean),
       blocked: layer === 'faces' && settingOf('vision.faces') !== true ? 'Find faces is off, so faces are not looked for again.' : null,
     });
   }
@@ -561,7 +567,7 @@ function groupsOf() {
     alone('runs', 'Runs', runs),
     { key: 'footage', title: 'Footage', parts: [
       { key: 'folders', name: 'Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
-      { key: 'analysed', name: 'Analysed', read: 'analyzers', rows: layers, none: noneOf('analyzers', 'Nothing analysed yet') },
+      { key: 'analysed', name: 'Analysed', read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') },
     ] },
     { key: 'connected', title: 'Connections', parts: [
       { key: 'chats', name: 'Chats', read: 'chats', ...chats },
@@ -881,7 +887,7 @@ function pick(n) {
   if (!o) return;
   if (o.number) {
     S.editing = { key: r.key, kind: 'number', number: o.number.name };
-    return openField(o.number.text, { number: true, max: o.number.max, label: o.number.name });
+    return openField(S.typed.get(`${r.key} ${o.number.name}`) ?? o.number.text, { number: true, max: o.number.max, label: o.number.name });
   }
   stopEditing();
   if (o.v === o.now) { draw(); return; }
@@ -897,13 +903,16 @@ function save() {
   const text = String(S.field?.value ?? '').trim();
   const c = e.number ? r.change.numbers.find((x) => x.name === e.number) : r.change;
   stopEditing();
-  S.typed.delete(r.key);
+  const key = e.number ? `${r.key} ${e.number}` : r.key;
+  S.typed.delete(key);
   if (text === String(c.text ?? '').trim()) { draw(); return; }
-  return send(r, c.op(text), c.again, c.hint ? text : null);
+  return send(r, c.op(text), c.again, { key, text, hint: !!c.hint });
 }
 
 // One owner op through begin and finish, as the Library sends asset_label, or an act with a route of
 // its own (`post`); then the reads it changed read again. A refusal shows the daemon's reason where
+// the value stands and nothing changes; `typed` is what was typed, kept for the next try in a field
+// that holds nothing of its own, and in any field when it was not his words that were refused.
 async function send(r, op, again, typed = null) {
   const me = S;
   me.busy = r.key;
@@ -919,7 +928,7 @@ async function send(r, op, again, typed = null) {
     me.busy = null;
     const why = plain(e?.line ?? e?.message ?? '', me.project);
     me.said.set(r.key, { line: r.change.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
-    if (typed) me.typed.set(r.key, typed);
+    if (typed?.text && (typed.hint || e?.gone || !(e?.status < 500))) me.typed.set(typed.key, typed.text);
     draw();
     return;
   }
@@ -943,11 +952,11 @@ async function analyse() {
     if (S !== me) return;
     const n = Number(a?.queued) || 0;
     const skipped = Number(a?.skipped) || 0;
-    me.said.set(r.key, { line: n ? `${plural(n, 'clip')} queued again${skipped ? `, ${skipped} left out (held back or not on this Mac)` : ''}; the earlier results are kept.` : a?.note ? plain(a.note, me.project) : 'Nothing to analyse again.' });
+    me.said.set(r.key, { line: n ? `${plural(n, 'clip')} queued again${skipped ? `, ${skipped} left out (held back or not on this Mac)` : ''}${r.fresh ? '.' : '; the earlier results are kept.'}` : a?.note ? plain(a.note, me.project) : 'Nothing to analyse again.' });
   } catch (e) {
     if (S !== me) return;
     me.said.set(r.key, { line: `Not queued. ${plain(e?.line ?? '', me.project)}`.trim(), refused: true });
   }
   me.busy = null;
-  await load(['state', 'analyzers', 'coverage']);
+  await load(['state', 'folders', 'analyzers', 'coverage']);
 }

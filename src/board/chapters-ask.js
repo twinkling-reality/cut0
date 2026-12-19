@@ -94,7 +94,7 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
   const sent = st.ask.sent?.part === partId && !list.some((x) => (st.ask.sent.run ? x.run === st.ask.sent.run : x.text === st.ask.sent.text)) ? st.ask.sent : null;
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
   return [
-    ...(refused ? [{ key: 'refused', text: refused.text, state: 'refused', answer: refused.line, who: 'cut0' }] : []),
+    ...(refused ? [{ key: 'refused', text: refused.held ? null : refused.text, state: 'refused', by: refused.by, answer: refused.line, who: 'cut0' }] : []),
     ...(sent ? [{ key: 'sent', text: sent.text, state: 'waiting', waits: sent.to === 'cut0' ? { name: OWN } : waitsFor({ scene: sent.part }) }] : []),
     ...list,
   ];
@@ -104,7 +104,7 @@ function byLine(x) {
   if (x.state === 'waiting') return !x.waits ? 'Waiting' : x.waits.name ? `Waiting for ${x.waits.name}` : waitsWords(x.waits);
   if (x.state === 'working') return [x.who, x.model, `working ${workedFor(x.since) ?? ''}`.trim()].filter(Boolean).join(', ');
   if (x.state === 'stopped') return ['Stopped', x.who, x.when].filter(Boolean).join(', ');
-  if (x.state === 'refused') return 'Refused by cut0';
+  if (x.state === 'refused') return x.by;
   if (x.state === 'ended') return [x.who, x.model, 'ended without an answer', x.when].filter(Boolean).join(', ');
   return [x.who, x.model, x.when].filter(Boolean).join(', ');
 }
@@ -139,7 +139,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
       // While cut0's own run works, 1 before any words stops it.
       else if (ev.key === '1' && !field.value && panel.dataset.stop) { ev.preventDefault(); on.runStop(panel.dataset.stop); }
     });
-    field.addEventListener('blur', () => { if (st.ask.on) on.askCancel(); });
+    // Gone from the field, not from the page to another window: there his words wait for him.
+    field.addEventListener('blur', () => { if (st.ask.on && document.hasFocus()) on.askCancel(); });
     panel = h('section', { class: 'chapter-ask', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
       h('div', { class: 'ask-head' }, h('span', { class: 'ask-head-name' }), h('span', { class: 'ask-head-place' })),
       h('p', { class: 'ask-mine' }), h('p', { class: 'ask-by' }), h('div', { class: 'ask-answer' }), h('div', { class: 'ask-choices' }),

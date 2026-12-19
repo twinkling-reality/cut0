@@ -574,6 +574,8 @@ export function openStore(file, {
   let verified = fastCp ? { id: fastCp.last_event_id, hash: fastCp.last_event_hash, keyed: fastCp.keyed } : { id: 0, hash: ZERO, keyed: false };
   let back = null;
   const toldBack = new Set();
+  // What is wrong with the log as last looked at: { event, line, saves }, or null; `saves` is whether
+  // it is written to all the same. Nothing is added to a
   // log that does not hold together, unless the owner took it as it is (asItIs, --accept-log).
   let broken = null;
   function verifyChain({ incremental = false } = {}) {
@@ -583,7 +585,7 @@ export function openStore(file, {
       viewsVerified = false;
       const line = `the event log does not hold together at event ${res.bad}${asItIs ? '' : ', so cut0 writes nothing more to it'}. Stop cut0: cut0 doctor then says how to put it right.`;
       if (broken?.event !== res.bad) log(`THE LOG IS BROKEN: ${line}`);
-      broken = { event: res.bad, line };
+      broken = { event: res.bad, line, saves: !!asItIs };
       return res;
     }
     broken = null;

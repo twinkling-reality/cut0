@@ -28,6 +28,7 @@ const EMPTY = 'rgb(240, 241, 241)';
 const PAGES = ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'];
 const KEYS = { q: ['q', 81, 'KeyQ'], e: ['e', 69, 'KeyE'], ArrowDown: ['ArrowDown', 40, 'ArrowDown'], ArrowUp: ['ArrowUp', 38, 'ArrowUp'], Tab: ['Tab', 9, 'Tab'] };
 
+// The page's own files from src/board on a port of its own, nothing else.
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 async function serve() {
   const board = path.join(ROOT, 'src', 'board');
@@ -40,11 +41,8 @@ async function serve() {
     }
     res.writeHead(404); res.end();
   });
-  for (let port = 4900; port < 5000; port++) {
-    const ok = await new Promise((r) => { server.once('error', () => r(false)); server.listen(port, '127.0.0.1', () => r(true)); });
-    if (ok) return { url: `http://localhost:${port}/style.html`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
-  }
-  throw new Error('no free port from 4900');
+  await new Promise((up, no) => { server.once('error', no).listen(0, '127.0.0.1', up); });
+  return { url: `http://localhost:${server.address().port}/style.html`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
 }
 
 async function open(chrome, url, width, height) {

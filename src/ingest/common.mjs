@@ -240,7 +240,7 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
   // A step that cannot do its work because the one before it failed fails for the same reason.
   const failedBefore = (kind, job) => {
     const before = store.jobFor(kind, job.ref, job.project);
-    if (before?.status === 'failed') throw Object.assign(new Error(`the ${kind} step before it failed`), { after: before });
+    if (before?.status === 'failed') throw Object.assign(new Error(`the ${kind} task before it failed`), { after: before });
   };
   const localFile = (project, id, seen) => {
     const f = sourceOf(project, id, seen);

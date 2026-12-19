@@ -728,7 +728,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     const failed = await within(log().then((l) => (l && !l.why ? failedFor(dbFile, parts.openToLook) : [])).catch(() => []), d.limitMs);
     for (const f of failed === SILENT ? [] : failed) {
       if (!there(f.why)) continue;
-      const what = [f.n - f.scans ? plural(f.n - f.scans, 'step', 'steps') : null, f.scans ? plural(f.scans, 'folder', 'folders') : null].filter(Boolean).join(' and ');
+      const what = [f.n - f.scans ? plural(f.n - f.scans, 'task', 'tasks') : null, f.scans ? plural(f.scans, 'folder', 'folders') : null].filter(Boolean).join(' and ');
       const now = f.why === 'extractor' && row('extractor').found !== 'built' ? 'what it is built with is here' : NEEDS[f.why].now;
       again.push({ project: f.project, need: f.why, steps: f.n - f.scans, folders: f.scans, line: `${f.project}: ${what} failed, and ${now}.`, fix: `node bin/cut0.mjs ingest --project ${f.project} --retry-failed` });
     }
