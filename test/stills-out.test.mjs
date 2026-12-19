@@ -147,7 +147,7 @@ async function film(fn, settings = { 'vlm.cloud': true }) {
     const act = (...ops) => store.ownerFinish(store.ownerBegin(ops));
     const set = (name, value) => act({ op: 'setting', project: 'ferry', name, value });
     for (const [k, v] of Object.entries(settings)) set(k, v);
-    const ask = (asset, opts = {}) => analyseAssetVlm({ store, project: 'ferry', assetId: asset, file: W.clips[asset].file, backend: 'cloud', workDir: dir, force: true, waitMs: 1, agentCommand: W.agent, ...opts });
+    const ask = (asset, opts = {}) => analyseAssetVlm({ store, project: 'ferry', assetId: asset, file: W.clips[asset].file, backend: 'cloud', workDir: dir, force: true, waitMs: 1, agent: { command: W.agent }, ...opts });
     await fn({ store, act, set, ask, sent: () => stillsSent(store, 'ferry'), dir });
     assert.equal(store.verifyChain().ok, true);
     assert.deepEqual(store.rebuildViews().changed, []);
@@ -289,11 +289,12 @@ test('a test that names no agent program and no address for the API starts nothi
   globalThis.fetch = async (url) => { fetched.push(String(url)); throw new Error('no test asks the network'); };
   try {
     await film(async ({ ask, sent }) => {
-      for (const agentCommand of [null, [], ['']]) await assert.rejects(() => ask(MARKED, { agentCommand }), /named no agent program/);
+      for (const agent of [null, { command: null }, { command: [] }]) await assert.rejects(() => ask(MARKED, { agent }), /starts no agent here/);
       await assert.rejects(() => ask(MARKED, { callCloud: (o) => callAnthropicVision({ ...o, apiKey: 'a-made-up-key-for-the-test' }) }), /named no address for the API/);
       assert.deepEqual([fetched, W.got, started(), fs.existsSync(path.join(W.dir, 'trap')), sent().stills], [[], [], [], false, 0]);
     });
   } finally { globalThis.fetch = real; }
+  // A test daemon has no agent program unless the test names one, so its passes send nothing either.
   const d = await startTestDaemon('stills-door', { claudeProjects: path.join(W.dir, 'no-chats') });
   try {
     addClips(d.store, 'ferry');
@@ -302,7 +303,8 @@ test('a test that names no agent program and no address for the API starts nothi
       const j = d.store.enqueueJob({ project: 'ferry', ref, kind, data: { backend: 'cloud', pass: 'clip', force: true, ...data } });
       d.ingest.wake?.();
       await waitFor(() => d.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE extractor = 'cut0.vlm-sent' AND json_extract(params, '$.failed') IS NOT NULL").get().n >= (kind === 'vlm' ? 1 : 2));
-      assert.notEqual(d.store.getJob(j.id)?.status, 'done');
+      const job = await waitFor(() => { const x = d.store.getJob(j.id); return x && !['queued', 'running'].includes(x.status) && x; });
+      assert.match(kind === 'vlm' ? job.status : JSON.stringify(job), kind === 'vlm' ? /^(failed|retry)/ : /0 done, 0 skipped \(0 already done\), 1 failed/);
     }
     assert.deepEqual([W.got, started(), fs.existsSync(path.join(W.dir, 'trap')), (await boardGet(d, '/api/board/stills-sent?project=ferry')).json.stills], [[], [], false, 0]);
   } finally { await d.stop(); }

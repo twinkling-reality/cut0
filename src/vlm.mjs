@@ -21,6 +21,7 @@ import { ffmpeg, inputOf, nicedCmd } from './media.mjs';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
+import { agentCommand, trialOf } from './agent-program.mjs';
 import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
 import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered, sendFailed, stillsLimits, stillsSpentUsd, within } from './stills-sent.mjs';
 
@@ -288,25 +289,22 @@ const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNRE
 const OTHER_PROVIDER = 'another provider';
 const failed = (message, { why, left, cost_usd = null, most_usd = null, again = false }) => Object.assign(new Error(message), { why, left, cost_usd, most_usd, again });
 
-const underTest = () => process.env.NODE_TEST_CONTEXT !== undefined;
-const unnamed = (what) => failed(`A test named no ${what}, and cut0 never takes the real one in a test`, { why: 'none named in a test', left: false });
-function programOf(command) {
-  if (Array.isArray(command) && typeof command[0] === 'string' && command[0]) return command;
-  if (underTest()) throw unnamed('agent program');
-  return ['claude'];
-}
+// The program that is asked where there is no key for the API, and the key, are those cut0 was started with,
+// as for its runs (agent-program.mjs): none in a trial that names none, so no test spends the money of
+// whoever runs it. A test that gives a key names its own address for the API too.
+const programOf = (agent) => { try { return agentCommand(agent); } catch (e) { throw failed(e.message, { why: 'no agent program', left: false }); } };
 
-export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, apiKey = process.env.ANTHROPIC_API_KEY ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, apiUrl = null, managedSettings = MANAGED_SETTINGS, command = null }) {
+export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
   if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
   const content = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
   content.push({ type: 'text', text: prompt });
   return typeof apiKey === 'string' && apiKey.trim().length > 10
     ? askAnthropic({ content, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl })
-    : askClaudeCode({ content, model, timeoutMs, before, managedSettings, program: programOf(command) });
+    : askClaudeCode({ content, model, timeoutMs, before, managedSettings, program: programOf(agent) });
 }
 
 async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
-  if (!apiUrl && underTest()) throw unnamed('address for the API');
+  if (!apiUrl && trialOf()) throw failed('A test named no address for the API, and cut0 never takes the real one in a test', { why: 'none named in a test', left: false });
   const body = JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.1, messages: [{ role: 'user', content }] });
   // A still is at most STILL_TOKENS, and a token of text is a byte or more.
   const words = Buffer.byteLength(content.at(-1).text) + 100;
@@ -615,7 +613,7 @@ export async function analyseAssetVlm({
   localServerUrl = null,
   force = false,
   callCloud = callAnthropicVision,
-  agentCommand = null,
+  agent = null,
   callLocal = callLocalQwenVlm,
   waitMs = 1500,
 }) {
@@ -793,7 +791,7 @@ export async function analyseAssetVlm({
       let res = null;
       let segs;
       try {
-        res = await callCloud({ frames, prompt, model: VLM_CLOUD_MODEL, before, command: agentCommand });
+        res = await callCloud({ frames, prompt, model: VLM_CLOUD_MODEL, before, agent });
         segs = segmentsOf(res);
       } catch (e) {
         const known = res ?? e;
