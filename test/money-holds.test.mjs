@@ -75,6 +75,16 @@ test('a run stopped on its way says that its cost is not known, and is in no fig
   assert.deepEqual([now.not_known, now.so_far], [before.not_known + 1, before.so_far]);
 });
 
+test('a run stopped before its program said a word has cost nothing, and fills no limit', async () => {
+  const before = await cost();
+  const run = await started({ mode: 'ask', text: script('mute', [{ stub: 'hang' }]) });
+  await waitFor(() => fs.existsSync(path.join(scripts, 'mute.witness.json')));
+  await owner('run/stop', { run });
+  const v = await ended(run);
+  assert.deepEqual([v.status, v.cost_usd, v.cost_known ?? true, v.steps.at(-1).line], ['stopped', 0, true, 'Stopped by the owner']);
+  assert.equal((await cost()).not_known, before.not_known);
+});
+
 test('a plan agreed to from two windows at once is agreed to once, in the record too', async () => {
   const text = script('twice.plan', [init, result('Trim the first clip', 0.5)]);
   script('twice', [init, { stub: 'sleep', ms: 300 }, result('Made nothing.', 1)]);

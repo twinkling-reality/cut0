@@ -258,7 +258,8 @@ export function attachStdoutReader(child, run, { onLine, onOverflow }) {
     },
     shouldStop: () => run.finished || !!run.ending,
   });
-  child.stdout.on('data', (buf) => reader.push(buf));
+  // heard: it said anything at all, also after it was told to stop, so it had begun.
+  child.stdout.on('data', (buf) => { run.heard = true; reader.push(buf); });
   child.stdout.on('end', () => reader.end());
   return reader;
 }

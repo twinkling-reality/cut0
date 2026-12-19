@@ -103,7 +103,8 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
 - Each phase gets `--max-budget-usd` with what is left: the limit, less what the plan reported
   (`cost_usd`), rounded down to a cent. With nothing left the go is refused (409, field `cost_max_usd`),
   nothing starts, and the plan still waits. A higher limit for that run goes with the go.
-- A phase that did not say what it cost counts as all it was given. A plan like that leaves nothing of
+- A phase that did not say what it cost counts as all it was given, unless its program ended before it
+  said anything at all, which costs nothing. A plan like that leaves nothing of
   the run's limit, so the change starts only with a higher one.
 - Once a passkey is enrolled, `POST /api/owner/run` takes no `cost_max_usd` above the project's limit (401,
   code `passkey-required`): the session alone would raise it. The acts `run_go` and `run_again` are signed.

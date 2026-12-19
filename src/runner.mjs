@@ -571,7 +571,10 @@ export function createRunner({
   }
 
   // What the run has cost, its plan and this phase, or null when the program did not say it of both.
-  const spentOf = (run) => (typeof run.result?.cost === 'number' && run.spentKnown ? roundUsd(run.spentUsd + run.result.cost) : null);
+  // A program says first that it has begun, before it asks its model anything: one that was stopped, or
+  // fell over, before its first word has cost nothing.
+  const costOfPhase = (run) => run.result?.cost ?? (run.heard ? null : 0);
+  const spentOf = (run) => (typeof costOfPhase(run) === 'number' && run.spentKnown ? roundUsd(run.spentUsd + costOfPhase(run)) : null);
 
   async function finish(run, { code = null, signal = null } = {}) {
     if (run.finished) return;
@@ -709,7 +712,7 @@ export function createRunner({
       ...(criticReport ? { critic_held: status === 'held', ...(criticReport.reason ? { critic_reason: criticReport.reason } : {}), critic: { verdict: criticReport.verdict, held_versions: criticReport.held_versions, passed_versions: criticReport.passed_versions, reason: criticReport.reason } } : {}),
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
-      exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: run.result?.cost ?? null, spent_usd: spentOf(run), ...(run.spentKnown ? {} : { plan_counts_usd: run.spentUsd }), limit_usd: run.limitUsd, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
+      exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: costOfPhase(run), spent_usd: spentOf(run), ...(run.spentKnown ? {} : { plan_counts_usd: run.spentUsd }), limit_usd: run.limitUsd, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
       denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, models: run.models, ...(turn ? { api_status: turn.status ?? null } : {}), ...(stderr ? { stderr } : {}),
     }, { key: `${run.id}:end`, ms: phaseMs });
     log(`run ${run.id} ${status}: ${line}`);
