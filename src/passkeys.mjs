@@ -143,6 +143,8 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
   const signInAttempts = [];
   const SIGNIN_WINDOW_MS = 60 * 1000;
   const SIGNIN_MAX_PER_MIN = 30;
+  // Sign-ins begun in the last minute: a begin needs no session, and each is kept until it expires.
+  const signInsBegun = [];
   const st = emptyState();
   const readEvent = store.db.prepare('SELECT id, time, kind, payload FROM events WHERE id = ?');
   if (!store.hasPasskey || store.hasPasskey()) {
@@ -272,6 +274,11 @@ export function createPasskeys({ store, origin, now = () => Date.now(), ttlMs = 
     if (signInAttempts.length >= SIGNIN_MAX_PER_MIN) {
       throw refuse('passkey', 'too many passkey sign-in attempts in the last minute: try again shortly.', 429);
     }
+    while (signInsBegun.length && t - signInsBegun[0] >= SIGNIN_WINDOW_MS) signInsBegun.shift();
+    if (signInsBegun.length >= SIGNIN_MAX_PER_MIN) {
+      throw refuse('passkey', 'too many passkey sign-ins were begun in the last minute: try again in a minute, or open the board from the link node bin/cut0.mjs board-link prints.', 429);
+    }
+    signInsBegun.push(t);
     const bytes = crypto.randomBytes(32);
     const key = pending.issue({ purpose: 'signin', challenge: bytes });
     return {

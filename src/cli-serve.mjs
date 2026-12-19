@@ -4,6 +4,7 @@
 // Under launchd (the agent file sets SERVICE_ENV, in cli-said.mjs) nobody reads a terminal, and
 // launchd starts again whatever ends with another code than 0 (launchd.plist(5), KeepAlive with
 // SuccessfulExit false). So there a start that cannot work is said once in the log and ends with 0,
+import { logText } from './log-text.mjs';
 import { beforeStart, whyNotStarted, NOT_STARTED, WAITING } from './cli-said.mjs';
 import { folderHolder, inUseLine, letGoAll, soonOver } from './folder-lock.mjs';
 
@@ -11,7 +12,7 @@ export const WAIT_MS = 10 * 60 * 1000;
 const WAITS = [1000, 2000, 5000, 10000, 20000, 30000];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const stamp = (line) => `${new Date().toISOString()} ${line}`;
+const stamp = (line) => `${new Date().toISOString()} ${logText(line)}`;
 // SQLite's own numbers: busy, locked, and a disk that is full or gave an error for now.
 const PASSES = new Set([5, 6, 10, 13]);
 

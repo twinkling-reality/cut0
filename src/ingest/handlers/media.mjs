@@ -101,7 +101,7 @@ export function createMediaHandlers(ctx) {
         failed++;
         const { why, error, saw } = await explain(e, { file });
         if (left.length < NAMES_MAX) left.push({ name: path.relative(folder, file), why, ...(saw ? { saw } : {}), ...(why === 'other' ? { said: error } : {}) });
-        log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
+        log(`scan: ${JSON.stringify(path.basename(file))}: ${e.message.split('\n')[0]}`);
       }
     }
     if (files.length) report(1, undefined, { done: files.length, total: files.length });

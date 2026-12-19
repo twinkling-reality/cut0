@@ -20,6 +20,8 @@ with mode 700 and every file in it 600. It holds:
 - `cut0.db.replaced-<time>`, with its `-wal` and `-shm` files when it had them: a database that
   [`cut0 restore`](cli.md#restore) put a backup in the place of. cut0 never reads or deletes it.
 - `daemon.log`, when started with `scripts/dev.zsh` or as a [service](../how-to/start-at-login.md).
+  Every line cut0 writes there starts with the time; what stands in from the edge belongs to the line
+  above it. A line break or a character that shows nothing in a file's name is spelled out.
   Past 10 MB it becomes `daemon.log.1` and begins again; `daemon.log.2` and `.3` are the ones before,
   and older ones go.
 

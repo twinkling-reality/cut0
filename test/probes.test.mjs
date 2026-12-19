@@ -52,7 +52,9 @@ test('1: owner routes need the session the board got from a one-time code; owner
   assert.ok(code && code.length >= 20);
   const first = await request(`http://127.0.0.1:${d.port}/api/session`, { method: 'POST', body: { code }, headers: forged(d) });
   assert.equal(first.status, 200, first.text);
-  assert.equal(first.json.session, d.ownerSession);
+  // The session is in the cookie, which no page script can read, and in no reply's body.
+  assert.ok(!first.text.includes(d.ownerSession));
+  assert.match(String(first.headers['set-cookie']), /HttpOnly; SameSite=Strict/);
   const again = await request(`http://127.0.0.1:${d.port}/api/session`, { method: 'POST', body: { code }, headers: forged(d) });
   assert.equal(again.status, 403);
   // The secret lives outside the data folder, mode 600.

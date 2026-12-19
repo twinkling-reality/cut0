@@ -19,6 +19,7 @@ import { quoted } from './doctor-probes.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { sameText as same, keyRefusal } from './own-keys.mjs';
+import { logText } from './log-text.mjs';
 import { proofFor, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
@@ -220,7 +221,7 @@ async function start(opts, hold) {
   if (!there) await hold(realData);
   // A key cut0 keeps secret is blanked in every log line, an error's included (see activity.mjs).
   let unsecret = (t) => t;
-  const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a.map((x) => (typeof x === 'string' ? unsecret(x) : x instanceof Error ? unsecret(x.stack ?? String(x)) : x)));
+  const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString(), ...a.map((x) => (typeof x === 'string' ? logText(unsecret(x)) : x instanceof Error ? logText(unsecret(x.stack ?? String(x))) : x)));
   // By default each job sets its own QoS (utility for proxies, background for analysis); qos
   // "background", "utility" or null sets one level for all of them.
   setQos(opts.qos === undefined ? 'tier' : opts.qos);
@@ -659,8 +660,8 @@ async function start(opts, hold) {
         const body = await readJson(req);
         if (!same(body.code, code)) return sendJson(res, 403, { error: 'bad code', line: 'That board link was used already or is wrong. Open the newest one: cut0 board-link prints it.' });
         newCode();
+        // The session goes in the cookie alone, where no page script can read it.
         return sendJson(res, 200, {
-          session,
           signed_in: true,
           line: 'Session cookie set (HttpOnly, SameSite=Strict, localhost only); X-Cut0-Session also accepted.',
         }, { 'set-cookie': sessionCookieHeader() });

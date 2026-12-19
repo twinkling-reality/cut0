@@ -48,6 +48,7 @@ test('HttpOnly cookie survives reload, second tab, and daemon restart, and passk
     assert.equal(open.status, 200, open.text);
     const cookie = cookiePairOf(open);
     const secret1 = d.ownerSession;
+    assert.ok(!open.text.includes(secret1), 'the link never gives page script the session either');
 
     // Cookie alone (NO X-Cut0-Session header!) authenticates reloads / second tabs on board reads.
     const st1 = await request(`http://127.0.0.1:${port}/api/session/status`, { headers: { ...forged(d), cookie } });

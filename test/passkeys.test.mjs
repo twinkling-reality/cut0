@@ -364,6 +364,21 @@ function offline(name) {
   return { store, pk, clock, origin, auth, sign, codes: enrolled.recovery_codes };
 }
 
+test('sign-ins begun are counted: so many a minute, then none until it has passed, and one begun in time still finishes', () => {
+  const o = offline('passkey-signins');
+  const first = o.pk.signInBegin();
+  let more = 0;
+  assert.throws(() => { for (; more < 1000; more++) o.pk.signInBegin(); }, (e) => e.status === 429 && /too many passkey sign-ins were begun in the last minute/.test(e.message) && /board-link/.test(e.message));
+  assert.ok(more >= 10 && more < 60, `${more} more were begun`);
+  // The owner's own, begun before another program used up the minute.
+  assert.equal(o.pk.signInFinish({ assertion: o.auth.assert({ challenge: first.publicKey.challenge, origin: o.origin }) }).ok, true);
+  o.clock.t += 59_000;
+  assert.throws(() => o.pk.signInBegin(), (e) => e.status === 429);
+  o.clock.t += 1_000;
+  assert.ok(o.pk.signInBegin().challenge);
+  o.store.close();
+});
+
 test('two enrolments begun at once: the first to finish enrols, the other is refused', () => {
   const store = openStore(path.join(tmpDir('passkey-race'), 'cut0.db'));
   const origin = 'http://localhost:4769';

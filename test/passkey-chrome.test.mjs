@@ -19,12 +19,12 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 // the browser's WebAuthn call and finish. Never a hook in the page itself.
 const FLOWS = `(() => {
   const post = async (path, body) => {
-    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', ...(window.session ? { 'x-cut0-session': window.session } : {}) }, body: JSON.stringify(body) });
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
   };
   const call = async (fn) => { try { return { cred: (await fn()).toJSON() }; } catch (e) { return { client: e.name + ': ' + e.message }; } };
   window.flows = {
-    async session(code) { const r = await post('/api/session', { code }); window.session = r.body.session; return r.status; },
+    async session(code) { return (await post('/api/session', { code })).status; },
     post,
     async register(grant) {
       const begin = await post('/api/owner/passkey/begin', grant);

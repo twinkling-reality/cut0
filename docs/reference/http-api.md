@@ -7,8 +7,9 @@ board's (`http://localhost:<port>`) gets 403.
 There are three kinds of caller:
 
 - **Agents and the lead**, with a bearer token: `Authorization: Bearer <token>`.
-- **The board page**, on `http://localhost:<port>`, with the owner's session in the
-  `X-Cut0-Session` header. Requests without it get 401.
+- **The board page**, on `http://localhost:<port>`, with the owner's session in its
+  cookie. Requests without it get 401. A program that reads the key folder may send it in the
+  `X-Cut0-Session` header instead.
 - **Media requests** from the board, signed with the owner's session.
 
 Errors are JSON. A refusal says which field to fix and how, in `line` or in its fields. JSON
@@ -53,12 +54,14 @@ unused one.
 
 | Route | What it does |
 | --- | --- |
-| `POST /api/session` | `{code}` from the board page: trades the one-time code for the session secret (persisted in `keys/session` across restarts) and sets a host-only `HttpOnly; SameSite=Strict; Path=/` cookie (`cut0_session_<port>`) so reloads, extra tabs, and restarts stay signed in. Also returns `{session, signed_in}` for `X-Cut0-Session` compatibility. A used or wrong code gets 403. |
+| `POST /api/session` | `{code}` from the board page: trades the one-time code for the session secret (persisted in `keys/session` across restarts) and sets a host-only `HttpOnly; SameSite=Strict; Path=/` cookie (`cut0_session_<port>`) so reloads, extra tabs, and restarts stay signed in. Returns `{signed_in, line}`: the secret itself is in the cookie alone, which no page script can read. A used or wrong code gets 403. |
 | `GET /api/session/status` | Board origin only (no session required): `{signed_in, passkey_enrolled, can_passkey_signin, cookie}` so the first page knows whether an `HttpOnly` cookie session is already active or passkey sign-in is available. |
 | `POST /api/session/passkey/begin`, `POST /api/session/passkey/finish` | Board origin only (no session required): WebAuthn passkey sign-in when no session cookie exists. `finish` verifies the assertion and sets the `HttpOnly; SameSite=Strict; Path=/` cookie without exposing the raw session secret to page scripts. Owner writes still require a passkey assertion. |
 | `POST /api/session/logout` | Board origin only: clears the session cookie; optional `{rotate: true}` (when authenticated) rotates the persisted session secret. |
 
-The page keeps the secret in memory and sends it with every board and owner request.
+The browser sends the cookie with every board and owner request; the page never holds the secret. Thirty
+passkey sign-ins may be begun in a minute, and thirty may fail; past that the answer is 429 until the
+minute has passed.
 
 ## Owner routes (`POST`, board origin, session)
 
