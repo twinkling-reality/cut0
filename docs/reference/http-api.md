@@ -41,11 +41,15 @@ Any program can listen on a port and say it is cut0. So before the `cut0` comman
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/proof?n=<32 random bytes, base64url>` | `{proof}`: the HMAC-SHA256, in base64url, of `cut0 lead`, `n`, the address and the port the request came in on (`127.0.0.1` or `::1`), each on its own line, keyed with the lead's token itself (the log keeps only its SHA-256, which does not answer the question). 400 for another `n`. Needs no token and tells nothing else. |
+| `GET /api/proof?n=<32 random bytes, base64url>` | `{proof}`: the HMAC-SHA256, in base64url, of `cut0 lead`, `n`, the address (`127.0.0.1` or `::1`) and port the request came in on, and the address and port it came from, each on its own line, keyed with the lead's token itself (the log keeps only its SHA-256, which does not answer the question). 400 for another `n`. Needs no token and tells nothing else. |
 
 The command works out the same value from the token in its file and compares the two in constant time. Only
 then, and on the same connection, does it send the token. A program that passes the question on to the
-real cut0 gets an answer for that one's address and port, not for its own.
+real cut0, whenever that one starts, gets an answer for another connection than its own.
+
+cut0 reads `lead.token` at its start. Without the file it makes a new token and writes it there, and the
+old one is worth nothing. When the file is moved while cut0 runs, cut0 goes on with the token it read, the
+command has none to send and says so, and a stop and a start make a new one.
 
 ## The owner's session
 

@@ -3,6 +3,13 @@
 // Any program can listen on a port of this Mac and say it is cut0. So before the command line sends
 // the key in lead.token, it asks what answers to show that it knows that key already, and sends
 // nothing of it: GET QUESTION with a random number. cut0 answers with an HMAC-SHA256 over the number
+// and both ends of the connection it was asked on, keyed with the key itself, which it reads from
+// lead.token when it starts. Its log keeps only the key's SHA-256, and that answers nothing here: a
+// copy of the log, or a text that was kept as its hash, does not bring the key out. A program that
+// passes the question on to the real cut0, at any address or port and at any time, asks it on another
+// connection, so the answer is not one for its own: no two connections open at once have the same two
+// ends. The key then goes out on that same connection, so nothing that takes the port in between gets
+// it.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { sameText } from './own-keys.mjs';
@@ -15,9 +22,10 @@ const ANSWER_MS = 15000;
 
 // cut0's answer to the question: the proof for the connection it came in on, or null when the number
 // is not one the command line sends.
-export function proofFor(leadToken, number, { localAddress, localPort }) {
+// ends: the two ends of that connection as cut0 sees them, which is its socket.
+export function proofFor(leadToken, number, { localAddress, localPort, remoteAddress, remotePort }) {
   if (!NUMBER.test(number ?? '')) return null;
-  return crypto.createHmac('sha256', leadToken).update(`cut0 lead\n${number}\n${localAddress}\n${localPort}`).digest('base64url');
+  return crypto.createHmac('sha256', leadToken).update(`cut0 lead\n${number}\n${localAddress}\n${localPort}\n${remoteAddress}\n${remotePort}`).digest('base64url');
 }
 
 const fault = (code) => Object.assign(new Error(code), { code });
@@ -66,8 +74,9 @@ export async function askAsLead(api, key, { method = 'GET', route, body } = {}) 
     if (asked.status === 401 && /realm="cut0"/.test(asked.headers['www-authenticate'] ?? '')) return { why: 'older' };
     const proof = asked.status === 200 ? parsed(asked.text)?.proof : null;
     if (typeof proof !== 'string') return { why: 'other' };
-    const localAddress = asked.socket.remoteAddress;
-    if (!LOOPBACK[url.hostname].includes(localAddress) || !sameText(proof, proofFor(key, number, { localAddress, localPort: at.port }))) return { why: 'unknown' };
+    const mine = asked.socket;
+    const ends = { localAddress: mine.remoteAddress, localPort: mine.remotePort, remoteAddress: mine.localAddress, remotePort: mine.localPort };
+    if (!LOOPBACK[url.hostname].includes(ends.localAddress) || ends.localPort !== at.port || !sameText(proof, proofFor(key, number, ends))) return { why: 'unknown' };
     const r = await one(agent, at, {
       method, path: route, on: asked.socket, body: body === undefined ? undefined : JSON.stringify(body),
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },

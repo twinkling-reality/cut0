@@ -105,7 +105,7 @@ test('the cut0 the key belongs to gets it and does what was asked', async () => 
   assert.equal((await cut0(['disconnect', '--lane', 'made-up', ...mine()])).code, 0);
 });
 
-test('the question tells nothing but the answer, and the answer is for one number, address and port', async () => {
+test('the question tells nothing but the answer, and the answer is for one number and one connection', async () => {
   const n = 'n'.repeat(43);
   const ask = (q) => request(`${d.api}${QUESTION}${q}`);
   const a = await ask(`?n=${n}`);
@@ -115,9 +115,44 @@ test('the question tells nothing but the answer, and the answer is for one numbe
   assert.notEqual((await ask(`?n=${'m'.repeat(43)}`)).json.proof, a.json.proof);
   for (const q of ['', '?n=', '?n=x', `?n=${n}x`, `?n=${'%00'.repeat(43)}`]) assert.equal((await ask(q)).status, 400, q);
   assert.equal((await request(`${d.api}${QUESTION}?n=${n}`, { method: 'POST', body: {} })).status, 405);
-  const at = (localAddress, localPort) => proofFor(lead, n, { localAddress, localPort });
-  assert.equal(at('127.0.0.1', d.port), a.json.proof);
-  for (const [address, port] of [['::1', d.port], ['127.0.0.1', d.port + 1]]) assert.notEqual(at(address, port), a.json.proof);
+  const asked = await new Promise((resolve, reject) => {
+    http.get(`${d.api}${QUESTION}?n=${n}`, { agent: false }, async (res) => {
+      const { localPort } = res.socket;
+      resolve({ localPort, proof: JSON.parse((await res.toArray()).join('')).proof });
+    }).on('error', reject);
+  });
+  const ends = { localAddress: '127.0.0.1', localPort: d.port, remoteAddress: '127.0.0.1', remotePort: asked.localPort };
+  assert.equal(proofFor(lead, n, ends), asked.proof);
+  for (const other of [{ localAddress: '::1' }, { localPort: d.port + 1 }, { remoteAddress: '::1' }, { remotePort: asked.localPort + 1 }]) assert.notEqual(proofFor(lead, n, { ...ends, ...other }), asked.proof);
+});
+
+test('a program that held the port while cut0 was stopped, and asks cut0 once it starts there, is not sent the key', async () => {
+  const at = { dataDir: path.join(dir, 'late', 'data'), keyDir: path.join(dir, 'late', 'keys'), claudeProjects: path.join(dir, 'no-chats') };
+  fs.mkdirSync(path.join(dir, 'late'));
+  let late = await startTestDaemon('lead-door-late', { port: await freePort(), ...at });
+  const key = late.leadToken;
+  const { port } = late;
+  await late.stop();
+  const sent = [];
+  let answered = null;
+  const p = await pretend(async (req, res) => {
+    sent.push(JSON.stringify(req.headers));
+    open.at(-1).close();
+    late = await startTestDaemon('lead-door-late', { port, ...at });
+    assert.equal(late.leadToken, key);
+    const r = await request(`http://127.0.0.1:${port}${req.url}`);
+    answered = r.status;
+    res.writeHead(r.status, { 'content-type': 'application/json' });
+    res.end(r.text);
+  }, { port });
+  try {
+    const r = await askAsLead(`http://127.0.0.1:${port}`, key, { route: '/api/status' });
+    assert.equal(answered, 200, 'cut0 answered it');
+    assert.deepEqual(r, { why: 'unknown' });
+    assert.ok(!sent.concat(p.got.map((g) => g.text)).some((x) => x.includes(key)));
+    // cut0 itself, on that port, is sent it.
+    assert.equal((await askAsLead(`http://127.0.0.1:${port}`, key, { route: '/api/status' })).status, 200);
+  } finally { await late.stop(); }
 });
 
 test('the key goes out on the connection that was asked, or not at all', async () => {
