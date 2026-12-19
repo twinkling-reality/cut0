@@ -14,6 +14,7 @@ import { LEVELS, placementOf, reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { eventClass } from '../private-source.mjs';
 import { notJustNow } from '../sqlite-safe.mjs';
+import { faultAt } from './left-out.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
@@ -108,8 +109,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       if (notJustNow(e)) throw e;
       if (leftOut.has(event)) return;
       leftOut.add(event);
-      const at = /^ {4}at .*?([\w-]+\.mjs:\d+):\d+\)?$/m.exec(e?.stack ?? '')?.[1];
-      log(`${lane} was not told of event ${event} (${kind}): it could not be read (${e?.name ?? 'fault'}${at ? ` at ${at}` : ''}). The rest is told.`);
+      log(`${lane} was not told of event ${event} (${kind}): it could not be read (${faultAt(e)}). The rest is told.`);
     }
   }
 

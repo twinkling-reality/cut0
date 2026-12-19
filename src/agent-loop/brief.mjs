@@ -6,7 +6,6 @@ import { FILM } from '../scenes.mjs';
 import { MEASURES, KEPT, checkWordsClass } from '../learning.mjs';
 import { keepsOf } from '../keeps.mjs';
 import { filmSaid } from '../presence.mjs';
-import { Refusal } from '../refusal.mjs';
 import { versionPicked } from './news.mjs';
 import { MOST_TITLE, clock, plural, round2, safeWords } from './words.mjs';
 
@@ -27,7 +26,7 @@ function within(lines, words) {
   return lines.slice(0, n);
 }
 
-export function createBrief({ store, graph, follows, news, carries }) {
+export function createBrief({ store, graph, follows, news, carries, aside }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const keeps = keepsOf(store);
@@ -85,7 +84,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
   }
 
   function counted(project, reader, scenes) {
-    try { return filmSaid(store, project, reader, { safe: plain, scenes }); } catch (e) { if (e instanceof Refusal) return []; throw e; }
+    return aside(project, 'Who and what is seen', () => filmSaid(store, project, reader, { safe: plain, scenes })) ?? [];
   }
 
   // { text, told }: told, the owner's decisions it puts in words ({ ref, event }).

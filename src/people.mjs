@@ -59,7 +59,7 @@ function facesFound(store, project, ctx, { extractor = null } = {}) {
       const t = Number(frame?.t ?? 0);
       if (!Number.isFinite(t)) continue;
       if (Array.isArray(hold) && overlaps(Math.max(0, t - HOLD_PAD_S), t + HOLD_PAD_S, hold)) continue;
-      (Array.isArray(frame.faces) ? frame.faces : []).forEach((f, i) => {
+      (Array.isArray(frame?.faces) ? frame.faces : []).forEach((f, i) => {
         if (source === FINER && ((typeof f?.det_score === 'number' && f.det_score < AURAFACE_MIN_DET_SCORE) || (Array.isArray(f?.box) && f.box[3] < AURAFACE_MIN_BOX_H))) return;
         const vec = decodeFacePrint(f);
         if (vec) detections.push({ asset, t: still ? 0 : t, is_still: still, face_index: i, box: Array.isArray(f.box) ? f.box : null, capture_quality: Number.isFinite(f.capture_quality) ? f.capture_quality : null, vec });

@@ -100,3 +100,42 @@ test('what is wrong comes first: what is counted waits for the next answer when 
     assert.doesNotMatch(await hear('end'), /Counted in/, 'once');
   } finally { await m.d.stop(); }
 });
+
+test('what cannot be read in the footage of a film leaves out its own line, not the answer of a chat, and the log names the film once', async () => {
+  const say = console.log;
+  const logged = [];
+  console.log = (...a) => { logged.push(a.join(' ')); };
+  const m = await madeFilm('told-odd', { parts: ['Opening'], quiet: false });
+  try {
+    await m.owned('setting', { name: 'vision.faces', value: true });
+    const run = m.d.store.startRun(extractorActor('vision', 'vision', '1'), P, { asset: CLIPS.boat, params: {} });
+    m.d.store.observe(run, [{ name: 'vision.faces_reid', value: { frames: [null, { t: 0.5, faces: [null] }] } }]);
+    const c = await m.chat();
+    const all = async (name) => {
+      await m.hear(c.token, 'session_brief', S);
+      m.write(name, m.cut(['boat', 0, 4], ['lamp', 0, 4], ['boat', 0, 4]));
+      await m.look();
+      return [await m.hear(c.token, 'session_brief', { session: `new-${name}` }), await m.hear(c.token, 'version_faults', { ...S, at: 'end', cwd: m.work })];
+    };
+    assert.match((await all('opening-v1'))[1], /^- Shown twice: /m, 'an empty entry is no fault');
+    assert.deepEqual(logged.filter((l) => l.includes('could not be read')), []);
+    // Whatever else those reads may fail at, in words that repeat what is there.
+    const { settingOf } = m.d.store;
+    m.d.store.settingOf = (...a) => {
+      const of = {};
+      Error.captureStackTrace(of);
+      return /presence\.mjs|continuity/.test(of.stack) ? JSON.parse('The heron stays') : settingOf(...a);
+    };
+    for (const name of ['opening-v2', 'opening-v3']) {
+      const [brief, faults] = await all(name);
+      assert.match(brief, /^cut0 keeps the record of this film/);
+      assert.match(faults, /preview movie/);
+      assert.match(faults, /ready to (look at|compare)/);
+      assert.doesNotMatch(`${brief}${faults}`, /Shown twice|Counted in|heron/);
+    }
+    const lines = logged.filter((l) => l.includes('could not be read'));
+    const what = lines.map((l) => /(Wh[^:]*) of the film harbour could not be read \(SyntaxError at [\w-]+\.mjs:\d+\): chats are not told of it\. The rest is told\.$/.exec(l)?.[1]);
+    assert.deepEqual(what.sort(), ['What the checks find in a version', 'Who and what is seen', 'Who and what stands out in a version'], lines.join('\n'));
+    assert.doesNotMatch(logged.join('\n'), /heron/);
+  } finally { console.log = say; await m.d.stop(); }
+});

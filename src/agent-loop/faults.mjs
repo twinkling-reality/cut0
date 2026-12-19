@@ -34,7 +34,7 @@ const bySame = {
   join_level_jump: (a, b) => a.from_asset === b.from_asset && a.to_asset === b.to_asset && a.delta_lu * b.delta_lu > 0,
 };
 
-export function createFaults({ store, graph, follows, news, carries }) {
+export function createFaults({ store, graph, follows, news, carries, aside }) {
   const { plain, quoted } = safeWords(carries);
   const q = { check: store.db.prepare('SELECT * FROM checks WHERE id = ?') };
   const results = versionResultsOf(store);
@@ -56,7 +56,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
   // What the checks of the film find in a version (continuity.mjs), as a lane may read it: by check, only
   // what the version before did not have already (then; none to say all). Null when it may not read it.
   function found(project, b, reader, then) {
-    const read = (branch, as) => { try { return continuityOf(store, project, { version: branch, reader: as }); } catch (e) { if (!(e instanceof Refusal)) throw e; return null; } };
+    const read = (branch, as) => aside(project, 'What the checks find in a version', () => continuityOf(store, project, { version: branch, reader: as }));
     const fresh = (as, shown = () => true) => {
       const now = read(b.id, as);
       if (!now) return null;
@@ -66,7 +66,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
     const out = fresh(reader);
     // Cuts inside a word are told only when what is said is shared: else that there are some.
     if (out && !speechAllowed(reader, project, 'P')) {
-      out.unsaid = fresh(OWNER_READER, (x) => !x.word_in_s || reader.shown({ asset: x.asset, in_s: x.clip.source_in_s, out_s: x.clip.source_out_s })).mid_word_cut.length;
+      out.unsaid = fresh(OWNER_READER, (x) => !x.word_in_s || reader.shown({ asset: x.asset, in_s: x.clip.source_in_s, out_s: x.clip.source_out_s }))?.mid_word_cut.length ?? 0;
     }
     return out;
   }
@@ -153,7 +153,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
   // Who and what stands out in a version (presence.mjs): counted, no fault. Null when nothing does, or the
   // owner has it off.
   function seen(project, branch) {
-    try { return outstanding(store, project, branch, graph.reader(), { safe: plain }).map((x) => x.text).join(' ') || null; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    return aside(project, 'Who and what stands out in a version', () => outstanding(store, project, branch, graph.reader(), { safe: plain }).map((x) => x.text).join(' ')) || null;
   }
 
   function unplaced(project) {

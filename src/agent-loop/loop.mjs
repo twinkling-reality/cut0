@@ -13,6 +13,7 @@ import { Refusal, unknownFields } from '../refusal.mjs';
 import { scopeOf, writeScopeOf } from '../scene-work.mjs';
 import { createTold, agentOf } from './told.mjs';
 import { createNews } from './news.mjs';
+import { createAside } from './left-out.mjs';
 import { createFaults } from './faults.mjs';
 import { createBrief } from './brief.mjs';
 import { createWakes } from './wakes.mjs';
@@ -63,8 +64,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // right after keeps the state the next start is fast by.
   const told = store.atomic(() => createTold({ db: store.db, now }));
   const news = createNews({ store, graph, carries, log });
-  const faults = createFaults({ store, graph, follows, news, carries });
-  const brief = createBrief({ store, graph, follows, news, carries });
+  const aside = createAside(log);
+  const faults = createFaults({ store, graph, follows, news, carries, aside });
+  const brief = createBrief({ store, graph, follows, news, carries, aside });
   const hands = createHandOver({ store, told, origin, carries });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
