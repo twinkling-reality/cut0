@@ -52,28 +52,43 @@ export function goneOf(removed, broken, before, liked) {
 }
 // The kept shots this version still plays but cuts short, by the number of the shot that plays them.
 export const shorterOf = (broken) => new Map(list(broken).filter((b) => obj(b) && b.state === 'shortened' && num(b.shot) != null).map((b) => [b.shot, b]));
+// How much of a kept shot is lost, and at which end: in pieces, as hisCount.
 export function lostWords(b) {
   const [a, z] = [num(b.lost_start_s) ?? 0, num(b.lost_end_s) ?? 0];
-  return `${tenths(num(b.lost_s) ?? a + z)} at ${a && z ? 'both ends' : a ? 'its start' : 'its end'}`;
+  return [`${tenths(num(b.lost_s) ?? a + z)} `, { text: `at ${a && z ? 'both ends' : a ? 'its start' : 'its end'}`, fault: true }];
 }
 // What this version does to a locked part it is a version of: its entry when it changes something. The
 // version the part is locked as (`own`) is not one that changes it: saved again, it says so beside the
 // lock (byYou).
 export const lockBroken = (keeps, own = null) => list(keeps?.locked).find((l) => num(l?.changes) > 0 && (own === null || l.version !== own)) ?? null;
+// The worst of what a version did to what is his, in one line, and the same in fewer letters for a
+// narrow place: a kept shot gone, the locked part changed, a kept shot cut short, a liked shot gone.
+// The film says it of a version, and the version page in its top line. null when it did none of them.
+export function worstWords({ gone = 0, locked = false, shorter = 0, liked = 0 }) {
+  if (gone) return gone === 1 ? ['A kept shot is gone', 'Kept shot gone'] : [`${gone} kept shots are gone`, `${gone} kept gone`];
+  if (locked) return ['Changes a locked part', 'Not as locked'];
+  if (shorter) return shorter === 1 ? ['A kept shot is shorter', 'Kept, shorter'] : [`${shorter} kept shots are shorter`, `${shorter} kept shorter`];
+  if (liked) return liked === 1 ? ['A liked shot is gone', 'Liked shot gone'] : [`${liked} liked shots are gone`, `${liked} liked gone`];
+  return null;
+}
 export function brokeWords(keeps, own = null) {
   const broken = list(keeps?.broken);
   const gone = broken.filter((b) => b?.state === 'gone').length;
-  if (gone) return gone === 1 ? ['A kept shot is gone', 'Kept shot gone'] : [`${gone} kept shots are gone`, `${gone} kept gone`];
-  if (lockBroken(keeps, own)) return ['Changes a locked part', 'Not as locked'];
-  if (broken.length) return broken.length === 1 ? ['A kept shot is shorter', 'Kept, shorter'] : [`${broken.length} kept shots are shorter`, `${broken.length} kept shorter`];
-  return null;
+  return worstWords({ gone, locked: !!lockBroken(keeps, own), shorter: broken.length - gone });
 }
-export function lockWords(l) {
-  const [gone, fresh, moved, adjusted] = [l.removed, l.added, l.moved, l.adjusted].map((n) => num(n) ?? 0);
-  const other = Math.min(adjusted, Math.max(0, l.changes - gone - fresh - moved));
-  const how = [[gone, 'gone'], [fresh, 'new'], [moved, 'moved'], [l.changes - gone - fresh - moved - other, 'trimmed'], [other, 'shown another way']].filter(([n]) => n > 0);
-  if (how.length === 1) return `${l.changes} ${l.changes === 1 ? 'shot' : 'shots'} ${how[0][1]}`;
-  return `${l.changes} changed: ${how.map(([n, w]) => `${n} ${w}`).join(', ')}`;
+// The count of the gone or of the changed shots, with how many of them are his: "5, 1 you kept, 1
+// liked"; "1, you kept it" when every one is. In pieces, the numbers as they are and, marked `fault`,
+// the words for the first of his only: the one to look at. `changed`: a kept one among them is cut
+// short, and a liked one there is no fault. `all`: whether each of his is one of the `n`.
+export function hisCount(n, { kept = 0, liked = 0, changed = false, all = true }) {
+  const every = (k, verb) => `you ${verb} ${k === 1 ? 'it' : k === 2 ? 'both' : 'them all'}`;
+  const out = n > 0 ? [String(n)] : [];
+  const add = (number, text, fault) => out.push(`${out.length ? ', ' : ''}${number}`, fault ? { text, fault } : text);
+  if (kept && all && kept === n) { add('', every(n, 'kept'), true); return out; }
+  if (kept) add(`${kept} `, changed ? `you kept ${kept === 1 ? 'is' : 'are'} shorter` : 'you kept', true);
+  if (liked && !kept && liked === n) add('', every(n, 'liked'), !changed);
+  else if (liked) add(`${liked} `, 'liked', !kept && !changed);
+  return out;
 }
 
 // ---------- asked back ----------
@@ -95,14 +110,21 @@ function seen(l, now, called) {
 // Who gets a shot asked back, only as the reads say it, in the engine's own order (agent-asks.mjs
 // openAsksFor): the chat that made the version, when it is connected; else the one on that part;
 // `lane`: the chat the ask is for (null for a version read from a folder). `around`: that part and
-export function receiverOf({ lane = null, around = [], lanes = [], project, names = new Map(), now = Date.now() }) {
+// the ones around it. `nameOf`: a chat's name as the page says it, by its lane, or null.
+export function receiverOf({ lane = null, around = [], lanes = [], project, nameOf = () => null, now = Date.now() }) {
   const all = list(lanes).filter((l) => l && typeof l.lane === 'string');
-  if (lane && all.some((l) => l.lane === lane && seen(l, now))) return { kind: 'maker', name: names.get(lane) ?? 'the agent that made it' };
+  if (lane && all.some((l) => l.lane === lane && seen(l, now))) return { kind: 'maker', name: nameOf(lane) ?? 'the agent that made it' };
   const free = all.filter((l) => !RUN.test(l.lane) && !(Array.isArray(l.scopes) && !l.scopes.includes('read')) && !(l.budget?.project && l.budget.project !== project));
   const on = free.find((l) => seen(l, now) && l.work?.project === project && around.includes(l.work.scene));
-  if (on) return { kind: 'part', name: names.get(on.lane) ?? 'the agent on this part' };
+  if (on) return { kind: 'part', name: nameOf(on.lane) ?? 'the agent on this part' };
   if (free.some((l) => seen(l, now, true) && !(l.work?.project && l.work.project !== project))) return { kind: 'next', name: 'the next chat that asks cut0' };
   return { kind: 'none', name: null };
+}
+// Who an open ask waits for, the same on the film and on the version page. One sent to a chat or a role
+// by name waits for that one, there or not; only a shot asked back goes on to whoever is there.
+export function hearerOf(ask, { root, ...who }) {
+  if (ask.role || (ask.lane && !ask.shot_back)) return { kind: 'named', name: (ask.lane && who.nameOf(ask.lane)) || 'the agent it was sent to' };
+  return receiverOf({ ...who, lane: ask.lane ?? null, around: ask.scene ? [ask.scene, root] : [] });
 }
 // cut0's own name keeps its small c.
 const upper = (s) => (s.startsWith('cut0') ? s : s[0].toUpperCase() + s.slice(1));

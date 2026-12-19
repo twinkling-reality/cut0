@@ -3,11 +3,12 @@
 import { h, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, previewOf } from './canvas.js';
-import { currentOf, inFilm } from './model.js';
+import { currentOf, inFilm, makersOf } from './model.js';
 import { agoOf } from './chapters-agents.js';
 import { renderAskPanel, askedBlock, askTarget, verdictTarget, newVersionTarget, exchangesOf, OWN, ASK_WIDE, ASK_LEAST } from './chapters-ask.js';
 import { MOVE, SPRING, OUT, calmNow, carried, drawOn, over } from './motion.js';
 import { pictureCorner } from './picture.js';
+import { hearerOf } from './kept.js';
 
 const PICK = { w: 492 / 1920, gap: 1 / 3 };
 const PAGE = { tall: 0.16, most: 12 };
@@ -182,6 +183,7 @@ export function shapeOf(img) {
   img.decode().then(mark, () => {});
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 // Where he is: the chosen part and, in its versions row, the version chosen with Left and Right
 // (versionsOf's order). On the film line the version is the one in the film.
@@ -465,7 +467,7 @@ export function renderChapters(root, st, on) {
     column.replaceChildren(...(block ? [block] : []));
     column.dataset.part = String(ch.index);
     Object.assign(column.style, { left: `${band.left}px`, width: `${colW}px`, maxHeight: 'none' });
-    const block2 = askedBlock(st, ch.part.node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name });
+    const block2 = askedBlock(st, ch.part.node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: hearsOf(st) });
     if (block2) {
       if (!asked) asked = top.appendChild(h('div', { class: 'chapter-asked-place' }));
       asked.replaceChildren(block2);
@@ -587,6 +589,13 @@ export function receiversOf(st, ch) {
   return [agent, { kind: 'cut0', name: OWN, model: routeWords(st) }];
 }
 const FILMS = "the film's agents";
+// Who an ask already sent waits for, as the version page says it of one (kept.js), from the lanes as
+// last read: its name is the one its versions carry, else its task's. null before they are read.
+function hearsOf(st) {
+  const lanes = st.agents?.lanes() ?? null;
+  const names = makersOf(st.film);
+  return (ask) => lanes && hearerOf(ask, { root: st.film.root.id, lanes, project: st.project, nameOf: (lane) => names.get(lane) ?? st.agents.titleOf(lane) });
+}
 function otherOf(st, ch) {
   const other = receiversOf(st, ch)[st.ask.to ? 0 : 1].name;
   return other.length > 28 ? `${other.slice(0, 27).trimEnd()}…` : other;
@@ -606,7 +615,7 @@ function panelOf(st, ch) {
   const to = receiversOf(st, ch)[mode === 'ask' ? st.ask.to ?? 0 : 0];
   let exchanges = [];
   // A verdict shows no exchange: the facts row Verdict beside it says the current one.
-  if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: receiversOf(st, ch)[0].name });
+  if (mode === 'ask') exchanges = exchangesOf(st, node.id, { titleOf: (lane) => st.agents?.titleOf(lane) ?? null, agoOf, waitsFor: hearsOf(st) });
   return { about: v && mode !== 'version' ? v.label : node.name, to, exchanges };
 }
 function askPlace(st, ch, spot, calm) {
@@ -652,7 +661,7 @@ export function plansAt(st, partId, parts = st.row.parts ?? []) {
 }
 const piecesOf = (st, parts, node) => {
   const v = versionsOf(node);
-  return { versions: v.others.length ? `${v.list.length} versions` : null, waits: [plansAt(st, node.id, parts).length && 'plan waiting', proposalsAt(st, node.id, parts).length && 'change waiting', questionOf(node) && 'question waiting'].filter(Boolean) };
+  return { versions: v.others.length ? plural(v.list.length, 'version') : null, waits: [plansAt(st, node.id, parts).length && 'plan waiting', proposalsAt(st, node.id, parts).length && 'change waiting', questionOf(node) && 'question waiting'].filter(Boolean) };
 };
 const sentence = (list) => { const t = list.filter(Boolean).join(', '); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 export function countWords(st, parts, node) {
@@ -679,7 +688,7 @@ export function changeWords(p, film) {
     case 'add': return `Add a part${p.name ? ` named ${p.name}` : ''}${p.at ? ` inside ${n(p.at)}` : ''}`;
     case 'rename': return `Rename ${n(p.at)}${p.name ? ` to ${p.name}` : ''}`;
     case 'split': return `Split ${n(p.at)}${at.length ? ` at ${at[0]}` : ''}${p.names.length ? ` into ${and(p.names)}` : ''}`;
-    case 'divide': return `Divide ${n(p.at)} into ${at.length + 1} parts${at.length ? ` at ${and(at)}` : ''}`;
+    case 'divide': return `Divide ${n(p.at)} into ${plural(at.length + 1, 'part')}${at.length ? ` at ${and(at)}` : ''}`;
     case 'merge': return `Merge ${and(p.scenes.map(n))}${p.name ? ` into ${p.name}` : ''}`;
     case 'boundary': return `Move the cut between ${and(p.scenes.map(n))}${at.length ? ` to ${at[0]}` : ''}`;
     case 'order': return `Put the parts of ${n(p.at)} in a new order: ${p.children.map(n).join(', ')}`;
@@ -689,7 +698,7 @@ export function changeWords(p, film) {
     case 'role': return `Make ${n(p.at)} the ${p.role ?? 'part it plays'}`;
     case 'line': return `Give ${n(p.at)} the line ${p.line ?? ''}`.trim();
     case 'planned_after': return `Plan ${n(p.at)} after ${p.after ? n(p.after) : 'the start'}`;
-    case 'film': return `Lay out the film${p.parts ? ` in ${p.parts} parts` : ''}`;
+    case 'film': return `Lay out the film${p.parts ? ` in ${plural(p.parts, 'part')}` : ''}`;
     default: return `Change ${n(p.at)}`;
   }
 }

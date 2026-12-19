@@ -11,6 +11,8 @@
 // A rule or a suggestion he drops keeps its row and its place while the page is open, and the key
 // that dropped it takes it back, as a kept shot is let go on the version page (shots.js).
 //
+// What breaks a rule is said of the film he is working on (`in_film`); what only other versions break
+//
 // The page follows the log (follow): what an agent suggests comes into the list as it is said. What
 // he stands on is as he read it until he goes elsewhere.
 import { h } from './view.js';
@@ -25,6 +27,8 @@ const SHOWN = 6;
 // The owner action's own limit on a rule's words (owner-rules.mjs TEXT_MAX).
 const MOST = 500;
 const READ_MS = 180;
+// After one answer the next is taken only this much later, so a quick second press answers nothing.
+export const QUIET_MS = 500;
 // Told of a change, the rules are read again this much later, once for all told in between.
 const FOLLOW_MS = 400;
 const FACTS = 8;
@@ -41,7 +45,7 @@ const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n ==
 // How far a rule reaches, as a fact of it; and the heading its section has in the left list.
 const REACH = { work: 'This film', person: 'All my work' };
 const reachName = (r) => REACH[r?.level] ?? r?.name ?? (r?.level === 'outlet' ? 'This channel' : 'This identity');
-const HEADINGS = { suggested: 'Suggested rules', person: 'My rules', work: 'Film rules' };
+const HEADINGS = { suggested: 'Suggested', person: 'My rules', work: 'Film rules' };
 const headingOf = (r) => HEADINGS[r?.level] ?? `${r?.name ?? (r?.level === 'outlet' ? 'Channel' : 'Identity')} rules`;
 // The answer that keeps a rule there.
 const keepFor = (r) => `Keep for ${REACH[r?.level] ? REACH[r.level].charAt(0).toLowerCase() + REACH[r.level].slice(1) : reachName(r)}`;
@@ -75,6 +79,8 @@ export function createRules({ api, project, changed, went }) {
     // the page is closed, and one answered somewhere else, until he goes elsewhere. `late` nothing
     // waited when the list was last read, so a suggestion comes in under his rules and moves none.
     chosen: null, read: null, stays: new Map(), late: false,
+    // When what an answer led to was shown (QUIET_MS).
+    shown: -Infinity,
     load, follow, find, sections, window: windowed, page, choose, evidence, facts, draw: drawPanel, close, write, edit, done, answer, choices,
     busy: () => !!R.panel?.busy, typing: () => !!R.panel?.typing,
   };
@@ -84,11 +90,11 @@ export function createRules({ api, project, changed, went }) {
   R.end = () => { gone = true; clearTimeout(reader); clearTimeout(told); };
 
   const readRules = () => api.read(`/api/board/rules?${q()}`).catch(() => null);
+  const partsOf = (r) => ({ rules: r.rules, suggested: Array.isArray(r.suggested) ? r.suggested : [], film: Array.isArray(r.broken_in_film) ? r.broken_in_film : [] });
   function take(r) {
-    const some = Array.isArray(r.suggested) ? r.suggested : [];
     const there = R.data?.suggested.length || [...R.stays.values()].some((x) => x.section === 'suggested');
     R.late = !!R.data && (there ? R.late : true);
-    R.data = { rules: r.rules, suggested: some };
+    R.data = partsOf(r);
     // Dropped here and taken back in another window: it is there again.
     for (const key of [...R.stays.keys()]) if (inData(key)) R.stays.delete(key);
   }
@@ -112,8 +118,7 @@ export function createRules({ api, project, changed, went }) {
     const mine = turn;
     const r = await readRules();
     if (gone || mine !== turn || R.busy() || !Array.isArray(r?.rules)) return;
-    const now = { rules: r.rules, suggested: Array.isArray(r.suggested) ? r.suggested : [] };
-    if (JSON.stringify(now) === JSON.stringify(R.data)) return;
+    if (JSON.stringify(partsOf(r)) === JSON.stringify(R.data)) return;
     const key = R.chosen;
     const on = find(key);
     const at = placeOf(key);
@@ -145,6 +150,11 @@ export function createRules({ api, project, changed, went }) {
 
   // ---------- the left list ----------
 
+  // SUGGESTED while something waits; MY RULES, and an identity's or an outlet's, when a rule reaches
+  // that far; FILM RULES always, for it holds the row that writes a rule. In each, the rules that are
+  // checked and then those nothing checks.
+  const sectionOf = (reach) => (HEADINGS[reach.level] ? reach.level : `${reach.level}:${reachName(reach)}`);
+  const unchecked = (key) => key.startsWith('r:') && !find(key).item.checked.length;
   function sections() {
     if (R.failed) return [{ key: 'work', heading: HEADINGS.work, rows: [], empty: 'Your rules could not be read.' }];
     if (!R.data) return [];
@@ -161,27 +171,36 @@ export function createRules({ api, project, changed, went }) {
     for (const s of R.data.suggested) put('suggested', null, `s:${s.id}`);
     for (const { id } of R.data.rules) {
       const { reach } = find(`r:${id}`).item;
-      put(HEADINGS[reach.level] ? reach.level : `${reach.level}:${reachName(reach)}`, headingOf(reach), `r:${id}`);
+      put(sectionOf(reach), headingOf(reach), `r:${id}`);
     }
+    const last = (s) => { s.keys = [...s.keys.filter((k) => !unchecked(k)), ...s.keys.filter(unchecked)]; };
+    all.forEach(last);
     for (const [key, x] of [...R.stays].sort((a, b) => a[1].at - b[1].at)) {
       if (!all.has(x.section)) all.set(x.section, { heading: x.heading, keys: [] });
       all.get(x.section).keys.splice(x.at, 0, key);
     }
+    all.forEach(last);
+    const inFilm = new Map(R.data.film.map((f) => [sectionOf(f.reach), broken(f.shots, f.versions)]));
     const here = all.get('work') ?? { heading: HEADINGS.work, keys: [] };
     all.delete('work');
     const out = [...all, ['work', here]].filter(([key, s]) => key === 'work' || s.keys.length)
-      .map(([key, s]) => ({ key, heading: s.heading, count: s.keys.filter(inData).length || null, rows: [...s.keys.map(row), ...(key === 'suggested' ? [] : [add])] }));
+      .map(([key, s]) => ({ key, heading: s.heading, count: s.keys.filter(inData).length || null, broken: inFilm.get(key) ?? null, rows: [...s.keys.map(row), ...(key === 'suggested' ? [] : [add])] }));
     return R.late && out[0].key === 'suggested' ? [...out.slice(1), out[0]] : out;
   }
+  // How much of the film breaks a rule: its shots, or its versions where no one shot does. Null when
+  // nothing in the film does, whatever other versions do.
+  const broken = (shots, versions) => (versions ? (shots ? count(shots, 'shot') : count(versions, 'version')).replace(' ', '\u00a0') : null);
   function brokenNow(r) {
-    const now = r.broken.filter((b) => b.newest);
-    const shots = now.reduce((n, b) => n + b.shots, 0);
-    return now.length ? (shots ? count(shots, 'shot') : count(now.length, 'version')).replace(' ', '\u00a0') : null;
+    const now = r.broken.filter((b) => b.in_film);
+    return broken(now.reduce((n, b) => n + b.shots, 0), now.length);
   }
   // What of a long section stands in the list: the window the chosen row is in, else where it was
+  // left; at each end it was cut, one line with the count of the rest, which moves it on. Over the
+  // first in sight of those nothing checks, the label that says so.
   function windowed(s, chosen) {
     const rows = s.rows.filter((r) => r.key !== NEW);
-    if (rows.length <= WHOLE) return s;
+    const said = (list) => { const i = list.findIndex((r) => unchecked(r.key)); return list.map((r, k) => (k === i ? { ...r, over: 'Not checked' } : r)); };
+    if (rows.length <= WHOLE) return { ...s, rows: [...said(rows), ...s.rows.filter((r) => r.key === NEW)] };
     const last = rows.length - SHOWN;
     const at = rows.findIndex((r) => r.key === chosen);
     let from = Math.min(last, R.start[s.key] ?? 0);
@@ -193,7 +212,7 @@ export function createRules({ api, project, changed, went }) {
     R.start[s.key] = from;
     const line = (key, text) => ({ key, text, pale: true });
     return { ...s, rows: [
-      ...(from ? [line(`up:${s.key}`, `${from} before`)] : []), ...rows.slice(from, from + SHOWN),
+      ...(from ? [line(`up:${s.key}`, `${from} before`)] : []), ...said(rows.slice(from, from + SHOWN)),
       ...(from < last ? [line(`on:${s.key}`, `and ${last - from} more`)] : []), ...s.rows.filter((r) => r.key === NEW)] };
   }
   // One of those two lines pressed: the window a page on or back, the chosen rule left as it is.
@@ -234,6 +253,19 @@ export function createRules({ api, project, changed, went }) {
     const one = R.one.get(x.item.id);
     return { would: x.kind === 'suggestion', shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.checked) };
   }
+  // The rules a rule clashes with: each in its own words, and the section it is in; what a platform
+  // refuses as it is on record.
+  function clashFact(r) {
+    const list = r.clashes ?? [];
+    const here = headingOf(r.reach);
+    const said = list.slice(0, 2).map((c) => (!c.reach || headingOf(c.reach) === here ? c.text : `${c.text}, in ${headingOf(c.reach)}`));
+    return said.length ? [...said, ...(list.length > 2 ? [`${list.length - 2} more`] : [])].join('; ') : null;
+  }
+  function clashLine(list) {
+    if (!list?.length) return null;
+    const said = list.slice(0, 2).map((c) => `\u201c${c.text}\u201d`);
+    return `Clashes with ${said.join(list.length > 2 ? ', ' : ' and ')}${list.length > 2 ? ` and ${count(list.length - 2, 'more rule')}` : ''}`;
+  }
   // What a standing rule says of itself, at most eight lines: [label, value, name, long].
   function facts(r) {
     const out = [];
@@ -244,13 +276,15 @@ export function createRules({ api, project, changed, went }) {
     put('Since', day(r.time, true), 'since');
     put('Reaches', `${reachName(r.reach)}${r.made_in ? `, from ${r.made_in}` : ''}`, 'reach');
     put('Checked', checkedFact(r.checked, r.text), 'checked');
-    const [now, older] = [r.broken.filter((b) => b.newest), r.broken.filter((b) => !b.newest)];
+    put('Clashes with', clashFact(r), 'clash', true);
+    // The film first, with the number its row says; then what other versions have.
+    const [now, others] = [r.broken.filter((b) => b.in_film), r.broken.filter((b) => !b.in_film)];
     const by = (list, what) => {
       const shots = list.reduce((n, b) => n + b.shots, 0);
       const where = list.length === 1 && !what ? versionName(list[0]) : count(list.length, what ?? 'version');
       return shots ? `${count(shots, 'shot')} in ${where}` : where;
     };
-    put('Broken by', [now.length && by(now), older.length && by(older, 'older version')].filter(Boolean).join(', and ') || null, 'broken');
+    put('Broken by', [now.length && by(now), others.length && by(others, 'other version')].filter(Boolean).join(', and ') || null, 'broken');
     put('Not broken in', r.kept ? count(r.kept, 'version') : null, 'kept');
     put('Not read in', r.unread ? count(r.unread, 'version') : null, 'unread');
     put('Set aside', r.aside, 'aside');
@@ -311,7 +345,7 @@ export function createRules({ api, project, changed, went }) {
     if (p.text) reader = setTimeout(async () => {
       const r = await api.read(`/api/board/rules/reading?${q({ text: p.text, ...(p.item ? { rule: p.item.id } : {}) })}`).catch(() => null);
       if (gone || R.panel !== p || p.text !== text) return;
-      p.reading = { checked: r?.checked ?? [], shots: r?.shots ?? [], failed: !r };
+      p.reading = { checked: r?.checked ?? [], clashes: r?.clashes ?? [], shots: r?.shots ?? [], failed: !r };
       changed();
     }, READ_MS);
     changed();
@@ -322,8 +356,9 @@ export function createRules({ api, project, changed, went }) {
   async function answer(n) {
     const p = R.panel;
     const c = choices().find((x) => x.n === n);
-    if (!p || p.busy || !c) return;
+    if (!p || p.busy || !c || performance.now() - R.shown < QUIET_MS) return;
     if (c.on) { close(); changed(); return; }
+    const lead = (to) => { R.shown = performance.now(); went(to); };
     const { item } = p;
     const key = R.chosen;
     const op = { op: 'rule', project };
@@ -343,7 +378,7 @@ export function createRules({ api, project, changed, went }) {
       if (e?.status === 404) await load();
       if (gone) return;
       // Taken back in another window: it stands again, and the page shows it.
-      if (c.back && find(key)?.kind !== 'dropped') { R.panel = null; went(key); return; }
+      if (c.back && find(key)?.kind !== 'dropped') { R.panel = null; lead(key); return; }
       p.line = e?.status === 404 ? 'It was answered somewhere else.' : e?.line ?? 'Nothing was changed.';
       // Answered there, it keeps its place until he goes elsewhere.
       if (item && !find(key)) R.stays.set(key, { ...at, item });
@@ -355,10 +390,10 @@ export function createRules({ api, project, changed, went }) {
     if (gone) return;
     if (!c.drop) R.stays.delete(key);
     R.panel = null;
-    if (c.drop || c.back) { went(key); return; }
+    if (c.drop || c.back) { lead(key); return; }
     const refs = new Set((wrote?.events ?? []).map((e) => e.ref));
     const made = R.data?.rules.find((r) => refs.has(r.id)) ?? R.data?.rules.find((r) => r.id === item?.id) ?? R.data?.rules.find((r) => r.text === (op.text ?? item?.text));
-    went(next && find(next) ? next : made ? `r:${made.id}` : null);
+    lead(next && find(next) ? next : made ? `r:${made.id}` : null);
   }
   function nextWaiting(id) {
     const list = R.data?.suggested ?? [];
@@ -406,12 +441,12 @@ export function createRules({ api, project, changed, went }) {
       field.addEventListener('blur', () => { if (R.panel === p && document.hasFocus()) done(); });
       el = h('section', { class: 'tq-panel', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
         h('div', { class: 'tq-panel-head' }, h('span', { class: 'tq-panel-name' }), h('span', { class: 'tq-panel-place' })),
-        h('p', { class: 'tq-panel-mine' }), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }),
+        h('p', { class: 'tq-panel-mine' }), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }), h('p', { class: 'tq-panel-clash' }),
         h('div', { class: 'tq-choices' }), field);
       el.owner = p;
       box.append(el);
     }
-    const [name, place, mine, by, rule, checked, row, field] = ['.tq-panel-name', '.tq-panel-place', '.tq-panel-mine', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
+    const [name, place, mine, by, rule, checked, clash, row, field] = ['.tq-panel-name', '.tq-panel-place', '.tq-panel-mine', '.tq-panel-by', '.tq-panel-rule', '.tq-panel-checked', '.tq-panel-clash', '.tq-choices', '.tq-field'].map((k) => el.querySelector(k));
     const set = (e, text) => { e.textContent = text ?? ''; e.hidden = !text; };
     const s = p.mode === 'take' ? p.item : null;
     const list = R.data?.suggested ?? [];
@@ -430,6 +465,7 @@ export function createRules({ api, project, changed, went }) {
     const hits = evidence(R.chosen);
     checked.textContent = (how && /^Will be checked/.test(how) && hits.would && hits.shots?.length ? `${how}. Nothing is cut.` : how) || '\u00a0';
     checked.hidden = !words || p.mode === 'dropped';
+    set(clash, p.text ? clashLine(p.reading?.clashes) : s ? clashLine(s.clashes) : null);
     row.replaceChildren(...choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
       h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))));
     row.hidden = !row.childElementCount;

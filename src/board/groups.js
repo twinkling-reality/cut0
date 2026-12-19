@@ -12,6 +12,7 @@
 //   cur:      where the keys are, when the view keeps that apart from what is chosen (its band is the
 //             hover band)
 // A row: `lead` an element before its words (a face), `node` an element in place of its words (a
+// field), `pale` its words in the third ink, `skip` the keys pass over it, `over` a small label on a
 //
 // One section open at a time. Pressing a closed strip opens it and closes the other; pressing the
 // open strip closes it, unless it holds the chosen row, when nothing happens. A view with one heading
@@ -81,7 +82,7 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
     const rows = s.rows ?? [];
     const past = (k) => rows.findIndex((r) => r.key === k) >= s.fold;
     const shown = s.fold == null || s.unfolded || rows.length <= s.fold || [...chosen].some(past) || past(data.cur) ? rows.length : s.fold;
-    kids.push(...rows.slice(0, shown).map(row));
+    kids.push(...rows.slice(0, shown).flatMap((r) => [...(r.over ? [h('p', { class: 'grp-over', text: r.over })] : []), row(r)]));
     if (rows.length > shown) kids.push(h('button', { class: 'grp-row grp-more hover-band', type: 'button', 'data-more': s.key, onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ unfold: s.key }) }, h('span', { class: 'grp-text', text: `and ${rows.length - shown} more` })));
     kids.push(...(s.extra ?? []));
   }

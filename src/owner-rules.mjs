@@ -23,6 +23,11 @@
 //                                                       they would catch now
 //   GET /api/board/rules/waiting?project=               whether a suggestion waits, and since when
 //
+// What counts as broken now is the film he is working on: the version he picked for each part, or the
+//
+// Two rules that measure the same thing and cannot both be the one that holds clash. That is said
+// beside each, and before he takes a suggestion that does; it is never settled here.
+//
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
@@ -32,6 +37,7 @@ import { RESULT, versionResultsOf } from './version-results.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
+import { filmOf as filmAsPlayed } from './scene-tree.mjs';
 import { requestMeta } from './store.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -47,6 +53,12 @@ const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 const rank = (l) => LEVELS.indexOf(l ?? 'work');
 const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// Whether two conditions of one measure leave open which holds: another value for the same thing, or
+// no value between the two. "At least 1 s" and "at most 4 s" hold side by side.
+export function atOdds(a, b) {
+  if (Object.keys(a).some((k) => k in b && JSON.stringify(a[k]) !== JSON.stringify(b[k]))) return true;
+  return Math.max(a.min ?? -Infinity, b.min ?? -Infinity) > Math.min(a.max ?? Infinity, b.max ?? Infinity);
+}
 
 // ---------- reading his words ----------
 
@@ -134,6 +146,7 @@ export function createOwnerRules({ store }) {
     retired: db.prepare(`SELECT json_extract(payload, '$.retire') AS id, json_extract(payload, '$.rule') AS rule FROM events
       WHERE kind = 'check' AND actor_type = 'owner' AND json_extract(payload, '$.retire') IS NOT NULL ORDER BY id`),
     proposal: db.prepare('SELECT author FROM level_records WHERE id = ?'),
+    record: db.prepare('SELECT data FROM level_records WHERE id = ?'),
     proposals: db.prepare("SELECT * FROM level_records WHERE kind = ? AND project = ? AND status = 'open' ORDER BY event"),
     said: db.prepare(`SELECT kind, payload FROM events WHERE project = ? AND (actor_type = 'owner' OR actor = 'relayed')
       AND kind IN ('precedent', 'answer', 'comment', 'owner_words', 'verdict', 'note') AND instr(payload, ?) > 0 ORDER BY id DESC LIMIT 50`),
@@ -249,7 +262,32 @@ export function createOwnerRules({ store }) {
       return { by: new Map(all.map((v) => [v.id, v])), newest: [...parts.values()].sort((a, b) => b.n - a.n) };
     });
   }
-  const measuredIn = (project) => once(`results ${project}`, () => [...versionsOf(project).by.keys()].map((branch) => ({ branch, rules: results.latest(project, branch)?.rules ?? [] })));
+  function inFilm(project) {
+    return once(`film ${project}`, () => {
+      const { by, newest } = versionsOf(project);
+      const newestOf = new Map(newest.map((v) => [v.scene, v.id]));
+      const of = (n) => {
+        if (n.pick) return { plays: true, ids: by.has(n.pick.version.branch) ? [n.pick.version.branch] : [] };
+        const kids = n.children.map(of);
+        if (kids.some((k) => k.plays)) return { plays: true, ids: kids.flatMap((k) => k.ids) };
+        const own = newestOf.get(n.id);
+        return { plays: !!own, ids: own ? [own] : [] };
+      };
+      return new Set(of(filmAsPlayed(store, project).root).ids);
+    });
+  }
+  const measuredIn = (project) => once(`results ${project}`, () => {
+    const film = inFilm(project);
+    const now = checks.standing(project);
+    return [...versionsOf(project).by.keys()].map((branch) => {
+      const rules = results.latest(project, branch)?.rules ?? [];
+      const had = new Set(rules.map((x) => x.check));
+      const missing = film.has(branch) ? now.filter((c) => !had.has(c.id)) : [];
+      const got = missing.length ? caught(project, branch, missing) : null;
+      return { branch, rules: got ? [...rules, ...missing.map((c) => ({ check: c.id, ...got.get(c.id) }))] : rules };
+    });
+  });
+  // Of the versions measured against a rule: those that broke it, the film's first and then newest
   function outcome(project, r) {
     const ids = new Set(r.qs.filter((c) => c.measure !== 'export.duration').flatMap((c) => [...idsOf(c)]));
     const { by } = versionsOf(project);
@@ -265,13 +303,29 @@ export function createOwnerRules({ store }) {
       else if (mine.some((x) => x.unmeasured)) unread++;
       else kept++;
     }
-    broken.sort((a, b) => b.version.n - a.version.n);
+    const film = inFilm(project);
+    broken.sort((a, b) => film.has(b.version.id) - film.has(a.version.id) || b.version.n - a.version.n);
     return { broken, kept, unread };
   }
-  const brokenOut = (project, list) => {
-    const now = new Set(versionsOf(project).newest.map((v) => v.id));
-    return list.map(({ version: v, breaks, shots }) => ({ version: v.id, label: v.label, part: v.part, breaks, shots: shots.length, newest: now.has(v.id) }));
-  };
+  const brokenOut = (project, list) => list.map(({ version: v, breaks, shots }) => ({ version: v.id, label: v.label, part: v.part, breaks, shots: shots.length, in_film: inFilm(project).has(v.id) }));
+  // How much of the film breaks the rules of each reach: its shots, each once however many rules it
+  // breaks, and its versions. A reach none of whose rules is broken in the film is not there.
+  function brokenInFilm(project) {
+    const film = inFilm(project);
+    const out = new Map();
+    for (const r of standing(project)) {
+      const reach = placeName(rowOf(r));
+      const key = `${reach.level} ${reach.name ?? ''}`;
+      for (const { version, shots } of outcome(project, r).broken) {
+        if (!film.has(version.id)) continue;
+        if (!out.has(key)) out.set(key, { reach, shots: new Set(), versions: new Set() });
+        for (const n of shots) out.get(key).shots.add(`${version.id}:${n}`);
+        out.get(key).versions.add(version.id);
+      }
+    }
+    return [...out.values()].map((x) => ({ reach: x.reach, shots: x.shots.size, versions: x.versions.size }));
+  }
+  // The shots themselves, with the range a picture of each is taken from, in the versions' order.
   function picturesOf(project, list) {
     const out = [];
     for (const { version: v, shots } of list) {
@@ -282,7 +336,7 @@ export function createOwnerRules({ store }) {
       for (const n of shots) {
         const s = at.get(n);
         if (!s?.clip || out.length >= PICTURES) continue;
-        out.push({ version: v.id, label: v.label, part: v.part, shot: n, clip: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, at_s: s.action_frame_s ?? null });
+        out.push({ version: v.id, label: v.label, part: v.part, in_film: inFilm(project).has(v.id), shot: n, clip: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, at_s: s.action_frame_s ?? null });
       }
     }
     return out;
@@ -313,13 +367,46 @@ export function createOwnerRules({ store }) {
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
     return out;
   }
+  // What rules not yet taken would catch in the film as it stands now.
   function wouldCatch(project, list) {
     const named = list.filter((c) => c.measure !== 'export.duration').map((c, i) => ({ id: `new${i}`, measure: c.measure, condition: c.condition }));
     if (!named.length) return [];
-    return once(`would ${project} ${JSON.stringify(named)}`, () => versionsOf(project).newest.map((version) => {
+    return once(`would ${project} ${JSON.stringify(named)}`, () => [...versionsOf(project).by.values()].filter((v) => inFilm(project).has(v.id)).reverse().map((version) => {
       const got = [...(caught(project, version.id, named)?.values() ?? [])];
       return { version, breaks: got.reduce((n, x) => n + x.breaks, 0), shots: [...new Set(got.flatMap((x) => x.shots))].sort((a, b) => a - b) };
     }).filter((x) => x.breaks));
+  }
+
+  // ---------- rules that clash ----------
+
+  const other = (r) => ({ rule: r.id, text: textOf(r), reach: placeName(rowOf(r)) });
+  // For each standing rule, what the engine lists as clashing with it here (levels.mjs conflictsOf)
+  // and has not been set aside: his other rules, or what a platform is on record as refusing. Two
+  // checks of one measure that can both be met are no clash to him.
+  function clashes(project) {
+    return once(`clashes ${project}`, () => {
+      const list = standing(project);
+      const of = new Map(list.flatMap((r) => [...(r.t ? [[r.t.id, { r }]] : []), ...r.qs.map((c) => [c.row.id, { r, c }])]));
+      const out = new Map();
+      const add = (r, x) => { const had = out.get(r.id) ?? out.set(r.id, []).get(r.id); if (!had.some((y) => (y.rule ?? y.fact) === (x.rule ?? x.fact))) had.push(x); };
+      for (const k of store.conflictsOf(project)) {
+        for (const id of k.between) for (const on of k.between) {
+          const [a, b] = [of.get(id), of.get(on)];
+          if (id === on || !a) continue;
+          if (b) { if (a.r !== b.r && (k.type !== 'checks' || atOdds(a.c.condition, b.c.condition))) add(a.r, other(b.r)); } else if (/^f\d+$/.test(on)) {
+            const text = parse(q.record.get(on)?.data)?.text;
+            if (text) add(a.r, { fact: on, text });
+          }
+        }
+      }
+      return out;
+    });
+  }
+  // The same for rules not taken yet, against every rule that stands here but `except`.
+  function wouldClash(project, list, except = null) {
+    const aside = store.overridesIn(project);
+    const hit = (r) => r.id !== except && !aside.has(r.t?.id) && r.qs.some((c) => !aside.has(c.row.id) && list.some((m) => m.measure === c.measure && !c.data.asset && atOdds(m.condition, c.condition)));
+    return standing(project).filter(hit).map(other);
   }
 
   // ---------- his words, exactly or not at all ----------
@@ -603,14 +690,14 @@ export function createOwnerRules({ store }) {
       ...(suggestion ? { suggested: suggestion } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), broken: brokenOut(project, broken), kept, unread,
+      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(project, broken), kept, unread,
       ...(aside ? { aside: aside.reason } : {}),
     };
   }
-  const suggestionOut = ({ base, cites: _c, topic: _t, precedent: _p, level, ...s }) => ({ ...s, checked: checkedBy(base), reach: level === 'person' ? { level } : placeName({ level, ...placed(s, level) }) });
+  const suggestionOut = (project, { base, cites: _c, topic: _t, precedent, level, ...s }) => ({ ...s, checked: checkedBy(base), clashes: wouldClash(project, base, precedent), reach: level === 'person' ? { level } : placeName({ level, ...placed(s, level) }) });
   // Where a lift would put a rule: the identity or outlet of the work it was made in.
   function placed(s, level) {
-    const at = store.placementOf(q.precedent.get(parse(db.prepare('SELECT data FROM level_records WHERE id = ?').get(s.id).data).precedent).project);
+    const at = store.placementOf(q.precedent.get(parse(q.record.get(s.id).data).precedent).project);
     return level === 'identity' ? { identity: at?.identity } : { outlet: at?.outlet };
   }
 
@@ -623,13 +710,13 @@ export function createOwnerRules({ store }) {
     const unchecked = list.filter((r) => !r.checked.length).length;
     const n = suggested(project).length;
     return {
-      project, title: q.title.get(project)?.title ?? project, rules: list, suggested: suggested(project).map(suggestionOut), waiting: waiting(project),
+      project, title: q.title.get(project)?.title ?? project, rules: list, broken_in_film: brokenInFilm(project), suggested: suggested(project).map((s) => suggestionOut(project, s)), waiting: waiting(project),
       line: `${plural(list.length, 'standing rule')}${list.length ? `, ${unchecked} of them told to agents and checked by nothing` : ''}; ${plural(n, 'suggestion')} waiting.`,
     };
   }
   function one(project, id) {
     const s = suggested(project).find((x) => x.id === id);
-    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(s), would: brokenOut(project, would), shots: picturesOf(project, would) }; }
+    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), would: brokenOut(project, would), shots: picturesOf(project, would) }; }
     const r = ruleOf(project, id);
     return { project, rule: ruleOut(project, r), shots: picturesOf(project, outcome(project, r).broken) };
   }
@@ -641,7 +728,7 @@ export function createOwnerRules({ store }) {
     const t = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
     const list = r && plainWords(t) === plainWords(textOf(r)) ? base : s && plainWords(t) === plainWords(s.text) ? base : readRule(t, base);
     const would = wouldCatch(project, list);
-    return { project, text: t, checked: checkedBy(list), would: brokenOut(project, would), shots: picturesOf(project, would) };
+    return { project, text: t, checked: checkedBy(list), clashes: wouldClash(project, list, r?.id ?? s?.precedent), would: brokenOut(project, would), shots: picturesOf(project, would) };
   }
 
   function route(p, query) {

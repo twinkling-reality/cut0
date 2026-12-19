@@ -32,7 +32,7 @@ export function agoOf(time, now = Date.now()) {
 }
 
 export function createAgents(api, changed) {
-  const a = { list: [], titles: new Map(), running: new Map(), loaded: false, lines: new Map(), busy: null, timer: 0,
+  const a = { list: [], lanes: null, titles: new Map(), running: new Map(), loaded: false, lines: new Map(), busy: null, timer: 0,
     profiles: new Map(), last: new Map(), loads: 0, lastAt: -1, steps: new Map(), sessions: new Map(), served: new Map() };
   // Every lane with a title seen today, from the roles' works and the lanes' last calls.
   async function load() {
@@ -42,6 +42,7 @@ export function createAgents(api, changed) {
         const roster = await api.read('/api/board/agents');
         const roles = Array.isArray(roster?.agents) ? roster.agents : [];
         const lanes = await api.read('/api/board/lanes').catch(() => null);
+        if (Array.isArray(lanes?.lanes)) a.lanes = lanes.lanes;
         const last = new Map((lanes?.lanes ?? []).map((l) => [l.lane, l.last_call ?? null]));
         const work = new Map((lanes?.lanes ?? []).map((l) => [l.lane, typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null]));
         // The model each lane declares, for the ask's field.
@@ -142,6 +143,8 @@ export function createAgents(api, changed) {
       return { loaded: a.loaded, working: on, earlier: off, today: all.length };
     },
     lines,
+    // The lanes as last read, for who hears the owner now (kept.js); null before a read answers.
+    lanes: () => a.lanes,
     // An agent's task name by its lane, any day, else null.
     titleOf: (lane) => a.titles.get(lane) ?? null,
     runs(now = Date.now()) {

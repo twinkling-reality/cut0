@@ -5,6 +5,7 @@
 // (owner-views.mjs), runs from /api/board/runs (runner.mjs).
 import { h, modelName } from './view.js';
 import { commandButton } from './frame.js';
+import { waitsWords } from './kept.js';
 
 // The ask op's own limit on its text (agent-asks.mjs TEXT_MAX).
 const ASK_MOST = 4000;
@@ -73,17 +74,19 @@ export const OWN = "cut0's own agent";
 const ENDED = new Set(['failed', 'timeout', 'interrupted', 'incomplete', 'declined']);
 // The exchanges about a part, newest first: the one refused or just sent, then the asks and cut0's
 // own runs together by time. Each: his line, its state (answered, waiting, ended, refused), the
+// answer, who answered, the model and route, when, and while it waits, who for ({ name }; `waitsFor`
+// says it of an ask, null while that is not known).
 export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
   const asks = asksOf(st, partId).map((a) => ({
     key: a.id, time: a.time, text: a.text, state: a.status === 'answered' ? 'answered' : 'waiting', answer: a.answer_text ?? null,
-    who: titleOf(a.answered_by) ?? 'An agent', model: modelName(a.model), when: a.answered_time ? agoOf(a.answered_time) : null, waits: waitsFor,
+    who: titleOf(a.answered_by) ?? 'An agent', model: modelName(a.model), when: a.answered_time ? agoOf(a.answered_time) : null, waits: a.status === 'answered' ? null : waitsFor(a),
   }));
   const runs = runsOf(st, partId).map((r) => {
     const stopped = st.ask.stopped?.get(r.run) ?? (r.status === 'stopped' ? r.ended ?? r.time : null);
     const state = r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
     return {
       key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
-      who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: OWN, since: r.time,
+      who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: { name: OWN }, since: r.time,
     };
   });
   const list = [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
@@ -91,13 +94,13 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
   const refused = st.ask.refused?.part === partId ? st.ask.refused : null;
   return [
     ...(refused ? [{ key: 'refused', text: refused.text, state: 'refused', answer: refused.line, who: 'cut0' }] : []),
-    ...(sent ? [{ key: 'sent', text: sent.text, state: 'waiting', waits: sent.to === 'cut0' ? OWN : waitsFor }] : []),
+    ...(sent ? [{ key: 'sent', text: sent.text, state: 'waiting', waits: sent.to === 'cut0' ? { name: OWN } : waitsFor({ scene: sent.part }) }] : []),
     ...list,
   ];
 }
 // The line under his: who answered, the model, when; who it waits for; who refused.
 function byLine(x) {
-  if (x.state === 'waiting') return `Waiting for ${x.waits ?? 'an agent'}`;
+  if (x.state === 'waiting') return !x.waits ? 'Waiting' : x.waits.name ? `Waiting for ${x.waits.name}` : waitsWords(x.waits);
   if (x.state === 'working') return [x.who, x.model, `working ${workedFor(x.since) ?? ''}`.trim()].filter(Boolean).join(', ');
   if (x.state === 'stopped') return ['Stopped', x.who, x.when].filter(Boolean).join(', ');
   if (x.state === 'refused') return 'Refused by cut0';
@@ -108,7 +111,7 @@ function byLine(x) {
 export function askedBlock(st, partId, { titleOf, agoOf, waitsFor }) {
   const x = exchangesOf(st, partId, { titleOf, agoOf, waitsFor })[0];
   if (!x) return null;
-  const rows = [['Asked', x.text, 'asked-question'], ...(x.answer ? [['Answer', x.answer, x.state === 'refused' ? 'asked-refused' : 'asked-answer']] : []), ['By', byLine(x), 'asked-who']];
+  const rows = [['Asked', x.text, 'asked-question'], ...(x.answer ? [['Answer', x.answer, x.state === 'refused' ? 'asked-refused' : 'asked-answer']] : []), x.state === 'waiting' && x.waits ? ['Waits for', waitsWords(x.waits), 'asked-who'] : ['By', byLine(x), 'asked-who']];
   return h('dl', { class: 'reading-list chapter-asked' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), h('dd', { class: c, text: t })]));
 }
 

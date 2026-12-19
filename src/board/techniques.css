@@ -120,8 +120,10 @@
 .techniques .tq-panel-by, .techniques .tq-panel-checked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .techniques .tq-panel-by.said { color: var(--ink-2); }
 .techniques .tq-panel-rule { flex: 0 1 auto; min-height: var(--text-line); overflow-y: auto; scrollbar-width: none; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-
-.techniques .tq-panel .tq-panel-by:not([hidden]) + .tq-panel-rule, .techniques .tq-panel .tq-panel-rule + .tq-panel-checked { margin-top: -8px; }
+.techniques .tq-panel-clash { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Who and the rule belong together, as do the rule, what checks it and what it clashes with: 4
+   between. */
+.techniques .tq-panel .tq-panel-by:not([hidden]) + .tq-panel-rule, .techniques .tq-panel .tq-panel-rule + .tq-panel-checked, .techniques .tq-panel .tq-panel-checked + .tq-panel-clash { margin-top: -8px; }
 .techniques .tq-choices { display: flex; flex-wrap: wrap; flex: none; gap: var(--row) 18px; }
 .techniques .tq-choice { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-2); cursor: pointer; }
 .techniques .tq-choice .frame-label { color: inherit; }

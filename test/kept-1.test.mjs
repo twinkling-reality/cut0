@@ -4,8 +4,10 @@
 // refused. Made-up names and ids only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, lockWords, brokeWords, askFor, receiverOf, waitsWords, fieldWords, backWords, refusalLine } from '../src/board/kept.js';
+import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, brokeWords, hisCount, askFor, receiverOf, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from '../src/board/kept.js';
 
+// A text in pieces, the ones in the fault colour in brackets.
+const said = (pieces) => pieces.map((x) => (x.fault ? `[${x.text}]` : x)).join('');
 const clean = (...said) => { for (const s of said) assert.doesNotMatch(String(s), /null|undefined|NaN/, String(s)); };
 
 test('only a version cut0 keeps under an id of its own can be acted on', () => {
@@ -46,17 +48,12 @@ test('the gone shots: kept ones first, then liked, then the rest; a kept one tha
 });
 
 test('how much of a kept shot is lost, and at which end', () => {
-  const at = (a, z) => lostWords({ lost_s: a + z, lost_start_s: a, lost_end_s: z });
-  assert.deepEqual([at(0, 0.8), at(0.5, 0), at(0.5, 0.7), at(0, 0.04)], ['0.8 s at its end', '0.5 s at its start', '1.2 s at both ends', '0.1 s at its end']);
+  const at = (a, z) => said(lostWords({ lost_s: a + z, lost_start_s: a, lost_end_s: z }));
+  assert.deepEqual([at(0, 0.8), at(0.5, 0), at(0.5, 0.7), at(0, 0.04)], ['0.8 s [at its end]', '0.5 s [at its start]', '1.2 s [at both ends]', '0.1 s [at its end]']);
 });
 
-test('what a version changes of a locked part, each shot counted once', () => {
-  const l = (o) => ({ trimmed: 0, moved: 0, removed: 0, added: 0, adjusted: 0, ...o });
-  assert.equal(lockWords(l({ changes: 12, removed: 5, added: 4, moved: 3 })), '12 changed: 5 gone, 4 new, 3 moved');
-  assert.equal(lockWords(l({ changes: 12, removed: 5, added: 4, moved: 2, trimmed: 2 })), '12 changed: 5 gone, 4 new, 2 moved, 1 trimmed');
-  assert.equal(lockWords(l({ changes: 3, trimmed: 1, adjusted: 2 })), '3 changed: 1 trimmed, 2 shown another way');
-  assert.equal(lockWords(l({ changes: 1, removed: 1 })), '1 shot gone');
-  assert.equal(lockWords(l({ changes: 2, trimmed: 2 })), '2 shots trimmed');
+test('whether a version changes a locked part', () => {
+  assert.equal(lockBroken({ locked: [{ changes: 0 }, { changes: 4 }] }).changes, 4);
   assert.equal(lockBroken({ locked: [{ changes: 0 }] }), null, 'a version that changes nothing');
   assert.equal(lockBroken({ locked: [{ changes: null }] }), null, 'one cut0 cannot read');
   assert.equal(lockBroken(null), null);
@@ -81,11 +78,22 @@ test('an ask is for that range of that clip in that part, while it is open', () 
   assert.equal(askFor(null, g, 'p2'), null);
 });
 
+test('the worst of what is his in one line, and how many of a count are his: the first of his in the fault colour, no number ever', () => {
+  assert.deepEqual([worstWords({ liked: 1 }), worstWords({ liked: 2 })[0], worstWords({ shorter: 1, liked: 1 })[0], worstWords({})], [['A liked shot is gone', 'Liked shot gone'], '2 liked shots are gone', 'A kept shot is shorter', null]);
+  const gone = (n, kept, liked) => said(hisCount(n, { kept, liked }));
+  assert.deepEqual([gone(5, 1, 1), gone(3, 0, 1), gone(3, 0, 0), gone(1, 1, 0), gone(1, 0, 1), gone(2, 2, 0), gone(4, 4, 0), gone(0, 0, 0)],
+    ['5, 1 [you kept], 1 liked', '3, 1 [liked]', '3', '1, [you kept it]', '1, [you liked it]', '2, [you kept both]', '4, [you kept them all]', '']);
+  const changed = (n, kept, liked, all = true) => said(hisCount(n, { kept, liked, changed: true, all }));
+  assert.deepEqual([changed(3, 1, 0), changed(5, 2, 1), changed(3, 0, 1), changed(1, 0, 1), changed(1, 1, 0)], ['3, 1 [you kept is shorter]', '5, 2 [you kept are shorter], 1 liked', '3, 1 liked', '1, you liked it', '1, [you kept it]']);
+  // One cut short since an older version than the one the count is against: never said to be the one.
+  assert.deepEqual([changed(1, 1, 0, false), changed(0, 1, 0, false)], ['1, 1 [you kept is shorter]', '1 [you kept is shorter]']);
+});
+
 test('who hears him: the maker while it is there, the one on the part, whoever asks next, else no one', () => {
   const now = Date.parse('2026-12-18T20:00:00Z');
   const h = (n) => new Date(now - n * 3600000).toISOString();
   const lane = (name, { called = h(1), minted = h(30), live = 1, ...more } = {}) => ({ lane: name, scopes: ['read'], tokens: { live, revoked: 0, minted }, last_call: called, work: null, budget: null, ...more });
-  const who = (o) => receiverOf({ project: 'film', around: ['p2', 'film'], now, names: new Map([['lane-a', 'Story agent']]), ...o });
+  const who = (o) => receiverOf({ project: 'film', around: ['p2', 'film'], now, nameOf: (l) => ({ 'lane-a': 'Story agent' }[l] ?? null), ...o });
   const says = (r) => [r.kind, waitsWords(r), fieldWords(r)];
   assert.deepEqual(says(who({ lane: 'lane-a', lanes: [lane('lane-a'), lane('lane-b')] })), ['maker', 'Story agent', 'Add words for Story agent']);
   // A lane with no role has no name of its own on the page.
@@ -101,6 +109,13 @@ test('who hears him: the maker while it is there, the one on the part, whoever a
   for (const lanes of [[], null, [lane('lane-b', { called: h(40) })], [lane('lane-b', { called: null, minted: h(1) })], [lane('run-7')], [lane('lane-b', { budget: { project: 'other' } })], [lane('lane-b', { work: { project: 'other', scene: 's1' } })], [lane('lane-b', { scopes: ['post'] })]]) {
     assert.deepEqual(says(who({ lanes })), none);
   }
+  // An ask already sent, the same on the film and on the version page.
+  const waits = (ask, lanes) => hearerOf(ask, { root: 'film', project: 'film', lanes, now, nameOf: (l) => ({ 'lane-a': 'Story agent' }[l] ?? null) }).name;
+  const on = (scene) => lane('lane-b', { work: { project: 'film', scene } });
+  assert.deepEqual([waits({ scene: 'p2' }, [on('p2')]), waits({ scene: 'p2' }, [on('film')]), waits({ scene: 'p2' }, [on('p4')]), waits({}, [on('p2')]), waits({ scene: 'p2' }, [])],
+    ['the agent on this part', 'the agent on this part', 'the next chat that asks cut0', 'the next chat that asks cut0', null]);
+  // Sent to a chat that has gone: a shot asked back goes on to the next one, any other ask waits for it.
+  assert.deepEqual([waits({ lane: 'lane-a', scene: 'p2', shot_back: {} }, [lane('lane-b')]), waits({ lane: 'lane-a', scene: 'p2' }, [lane('lane-b')]), waits({ role: 'sound' }, [lane('lane-b')])], ['the next chat that asks cut0', 'Story agent', 'the agent it was sent to']);
 });
 
 test('what is sent, and why an act was refused, in words he knows', () => {

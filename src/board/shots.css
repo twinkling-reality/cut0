@@ -38,8 +38,11 @@
   .shots-view .sv-tile .sv-pic { transition: none; }
   .shots-view .sv-tile:active .sv-pic { transform: none; }
 }
-
-.shots-view .sv-count .sv-fault, .shots-view .sv-tile .sv-tile-at.sv-fault, .shots-view .sv-tile .sv-tile-at .sv-fault, .shots-view .sv-rows dd.sv-fault, .shots-view .sv-sub.sv-fault { color: var(--fault); }
+/* What he must look at, in the fault colour, once a place: the word under a gone shot's picture, the
+   worst of what is his in the top line, the words for what is his in the version's facts (never the
+   numbers), and the small line under a gone shot's name that says since when. One hair line across the grid
+   between the gone shots and the film's own. */
+.shots-view .sv-count .sv-fault, .shots-view .sv-tile .sv-tile-at.sv-fault, .shots-view .sv-tile .sv-tile-at .sv-fault, .shots-view .sv-rows dd .sv-fault, .shots-view .sv-sub.sv-fault { color: var(--fault); }
 /* What he decided (kept.js): "Kept" after a shot's time, in the strong weight; "Locked" beside the
    name of the version its part is locked as, in the label size. A line too long for its picture's
    place runs a little past it on both sides (14 each), where its neighbours have room. A fact that

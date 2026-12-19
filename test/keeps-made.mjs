@@ -231,6 +231,8 @@ export function madeKeeper(film, { kept = [], locked = [], lanes = [] } = {}) {
 
 // Everything the storyboard says at one moment, read off the page: the top line and what of it is in
 // the fault colour; the gone shots' words and the film's tiles' (those in view); the shot in hand; the
+// open part's rows as "name | Locked | count"; the words on the right with their facts, and which of
+// those words are in the fault colour; everything in it; the commands;
 // the panel when it is open; and any word that is no word.
 export const PAGE_SAYS = `
   const fault = (e) => getComputedStyle(e).color === 'rgb(194, 65, 12)';
@@ -248,7 +250,8 @@ export const PAGE_SAYS = `
     rows: [...document.querySelectorAll('.sv-groups .grp-row:not(.grp-more)')].map((e) => [...e.querySelectorAll('.grp-text, .sv-locked, .grp-count')].map((x) => x.textContent).join(' | ')),
     chosen: t('.sv-groups .grp-row.chosen-band .grp-text'),
     name: t('.sv-name'), sub: t('.sv-sub'), why: t('.sv-sentence[data-why]'), refused: t('[data-said="refused"]'),
-    facts: Object.fromEntries([...document.querySelectorAll('.sv-rows dd')].map((d) => [d.previousSibling.textContent, d.textContent])), faults: [...document.querySelectorAll('.sv-rows dd')].filter(fault).map((d) => d.previousSibling.textContent),
+    facts: Object.fromEntries([...document.querySelectorAll('.sv-rows dd')].map((d) => [d.previousSibling.textContent, d.textContent])), faults: [...document.querySelectorAll('.sv-rows dd, .sv-rows dd *')].filter(fault).map((e) => [e.closest('dd').previousSibling.textContent, e.textContent]),
+    reds: [...document.querySelectorAll('.shots-view *')].filter((e) => fault(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())).map((e) => e.textContent),
     commands: [...document.querySelectorAll('.shots-view .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + e.querySelector('.frame-label').textContent),
     panel: ask ? { about: ask.querySelector('.ask-head-name').textContent, sends: ask.querySelector('.ask-answer').textContent, line: ask.querySelector('.ask-by').textContent, hint: field.placeholder, text: field.value, typing: document.activeElement === field } : null,
     odd: ['null', 'undefined', 'NaN', '[object'].filter((w) => all.includes(w) || (field?.placeholder ?? '').includes(w)),

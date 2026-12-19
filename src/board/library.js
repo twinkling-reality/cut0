@@ -21,6 +21,9 @@ const CELL_LEAST = 64;
 const GAP = 12;
 const ROWS_IN_GROUP = 6;
 const STILLS_ASKED = 24;
+// The boxes that show stills, in the order their stills are asked for: the large picture, the clips
+// or the results in view, the chosen clip's moments, the faces.
+const BOXES = ['large', 'list', 'moments', 'faces'];
 const PAGE = 100;
 // The screen's own words for two measures the daemon gives as numbers: the median frame change
 // (motion.summary) under HELD_BELOW reads as held, else moving; integrated loudness (LUFS) under
@@ -65,7 +68,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     list: [], chosen: 0, focus: 'grid', gcur: null, rowAt: new Map(), unfolded: null,
     q: '', results: null, rchosen: 0, searching: false,
     records: new Map(), moment: 0, renaming: null, posters: new Map(),
-    stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
+    stills: new Map(), shows: new Map(BOXES.map((b) => [b, new Map()])), waits: new Set(), came: 0, go: 0, asking: false, imgs: new Map(),
     play: null, cells: new Map(), rows: new Map(),
   };
   const me = L;
@@ -130,6 +133,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
 export function closeLibrary() {
   if (!L) return;
   clearTimeout(again);
+  again = 0;
   stopPlay();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
@@ -295,52 +299,64 @@ const startOf = (c) => Math.min(1, (Number(c?.duration) || 0) / 2);
 const atBest = (c) => L.narrow.film?.key === 'best' && !!L.best?.has(c.id);
 // Where a clip's picture is taken: at its best unused moment while that row narrows, else near its start.
 const atOf = (c) => (atBest(c) ? L.best.get(c.id) : startOf(c));
-// A still the daemon is making (pending) or has queued (waiting) is asked again AGAIN_MS later, one
-const AGAIN_MS = 1500;
+// The stills are asked one call at a time, at most STILLS_ASKED in it: at once for what comes into
+// view after a quiet moment, and while more keeps coming (a list scrolled, an arrow held, a search
+// typed over), once nothing new has come for REST_MS. Each box keeps only what its last drawing
+// shows (L.shows), so what has left the view by then is never asked for. Asked again as the film
+// screen does (app.js): one the daemon is making (pending) PENDING_MS later, one it has queued or
+// not begun AGAIN_MS later, one that failed FAILED_MS later, one with none (no picture, not in cut0)
+// never.
+const REST_MS = 120;
+const PENDING_MS = 250;
+const AGAIN_MS = 1000;
 const FAILED_MS = 15000;
-function stillFor(key, ask) {
-  L.touched.add(key);
-  const s = L.stills.get(key);
-  if (s?.url || s?.status === 'none' || s?.status === 'asked' || (s && Date.now() < s.next)) return s?.url ?? null;
-  L.stills.set(key, { url: null, status: 'asked', next: Infinity });
-  L.queue.push({ key, ask });
-  askStills();
-  return null;
+function stillFor(box, key, ask) { L.shows.get(box).set(key, ask); }
+// What is shown now without its still, each with when it is next due.
+function wanted() {
+  const out = new Map();
+  for (const box of L.shows.values()) {
+    for (const [key, ask] of box) {
+      const s = L.stills.get(key);
+      if (!s?.url && s?.status !== 'none' && !out.has(key)) out.set(key, { ask, next: s?.next ?? 0 });
+    }
+  }
+  return out;
 }
 // What a place without its picture shows: waiting (a picture is coming) or none (there never will be).
 const stillState = (key) => (L.stills.get(key)?.status === 'none' ? 'none' : 'waiting');
 let again = 0;
-async function askStills() {
-  if (L.asking || !L.queue.length) return;
-  const me = L;
-  me.asking = true;
-  while (L === me && me.queue.length) {
-    const batch = me.queue.splice(0, STILLS_ASKED);
-    try {
-      const r = await me.api.post('/api/board/stills', { stills: batch.map((b) => b.ask) });
-      batch.forEach((b, i) => {
-        const x = r?.stills?.[i];
-        const now = Date.now();
-        if (x?.status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) me.stills.set(b.key, { url: x.url, status: 'ready' });
-        // None, or refused: final, never asked again; the place shows it cannot have a picture.
-        else if (x?.status === 'none' || x?.status === 'refused') me.stills.set(b.key, { url: null, status: 'none' });
-        else me.stills.set(b.key, { url: null, status: x?.status ?? 'failed', next: now + (x?.status === 'pending' || x?.status === 'waiting' || x?.status === 'not made' ? AGAIN_MS : FAILED_MS) });
-      });
-    } catch {
-      // A refused call: those pictures are asked again later, as failed.
-      for (const b of batch) me.stills.set(b.key, { url: null, status: 'failed', next: Date.now() + FAILED_MS });
-    }
-    if (L === me) drawSoon();
+// Called after each drawing: the next call timed for when the soonest one wanted is due.
+function askSoon() {
+  const now = Date.now();
+  const want = wanted();
+  if ([...want.keys()].some((k) => !L.waits.has(k))) {
+    L.go = now - L.came < REST_MS ? now + REST_MS : now;
+    L.came = now;
   }
-  me.asking = false;
-  if (L === me) askLater();
-}
-// Drawn again when the soonest not-ready picture last drawn is due, so those in view ask again.
-function askLater() {
-  const me = L;
-  const due = Math.min(...[...me.touched].map((k) => me.stills.get(k)).filter((x) => x && !x.url && x.status !== 'none' && Number.isFinite(x.next)).map((x) => x.next));
+  L.waits = new Set(want.keys());
   clearTimeout(again);
-  if (Number.isFinite(due)) again = setTimeout(() => { if (L === me) draw(); }, Math.max(200, due - Date.now() + 20));
+  again = !L.asking && want.size ? setTimeout(askStills, Math.max(L.go, Math.min(...[...want.values()].map((w) => w.next))) - now) : 0;
+}
+async function askStills() {
+  again = 0;
+  const me = L;
+  const batch = [...wanted()].filter(([, w]) => w.next <= Date.now()).slice(0, STILLS_ASKED);
+  if (!batch.length) return askSoon();
+  me.asking = true;
+  // A refused call: those pictures are asked again later, as failed.
+  const answers = await me.api.post('/api/board/stills', { stills: batch.map(([, w]) => w.ask) }).then((r) => r?.stills ?? [], () => []);
+  me.asking = false;
+  let news = false;
+  batch.forEach(([key], i) => {
+    const x = answers[i];
+    if (x?.status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) { me.stills.set(key, { url: x.url, status: 'ready' }); news = true; }
+    // None, or refused: final, never asked again; the place shows it cannot have a picture.
+    else if (x?.status === 'none' || x?.status === 'refused') { me.stills.set(key, { url: null, status: 'none' }); news = true; }
+    else me.stills.set(key, { url: null, status: x?.status ?? 'failed', next: Date.now() + (x?.status === 'pending' ? PENDING_MS : x?.status === 'waiting' || x?.status === 'not made' ? AGAIN_MS : FAILED_MS) });
+  });
+  // Drawn again only for something to show: a drawing makes the words on the right anew, under the
+  // pointer too.
+  if (L === me) { if (news) drawSoon(); else askSoon(); }
 }
 // A clip's poster, the picture the media read names for it: shown once loaded. A poster that does
 // not load (not made yet, or none) gives way to a still asked of the daemon, which says which.
@@ -359,12 +375,26 @@ function posterOf(c, place) {
   }
   return p.state === 'failed' ? undefined : p.state === 'ready' ? p.img : null;
 }
+const clipKey = (c, t) => `clip:${c.id}@${sec3(t)}`;
+// A clip's picture in the grid: its poster when it has one and no time is asked (`exact`), else the
+// still at t.
 function clipPicture(place, c, t, exact = false) {
   const poster = exact ? undefined : posterOf(c, place);
   if (poster !== undefined) return { img: poster, key: null };
-  const key = `clip:${c.id}@${sec3(t)}`;
-  stillFor(key, clipAsk(c, t));
+  const key = clipKey(c, t);
+  stillFor('list', key, clipAsk(c, t));
   return { img: picture(place, key), key };
+}
+// The picture of the moment a search found, at t: the clip's own frame there. Until that frame has
+// come and faded in over it the clip's poster stands in, and it stays when there is no frame to
+// have. `inView`: a place off the screen asks for nothing.
+function foundPicture(box, place, c, t, inView = true) {
+  const key = clipKey(c, t);
+  if (inView) stillFor(box, key, clipAsk(c, t));
+  const img = picture(place, key);
+  if (img?.dataset.shown === 'whole') return { img, under: null, key };
+  const poster = posterOf(c, place) ?? null;
+  return img?.dataset.shown ? { img, under: poster, key } : { img: poster, under: null, key };
 }
 // One img per place and still, kept across drawings so a picture does not flash.
 function picture(place, key) {
@@ -374,7 +404,22 @@ function picture(place, key) {
   let img = L.imgs.get(k);
   if (!img) {
     img = h('img', { class: 'lib-img', alt: '', decoding: 'async', draggable: 'false' });
-    img.addEventListener('load', () => fadeIn(img), { once: true });
+    const me = L;
+    // Loaded, then faded in: `shown` says which. Drawn again only where another picture stands in
+    // for it: not in the page when it loads, or with the other still under it when it has faded in.
+    img.addEventListener('load', () => {
+      img.dataset.shown = 'coming';
+      const whole = () => { img.dataset.shown = 'whole'; if (L === me && img.previousSibling) drawSoon(); };
+      const fade = fadeIn(img);
+      if (fade) fade.finished.then(whole, whole); else whole();
+      if (L === me && !img.isConnected) drawSoon();
+    }, { once: true });
+    // One that does not load is asked for again later, as a still that failed.
+    img.addEventListener('error', () => {
+      me.imgs.delete(k);
+      me.stills.set(key, { url: null, status: 'failed', next: Date.now() + FAILED_MS });
+      if (L === me) drawSoon();
+    }, { once: true });
     img.src = url;
     L.imgs.set(k, img);
   }
@@ -382,7 +427,7 @@ function picture(place, key) {
 }
 // A picture fades in when it arrives rather than popping; at once with Reduce motion.
 function fadeIn(img) {
-  if (!calmNow()) img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
+  return calmNow() ? null : img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
 }
 
 let soon = 0;
@@ -395,9 +440,9 @@ function build() {
   const search = h('input', { class: 'field lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
   search.addEventListener('focus', () => { L.focus = 'search'; drawSoon(); });
   const grid = h('div', { class: 'lib-grid scroll-fade' }, h('div', { class: 'lib-space' }));
-  grid.addEventListener('scroll', () => drawGrid(), { passive: true });
+  grid.addEventListener('scroll', () => { drawGrid(); askSoon(); }, { passive: true });
   const results = h('div', { class: 'lib-results scroll-fade' }, h('div', { class: 'lib-space' }));
-  results.addEventListener('scroll', () => drawResults(), { passive: true });
+  results.addEventListener('scroll', () => { drawResults(); askSoon(); }, { passive: true });
   el.append(h('header', { class: 'lib-top' }), search, h('div', { class: 'lib-groups scroll-fade' }), grid, results,
     h('div', { class: 'lib-large' }), h('div', { class: 'lib-words' }), h('div', { class: 'lib-commands' }));
   document.body.append(el);
@@ -435,7 +480,7 @@ function draw() {
   const H = innerHeight;
   const lay = layoutOf(W, H);
   L.lay = lay;
-  L.touched = new Set();
+  for (const box of L.shows.values()) box.clear();
   const P = L.parts;
   // Top line: the film's name small, LIBRARY, and pale how many clips.
   const n = L.list.length;
@@ -451,7 +496,7 @@ function draw() {
   if (showResults) drawResults(); else drawGrid();
   drawChosen(lay, W, H);
   drawCommands(lay);
-  askLater();
+  askSoon();
 }
 
 // The left list (groups.js): a section a group, its rows the ways to narrow, one chosen in each
@@ -501,7 +546,7 @@ function drawGroups(lay) {
 }
 function faceOf(p) {
   const key = p.still ? `face:${p.id}` : null;
-  if (key) stillFor(key, p.still);
+  if (key) stillFor('faces', key, p.still);
   const el = h('span', { class: 'lib-face' });
   // The whole frame, placed so the face is in the middle, when the read says where the face is in
   // a clip of a known shape.
@@ -528,6 +573,7 @@ async function pickRow(g, r) {
 function drawGrid() {
   if (!L?.lay || L.results) return;
   const { cw, rowH } = L.lay;
+  L.shows.get('list').clear();
   const box = L.parts.grid;
   const space = box.firstChild;
   const COLS = L.lay.cols;
@@ -615,7 +661,9 @@ async function runSearch(q) {
   const me = L;
   me.searching = true;
   me.results = { q, rows: [], total: null };
+  me.came = Date.now();
   me.rchosen = 0;
+  me.moment = null;
   me.focus = 'results';
   draw();
   try {
@@ -656,8 +704,18 @@ function whyOf(m) {
   out.push(body);
   return out;
 }
+// The time a result was found at, or "throughout" where the stretch found is the whole clip, to
+// within THROUGH_S at each end (and, in a clip of a few seconds, most of it).
+const THROUGH_S = 1;
+function foundAt(c, at) {
+  if (!at) return '';
+  const dur = Number(c?.duration);
+  const through = dur > 0 && at.in_s <= THROUGH_S && at.out_s >= dur - THROUGH_S && at.out_s - at.in_s >= dur / 2;
+  return through ? 'throughout' : time(at.in_s);
+}
 function drawResults() {
   if (!L?.results) return;
+  L.shows.get('list').clear();
   const box = L.parts.results;
   const space = box.firstChild;
   const rows = L.results.rows;
@@ -677,7 +735,7 @@ function drawResults() {
       el?.remove();
       el = h('div', { class: 'lib-result hover-band', 'data-clip': c.id }, h('div', { class: 'lib-slot' }, h('div', { class: 'lib-pic' })),
         h('div', { class: 'lib-result-words' }, h('p', { class: 'lib-result-name' }), h('p', { class: 'lib-why' })), h('span', { class: 'lib-result-at' }));
-      el.addEventListener('click', () => { L.focus = 'results'; L.rchosen = i; L.moment = 0; stopPlay(); draw(); });
+      el.addEventListener('click', () => { L.focus = 'results'; L.rchosen = i; L.moment = null; stopPlay(); draw(); });
       L.rows.set(i, el);
     }
     el.dataset.clip = c.id;
@@ -688,14 +746,16 @@ function drawResults() {
     const a = shapeOf(c);
     const ph = 48;
     const pw = Math.min(SLOT, ph * a);
-    const t = m?.at?.in_s ?? startOf(c);
-    const got = clipPicture('result', c, t);
+    const y = top + i * RESULT_H;
+    const inView = y + RESULT_H > box.scrollTop && y < box.scrollTop + box.clientHeight;
+    // The frame of the moment found; one found with no time in the clip is the clip's own picture.
+    const got = m?.at ? foundPicture('list', 'result', c, m.at.in_s, inView) : clipPicture('result', c, startOf(c));
     const pic = el.firstChild.firstChild;
-    setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting');
+    setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under);
     const name = el.querySelector('.lib-result-name');
     name.textContent = nameOf(c);
     el.querySelector('.lib-why').replaceChildren(...whyOf(m));
-    el.querySelector('.lib-result-at').textContent = m?.at ? time(m.at.in_s) : '';
+    el.querySelector('.lib-result-at').textContent = foundAt(c, m?.at);
     el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
     el.classList.toggle('chosen-band', i === L.rchosen && L.focus === 'results');
     if (el.parentNode !== space) space.append(el);
@@ -733,6 +793,19 @@ function obsOf(rec) {
 }
 function momentsOf(rec) {
   return obsOf(rec).all('segment.moment').map((o) => ({ in: o.about?.in_s ?? 0, out: o.about?.out_s ?? 0, why: o.value?.why ?? [] })).sort((a, b) => a.in - b.in);
+}
+// Where the search found the chosen result in its clip, in seconds: the moment in hand (L.moment is
+// null) until he takes one of the clip's own. None for a clip of the grid, or one found with no time.
+const foundIn = () => L.results?.rows[L.rchosen]?.m?.at?.in_s ?? null;
+// The clip's own moment in hand, if one is.
+const ownMoment = (moments) => (L.moment == null ? null : moments[L.moment] ?? null);
+// One moment on or back; from the one the search found, to the clip's own next after it or the last
+// before it.
+function stepMoment(d) {
+  if (L.moment != null) { L.moment += d; return; }
+  const rec = L.records.get(chosenClip()?.id);
+  const before = (rec ? momentsOf(rec) : []).filter((x) => x.in <= (foundIn() ?? 0)).length;
+  L.moment = d > 0 ? before : before - 1;
 }
 function rowsOf(c, rec) {
   const o = obsOf(rec);
@@ -795,10 +868,10 @@ function drawChosen(lay, W, H) {
   const rec = recordOf(c);
   const a = shapeOf(c);
   const moments = rec ? momentsOf(rec) : [];
-  L.moment = clamp(L.moment, 0, Math.max(0, moments.length - 1));
-  const m = moments[L.moment] ?? null;
-  const fromSearch = L.results?.rows[L.rchosen]?.m?.at?.in_s;
-  const t = atBest(c) && fromSearch == null ? atOf(c) : m ? m.in : fromSearch ?? startOf(c);
+  const found = foundIn();
+  if (L.moment != null || found == null) L.moment = clamp(L.moment ?? 0, 0, Math.max(0, moments.length - 1));
+  const m = ownMoment(moments);
+  const t = atBest(c) && found == null ? atOf(c) : m ? m.in : found ?? startOf(c);
   // The words: name, a small line, the moments, then the rows.
   const kids = [h('p', { class: 'lib-clip-name', text: nameOf(c) })];
   const sub = [time(c.duration)];
@@ -815,10 +888,10 @@ function drawChosen(lay, W, H) {
   if (moments.length) {
     const strip = h('div', { class: 'lib-moments', 'data-count': String(moments.length) });
     moments.forEach((x, i) => {
-      const key = `clip:${c.id}@${x.in}`;
-      stillFor(key, clipAsk(c, x.in));
+      const key = clipKey(c, x.in);
+      stillFor('moments', key, clipAsk(c, x.in));
       const pic = h('button', { class: `lib-moment${i === L.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), onclick: () => { L.moment = i; stopPlay(); draw(); } });
-      setPicture(pic, mw, mh, picture(`moment${i}`, key), key ? stillState(key) : 'waiting');
+      setPicture(pic, mw, mh, picture(`moment${i}`, key), stillState(key));
       strip.append(pic);
     });
     kids.push(strip);
@@ -869,11 +942,13 @@ function drawChosen(lay, W, H) {
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
   P.large.style.display = '';
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
-  const key = `clip:${c.id}@${t}`;
-  stillFor(key, clipAsk(c, t));
-  const img = picture('large', key);
+  const key = clipKey(c, t);
+  // The moment a search found, as its row shows it; else the still at t.
+  let got = { img: picture('large', key), under: null };
+  if (!m && found != null) got = foundPicture('large', 'large', c, t);
+  else stillFor('large', key, clipAsk(c, t));
   const video = L.play?.clip === c.id ? L.play.el : null;
-  setPicture(P.large, pw, ph, img, key ? stillState(key) : 'waiting');
+  setPicture(P.large, pw, ph, got.img, stillState(key), null, got.under);
   if (video && video.parentNode !== P.large) P.large.append(video);
   P.large.dataset.clip = c.id;
 }
@@ -935,10 +1010,10 @@ function play() {
   }
   stopPlay();
   const rec = L.records.get(c.id);
-  const m = rec ? momentsOf(rec)[L.moment] : null;
+  const m = rec ? ownMoment(momentsOf(rec)) : null;
   const el = h('video', { class: 'lib-video', playsinline: true, preload: 'auto' });
   el.src = c.url;
-  const from = m?.in ?? L.results?.rows[L.rchosen]?.m?.at?.in_s ?? 0;
+  const from = m?.in ?? foundIn() ?? 0;
   el.addEventListener('loadedmetadata', () => { el.currentTime = Math.min(from, Math.max(0, (el.duration || from) - 0.1)); }, { once: true });
   el.addEventListener('play', drawSoon);
   el.addEventListener('pause', drawSoon);
@@ -1052,7 +1127,7 @@ function onKey(ev) {
   if (k === ' ') { done(); play(); return; }
   if (k === 'r' || k === 'R') { done(); startRename(); return; }
   if (k === 'f' || k === 'F') { done(); if (chosenClip()) { L.factsOpen = !L.factsOpen; draw(); } return; }
-  if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); L.moment += k === 'ArrowLeft' ? -1 : 1; stopPlay(); draw(); return; }
+  if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); stepMoment(k === 'ArrowLeft' ? -1 : 1); stopPlay(); draw(); return; }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   done();
   if (k === 'ArrowUp' || k === 'ArrowDown') { if (L.focus !== 'groups') return toGroups(); return groupKey(k); }
@@ -1060,7 +1135,7 @@ function onKey(ev) {
   if (L.results) {
     if (k === 'ArrowLeft' || k === 'ArrowRight') { L.rchosen = clamp(L.rchosen + (k === 'ArrowLeft' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
     else if (k === 'Enter') return enter();
-    L.moment = 0; L.factsOpen = false; stopPlay(); draw(); reveal();
+    L.moment = null; L.factsOpen = false; stopPlay(); draw(); reveal();
     return;
   }
   const i = L.chosen;

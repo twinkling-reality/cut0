@@ -53,8 +53,12 @@
 // first shot and Left the first gone shot, so each is one press away (move).
 // The top line and the version's facts count
 // what is gone, new and changed (every shot the engine calls trimmed, adjusted or moved), only
+// what is not zero; the facts say how many of the gone and of the changed ones are his (kept, liked).
+// The fault colour says what he must look at, once a place: the worst of what is his first in the top
+// line, its word in a fact, the words under the pictures; the numbers are never in it. A gone shot in hand
 // says what it was and, on the small line under that, since which version it is gone; then why it
 // was there, where it stood and how long. A shot of the film in hand says its change in the exact word. What he
+// liked about a shot that is gone or was cut is said under its reason, with who noted it. A
 // version of cut0's own, one with no version before, and one where nothing changed are as they
 // always were.
 //
@@ -70,6 +74,8 @@
 //                                   then "Gone, asked back" and B takes the ask back
 // Which shots hold a kept one is the engine's to say (owner_kept), and so is what a version breaks
 // (the read's `keeps`): a kept shot that is gone stands first among the gone, "Gone, kept"; one cut
+// short says "Kept, shorter"; a version that changes the locked part says so in its facts. Where more
+// than half of a version's shots are kept, the pictures say only their times and the facts how many.
 // An act is shown at once and sent; refused, the word goes away again and cut0's own line says why.
 // The live stream says nothing of a keep or a lock, so they are read again after each act, and when
 // the page comes back into view.
@@ -77,11 +83,11 @@ import { h } from './view.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
-import { normalize, inFilm, currentOf } from './model.js';
+import { normalize, inFilm, currentOf, makersOf } from './model.js';
 import { setPicture } from './picture.js';
 import { shotsAsk, dayOf } from './chapters.js';
 import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
-import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, lockWords, askFor, receiverOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
+import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, hisCount, askFor, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
@@ -118,7 +124,7 @@ const span = (t) => {
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 const NO_REASON = 'No reason recorded';
 // The facts whose value is cut after two lines: those that hold a name or an agent's words.
-const TWO_LINES = new Set(['lost', 'kept', 'asked', 'waits', 'answer', 'locked']);
+const TWO_LINES = new Set(['gone', 'changed', 'lost', 'kept', 'asked', 'waits', 'answer', 'locked']);
 // Where a tile says its time, for a shot the read gives no time for.
 const NO_TIME = 'No time';
 const ASKED_BACK = 'Gone, asked back';
@@ -147,7 +153,8 @@ const CARRY_MS = 100;
 // the hair line stands one gap under the gone shots' words and one gap over the film's pictures.
 const SPLIT = GAP;
 // The counts against the version before, in the order they are said: its name in the counts kept
-const CHANGES = [['gone', 'Gone', true], ['new', 'New'], ['changed', 'Changed']];
+// here and its word. They stand in the top line too, in small letters.
+const CHANGES = [['gone', 'Gone'], ['new', 'New'], ['changed', 'Changed']];
 // Who recorded that he liked a shot, as the engine says it (version-file.mjs likedOf writes
 // reported_by "agent" and no other value: the engine has none for the owner's own record).
 const NOTED = { agent: 'Noted by an agent' };
@@ -246,10 +253,11 @@ const ready = (row) => (row?.v?.preview?.status === 'ready' && row.v.preview.url
 // Opens the storyboard of a version over the board: `version` names it by its branch or its id;
 // `part` by its part, what the part plays (none: the version in the film of the first part that
 // has one). `story` is the film screen's read
-export async function openShots({ api, project, title, version = null, part = null, story = null, closed = () => {} } = {}) {
+// when it has one; else the story is read here. `titleOf`: a lane's task name, as the film knows it.
+export async function openShots({ api, project, title, version = null, part = null, story = null, titleOf = () => null, closed = () => {} } = {}) {
   if (R || !api || !project) return;
   R = {
-    api, project, title, closed, film: null, extras: new Map(), parts: [], open: null, unfolded: null, key: null,
+    api, project, title, titleOf, closed, film: null, extras: new Map(), parts: [], open: null, unfolded: null, key: null,
     // Whether the gone shots of the version in hand all stand in the grid, more than one row of them.
     goneOpen: false,
     // Each version's shots by its ask: null while asked, false when the read refuses, else the list.
@@ -299,7 +307,7 @@ export async function openShots({ api, project, title, version = null, part = nu
 function takeStory(read) {
   R.film = read ? normalize(read) : null;
   R.extras = extrasOf(read);
-  R.names = new Map([...R.extras.values()].filter((x) => x.lane && x.by).map((x) => [x.lane, x.by]));
+  R.names = makersOf(R.film);
   R.parts = partsOf(R.film, read);
 }
 // The film's read, taken again while the page is open (the film screen has the live stream): a new
@@ -688,6 +696,14 @@ function keptHere(row, read, s) {
   const ids = Array.isArray(s.owner_kept) && s.owner_kept.length ? s.owner_kept : short ? [short.check] : [];
   return ids.length ? { ids, time: keptRecord(ids[0])?.time ?? null, short: Array.isArray(s.owner_kept) && s.owner_kept.length ? null : short } : null;
 }
+// How many of a version's shots he keeps, where that is more than half of them; else 0.
+function mostKept(row, read) {
+  const n = read ? read.list.filter((s) => keptHere(row, read, s)).length : 0;
+  return 2 * n > (read?.total ?? 0) ? n : 0;
+}
+// What this version did to what is his, the worst of it (kept.js), at its length and shorter.
+const shortHere = (row, read) => (read ? read.list.filter((s) => keptHere(row, read, s)?.short).length : 0);
+const worstOf = (row, read) => (read ? worstWords({ gone: read.gone.filter((g) => g.kept).length, locked: !!lockBrokenBy(row), shorter: shortHere(row, read), liked: read.since?.liked.gone ?? 0 }) : null);
 // The lock on a part, with his act on its way counted as done: which version it is locked as, when,
 // and the lock's id once cut0 has it. null for none.
 function lockOf(node) {
@@ -701,7 +717,8 @@ const lockBrokenBy = (row) => { const l = lockOf(row.node); return l && !R.doing
 // The open ask for a gone shot, none while he takes it back.
 const askedBack = (row, g) => { const a = askFor(R.asks, g, row.node.id); return a && !R.doing.has(`ask ${a.id}`) ? a : null; };
 const goneWord = (row, g) => (askedBack(row, g) ? ASKED_BACK : g.kept ? 'Gone, kept' : likedOf(g) ? 'Gone, liked' : 'Gone');
-const hearer = (row, lane) => receiverOf({ lane, around: [row.node.id, R.film?.root?.id], lanes: R.lanes?.list ?? [], project: R.project, names: R.names });
+// Who hears an ask, of the chats there are.
+const hearer = (ask) => hearerOf(ask, { root: R.film?.root?.id, lanes: R.lanes?.list ?? [], project: R.project, nameOf: (lane) => R.names.get(lane) ?? R.titleOf(lane) });
 
 // What asking a gone shot back names: the keep it broke, or the version and the number it stood at;
 // and where it stood, for the sentence that is sent. null where cut0 could not tell the shot from
@@ -844,7 +861,7 @@ function drawPanel(lay) {
   panel.setAttribute('aria-label', 'Ask for it back');
   const field = panel.querySelector('.chapter-ask-field');
   const row = here();
-  field.placeholder = R.lanes?.list ? fieldWords(hearer(row, (R.extras.get(row.v.id) ?? R.extras.get(row.v.branch))?.lane ?? null)) : 'Add words';
+  field.placeholder = R.lanes?.list ? fieldWords(hearer({ lane: (R.extras.get(row.v.id) ?? R.extras.get(row.v.branch))?.lane, scene: row.node.id, shot_back: true })) : 'Add words';
   field.setAttribute('aria-label', field.placeholder);
   const room = parseFloat(panel.style.top) - GAP - y;
   const words = R.parts_.words;
@@ -899,23 +916,34 @@ function draw() {
   // The film's name, then the version in hand as every view's count: its part and name, how many
   // shots, how many of them are not in cut0 when any are (the daemon's own words for a clip it
   // does not hold, said here once for all of them), and how long, once the read has them.
+  // After the length, in the fault colour, the worst of what this version did to what is his; then what
+  // changed against the version before, each count that is not zero: gone, new, changed.
+  // Where the line has no room for all of it, the part's name leaves first, then the changes from the
+  // last one back, the count of shots (it stands under the version's name too) and how many are not in
+  // cut0; then the fault is said in fewer letters. The version's name and its length always stay: where
+  // even they have no room, the name ends in dots.
   const name = !row ? '' : row.node.unplaced ? row.name : `${row.node.name} ${row.v.now ? row.name.toLowerCase() : row.name}`;
   const lost = read ? read.list.filter((s) => gapOf(s) === NOT_IN).length : 0;
-  const counts = read && read.list.length ? [plural(read.total, 'shot'), lost ? `${lost} ${NOT_IN}` : null].filter(Boolean) : [];
+  const shots = read && read.list.length ? [plural(read.total, 'shot')] : [];
+  const missing = lost ? [`${lost} ${NOT_IN}`] : [];
   // The length, where the read can give one (not for a version with a shot that has no time).
   const length = read && read.list.length && read.dur != null ? [span(read.dur)] : [];
   const since = read ? read.since : null;
-  const words = !read ? [] : [...(row && lockBrokenBy(row) ? [{ text: 'changes a locked part', fault: true }] : []), ...CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w, fault]) => ({ text: `${read.counts[k]} ${w.toLowerCase()}`, fault: !!fault }))];
+  const worst = (row && worstOf(row, read) || []).map((t) => [{ text: t[0].toLowerCase() + t.slice(1), fault: true }]);
+  const changes = read ? CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w]) => `${read.counts[k]} ${w.toLowerCase()}`) : [];
   const title = h('span', { class: 'frame-title', text: R.title ?? '' });
   const count = h('span', { class: 'sv-count' });
   frameLine(P.top, lay.fr, [title, count], viewsRow('film'));
-  const stays = Math.max(1, words.filter((x) => x.fault).length);
-  const fewer = words.length ? words.map((_, i) => words.slice(0, words.length - i)).filter((w) => w.length >= stays) : [[]];
-  const tries = [[name, ...counts, ...length, ...words], [row?.name ?? '', ...counts, ...length, ...words], ...(counts.length || words.length ? fewer.flatMap((w) => [[...counts, ...length, ...w], [...counts, ...w]]) : []), ...(words[0]?.fault ? words.slice(0, stays).map((_, i) => words.slice(0, stays - i)) : [])];
-  for (const t of tries) {
-    count.replaceChildren();
-    t.forEach((x, i) => count.append(i ? ', ' : '', typeof x === 'string' ? x : x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x.text));
-    if (count.getBoundingClientRect().top <= title.getBoundingClientRect().top + 1) break;
+  const fits = (t) => {
+    count.replaceChildren(...t.flatMap((x, i) => [i ? ', ' : '', ...pieces(x)]));
+    return count.getBoundingClientRect().top <= title.getBoundingClientRect().top + 1;
+  };
+  const own = row?.name ?? '';
+  const [long = [], brief = []] = worst;
+  const fewer = [...changes.map((_, i) => changes.slice(0, changes.length - i)), []];
+  if (![[name, ...shots, ...missing, ...length, ...long, ...changes], ...fewer.map((c) => [own, ...shots, ...missing, ...length, ...long, ...c]),
+    [own, ...missing, ...length, ...long], [own, ...length, ...long], [own, ...length, ...brief]].some(fits)) {
+    for (let n = own.length - 1; n > 0 && !fits([`${own.slice(0, n).trimEnd()}\u2026`, ...length, ...brief]); n--);
   }
   // Where a gone shot stood in the version before is read from that version's own shots.
   const from = since ? beforeRow(since.before) : null;
@@ -932,6 +960,7 @@ function draw() {
   drawPanel(lay);
   R.k.askSoon();
 }
+const pieces = (v) => [v].flat().map((x) => (x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x));
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 
@@ -1006,6 +1035,8 @@ function drawTiles(lay) {
   const read = readOf(here());
   const list = read ? read.list : [];
   const gone = read?.gone ?? [];
+  // Where most are kept the pictures say only their times; the facts say how many.
+  const many = mostKept(here(), read) > 0;
   // Which version the pictures are of: drawn afresh when it changes.
   if (space.dataset.of !== (R.key ?? '')) { for (const el of R.els.values()) el.remove(); R.els.clear(); space.dataset.of = R.key ?? ''; }
   const t = tileLay(lay);
@@ -1071,7 +1102,8 @@ function drawTiles(lay) {
         space.append(el);
       }
       const at = lost ? goneWord(here(), s) : timedShot(s) ? stamp(s.film_in_s, read.fine) : NO_TIME;
-      const his = lost ? null : keptHere(here(), read, s);
+      const held = lost ? null : keptHere(here(), read, s);
+      const his = many && !held?.short ? null : held;
       // "Kept, shorter" may run 8 past its place on each side, 4 beside another such line; where its
       // time does not fit too, the time gives way.
       const beside = his?.short && ((k > 0 && read.shorter.has(list[i - 1]?.index)) || (k < cols - 1 && read.shorter.has(list[i + 1]?.index)));
@@ -1182,7 +1214,7 @@ function wordsOf(row) {
     const ask = askedBack(row, g);
     if (ask) readLanes();
     facts.push(['Kept', g.kept ? keptWords(row, g.kept.check) : null, 'kept'],
-      ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits for', ask && R.lanes?.list ? waitsWords(hearer(row, ask.lane)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
+      ['Asked back', ask ? clockOf(ask.time) : null, 'asked'], ['Waits for', ask && R.lanes?.list ? waitsWords(hearer(ask)) : null, 'waits'], ['Answer', plain(ask?.answers?.at(-1)?.text), 'answer'],
       ['Was at', old ? stamp(old.film_in_s, was.fine) : null, 'was-at'], ['Length', length != null ? span(length) : null, 'length'],
       ['Liked', liked?.by, 'liked'], ['Clip', lost && (why || kept) ? NOT_HELD_FACT : null, 'clip']);
   } else if (s) {
@@ -1202,7 +1234,7 @@ function wordsOf(row) {
     // place of the plain word for its change.
     const his = keptHere(row, read, s);
     const lose = his?.short ?? null;
-    facts.push(lose ? ['Lost', [lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `since ${nameOfBranch(lose.stood.version)}`].filter(Boolean).join(', '), 'lost', true] : ['Change', changeOf(s, read.frame), 'change'],
+    facts.push(lose ? ['Lost', [...lostWords(lose), !lose.stood?.changed && nameOfBranch(lose.stood?.version) && `, since ${nameOfBranch(lose.stood.version)}`].filter(Boolean), 'lost'] : ['Change', changeOf(s, read.frame), 'change'],
       ['Kept', his ? (lose ? keptWords(row, lose.check) : byYou(his.time)) : null, 'kept'], ['Liked', liked?.by, 'liked'], ['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', lengthOf(s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
@@ -1230,18 +1262,23 @@ function wordsOf(row) {
     // Saved: when a followed version's file last changed (a version not placed gives it as its
     // time), else the date an agent gave the version.
     // How many of the gone he keeps stands before how many he liked; of the changed ones, how many
+    // are kept ones cut short (kept.js hisCount). One both kept and liked is said once, as kept.
+    // Kept: how many of its shots, when the pictures do not say it.
     // Locked: when, on the version its part is locked as, and which version it was locked as before
     // when he moved the lock here, or that its file plays something else since, in the read's own line;
+    // on one that changes the locked part, only that: Gone, New and Changed say how.
     const counts = read ? read.counts : {};
-    const liked = read?.since?.liked ?? {};
-    const short = read?.shorter?.size ?? 0;
-    const held = { gone: read ? read.gone.filter(({ kept }) => kept).length : 0, changed: short };
-    const changes = read ? CHANGES.filter(([k]) => counts[k] > 0 || held[k] > 0).map(([k, label, fault]) => [label, [counts[k] > 0 ? counts[k] : null, held[k] ? `${held[k]} kept${k === 'changed' ? ' shorter' : ''}` : null, liked[k] ? `${liked[k]} liked` : null].filter(Boolean).join(', '), k, fault || held[k] > 0]) : [];
+    const both = { gone: read ? read.gone.filter((x) => x.kept && likedOf(x)).length : 0, changed: read?.since ? read.since.cut.filter((x) => read.shorter.has(x.now?.shot)).length : 0 };
+    const held = { gone: read ? read.gone.filter((x) => x.kept).length : 0, changed: shortHere(row, read) };
+    const changes = CHANGES.map(([k, label]) => [label, hisCount(counts[k] ?? 0, { kept: held[k], liked: Math.max(0, (read?.since?.liked[k] ?? 0) - (both[k] ?? 0)), changed: k === 'changed',
+      all: k === 'gone' || list.every((x) => !keptHere(row, read, x)?.short || changeOf(x, read.frame)) }), k]);
+    const most = mostKept(row, read);
     const lock = lockedHere(row) ? lockOf(row.node) : null;
     const broken = lockBrokenBy(row);
     const moved = R.moved.get(row.node.id);
     facts.push([x.before?.order ? 'Against' : 'After', beforeName(x.before), 'after'], ...changes,
-      ['Locked', lock ? (moved ? `Was locked as ${moved}` : byYou(lock.time, lock.changed_since)) : broken ? lockWords(broken) : null, 'locked', !!broken],
+      ['Kept', most ? `${most} of ${plural(read.total, 'shot')}` : null, 'kept'],
+      ['Locked', lock ? (moved ? `Was locked as ${moved}` : byYou(lock.time, lock.changed_since)) : broken ? [{ text: 'Changed here', fault: true }] : null, 'locked'],
       ['By', v.owner ? 'You' : x.by ?? v.writer ?? null, 'by'], ['Saved', dayOf(x.saved ?? v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
   }
   // Why his last act was not done, in cut0's own line.
@@ -1249,7 +1286,10 @@ function wordsOf(row) {
   kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : kept ? 'hidden' : absent ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? (kept ? KEPT_BACK : absent ?? NO_REASON) }));
   if (liked) kids.push(h('p', { class: 'sv-sentence sv-liked', 'data-liked': liked.own ? 'his words' : 'reported', text: liked.text }));
   const dl = h('dl', { class: 'sv-rows' });
-  for (const [a, b, id, fault] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: [fault && 'sv-fault', TWO_LINES.has(id) && 'two'].filter(Boolean).join(' ') || null, text: b }));
+  const rows = facts.filter(([, b]) => b?.length);
+  // Eight at most at rest, as on the film: where it comes from gives way.
+  if (rows.length > 8 && rows.at(-1)[2] === 'from') rows.pop();
+  for (const [a, b, id] of rows) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, class: TWO_LINES.has(id) ? 'two' : null }, ...pieces(b)));
   if (dl.childElementCount) kids.push(dl);
   return kids.filter(Boolean);
 }

@@ -17,8 +17,10 @@ The command at the bottom right is the same act for the mouse. A press on the ve
 shot down. While the movie plays, `K` keeps the shot on the screen.
 
 A version that loses a kept shot shows it first, as "Gone, kept"; one that cuts it short says "Kept,
-shorter" under it; one that changes a locked part says so in the top line. On the film its one line
-says it too. The rest of this page is the same acts as an app or a script sends them.
+shorter" under it; one that changes a locked part says "Locked: Changed here" on the right. The worst
+of these stands in the top line, and in the version's one line on the film. When you keep more than
+half of a version's shots, the pictures show only their times, and "Kept: 30 of 34 shots" stands on the
+right. The rest of this page is the same acts as an app or a script sends them.
 
 ## Keep a shot
 

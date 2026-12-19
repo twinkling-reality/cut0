@@ -6,7 +6,7 @@ import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture } from './picture.js';
-import { createRules, isRule, versionName, NEW } from './rules.js';
+import { createRules, isRule, versionName, NEW, QUIET_MS } from './rules.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
 // under CELL_LEAST wide (a narrow window), 12 px between, a version's name over its shots as far from
@@ -43,7 +43,7 @@ const MEDIA_PAGE = 1000;
 // The panel where a rule is answered or written: as wide as the film's. Under a shot and over it
 // the same space; a shot that would stand less high than this is left out.
 const PANEL_WIDE = 400;
-const SHOT_LEAST = 96;
+const SHOT_LEAST = 88;
 // The one line under that shot, and the space over it.
 const SHOT_LINE = NAME_TOP + NAME_LINE;
 
@@ -67,6 +67,8 @@ export async function openTechniques({ api, project, title, rule = null, closed 
     api, project, title, closed,
     concepts: null, skills: [], arc: [], rules: null, clips: new Map(), said: '',
     lists: [], list: null, open: 'found', section: null, back: null, chosen: 0, cell: 0, shot: 0, held: true, focus: 'tiles', play: null,
+    // When a number key was last down.
+    numbered: -Infinity,
     unfolded: false, open_kinds: new Set(), drawn: '', cells: new Map(), rows: [],
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(),
   };
@@ -206,7 +208,7 @@ const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
 function shotsNow() {
   if (!isRule(T.open)) return null;
   const { shots, lengths } = T.rules.evidence(T.open);
-  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${s.version}:${s.shot}`, version: s.version, of: versionName(s), length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
+  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${s.version}:${s.shot}`, version: s.version, of: versionName(s), other: !s.in_film, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
 }
 const seconds = (s) => `${Math.round(s * 10) / 10}\u00a0s`;
 // The example whose picture stands large: the one in hand, when it has a picture; of a rule, the
@@ -361,7 +363,7 @@ function draw() {
   const n = examplesOf(chosenConcept()).length;
   T.cell = clamp(T.cell, 0, Math.max(0, n - 1));
   if (n < 2) T.focus = 'tiles';
-  const count = T.concepts && !T.said ? `${num(techniquesOf().length)} techniques` : '';
+  const count = T.concepts && !T.said ? `${num(techniquesOf().length)} ${techniquesOf().length === 1 ? 'technique' : 'techniques'}` : '';
   frameLine(T.parts.top, lay.fr, [h('span', { class: 'frame-title', text: T.title ?? '' }), h('span', { class: 'tq-count', text: count })], viewsRow('techniques'));
   drawGroups(lay);
   drawCentre(lay);
@@ -391,6 +393,11 @@ function drawGroups(lay) {
   const list = groupsList(data, pressGroup, { label: 'Groups' });
   // At the end of a rule's row: how many shots break it as the film stands, in the red-orange of a
   // fault; or that he dropped it.
+  // A closed section says it for its rules, in the place of how many they are.
+  for (const s of data.sections) {
+    const n = s.broken && list.querySelector(`.grp-strip:not(.open)[data-section="${CSS.escape(s.key)}"] .grp-count`);
+    if (n) { n.className = 'grp-count tq-broken'; n.textContent = s.broken; }
+  }
   for (const r of data.sections.flatMap((s) => s.rows)) if (r.broken || r.word) list.querySelector(`.grp-row[data-row="${CSS.escape(r.key)}"]`)?.append(h('span', { class: r.broken ? 'tq-broken' : 'tq-word', text: r.broken ?? r.word }));
   if (T.said) list.prepend(h('p', { class: 'tq-said', text: T.said }));
   const at = box.scrollTop;
@@ -437,7 +444,7 @@ function drawCentre(lay) {
 function tilesNow() {
   if (!isRule(T.open)) return { head: null, at: T.chosen, pick: choose, all: T.list.items.map((c) => ({ id: c.id, name: labelFor(c), ex: pictureExample(c) })) };
   const { would } = T.rules.evidence(T.open);
-  return { head: would ? 'Shots that would break this rule' : 'Shots that break this rule', at: T.held ? T.shot : -1, pick: takeShot, all: T.shots.map((s) => ({ id: s.id, name: s.length, of: s.of, version: s.version, says: `Shot ${s.shot} of ${s.of}`, ex: pictured(s) ? s : null })) };
+  return { head: would ? 'Shots that would break this rule' : 'Shots that break this rule', at: T.held ? T.shot : -1, pick: takeShot, all: T.shots.map((s) => ({ id: s.id, name: s.length, of: s.of, other: s.other, version: s.version, says: `Shot ${s.shot} of ${s.of}`, ex: pictured(s) ? s : null })) };
 }
 // A small picture: at the shape of the clip it comes from; the whole square place for one with none.
 const tileSize = (t, cw) => (t.ex ? sizeIn(cw, shapeOf(T.clips.get(t.ex.asset))) : [cw, cw]);
@@ -453,6 +460,8 @@ function widthOf(text) {
   return w;
 }
 // The rows of pictures, each { i, n, top, y, tall, end }: its first item and how many, where its
+// pictures start (under its version's name, `of`, when it is that version's first row, and that under
+// where the next row starts. A row has one line for its names, two when a name in
 function rowsOf(items, cols, cw, from) {
   const rows = [];
   let y = from;
@@ -463,11 +472,13 @@ function rowsOf(items, cols, cw, from) {
     const row = items.slice(i, i + n);
     const named = of && items[i - 1]?.version !== version;
     const top = y;
-    if (named) y += (i ? GAP : 0) + NAME_LINE + GAP;
+    const apart = items[i].other && !items[i - 1]?.other ? y + (i ? GAP : 0) : null;
+    if (apart !== null) y = apart + KIND_H + GAP;
+    if (named) y += (i && apart === null ? GAP : 0) + NAME_LINE + GAP;
     const tall = of ? Math.max(...row.map((t) => tileSize(t, cw)[1])) : cw;
     const lines = row.some((t) => widthOf(t.name) > cw) ? 2 : row.some((t) => t.name) ? 1 : 0;
     const end = y + tall + (lines ? NAME_TOP + NAME_LINE * lines : 0) + GAP;
-    rows.push({ i, n, of: named ? of : null, top, y, tall, end });
+    rows.push({ i, n, of: named ? of : null, apart, top, y, tall, end });
     i += n;
     y = end;
   }
@@ -489,7 +500,7 @@ function drawTiles() {
   // Under their version's name shots stand on its left edge; a technique in the middle of its place.
   const inset = (t, pw) => (t.of ? 0 : (cw - pw) / 2);
   const space = box.firstChild ?? box.appendChild(h('div', { class: 'tq-space' }));
-  let said = space.querySelector(':scope > .tq-kind');
+  let said = space.querySelector(':scope > .tq-kind:not(.tq-apart)');
   if (head && !said) said = space.appendChild(h('p', { class: 'tq-kind' }));
   if (said) said.textContent = head ?? '';
   const rows = rowsOf(items, cols, cw, head ? 8 + KIND_H + GAP : 8);
@@ -503,6 +514,7 @@ function drawTiles() {
   const names = [];
   rows.forEach((row) => {
     if (row.end <= box.scrollTop || row.top >= box.scrollTop + box.clientHeight) return;
+    if (row.apart !== null) names.push(h('p', { class: 'tq-kind tq-apart', style: { top: `${row.apart}px` }, text: 'In other versions' }));
     if (row.of) names.push(h('p', { class: 'tq-of', style: { top: `${row.y - GAP - NAME_LINE}px` }, text: row.of }));
     for (let k = 0; k < row.n; k++) {
       const i = row.i + k;
@@ -529,7 +541,7 @@ function drawTiles() {
     }
   });
   for (const [id, el] of T.cells) if (!want.has(id)) { el.remove(); T.cells.delete(id); }
-  for (const el of space.querySelectorAll(':scope > .tq-of')) el.remove();
+  for (const el of space.querySelectorAll(':scope > .tq-of, :scope > .tq-apart')) el.remove();
   space.append(...names);
   // The chosen mark: four corner marks round the chosen picture, as in the Library.
   const mark = space.querySelector(':scope > .tq-mark') ?? space.appendChild(h('div', { class: 'tq-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k }))));
@@ -944,7 +956,14 @@ function onKey(ev) {
     return;
   }
   if (k === '/' && isRule(T.open) && T.rules.panel?.mode !== 'dropped') { ev.preventDefault(); if (!T.rules.panel) T.rules.write(T.open); T.rules.edit(); return; }
-  if (T.rules.panel && /^[1-3]$/.test(k)) { ev.preventDefault(); if (!ev.repeat) T.rules.answer(Number(k)); return; }
+  if (T.rules.panel && /^[1-3]$/.test(k)) {
+    ev.preventDefault();
+    // Held down, or pressed again at once, it is one press: the key comes up and half a second passes.
+    const quick = ev.repeat || ev.timeStamp - T.numbered < QUIET_MS;
+    T.numbered = ev.timeStamp;
+    if (!quick) T.rules.answer(Number(k));
+    return;
+  }
   if (k.toLowerCase() === 'n' && !ev.shiftKey && T.focus !== 'strip' && T.concepts && !T.rules.failed) { ev.preventDefault(); writeRule(); return; }
   if (!['Escape', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   ev.preventDefault();

@@ -89,6 +89,8 @@ function versionOf(o, made) {
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
     writer: obj(o.by)?.owner === true ? null : plain(obj(o.by)?.name) ?? null,
+    // Which chat made it here; none for a version read from a folder.
+    lane: o.followed ? null : str(obj(o.by)?.lane),
     // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the
     date: str(o.date),
     verdict: verdictOf(o.verdict),
@@ -235,6 +237,8 @@ function proposalOf(p) {
 }
 
 export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
+
+export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatMap((n) => n.versions).filter((v) => v.lane && v.writer).map((v) => [v.lane, v.writer]));
 
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
 export const currentOf = (n) => (n?.plays === 'pick' && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;

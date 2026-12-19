@@ -149,6 +149,8 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .grp-row.chosen-band { cursor: default; }
 /* A pale line in a section: why it has no rows, or what is said once over them. */
 .grp-pale { margin: 0; padding-left: 16px; min-height: 24px; display: flex; align-items: center; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
+/* A small label over some of a section's rows: what is said once of all of them. */
+.grp-over { display: flex; align-items: flex-end; min-height: 24px; margin: 0; padding: 0 8px 3px 16px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .grp-more .grp-text { color: var(--ink-3); }
 .grp-row.chosen-band .grp-count { color: var(--ink); font-weight: 400; }
 .grp-strip:focus-visible, .grp-row:focus-visible { outline: 1px solid var(--ink); outline-offset: -1px; }
