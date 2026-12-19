@@ -582,8 +582,9 @@ export function createOwnerRules({ store }) {
     const home = homeOf(r);
     const words = text !== undefined && text !== textOf(r) ? text : null;
     const list = words === null || plainWords(words) === plainWords(textOf(r)) ? r.qs.map((c) => ({ measure: c.measure, condition: c.condition })) : readRule(words, r.qs);
+    const from = { origin: r.id, ...(r.t?.class === 'P' ? { class: 'P' } : {}) };
     // A rule of another film, for this film alone: written here, and dropped for the rest.
-    if (reach === 'work' && home !== project) return [...written(project, words ?? textOf(r), 'work', list, { origin: r.id }), ...dropped(r)];
+    if (reach === 'work' && home !== project) return [...written(project, words ?? textOf(r), 'work', list, from), ...dropped(r)];
     if (words === null && reach === r.level) throw new Refusal({ field: 'rule', fix: 'nothing to change: give other words (text) or another reach (level).' });
     const out = [];
     let under = r.t?.id;
@@ -591,7 +592,7 @@ export function createOwnerRules({ store }) {
       const cites = parse(r.t?.data)?.cites;
       const topics = r.t ? parse(r.t.topics) ?? [] : [];
       if (r.t && rank(reach) >= rank(r.level)) out.push(precedent(home, rule(words, reach, { supersedes: [r.t.id], topics, ...(cites ? { cites } : {}) })));
-      else { out.push(precedent(home, rule(words, reach, { topics, origin: r.id }))); if (r.t) out.push(reversal(r.t)); under = undefined; }
+      else { out.push(precedent(home, rule(words, reach, { topics, ...from }))); if (r.t) out.push(reversal(r.t)); under = undefined; }
     } else if (r.t) out.push(store.levelDraft(OWNER, 'lift', { precedent: r.t.id, level: reach }));
     const old = [...r.qs];
     for (const m of list) {
@@ -600,9 +601,9 @@ export function createOwnerRules({ store }) {
       // The same numbers at the same reach, under words that stand in for the old: left as it is.
       if (c && under && same(c.condition, m.condition) && (c.row.level ?? 'work') === reach) continue;
       const on = words !== null ? { text: words } : c?.data.text ? { text: c.data.text } : {};
-      const from = under ?? (words === null ? c?.data.precedent : undefined);
+      const of = under ?? (words === null ? c?.data.precedent : undefined);
       out.push(check(c?.row.project ?? home, {
-        measure: m.measure, ...m.condition, level: reach, ...on, ...(from ? { precedent: from } : {}), ...(c?.data.asset ? { asset: c.data.asset } : {}),
+        measure: m.measure, ...m.condition, level: reach, ...on, ...(of ? { precedent: of } : {}), ...(c?.data.asset ? { asset: c.data.asset } : {}),
         ...(c ? { supersedes: c.row.id } : {}),
       }));
     }
