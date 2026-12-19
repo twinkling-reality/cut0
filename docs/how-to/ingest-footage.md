@@ -7,9 +7,13 @@ the lead adds as added by the lead.
 
 ## Add a folder from the board
 
-In Settings, under Footage, choose "Add footage", press Return, type the full path of the folder and
-press Return again. Its row then says how far it is. The film is the one that is open; a new film is
-made by the same action with a project of its own, which the screen does not offer yet.
+With no film yet, or a film with no footage, press `J` (Add footage) on the film, type the full path
+of the folder and press Return. The first folder makes the film, which takes the folder's name;
+change it in Settings, under Film. The pictures arrive by themselves as the clips are read in.
+
+To add another folder to the film that is open: in Settings, under Footage, choose "Add footage",
+press Return, type the full path of the folder and press Return again. Its row then says how far it
+is.
 
 The screen sends the `ingest` action, confirmed like every owner action (with the passkey once one
 is enrolled):

@@ -208,7 +208,8 @@ const shownOf = (b) => (kindFolded(b) ? b.items.slice(0, KIND_SHOWN) : b.items);
 function shotsNow() {
   if (!isRule(T.open)) return null;
   const { shots, lengths } = T.rules.evidence(T.open);
-  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${s.version}:${s.shot}`, version: s.version, of: versionName(s), other: !s.in_film, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
+  const key = (s) => (s.changed_since ? `${s.version}:now` : s.version);
+  return shots?.map((s) => ({ asset: s.clip, from_s: s.in_s, to_s: s.out_s, id: `${key(s)}:${s.shot}`, version: key(s), of: versionName(s), other: !s.in_film, length: lengths ? seconds(s.out_s - s.in_s) : '', shot: s.shot })) ?? null;
 }
 const seconds = (s) => `${Math.round(s * 10) / 10}\u00a0s`;
 // The example whose picture stands large: the one in hand, when it has a picture; of a rule, the

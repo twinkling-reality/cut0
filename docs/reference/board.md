@@ -35,6 +35,56 @@ the line names the scenes, threads and agents it gives by id as the board names 
 scene cut0 is still saving waits; an act that cannot apply (a merge of a section's first scene, a split
 off the scene) is never sent.
 
+## What waits for the owner
+
+While something waits for the owner, the last place of the command row names the next one: `J`, the
+act and the part's name, for example "Answer Harbour". It never shows a number and nothing opens by
+itself. `J`, or a press on it, goes there from any view. The question stands bottom left, with who
+asks and when over it and the answers on 1, 2, 3. After an answer nothing moves: the answer stands
+where the question was, and the corner names the next thing.
+
+| What waits | The read that gives it | What an answer sends |
+| --- | --- | --- |
+| A version held on a question | the story, `held` | `hold_answer`, or in words with `/`; `hold_lift` (G, go ahead without an answer); `hold_decline` (X, drop the version) |
+| A run at its plan | `/api/board/runs`, `needs: "plan"` | `run_go`, `run_decline` |
+| A run whose versions wait for a pick | the story, a choice of kind `run` | `run_pick` |
+| A question about a part | the story, a choice of kind `decision` | `story_pick` |
+| A ruling an agent passed on from the owner's chat | the same, `status: "relayed"` with `relayed` | `story_pick` |
+| A change to the film's parts | the story, `proposals` | `scene_answer` |
+| A decision an agent posted | `/api/board/state`, `posts` | `answer`, in words with `/` |
+| An answer to a post an agent passed on | the same, `status: "relayed"` | `confirm` |
+| A page cut0 may listen to | the stream's `waiting`, `listens` | `listen_go`, or `POST /api/owner/listen/stop` |
+| The newest version of a part lost a shot the owner keeps, or cut it short | `/api/board/keeps`, `broken_in`; how, from the version's `keeps` | `ask_agent` with `shot_back` for each, or `keep` with `let_go` |
+| The newest version of a part changes one he locked | the same, `changed_in` | `lock` on that version, `lock` with `unlock`, or a `cut` verdict on it |
+| A rule an agent suggests | `/api/board/rules/waiting` | Read and answered in Techniques, which opens at it |
+
+What an agent has stopped for (a held version, a run at its plan or its pick) comes first, then the
+oldest, then what a new version broke, then a suggested rule, since nothing waits on one. A version is
+offered once: its kept shots first, its lock when they are settled. It is not offered while a shot it
+lost is asked back, nor after the owner gave it a verdict or chose it. A question asked before the version now
+in the film, or about a version since replaced, is read at its part and not offered. A question with
+no asker or no time on record is not shown. Other posts are read at their part (`P`) and take a
+`comment`. The link an agent gets for a post (`/#/p/<id>`) opens the film at it. The Agents view
+lists what waits as the first section of its list; Return there goes to it.
+
+## A film with nothing in it
+
+With no film, or one with no versions, the film has one place, "Your footage", and the corner names
+the one act that comes next:
+
+| What the reads say | What stands there | The act |
+| --- | --- | --- |
+| No film, or a film with no footage | One empty place | Add footage: the folder's full path, sent as `ingest`. The first folder makes the film, named after the folder |
+| A folder being looked through | How far it is | None |
+| A folder that gave nothing | What went wrong, in cut0's words | Add footage, with the same path to add again |
+| A folder not read because ffmpeg or ffprobe is missing, or where what failed can work now | What is wrong and what fixes it | Try again: `POST /api/owner/try-again` for that folder. While nothing has changed it says "Not tried." |
+| Clips, and no chat connected | The clips' pictures, how far the rest is | Connect a chat, in Settings |
+| A chat connected, no premise | The chat, and when it was last heard from | Say what the film is: `project_premise` |
+| A premise, nothing asked | The premise | Ask for a first cut: `ask_agent` about the whole film |
+
+The screen goes on from one to the next by itself. A question an agent asks before anything is cut
+comes before these.
+
 ## Previews
 
 A preview is made when the owner looks, never for the whole film at once: the selected scene's

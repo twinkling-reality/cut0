@@ -12,6 +12,11 @@
 // that dropped it takes it back, as a kept shot is let go on the version page (shots.js).
 //
 // What breaks a rule is said of the film he is working on (`in_film`); what only other versions break
+// stands under it, and in the facts. The film plays the shots of a version as he picked it, so when
+// its file was saved again since, the file as it is now is one of those others, and its name says that
+// it changed (`changed_since`). Rules nothing checks stand last in their section under one label, so
+// none of them reads as kept. A rule that clashes with another says so in its facts, and a suggestion
+// that does says so before he takes it.
 //
 // The page follows the log (follow): what an agent suggests comes into the list as it is said. What
 // he stands on is as he read it until he goes elsewhere.
@@ -50,7 +55,7 @@ const headingOf = (r) => HEADINGS[r?.level] ?? `${r?.name ?? (r?.level === 'outl
 // The answer that keeps a rule there.
 const keepFor = (r) => `Keep for ${REACH[r?.level] ? REACH[r.level].charAt(0).toLowerCase() + REACH[r.level].slice(1) : reachName(r)}`;
 
-export const versionName = (v) => (!v.part || plain(v.label).includes(plain(v.part)) ? v.label : `${v.part}, ${v.label}`);
+export const versionName = (v) => [v.part && !plain(v.label).includes(plain(v.part)) ? v.part : null, v.label, v.changed_since?.line].filter(Boolean).join(', ');
 
 // Where a rule is checked, and how when its own words do not say it: never more than the engine
 // does. Null for one that nothing checks.

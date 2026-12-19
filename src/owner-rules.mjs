@@ -24,6 +24,10 @@
 //   GET /api/board/rules/waiting?project=               whether a suggestion waits, and since when
 //
 // What counts as broken now is the film he is working on: the version he picked for each part, or the
+// newest where none is picked. Other versions that break a rule are told apart from it. Where the file
+// of the version he picked was saved again since, the film goes on playing the shots he picked: those
+// are what is counted and shown, and what the file plays now is one of the other versions, said to
+// have changed since.
 //
 // Two rules that measure the same thing and cannot both be the one that holds clash. That is said
 // beside each, and before he takes a suggestion that does; it is never settled here.
@@ -37,7 +41,8 @@ import { RESULT, versionResultsOf } from './version-results.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
-import { filmOf as filmAsPlayed } from './scene-tree.mjs';
+import { filmOf as filmAsPlayed, madeOf } from './scene-tree.mjs';
+import { sincePicked } from './version-shots.mjs';
 import { requestMeta } from './store.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -262,65 +267,71 @@ export function createOwnerRules({ store }) {
       return { by: new Map(all.map((v) => [v.id, v])), newest: [...parts.values()].sort((a, b) => b.n - a.n) };
     });
   }
+  // The versions the film is made of now (scene-tree.mjs madeOf), newest first, each { version, film:
+  // true, ref, since }: `since` when the film plays it as he picked it and its file changed since. A
+  // pick of something that is no version here is not among them.
   function inFilm(project) {
     return once(`film ${project}`, () => {
       const { by, newest } = versionsOf(project);
       const newestOf = new Map(newest.map((v) => [v.scene, v.id]));
-      const of = (n) => {
-        if (n.pick) return { plays: true, ids: by.has(n.pick.version.branch) ? [n.pick.version.branch] : [] };
-        const kids = n.children.map(of);
-        if (kids.some((k) => k.plays)) return { plays: true, ids: kids.flatMap((k) => k.ids) };
-        const own = newestOf.get(n.id);
-        return { plays: !!own, ids: own ? [own] : [] };
-      };
-      return new Set(of(filmAsPlayed(store, project).root).ids);
+      const list = madeOf(filmAsPlayed(store, project), (scene) => newestOf.get(scene)).filter((x) => by.has(x.branch))
+        .map((x) => ({ version: by.get(x.branch), film: true, ref: x.ref, since: x.since ?? null }));
+      return [...new Map(list.map((x) => [x.ref, x])).values()].sort((a, b) => b.version.n - a.version.n);
     });
   }
+  // The film and then every other version, newest first, each with what it breaks: the record of what
+  // the version plays now (version-results.mjs latest). What that record does not say is measured here
+  // for the versions he works on: a rule that never reached an older version he picked, and every rule
+  // for the shots of a pick whose file changed since. That file as it is now is one of the other
+  // versions, with `since`.
   const measuredIn = (project) => once(`results ${project}`, () => {
-    const film = inFilm(project);
     const now = checks.standing(project);
-    return [...versionsOf(project).by.keys()].map((branch) => {
-      const rules = results.latest(project, branch)?.rules ?? [];
-      const had = new Set(rules.map((x) => x.check));
-      const missing = film.has(branch) ? now.filter((c) => !had.has(c.id)) : [];
-      const got = missing.length ? caught(project, branch, missing) : null;
-      return { branch, rules: got ? [...rules, ...missing.map((c) => ({ check: c.id, ...got.get(c.id) }))] : rules };
+    const film = inFilm(project);
+    const asItIs = new Set(film.filter((x) => !x.since).map((x) => x.version.id));
+    const since = new Map(film.filter((x) => x.since).map((x) => [x.version.id, x.since]));
+    const others = [...versionsOf(project).by.values()].filter((v) => !asItIs.has(v.id)).reverse()
+      .map((version) => ({ version, film: false, ref: version.id, since: since.get(version.id) ?? null }));
+    return [...film, ...others].map((x) => {
+      const rules = x.film && x.since ? [] : results.latest(project, x.version.id)?.rules ?? [];
+      const had = new Set(rules.map((y) => y.check));
+      const missing = x.film || x.since ? now.filter((c) => !had.has(c.id)) : [];
+      const got = missing.length ? caught(project, x.ref, missing) : null;
+      return { ...x, rules: got ? [...rules, ...missing.map((c) => ({ check: c.id, ...got.get(c.id) }))] : rules };
     });
   });
   // Of the versions measured against a rule: those that broke it, the film's first and then newest
   function outcome(project, r) {
     const ids = new Set(r.qs.filter((c) => c.measure !== 'export.duration').flatMap((c) => [...idsOf(c)]));
-    const { by } = versionsOf(project);
     const broken = [];
     let kept = 0;
     let unread = 0;
-    for (const v of ids.size ? measuredIn(project) : []) {
-      const mine = v.rules.filter((x) => ids.has(x.check));
-      const version = by.get(v.branch);
-      if (!mine.length || !version) continue;
+    for (const { rules, ...v } of ids.size ? measuredIn(project) : []) {
+      const mine = rules.filter((x) => ids.has(x.check));
+      if (!mine.length) continue;
       const breaks = mine.reduce((n, x) => n + x.breaks, 0);
-      if (breaks) broken.push({ version, breaks, shots: [...new Set(mine.flatMap((x) => x.shots ?? []))].sort((a, b) => a - b) });
+      if (breaks) broken.push({ ...v, breaks, shots: [...new Set(mine.flatMap((x) => x.shots ?? []))].sort((a, b) => a - b) });
+      else if (!v.film && v.since) continue;
       else if (mine.some((x) => x.unmeasured)) unread++;
       else kept++;
     }
-    const film = inFilm(project);
-    broken.sort((a, b) => film.has(b.version.id) - film.has(a.version.id) || b.version.n - a.version.n);
     return { broken, kept, unread };
   }
-  const brokenOut = (project, list) => list.map(({ version: v, breaks, shots }) => ({ version: v.id, label: v.label, part: v.part, breaks, shots: shots.length, in_film: inFilm(project).has(v.id) }));
+  // `in_film`: the film has it now (inFilm). `changed_since`: the file, as it is now, of a version he
+  // picked before it changed.
+  const named = ({ version: v, film, since }) => ({ version: v.id, label: v.label, part: v.part, in_film: film, ...(since && !film ? { changed_since: sincePicked(since, READER) } : {}) });
+  const brokenOut = (list) => list.map((x) => ({ ...named(x), breaks: x.breaks, shots: x.shots.length }));
   // How much of the film breaks the rules of each reach: its shots, each once however many rules it
   // breaks, and its versions. A reach none of whose rules is broken in the film is not there.
   function brokenInFilm(project) {
-    const film = inFilm(project);
     const out = new Map();
     for (const r of standing(project)) {
       const reach = placeName(rowOf(r));
       const key = `${reach.level} ${reach.name ?? ''}`;
-      for (const { version, shots } of outcome(project, r).broken) {
-        if (!film.has(version.id)) continue;
+      for (const { film, ref, shots } of outcome(project, r).broken) {
+        if (!film) continue;
         if (!out.has(key)) out.set(key, { reach, shots: new Set(), versions: new Set() });
-        for (const n of shots) out.get(key).shots.add(`${version.id}:${n}`);
-        out.get(key).versions.add(version.id);
+        for (const n of shots) out.get(key).shots.add(`${ref}:${n}`);
+        out.get(key).versions.add(ref);
       }
     }
     return [...out.values()].map((x) => ({ reach: x.reach, shots: x.shots.size, versions: x.versions.size }));
@@ -328,25 +339,27 @@ export function createOwnerRules({ store }) {
   // The shots themselves, with the range a picture of each is taken from, in the versions' order.
   function picturesOf(project, list) {
     const out = [];
-    for (const { version: v, shots } of list) {
-      if (out.length >= PICTURES || !shots.length) continue;
+    for (const x of list) {
+      if (out.length >= PICTURES || !x.shots.length) continue;
       let all;
-      try { all = shotsOfVersion(store, project, v.id, { limit: 2000 }, READER).shots; } catch (e) { if (e instanceof Refusal) continue; throw e; }
+      try { all = shotsOfVersion(store, project, x.ref, { limit: 2000 }, READER).shots; } catch (e) { if (e instanceof Refusal) continue; throw e; }
       const at = new Map(all.map((s) => [s.index, s]));
-      for (const n of shots) {
+      for (const n of x.shots) {
         const s = at.get(n);
         if (!s?.clip || out.length >= PICTURES) continue;
-        out.push({ version: v.id, label: v.label, part: v.part, in_film: inFilm(project).has(v.id), shot: n, clip: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, at_s: s.action_frame_s ?? null });
+        out.push({ ...named(x), shot: n, clip: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, at_s: s.action_frame_s ?? null });
       }
     }
     return out;
   }
-  function caught(project, branch, list) {
+  // Shots (`ref`, as above) measured against rules given as { id, measure, condition, asset? }: for
+  // each its breaks, the shots they are at and how much could not be read. Null when not readable.
+  function caught(project, ref, list) {
     const out = new Map();
     try {
       const taste = list.filter((c) => MEASURES[c.measure].taste);
       if (taste.length) {
-        const { film } = filmOf(store, project, branch, READER);
+        const { film } = filmOf(store, project, ref, READER);
         for (const c of taste) {
           const at = [];
           let breaks = 0;
@@ -356,7 +369,7 @@ export function createOwnerRules({ store }) {
       }
       const other = list.filter((c) => !MEASURES[c.measure].taste);
       if (other.length) {
-        const shots = shotsOfVersion(store, project, branch, { limit: 2000 }, READER).shots.filter((x) => !x.withheld && x.clip);
+        const shots = shotsOfVersion(store, project, ref, { limit: 2000 }, READER).shots.filter((x) => !x.withheld && x.clip);
         const run = checks.run(project, shots.map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` })), { only: other });
         for (const c of other) {
           const failed = run.failed.filter((f) => f.check === c.id);
@@ -369,11 +382,11 @@ export function createOwnerRules({ store }) {
   }
   // What rules not yet taken would catch in the film as it stands now.
   function wouldCatch(project, list) {
-    const named = list.filter((c) => c.measure !== 'export.duration').map((c, i) => ({ id: `new${i}`, measure: c.measure, condition: c.condition }));
-    if (!named.length) return [];
-    return once(`would ${project} ${JSON.stringify(named)}`, () => [...versionsOf(project).by.values()].filter((v) => inFilm(project).has(v.id)).reverse().map((version) => {
-      const got = [...(caught(project, version.id, named)?.values() ?? [])];
-      return { version, breaks: got.reduce((n, x) => n + x.breaks, 0), shots: [...new Set(got.flatMap((x) => x.shots))].sort((a, b) => a - b) };
+    const rules = list.filter((c) => c.measure !== 'export.duration').map((c, i) => ({ id: `new${i}`, measure: c.measure, condition: c.condition }));
+    if (!rules.length) return [];
+    return once(`would ${project} ${JSON.stringify(rules)}`, () => inFilm(project).map((x) => {
+      const got = [...(caught(project, x.ref, rules)?.values() ?? [])];
+      return { ...x, breaks: got.reduce((n, x) => n + x.breaks, 0), shots: [...new Set(got.flatMap((x) => x.shots))].sort((a, b) => a - b) };
     }).filter((x) => x.breaks));
   }
 
@@ -690,7 +703,7 @@ export function createOwnerRules({ store }) {
       ...(suggestion ? { suggested: suggestion } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(project, broken), kept, unread,
+      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread,
       ...(aside ? { aside: aside.reason } : {}),
     };
   }
@@ -716,7 +729,7 @@ export function createOwnerRules({ store }) {
   }
   function one(project, id) {
     const s = suggested(project).find((x) => x.id === id);
-    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), would: brokenOut(project, would), shots: picturesOf(project, would) }; }
+    if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), would: brokenOut(would), shots: picturesOf(project, would) }; }
     const r = ruleOf(project, id);
     return { project, rule: ruleOut(project, r), shots: picturesOf(project, outcome(project, r).broken) };
   }
@@ -728,7 +741,7 @@ export function createOwnerRules({ store }) {
     const t = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
     const list = r && plainWords(t) === plainWords(textOf(r)) ? base : s && plainWords(t) === plainWords(s.text) ? base : readRule(t, base);
     const would = wouldCatch(project, list);
-    return { project, text: t, checked: checkedBy(list), clashes: wouldClash(project, list, r?.id ?? s?.precedent), would: brokenOut(project, would), shots: picturesOf(project, would) };
+    return { project, text: t, checked: checkedBy(list), clashes: wouldClash(project, list, r?.id ?? s?.precedent), would: brokenOut(would), shots: picturesOf(project, would) };
   }
 
   function route(p, query) {

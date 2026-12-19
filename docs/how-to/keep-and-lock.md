@@ -20,7 +20,9 @@ A version that loses a kept shot shows it first, as "Gone, kept"; one that cuts 
 shorter" under it; one that changes a locked part says "Locked: Changed here" on the right. The worst
 of these stands in the top line, and in the version's one line on the film. When you keep more than
 half of a version's shots, the pictures show only their times, and "Kept: 30 of 34 shots" stands on the
-right. The rest of this page is the same acts as an app or a script sends them.
+right. On the film the corner names its part after anything an agent asks: `J` goes to the version,
+where `1` asks the shot back and `2` lets it go, or locks this version instead and unlocks the part.
+The rest of this page is the same acts as an app or a script sends them.
 
 ## Keep a shot
 
@@ -57,8 +59,9 @@ changes: shots trimmed, moved, dropped, added or shown in another way. Unlock it
 You do not have to find it. Each new version is checked as it appears, whether an agent made it in
 cut0 or saved it in a folder cut0 follows. What it breaks is on the version and on its place in the
 film: the kept shot that is gone or cut too short, by how much, and what stands in its place. The
-agent that made the version is told in its inbox, and `brief` names the newest version that loses a
-kept shot. Nothing is refused: you decide. The fields are in
+agent that made the version is told in its inbox, and `brief` names the version that loses a kept
+shot and says whether the film still plays it. The film is the version you picked of each part, or
+the newest where you picked none. Nothing is refused: you decide. The fields are in
 [HTTP API](../reference/http-api.md#what-a-version-breaks-of-what-the-owner-keeps).
 
 A version can change after you kept a shot of it or locked it: its file is saved again, or its Final

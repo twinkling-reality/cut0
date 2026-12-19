@@ -19,7 +19,6 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 const SHOTS = process.env.CUT0_WHY_SHOTS ?? null;
 const SIZES = [[1380, 800], [1180, 700]];
 const VIEWS = ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'];
-const NONE = 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.';
 const KEYS = { e: ['e', 69, 'KeyE'], q: ['q', 81, 'KeyQ'], down: ['ArrowDown', 40], right: ['ArrowRight', 39], enter: ['Enter', 13], esc: ['Escape', 27] };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,6 +67,10 @@ const FRAME = `const line = [...document.querySelectorAll('.frame-line')].at(-1)
     here: line.querySelector('.frame-view.here')?.dataset.view ?? null, line: at(line) };`;
 const ONLY = `const e = document.querySelector('#board > .only'); if (!e || e.hasAttribute('data-opening')) return null; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
   return { text: e.textContent, middle: [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)], look: [cs.fontSize, cs.color].join(' '), commands: document.querySelectorAll('#board .frame-command').length };`;
+// The film with nothing in it: its one place, the name under it and the one command.
+const EMPTY = `const e = document.querySelector('#board[data-first="nothing"] .plane.first .item.empty'); if (!e) return null; const r = e.getBoundingClientRect();
+  return { at: [r.left, r.top, r.width, r.height].map(Math.round), name: document.querySelector('.plane.first .chapter-name')?.textContent ?? null, words: document.querySelector('.plane.first .chapter-chosen')?.textContent ?? '',
+    commands: [...document.querySelectorAll('.plane.first .frame-command .frame-label')].map((x) => x.textContent) };`;
 const DETAIL = `const d = document.querySelector('.st-detail'); const t = (s) => d.querySelector(s)?.textContent ?? null;
   return { name: t('.st-d-name'), value: t('.st-d-value'), fault: !!d.querySelector('.st-d-value.fault'), said: t('.st-d-said'), facts: [...d.querySelectorAll('.st-facts dt')].map((e) => [e.textContent, e.nextElementSibling.textContent]),
     commands: [...document.querySelectorAll('.settings .frame-command .frame-label')].map((e) => e.textContent) };`;
@@ -89,18 +92,19 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         // ---- No session, and then no film at all: nowhere to go, so no row of views ----
         const out = await open(chrome, `${d.origin}/`, size);
         await out.wait(ONLY);
-        assert.deepEqual([(await out.ev(FRAME)).title, (await out.ev(FRAME)).views, (await out.ev(ONLY)).text === NONE], [null, [], false], 'no session: an empty top line');
+        assert.deepEqual([(await out.ev(FRAME)).title, (await out.ev(FRAME)).views, await out.ev(EMPTY)], [null, [], null], 'no session: an empty top line, and nothing of a film');
         await out.close();
         const p = await open(chrome, d.bootstrap, size);
-        assert.equal((await p.wait(ONLY)).text, NONE);
+        const before = await p.wait(EMPTY);
+        assert.deepEqual([before.name, before.words, before.commands], ['Your footage', '', ['Add footage']]);
         assert.deepEqual([(await p.ev(FRAME)).title, (await p.ev(FRAME)).views], [null, []], 'no film at all: an empty top line');
-        const before = await p.ev(ONLY);
 
+        // ---- A film with nothing in it: its name and the row of views, the empty place where it was ----
         d.store.createProject(DAEMON, { id: 'made-film', title: 'A made-up film' });
         await p.ev('location.reload();');
         await pause(300);
         await p.wait("return document.querySelector('#board .frame-title')?.textContent === 'A made-up film'");
-        assert.deepEqual(await p.ev(ONLY), before, `${size}: the sentence is as it was, where it was, with no command`);
+        assert.deepEqual(await p.wait(EMPTY), before, `${size}: the place is as it was, where it was, with its one command`);
         const film = await p.ev(FRAME);
         assert.deepEqual([film.title, film.views, film.here], ['A made-up film', VIEWS, 'film']);
         await p.shot('empty-film');

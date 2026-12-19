@@ -58,6 +58,8 @@ export const ruledWhen = (p) => saidWhen(p.id.slice(1), p.voice === 'relayed' ? 
 const HIS = 'changed since the owner said this';
 export const sinceSaid = (since, by = 'owner') => (since ? { at: since.at, line: by === 'owner' ? HIS : 'changed since this was said' } : null);
 export const sinceFor = (x, reader) => (x && reader?.owner && x.line === HIS ? { ...x, line: 'changed since you said this' } : x ?? null);
+// The same of the version he picked, where nothing beside it says that a pick is meant.
+export const sincePicked = (x, reader) => (x ? { at: x.at, line: `changed since ${reader?.owner ? 'you' : 'the owner'} picked it` } : null);
 
 const memo = new WeakMap();
 // One for each store: the store's own reads, the work folders and the keeps share it. A read may hand

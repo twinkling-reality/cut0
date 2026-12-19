@@ -110,6 +110,7 @@ the single `divide` op that accepts all of a scene's suggested boundaries at onc
 | `status` | `open`, `picked`, `rejected`, `delegated`, `relayed` or `withheld`. |
 | `ruling` | The precedent that settled it (withheld when the reader may not see it), or null. |
 | `model` | When settled, the exact model that gave the relayed ruling (or null for a direct owner ruling). |
+| `relayed` | On the owner's read of a `relayed` choice: `{by, time, text}`, who passed the ruling on from the owner's chat, when, and the owner's words (null without them). The owner's own `story_pick` settles it. |
 | `options` | Its options (below). |
 | `compare` | For 2 to 4 options that can be shown: `{options, request, id, status, url}`, one grid preview of them played together on one clock. |
 | `withheld` | For versions: how many more versions there are that the reader may not see. |

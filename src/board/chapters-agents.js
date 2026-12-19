@@ -24,11 +24,12 @@ export function leadOf(w) {
   return null;
 }
 
+// When, in plain words: now, N min ago, N h ago, and from two days on N days ago.
 export function agoOf(time, now = Date.now()) {
   const s = Math.max(0, (now - Date.parse(time)) / 1000);
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  return `${Math.floor(s / 3600)} h ago`;
+  return s < 172800 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} days ago`;
 }
 
 export function createAgents(api, changed) {

@@ -40,6 +40,8 @@
 .chapters .chapter-tick { color: var(--film-line); font-weight: 600; letter-spacing: 0; }
 
 .chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: 14px; color: var(--ink-3); pointer-events: none; }
+
+.chapters .chapter-count .waits { color: var(--ink); }
 .chapters .chapter-count-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .chapters .version-label { position: absolute; display: flex; flex-direction: column; font-size: var(--text-size); line-height: var(--label-line); color: var(--ink); pointer-events: none; }
@@ -48,6 +50,7 @@
 .chapters .version-label.replaced .version-label-text { color: var(--ink-3); }
 .chapters .version-label.chosen .version-label-text { font-weight: 600; }
 .chapters .version-state { font-size: var(--label-size); color: var(--ink-3); }
+.chapters .version-state.waits { color: var(--ink); }
 
 .chapters .version-state.broke { color: var(--fault); white-space: nowrap; }
 
@@ -63,13 +66,23 @@
 .chapters .reading-context, .chapters .reading-who, .chapters .reading-status { color: var(--ink-3); }
 .chapters .reading-said { color: var(--ink-2); }
 .chapters .reading-reason { margin: 0 0 var(--row); }
-.chapters .reading-plan li { display: block; }
-.chapters .reading-answers { list-style: none; margin: 0 0 var(--row); padding: 0; }
-.chapters .reading-answers li { display: flex; gap: var(--row); }
-.chapters .reading-answer { min-width: 0; }
-.chapters .reading-n { flex: none; width: 1.2em; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.chapters .chapter-reading .reading-who { margin-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); }
+.chapters .chapter-reading .reading-question { margin-bottom: var(--gap); font-weight: var(--name-weight); }
+.chapters .chapter-reading .reading-his, .chapters .chapter-reading .reading-asked { margin-bottom: var(--gap); color: var(--ink-3); }
+.chapters .reading-plan, .chapters .reading-answers { list-style: none; margin: 0 0 var(--gap); padding: 0; }
+.chapters .reading-answers { display: flex; flex-direction: column; gap: var(--row); }
+.chapters .reading-choice { display: flex; align-items: flex-start; gap: var(--row); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
+.chapters .reading-choice .frame-key { flex: none; }
+.chapters .reading-choice:hover .frame-key { background: var(--hair); }
+.chapters .reading-choice:active { transform: scale(0.97); transform-origin: 0 50%; }
+@media (prefers-reduced-motion: reduce) { .chapters .reading-choice { transition: none; } .chapters .reading-choice:active { transform: none; } }
+.chapters .reading-answer { min-width: 0; padding: 2px 0; }
+.chapters .reading-note { display: block; color: var(--ink-3); }
 .chapters .reading-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.chapters .reading-context.open { display: block; -webkit-line-clamp: none; color: var(--ink); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+/* What a post says is read, not only glanced at: more of it before W. */
+.chapters .reading-context.whole { -webkit-line-clamp: 6; white-space: pre-line; color: var(--ink-2); }
+.chapters .reading-context.open { display: block; white-space: pre-line; -webkit-line-clamp: none; color: var(--ink); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
 .chapters .reading-context.open.scrolling { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 /* A version's reading: a plain list, a pale label column, then the text. */
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
@@ -77,7 +90,7 @@
 .chapters .reading-list dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 .chapters .reading-list dd.reading-premise { -webkit-line-clamp: 2; }
-.chapters .reading-download { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.chapters .reading-download { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .chapters .reading-download:hover { text-decoration-color: var(--ink); }
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
@@ -90,8 +103,6 @@
 .chapters :is(.chapter-mark, .chapter-hover) > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
 .chapters :is(.chapter-mark, .chapter-hover) > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
 .chapters :is(.chapter-mark, .chapter-hover) > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
-
-.chapters .reading-answers:has(+ .reading-context.open) { margin-bottom: 10px; }
 
 
 .chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--page); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
@@ -126,3 +137,11 @@
 .chapters .chapter-asked { margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); }
 .chapters .chapter-asked dd.asked-question, .chapters .chapter-asked dd.asked-who { -webkit-line-clamp: 2; }
 .chapters .chapter-asked dd.asked-refused { color: var(--ink-3); }
+
+/* The first minute (first.js): the film row with its one place, his clips under it, and what cut0
+   says of a folder where a part's words are. What went wrong is in the colour of a fault, in words. */
+.chapters .plane.first .first-said { margin: 0 0 var(--block); color: var(--ink-2); max-width: 400px; }
+.chapters .plane.first .first-said:last-child { margin-bottom: 0; }
+.chapters .plane.first .first-said.fault, .chapters .ask-by.said { color: var(--fault); }
+/* A line said in the panel (refused, or missing) stands whole, at the size of a sentence. */
+.chapters .ask-by.said { font-size: var(--text-size); line-height: var(--text-line); white-space: normal; overflow: visible; overflow-wrap: anywhere; }

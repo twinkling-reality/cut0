@@ -335,7 +335,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const labels = cells.map((o) => o.label.trim());
       compare = { options: cells.map((o) => o.id), ...previewOf({ project, recipe: 'grid', cells: cells.map((o) => o.side), ...(labels.every((l) => LABEL.test(l)) ? { labels } : {}) }) };
     }
-    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, ...(ruling && !hidden ? { model: ruling.model ?? null } : {}), options, compare };
+    // A ruling an agent passed on from the owner's chat waits for the owner's own: who, when, his words.
+    const relayed = reader.owner && status === 'relayed' ? { relayed: { by: ruling.relayed_by ? byOf(ruling.relayed_by) : null, time: ruling.time ?? null, text: ruling.words?.text ?? null } } : {};
+    return { ...base, status, ruling: hidden ? PRIVATE : ruling?.id ?? null, ...(ruling && !hidden ? { model: ruling.model ?? null } : {}), ...relayed, options, compare };
   }
   // An option's reasons: a decision's option `o` asked by `asker`, its version `b` and the steps made
   // for it. Until the choice is shown an agent reads the ones its lane wrote, each by its writer, and

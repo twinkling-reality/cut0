@@ -551,8 +551,9 @@ async function start(opts, hold) {
       ...(m.preview ? { preview: m.preview, ...(previews.peek(m.preview) ?? { status: 'gone' }) }
         : { status: store.holdOf(m.asset, m.source ?? m.path) === true ? 'held' : m.status }),
     })),
-    made: post.made, detail: post.detail, where: post.where, supersedes: post.supersedes, superseded_by: post.superseded_by, older: post.older,
-    status: post.status, answers: post.answers, comments: post.comments,
+    made: post.made, detail: post.detail, where: post.where, scene: post.scene, supersedes: post.supersedes, superseded_by: post.superseded_by, older: post.older,
+    // Who relayed an answer from chat, by their role, beside the answer itself.
+    status: post.status, answers: post.answers.map((a) => (a.relayed_by ? { ...a, by: postBy(a.relayed_by) } : a)), comments: post.comments,
   };
   const assetCard = (a, project, firstPath = undefined) => a && {
     id: a.id, type: a.type, duration: a.duration ?? null, width: a.width ?? null, height: a.height ?? null, rate: a.rate ?? null,

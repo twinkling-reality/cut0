@@ -1,6 +1,7 @@
 // What the stand-in daemons answer to the newer reads a view asks at opening when a test gives them
 // nothing: the read's own empty answer (as the backend gives it on a film with none), never 404, so
 // that a test counting answers of 400 or more counts only what it means to.
+//   rules/waiting               what the board asks with every read of the story: no rule suggested
 //   faces, places, song-maps   the Breakdown's people's keys, places and songs
 //   ledger, copies, speech-meta the Library's best unused, copies, to camera and background
 //   shots                       the film screen's Shots fact (and Review's exact pictures)
@@ -11,6 +12,7 @@
 //   rules                       Techniques' rules of his and what waits for his answer (none)
 //   chats                       Settings' chats connected to the film (none connected)
 export const EMPTY_READS = Object.freeze({
+  '/api/board/rules/waiting': { waiting: 0, since: null, next: null },
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },
   '/api/board/song-maps': { songs: [], joins: [] },

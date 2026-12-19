@@ -2,10 +2,11 @@
 // or the owner's passkey (the session is a cookie the page never reads), reads the film's story and
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
-import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, CanvasRefusal } from './model.js';
+import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal } from './model.js';
+import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, countWords, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk } from './chapters.js';
+import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, postedAt } from './chapters.js';
 import { createCamera } from './chapters-camera.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
@@ -16,6 +17,8 @@ import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } fr
 import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } from './agents-view.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
+import { renderFirst } from './first.js';
+import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -42,12 +45,42 @@ const st = {
   // Each version's count of shots (/api/board/shots), by its ask, as each is first chosen; null
   // while asked or when the read refuses. Emptied with each new story read.
   shots: new Map(),
-  chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set() },
+  // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
+  // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
+  chap: { chosen: 0, pick: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
+  // The board's posts in this project by id, the pages cut0 may listen to once he says yes (the
+  // stream's waiting state), all that waits in its one order, and what he has answered that the reads
+  // do not say yet.
+  posts: new Map(), listens: [], keeps: null, rule: null, waiting: [], sent: new Set(),
+  // While the film holds nothing: what its footage and its chats are (first.js), read again until
+  // the folders are in; null before the first read.
+  first: null,
 };
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && p.status !== 'failed'; };
-const rowOut = () => { st.row = filmMap(storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)), innerWidth, innerHeight, (it) => shapeKnown(st, it), (p, parts) => countWords(st, parts, p.node)); };
+const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)); rewait(parts); st.row = filmMap(parts, innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
+
+// What waits, from the reads as they stand, on the parts drawn.
+function rewait(parts = st.row.parts ?? []) {
+  for (const p of st.posts.values()) p.at = sceneOfPost(st.film, parts, p);
+  st.waiting = waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title }).filter((x) => !st.sent.has(x.key));
+  agentsViewChanged();
+}
+// A post as a read gives it: kept by its id, the one it replaces marked, its pictures ready to show.
+function keepPost(raw) {
+  const p = postOf(raw);
+  if (!p || p.project !== st.project) return;
+  st.posts.set(p.id, p);
+  const was = typeof raw.supersedes === 'string' ? st.posts.get(raw.supersedes) : null;
+  if (was) was.replaced = p.id;
+  for (const m of p.media) if (m.poster) st.stills.set(`post:${p.id}:${m.n}`, { status: 'ready', url: m.poster, exp: null });
+}
+async function readPost(id) {
+  if (!/^p\d+$/.test(id ?? '')) return;
+  const p = await api.read(`/api/board/post/${id}`).catch(() => null);
+  if (p) { keepPost(p); rowOut(); draw(); }
+}
 
 function draw() {
   if (st.gone) {
@@ -68,7 +101,8 @@ function draw() {
       },
     });
   }
-  if (!st.film.root.children.length) return only(root, st.said || 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.', null, st.project ? st.title ?? '' : null);
+  if (!st.film.root.children.length) return st.first ? renderFirst(root, st, on, firstWaits()) : only(root, st.said, null, st.project ? st.title ?? '' : null);
+  root.querySelector(':scope > .plane.first')?.remove();
   renderChapters(root, st, on);
   askStillsSoon();
   askShots();
@@ -89,9 +123,9 @@ function askShots() {
 }
 
 function setRead(read) {
-  const firstRead = !st.read;
+  const firstRead = !st.agents;
   st.read = read;
-  if (firstRead) { st.agents ??= createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
+  if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
   st.shots = new Map();
   rowOut();
@@ -99,6 +133,15 @@ function setRead(read) {
 
 function say(line) { st.said = line; draw(); }
 
+// Whether a rule an agent suggests waits for him (/api/board/rules/waiting). A daemon without that
+// read says so once and is not asked again.
+let noRules = false;
+async function readRule() {
+  if (noRules || !st.project) return;
+  try { st.rule = await api.read(`/api/board/rules/waiting?project=${encodeURIComponent(st.project)}`); }
+  catch (e) { if (e instanceof Refused && e.status === 404) { noRules = true; st.rule = null; } }
+}
+const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
 async function reread() {
   lastRead = Date.now();
   try {
@@ -107,15 +150,19 @@ async function reread() {
       api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/runs?project=${encodeURIComponent(st.project)}&limit=100`).catch(() => null),
+      readRule(),
     ]);
     if (Array.isArray(asks?.asks)) st.asks = asks.asks;
     if (Array.isArray(runs?.runs)) st.runs = runs.runs;
+    st.keeps = broke(story?.film) ? await api.read(`/api/board/keeps?project=${encodeURIComponent(st.project)}`).catch(() => null) : null;
     const waiting = st.runs.filter((r) => r.needs === 'plan' && typeof r.run === 'string');
     const plans = await Promise.all(waiting.map((r) => api.read(`/api/board/runs/${encodeURIComponent(r.run)}`).catch(() => null)));
     st.plans = new Map(waiting.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null } : null]));
     // What the daemon explains of the film: each part's methods, hidden reasons and open notes.
     st.explain = explain;
     setRead(story);
+    if (!st.film.root.children.length) await readFirst();
+    else clearTimeout(looking);
     draw();
     storyShots(story);
     askPreviews();
@@ -131,6 +178,83 @@ let lastRead = 0;
 function rereadSoon() {
   clearTimeout(soon);
   soon = setTimeout(reread, Math.max(0, Math.min(QUIET_MS, MOST_BEHIND_MS - (Date.now() - lastRead))));
+}
+
+// The first minute (first.js): what the film's footage and its chats are, while the film holds
+// nothing. Read with each read of the story, and again by itself while a folder is being read in.
+const LOOK_MS = 1500;
+let looking = 0;
+async function readFirst() {
+  clearTimeout(looking);
+  const project = st.project;
+  const q = new URLSearchParams({ project });
+  const read = (path) => api.read(path).catch(() => null);
+  const connected = st.read?.connected ?? [];
+  const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}`), read(`/api/board/folders?${q}`),
+    read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0' })}`), connected.length ? read('/api/board/lanes') : null]);
+  if (st.project !== project) return;
+  // cut0 did not answer: what was known stays.
+  if (state) st.first = factsOf({ project, state, folders, media, connected, lanes, premise: st.explain?.film?.premise ?? null, asks: st.asks });
+  if (!state || st.first.folders.some((f) => f.live)) looking = setTimeout(async () => { if (st.gone || st.film.root.children.length) return; await readFirst(); draw(); }, LOOK_MS);
+}
+const firstMinute = () => !!st.first && !st.film.root.children.length;
+// What waits there comes before the act, but for a suggested rule: nothing waits on that.
+const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !firstOf(st.first).act), { inHand: chosenOf(st)?.thing?.key ?? null, passed: st.chap.passed });
+function firstAct(act = null) {
+  if (st.gone || st.ask.on || !firstMinute()) return;
+  const first = { ...firstOf(st.first), ...(act ? { act } : {}) };
+  if (first.act === 'connect') return goView('settings', 'connected');
+  if (first.act === 'again') return tryAgain(first.path);
+  if (!first.act) return;
+  // A folder that gave nothing is added again: its path is there already.
+  Object.assign(st.ask, { on: true, mode: first.act, pick: null, line: null, text: first.act === 'add' ? first.path ?? '' : '', at: 0, to: 0 });
+  draw();
+  root.querySelector('.chapter-ask-field')?.focus();
+  root.querySelector('.chapter-ask-field')?.select();
+}
+// A folder where something failed, tried again by the engine, which looks at the Mac and the files
+// first. What is wrong still stands there with its fix, so a refusal that says only that says less.
+let trying = false;
+async function tryAgain(folder) {
+  if (trying || !folder) return;
+  trying = true;
+  try {
+    await api.post('/api/owner/try-again', { project: st.project, folder });
+    st.said = '';
+  } catch (e) {
+    if (e instanceof Refused && e.gone) st.gone = true;
+    st.said = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was tried.' : /^(Refused: )?Not tried: /.test(e.line) ? 'Not tried.' : e.line;
+  } finally { trying = false; }
+  await reread();
+  draw();
+}
+async function firstSend() {
+  const mode = st.ask.mode;
+  const text = mode === 'add' ? pathOf(st.ask.text) : st.ask.text.trim();
+  if (st.ask.busy) return;
+  const say1 = (line) => { st.ask.busy = false; st.ask.line = line; draw(); root.querySelector('.chapter-ask-field')?.focus(); };
+  if (!text) return say1({ add: "Type the folder's full path first.", premise: 'Say what the film is first.', ask: 'Say what it should be first.' }[mode]);
+  st.ask.busy = true;
+  let project = st.project;
+  try {
+    if (mode === 'premise') await api.act([{ op: 'project_premise', project, premise: text }]);
+    else if (mode === 'ask') await api.act([{ op: 'ask_agent', project, text, lane: st.first.chats[0].lane }]);
+    else {
+      const made = project ? null : filmFrom(text, ((await api.read('/api/board/state')).projects ?? []).map((p) => p.id));
+      const add = (title) => api.act([{ op: 'ingest', project: project ?? made.id, folder: text, ...(title ? { title } : {}) }]);
+      // A folder whose name cannot be a film's (one that reads as a file's) gives the film a plain one.
+      const r = await add(made?.title).catch((e) => { if (made && e.problems?.some((p) => p.field === 'title')) return add(PLAIN_TITLE); throw e; });
+      if (r?.ingest?.refused) return say1(r.ingest.refused);
+      project ??= made.id;
+    }
+  } catch (e) {
+    if (e instanceof Refused && e.gone) { st.ask.busy = false; st.gone = true; draw(); return; }
+    return say1(e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.');
+  }
+  st.ask.busy = false;
+  madeElsewhere = false;
+  on.askCancel();
+  if (project === st.project) await reread(); else await openFilm(project);
 }
 
 // The preview Play asked for is made when asked, and asked about again in a few seconds while it is
@@ -266,22 +390,6 @@ async function askStills() {
 
 // An act: shown at once on a copy of the read, sent, and put back with cut0's own words if refused;
 // the story is then read again, so nothing newer is lost and nothing of the act is left behind.
-async function ownerOp(op, done) {
-  if (st.opBusy) return;
-  st.opBusy = true;
-  try {
-    await api.act([op]);
-  } catch (e) {
-    st.opBusy = false;
-    if (e instanceof Refused && e.gone) { st.gone = true; draw(); return; }
-    if (e instanceof Refused) { say(op.op === 'scene_answer' ? refusalWords(op, e, st.film) : e.line); return; }
-    say('cut0 could not be reached. Nothing was sent.');
-    return;
-  }
-  st.opBusy = false;
-  say(done);
-  reread();
-}
 async function act(make) {
   let made;
   try { made = make(st.read); } catch (e) {
@@ -333,19 +441,15 @@ const camera = createCamera(st, {
       const k = ch ? ch.list.findIndex((v) => `vrow:${v.id}` === key) : -1;
       if (k < 0) return;
       if (ch.down && k === ch.pick) { chapterDo('shots'); return; }
-      stopChapterPlay();
-      Object.assign(st.chap, { focus: 'versions', pick: k, why: false, want: null });
-      st.said = '';
+      goTo({ focus: 'versions', pick: k }, true);
       pointerDraw();
       return;
     }
     const r = st.row.byKey.get(key);
     if (!r) return;
-    if (r.part !== st.chap.chosen || st.chap.focus !== 'film') {
+    if (r.part !== st.chap.chosen || st.chap.focus !== 'film' || st.chap.loose) {
       if (r.part !== st.chap.chosen) (st.motion ??= {}).forkAt = performance.now();
-      stopChapterPlay();
-      Object.assign(st.chap, { chosen: r.part, pick: 0, focus: 'film', why: false, want: null });
-      st.said = '';
+      goTo({ chosen: r.part });
       pointerDraw();
     } else draw();
   },
@@ -364,19 +468,29 @@ addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
+  // J goes to the next thing that waits for him, from every view (the capture listener below).
   // L opens the Library (library.js) over the film; while it is open its own keys take every key.
   if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.library(); return; }
   // "/" gives the keys to the ask line.
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
   if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  // Return on the one place of a film with nothing in it does its act.
+  if (ev.key === 'Enter' && firstMinute() && !chosenOf(st)) { ev.preventDefault(); on.first(); return; }
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
 });
 // The chapters are laid out at the window's size, the same part chosen.
 addEventListener('resize', () => { if (!st.read) return; camera.hold(); st.cam = { x: 0, y: 0, k: 1 }; rowOut(); draw(); });
+// He goes somewhere on the film: what plays ends, and what he had open or had just answered stays
+// behind. `stay`: the same thing in hand (its versions, its pictures).
+function goTo(where, stay = false) {
+  stopChapterPlay();
+  Object.assign(st.chap, { pick: 0, focus: 'film', why: false, want: null, done: null }, stay ? {} : { thing: null, loose: null }, where);
+  st.said = '';
+}
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
 // its versions; a number answers its open question; W opens the question's whole background. In the
 // versions: Left and Right choose among them; Up goes back to the film; U picks the one chosen.
@@ -386,7 +500,7 @@ function chooseChapter(i) {
   const n = st.row.items.length;
   if (!n) return;
   const to = Math.min(n - 1, Math.max(0, i));
-  if (to !== st.chap.chosen) { stopChapterPlay(); Object.assign(st.chap, { chosen: to, pick: 0, focus: 'film', why: false, want: null }); st.said = ''; }
+  if (to !== st.chap.chosen || st.chap.loose) goTo({ chosen: to });
   draw();
   camera.show(chosenOf(st)?.key);
 }
@@ -416,6 +530,9 @@ function playChapter() {
 }
 function chapterDo(id) {
   if (id === 'agents') { if (st.ask.on) on.askCancel(); goView('agents'); return; }
+  if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
+  // Esc from a question of a film with nothing in it, back to its footage.
+  if (firstMinute() && id === 'escape') { goTo({}); draw(); return; }
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
@@ -445,47 +562,109 @@ function chapterDo(id) {
     const d = id === 'left' ? -1 : 1;
     if (ch.down) {
       const pick = Math.min(ch.list.length - 1, Math.max(0, ch.pick + d));
-      if (pick !== ch.pick) { Object.assign(st.chap, { pick, want: null }); st.said = ''; draw(); }
-    } else chooseChapter(st.chap.chosen + d);
+      if (pick !== ch.pick) { goTo({ focus: 'versions', pick }, true); draw(); }
+      // From the film's own words the arrows lead back to the part he was on.
+    } else chooseChapter(st.chap.chosen + (ch.part ? d : 0));
     return;
   }
   // Down goes into the chosen part's versions, at the one in the film; Up goes back to the film.
-  if (id === 'down') { if (shown.has('down')) { Object.assign(st.chap, { focus: 'versions', pick: 0, why: false, want: null }); st.said = ''; draw(); } return; }
-  if (id === 'up') { if (shown.has('up')) { Object.assign(st.chap, { focus: 'film', pick: 0, want: null }); st.said = ''; draw(); } return; }
+  if (id === 'down') { if (shown.has('down')) { goTo({ focus: 'versions' }, true); draw(); } return; }
+  if (id === 'up') { if (shown.has('up')) { goTo({}, true); draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
-  if (id === 'why') { if (shown.has('why') && ch.question?.context) { st.chap.why = !st.chap.why; draw(); } return; }
-  if (ch.hold) {
-    const branch = verdictTarget(ch);
-    const k = id === 'answer' ? 0 : id.startsWith('answer:') ? Number(id.slice(7)) - 1 : -1;
-    if (k >= 0 && shown.has('answer') && ch.hold.waitsOptions[k]) ownerOp({ op: 'hold_answer', project: st.project, branch, option: ch.hold.waitsOptions[k].id }, 'Answer sent.');
-    else if (id === 'lift' && shown.has('lift')) ownerOp({ op: 'hold_lift', project: st.project, branch }, 'It goes ahead.');
-    else if (id === 'decline' && shown.has('decline')) ownerOp({ op: 'hold_decline', project: st.project, branch }, 'Turned down.');
+  if (id === 'why') { if (shown.has('why')) { st.chap.why = !st.chap.why; draw(); } return; }
+  if (id === 'next') { goNext(); return; }
+  if (id === 'words') { if (shown.has('words')) on.askOpen(); return; }
+  if (id === 'post') { const p = ch.part && !ch.down && !ch.thing ? postedAt(st, ch.part.id) : null; if (p) goThing(`post:${p.id}`, p.id); return; }
+  // What waits here (asking.js): an answer by its number, or R, G and X where it takes them.
+  if (!ch.thing) return;
+  const w = wordsHere(st, ch.thing);
+  const a = id.startsWith('answer:') ? w.answers[Number(id.slice(7)) - 1] : id !== 'reasons' || shown.has(id) ? w.other[id] : null;
+  if (a) answer(ch.thing, w.question, a);
+}
+// One answer, sent once. At once it stands where the question was and the thing waits no more; a
+// refusal puts the question back with the daemon's words. Nothing else moves: the corner names the
+async function answer(x, question, { send, done }) {
+  if (st.opBusy) return;
+  st.opBusy = true;
+  if (done) {
+    st.sent.add(x.key);
+    Object.assign(st.chap, { done: { key: x.key, label: done, question, time: new Date().toISOString() }, why: false });
+  }
+  st.said = '';
+  rowOut();
+  draw();
+  const back = (line) => {
+    st.opBusy = false;
+    st.sent.delete(x.key);
+    if (st.chap.done?.key === x.key) st.chap.done = null;
+    rowOut();
+    say(line);
+  };
+  try {
+    if (send.route) await api.post(send.route, send.body); else await api.act([send].flat());
+  } catch (e) {
+    if (e instanceof Refused && e.gone) { st.gone = true; st.opBusy = false; draw(); return; }
+    back(!(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(send.op) ? refusalWords(send, e, st.film) : e.line);
+    if (e instanceof Refused) reread();
     return;
   }
-  if (ch.plan) {
-    if (id === 'answer:1' && shown.has('go')) ownerOp({ op: 'run_go', run: ch.plan.run }, 'It goes ahead.');
-    else if (id === 'answer:2' && shown.has('no')) ownerOp({ op: 'run_decline', run: ch.plan.run }, 'Not this one.');
-    if (id.startsWith('answer:')) return;
-  }
-  if (ch.proposal) {
-    const p = ch.proposal;
-    if (id === 'reasons' && shown.has('reasons')) ownerOp({ op: 'reveal', project: st.project, choice: p.id }, '');
-    else if (id === 'answer:1' && shown.has('accept')) ownerOp({ op: 'scene_answer', project: st.project, proposal: p.id, answer: 'accept' }, 'Change taken.');
-    else if (id === 'answer:2' && shown.has('refuse')) ownerOp({ op: 'scene_answer', project: st.project, proposal: p.id, answer: 'decline' }, 'Change declined.');
-    if (id === 'reasons' || id.startsWith('answer:')) return;
-  }
-  if ((id === 'answer' || id.startsWith('answer:')) && shown.has('answer')) {
-    const q = ch.question;
-    if (!q) return;
-    const k = id === 'answer' ? 0 : Number(id.slice(7)) - 1;
-    const o = q.versions[k];
-    if (!o) return;
-    st.chap.why = false;
-    act((r) => pickRead(r, q.id, o.id));
-  }
+  st.opBusy = false;
+  if (x.kind === 'listen') st.listens = st.listens.filter((l) => l.id !== x.of.id);
+  await Promise.all([reread(), x.kind === 'post' ? readPost(x.of.id) : null]);
+  // The reads say it now.
+  st.sent.delete(x.key);
+  rowOut();
+  draw();
 }
-on.chapter = chapterDo;
+// J: to the next thing that waits for him, on the film, whatever view he is in; the one he leaves
+// unanswered is passed by in this walk and goes on waiting.
+function goNext(pointer = false) {
+  if (st.gone || !st.read || st.ask.on) return;
+  // A film with nothing in it and nothing waiting: the one act that comes next.
+  if (firstMinute() && !firstWaits()) { if (Object.values(VIEWS).some((v) => v.isOpen())) goView('film'); else on.first(); return; }
+  const there = !Object.values(VIEWS).some((v) => v.isOpen());
+  const inHand = there ? chosenOf(st)?.thing?.key ?? null : null;
+  if (inHand) st.chap.passed.add(inHand);
+  const x = nextOf(st.waiting, { inHand, passed: st.chap.passed });
+  if (!x) return;
+  if (st.chap.passed.has(x.key)) st.chap.passed.clear();
+  // A suggested rule is read in Techniques: gone to, it counts as passed there too.
+  if (x.kind === 'rule') st.chap.passed.add(x.key);
+  goThing(x.key, x.kind === 'post' ? x.of.id : null, pointer);
+}
+const waitingRows = () => st.waiting.filter((x) => !x.stale).map((x) => ({ key: x.key, place: x.place, question: wordsHere(st, x).question, who: x.who, time: x.time, label: nextLabel(x) }));
+function goKey(key) { const x = st.waiting.find((y) => y.key === key); if (x) goThing(key, x.kind === 'post' ? x.of.id : null, true); }
+// To one thing, by its key: its part chosen (a held version: that version), or the film's own words.
+function goThing(key, post = null, pointer = false) {
+  const x = st.waiting.find((y) => y.key === key) ?? null;
+  const at = x ? x.part : post ? partOf(st.film, st.row.parts ?? [], st.posts.get(post)?.at) : null;
+  if (!x && !(post && st.posts.has(post))) return;
+  // A suggested rule is read and answered in Techniques, with what it would change.
+  if (x?.kind === 'rule') { if (techniquesOpen()) closeTechniques(); goView('techniques', x.of.id); return; }
+  goView('film');
+  if (st.ask.on) on.askCancel();
+  const i = st.row.parts.findIndex((p) => p.id === at);
+  if (i >= 0 && i !== st.chap.chosen && pointer) (st.motion ??= {}).forkAt = performance.now();
+  goTo(i >= 0 ? { chosen: i, thing: key } : { loose: key });
+  if (x?.version && i >= 0) {
+    const k = chosenOf(st).list.findIndex((v) => v.branch === x.version);
+    if (k >= 0) Object.assign(st.chap, { focus: 'versions', pick: k });
+  }
+  if (pointer) pointerDraw(); else draw();
+  camera.show(`part:${at}`);
+  // Its pictures' addresses run out: a post is read again as he comes to it.
+  if (post) readPost(post);
+}
+addEventListener('keydown', (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== 'j') return;
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target?.isContentEditable) return;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+  goNext();
+}, true);
+// A press with the pointer: as its key, with the brackets travelling.
+on.chapter = (id) => (id === 'next' ? goNext(true) : chapterDo(id));
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
 // view at a time over the film: going to another closes the one open, going to FILM closes it alone;
 // leaving FILM stops its play and sends its ask back.
@@ -494,9 +673,9 @@ const VIEWS = {
   breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
-  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: () => openTechniques({ api, project: st.project, title: st.title, closed: draw }) },
-  agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, closed: draw }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: () => openSettings({ api, project: st.project, title: st.title, closed: draw }) },
+  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
+  agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({ api, title: st.title, agents: st.agents, waiting: waitingRows, go: goKey, closed: draw }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: draw }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
@@ -524,14 +703,15 @@ setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', '
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');
+on.first = () => firstAct();
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
-on.askOpen = () => on.panelOpen('ask');
+on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
 // The same small panel for a verdict on the chosen version (V) and a new version of the chosen part (N).
 on.panelOpen = (mode) => {
   const ch = chosenOf(st);
-  const ok = mode === 'ask' ? askTarget(st, ch) : mode === 'verdict' ? verdictTarget(ch) : newVersionTarget(ch);
+  const ok = mode === 'answer' || mode === 'comment' ? !!ch?.thing && wordsHere(st, ch.thing).words === mode : mode === 'ask' ? askTarget(st, ch) : mode === 'verdict' ? verdictTarget(ch) : newVersionTarget(ch);
   if (st.gone || !st.read || !ok) return;
   stopChapterPlay();
   // A verdict opens with the current one chosen, its key cap in ink.
@@ -552,7 +732,18 @@ async function panelSend() {
   const ch = chosenOf(st);
   const text = st.ask.text.trim();
   let op;
-  if (st.ask.mode === 'verdict') {
+  let said = 'New version planned.';
+  if (st.ask.mode === 'answer' || st.ask.mode === 'comment') {
+    const x = ch?.thing;
+    const w = x ? wordsHere(st, x) : null;
+    if (w?.words !== st.ask.mode) return;
+    if (!text) { st.ask.line = st.ask.mode === 'answer' ? 'Type your answer first.' : 'Type your comment first.'; draw(); return; }
+    const send = w.write(text);
+    // An answer stands where the question was, as one on a number does; a comment under what it is on.
+    if (st.ask.mode === 'answer') { on.askCancel(); answer(x, w.question, { send, done: text }); return; }
+    op = send;
+    said = 'Comment sent.';
+  } else if (st.ask.mode === 'verdict') {
     const target = verdictTarget(ch);
     if (!target) return;
     if (!st.ask.pick) { st.ask.line = 'Choose 1 to 4 first.'; draw(); return; }
@@ -576,10 +767,10 @@ async function panelSend() {
   }
   st.ask.busy = false;
   Object.assign(st.ask, { on: false, text: '', pick: null, line: null });
-  st.said = op.op === 'verdict' ? 'Verdict saved.' : 'New version planned.';
+  st.said = op.op === 'verdict' ? 'Verdict saved.' : said;
   root.querySelector('.chapter-ask-field')?.blur();
   draw();
-  reread();
+  if (op.post) readPost(op.post); else reread();
 }
 // Stopping cut0's own run that works (runner.mjs run/stop): sent once; then the exchange says
 // Stopped; a refusal is said in the panel's line, as any.
@@ -635,8 +826,10 @@ on.askCancel = () => {
   st.ask.text = '';
   root.querySelector('.chapter-ask-field')?.blur();
   draw();
+  if (madeElsewhere) { madeElsewhere = false; openFilm().catch(() => {}); }
 };
 on.askSend = async () => {
+  if (st.ask.on && firstMinute()) return firstSend();
   if (st.ask.on && st.ask.mode !== 'ask') return panelSend();
   const target = askTarget(st, chosenOf(st));
   const text = st.ask.text.trim();
@@ -682,8 +875,18 @@ onShape(() => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && st.read) draw(); });
 
 async function bootBoard() {
+  await openFilm();
+  if (linked && st.project) { await readPost(linked); goThing(`post:${linked}`, linked); }
+  // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
+  const link = new URLSearchParams(location.search);
+  if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
+  live();
+}
+// The film on the screen: the one named (made here a moment ago), else the one that opens by itself.
+async function openFilm(made = null) {
   const state = await api.read('/api/board/state');
-  const asked = new URLSearchParams(location.search).get('project');
+  const post = linked ? await api.read(`/api/board/post/${linked}`).catch(() => null) : null;
+  const asked = made ?? post?.project ?? new URLSearchParams(location.search).get('project');
   const list = Array.isArray(state.projects) ? state.projects : [];
   const holds = (p) => Object.values(p?.assets ?? {}).some((n) => n > 0);
   const newest = (a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''));
@@ -694,23 +897,48 @@ async function bootBoard() {
   // For a probe that counts: how many projects, and the open one's place among them (no names).
   root.dataset.projects = String(list.length);
   root.dataset.open = String(list.findIndex((p) => p.id === st.project) + 1);
-  if (!st.project) { st.read = {}; return draw(); }
-  await reread();
-  // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
-  const link = new URLSearchParams(location.search);
-  if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
-  api.stream((msg) => {
+  for (const p of [...(Array.isArray(state.posts) ? state.posts : []), ...(Array.isArray(state.queue) ? state.queue : [])]) keepPost(p);
+  if (st.project) return reread();
+  st.read = {};
+  st.first = factsOf();
+  draw();
+}
+// The live stream, from the first moment: with no film yet it tells of the first one, whoever makes
+// it, and the screen opens on it with no reload.
+let stopLive = null;
+let opening = 0;
+// A film made by another while his panel is open waits until he closes it.
+let madeElsewhere = false;
+function live() {
+  stopLive?.();
+  stopLive = api.stream((msg) => {
     if (msg.event === 'gone') {
       st.gone = true;
       api.status().then((s) => { st.canSignIn = !!s?.can_passkey_signin; draw(); }).catch(() => draw());
       return;
     }
+    const d = msg.data;
+    if (!st.project) {
+      if (msg.event !== 'event') return;
+      clearTimeout(opening);
+      opening = setTimeout(() => { if (st.project) return; if (st.ask.on) madeElsewhere = true; else openFilm().catch(() => {}); }, QUIET_MS);
+      return;
+    }
     st.agents?.message(msg);
-    if (st.live.apply(msg).reread) { rereadSoon(); techniquesChanged(); }
+    // A page cut0 may listen to once he says yes, from the waiting state; a post, an answer or a
+    // comment as each comes.
+    if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = d.listens.filter((l) => l?.project === st.project); rowOut(); draw(); }
+    if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref);
+    const heard = msg.event === 'call' && firstMinute() && st.first.chats.some((c) => !c.heard);
+    if (st.live.apply(msg).reread || heard) { rereadSoon(); techniquesChanged(); }
   });
 }
+let linked = null;
+const postIn = (hash) => /^#\/p\/(p\d+)$/.exec(hash)?.[1] ?? null;
+addEventListener('hashchange', () => { const id = postIn(location.hash); if (!id || !st.read) return; history.replaceState(null, '', location.pathname + location.search); readPost(id).then(() => goThing(`post:${id}`, id)); });
 async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code');
+  linked = postIn(location.hash);
   history.replaceState(null, '', location.pathname + location.search);
   let signed = false;
   if (code) signed = await api.open(code).then(() => true, () => false);

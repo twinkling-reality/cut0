@@ -510,7 +510,7 @@ export function openStore(file, {
     for (let s = row.supersedes; s; s = q.postRow.get(s)?.supersedes) older.push(s);
     return {
       id: row.id, event: row.event, time: row.time, project: row.project, lane: row.lane, kind: row.kind, title: row.title,
-      body: data.body, made: data.made, detail: data.detail, where: data.where ?? null, key: row.key,
+      body: data.body, made: data.made, detail: data.detail, where: data.where ?? null, scene: data.scene ?? null, key: row.key,
       media: q.mediaRows.all(id).map((m) => ({ ...JSON.parse(m.data), n: m.n })),
       supersedes: row.supersedes, superseded_by: row.superseded_by, older,
       // A relayed answer stays open for the owner to confirm or correct; only the owner's own answer closes it.
@@ -1278,6 +1278,8 @@ export function openStore(file, {
         };
         if (p.supersedes) payload.supersedes = p.supersedes;
         if (p.where) payload.where = p.where;
+        // The scene the post is about, when the agent named one the project has.
+        if (p.scene) payload.scene = p.scene;
         const ev = append({ ...env, project: p.project, ref: (id) => `p${id}` }, 'post', payload);
         files.forEach((f) => append({ ...DAEMON, project: p.project, ref: ev.ref, class: 'N', about: f.asset ? { asset: f.asset } : undefined }, 'post-media', f));
         return { post: getPost(ev.ref), duplicate: false };

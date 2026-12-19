@@ -141,6 +141,24 @@ function namedPlaces(store, decisions, branches) {
   return at;
 }
 
+// Each is { scene, branch, ref }. `ref` is what its shots are read by (shots.mjs shotsOfVersion): the
+// version, or the scene itself where the film does not play what the version plays now: a pick that is
+// no version cut0 keeps (`branch` null), or one whose file changed since, which then has `pinned` (the
+// state he picked) and `since`.
+export function madeOf(film, newestOf) {
+  const of = (n) => {
+    if (n.pick) {
+      const branch = n.pick.version.branch ?? null;
+      const { pinned, changed_since: since } = n.pick;
+      return [pinned ? { scene: n.id, branch, ref: n.id, pinned, since } : { scene: n.id, branch, ref: branch ?? n.id }];
+    }
+    const kids = n.children.flatMap(of);
+    const own = kids.length ? null : newestOf(n.id);
+    return own ? [{ scene: n.id, branch: own, ref: own }] : kids;
+  };
+  return of(film.root);
+}
+
 // The film now: { root, nodes (live scenes by id), ended (rows), fc }. Each node: { id, row,
 // parent, children, depth, pick, plays, covered_by, segs (what it plays when not covered),
 export function filmOf(store, project, { decisions = store.listDecisions({ project }), branches = store.listBranches({ project }), precedents = null } = {}) {

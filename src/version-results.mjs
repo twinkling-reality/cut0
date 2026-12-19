@@ -16,6 +16,10 @@
 // differ. A rule accepted later does not rewrite old results: the next state of a version is
 // measured against it.
 //
+// A version he picked whose file was saved again since is two things: the film goes on playing the
+// shots he picked, and the version plays its file. Its record says what the file breaks; what the
+// shots in the film break is said beside it (asPicked), measured when it is asked for.
+//
 // Findings are advisory: they ride back as warnings on the call that made the version, never as
 // a refusal.
 //
@@ -28,12 +32,13 @@ import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
 import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs';
 import { keepsOf } from './keeps.mjs';
-import { sinceFor, versionShotsOf } from './version-shots.mjs';
+import { sinceFor, sincePicked, versionShotsOf } from './version-shots.mjs';
 import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
 import { PRIVATE } from './graph/schema.mjs';
 import { HIDDEN } from './reasons.mjs';
 import { diskFull } from './sqlite-safe.mjs';
+import { filmOf } from './scene-tree.mjs';
 
 export const RESULT = 'version_result';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -86,33 +91,22 @@ export function createVersionResults({ store }) {
     return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
   }
 
-  // One version measured now: the record it would get, or null when its state was measured before
-  // (or it cannot be read as a version).
-  function evaluate(project, branch) {
-    const b = store.getBranch(branch);
-    if (!b || b.project !== project) return null;
-    const state = stateOf(project, branch);
-    if (q.any.get(project, branch, state)) return null;
+  // The owner's standing rules measured on shots cut0 has laid out: those of a version, or those the
+  // film plays in a part (`ref`, as shots.mjs shotsOfVersion takes it).
+  const shotsOn = (project, ref) => shotsOfVersion(store, project, ref, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld);
+  function rulesOn(project, ref, shots = shotsOn(project, ref)) {
+    const rules = [];
     const standing = checks.standing(project);
-    const taste = standing.filter((c) => MEASURES[c.measure]?.taste);
     const other = standing.filter((c) => !MEASURES[c.measure]?.taste);
-    const rules = keeps.rulesFor(project, branch);
-    let shots = null;
-    if (standing.length) {
-      // A version cut0 has no clips to lay out for (a followed file that names a piece cut0 does not
-      // have) is still measured against what the owner keeps, which its file alone answers.
-      try { shots = shotsOfVersion(store, project, branch, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld); } catch (e) { if (!(e instanceof Refusal)) throw e; if (!rules.length) return null; }
-    }
-    const unread = standing.length && !shots ? standing.length : 0;
-    if (taste.length && shots) {
-      const t = evaluateTasteRules(store, project, branch, OWNER_READER);
+    if (other.length < standing.length) {
+      const t = evaluateTasteRules(store, project, ref, OWNER_READER);
       for (const r of t.rules.filter((x) => x.standing)) {
         const found = t.warnings.filter((w) => w.check === r.check);
         const at = [...new Set(found.map((w) => w.shot_index).filter((n) => n !== null))];
         rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS) });
       }
     }
-    if (other.length && shots) {
+    if (other.length) {
       const ranges = shots.filter((x) => x.clip).map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` }));
       const run = checks.run(project, ranges, { only: other });
       for (const c of other) {
@@ -124,6 +118,26 @@ export function createVersionResults({ store }) {
         });
       }
     }
+    return rules;
+  }
+
+  // One version measured now: the record it would get, or null when its state was measured before
+  // (or it cannot be read as a version).
+  function evaluate(project, branch) {
+    const b = store.getBranch(branch);
+    if (!b || b.project !== project) return null;
+    const state = stateOf(project, branch);
+    if (q.any.get(project, branch, state)) return null;
+    const standing = checks.standing(project);
+    const rules = keeps.rulesFor(project, branch);
+    let shots = null;
+    if (standing.length) {
+      // A version cut0 has no clips to lay out for (a followed file that names a piece cut0 does not
+      // have) is still measured against what the owner keeps, which its file alone answers.
+      try { shots = shotsOn(project, branch); } catch (e) { if (!(e instanceof Refusal)) throw e; if (!rules.length) return null; }
+    }
+    const unread = standing.length && !shots ? standing.length : 0;
+    if (shots) rules.push(...rulesOn(project, branch, shots));
     const breaks = rules.reduce((n, r) => n + r.breaks, 0);
     const broke = rules.filter((r) => r.breaks);
     const left = unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : '';
@@ -265,13 +279,39 @@ export function createVersionResults({ store }) {
     return { state: r.state, measured_at: r.measured_at, rule_count: r.rule_count, breaks: r.breaks, rules: agentRules(r) };
   }
 
+  // What the film plays of a part whose picked version changed since: the shots he picked, measured
+  // against his standing rules, as { version, as_picked }. Null when the film plays what the version
+  // plays now (scene-tree.mjs `pinned`), and when no rule reaches the work.
+  function asPicked(project, scene, reader) {
+    const n = filmOf(store, project).nodes.get(scene);
+    if (!n?.pick?.pinned || n.covered_by) return null;
+    const { pick } = n;
+    const version = pick.version.branch;
+    let rules;
+    try { rules = rulesOn(project, scene); } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    if (!rules.length) return null;
+    const breaks = rules.reduce((sum, x) => sum + x.breaks, 0);
+    const unread = rules.filter((x) => !x.breaks && x.unmeasured).length;
+    return {
+      version,
+      as_picked: {
+        changed_since: sincePicked(pick.changed_since, reader), rule_count: rules.length, breaks, broke: agentRules({ rules }).filter((x) => x.breaks),
+        line: `The film plays the shots of ${version} as the owner picked them, not its file as it is now. Those shots ${breaks ? `break the owner's rules ${plural(breaks, 'time')}` : "break none of the owner's rules"}${unread ? `, and ${plural(unread, 'rule')} could not be measured on them` : ''}.`,
+      },
+    };
+  }
+
+  // The newest version of a part and what it broke, for brief; and what the film plays in its place,
+  // when he picked it and its file changed since.
   function newestOf(project, scene, seen = () => true) {
     const list = store.listBranches({ project, scene }).filter((b) => seen(project, b.class));
     const b = list[list.length - 1];
     if (!b) return null;
     const r = latest(project, b.id);
+    const inFilm = asPicked(project, scene);
     return {
       id: b.id, label: b.label, measured: !!r, ...(r ? { rule_count: r.rule_count, breaks: r.breaks, broke: agentRules(r).filter((x) => x.breaks) } : {}),
+      ...(inFilm?.version === b.id ? { as_picked: inFilm.as_picked } : {}),
       uri: `cut0://history/${project}/${scene}`,
     };
   }
@@ -287,6 +327,7 @@ export function createVersionResults({ store }) {
     const list = store.listBranches({ project, scene: sc.id }).filter((b) => seen(project, b.class));
     // Another agent's reason waits for the owner's pick, here as on the version itself.
     const told = (b) => owner || ![undefined, null, HIDDEN].includes(reader.why?.(b));
+    const inFilm = asPicked(project, sc.id, reader);
     const versions = list.map((b) => {
       let changed = null;
       if (b.parent) {
@@ -311,6 +352,7 @@ export function createVersionResults({ store }) {
         },
         export: b.export ? (owner || typeof b.export !== 'object' ? b.export : exportShown) : null,
         result: resultView(r, owner), states_measured: all.length,
+        ...(inFilm?.version === b.id ? { as_picked: inFilm.as_picked } : {}),
       };
     });
     const measured = versions.filter((v) => v.result);

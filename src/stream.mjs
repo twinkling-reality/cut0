@@ -49,7 +49,7 @@ import { callLine } from './activity-lines.mjs';
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, progressThrottleMs: 250, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project_title', 'project_premise', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'place_name', 'asset_label'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'place_name', 'asset_label'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
 const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log'];
@@ -166,6 +166,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     batch_state: (p) => pick(p, ['op', 'batch', 'key', 'status', 'stop_reason', 'pause_reason', 'run', 'attempts', 'reason', 'rulings', 'held', 'exports']),
     export_download: (p) => pick(p, ['export']),
     asset_tag: (p) => pick(p, ['asset', 'tag', 'remove']),
+    project: (p) => pick(p, ['title']),
     project_title: (p) => pick(p, ['title']),
     project_premise: (p) => pick(p, ['premise']),
     range_fact: (p) => pick(p, ['asset', 'subject', 'from_s', 'to_s', 'kind', 'label', 'source', 'checked']),

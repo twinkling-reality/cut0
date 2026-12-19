@@ -1,0 +1,139 @@
+// The first minute: the film screen while the film holds nothing (the design language's last
+// paragraph). Its one row with one place, "Your footage", in the corner marks: empty until a clip is
+import { h } from './view.js';
+import { frameLine, frameBar, viewsRow } from './frame.js';
+import { filmMap, chosenOf, readingOf } from './chapters.js';
+import { renderAskPanel } from './chapters-ask.js';
+import { pictureCorner } from './picture.js';
+import { MOVE, calmNow } from './motion.js';
+import { agoOf } from './chapters-agents.js';
+import { nextLabel } from './next.js';
+import { firstOf, ACTS, FIELDS, fieldOf } from './first-facts.js';
+
+// A day as "16 Dec", a length as "12 s" or "3 min": what stands under a clip.
+const dayWords = (d) => { const t = Date.parse(`${d}T12:00:00`); return Number.isFinite(t) ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(t) : null; };
+const lengthWords = (s) => (s <= 0 ? null : s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`);
+export const clipWords = (c) => [c.day ? dayWords(c.day) : null, lengthWords(c.length)].filter(Boolean).join(', ');
+const several = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// The clips' pictures stand at one height, as many as the row holds, so one more never moves those
+// that are there.
+const CLIP = { tall: 0.14, gap: 14, slot: 96, under: 8, label: 18 };
+const NAME = { under: 12, line: 14 };
+const MARK_OUT = 6;
+const WORDS_WIDE = 440;
+const PANEL = { w: 400, tall: 176, gap: 16, beside: 48 };
+
+// One picture, kept by its address across drawings. A clip is there before its picture is made: one
+// that does not load yet is asked for again a few times, and its clip is not shown until it does.
+const pictures = new Map();
+const AGAIN = { ms: 2000, times: 15 };
+function pictureOf(c, redraw, tries = 0) {
+  if (!c?.poster?.startsWith('/media/')) return null;
+  const key = c.poster.split('?')[0];
+  let p = pictures.get(key);
+  if (!p) {
+    const img = h('img', { class: 'picture whole', alt: '', decoding: 'async', draggable: 'false' });
+    p = { img, ready: false, failed: false };
+    img.addEventListener('load', () => { p.ready = true; if (!calmNow()) img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' }); redraw(); });
+    img.addEventListener('error', () => { p.failed = true; redraw(); if (tries < AGAIN.times) setTimeout(() => { if (pictures.get(key) !== p) return; pictures.delete(key); pictureOf(c, redraw, tries + 1); }, AGAIN.ms); });
+    img.src = c.poster;
+    pictures.set(key, p);
+  }
+  return p;
+}
+// The picture's own shape once it is there, else the clip's.
+const shapeOf = (x) => (x?.p?.ready && x.p.img.naturalHeight ? x.p.img.naturalWidth / x.p.img.naturalHeight : x?.c?.shape ?? 16 / 9);
+
+// What Return, J and the corner do now: what waits for him first, else the act of the state.
+export function cornerOf(st, first, waiting) {
+  if (st.ask.on) return [{ id: 'send', keys: ['Return'], label: FIELDS[st.ask.mode]?.[1] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Cancel' }];
+  const label = waiting ? nextLabel(waiting) : first.act ? ACTS[first.act] : null;
+  // With a question or his answer in hand and nothing after it, the way back to the footage.
+  return label ? [{ id: 'next', keys: ['J'], label }] : st.chap.loose ? [{ id: 'escape', keys: ['Esc'], label: 'Back' }] : [];
+}
+
+export function renderFirst(root, st, on, waiting = null) {
+  const W = innerWidth;
+  const H = innerHeight;
+  const f = st.first;
+  const first = firstOf(f);
+  const part = { id: 'first', node: { id: 'first', name: 'Your footage', versions: [], children: [], choices: [] }, pic: null };
+  const row = filmMap([part], W, H);
+  const band = row.band;
+  const r = row.items[0];
+  root.classList.add('chapters');
+  root.dataset.first = first.state;
+  let top = root.querySelector(':scope > .plane.first');
+  if (!top) { top = h('div', { class: 'plane first' }); root.replaceChildren(top); }
+  const redraw = () => { if (st.first === f && top.isConnected) renderFirst(root, st, on, waiting); };
+
+  // The place: the first clip's picture once there is one. Those after it stand under the row.
+  const shown = f.clips.map((c) => ({ c, p: pictureOf(c, redraw) })).filter((x) => x.p?.ready);
+  const kids = [];
+  const put = (cls, key, x, y, w, hh, p, go) => {
+    const el = h('div', { class: `item${p?.ready ? '' : ' empty'}${cls}`, 'data-key': key, onclick: go }, ...(p?.ready ? [p.img] : []));
+    Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${hh}px` });
+    el.style.setProperty('--r', `${pictureCorner(w, hh)}px`);
+    kids.push(el);
+  };
+  const lead = shown[0] ?? null;
+  const w0 = r.h * shapeOf(lead);
+  const library = () => on.library();
+  put('', 'first', r.x, r.y, w0, r.h, lead?.p ?? null, lead ? library : () => on.first());
+  const mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x })));
+  Object.assign(mark.style, { transform: `translate(${r.x - MARK_OUT}px, ${r.y - MARK_OUT}px)`, width: `${w0 + 2 * MARK_OUT}px`, height: `${r.h + 2 * MARK_OUT}px` });
+  kids.push(mark);
+  const name = h('div', { class: 'chapter-name chosen' }, h('span', { class: 'chapter-name-line', text: part.node.name }));
+  Object.assign(name.style, { left: `${r.x}px`, top: `${r.y + r.h + NAME.under}px` });
+  kids.push(name);
+  if (first.line) {
+    const line = h('div', { class: 'chapter-count', text: first.line });
+    Object.assign(line.style, { left: `${r.x}px`, top: `${r.y + r.h + NAME.under + NAME.line + 4}px` });
+    kids.push(line);
+  }
+  const tall = Math.round(CLIP.tall * H);
+  let x = band.left;
+  for (const { c, p } of shown.slice(1)) {
+    const w = tall * shapeOf({ c, p });
+    if (x + w > band.right + 0.5) break;
+    put(' clip', `clip:${c.id}`, x, row.vt, w, tall, p, library);
+    const words = h('div', { class: 'chapter-count clip-words', text: clipWords(c) });
+    Object.assign(words.style, { left: `${x}px`, top: `${row.vt + tall + CLIP.under}px` });
+    kids.push(words);
+    x += Math.max(w, CLIP.slot) + CLIP.gap;
+  }
+
+  // The words, bottom left: what waits for him, else what cut0 says of the folder and who is there.
+  const ch = chosenOf(st);
+  const words = h('div', { class: 'chapter-chosen' });
+  if (ch && (ch.thing || ch.done)) { const block = readingOf(st, ch, on); if (block) words.append(block); }
+  else {
+    // What came of the last press, then what cut0 says of the folder.
+    const said = [...(st.said ? [[st.said, true]] : []), ...(first.note && (!st.said || first.act === 'again') ? [[first.note, first.fault]] : [])];
+    const rows = [
+      ...(f.chats.length ? [[f.chats.length > 1 ? 'Chats' : 'Chat', f.chats.slice(0, 3).map((c) => `${c.name}, ${c.heard ? `heard from ${agoOf(c.heard).replace(/^now$/, 'just now')}` : 'not heard from yet'}`).join('; ')]] : []),
+      ...(f.premise ? [['Film', f.premise]] : []),
+      ...(f.ask ? [['Asked', f.ask.text], ['Answer', f.ask.answer ?? (f.ask.open ? 'Not yet' : 'Answered')]] : []),
+    ];
+    words.append(h('div', { class: 'reading' }, ...said.map(([text, fault]) => h('p', { class: `first-said${fault ? ' fault' : ''}`, text })),
+      ...(rows.length ? [h('dl', { class: 'reading-list' }, ...rows.flatMap(([k, t]) => [h('dt', { text: k }), h('dd', { text: t })]))] : [])));
+  }
+  Object.assign(words.style, { left: `${band.left}px`, width: `${WORDS_WIDE}px`, bottom: `${H - band.lowEnd}px` });
+  kids.push(words);
+
+  const cmds = cornerOf(st, first, waiting);
+  st.chap.shown = new Set(cmds.map((c) => c.id));
+  const count = f.total || f.count;
+  kids.push(h('div', { class: 'chapter-fixed' },
+    frameLine(h('div', {}), band.fr, f.project ? [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])] : [], f.project ? viewsRow('film') : null),
+    frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id))));
+  // The one panel: for a folder under the empty place, where his eyes are; with his clips there, where
+  // it always is, right of the words over the commands. Its foot stays, a refusal grows it up.
+  const panel = top.querySelector(':scope > .chapter-ask');
+  for (const el of [...top.children]) if (el !== panel) el.remove();
+  top.prepend(...kids);
+  const left = lead ? band.left + WORDS_WIDE + PANEL.beside : r.x;
+  const place = { x: left, y: lead ? band.lowEnd - PANEL.tall : r.y + r.h + NAME.under + NAME.line + PANEL.gap, w: Math.min(PANEL.w, band.right - left), most: PANEL.tall };
+  renderAskPanel(top, st, on, FIELDS[st.ask.mode] ? { first: true } : null, { about: st.ask.mode !== 'add' ? st.title ?? '' : part.node.name, to: null, place, placeholder: fieldOf(st.ask.mode, st.first), calm: calmNow() });
+}

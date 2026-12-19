@@ -69,6 +69,11 @@ p { margin: 0; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
 .frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+/* The next thing that waits for him (chapters.js commandsOf), the last place of the row: its words in
+   ink and strong, as the chosen part's name. Never a colour, never a count. While he has a question
+   in hand it is as quiet as the rest of the row: the answers to that one come first. */
+.frame-command[data-command="next"] .frame-label { color: var(--ink); font-weight: 600; }
+main[data-asking] .frame-command[data-command="next"] .frame-label { color: inherit; font-weight: inherit; }
 /* Pointer over a command: its key cap's fill and its word's colour change in 200 ms; pressed, it
    gives a little (scale 0.97). None of it with Reduce motion. */
 .frame-key { transition: background-color 200ms ease-out; }

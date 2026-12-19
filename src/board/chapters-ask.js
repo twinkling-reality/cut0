@@ -2,6 +2,7 @@
 // line right aligned, who answered with the model and when, the answer (the only ink block),
 // who gets it and the model that will answer at its right end. One exchange at a time; Up and Down
 // step. The same places for an ask (the owner's op ask_agent, or a run of cut0's own agent,
+// POST /api/owner/run), a verdict, a new version, and his own words on a post. Asks come from /api/board/asks
 // (owner-views.mjs), runs from /api/board/runs (runner.mjs).
 import { h, modelName } from './view.js';
 import { commandButton } from './frame.js';
@@ -25,7 +26,7 @@ function textWidth(text) {
 // What the line reaches: the chosen part, or the version in hand when the daemon keeps it as a
 // branch ("b12"); any other version asks about its part.
 export function askTarget(st, ch) {
-  if (!ch) return null;
+  if (!ch?.part) return null;
   const part = ch.part.node;
   const branch = ch.down && ch.version ? verdictTarget(ch) : null;
   return { part: part.id, ...(branch ? { branch } : { scene: part.id }) };
@@ -37,7 +38,7 @@ export function verdictTarget(ch) {
   return [ch.version.branch, ch.version.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
 }
 export function newVersionTarget(ch) {
-  if (!ch) return null;
+  if (!ch?.part) return null;
   return (ch.part.node.children ?? []).length ? null : ch.part.node.id;
 }
 export const VERDICTS = [['keep', 'Keep'], ['revise', 'Revise'], ['maybe', 'Maybe'], ['cut', 'Cut']];
@@ -119,7 +120,7 @@ export const ASK_WIDE = 400;
 export const ASK_LEAST = 230;
 
 // The panel, kept across drawings so the field keeps its focus and its text. `about` is the name of
-export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null }) {
+export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null }) {
   let panel = top.querySelector(':scope > .chapter-ask');
   if (!panel) {
     const field = h('input', { class: 'field chapter-ask-field', type: 'text', maxlength: String(ASK_MOST), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your words' });
@@ -158,7 +159,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   }
   const mode = st.ask.mode ?? 'ask';
   panel.dataset.mode = mode;
-  panel.setAttribute('aria-label', mode === 'verdict' ? 'Verdict on this version' : mode === 'version' ? 'A new version' : 'Ask');
+  panel.setAttribute('aria-label', { verdict: 'Verdict on this version', version: 'A new version', answer: 'Your answer', comment: 'Your comment' }[mode] ?? 'Ask');
   // The exchange shown: newest first, Up for earlier ones.
   const n = exchanges.length;
   const at = Math.max(0, Math.min(n - 1, st.ask.at ?? 0));
@@ -171,6 +172,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   // 2 to 4. His line, who answered (or a line said about what was missing or refused), the answer.
   set(mine, x?.text);
   set(by, st.ask.line ?? (x ? byLine(x) : null));
+  // What cut0 refused, or what is missing, stands whole.
+  by.classList.toggle('said', !!st.ask.line);
   // While cut0's own run works: in the answer's place its newest step, one pale line, replaced in
   // place as steps come (read while the panel is open, app.js); the answer takes it when it comes.
   const working = x?.state === 'working' && !!x.run;
@@ -184,7 +187,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
     h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))
     : stop ? [commandButton({ id: 'stop', keys: ['1'], label: 'Stop' }, () => on.runStop(x.run))] : []));
   choices.style.display = mode === 'verdict' || stop ? '' : 'none';
-  field.placeholder = mode === 'verdict' ? 'Why (optional)' : mode === 'version' ? 'What should it do differently?' : to?.name ? `Ask ${to.name}` : 'Ask the agents';
+  field.placeholder = placeholder ?? { verdict: 'Why (optional)', version: 'What should it do differently?', answer: 'Your answer', comment: 'Your comment' }[mode] ?? (to?.name ? `Ask ${to.name}` : 'Ask the agents');
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : '';
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';

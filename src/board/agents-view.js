@@ -9,6 +9,7 @@ const ROW = 24;
 const UNDER_LEAD = 12;
 const TEAM_GAP = 24;
 const TOGETHER = 8;
+const WAITING = 8;
 const TEXT_LINE = 18;
 const FORK = { x: 6, under: 13, elbow: 6, end: 20, indent: 28 };
 const NAME_SHARE = 0.5;
@@ -44,9 +45,9 @@ function servedBy(a) {
   return { model: id === 'auto' && to === 'Fireworks' ? 'Nexus Auto' : modelName(id), route: to ?? (a.client ? CLIENTS[a.client] ?? a.client : null) };
 }
 
-export async function openAgentsView({ api, title, agents = null, closed = () => {} }) {
+export async function openAgentsView({ api, title, agents = null, waiting = () => [], go = () => {}, closed = () => {} }) {
   if (V || !api) return;
-  V = { title, closed, agents, own: !agents, stream: null, chosen: null, inside: null, steps: false, shown: null, more: false, scrolls: false, listed: null, hover: null, reveal: false, timer: 0, soon: 0, widths: new Map() };
+  V = { title, closed, agents, waiting, go, unfolded: false, own: !agents, stream: null, chosen: null, inside: null, steps: false, shown: null, more: false, scrolls: false, listed: null, hover: null, reveal: false, timer: 0, soon: 0, widths: new Map() };
   const me = V;
   if (me.own) {
     me.agents = createAgents(api, agentsViewChanged);
@@ -98,7 +99,7 @@ function build() {
   const measure = h('span', { class: 'agv-measure', 'aria-hidden': 'true' });
   el.append(h('header', { class: 'agv-top' }), list, chosen, h('p', { class: 'agv-empty' }), h('div', { class: 'agv-commands' }), measure);
   const under = (ev, sel) => (ev.target instanceof Element ? ev.target.closest(sel) : null);
-  list.addEventListener('click', (ev) => { const id = under(ev, '[data-row]')?.dataset.row; if (id) choose(id); });
+  list.addEventListener('click', (ev) => { const id = under(ev, '[data-row]')?.dataset.row; if (!id) return; if (id === V.chosen && /^#wait:/.test(id)) open(); else if (id === MORE) unfold(); else choose(id); });
   list.addEventListener('pointerover', (ev) => hover(under(ev, '[data-row]')?.dataset.row ?? null));
   list.addEventListener('pointerleave', () => hover(null));
   chosen.addEventListener('click', (ev) => {
@@ -112,7 +113,8 @@ function build() {
 }
 
 
-function listOf(data) {
+const MORE = '#more';
+function listOf(data, waiting = []) {
   const began = (a) => Date.parse(a.first) || 0;
   const by = new Map();
   for (const a of data.agents) { const k = a.team ?? ''; if (!by.has(k)) by.set(k, []); by.get(k).push(a); }
@@ -127,6 +129,11 @@ function listOf(data) {
     };
   }).sort((p, q) => !p.id - !q.id || p.began - q.began || p.id.localeCompare(q.id));
   const rows = [];
+  const asked = { id: '#wait', title: null, lead: null, rows: [], done: [] };
+  const shown = V.unfolded || waiting.length <= WAITING + 1 ? waiting : waiting.slice(0, WAITING);
+  if (waiting.length) rows.push({ id: null, kind: 'team', group: asked, agent: null, words: 'Waiting for you' });
+  for (const x of shown) rows.push({ id: `#wait:${x.key}`, kind: 'wait', group: asked, agent: null, wait: x });
+  if (shown.length < waiting.length) rows.push({ id: MORE, kind: 'done', group: asked, agent: null, words: 'and more' });
   for (const g of groups) {
     const forked = !!g.title;
     if (g.title) rows.push({ id: g.lead?.lane ?? null, kind: g.lead ? 'lead' : 'team', group: g, agent: g.lead ?? null });
@@ -143,7 +150,7 @@ function settle(list, data) {
   const lane = V.inside ?? V.chosen;
   const g = list.groups.find((x) => x.done.some((a) => a.lane === lane));
   V.inside = g ? lane : null;
-  V.chosen = g ? `#done:${g.id}` : row(lane)?.id ?? cur?.id ?? data.agents.find((a) => row(a.lane))?.lane ?? list.rows.find((r) => r.id)?.id ?? null;
+  V.chosen = g ? `#done:${g.id}` : row(lane)?.id ?? cur?.id ?? list.rows.find((r) => r.wait)?.id ?? data.agents.find((a) => row(a.lane))?.lane ?? list.rows.find((r) => r.id)?.id ?? null;
 }
 
 // ---------- drawing ----------
@@ -160,18 +167,20 @@ function draw() {
   const lay = layoutOf(innerWidth, innerHeight);
   const P = V.parts;
   const data = V.agents.runs(now);
-  const list = listOf(data);
+  const waiting = V.waiting();
+  const list = listOf(data, waiting);
   settle(list, data);
   V.order = list.rows.filter((r) => r.id).map((r) => r.id);
   const row = list.rows.find((r) => r.id && r.id === V.chosen) ?? null;
   V.done = row?.kind === 'done' ? row.group.done.map((a) => a.lane) : [];
+  V.wait = row?.wait ?? null;
   const agent = row?.kind === 'done' ? row.group.done.find((a) => a.lane === V.inside) ?? null : row?.agent ?? null;
   if ((agent?.lane ?? null) !== V.shown) { V.shown = agent?.lane ?? null; V.steps = false; }
   V.more = false;
   V.scrolls = false;
   const today = data.agents.length;
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: V.title ?? '' })], viewsRow('agents'));
-  const none = data.loaded && !today;
+  const none = data.loaded && !today && !waiting.length;
   P.empty.textContent = !none ? '' : data.failed ? 'The agents could not be read.' : 'No agent has worked on this film today.';
   Object.assign(P.empty.style, { left: `${lay.list.x}px`, top: `${lay.top}px`, display: none ? '' : 'none' });
   P.list.style.display = row ? '' : 'none';
@@ -181,14 +190,16 @@ function draw() {
     Object.assign(P.chosen.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px`, height: `${room}px` });
     P.chosen.dataset.lane = agent?.lane ?? '';
     drawList(lay, list, now);
-    if (!agent) drawDone(room, row.group, now); else if (V.steps) drawSteps(room, agent, now); else drawAgent(room, agent, now);
+    if (row.wait) drawWait(row.wait, now); else if (row.id === MORE) P.chosen.replaceChildren(); else if (!agent) drawDone(room, row.group, now); else if (V.steps) drawSteps(room, agent, now); else drawAgent(room, agent, now);
   }
   const many = V.inside ? V.done.length > 1 : V.order.length > 1;
   const inTo = V.steps ? null : !V.inside && V.done.length ? 'Finished' : V.more ? 'Steps' : null;
   frameBar(P.commands, lay.fr, [
-    ...(V.steps ? (V.scrolls ? [{ id: 'agent', keys: ['↑', '↓'], label: 'Steps' }] : []) : many ? [{ id: 'agent', keys: ['↑', '↓'], label: 'Agent' }] : []),
+    ...(V.steps ? (V.scrolls ? [{ id: 'agent', keys: ['↑', '↓'], label: 'Steps' }] : []) : many ? [{ id: 'agent', keys: ['↑', '↓'], label: V.wait ? 'Waiting' : 'Agent' }] : []),
+    ...(V.chosen === MORE ? [{ id: 'more', keys: ['Return'], label: 'Show them' }] : []),
     ...(inTo ? [{ id: 'in', keys: ['→'], label: inTo }] : []),
     ...(V.steps || V.inside ? [{ id: 'out', keys: ['←'], label: 'Back' }] : []),
+    ...(V.wait ? [{ id: 'next', keys: ['Return'], label: V.wait.label }] : []),
   ], command);
   if (agent) V.agents.steps(agent.lane);
   V.agents.latest();
@@ -233,13 +244,14 @@ function drawList(lay, list, now) {
   svg.append(...reaches);
 
   const indent = (r) => (r.forked ? FORK.indent : 0);
-  const named = rows.filter((r) => r.agent);
-  const nameEnd = Math.min(Math.round(NAME_SHARE * box.w), Math.max(0, ...named.map((r) => indent(r) + nameWidth(r.agent.title))));
+  const named = rows.filter((r) => r.agent || r.wait);
+  const nameEnd = Math.min(Math.round(NAME_SHARE * box.w), Math.max(0, ...named.map((r) => indent(r) + nameWidth(r.wait ? r.wait.place : r.agent.title))));
   const cell = (cls, text) => h('span', { class: cls, text });
   const els = rows.map((r) => {
     const a = r.agent;
     const kids = [];
-    if (!a) kids.push(cell('agv-row-title', r.kind === 'done' ? `${r.group.done.length} finished today` : r.group.title));
+    if (r.wait) kids.push(h('span', { class: 'agv-row-title', text: r.wait.place, style: { width: `${nameEnd}px` } }), cell('agv-row-doing', r.wait.question), cell('agv-row-time', lasted(now - Date.parse(r.wait.time))));
+    else if (!a) kids.push(cell('agv-row-title', r.words ? r.words : r.kind === 'done' ? `${r.group.done.length} finished today` : r.group.title));
     else {
       const first = Date.parse(a.first);
       const time = r.kind === 'agent' && waits(a) ? 'waiting for you' : !Number.isFinite(first) ? null : r.kind === 'agent' || a.working || r.group.rows.length ? lasted(now - first) : null;
@@ -256,6 +268,10 @@ function drawList(lay, list, now) {
   fadeHead(P.list);
 }
 
+function drawWait(x, now) {
+  V.parts.chosen.replaceChildren(h('p', { class: 'agv-name', text: x.place }), h('p', { class: 'agv-doing', text: x.question }),
+    h('dl', { class: 'agv-facts' }, ...[['From', x.who], ['Since', when(Date.parse(x.time), now)]].filter(([, v]) => v).map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v })))));
+}
 function stepsFor(a) {
   const got = V.agents.stepsOf(a.lane);
   const steps = got ? [...got.items.map((x) => ({ line: x.line, t: Date.parse(x.time ?? '') })), ...(a.running?.line ? [{ line: a.running.line, t: NaN, going: true }] : [])] : [];
@@ -400,6 +416,8 @@ function stretch(d) {
   const top = list.scrollTop;
   list.scrollTop = d < 0 ? heads.filter((y) => y < top - 1).at(-1) ?? 0 : heads.find((y) => y > top + 1) ?? list.scrollHeight;
 }
+function open() { if (V.wait) V.go(V.wait.key); }
+function unfold() { V.unfolded = true; const first = V.waiting()[WAITING]; V.chosen = first ? `#wait:${first.key}` : V.chosen; V.reveal = true; draw(); V.reveal = false; }
 function stepIn(lane) {
   if (!lane) {
     if (V.steps) return;
@@ -426,6 +444,8 @@ function hover(id) {
 }
 function command(id) {
   if (id === 'agent') return move(1);
+  if (id === 'next') return open();
+  if (id === 'more') return unfold();
   if (id === 'in') return stepIn();
   if (id === 'out') stepOut();
 }
@@ -433,7 +453,7 @@ function onKey(ev) {
   if (!V) return;
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const act = { Escape: closeAgentsView, ArrowUp: () => move(-1), ArrowDown: () => move(1), ArrowRight: () => stepIn(), ArrowLeft: stepOut }[ev.key];
+  const act = { Escape: closeAgentsView, ArrowUp: () => move(-1), ArrowDown: () => move(1), ArrowRight: () => stepIn(), ArrowLeft: stepOut, Enter: V.wait ? open : V.chosen === MORE ? unfold : null }[ev.key];
   if (!act) return;
   ev.preventDefault();
   act();

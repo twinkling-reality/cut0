@@ -35,10 +35,18 @@ const names = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', 
 // Words from an agent as the owner reads them, on one line: breaks and tabs as spaces, and every
 // control, direction and zero-width character gone, so nothing reorders, hides or rings.
 const UNSEEN = /[​-‏‪-‮⁠-⁤⁦-⁩﻿؜]/g;
-function plain(s) {
+export function plain(s) {
   if (typeof s !== 'string') return null;
   const t = s.replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, ' ').replace(UNSEEN, '').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim();
   return t || null;
+}
+
+// Who asked for something or did it, from a read's `by`: "You" for the owner, an agent by its role's
+// record, and then what it is about is never shown as waiting.
+function askerOf(by) {
+  const o = obj(by);
+  if (!o) return null;
+  return o.owner === true ? 'You' : plain(o.name) ?? (str(o.lane) ? 'An agent' : null);
 }
 
 // A URL's expiry (`exp`, in seconds since 1970), or null for none known: never taken as expired.
@@ -82,8 +90,10 @@ function versionOf(o, made) {
     // What it waits on from the owner, in the agent's words, when the read says.
     waits: plain(o.held) ?? null,
     // Who held it and when, and the answers the hold offers (story.mjs held_by, held_time, held_options).
-    waitsBy: o.held_by == null ? null : obj(o.held_by)?.owner === true ? 'You' : plain(obj(o.held_by)?.name) ?? 'An agent',
+    waitsBy: askerOf(o.held_by),
     waitsTime: str(o.held_time),
+    // When it was made, as the read's exact time (its day is `date`).
+    time: str(o.time),
     waitsOptions: Array.isArray(o.held_options) ? o.held_options.map(obj).filter((x) => x && str(x.id) && plain(x.label)).map((x) => ({ id: x.id, label: plain(x.label), recommended: x.recommended === true })) : [],
     // Why it was made, in its maker's words, when the read says (its reasons' why, else rationale,
     // else note), and who wrote that by name when the read names them.
@@ -139,8 +149,13 @@ function choiceOf(c, made) {
     seen.add(v.id);
     versions.push(run ? { ...versionOf({ ...v, id: v.version }, made), run, export: v.version } : versionOf(v, made));
   }
+  const passed = obj(o.relayed);
   return { id, kind, ...(run ? { run } : {}), question: str(o.question), status: str(o.status) ?? 'open', versions,
-    context: str(o.context), asker: obj(o.by)?.owner === true ? null : plain(obj(o.by)?.name) ?? null, time: str(o.time) };
+    // The question's background, and who asked when, as the read gives them (null when it does not);
+    // the version it is about, when it names one; and, when an agent passed on his ruling from a chat,
+    // who, when and his words: it waits for his own.
+    context: str(o.context), asker: askerOf(o.by), time: str(o.time), about: str(o.branch),
+    relayed: str(o.status) === 'relayed' && passed ? { by: askerOf(passed.by), time: str(passed.time), text: plain(passed.text) } : null };
 }
 
 // The tree, walked once. A scene without an id, a repeated id, or one past the deepest level is
@@ -218,7 +233,7 @@ export function normalize(read, made = null) {
   const ctx = { byId: new Map(), made };
   const rawFilm = obj(r.film) ?? {};
   const root = sceneOf({ ...rawFilm, id: str(rawFilm.id) ?? 'film' }, null, 0, ctx);
-  return { project: str(r.project), root, byId: ctx.byId, proposals: list(r.proposals).map(obj).filter((p) => p && str(p.id) && (str(p.status) ?? 'open') === 'open').map(proposalOf) };
+  return { project: str(r.project), root, byId: ctx.byId, unplaced: list(r.unplaced).map((c) => choiceOf(c, made)).filter(Boolean), proposals: list(r.proposals).map(obj).filter((p) => p && str(p.id) && (str(p.status) ?? 'open') === 'open').map(proposalOf) };
 }
 // A change to the film's parts an agent proposes, waiting for the owner (story.mjs proposalOut):
 // what it does, the part it names, who and when, and its reason once revealed.
@@ -228,11 +243,52 @@ function proposalOf(p) {
   return {
     id: p.id, action: str(p.action) ?? 'change',
     at: str(p.scene) ?? str(p.parent) ?? list(p.scenes).map(str).find(Boolean) ?? null,
-    by: by?.owner === true ? 'You' : plain(by?.name) ?? 'An agent', time: str(p.time),
+    by: askerOf(by), time: str(p.time),
     name: plain(p.name), names: list(p.names).map(plain).filter(Boolean), scenes: list(p.scenes).map(str).filter(Boolean),
     children: list(p.children).map(str).filter(Boolean), at_s: p.at_s, role: plain(p.role), line: plain(p.line),
     after: str(p.planned_after) ?? str(p.after), parts: list(p.parts).length || list(p.sequences).length,
     hidden: !reasons || reasons.withheld != null, reason: plain(reasons?.reason) ?? null,
+  };
+}
+
+// Words an agent wrote as markdown, as the owner reads them: each line plain, its marks gone, a blank
+// line between two kept as one.
+const MARKS = /^\s*(?:#{1,6}\s+|[-*+]\s+|>\s?)/;
+export function proseOf(md) {
+  if (typeof md !== 'string') return null;
+  const lines = md.split(/\r?\n/).map((l) => plain(l.replace(MARKS, '').replace(/(\*\*|__|`)/g, '')) ?? '');
+  return lines.join('\n').replace(/\n{2,}/g, '\n').trim() || null;
+}
+// What a post of each kind holds besides its words, one line each, in the agent's own words.
+const POST_LINES = {
+  critique: (d) => list(d.issues).map((x) => plain(obj(x)?.text)),
+  recipe: (d) => list(d.steps).map((x) => plain(obj(x)?.do)),
+  design: (d) => list(d.sections).map((x) => [plain(obj(x)?.name), plain(obj(x)?.job)].filter(Boolean).join(': ')),
+  measurement: (d) => list(d.marks).map((x) => plain(obj(x)?.label)),
+};
+// A post an agent put on the board (the state read's posts and /api/board/post/<id>): what it says or
+// asks, the answers it takes (a pick, yes or no, or words), its media, the part it names, where it
+// stands: `relayed` the newest answer an agent passed on from his chat, `mine` his own newest answer,
+// `said` his newest comment.
+export function postOf(p) {
+  const o = obj(p);
+  if (!o || !/^p\d+$/.test(o.id ?? '')) return null;
+  const d = obj(o.detail) ?? {};
+  const asks = o.kind === 'decision';
+  const how = !asks ? null : d.answer === 'yes-no' || d.answer === 'text' ? d.answer : 'pick';
+  const options = how === 'pick' ? list(d.options).map(obj).filter((x) => x && str(x.id) && plain(x.label)).map((x) => ({ id: x.id, label: plain(x.label), media: list(x.media).filter(Number.isInteger) })) : [];
+  const labelOf = (a) => (a.option != null ? options.find((x) => x.id === a.option)?.label ?? null : a.yes === true ? 'Yes' : a.yes === false ? 'No' : null);
+  const said = (a) => (a ? { event: a.id, time: str(a.time), by: a.relayed_by ? askerOf(a.by ?? { lane: a.relayed_by }) : 'You', option: a.option ?? null, yes: typeof a.yes === 'boolean' ? a.yes : null, label: labelOf(a), text: plain(a.text) } : null);
+  const answers = list(o.answers).map(obj).filter(Boolean);
+  const where = obj(o.where);
+  return {
+    id: o.id, kind: str(o.kind), project: str(o.project), scene: str(o.scene), section: plain(where?.section), film_t: typeof where?.film_t === 'number' ? where.film_t : null,
+    by: askerOf(o.by), time: str(o.time), title: plain(o.title), asks, how, question: asks ? plain(d.question) ?? plain(o.title) : null, options,
+    body: proseOf(o.body), lines: (POST_LINES[o.kind]?.(d) ?? []).filter(Boolean), unseen: plain(obj(o.made)?.unseen),
+    media: list(o.media).map(obj).filter(Boolean).map((m) => ({ n: m.n, label: plain(m.label), type: str(m.type), duration: num(m.duration), status: str(m.status), url: local(m.url), poster: local(m.poster) })),
+    status: str(o.status) ?? 'open', replaced: str(o.superseded_by),
+    relayed: said(answers.filter((a) => a.author === 'relayed').at(-1)), mine: said(answers.filter((a) => a.author === 'owner').at(-1)),
+    said: plain(obj(list(o.comments).at(-1))?.text),
   };
 }
 

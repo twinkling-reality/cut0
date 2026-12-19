@@ -658,7 +658,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       else vq.revokeLane.run(p.lane);
       break;
     case 'post': {
-      const data = { body: p.body, made: p.made, detail: p.detail, ...(p.where ? { where: p.where } : {}) };
+      const data = { body: p.body, made: p.made, detail: p.detail, ...(p.where ? { where: p.where } : {}), ...(p.scene ? { scene: p.scene } : {}) };
       vq.post.run(ev.ref, ev.id, ev.time, ev.project, p.lane, p.kind, p.title, p.key, p.supersedes ?? null, JSON.stringify(data));
       (p.media || []).forEach((m) => vq.media.run(ev.ref, m.n, JSON.stringify(m)));
       if (p.supersedes) vq.postSupersede.run(ev.ref, p.supersedes);

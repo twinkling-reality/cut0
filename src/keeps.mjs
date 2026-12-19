@@ -13,7 +13,15 @@
 // Which versions a keep or a lock reaches:
 //   - a version of its part, or of a part around it, has to hold it;
 //   - a version of a part inside it (every part, for a shot kept anywhere in the film) has to hold it
+//     when that part held it as the owner kept it, or since, and the film plays it in no other part;
 //   - of those, the versions that appeared or play something else since, and the newest version of
+//     each part and the one the film plays, whatever their age: another old version is not told off
+//     for what was asked later. A version followed from a file, or of a Final Cut project, is judged by
+//     what it plays now, and what it played when he kept the shot is read as it was (version-shots.mjs).
+//
+// What the film plays of a part is the version he picked for it, else its newest (scene-tree.mjs
+// madeOf). Where the file of the one he picked was saved again since, the film goes on playing the
+// shots he picked, and those are read: a shot only the file has now is not in the film.
 //
 // Nothing here refuses a version. What one breaks is said in its record (version-results.mjs), in its
 // own read, in the film read and to the lane that made it.
@@ -34,6 +42,7 @@ import { rateFor } from './frame-rate.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { SHOWN, matchShots, changesOf, removedOf } from './work-folders/changes.mjs';
 import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
+import { filmOf, madeOf } from './scene-tree.mjs';
 import { createShotBack } from './shot-back.mjs';
 import { KEPT, LOCKED, KEEP_MEASURES } from './learning.mjs';
 
@@ -126,7 +135,7 @@ export function createKeeps({ store }) {
     if (held.key !== key) held = { key, projects: new Map() };
     let p = held.projects.get(project);
     if (!p) {
-      p = { canon: null, shots: new Map(), branches: null, byScene: null, records: standing(project), under: new Map(), before: new Map(), holding: new Map(), outcome: new Map() };
+      p = { canon: null, shots: new Map(), branches: null, byScene: null, records: standing(project), under: new Map(), before: new Map(), holding: new Map(), film: null, filmHolding: new Map(), outcome: new Map() };
       held.projects.set(project, p);
     }
     return p;
@@ -157,8 +166,13 @@ export function createKeeps({ store }) {
     p.fps ??= rateFor(store, project).fps ?? 0;
     const fps = p.fps;
     if (direct.every(Boolean)) return { shots: direct, frame: fps ? 1 / fps : 0 };
+    return laidOut(project, id);
+  }
+  // The same of shots cut0 lays out itself: a version's, or those the film plays in a part (`ref`, as
+  // shotsOfVersion takes it).
+  function laidOut(project, ref) {
     try {
-      const v = shotsOfVersion(store, project, id, { limit: MOST_SHOTS }, OWNER_READER);
+      const v = shotsOfVersion(store, project, ref, { limit: MOST_SHOTS }, OWNER_READER);
       const shots = v.shots.filter((s) => s.clip).map((s) => ({ index: s.index, asset: s.clip, in: s.source_in_s, out: s.source_out_s }));
       return shots.length ? { shots, frame: v.fps ? 1 / v.fps : 0 } : null;
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
@@ -200,7 +214,21 @@ export function createKeeps({ store }) {
   // Whether a version appeared after an event, or plays something else now than it did then.
   const changedAfter = (b, event) => Number(b.id.slice(1)) > event || plays.changedSince(b.id, saidWhen(event)) !== null;
   const newestIn = (project, scene) => versionsIn(project, scene).at(-1) ?? null;
-  const reached = (project, c, b) => changedAfter(b, c.event) || newestIn(project, sceneOf(b))?.id === b.id;
+  // What the film is made of now: the versions it plays (scene-tree.mjs madeOf), and the parts with no
+  // version that play their cut of a Final Cut project.
+  function inFilm(project) {
+    const p = now(project);
+    if (!p.film) {
+      const film = filmOf(store, project, { branches: branches(project) });
+      p.film = madeOf(film, (scene) => newestIn(project, scene)?.id);
+      const has = new Set(p.film.map((x) => x.scene));
+      for (const n of film.nodes.values()) if (n.plays === 'cut' && !n.covered_by && !has.has(n.id)) p.film.push({ scene: n.id, branch: null, ref: n.id });
+    }
+    return p.film;
+  }
+  const filmShots = (project, x) => (x.pinned ? shotsAt(project, x.branch, x.pinned) : x.branch ? shotsFor(project, x.branch) : laidOut(project, x.ref));
+  const filmPlays = (project, b) => inFilm(project).some((x) => x.ref === b.id);
+  const reached = (project, c, b) => changedAfter(b, c.event) || newestIn(project, sceneOf(b))?.id === b.id || filmPlays(project, b);
 
   // ---------- a kept shot against a version ----------
 
@@ -211,6 +239,14 @@ export function createKeeps({ store }) {
     return p.holding.get(k);
   }
   const keeps = (project, c, id) => holding(project, c, id)?.state === 'kept';
+  // The same of what the film plays in a part.
+  function filmHolding(project, c, x) {
+    const p = now(project);
+    const k = `${c.id}\0${x.scene}`;
+    if (!p.filmHolding.has(k)) p.filmHolding.set(k, heldIn(project, c, filmShots(project, x)));
+    return p.filmHolding.get(k);
+  }
+  const filmHolds = (project, c, x) => filmHolding(project, c, x)?.state === 'kept';
   // The version this one was made from, or the one before that, that held the shot; else the newest
   // earlier version of the same part that did; else the one the owner kept it from.
   function lastWith(project, c, b) {
@@ -223,6 +259,8 @@ export function createKeeps({ store }) {
       .filter((x) => Number(x.id.slice(1)) < n).sort((x, y) => Number(y.id.slice(1)) - Number(x.id.slice(1)));
     return own.find((x) => keeps(project, c, x.id)) ?? (c.from?.version && c.from.version !== b.id && keeps(project, c, c.from.version) ? store.getBranch(c.from.version) : null);
   }
+  // Whether the part a version is of held the shot when the owner kept it, or has since: in one of its
+  // versions, or as the film plays it, by an earlier version he picked.
   function partHeld(project, c, b) {
     if (c.from?.version === b.id || c.held_by.includes(b.id)) return true;
     const scenes = [sceneOf(b), ...before(project, sceneOf(b))];
@@ -230,6 +268,7 @@ export function createKeeps({ store }) {
     // The version itself, before its file was saved again.
     const frame = shotsFor(project, b.id)?.frame ?? 0;
     if (plays.pastShots(b.id, c.event, MOST_STATES).some((was) => heldIn(project, c, { shots: was, frame })?.state === 'kept')) return true;
+    if (inFilm(project).some((x) => x.branch && scenes.includes(x.scene) && Number(x.branch.slice(1)) < Number(b.id.slice(1)) && filmHolds(project, c, x))) return true;
     const list = scenes.flatMap((s) => versionsIn(project, s)).filter((x) => Number(x.id.slice(1)) < Number(b.id.slice(1)));
     const then = list.filter((x) => Number(x.id.slice(1)) < c.event).at(-1);
     return list.some((x) => (x === then || Number(x.id.slice(1)) > c.event) && keeps(project, c, x.id));
@@ -257,8 +296,7 @@ export function createKeeps({ store }) {
     if (!reached(project, c, b)) return null;
     if (how === 'inside') {
       if (!partHeld(project, c, b)) return null;
-      const parts = [...under(project, c.scene ?? FILM)].filter((s) => s !== sceneOf(b));
-      if (parts.some((s) => { const n = newestIn(project, s); return n && keeps(project, c, n.id); })) return null;
+      if (inFilm(project).some((x) => x.scene !== sceneOf(b) && relation(project, c.scene ?? FILM, x.scene) && filmHolds(project, c, x))) return null;
     }
     const last = lastWith(project, c, b);
     // With no other version that holds it: the version he kept it from, as it stood then.
@@ -286,10 +324,14 @@ export function createKeeps({ store }) {
   function lockOutcome(project, l, b) {
     const how = relation(project, l.scene, sceneOf(b));
     if (!how) return null;
-    const v = shotsFor(project, b.id);
     const own = b.id === l.version;
     if (!own && !reached(project, l, b)) return null;
-    if (!v) return own ? null : { check: l, changes: null, counts: null, shots: [], lost: [] };
+    const r = lockChanges(project, l, shotsFor(project, b.id), how);
+    return own && !r.changes ? null : r;
+  }
+  // What shots change of a locked part, theirs standing to it as `how` says.
+  function lockChanges(project, l, v, how) {
+    if (!v) return { check: l, changes: null, counts: null, shots: [], lost: [] };
     const canon = canonOf(project);
     const same = (s) => (s.asset ? { ...s, asset: canon(s.asset) } : s);
     const was = stoodShots(project, l).map(same);
@@ -309,8 +351,22 @@ export function createKeeps({ store }) {
     const n = (k) => shots.filter((s) => s.change === k).length;
     const counts = { trimmed: shots.filter((s) => s.change === 'trimmed' || s.trimmed).length, moved: n('moved'), removed: lost.length, added: n('added'), adjusted: n('adjusted') };
     const changes = shots.length + lost.length;
-    if (own && !changes) return null;
     return { check: l, changes, counts, shots, lost, same: was.length - lost.length - shots.filter((s) => s.was !== null).length, of: was.length };
+  }
+
+  // Whether the film, as it plays now, holds a kept shot whole somewhere it may stand; null when it
+  // plays nothing there, or nothing cut0 can read holds it and there is more.
+  function filmKeeps(project, c) {
+    const there = inFilm(project).filter((x) => relation(project, c.scene ?? FILM, x.scene));
+    if (there.some((x) => filmHolds(project, c, x))) return true;
+    return there.length && there.every((x) => filmHolding(project, c, x)) ? false : null;
+  }
+  // Whether it plays a locked part as he locked it; null when it plays nothing there, or cut0 cannot
+  // read all of it: what the parts inside a locked one leave out of it is not known of any one of them.
+  function filmLocked(project, l) {
+    const said = inFilm(project).flatMap((x) => { const how = relation(project, l.scene, x.scene); return how ? [[how, lockChanges(project, l, filmShots(project, x), how).changes]] : []; });
+    if (said.some(([, n]) => n > 0)) return false;
+    return said.length && said.every(([how, n]) => how !== 'inside' && n === 0) ? true : null;
   }
 
   // What a version does to all the owner keeps: { kept, broken, locked }.
@@ -453,19 +509,22 @@ export function createKeeps({ store }) {
     }
 
     // The keeps and locks that reach a part (all of them with no part given), the part's own first,
+    // each with the versions that break it now, of the newest of each part and the ones the film plays;
+    // and whether the film holds it as it plays now (`in_film`).
     function reaching(scene = null) {
       const p = now(project);
       const mine = p.records.filter((c) => !scene || scene === FILM || relation(project, c.scene ?? FILM, scene));
       const rank = (c) => (scene && (c.scene ?? FILM) === scene ? 0 : c.scene ? 1 : 2);
       mine.sort((a, b) => rank(a) - rank(b) || a.event - b.event);
-      const newest = mine.length ? [...new Set(branches(project).map(sceneOf))].map((s) => newestIn(project, s)).filter((b) => b && (reader.owner || reader.seen(project, b.class))) : [];
-      const brokenBy = (c) => newest.filter((b) => {
+      const now_ = mine.length ? new Set([...branches(project).map((b) => newestIn(project, sceneOf(b)).id), ...inFilm(project).filter((x) => x.ref === x.branch).map((x) => x.branch)]) : new Set();
+      const asked = branches(project).filter((b) => now_.has(b.id) && (reader.owner || reader.seen(project, b.class)));
+      const brokenBy = (c) => asked.filter((b) => {
         const o = outcomeOf(project, b.id);
         return o.broken.some((r) => r.check.id === c.id) || o.locked.some((r) => r.check.id === c.id && r.changes);
       }).map((b) => b.id);
       return {
-        kept_shots: mine.filter((c) => c.measure === KEPT).map((c) => ({ ...keptOut(c), broken_in: brokenBy(c) })),
-        locked_parts: mine.filter((c) => c.measure === LOCKED).map((c) => ({ ...lockedOut(c), changed_in: brokenBy(c) })),
+        kept_shots: mine.filter((c) => c.measure === KEPT).map((c) => ({ ...keptOut(c), broken_in: brokenBy(c), in_film: filmKeeps(project, c) })),
+        locked_parts: mine.filter((c) => c.measure === LOCKED).map((c) => ({ ...lockedOut(c), changed_in: brokenBy(c), in_film: filmLocked(project, c) })),
       };
     }
     // Which kept shots each shot of a version holds: shot index to check ids, for the owner's marks.
@@ -551,7 +610,11 @@ export function createKeeps({ store }) {
     const twin = standing(project).find((c) => c.measure === KEPT && canon(c.asset) === canon(asset) && (c.scene ?? null) === scene && Math.abs(c.in_s - from) < 0.005 && Math.abs(c.out_s - to) < 0.005);
     if (twin) no(input.version !== undefined ? 'shot' : 'asset', `this shot is kept already (${twin.id}).`, 409);
     const range = { asset, in_s: from, out_s: to };
-    const heldBy = [...new Set([...branches(project).map((b) => newestIn(project, sceneOf(b))), ...branches(project).filter((b) => b.sequence)])].filter((b) => b && b.id !== kept?.version && heldIn(project, range, shotsFor(project, b.id))?.state === 'kept').map((b) => b.id);
+    const holds = (v) => heldIn(project, range, v)?.state === 'kept';
+    const heldBy = [...new Set([
+      ...[...new Set([...branches(project).map((b) => newestIn(project, sceneOf(b))), ...branches(project).filter((b) => b.sequence)])].filter((b) => holds(shotsFor(project, b.id))).map((b) => b.id),
+      ...inFilm(project).filter((x) => x.branch && holds(filmShots(project, x))).map((x) => x.branch),
+    ])].filter((id) => id !== kept?.version);
     return draft(project, {
       measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(heldBy.length ? { held_by: heldBy } : {}), ...wordsOf(input),
     }, request);

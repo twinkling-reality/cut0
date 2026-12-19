@@ -881,7 +881,7 @@ export function createDoorTools({
       const who = env({ ...ctx, model: explicitModel ?? ctx.model });
       const was = new Map(holds.map((h) => [h.asset, JSON.stringify(store.heldOf(h.asset))]));
       const { post, duplicate } = store.atomic(() => {
-        const out = store.addPost(who, { ...p, media: pub }, files);
+        const out = store.addPost(who, { ...p, media: pub, ...(said.scene ? { scene: said.scene } : {}) }, files);
         if (!out.duplicate) {
           for (const h of holds) store.hold(who, { ...h, project: p.project });
           if (input.answers_asks !== undefined) {
