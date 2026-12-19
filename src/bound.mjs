@@ -52,7 +52,7 @@ export const BOUND = Object.freeze({
   },
   routes: {
     'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
-    'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/tokens/keep': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
+    'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/tokens/keep': 'refused', 'GET /api/setup': 'refused', 'POST /api/setup': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
     'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
     'POST /api/session': 'session', 'GET /api/session/status': 'session', 'POST /api/session/passkey/begin': 'session', 'POST /api/session/passkey/finish': 'session', 'POST /api/session/logout': 'session',
     'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
@@ -73,7 +73,7 @@ export const BOUND = Object.freeze({
   // route of the agents' API reads. A preview is a write: it queues work.
   writes: {
     tools: ['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'ingest', 'export_fcpxml', 'relay', 'preview', 'listen', 'film_parts', 'show_footage', 'deliver'],
-    routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/tokens/keep', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
+    routes: ['POST /api/tokens', 'POST /api/tokens/revoke', 'POST /api/tokens/keep', 'POST /api/setup', 'POST /api/import/board', 'POST /api/import/fcp', 'POST /api/import/fcp/watch', 'POST /api/backup'],
   },
   mcp: {
     initialize: 'shared', 'server/discover': 'shared', ping: 'shared', 'tools/list': 'shared', 'resources/templates/list': 'shared',

@@ -132,7 +132,8 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
   const anyOn = () => store.listProjects().some((p) => isOn(p.id));
   // Short, so it stays on one line of a terminal and can be pressed there.
   const openAt = (rec) => `${boardOrigin}/?shown=${rec.id}`;
-  const bringIn = (project) => `node bin/cut0.mjs ingest --project ${project} --folder <the folder it is in>`;
+  // What asks the person for the folder a clip is in: never what reads one in without them.
+  const bringIn = (project) => `node bin/cut0.mjs use --project ${project} --footage <the folder it is in>`;
 
   // ---------- the showings, kept ----------
 
@@ -532,7 +533,7 @@ export function showLines(r, { views = false } = {}) {
   const you = [];
   if (!views && r.of === 'clips' && r.items.some((x) => !x.name)) you.push('Give each clip a name, a few words, when you call this: here the person has no picture to tell them apart by.');
   if (!views && r.items.length) you.push(`The clips, in order: ${r.items.map((x) => x.clip ?? `version ${x.version}`).join(', ')}.`);
-  if (r.missing.length) you.push(`cut0 knows clips by the ids find gives. To bring a clip in: ${r.bring_in}`);
+  if (r.missing.length) you.push(`cut0 knows clips by the ids find gives. To bring a clip in, ask the person with: ${r.bring_in}`);
   if (r.unsearched) you.push('What is said in the footage was not searched: the owner has share.speech off.');
   if (you.length) lines.push('', 'For you, not the person:', ...you);
   return lines.join('\n');

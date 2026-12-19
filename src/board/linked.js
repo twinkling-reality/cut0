@@ -1,9 +1,11 @@
 // What an address an agent gave opens (#/see/b12, a comparison #/see/b3-b4, a question #/see/d7 or
 // #/see/p9; #/p/p9 for a post; #/x/x4 for the version a file is of; src/links.mjs): the thing itself in
+// names, and what has come since, comes first in the corner (J). The address holds ids alone; it waits in
+// this browser while he signs in, an hour at most, and nowhere else.
 const KEPT = 'cut0.linked';
 const KEPT_MS = 3600000;
-const ANY = /(?<![A-Za-z0-9])[bdp]\d{1,12}(?![A-Za-z0-9])/g;
-const ONE = /^(?:[bdp]|file:x)\d{1,12}$/;
+const ANY = /(?<![A-Za-z0-9])[bdps]\d{1,12}(?![A-Za-z0-9])/g;
+const ONE = /^(?:[bdps]|file:x)\d{1,12}$/;
 
 // The ids an address names; null for an address that names none of this kind, [] for one that is broken.
 export function idsIn(hash) {
@@ -28,7 +30,7 @@ export function stopsOf(things) {
     const same = x.kind === 'version' ? out.find((s) => s.kind === 'version' && s.scene === x.scene) : null;
     if (same) same.ids.push(x.id); else out.push({ kind: x.kind, scene: x.scene ?? null, place: x.place ?? null, time: x.time ?? null, ids: [x.id], ...(x.answer ? { question: x.question, answer: x.answer } : {}) });
   }
-  return out;
+  return out.sort((a, b) => (b.kind === 'setup') - (a.kind === 'setup'));
 }
 
 // What the page does with one, through its own ways to a part, a version and a question (app.js `ways`).
@@ -43,6 +45,7 @@ export function createLinked({ read, ways }) {
     if (stop.kind === 'version') ways.versions(stop.scene, stop.ids);
     else if (stop.kind === 'post') return ways.post(stop.ids[0]);
     else if (stop.kind === 'file') return ways.versionOfFile(stop.ids[0]);
+    else if (stop.kind === 'setup') return ways.setup(stop.ids[0]);
     else ways.question(stop);
     return null;
   }
@@ -75,6 +78,7 @@ export function createLinked({ read, ways }) {
       const first = stops[0];
       for (const n of x.newer) stops.push({ kind: 'version', scene: n.scene, place: n.label, time: n.time, ids: [n.id] });
       if (first) await go(first);
+      if (first?.kind === 'setup' && stops[0]) await go(stops[0]);
       if (x.line) ways.say(x.line);
       ways.waits();
     },

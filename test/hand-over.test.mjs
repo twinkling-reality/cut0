@@ -9,6 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { makeMedia, startTestDaemon, tmpDir, tool } from './helpers.mjs';
 import { madeFilm, claudeCode, cut0, freePort, ok, CLIPS, P } from './loop-made.mjs';
+import { writeKey } from '../src/agent-loop/connection.mjs';
 import { askFor } from '../src/claude-code/hooks.mjs';
 
 let f;
@@ -132,6 +133,44 @@ test('a chat with no hooks has the line in the answer of propose, all of its tur
   assert.equal(three.for_person.line, `A new version of Opening is ready to look at: ${url(three.records.branches[0])}`);
   // A chat whose hooks are on gets it from them alone.
   assert.equal((await propose(c.token, { branches: [branch('O11', 'Opening')] })).for_person, undefined);
+});
+
+test('what the person does with what they were sent comes back as the answer to it, first and once', async () => {
+  const cc = claudeCode({ settings: settings(), cwd: f.work, session: 'hand-5' });
+  await cc.start();
+  const { branches: [a, b, d], decisions: [q] } = (await propose(c.token, { branches: ['S1', 'S2', 'S3'].map((n) => branch(n, 'Opening')), decisions: [question('opening.song', f.S.Opening)] })).records;
+  const told = await cc.stop();
+  assert.equal(line(told), `Three versions of Opening are ready to compare, and one question needs your answer: ${origin()}/#/see/${a}-${b}-${d}-${q}`);
+  // A rule of theirs is no answer to what was sent, and comes after it, though a rule goes first as a rule.
+  await f.owned('precedent', { kind: 'rule', scope: 'rule', scene: f.S.Opening, text: 'no drone shots' });
+  const pick = (await f.owned('precedent', { kind: 'pick', scene: f.S.Opening, pick: b, text: 'the boat comes first' })).ref;
+  await f.owned('precedent', { kind: 'rejection', scope: 'item', scene: f.S.Opening, rejected: [{ option: d }], text: 'too slow' });
+  await f.owned('story_pick', { choice: q, option: 'a' });
+  // The line that says what it answers, and under it the news itself.
+  const heard = (await cc.message('go on')).replace(/^(- You sent them .*)\n/gm, '$1 | ').split('\n').filter((l) => l.startsWith('- '));
+  const at = '\\d\\d:\\d\\d';
+  assert.equal(heard.length, 4, heard.join('\n'));
+  const one = (re) => { const i = heard.findIndex((l) => re.test(l)); assert.ok(i >= 0, `${re}\n${heard.join('\n')}`); return i; };
+  const places = [
+    one(new RegExp(`^- You sent them three versions of Opening at ${at}: they picked the second\\. \\| - ${pick}, ${at}: the owner picked version ${b}, .*In their words: "the boat comes first"$`)),
+    one(new RegExp(`^- You sent them three versions of Opening at ${at}: they said no to the third\\. \\| - .*In their words: "too slow"$`)),
+    one(new RegExp(`^- You sent them a question at ${at}: they answered it\\. \\| - .* on ${q}`)),
+  ];
+  assert.ok(Math.max(...places) < one(/^- t\d+, .*set a rule/), 'what answers comes first');
+  assert.doesNotMatch(await cc.message('and now?'), /You sent them/, 'once');
+  // What no address ever named is told as before.
+  const own = (await f.owned('precedent', { kind: 'pick', scene: f.S.Market, pick: f.branch('market-v9'), text: 'fine' })).ref;
+  assert.match(await cc.message('next'), new RegExp(`- You sent them a version of Market at ${at}: they picked it\\.\n- ${own}, `), 'a version sent in an earlier chat window is this chat\'s all the same');
+});
+
+test('cut0 not running: a chat is told so once, as it starts, with the line that starts it; and nothing after', async () => {
+  const dir = path.join(f.root, 'stopped-keys');
+  fs.mkdirSync(dir);
+  writeKey(dir, { lane: 'chat-9', api: `http://127.0.0.1:${await freePort()}`, token: `cut0_${'k'.repeat(32)}` });
+  const hear = (hook_event_name) => cut0(['hook', 'chat-9', '--keys', dir], { input: JSON.stringify({ session_id: 's', cwd: f.work, hook_event_name }) });
+  const start = await hear('SessionStart');
+  assert.match(JSON.parse(start.out).hookSpecificOutput.additionalContext, /^cut0, which keeps the record of this film, is not running, .* Start it: zsh \S+\/scripts\/dev\.zsh start \. If you may not, give the person that line to paste into Terminal\.$/);
+  for (const event of ['UserPromptSubmit', 'Stop']) assert.deepEqual([(await hear(event)).out, (await hear(event)).err], ['', ''], event);
 });
 
 test('a chat that worked for days before cut0 handed anything over gets a line for what it makes from then on', async () => {

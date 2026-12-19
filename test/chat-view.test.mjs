@@ -100,7 +100,7 @@ test('past eight the rest is counted, and every clip cut0 does not have is named
     said.push(JSON.stringify(rest) + lines.replace(open, ''));
     assert.deepEqual(x.structuredContent.missing, [{ n: 2, why: 'The quiet one', in_s: 3, out_s: 4.5 }]);
     assert.match(lines, /\n2\. The quiet one {2}\n {3}Not in cut0, 0:03\.0 to 0:04\.5\n/);
-    assert.match(x.content[0].text, new RegExp(`node bin/cut0\\.mjs ingest --project ${PROJECT} --folder`));
+    assert.match(x.content[0].text, new RegExp(`node bin/cut0\\.mjs use --project ${PROJECT} --footage`));
     assert.ok(!JSON.stringify(x).includes(asset));
   }
   assert.equal(new Set(said).size, 1);

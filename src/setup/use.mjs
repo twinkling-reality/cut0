@@ -1,0 +1,106 @@
+// `cut0 use`: what an agent runs when the person says "use cut0", in the folder they work in. It looks at
+// the folder (look.mjs), asks cut0 to put one question to the person about all it would do there
+// until they have answered, so that an agent that runs it beside its work goes on by itself.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Said } from '../cli-said.mjs';
+import { projectFolder } from '../claude-code/hook-settings.mjs';
+import { CLONE } from '../key-folder.mjs';
+import { clock, plural } from '../agent-loop/words.mjs';
+import { beginLine, callLine, endLine, mcpAdd, signInLine, startLine, useLine } from '../agent-loop/lines.mjs';
+
+const EVERY_MS = 2000;
+const MOST_WAIT_MS = 12 * 3600000;
+const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
+
+// What an agent does with cut0 once it is on. call, begin, end: the lines that run a tool in this folder,
+// that say as a turn begins what the person decided, and as it ends what there is to say to them. add: the
+// line that puts its tools in the list of Claude Code, or null in another program.
+export const howLines = ({ project, chat, hooks, follows, call, begin, end, add = null }) => [
+  `cut0 is on in this folder: the film is ${project}${chat ? `, and this chat is ${chat} there` : ''}.`,
+  ...(chat ? [
+    `Its tools, one at a time: ${call} <tool> '<json>'. Without a tool it lists them; ${call} <tool> --about says what one takes. Nothing has to be restarted.`,
+    `Begin with: ${call} brief '{"project":"${project}"}'. Then find footage with find, and read how to work with it in ${path.join(CLONE, 'skills', 'cut0', 'SKILL.md')}.`,
+    ...(add ? [`If you want its tools in this chat's own list too, from its next start, run this once. They find cut0 again by themselves after it was stopped: ${add}`] : []),
+  ] : []),
+  follows ? 'Save each version of a part as <part>-v1.json, <part>-v2.json in this folder, with its preview movie beside it (docs/how-to/work-folders.md there says what is in one): it appears in cut0 by itself.'
+    : 'cut0 follows no versions in this folder: give it each version with propose_many.',
+  ...(chat ? [
+    `As you end a turn in which you made something to look at, cut0 gives you one line with a link, once, and you end your answer with it: ${end}`,
+    `As you begin a turn, what they picked, refused or wrote since: ${begin}`,
+    ...(hooks ? ['Claude Code does both by itself in a chat that starts here from now on. In this one, run the two until cut0 has once spoken by itself.'] : []),
+  ] : []),
+];
+// What the agent says when cut0 cannot be asked.
+const offLines = (start) => [
+  'cut0 is not running on this Mac, so nothing was asked and nothing is on.',
+  `Start it, then run this again: ${start}`,
+  'If you may not start it yourself, say this to the person, in the language you speak with them:',
+  `  cut0 is not running. Open Terminal, paste this line and press Return: ${start}`,
+];
+
+export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = process.env, out = console.log }) {
+  const folder = projectFolder(given ?? process.cwd());
+  const keyDir = await keysOf(a);
+  const start = () => startLine(keyDir, { data: dataOf(a), ...(Number(a.port) ? { port: Number(a.port) } : {}) });
+  const asked = async (method, route, body) => {
+    let r;
+    try { r = await ask(a, method, route, body); } catch (e) { if (!(e instanceof Said)) throw e; return { off: true }; }
+    if (r.why === 'none') return { off: true };
+    if (r.why) throw new Said(notSent(r, a).line);
+    if (r.status === 401 || r.status === 403 || r.status > 299) throw new Said(r.out?.line ?? 'cut0 did not take the question.');
+    return r.out;
+  };
+  const also = [];
+  for (const f of a.footage) {
+    const p = path.resolve(f);
+    if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) throw new Said(`There is no folder ${f}.`);
+    also.push(fs.realpathSync.native(p));
+  }
+  const { lookIn } = await import('./look.mjs');
+  const skip = [dataOf(a), keyDir].flatMap((p) => { try { return p ? [fs.realpathSync(p)] : []; } catch { return []; } });
+  // First whether it is there: a large folder takes a moment to look at.
+  if (!(await up(a, ask))) { offLines(start()).forEach((l) => out(l)); return 1; }
+  const seen = await lookIn(folder, { also, skip });
+  const claude = env.CLAUDECODE === '1' || !!env.CLAUDE_CODE_ENTRYPOINT;
+  const r = await asked('POST', '/api/setup', {
+    folder, hear: { hooks: claude }, follow: { versions: seen.versions }, footage: seen.footage,
+    ...(typeof a.project === 'string' ? { project: a.project } : {}), ...(typeof a.title === 'string' ? { title: a.title } : {}), ...(a.again === true ? { again: true } : {}),
+  });
+  if (r.off) { offLines(start()).forEach((l) => out(l)); return 1; }
+  const on = (s) => howLines({ project: s.project, chat: s.on.chat, hooks: s.on.hooks, follows: s.on.follows, call: callLine(keyDir), begin: s.on.chat && beginLine(s.on.chat, keyDir), end: s.on.chat && endLine(s.on.chat, keyDir), add: s.on.chat && s.on.hooks ? mcpAdd(s.on.chat, keyDir) : null });
+  if (a.json === true) { out(JSON.stringify(r)); if (a.wait !== true) return 0; }
+  if (r.state === 'on') {
+    if (a.json) return 0;
+    if (also.length && r.refused) out(`The person said no to that footage, or took it out of the film, ${clock(r.refused)}. Do not ask again by yourself. When they ask for it: the same command with --again`);
+    else on(r).forEach((l) => out(l));
+    return 0;
+  }
+  if (r.state === 'no') {
+    if (!a.json) {
+      out(`The person said no to cut0 in this folder, ${clock(r.refused)}. Go on without it, and do not ask again by yourself.`);
+      out(`When they ask for it: ${useLine(keyDir)} --again`);
+    }
+    return 0;
+  }
+  if (!a.json) {
+    const part = r.offers.every((k) => k.startsWith('footage:'));
+    out(SAY);
+    out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
+    if (r.signed === false) out(`  ${signInLine(keyDir)}\nNever run that last line yourself: the address it prints signs in as the person.`);
+    if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir)} --wait`);
+  }
+  if (a.wait !== true) return 0;
+  const until = Date.now() + MOST_WAIT_MS;
+  for (;;) {
+    await new Promise((res) => setTimeout(res, EVERY_MS));
+    const s = await asked('GET', `/api/setup?id=${r.id}`).catch((e) => { if (e instanceof Said) return { off: true }; throw e; });
+    if (s.state === 'yes') { const now = await asked('POST', '/api/setup', { folder }); if (now.state) { on({ ...now, project: s.project }).forEach((l) => out(l)); return 0; } }
+    if (s.state === 'no') { out('The person said no. Go on without cut0, and do not ask again by yourself.'); return 0; }
+    if (Date.now() > until) { out('The person has not answered yet. The page stays open to them.'); return 0; }
+  }
+}
+// Whether cut0 is there at all.
+async function up(a, ask) {
+  try { const r = await ask(a, 'GET', '/api/status'); return r.why !== 'none'; } catch (e) { if (e instanceof Said) return false; throw e; }
+}

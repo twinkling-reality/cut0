@@ -200,7 +200,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     validateOwnerIngest({ project, folder }, { keep });
   };
 
-  store.ownerOp('ingest', (input, request) => {
+  function ingestDraft(input, request) {
     const c = validateOwnerIngest(input, { keep });
     const fresh = !store.getProject(c.project);
     again(c.project, c.folder);
@@ -217,7 +217,8 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         same(c.project, c.folder);
       },
     };
-  });
+  }
+  store.ownerOp('ingest', (input, request) => ingestDraft(input, request));
 
   // The folder of the film that is meant, as it was added.
   const inFilm = (input, what) => {
@@ -241,6 +242,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
+    draft: ingestDraft,
     look,
     leaving: (input) => { const c = inFilm(input, 'asking what a folder would take with it'); return { name: path.basename(c.folder), ...leaving(store.db, c.project, c.folder) }; },
     progress: (project, folder) => folderProgress(store, project, folder, { wait: wait(), needs: ingest.needs }),

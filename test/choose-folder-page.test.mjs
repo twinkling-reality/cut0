@@ -146,6 +146,8 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     await p.key('Esc');
     await p.ev("[...document.querySelectorAll('.st-row')].find((r) => r.textContent.startsWith('Second day')).click(); return true;");
     await p.wait("return document.querySelector('.st-d-name')?.textContent === 'Second day'");
+    // Its clips are counted by now: what it says is compared with what it says later.
+    await waitFor(async () => (await st()).value === '1 clip', { timeoutMs: 20000 });
     const row = await st();
     assert.ok(row.cmds.includes('Z Take out') && row.cmds.length <= 4, JSON.stringify(row.cmds));
     const ask = "return document.querySelector('.st-detail [data-ask=out]')?.textContent ?? null";

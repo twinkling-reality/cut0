@@ -1,0 +1,296 @@
+// Turning cut0 on for a folder with one yes (src/setup/): the agent runs `cut0 use` in the folder it works
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { launchChrome, CHROME } from './cdp.mjs';
+import { board, boardGet, bearer, makeMedia, mint, ownerPost, request, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
+import { claudeCode, cut0, freePort, ok } from './loop-made.mjs';
+import { readKey } from '../src/agent-loop/connection.mjs';
+
+const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
+const root = fs.realpathSync(tmpDir('setup'));
+const keyDir = path.join(root, 'keys');
+const dataDir = path.join(root, 'data');
+const film = path.join(root, 'Harbour film');
+const SETTINGS = path.join(film, '.claude', 'settings.local.json');
+let d;
+let clips = 0;
+const CLAUDE = { CLAUDECODE: '1' };
+const use = (args = [], { cwd = film, env = CLAUDE } = {}) => cut0(['use', ...args, '--data', dataDir, '--keys', keyDir], { cwd, env });
+const call = (args, { cwd = film } = {}) => cut0(['call', ...args, '--keys', keyDir], { cwd });
+const idIn = (text) => /#\/see\/(s\d+)/.exec(text)?.[1];
+const view = async (id) => ok(await boardGet(d, `/api/board/setup?id=${id}`));
+// The folders it follows, as it next looks.
+const follows = async () => { d.workFolders.tick(); await d.workFolders.idle(); return d.workFolders.status().folders.filter((x) => x.on).map((x) => x.folder); };
+const press = async (offer, take) => ownerPost(d, 'turn_on', { offer, seen: (await view(offer)).seen, take });
+const version = (dir, name, part = 'Opening', clip = 'boat.mov') => { fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, `${name}.json`); fs.writeFileSync(f, JSON.stringify({ part, fps: 25, shots: [{ num: '1', rec: [0, 50], media: clip, in: 0, out: 2, what: 'the boat', why: 'it starts there' }] })); return f; };
+
+before(async () => {
+  fs.mkdirSync(path.join(film, 'Clips'), { recursive: true });
+  fs.mkdirSync(path.join(film, 'exports'));
+  const made = await makeMedia(path.join(film, 'Clips'), ['clip30.mp4', 'held.mp4', 'clip25.mov', 'tone.wav']);
+  clips = fs.readdirSync(path.join(film, 'Clips')).filter((n) => /\.(mov|mp4)$/i.test(n)).length;
+  assert.ok(clips > 0, JSON.stringify(made));
+  fs.copyFileSync(path.join(film, 'Clips', fs.readdirSync(path.join(film, 'Clips')).find((n) => /\.(mov|mp4)$/i.test(n))), path.join(film, 'exports', 'render.mp4'));
+  d = await startTestDaemon('setup', { workFolders: false, workFoldersSettleMs: 0, claudeCode: false, fcpWatch: false, dataDir, keyDir, port: await freePort(), claudeProjects: tmpDir('setup-claude') });
+});
+after(async () => { await d?.stop(); });
+
+test('use cut0: one line for the person, all of it on one page, and nothing on before the press', async () => {
+  const r = await use();
+  assert.equal(r.code, 0, r.err);
+  const [say, line, next] = r.out.trim().split('\n');
+  assert.equal(say, 'Say this to the person, in the language you speak with them, the address as it stands:');
+  assert.equal(line.trim(), `cut0 can work with us here. One page shows all it would do, and one press turns it on: http://localhost:${d.port}/#/see/s1`);
+  assert.match(r.out, /If the page says that this browser is not signed in: open Terminal.* board-link /, 'nobody has opened it yet');
+  assert.match(r.out.trim().split('\n').at(-1), /^Then run this beside your work, and go on when it ends: .* use .*--wait$/);
+  assert.ok(next);
+  const v = await view('s1');
+  assert.deepEqual([v.state, v.question, v.made], ['waiting', 'Use cut0 for Harbour film?', false]);
+  assert.deepEqual(v.items.map((x) => x.key), ['hear', 'follow', 'footage:0']);
+  assert.equal(v.items[2].name, 'Read in the footage in Clips', 'the folder an edit writes into is no footage');
+  assert.match(v.items[2].value, new RegExp(`^${clips} clips?, \\d+ (s|min)$`));
+  assert.deepEqual(v.items[2].facts[0], ['Folder', path.join(film, 'Clips')], 'the person sees the folder itself');
+  assert.deepEqual(v.items[0].facts.find(([k]) => k === 'Writes'), ['Writes', path.join('.claude', 'settings.local.json')]);
+  // Not one of them is on.
+  assert.deepEqual([d.store.listProjects().length, d.store.allFolders().length, (await follows()).length, d.store.tokens().filter((t) => t.lane !== 'lead').length], [0, 0, 0, 0]);
+  assert.equal(fs.existsSync(SETTINGS), false);
+  // Asked again before an answer, it is the same question.
+  assert.equal(idIn((await use()).out), 's1');
+});
+
+test('no agent says yes: not with a chat\'s key, not with the lead\'s, and not through the page\'s door', async () => {
+  const body = { folder: film, follow: { versions: 0 } };
+  const lane = await mint(d, 'cutter', ['read', 'propose', 'post']);
+  const api = `http://127.0.0.1:${d.port}`;
+  assert.equal((await request(`${api}/api/setup`, { method: 'POST', body, headers: bearer(lane) })).status, 403, 'a chat does not even ask');
+  for (const token of [lane, fs.readFileSync(path.join(dataDir, 'lead.token'), 'utf8').trim()]) {
+    const r = await request(`${api}/api/owner/begin`, { method: 'POST', body: { ops: [{ op: 'turn_on', offer: 's1', take: ['follow'] }] }, headers: { ...bearer(token), origin: d.origin } });
+    assert.ok([401, 403].includes(r.status), `${r.status}`);
+  }
+  assert.equal((await boardGet(d, '/api/board/setup?id=s1', { 'x-cut0-session': 'guess' })).status, 401);
+  assert.equal((await view('s1')).state, 'waiting');
+  // Asked for something else while the page is open: the press is for what was on it.
+  const { seen } = await view('s1');
+  const other = path.join(root, 'Not asked for');
+  fs.mkdirSync(other);
+  fs.copyFileSync(path.join(film, 'exports', 'render.mp4'), path.join(other, 'a.mp4'));
+  assert.equal(idIn((await use(['--footage', other])).out), 's1');
+  const r = await ownerPost(d, 'turn_on', { offer: 's1', seen, take: ['footage:0'] });
+  assert.equal(r.status, 409, r.text);
+  assert.match(r.text, /your agent asked for something else meanwhile/);
+  assert.equal(d.store.allFolders().length, 0);
+  await use();
+  assert.equal((await view('s1')).seen, seen, 'the first question again');
+  // What a folder may never be: the home folder, a disk, cut0's own.
+  for (const folder of ['/', dataDir]) assert.equal((await use([], { cwd: folder })).code, 2, folder);
+});
+
+test('one yes: the film, the folder, the footage and the chat, with no key shown and nothing to restart', async () => {
+  const waits = use(['--wait']);
+  const r = ok(await press('s1', ['hear', 'follow', 'footage:0']), 201);
+  assert.doesNotMatch(JSON.stringify(r), /Bearer|claude mcp add/, 'no key goes to the page');
+  assert.deepEqual([r.setup.state, r.setup.made, r.setup.project], ['yes', true, 'harbour-film']);
+  assert.deepEqual(r.setup.items.slice(0, 2).map((x) => x.done), [{ value: 'On' }, { value: 'On' }]);
+  assert.equal(d.store.getProject('harbour-film').title, 'Harbour film');
+  assert.deepEqual(d.store.folders('harbour-film').map((x) => x.path), [path.join(film, 'Clips')]);
+  assert.deepEqual(await follows(), [film]);
+  assert.ok(JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).hooks.Stop, 'the chat hears');
+  // The agent that waited goes on by itself.
+  const went = await waits;
+  assert.equal(went.code, 0, went.err);
+  assert.match(went.out, /cut0 is on in this folder: the film is harbour-film, and this chat is chat-1 there\./);
+  assert.doesNotMatch(went.out, /Bearer/);
+  // Its tools are there at once, as the chat it is, also from a folder inside.
+  const b = await call(['brief', '{"project":"harbour-film"}'], { cwd: path.join(film, 'Clips') });
+  assert.equal(b.code, 0, b.err);
+  assert.ok(JSON.parse(b.out));
+  const who = await call(['lane_resume']);
+  assert.equal(JSON.parse(who.out).lane, 'chat-1');
+  assert.match((await call(['propose', '--about'])).out, /"properties"/);
+  assert.equal((await call(['no_such'])).code, 2);
+  // The chat the page connected reads no folder in by itself, follows none, and connects nobody.
+  const own = readKey(keyDir, 'chat-1').token;
+  const before = d.store.allFolders().length;
+  const refused = await call(['ingest', JSON.stringify({ project: 'harbour-film', folder: path.join(film, 'exports') })]);
+  assert.equal(refused.code, 2, refused.out);
+  for (const [route, body] of [['/api/tokens', { lane: 'more' }], ['/api/setup', { folder: film }], ['/api/tokens/keep', { lane: 'chat-1' }]]) {
+    assert.equal((await request(`http://127.0.0.1:${d.port}${route}`, { method: 'POST', body, headers: bearer(own) })).status, 403, route);
+  }
+  assert.equal(d.store.allFolders().length, before);
+  // A second yes to the same is refused, and asking again says that it is on.
+  assert.equal((await press('s1', ['follow'])).status, 409);
+  assert.match((await use()).out, /^cut0 is on in this folder/);
+});
+
+test('a chat that starts there later has the tools named, and a version it saves is seen', async () => {
+  const cc = claudeCode({ settings: SETTINGS, cwd: film, session: 'setup-1' });
+  assert.match(await cc.start(), /cut0's tools, when you have none of its own: .* call .*<tool>/);
+  await cc.wrote(version(film, 'opening-v1', 'the film'));
+  d.workFolders.tick();
+  await d.workFolders.idle();
+  assert.equal(d.workFolders.status().versions.length, 1);
+});
+
+test('the first version of a film with no parts, by a chat whose hooks do not run yet: the link at its first asking', async () => {
+  // Its clip is in the film, so the version can be looked at.
+  await waitFor(() => d.store.db.prepare("SELECT 1 FROM asset_paths WHERE project = 'harbour-film' AND path LIKE '%clip30.mp4'").get(), { timeoutMs: 30000 });
+  version(film, 'quay-v1', 'Quay', 'clip30.mp4');
+  d.workFolders.tick();
+  await d.workFolders.idle();
+  const end = async () => (await cut0(['check', '--lane', 'chat-1', '--keys', keyDir, '--at', 'end'], { cwd: film })).out;
+  assert.match(await end(), /"Quay" (?:is|are) ready to .*http:\/\/localhost:\d+\/#\/see\/b\d+$/m);
+  assert.doesNotMatch(await end(), /#\/see\//, 'once');
+  assert.equal(d.store.sceneRows('harbour-film').filter((r) => r.name === 'Quay' && r.status === 'live').length, 1);
+});
+
+test('new clips later: the same page with those alone; a no is remembered until the person asks', async () => {
+  const card = path.join(root, 'Card 2');
+  fs.mkdirSync(card);
+  for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(card, n));
+  const r = await use(['--footage', card]);
+  assert.match(r.out, new RegExp(`There (is|are) ${clips} clips? cut0 has not read in: add (it|them)\\?`), r.err);
+  const id = idIn(r.out);
+  const v = await view(id);
+  assert.deepEqual([v.question, v.made, v.items.map((x) => x.name)], ['Add this to Harbour film?', true, ['Read in the footage in Card 2']]);
+  const no = ok(await press(id, []), 201);
+  assert.equal(no.setup.state, 'no');
+  assert.equal(d.store.folders('harbour-film').length, 1);
+  const again = await use(['--footage', card]);
+  assert.equal(idIn(again.out), undefined, 'not asked twice');
+  const back = await use(['--footage', card, '--again']);
+  assert.notEqual(idIn(back.out), undefined, 'asked when they want it');
+  ok(await press(idIn(back.out), ['footage:0']), 201);
+  assert.deepEqual(d.store.folders('harbour-film').map((x) => x.path), [path.join(film, 'Clips'), card]);
+});
+
+test('footage the person took out again: not offered by itself, not said to be in, and back when they want it', async () => {
+  const card = path.join(root, 'Card 2');
+  const folders = () => d.store.folders('harbour-film').map((x) => x.path);
+  const said = async () => (await view(yes)).items[0].done;
+  const yes = idIn((await use(['--footage', card, '--again'])).out) ?? `s${d.store.db.prepare("SELECT max(n) AS n FROM setup_offers WHERE state = 'yes'").get().n}`;
+  assert.notEqual((await said()).value, 'Taken out again');
+  ok(await ownerPost(d, 'take_out', { project: 'harbour-film', folder: card }), 201);
+  assert.equal(folders().includes(card), false);
+  assert.deepEqual(await said(), { value: 'Taken out again', off: true });
+  const r = await use(['--footage', card]);
+  assert.equal(idIn(r.out), undefined, 'no question by itself');
+  assert.match(r.out, /^The person said no to that footage, or took it out of the film, \d\d:\d\d\. Do not ask again by yourself\./);
+  const back = await use(['--footage', card, '--again']);
+  const v = await view(idIn(back.out));
+  assert.deepEqual([v.question, v.items.map((x) => x.name)], ['Add this to Harbour film?', ['Read in the footage in Card 2']]);
+  const added = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'folder' AND json_extract(payload, '$.path') = ?").get(card).n;
+  const before = added();
+  ok(await press(v.id, ['footage:0']), 201);
+  assert.deepEqual([folders().includes(card), added()], [true, before + 1], 'the same way in as any folder');
+  assert.notEqual((await said()).value, 'Taken out again');
+});
+
+test('versions saved where cut0 does not look: asked once, as the turn ends, and nothing read before', async () => {
+  const other = path.join(root, 'Second film');
+  fs.mkdirSync(other);
+  const r = await use([], { cwd: other });
+  const left = idIn(r.out);
+  assert.ok(left, r.err);
+  // Hearing alone: what it leaves out is a no.
+  ok(await press(left, ['hear']), 201);
+  assert.deepEqual(await follows(), [film]);
+  const cc = claudeCode({ settings: path.join(other, '.claude', 'settings.local.json'), cwd: other, session: 'setup-2' });
+  await cc.start();
+  await cc.wrote(version(path.join(other, 'cuts'), 'opening-v1'));
+  const told = await cc.stop();
+  assert.match(told, /Versions were saved in the folder "cuts", which needs your yes to show in cut0: http:\/\/localhost:\d+\/#\/see\/s\d+$/);
+  await cc.wrote(version(path.join(other, 'cuts'), 'opening-v2'));
+  assert.equal(await cc.stop(), '', 'once');
+  ok(await press(idIn(told), ['follow']), 201);
+  assert.ok((await follows()).includes(path.join(other, 'cuts')));
+});
+
+test('another agent than Claude Code: connected all the same, and nothing written in its folder', async () => {
+  const third = path.join(root, 'Third');
+  fs.mkdirSync(third);
+  const id = idIn((await use([], { cwd: third, env: {} })).out);
+  assert.equal((await view(id)).items[0].facts.some(([k]) => k === 'Writes'), false);
+  ok(await press(id, ['hear', 'follow']), 201);
+  assert.deepEqual(fs.readdirSync(third), []);
+  assert.match(JSON.parse((await call(['lane_resume'], { cwd: third })).out).lane, /^chat-\d+$/);
+});
+
+test('cut0 off: what to do, in words for the agent and for a person', async () => {
+  const off = path.join(root, 'nothing here');
+  fs.mkdirSync(off);
+  const r = await cut0(['use', '--data', off, '--port', String(await freePort())], { cwd: film, env: CLAUDE });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /^cut0 is not running on this Mac, so nothing was asked and nothing is on\./);
+  assert.match(r.out, /cut0 is not running\. Open Terminal, paste this line and press Return: .*dev\.zsh start/);
+});
+
+test('footage that waits for a busy Mac is on: it says why it waits, and is no fault', async () => {
+  const clipsOf = path.join(film, 'Clips');
+  const job = d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES ('harbour-film', ?, 'scan', 'queued', '[]', '{}', ?)").run(clipsOf, new Date().toISOString());
+  const { waitNote } = d.ingest;
+  d.ingest.waitNote = () => 'waiting on load (load 40 > limit 8)';
+  try {
+    assert.deepEqual((await view('s1')).items[2].done, { value: 'Waiting to start', waits: 'This Mac is busy now. Reading in goes on by itself when it is not.' });
+  } finally {
+    d.ingest.waitNote = waitNote;
+    d.store.db.prepare('DELETE FROM jobs WHERE id = ?').run(job.lastInsertRowid);
+  }
+});
+
+test('the page: read it, leave one out, one press, and the film is there', { skip }, async () => {
+  const fourth = path.join(root, 'Night market');
+  fs.mkdirSync(path.join(fourth, 'Sea'), { recursive: true });
+  for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(fourth, 'Sea', n));
+  const url = /http\S+/.exec((await use([], { cwd: fourth })).out)[0];
+  const fifth = path.join(root, 'Winter light');
+  fs.mkdirSync(fifth);
+  const another = /http\S+/.exec((await use([], { cwd: fifth })).out)[0];
+  const chrome = await launchChrome();
+  try {
+    const tab = await chrome.tab();
+    const problems = [];
+    tab.on('Runtime.exceptionThrown', ({ exceptionDetails: e }) => problems.push(e.exception?.description ?? e.text));
+    await tab.send('Network.enable');
+    await tab.send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 800, deviceScaleFactor: 1, mobile: false });
+    const ev = (code) => tab.evaluate(`(() => { ${code} })()`);
+    const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 }).catch(async () => { throw new Error(`timed out: ${code}; on the page: ${await ev('return document.body.innerText.slice(0, 600)')}; ${problems.join('; ')}`); });
+    const shot = async (name) => { if (process.env.CUT0_SETUP_SHOTS) fs.writeFileSync(path.join(process.env.CUT0_SETUP_SHOTS, `${name}.png`), Buffer.from((await tab.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
+    const key = async (k, code = k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code }); };
+    const rows = 'return [...document.querySelectorAll("[data-view=setup] .st-row")].map((r) => [r.getAttribute("aria-checked"), r.querySelector(".st-name").textContent, r.querySelector(".st-value").textContent])';
+    // Nobody is signed in: the page waits, and goes on by itself.
+    await tab.navigate(another);
+    await until('return /not signed in to cut0 yet/.test(document.body.textContent)');
+    await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
+    await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
+    await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 3');
+    await shot('asked');
+    assert.equal(await ev('return document.querySelector("[data-view=setup] .st-rows .st-d-name").textContent'), 'Use cut0 for Night market?');
+    assert.deepEqual((await ev(rows)).map((r) => r[0]), ['true', 'true', 'true']);
+    // Another folder's address opened in the same tab takes its place, and the first one comes back by its own.
+    const asked = (title) => until(`return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent === "Use cut0 for ${title}?"`);
+    await ev(`location.hash = ${JSON.stringify(new URL(another).hash)}`);
+    await asked('Winter light');
+    await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
+    await asked('Night market');
+    await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 3');
+    assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to all 3NNo$/);
+    await key('ArrowDown');
+    await key(' ', 'Space');
+    assert.deepEqual((await ev(rows))[1], ['false', 'Show the versions it saves in this folder', 'Left out']);
+    await shot('one left out');
+    assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to 2 of 3NNo$/);
+    await key('Enter');
+    await until('return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent.startsWith("It is on")');
+    await shot('on');
+    assert.ok(d.store.getProject('night-market'));
+    assert.equal((await follows()).includes(fourth), false, 'what was left out stays off');
+    await key('Enter');
+    await until('return !document.querySelector("[data-view=setup]") && document.querySelector(".frame-title")?.textContent === "Night market"');
+    await shot('the film');
+    assert.deepEqual(problems, []);
+    const strays = await ev('return document.querySelectorAll("section[data-view]").length');
+    assert.equal(strays, 0);
+  } finally { await chrome.close(); }
+});

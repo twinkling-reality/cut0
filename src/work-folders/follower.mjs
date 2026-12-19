@@ -186,9 +186,10 @@ export function createWorkFolders({
   // by the daemon) says where that folder is. With none handed in, a name is refused as one cut0
   // knows no place for. The path goes into the switch only, as a typed one does: never into a
   // read or a refusal.
-  store.ownerOp('work_folder', (input, request) => {
+  // fresh: the film is made by the same act (setup/offers.mjs).
+  function switchDraft(input, request, { fresh = false } = {}) {
     const c = validateWorkFolder(input, { keep: [dataDir, keyDir], placeOf: (name) => places?.placeOf(name) ?? null });
-    store.needProject(c.project);
+    if (!fresh) store.needProject(c.project);
     return {
       kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { ...c, request: requestMeta(request) },
       // As it is written: still the folder the owner said yes to, and still one cut0 follows.
@@ -198,7 +199,8 @@ export function createWorkFolders({
         validateWorkFolder({ project: c.project, folder: c.folder, on: true }, { keep: [dataDir, keyDir] });
       },
     };
-  });
+  }
+  store.ownerOp('work_folder', (input, request) => switchDraft(input, request));
 
   // ---------- the log ----------
 
@@ -1461,6 +1463,7 @@ export function createWorkFolders({
       if (was && ['media', 'in', 'out', 'what', 'why'].some((k) => (was[k] ?? null) !== (is?.[k] ?? null))) return { text: was.why ? reasonOut({ text: was.why, from: null }, v) : null };
       return is ? { text: reasonOut(saidBy(v, shot - 1, 'why'), v) } : undefined;
     },
+    draft: switchDraft,
     status: () => view(null),
     idle: async () => { while (jobs.size) await Promise.all([...jobs.values()]); },
     route(p, q) {

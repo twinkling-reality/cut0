@@ -6,7 +6,10 @@ version. cut0 can follow that folder, read only, and turn each such file into a 
 part within seconds. The agent makes no call: cut0 collects.
 
 Nothing is followed until you turn a folder on, and nothing under a folder is listed or read while
-it is off. cut0 never writes in the folder and never follows a link out of it.
+it is off. Following a folder writes nothing in it, and never goes through a link out of it.
+
+When your agent works in the folder, the short way is one press: [tell it to use
+cut0](connect-an-agent.md#tell-the-agent-to-use-cut0).
 
 ## Turn a folder on or off
 

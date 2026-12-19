@@ -67,7 +67,7 @@ const isId = (v) => typeof v === 'string' && ID.test(v);
 // The ids of an address of cut0's in the agent's last words, where Claude Code gives them: of those words
 // nothing else leaves this process, and what it has given the person itself it is not asked to give again.
 function given(h) {
-  const said = typeof h.last_assistant_message === 'string' ? [...h.last_assistant_message.slice(0, MOST_READ).matchAll(/#\/see\/([bdp]\d{1,12}(?:-[bdp]\d{1,12})*)/g)].map((m) => m[1]).join('-').slice(0, 200) : '';
+  const said = typeof h.last_assistant_message === 'string' ? [...h.last_assistant_message.slice(0, MOST_READ).matchAll(/#\/see\/([bdpsx]\d{1,12}(?:-[bdpsx]\d{1,12})*)/g)].map((m) => m[1]).join('-').slice(0, 200) : '';
   return said ? { said } : {};
 }
 

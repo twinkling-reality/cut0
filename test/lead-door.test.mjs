@@ -101,7 +101,7 @@ test('the cut0 the key belongs to gets it and does what was asked', async () => 
   }
   const c = await cut0(['connect', '--lane', 'made-up', ...mine()]);
   assert.equal(c.code, 0, c.stderr);
-  assert.match(c.stdout, new RegExp(`^claude mcp add --transport http --scope local cut0 http://127\\.0\\.0\\.1:${d.port}/mcp --header "Authorization: Bearer cut0_[A-Za-z0-9_-]{32}" && \\S+ \\S+/bin/cut0\\.mjs hooks add made-up --keys \\S+\\n`));
+  assert.match(c.stdout, new RegExp(`^claude mcp add --transport http --scope local cut0 http://127\\.0\\.0\\.1:${d.port}/mcp --header "Authorization: Bearer cut0_[A-Za-z0-9_-]{32}" && \\S+ \\S+/bin/cut0\\.mjs hooks add made-up --keys \\S+ --tools\\n`));
   assert.equal((await cut0(['disconnect', '--lane', 'made-up', ...mine()])).code, 0);
 });
 

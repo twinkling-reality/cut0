@@ -330,6 +330,7 @@ export function createDoor({
     'POST /api/tokens': (b, ctx, w) => mintPlaces(b, w),
     'POST /api/tokens/revoke': (b, ctx) => revokePlaces(ctx, b),
     'POST /api/tokens/keep': () => [{ project: null, field: 'route', what: 'a chat\'s key, kept for its hooks' }],
+    'POST /api/setup': () => [{ project: null, field: 'route', what: 'a question to the owner about a folder' }],
     'POST /api/import/board': (b) => [here(b, 'the import')],
     'POST /api/import/fcp': (b) => [here(b, 'the import')],
     'POST /api/import/fcp/watch': (b) => [here(b, 'the watch')],

@@ -8,10 +8,16 @@
 // from; and nothing for a helper, whose work the chat that started it hands over.
 import { FILM } from '../scenes.mjs';
 import { MOST_LINKED, linkTo } from '../links.mjs';
-import { MOST_TITLE, listed, safeWords } from './words.mjs';
+import { MOST_TITLE, clock, listed, safeWords } from './words.mjs';
 
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const count = (n) => WORDS[n] ?? String(n);
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+// What the person did with a thing that was handed to them, by the kind of the news of it (news.mjs).
+const DID = {
+  pick: (it) => `they picked ${it}`, no: (it) => `they said no to ${it}`, answer: (it) => `they answered ${it}`, ask: (it) => `they ask about ${it}`,
+  verdict: (it) => `they gave ${it} their verdict`, keep: (it) => `they locked the part as ${it} has it`,
+};
 const first = (t) => t[0].toUpperCase() + t.slice(1);
 const NOT_YET = new Set(['building', 'not built', 'superseded']);
 
@@ -84,7 +90,8 @@ export function createHandOver({ store, graph, follows = null, told, origin, car
     for (const x of versions) parts.set(x.scene, (parts.get(x.scene) ?? 0) + 1);
     const nameOf = (scene) => { const name = partName(project, scene); return name && isNew(project, scene, versions.map((x) => x.ref)) ? `the new part ${name}` : name; };
     const asks = things.filter((x) => x.kind === 'question').length;
-    const total = things.length - asks;
+    const folder = things.find((x) => x.kind === 'setup');
+    const total = things.filter((x) => x.kind === 'version').length;
     const said = [];
     if (parts.size) {
       const names = [...parts.keys()].map(nameOf);
@@ -94,11 +101,13 @@ export function createHandOver({ store, graph, follows = null, told, origin, car
       said.push(`${one || listed(of.length > 4 ? [...of.slice(0, 3), `${count(of.length - 3)} more parts`] : of)} ${total === 1 ? 'is ready to look at' : parts.size === 1 ? 'are ready to compare' : 'are ready to look at'}`);
     }
     if (asks) said.push(`${count(asks)} question${asks === 1 ? ' needs' : 's need'} your answer`);
+    if (folder) said.push(`${said.length ? 'versions' : 'versions were saved'} in the folder ${quoted(folder.name, MOST_TITLE)}${said.length ? ' need' : ', which needs'} your yes to show in cut0`);
     return first(said.join(', and '));
   }
+  // In the order the words name them: what there is to look at, then what is asked.
+  const inOrder = (things) => [...things.filter((x) => x.kind === 'version'), ...things.filter((x) => x.kind !== 'version')];
   function give(project, things) {
-    // In the order the words name them: what there is to look at, then what is asked.
-    const url = linkTo(origin, [...things.filter((x) => x.kind === 'version'), ...things.filter((x) => x.kind !== 'version')].map((x) => x.ref));
+    const url = linkTo(origin, inOrder(things).map((x) => x.ref));
     return { line: `${sentence(project, things)}: ${url}`, url };
   }
   // Of a turn's things those that still stand: not what its maker replaced since, or made another from.
@@ -108,5 +117,25 @@ export function createHandOver({ store, graph, follows = null, told, origin, car
     return things.filter((x) => !of.has(x.ref) || (!before.has(x.ref) && !notYet(of.get(x.ref)))).slice(-MOST_LINKED);
   }
 
-  return { fresh, give, standing };
+  // What the person did, said as the answer to what this chat handed them: "You sent three versions of
+  // Opening at 12:40: they picked the second." before the news of it. item: one of news.mjs, with the ids it
+  // is about. Null for what it never handed over, and for what they did before it had.
+  function answered(project, lane, item) {
+    const time = q.at.get(item.event)?.time ?? '';
+    for (const ref of item.about ?? []) {
+      const sent = told.sentWith(lane, ref, time);
+      if (!sent) continue;
+      const kind = sent.things.find((x) => x.ref === ref)?.kind;
+      const did = kind === 'version' ? DID[item.group] ?? ((it) => `they wrote about ${it}`) : DID.answer;
+      const of = (id) => store.getBranch(id)?.scene ?? null;
+      if (kind !== 'version') return `You sent them a question at ${clock(sent.time)}: ${did('it')}.`;
+      const same = sent.things.filter((x) => x.kind === 'version' && of(x.ref) === of(ref)).map((x) => x.ref);
+      const part = partName(project, of(ref));
+      const ofPart = part ? ` of ${part}` : '';
+      return same.length > 1 ? `You sent them ${count(same.length)} versions${ofPart} at ${clock(sent.time)}: ${did(`the ${ORDINALS[same.indexOf(ref)]}`)}.` : `You sent them a version${ofPart} at ${clock(sent.time)}: ${did('it')}.`;
+    }
+    return null;
+  }
+
+  return { fresh, give, standing, answered, inOrder };
 }

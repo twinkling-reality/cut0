@@ -218,7 +218,9 @@ test('what an agent wrote never stands as the owner\'s words, or as a line of cu
   await quiet();
   for (const id of ids) await f.owned('verdict', { target: id, verdict: 'keep' });
   const text = await turn();
-  const lines = text.split('\n');
+  // What answers a thing the chat handed over stands under a line of cut0's own, with no word of the agent's.
+  const own = /^- You sent them \w+ versions of Evening at \d\d:\d\d: they gave the \w+ their verdict\.$/;
+  const lines = text.split('\n').filter((l) => !own.test(l));
   assert.equal(lines.length, ids.length + 1, text);
   for (const l of lines.slice(1)) {
     assert.match(l, /^- b\d+, \d\d:\d\d: the owner marked version b\d+, titled by an agent "[^"]*", as "keep"\.$/, l);

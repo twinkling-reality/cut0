@@ -7,13 +7,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { request, bearer, tool, waitFor, makeMedia, ownerPost } from './helpers.mjs';
-import { madeFilm, claudeCode, cut0, ok, P, wordsIn } from './loop-made.mjs';
+import { madeFilm, claudeCode, claudeProgram, cut0, ok, P, wordsIn } from './loop-made.mjs';
 
 let f;
 const settings = () => path.join(f.work, '.claude', 'settings.local.json');
 // The second half of the line the owner pastes, run in a project's folder with their yes.
 async function pasted(line, cwd) {
-  const r = await cut0([.../ && (.*)$/.exec(line)[1].split(' ').slice(2), '--yes'], { cwd });
+  const r = await cut0([.../ && (.*)$/.exec(line)[1].split(' ').slice(2), '--yes'], { cwd, env: claudeProgram().env });
   assert.equal(r.code, 0, r.err);
 }
 async function connected(body) {

@@ -115,6 +115,8 @@ export function createNews({ store, graph, carries, log = () => {} }) {
 
   // Everything decided in (after, upto] that concerns the lane on this film: { items, read }, each item
   // { ref, event, from, also, group, text }, the ones that matter most first. from: the first event it is
+  // about; also: others told with it; about: the versions, questions and posts it names, what it is most
+  // about first. read: how far was looked, upto unless there was more than one look
   // holds. heard: whether this agent was told of an event after its place, which is then left out. short:
   // for a helper, only what holds for whatever it makes (rules, noes, shots to keep, locked parts). An item
   // with many: true stands for many kept shots, all named in also.
@@ -128,7 +130,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     const near = scope?.scenes ? new Set([...scope.scenes, ...(scope.scene ? store.scenesAround?.(project, scope.scene) ?? [] : [])]) : null;
     const mine = (id) => !near || !id || id === FILM || near.has(id);
     let fresh = 0;
-    const add = (group, ref, event, text, from = event) => { const known = heard(event); if (!known) fresh++; items.push({ group, ref, event, from, also: [], known, text }); };
+    const add = (group, ref, event, text, { from = event, about = [] } = {}) => { const known = heard(event); if (!known) fresh++; items.push({ group, ref, event, from, also: [], about: about.filter((x) => typeof x === 'string'), known, text }); };
     const placed = (id) => (id ? `in ${say.part(id)}` : 'anywhere in the film');
     const shots = { kept: [], gone: [] }; // the kept shots to tell, and those let go
     const rulesTold = new Map(); // a rule's words: the event that wrote them
@@ -159,7 +161,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           }
           const [group, what] = ruling(t, say);
           if (!mine(t.scene) || (short && !['rule', 'no'].includes(group))) break;
-          add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`);
+          add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`, { about: [versionPicked(t.pick), ...(t.rejected ?? []).map(versionPicked), t.decision] });
           if (t.words) rulesTold.set(plain(t.words.text).toLowerCase(), e.id);
           break;
         }
@@ -189,10 +191,10 @@ export function createNews({ store, graph, carries, log = () => {} }) {
             // A shot kept never fills the look: however many there are, what comes after them is read.
             if (kept) {
               const known = heard(e.id);
-              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}.${text}` };
+              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], about: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}.${text}` };
               items.push(one);
               if (!known) (gone ? shots.gone : shots.kept).push({ one, time: e.time, scene: d.scene ?? null });
-            } else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`);
+            } else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`, { about: gone ? [] : [d.version] });
             break;
           }
           const says = plain(MEASURES[c.measure]?.says(d.condition ?? {}) ?? c.measure);
@@ -243,7 +245,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           if (!here || short) break;
           if (/^b\d+$/.test(e.ref ?? '')) {
             const b = store.getBranch(e.ref);
-            if (b && reader.seen(b.project, cls) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`);
+            if (b && reader.seen(b.project, cls) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`, { about: [b.id] });
           } else {
             const c = q.claim.get(e.ref);
             if (c?.author === lane && reader.seen(project, cls)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; counts.claimsFrom ??= e.id; }
@@ -252,14 +254,14 @@ export function createNews({ store, graph, carries, log = () => {} }) {
         case 'version_state': {
           const b = p.verdict === undefined || short || !here ? null : store.getBranch(e.ref);
           if (!b || !reader.seen(b.project, cls) || !mine(b.scene)) break;
-          add('verdict', b.id, e.id, p.verdict === null ? `${b.id}, ${at} took back their verdict on ${say.version(b.id)}.` : `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict.status ?? p.verdict, 40)}.${saying(p.verdict.text)}`);
+          add('verdict', b.id, e.id, p.verdict === null ? `${b.id}, ${at} took back their verdict on ${say.version(b.id)}.` : `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict.status ?? p.verdict, 40)}.${saying(p.verdict.text)}`, { about: p.verdict === null ? [] : [b.id] });
           break;
         }
         case 'version_hold': {
           const b = short || !here ? null : store.getBranch(e.ref);
           if (!b || !reader.seen(b.project, cls) || !mine(b.scene)) break;
           const did = { answer: 'answered what held', lift: 'lets go ahead', decline: 'turned down the held' }[p.action] ?? 'changed the hold of';
-          add('answer', b.id, e.id, `${b.id}, ${at} ${did} ${say.version(b.id)}${p.option ? `, with option ${plain(p.option)}` : ''}.${saying(p.text)}`);
+          add('answer', b.id, e.id, `${b.id}, ${at} ${did} ${say.version(b.id)}${p.option ? `, with option ${plain(p.option)}` : ''}.${saying(p.text)}`, { about: [b.id] });
           break;
         }
         case 'agent_ask': {
@@ -270,7 +272,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           }
           openAsks ??= new Map(graph.openAsks(project, { lane, scene }).map((a) => [a.id, a]));
           const a = openAsks.get(e.ref);
-          if (a) add('ask', a.id, e.id, asking(a, say, `${a.id}, ${at}`));
+          if (a) add('ask', a.id, e.id, asking(a, say, `${a.id}, ${at}`), { about: [a.branch] });
           break;
         }
         case 'answer':
@@ -279,7 +281,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           const post = q.post.get(e.ref);
           if (post?.lane !== lane) break;
           const opt = p.option !== undefined ? ` with option ${plain(p.option)}` : p.yes !== undefined ? ` with ${p.yes ? 'yes' : 'no'}` : p.state ? ` with step ${Number(p.step) + 1} ${plain(p.state)}` : '';
-          add('answer', post.id, e.id, `${post.id}, ${at} ${e.kind === 'answer' ? `answered your post${opt}` : 'wrote on your post'} (your title: ${quoted(post.title, MOST_TITLE)}).${saying(p.text)}`);
+          add('answer', post.id, e.id, `${post.id}, ${at} ${e.kind === 'answer' ? `answered your post${opt}` : 'wrote on your post'} (your title: ${quoted(post.title, MOST_TITLE)}).${saying(p.text)}`, { about: [post.id] });
           break;
         }
         case 'owner_words': {
@@ -307,9 +309,9 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     }
     if (counts.claimsAt) {
       const { confirmed, rejected, claimsAt: e } = counts;
-      add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`, counts.claimsFrom);
+      add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`, { from: counts.claimsFrom });
     }
-    if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`, counts.partsFrom);
+    if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`, { from: counts.partsFrom });
 
     // Many kept shots are one line: their number and where they stand. All of them are told with it.
     for (const [list, did] of [[shots.kept, 'keeps'], [shots.gone, 'let go of']]) {

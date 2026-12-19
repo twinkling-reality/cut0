@@ -22,6 +22,8 @@ import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } 
 
 // The most places one rule is told at, the rest counted.
 const MOST_PLACES = 4;
+// Made runnable on the chat's own side (ask.mjs), which knows where cut0 is.
+const USE_FOOTAGE = 'cut0 use --footage';
 // The most one check of the film is told of, worst first, the rest counted.
 const MOST_FOUND = 2;
 // What the checks of the film find is a thing to know, by these names: with nothing else left, what was
@@ -144,7 +146,11 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       const [at, asks] = [file.kept.at, file.kept.asks].map((id) => store.sceneRow(project, id)).map((r) => (reader.seen(project, r.class) ? quoted(r.name, 40) : null));
       out.push({ key: 'kept', text: `It stays in ${at ? `the part ${at}` : 'its part'}, as the person has said something there: only they can put that together with ${asks ? `${asks}, ` : ''}the part its file names now.` });
     }
-    if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
+    // While cut0 still looks through a folder it was given, the clip may be in there.
+    const coming = !!file?.missing.length && store.folders(project).some((f) => ['queued', 'running'].includes(store.jobFor('scan', f.path, project)?.status));
+    const lacks = file?.missing.length ? `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has` : '';
+    if (coming) out.push({ key: 'missing yet', text: `${lacks} yet: it is still finding the clips in the footage it was given, and matches them by itself.` });
+    else if (lacks) out.push({ key: 'missing', text: `${lacks}, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured. When the clips are in a folder cut0 has not read in, ${USE_FOOTAGE} <that folder> asks the person, once.` });
     const finds = foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say);
     out.push(...finds.filter((f) => f.key !== 'words'));
     const why = file ? askInFile({ line: file.line, shots: file.shots, missing: file.no_why, before: file.before }) : null;

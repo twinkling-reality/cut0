@@ -47,6 +47,13 @@ The board has one empty place, "Your footage", and names the next act bottom rig
 footage". Until there is a film on it, the board goes on naming the next act there, and each step
 below is one of them.
 
+## The short way: let your agent do the rest
+
+In the folder of your film, say to the agent you work with: "Use cut0 for this film, it is in" and the
+folder you cloned cut0 into. It gives you a link to one page that lists what cut0 would do there: hear the
+chat, show the versions it saves, read in the footage it found. Press Return, and steps 4 and 5 are done
+([more](how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)). Go on with step 6, or do the two by hand:
+
 ## 4. Add your footage
 
 Press `J` and choose the folder your footage is in, in the Mac's own window. Choosing it adds it. The
@@ -82,8 +89,9 @@ claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --h
 ```
 
 Press Return again to copy it, and paste it into a terminal in the folder where you run Claude Code.
-It adds cut0 to Claude Code's own settings for that folder. The second half of the line then shows what
-lets the chat [hear cut0 by itself](how-to/agents-hear-by-themselves.md) and asks before it adds it.
+It adds cut0 to Claude Code's own settings for that folder. The rest of the line then shows what
+lets the chat [hear cut0 by itself](how-to/agents-hear-by-themselves.md), asks before it adds it, and with
+your yes lets the chat [find cut0 again](how-to/connect-an-agent.md#a-chat-that-lost-cut0) after it was stopped.
 Restart the chat, or open `/mcp` in it, to see cut0. The token is shown this once; cut0 keeps only its
 hash.
 

@@ -275,7 +275,7 @@ export function chosenOf(st) {
   const preview = inRow || (!down && version?.asked) ? partPlays : version && version.state !== 'not built' ? version.preview ?? null : null;
   const playable = canPlay(preview);
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
-  const canUse = down && !inRow && !version.post && (versionsChoice?.status === 'open' || (versionsChoice?.status === 'picked' && !!versionsChoice.ruling)) && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing && !(version.run && version.status !== 'open');
+  const canUse = down && !inRow && !version.post && (versionsChoice?.status === 'open' || (versionsChoice?.status === 'picked' && !!versionsChoice.ruling)) && version.state !== 'superseded' && version.state !== 'not built' && version.state !== 'building' && !version.waits && version.id !== node.playing && !(version.status === 'picked' && !inFilm(node)) && !(version.run && version.status !== 'open');
   // What Down leads to from a version that waits: what its question plays.
   const below = down && !pictures.length && thing ? picturesOf(thing) : [];
   return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, thing, done, preview, playable, canUse, key, below, ofHeld: heldPlays.length > 0 };
@@ -908,6 +908,7 @@ export function stateOf(v, node, whole = false) {
   if (v.state === 'superseded') return 'Replaced';
   if (v.state !== 'not built' && v.state !== 'building' && v === currentOf(node) && inFilm(node)) return 'In the film';
   if (v.verdict?.status === 'cut') return 'Dropped';
+  if (v.status === 'picked' && v.state === 'done' && !inFilm(node)) return whole ? 'Picked, cannot play in the film yet' : 'Picked';
   return v.state === 'not built' ? 'Not built yet' : v.state === 'building' ? 'Being built' : 'Not in the film';
 }
 function newsOf(r, ch, want) {

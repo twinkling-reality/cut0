@@ -62,6 +62,9 @@ export function createTold({ db, now = () => Date.now() }) {
     trimSaves: db.prepare('DELETE FROM loop_saves WHERE n <= (SELECT max(n) FROM loop_saves) - ?'),
     show: db.prepare('INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     shown: db.prepare('SELECT 1 FROM loop_shown WHERE ref = ? AND lane = ? AND state >= ? LIMIT 1'),
+    reshown: db.prepare("UPDATE loop_shown SET hand = '' WHERE hand = ?"),
+    sent: db.prepare("SELECT hand, time FROM loop_shown WHERE ref = ? AND lane = ? AND time <= ? AND hand <> '' ORDER BY n DESC LIMIT 1"),
+    beside: db.prepare('SELECT ref, kind, time FROM loop_shown WHERE hand = ? ORDER BY place'),
     shownFrom: db.prepare("SELECT state FROM loop_shown WHERE lane = '' AND kind = 'from'"),
     trimShown: db.prepare("DELETE FROM loop_shown WHERE n <= (SELECT max(n) FROM loop_shown) - ? AND kind <> 'from'"),
   };
@@ -104,10 +107,19 @@ export function createTold({ db, now = () => Date.now() }) {
       return true;
     },
     // What a chat handed the person with one address (hand-over.mjs), in the order of it, and whether it did
+    // already: the thing in that state or a later one, as often as the same question is held. An address given
+    // again with more behind it takes the place of the one before, and what was in that one keeps its time.
     show(lane, hand, things) {
       const at = iso();
-      things.forEach((x, i) => q.show.run(lane, hand, i + 1, x.ref, x.kind, x.state, at));
+      const was = new Map(q.beside.all(hand).map((r) => [r.ref, r.time]));
+      q.reshown.run(hand);
+      things.forEach((x, i) => q.show.run(lane, hand, i + 1, x.ref, x.kind, x.state, was.get(x.ref) ?? at));
       q.trimShown.run(MOST_SAVES);
+    },
+    // What a thing was handed over with, before a time: { time, things: [{ ref, kind }] }, or null.
+    sentWith(lane, ref, time) {
+      const r = q.sent.get(ref, lane, time);
+      return r ? { time: r.time, things: q.beside.all(r.hand) } : null;
     },
     shownOnce: (lane, ref, state) => !!q.shown.get(ref, lane, state),
     shownFrom: () => q.shownFrom.get()?.state ?? 0,

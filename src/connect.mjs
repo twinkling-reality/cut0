@@ -35,7 +35,10 @@ export function claudeAdd(api, token) {
 export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
 // The one line the owner pastes: cut0's tools for the chat, then, once they say yes to what it shows
 // them, what makes the chat hear cut0 by itself (claude-code/hook-settings.mjs). keyDir: where cut0 keeps
-export const connectLine = (api, { lane, token, keyDir, again = false }) => `${again ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, token)}${keyDir ? ` && ${addLine(lane, keyDir)}` : ''}`;
+// the chat's key once they do (agent-loop/connection.mjs); null leaves the second half out. --tools: with that
+// yes the entry with the address and the key in it gives way to cut0's own program for the chat, which holds
+// no key and finds cut0 again by itself after it was stopped (mcp-stdio.mjs). With a no it stays.
+export const connectLine = (api, { lane, token, keyDir, again = false }) => `${again ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, token)}${keyDir ? ` && ${addLine(lane, keyDir)} --tools` : ''}`;
 export const disconnectLine = (lane, keyDir) => `${CLAUDE_REMOVE}${keyDir ? `; ${removeLine(lane, keyDir)}` : ''}`;
 const CHAT = /^chat-(\d+)$/;
 
@@ -68,15 +71,16 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
     return reserved;
   };
 
-  store.ownerOp('connect', (input, request) => {
+  // fresh: the film is made by the same act (setup/offers.mjs), so nothing of it can be looked up yet.
+  function connectDraft(input, request, { fresh = false } = {}) {
     const { project, lane: askedLane } = input ?? {};
     const again = input?.again === true;
     if (!isStr(project)) throw new Refusal({ field: 'project', fix: 'name the project the chat works on.' });
-    store.needProject(project);
+    if (!fresh) store.needProject(project);
     if (again && ['scene', 'thread', 'role', 'title'].some((k) => input[k] !== undefined && input[k] !== null)) throw new Refusal({ field: 'again', fix: 'a chat connected again keeps its scene, role and title: send project and lane alone.' });
     const { scene, thread, role, title } = again ? asItWas(project, askedLane) : input;
     let work;
-    try { work = workFor(store, project, { scene, thread }); } catch (e) {
+    try { work = fresh ? null : workFor(store, project, { scene, thread }); } catch (e) {
       if (again) throw new Refusal({ field: 'lane', fix: 'the part of the film this chat worked on is gone: connect a new chat.' }, 409);
       throw e;
     }
@@ -116,7 +120,8 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
         }
       },
     };
-  });
+  }
+  store.ownerOp('connect', (input, request) => connectDraft(input, request));
   store.ownerOp('disconnect', (input, request) => {
     const lane = checkLane(input?.lane);
     if (lane === 'lead' || /^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: `${lane} is cut0's own: it is not a connected chat.` }, 403);
@@ -133,6 +138,7 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
+    draft: connectDraft,
     // After an owner action is written: mint or revoke for each connect or disconnect in it, and
     // give the line this once.
     written(list) {

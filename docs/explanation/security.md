@@ -68,7 +68,9 @@ either. A clip that left with its folder is in no read of an agent, not even by 
   can act as the owner: one that can read the key folder, and one the owner's browser opened at another
   port of `localhost` ([above](#the-owners-session)).
 - The line that connects a chat carries its key, so the key is in the shell's history and, while the line
-  runs, in the list of running programs. Claude Code's own `.mcp.json` form, which the board's answer to
+  runs, in the list of running programs. With a yes to the chat's hooks the same line takes the key out of
+  Claude Code's settings again and puts [a program with no key in it](../how-to/connect-an-agent.md#a-chat-that-lost-cut0)
+  there. Claude Code's own `.mcp.json` form, which the board's answer to
   `connect` gives too, keeps it out of both.
 - Whoever reaches an empty install first enrols the first passkey. That is why its fingerprint is
   shown to the owner, to keep and pin with `cut0 passkeys verify --pin`.
@@ -130,7 +132,8 @@ A connected chat's key is in the line you paste and nowhere in cut0: the log has
 running cut0 has it in memory for a day.
 
 When you turn on the hooks of a chat ([how](../how-to/agents-hear-by-themselves.md)), commands that run
-outside the chat ask cut0 as that chat, and need its key. cut0 then writes it to one file in the key
+outside the chat ask cut0 as that chat, and need its key. So does the program that brings it cut0's tools
+([`cut0 mcp`](../reference/cli.md#mcp)), which reads the key anew for each question. cut0 then writes it to one file in the key
 folder, under `chats/`: mode 600 in a folder of mode 700, under a name made by a hash, never through a
 link or into what belongs to someone else. It goes when you take the hooks out, when you disconnect the
 chat and when its key ends, and a new key takes its place. It is in no backup, no log and no answer, and
@@ -192,7 +195,7 @@ What a program on this Mac could still do:
 - One that reads the chat's record finds ids, times and reasons, and tickets that are spent. A ticket it reads
   before the view takes it, within its 20 seconds, gives it that showing's clips, and the view then says it
   could not open them.
-- One that has the chat's key, which Claude Code keeps in its settings, can ask for a showing of its own
+- One that has the chat's key, which Claude Code keeps in its settings or cut0 in its key folder, can ask for a showing of its own
   while the switch is on, and so get small copies of any clip of that film that is not held, with the words spoken in what it
   shows, also while `share.speech` is off. Turn the switch off, or disconnect the chat, to end that.
 - One that can read the key folder or the footage itself needs none of this.
@@ -241,6 +244,32 @@ Posts read only inside the folders cut0 serves: ingested folders and folders nam
 ffprobe cannot read all get the same answer, which names no file. Media is served only after the
 opened file is checked to be inside those folders. Every refusal and error an agent gets has
 absolute local paths and media file names blanked.
+
+## What an agent asks for a folder
+
+`cut0 use`, run by an agent, only asks. It looks at the folder with the agent's own rights and sends
+cut0 what it found: the folders, how many clips, how long. cut0 keeps that as a question, opens none of
+those folders, and answers with an address that holds the question's number alone. The page shows each
+folder's whole path, so that the owner sees what he says yes to, and not only what the agent called it.
+
+The yes is an [owner action](../reference/owner-actions.md) like any other: from the signed-in board, with
+the passkey when one is enrolled, for the lines still ticked and no more. An agent's key cannot write it,
+and the lead's token cannot either. It is for what the page showed: when an agent changes what it asks while
+the page is open, the press is refused and the page shows the new question. Each folder then goes through the checks below as if he had typed it.
+The chat's new key is written to its file in the key folder and shown nowhere, not on the page either. With Claude
+Code, cut0 puts the chat's lines into `.claude/settings.local.json` of that folder, the one file it ever writes
+in a folder of yours; the page names it, and it keeps what else is in it. A
+no, and each line he took off, is kept, so that the same thing is not asked again until somebody passes
+`--again`.
+
+The key that chat gets cannot read a folder in, follow one, connect another chat or make a key, and no answer
+of cut0's names a command to an agent that reads a new folder in without the press.
+
+What stays as it was: these rules hold for what an agent is given, and not against a program that runs as you
+and means to go around them. The `cut0` command reads the lead's token by itself when it is given no other key,
+so an agent that runs `cut0 ingest` of its own accord reads a folder in with no press. One that runs
+`cut0 board-link` holds the one-time link, and can sign in as you with it. With a passkey enrolled it still
+cannot write the yes, or any other owner action that needs one.
 
 ## Folders the owner names
 

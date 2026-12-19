@@ -54,7 +54,19 @@ node bin/cut0.mjs doctor             # what is there, what is missing, and the s
 node bin/cut0.mjs demo               # makes an example film and prints the link that opens it
 ```
 
-Then your own footage:
+Then your own footage. Say to the agent you already work with, in the folder of your film:
+
+> Use cut0 for this film: https://github.com/twinkling-reality/cut0
+
+It gets cut0, starts it, looks at the folder and gives you a link. The page it opens shows all that cut0
+would do there, and one press turns it on
+([how](docs/how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)). From then on your agent gives you a
+link whenever it has made something worth looking at.
+
+If you are that agent: clone cut0 beside the film's folder, not in it, run `zsh scripts/dev.zsh start` in the
+clone, then `node <clone>/bin/cut0.mjs use` in the film's folder. It prints what to say and what to do next.
+
+Or by hand:
 
 ```sh
 zsh scripts/dev.zsh start            # starts cut0 and prints the link that opens the board

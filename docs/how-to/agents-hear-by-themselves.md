@@ -6,9 +6,12 @@ starts. It is off until you turn it on for a chat.
 
 ## Claude Code
 
-[The line that connects a chat](connect-an-agent.md) has two halves. The first gives the chat cut0's
-tools. The second, `cut0 hooks add <chat>`, shows what it would add and in which file, and adds it only
-when you answer `y`:
+The short way is to tell the agent to [use cut0](connect-an-agent.md#tell-the-agent-to-use-cut0) in the folder:
+this is one of the things that one press turns on. Or by hand:
+
+[The line that connects a chat](connect-an-agent.md#connect-a-claude-code-chat-with-a-line-to-paste) gives the chat cut0's
+tools. Then `cut0 hooks add <chat>`, behind it on the same line, shows what it would add and in which file,
+and adds it only when you answer `y`:
 
 ```
 .claude/settings.local.json in the chat's project
@@ -55,7 +58,8 @@ refused for it, and the same version is asked for it once.
 What does not fit comes with the next answers, your rules, noes, picks and asks first. More than five shots
 you keep are one line: how many, in which parts, and the address that lists them.
 
-Nothing new is no words at all. cut0 stopped is the same, at once. After a cut0 that was too slow to
+Nothing new is no words at all. cut0 stopped is the same, at once, but for one line as a chat starts: that
+it is not running, and what starts it. After a cut0 that was too slow to
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
 address holds it.
@@ -90,6 +94,13 @@ Several are one line. Versions of a part your film did not have stand in
 [a new one](work-folders.md#what-a-file-becomes), and the line says so. A turn with nothing new to look at has no such line, and neither has a version
 that is still being made, or that the chat replaced itself before its turn was over. A helper tells the
 chat that started it, and only that chat tells you.
+
+What you do there comes back as the answer to it, before anything else the chat hears at its next turn:
+
+```
+- You sent them three versions of Opening at 12:40: they picked the second.
+- t12, 12:52: the owner picked version b4, ... In their words: "the boat comes first"
+```
 
 ## Any other agent
 

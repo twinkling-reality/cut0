@@ -8,12 +8,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { tmpDir, ownerPost, request, bearer } from './helpers.mjs';
-import { madeFilm, cut0, HOME, P, ok } from './loop-made.mjs';
+import { claudeProgram, madeFilm, cut0, HOME, P, ok } from './loop-made.mjs';
 import { askFor, hookEntries, answerFor } from '../src/claude-code/hooks.mjs';
 import { foldersOf, isLaneName, keyFile, readKey, writeKey } from '../src/agent-loop/connection.mjs';
 import { askCut0 } from '../src/agent-loop/ask.mjs';
 import { proofForLane } from '../src/lead-door.mjs';
-import { addLine, hookLine, nodePath, removeLine } from '../src/agent-loop/lines.mjs';
+import { addLine, hookLine, mcpAdd, nodePath, removeLine } from '../src/agent-loop/lines.mjs';
 import { CLONE, defaultKeyDir, realOf } from '../src/key-folder.mjs';
 
 let f;
@@ -273,4 +273,28 @@ test('what Claude Code says happened, as a question to cut0: names of .json file
   assert.match(addLine('chat-1', '/made/up keys'), / --keys '\/made\/up keys'$/);
   assert.match(hookLine('chat-1', own), / --keys /);
   assert.ok(P);
+});
+
+test('its tools through cut0\'s own program: shown first, done by Claude Code\'s own command after the yes, with no key', async () => {
+  const dir = project();
+  const c = await f.chat();
+  const words = ['hooks', 'add', c.lane, '--tools', ...keys()];
+  const ran = claudeProgram();
+  const asked = await cut0(words, { cwd: dir, env: ran.env });
+  assert.equal(asked.code, 2, 'nobody said yes');
+  const own = mcpAdd(c.lane, f.keyDir);
+  assert.ok(asked.out.includes('\n  claude mcp remove --scope local cut0\n') && asked.out.includes(`\n  ${own}\n`), asked.out);
+  assert.deepEqual([ran.asked(), fs.readdirSync(dir)], [[], []]);
+  const done = await cut0([...words, '--yes'], { cwd: dir, env: ran.env });
+  assert.equal(done.code, 0, done.err);
+  assert.match(done.out, /Its tools come through cut0's own program now\. Restart the chat once\./);
+  assert.deepEqual(ran.asked().map(([at, ...w]) => [at, `claude ${w.join(' ')}`]), [[dir, 'claude mcp remove --scope local cut0'], [dir, own]]);
+  assert.doesNotMatch(done.out + JSON.stringify(ran.asked()), /cut0_[A-Za-z0-9_-]{32}/);
+  // A chat whose hooks are on already: that alone, and what to do when Claude Code does not take it.
+  const no = claudeProgram(1);
+  const late = await cut0([...words, '--yes'], { cwd: dir, env: no.env });
+  assert.equal(late.code, 1);
+  assert.match(late.out, /has the lines already that let the chat hear cut0\./);
+  assert.ok(late.err.includes(own), late.err);
+  assert.equal(no.asked().length, 2);
 });

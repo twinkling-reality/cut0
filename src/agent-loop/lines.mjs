@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLONE, defaultKeyDir, realOf } from '../key-folder.mjs';
+import { lastPort, startStep } from '../cli-said.mjs';
+import { CLONE, defaultKeyDir, readRecord, realOf } from '../key-folder.mjs';
 import { gateFolder } from '../heavy/limits.mjs';
 
 const CUT0 = fs.realpathSync(fileURLToPath(new URL('../../bin/cut0.mjs', import.meta.url)));
@@ -26,9 +27,28 @@ const line = (...words) => [nodePath(), CUT0, ...words].map(quoted).join(' ');
 export const hookLine = (lane, keyDir) => line('hook', lane, '--keys', keyDir);
 // What an agent runs to read all that is wrong with a version, where a first answer was cut (ask.mjs).
 export const checkLine = (version, lane, keyDir) => line('check', version, '--lane', lane, '--keys', keyDir);
+// What an agent runs as it begins and as it ends a turn, where its own program does not do it.
+export const beginLine = (lane, keyDir) => line('inbox', '--lane', lane, '--keys', keyDir);
+export const endLine = (lane, keyDir) => line('check', '--lane', lane, '--keys', keyDir, '--at', 'end');
+// What puts cut0's own program for a chat's tools (mcp-stdio.mjs) in Claude Code's settings for the folder it
+// is run in, as words and as a line, and what takes out the entry that is there. There is no key in it.
+export const MCP_REMOVE = ['mcp', 'remove', '--scope', 'local', 'cut0'];
+export const mcpWords = (lane, keyDir) => ['mcp', 'add', '--transport', 'stdio', '--scope', 'local', 'cut0', '--', nodePath(), CUT0, 'mcp', '--lane', lane, '--keys', keyDir];
+export const mcpAdd = (lane, keyDir) => ['claude', ...mcpWords(lane, keyDir)].map(quoted).join(' ');
 // A person reads and pastes these: the key folder cut0 finds by itself is left out.
-const keys = (keyDir) => (keyDir === defaultKeyDir(realOf(path.resolve(CLONE, '..', 'cut0-data'))) ? [] : ['--keys', keyDir]);
+const keys = (keyDir) => (!keyDir || keyDir === defaultKeyDir(realOf(path.resolve(CLONE, '..', 'cut0-data'))) ? [] : ['--keys', keyDir]);
 export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyDir));
+// What an agent runs to ask the person for a folder (setup/use.mjs), and to use a tool of cut0's from the
+// command line, in the folder its chat works in (setup/call.mjs).
+export const useLine = (keyDir) => line('use', ...keys(keyDir));
+export const callLine = (keyDir) => line('call', ...keys(keyDir));
+export const signInLine = (keyDir) => `If the page says that this browser is not signed in: open Terminal, paste this line, press Return, and open the address it prints. ${line('board-link', ...keys(keyDir))}`;
+// What starts the cut0 of a key folder, on the port and the data folder it last ran with: into a pipe it
+// prints no link, so an agent may run it.
+const USUAL = realOf(path.resolve(CLONE, '..', 'cut0-data'));
+export function startLine(keyDir, { port = lastPort(keyDir ?? ''), data = readRecord(keyDir ?? '')?.data ?? null } = {}) {
+  return startStep({ port, data: data && realOf(data) !== USUAL ? data : null }).replace('scripts/dev.zsh', quoted(path.join(CLONE, 'scripts', 'dev.zsh')));
+}
 export const removeLine = (lane, keyDir) => line('hooks', 'remove', lane, ...keys(keyDir));
 // What stands before a heavy command, so that it keeps to the limits of this Mac (heavy/run.mjs). An
 // agent types it again and again: the key folder is named only where `cut0 run` would not find its place.

@@ -289,6 +289,52 @@ cut0 token revoke --lane <name>
 
 See [Connect an agent](../how-to/connect-an-agent.md).
 
+## use
+
+```sh
+cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--wait] [--again] [--json]
+```
+
+What an agent runs when the person says "use cut0", in the folder they work in (or `<folder>`). It looks
+at the folder: which folders hold footage, how many clips and how long, and whether versions are saved
+there. Then it puts one question to the person and prints the line with the page that asks it. `--footage`
+names a folder elsewhere that the chat uses clips from. Nothing is on, and the daemon reads nothing in the
+folder, before the person's press on that page; no option of this command takes its place.
+
+Run again it says how things stand: the same question while it waits, how to work with cut0 once it is on,
+or that the person said no. `--wait` stays until they have answered. `--again` asks once more after a no,
+for when the person asks for it. Footage they took out of the film again counts as a no. Takes the lead's token. When cut0 is not running it says the line that
+starts it and ends with 1.
+
+See [Tell the agent to use cut0](../how-to/connect-an-agent.md#tell-the-agent-to-use-cut0).
+
+## call
+
+```sh
+cut0 call                                           # the tools there are
+cut0 call <tool> --about                            # what one takes
+cut0 call <tool> '<json>' [--lane <chat>]           # run one
+cut0 call <tool> --file <args.json>
+```
+
+One of cut0's MCP tools from the command line, as the chat that is on in this folder: for a chat that has
+no MCP server of cut0's, such as one turned on a moment ago with `use`. The chat is the one connected in
+this folder or the nearest one above it; `--lane` names another that is kept. The key is the chat's own,
+read from the key folder and never printed, so a call can do what that chat may do and no more. It prints
+the tool's answer as JSON.
+
+## mcp
+
+```sh
+cut0 mcp [--lane <chat>] [--keys <dir>]
+```
+
+cut0's tools for one chat over its standard input and output (MCP over stdio). Claude Code runs it from a
+chat's settings and keeps it running; nobody runs it by hand. It passes each message on to the cut0 of the
+key folder, holds nothing else, and goes on when cut0 stops and starts again: [what the agent is told
+meanwhile](../how-to/connect-an-agent.md#a-chat-that-lost-cut0). Without `--lane` it is for the chat
+connected in this folder or the nearest one above it. The key is the chat's own, kept while its hooks are on.
+
 ## connect
 
 ```sh
@@ -298,7 +344,8 @@ cut0 connect --lane <name> [--scopes ...] [--model <name>] [--role <job>] [--tit
 Mints the lane's token as `token mint` does, then prints one `claude mcp add` line to paste into a
 terminal in the agent chat's folder. The line adds cut0's MCP server to Claude Code's own settings
 for that folder (local scope), with the token as its bearer header; nothing is written into the
-folder. Behind it stands `cut0 hooks add` (below), which asks before it writes. `--json` prints the
+folder. Behind it stands `cut0 hooks add --tools` (below), which asks before it changes anything, and with a
+yes puts `cut0 mcp` (above) in the place of the address and the token. `--json` prints the
 `.mcp.json` entry instead, for other MCP clients. The token is printed once and kept nowhere, until you
 turn the chat's hooks on. Lead only.
 
@@ -317,6 +364,7 @@ hooks are on. Lead only.
 ```sh
 cut0 hooks show <chat>                              # print the lines, change nothing
 cut0 hooks add <chat> [--folder <dir>] [--yes]      # show them, ask, put them in
+cut0 hooks add <chat> --tools                       # and its tools through cut0's own program
 cut0 hooks remove [<chat>] [--folder <dir>]         # take them out again
 ```
 
@@ -324,7 +372,13 @@ The lines that let a Claude Code chat [hear cut0 by itself](../how-to/agents-hea
 `.claude/settings.local.json` of the project in this folder or `--folder`. `add` keeps everything else in
 the file, takes the place of another chat's lines, and refuses a file it could not write back as it
 was, a link, and the home folder. With no terminal to ask in, it needs `--yes`. `remove` with no name
-takes out whichever are there. Add takes the lead's token.
+takes out whichever are there, and the chat's key goes with the last of them, so `cut0 mcp` has none either.
+Add takes the lead's token.
+
+With `--tools` the same yes also runs `claude mcp remove` and `claude mcp add` in this folder, shown before:
+Claude Code then starts `cut0 mcp` (above) for the chat and no longer holds the address or the key. Run it
+where the chat was connected. When Claude Code does not take it, the line to run by hand is printed, and it
+ends with 1.
 
 `cut0 hook <chat> [--wait] [--again]` is what those lines run: it reads what Claude Code says on its
 standard input and never fails.

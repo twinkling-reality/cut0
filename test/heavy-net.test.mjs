@@ -11,6 +11,7 @@ import { ROOT } from './helpers.mjs';
 // The starts of each file that are not put in a job where they stand, each with the reason.
 const KNOWN = {
   'src/batches/limits.mjs': ['reads what macOS says, for a moment'],
+  'src/cli-chat.mjs': ['asks Claude Code to keep the tools of cut0 for a chat, for a moment, with a time limit'],
   'src/demo.mjs': ['the example film of `cut0 demo`: a few small clips, made once by hand'],
   'src/doctor-probes.mjs': ['asks a tool for its version, with a time limit'],
   'src/extract.mjs': [

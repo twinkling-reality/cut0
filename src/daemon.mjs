@@ -66,6 +66,7 @@ import { createLedgerViews } from './ledger.mjs';
 import { createShotsViews, shotsOfVersion } from './shots.mjs';
 import { versionsAgainst } from './against.mjs';
 import { createChatView } from './chat-view.mjs';
+import { createOffers } from './setup/offers.mjs';
 import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
 import { createExportChecksViews, runExportChecks } from './export-checks.mjs';
@@ -464,7 +465,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     ...(opts.chatNow ? { now: opts.chatNow } : {}),
   });
   // What the address an agent hands the person names now (links.mjs).
-  const links = createLinks({ store });
+  const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
   const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
@@ -482,6 +483,10 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The owner's own ingest (ingest/owner.mjs): a folder of footage added from the board starts the
   // ingest the lead's `cut0 ingest` starts, kept as the owner's doing.
   const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
+  // Turning cut0 on for a folder with one yes, asked through the agent (setup/offers.mjs).
+  let signedIn = () => false;
+  const offers = createOffers({ store, signedIn: () => signedIn(), origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log });
+  loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   const chooser = createChooser({ program: chooserProgram({ named: opts.chooser?.command, usual: opts.chooser?.usual === true, dataDir: realData }), log });
   // Sleep assertion held only while runs or active batches opting into keep-awake are running.
@@ -598,7 +603,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
   };
   newCode();
   const cookieSession = (req) => parseCookie(req.headers.cookie, sessionCookieName) ?? parseCookie(req.headers.cookie, 'cut0_session');
-  const hasSession = (req) => same(req.headers[SESSION_HEADER], session) || same(cookieSession(req), session);
+  // When the person last had cut0 open in a browser: kept in memory, and after a start told by what they did last.
+  let openedAt = 0;
+  const newestOwner = store.db.prepare("SELECT time FROM events WHERE actor_type = 'owner' ORDER BY id DESC LIMIT 1");
+  signedIn = () => Date.now() - Math.max(openedAt, Date.parse(newestOwner.get()?.time ?? 0) || 0) < SESSION_COOKIE_MAX_AGE_S * 1000;
+  const hasSession = (req) => {
+    const is = same(req.headers[SESSION_HEADER], session) || same(cookieSession(req), session);
+    if (is) openedAt = Date.now();
+    return is;
+  };
   // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
   const sign = (p, exp) => crypto.createHmac('sha256', sessionKey).update(`media\n${p}\n${exp}`).digest('base64url');
   let signBucket = -1;
@@ -935,7 +948,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) });
+          // The film one yes makes comes before what is done in it.
+          offers.making(written);
+          const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) };
+          Object.assign(out, offers.written(written, out));
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
@@ -988,7 +1005,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         // What a view leaves out of what it reads (board-slim.mjs).
         const slim = slimOf(url.searchParams);
         const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
-        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return answer(followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
@@ -1098,6 +1115,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
           return sendJson(res, 201, made);
         }
         if (p === '/api/tokens/keep' && req.method === 'POST') return sendJson(res, 200, chatKeys.keep(ctx, await bodyOf()));
+        if (p === '/api/setup' && req.method === 'POST') return sendJson(res, 201, offers.propose(ctx, await bodyOf()));
+        if (p === '/api/setup' && req.method === 'GET') return sendJson(res, 200, offers.state(ctx, url.searchParams.get('id')));
         if (p === '/api/tokens/revoke' && req.method === 'POST') {
           const out = door.revoke(ctx, await bodyOf());
           chatKeys.ended();

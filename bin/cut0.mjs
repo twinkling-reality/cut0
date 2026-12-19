@@ -62,13 +62,24 @@ const USAGE = `usage: cut0 <command> [options]
                                              nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
              [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
+  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--wait] [--again]
+                                            (run by an agent in the folder it works in, when the person says "use cut0":
+                                             it looks at the folder, and prints the line with the one page on which they
+                                             say yes to all of it. Nothing is on before that. --wait stays until they have
+                                             answered; --again asks once more after a no)
+  call       [<tool>] ['<json>' | --file <args.json>] [--about] [--lane <chat>]
+                                            (one of cut0's tools, as the chat that is on in this folder; without one it
+                                             lists them, and --about says what one takes)
+  mcp        [--lane <chat>] [--keys <dir>]  (cut0's tools for a chat that is on, through a program the chat keeps
+                                             running: a chat's settings run it, and it finds cut0 again by itself)
   connect    --lane <name> [the options of token mint] [--json]
                                             (mints the lane's token and prints the one claude mcp add line that
                                              connects an agent chat; --json prints the .mcp.json entry instead)
   disconnect --lane <name>                  (revokes the lane's token and prints the claude mcp remove line)
-  hooks      show | add | remove <chat> [--folder <dir>] [--yes]
+  hooks      show | add [--tools] | remove <chat> [--folder <dir>] [--yes]
                                             (what lets a Claude Code chat hear cut0 by itself, in the settings of the
-                                             project in this folder: shown, then put in with your yes, and taken out)
+                                             project in this folder: shown, then put in with your yes, and taken out;
+                                             with --tools the chat's tools come through cut0 mcp from then on)
   hook       <chat> [--wait] [--again]      (what those lines run; it reads Claude Code's words on its standard input)
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all | <cause>]
@@ -631,6 +642,13 @@ async function main(argv) {
       if (rest[0] === 'revoke') return call(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
       console.error('Say which: cut0 token mint --lane <name>, or cut0 token revoke --lane <name>.');
       return 2;
+    case 'use': {
+      a.data ??= await dataHere(a);
+      a.lead = true;
+      return endNow(await (await import('../src/setup/use.mjs')).use(a, rest, { ask, keysOf, dataOf, notSent: (r, x) => notSent(r, { api: x.api, data: dataOf(x), named: typeof x.data === 'string' ? x.data : null }) }));
+    }
+    case 'call': return endNow(await (await import('../src/setup/call.mjs')).callTool(a, rest, { keysOf, readJson: readFileJson }));
+    case 'mcp': return endNow(await (await import('../src/mcp-stdio.mjs')).serveChat(a, { keysOf }));
     case 'connect': return connect(a);
     case 'disconnect': return disconnect(a);
     case 'ingest': return ingest(a);

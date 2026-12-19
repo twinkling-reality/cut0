@@ -3,7 +3,7 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { opens, opensBy, back, away, reloads, sheet } from './live.js';
-import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade } from './model.js';
+import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade } from './model.js';
 import { waitingOf, nextOf, nextLabel, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { previewOf } from './canvas.js';
@@ -25,6 +25,7 @@ import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
 import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
+import { openSetup, setupOpen, closeSetup } from './setup.js';
 import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
@@ -161,8 +162,18 @@ function askShots() {
   }, () => {});
 }
 
+// What he has in hand, a part and a version of it, stays in hand as the film is read again: in its new place
+// when the order is another now.
+function keepInHand(had) {
+  const i = had?.part ? st.row.parts.findIndex((p) => p.id === had.part.id) : -1;
+  if (i < 0) return;
+  st.chap.chosen = i;
+  const k = had.down && !had.ofHeld ? chosenOf(st).list.findIndex((v) => v.id === had.version.id) : -1;
+  if (k >= 0) st.chap.pick = k;
+}
 function setRead(read) {
   const firstRead = !st.agents;
+  const had = st.row?.parts ? chosenOf(st) : null;
   st.read = read;
   if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
@@ -170,6 +181,7 @@ function setRead(read) {
   asTheFilmPlays(st.film, read, st.keeps);
   st.shots = new Map();
   rowOut();
+  keepInHand(had);
 }
 
 function say(line) { st.said = line; draw(); }
@@ -732,7 +744,8 @@ function chapterDo(id) {
   if (id === 'down') { if (shown.has('down')) { goTo(ch.down ? { focus: 'answers', pick: st.chap.pick } : { focus: 'versions' }, true); draw(); } return; }
   if (id === 'up') { if (shown.has('up')) { goTo(ch.ofHeld ? { focus: 'versions', pick: st.chap.pick } : ofVersion(st.chap.thing) ? { thing: null, only: null } : { only: null }, true); draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
-  if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); st.chap.pick = 0; on.choose(ch.part.node.id, ch.version); } return; }
+  // After a pick the version is the one in the film, the first of the list, and still in hand (keepInHand).
+  if (id === 'use') { if (shown.has('use') && ch.canUse) { stopChapterPlay(); on.choose(ch.part.node.id, ch.version); } return; }
   if (id === 'why') { if (shown.has('why')) { st.chap.why = !st.chap.why; draw(); } return; }
   if (id === 'next') { goNext(); return; }
   if (id === 'words') { if (shown.has('words')) on.askOpen(); return; }
@@ -875,7 +888,8 @@ const linked = createLinked({
       goView('film');
       if (st.ask.on) on.askCancel();
       if (i >= 0) goTo({ chosen: i, focus: 'versions', only: ids.length > 1 ? ids : [] });
-      const k = i >= 0 ? chosenOf(st).list.findIndex((v) => ids.includes(v.branch)) : -1;
+      // The first the address names, wherever it stands in the row.
+      const k = i >= 0 ? ids.map((id) => chosenOf(st).list.findIndex((v) => v.branch === id)).find((n) => n >= 0) ?? -1 : -1;
       // A version of no part on the line: its shots.
       if (k < 0) { if (i >= 0) goTo({ chosen: i }); draw(); return goView('shots', ids[0]); }
       st.chap.pick = k;
@@ -892,6 +906,7 @@ const linked = createLinked({
     },
     async post(id) { await readPost(id); goThing(`post:${id}`, id); },
     versionOfFile: goFile,
+    setup: (id) => new Promise((done) => { openSetup({ api, id, made: (project) => { if (project !== st.project) openFilm(project); else rereadSoon(); }, closed: () => { draw(); done(); } }); }),
   },
 });
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
@@ -910,6 +925,7 @@ const VIEWS = {
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
   // What an agent showed in a chat, named by its id in the chat's address (?shown=<id>); not in the row.
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
+  setup: { label: 'Setup', isOpen: setupOpen, close: closeSetup, open: () => {} },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
@@ -1193,7 +1209,7 @@ async function bootBoard() {
   await openFilm();
   if (linked.ids) clean();
   // An address an agent gave (linked.js) opens on what it names.
-  if (linked.ids && st.project) await linked.open();
+  if (linked.ids && (st.project || (await linked.read())?.things.some((x) => x.kind === 'setup'))) linked.open();
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
   if (link.get('shown')) goView('shown', link.get('shown'));
@@ -1232,6 +1248,16 @@ async function openFilm(made = null) {
 // it, and the screen opens on it with no reload.
 let stopLive = null;
 let opening = 0;
+// Clips come in without a word of their own. While a version of the film lacks one, the film is read again
+// as footage is read in, and once more when that is over.
+const CLIPS_MS = 3000;
+let clipsSoon = 0;
+let jobsEnded = null;
+function clipsCome(ended) {
+  const more = jobsEnded !== null && ended !== jobsEnded;
+  jobsEnded = ended;
+  if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, CLIPS_MS);
+}
 // A film made by another while his panel is open waits until he closes it.
 let madeElsewhere = false;
 function live() {
@@ -1250,6 +1276,7 @@ function live() {
       return;
     }
     st.agents?.message(msg);
+    if (msg.event === 'jobs' && d) clipsCome(d.finished);
     // A page cut0 may listen to once he says yes, from the waiting state; a post, an answer or a
     // comment as each comes.
     if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = d.listens.filter((l) => l?.project === st.project); rowOut(); draw(); }
@@ -1264,6 +1291,8 @@ function live() {
 // The address opened while the page is there: on its own film at once, on another by opening it again.
 addEventListener('hashchange', async () => {
   const ids = idsIn(location.hash);
+  // Before he is signed in the newer address is the one that waits.
+  if (ids && st.gone) { linked.take(ids); return keepLinked(ids); }
   if (!ids || !st.read) return;
   linked.take(ids);
   const there = await linked.read();

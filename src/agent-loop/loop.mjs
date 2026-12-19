@@ -9,6 +9,7 @@
 // so (heard): an answer nobody saw is given again.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { Refusal, unknownFields } from '../refusal.mjs';
 import { scopeOf, writeScopeOf } from '../scene-work.mjs';
 import { createTold, agentOf } from './told.mjs';
@@ -20,7 +21,7 @@ import { createWakes } from './wakes.mjs';
 import { createHandOver } from './hand-over.mjs';
 import { fitting, listed, plural, safeWords, MOST_TITLE } from './words.mjs';
 import { moreLine } from './ask.mjs';
-import { readKey } from './connection.mjs';
+import { hearsByItself } from './connection.mjs';
 import { idsOf } from '../links.mjs';
 
 // The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
@@ -50,7 +51,7 @@ const SEEN = 'seen';
 const SOUND = 'sound';
 const SOUND_WORDS = "When a shot's sound starts before its picture or runs on after it, write sound_in and sound_out. cut0 names the technique from them.";
 const QUIET = Object.freeze({ text: '' });
-const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
+const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', 'missing yet': 'clips still to be found', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 // The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no
@@ -72,6 +73,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const news = createNews({ store, graph, carries, log });
   const aside = createAside(log);
   const faults = createFaults({ store, graph, follows, news, carries, aside });
+  let offers = null;
   const brief = createBrief({ store, graph, follows, news, carries, aside });
   const hands = createHandOver({ store, graph, follows, told, origin, carries });
   const wakes = createWakes({ store, log, now, ...waits });
@@ -132,9 +134,16 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
 
   const film = (w) => `the film ${w.project}, titled ${quoted(store.getProject(w.project).title, MOST_TITLE)}`;
   const NONE = new Set();
-  const look = (w) => news.since({
-    project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene, short: !!w.helper, heard: (event) => told.knows(w.lane, w.agent, event),
-  });
+  // What the person did with something this chat handed them is said as the answer to it, and first: a line
+  // of its own over the news, whose line begins with its id as every other does.
+  function look(w) {
+    const { items, read } = news.since({
+      project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene, short: !!w.helper, heard: (event) => told.knows(w.lane, w.agent, event),
+    });
+    if (w.helper) return { items, read };
+    const said = items.map((x) => ({ x, to: x.about.length ? hands.answered(w.project, w.lane, x) : null }));
+    return { read, items: [...said.filter((s) => s.to).map(({ x, to }) => ({ ...x, text: `${to}\n- ${x.text}` })), ...said.filter((s) => !s.to).map((s) => s.x)] };
+  }
   // Where an agent goes on from: what was read, but nothing that is still to be told.
   const placeAfter = (read, untold) => untold.reduce((n, x) => Math.min(n, x.from - 1), read);
 
@@ -257,23 +266,51 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const LEAD = { alone: 'New for the person to look at. Say only this line to them now', after: 'Then end your answer to the person with this line, and say before it what you left as it is' };
   function handOver(w, { files = [], said = [], after = false } = {}) {
     if (w.helper || /^run-/.test(w.lane)) return null;
-    const things = hands.fresh({ project: w.project, lane: w.lane, since: sinceOf(w), files });
+    const things = [...hands.fresh({ project: w.project, lane: w.lane, since: sinceOf(w), files }), ...elsewhere(w)];
     const given = things.filter((x) => said.includes(x.ref));
     const rest = things.filter((x) => !said.includes(x.ref));
-    if (given.length) store.atomic(() => told.show(w.lane, randomUUID(), given));
+    if (given.length) store.atomic(() => told.show(w.lane, randomUUID(), hands.inOrder(given)));
     if (!rest.length) return null;
     return {
       text: `${LEAD[after ? 'after' : 'alone']}, in the language you speak with them, the address as it stands:\n${hands.give(w.project, rest).line}`,
-      heard: () => told.show(w.lane, randomUUID(), rest),
+      heard: () => told.show(w.lane, randomUUID(), hands.inOrder(rest)),
     };
+  }
+  // The versions a chat's steps named in a folder cut0 does not follow: by their names alone, since nothing
+  // there is read before the person says so. Asked about once for a folder (setup/offers.mjs).
+  const foldersApart = new Map(); // a session: the folders, each with the names seen
+  const VERSION_NAME = /-v\d+[a-z]?\.json$/i;
+  function saveApart(w, files, looked, cwd) {
+    if (!offers || !cwd) return;
+    files.forEach((f, i) => {
+      const at = path.relative(cwd, f);
+      if (looked[i] || !VERSION_NAME.test(f) || at.startsWith('..') || path.isAbsolute(at)) return;
+      const of = foldersApart.get(keyOf(w)) ?? new Map();
+      const dir = path.dirname(f);
+      of.set(dir, (of.get(dir) ?? new Set()).add(path.basename(f)));
+      foldersApart.delete(keyOf(w));
+      foldersApart.set(keyOf(w), of);
+      if (foldersApart.size > MOST_HELD) foldersApart.delete(foldersApart.keys().next().value);
+    });
+  }
+  function elsewhere(w) {
+    const of = foldersApart.get(keyOf(w));
+    if (!of || w.scope?.scene || w.scope?.thread) return [];
+    foldersApart.delete(keyOf(w));
+    for (const [folder, names] of of) {
+      const o = outside(() => offers.unfollowed({ project: w.project, folder, versions: names.size }));
+      if (o) return [{ ref: o.id, kind: 'setup', scene: null, state: 0, event: 0, name: path.basename(folder) }];
+    }
+    return [];
   }
   // The same for a chat whose program runs no hooks: in the answer that took what it made, all of its turn
   // so far in one line, so that it has one address to give. Its turn is over once it asks what it left
   // behind or what was decided since, or has made nothing for a while.
   const turns = new Map(); // a chat: { hand, at, things }
+  const SIGN_IN = 'Add this: if the page says that the browser is not signed in, run node bin/cut0.mjs board-link in the folder cut0 is in, and open the address it prints. Never run it yourself: its address signs in as the person.';
   const SAY = 'As you end your turn, give the person this line, the last of your answer, in the language you speak with them, the address as it stands. It stands for every such line you were given before in this turn.';
   function offer(lane, project) {
-    if (/^run-/.test(lane) || readKey(keyDir, lane)) return null;
+    if (/^run-/.test(lane) || hearsByItself(keyDir, lane)) return null;
     const fresh = hands.fresh({ project, lane, since: keyMade.get(lane)?.event ?? 0 });
     if (!fresh.length) return null;
     const open = turns.get(lane);
@@ -283,8 +320,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     if (turns.size > MOST_HELD) turns.delete(turns.keys().next().value);
     turn.at = now();
     turn.things = hands.standing([...turn.things.filter((x) => !fresh.some((y) => y.ref === x.ref)), ...fresh]);
-    store.atomic(() => told.show(lane, turn.hand, fresh));
-    return { for_person: { ...hands.give(project, turn.things), say: SAY } };
+    store.atomic(() => told.show(lane, turn.hand, hands.inOrder(turn.things)));
+    return { for_person: { ...hands.give(project, turn.things), say: SAY, ...(offers?.signedIn() === false ? { sign_in: SIGN_IN } : {}) } };
   }
   // That versions stand in a part made for them: said to an agent once for each such part.
   const toldApart = new Map(); // an agent: those parts
@@ -361,6 +398,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (!w) return a.at ? QUIET : { text: 'cut0 does not know which film this is about: no film is given to this key yet.' };
       if (a.session) wakes.began(w.lane, w.session);
       const looked = (a.files ?? []).map((f) => outside(() => follows?.look?.(w.project, f) ?? null));
+      if (a.at) saveApart(w, a.files ?? [], looked, a.cwd);
       const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
       if (looked.some((x) => x && !x.problem && !x.version)) wrong.push(faults.unplaced(w.project));
       const named = [...new Set(looked.map((x) => x?.version).filter(Boolean))];
@@ -396,8 +434,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!(c.text || waits) }) : null;
-        const out = join(own.text, c.text, waits, given?.text);
-        return out ? answer(w, out, () => { own.heard(); c.heard(); toldOfThem(lost); given?.heard(); }) : QUIET;
+        const text = join(own.text, c.text, waits, given?.text);
+        // Nobody is signed in: the one thing to do is added on the chat's side (ask.mjs), where cut0 is known.
+        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem(lost); given?.heard(); }) : QUIET;
+        return given && offers?.signedIn() === false ? { ...out, sign_in: true } : out;
       }
       works(w, a.cwd, named);
       const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
@@ -467,7 +507,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const upto = told.chatPlace(lane);
         // Its hooks are on, or its program asked as they do within a day. Otherwise it hears only what it
         // asks for, as a chat does whose hooks were taken out.
-        const hooks = !!readKey(keyDir, lane);
+        const hooks = hearsByItself(keyDir, lane);
         const asks = hooks || now() - Date.parse(told.lastPlace(lane) ?? 0) < DAY_MS;
         return { lane, upto, hooks, by_itself: asks, last_told: told.lastSaid(lane), wakes: s.on, most_a_day: s.most, woken_today: told.wakesSince(lane, wakes.day()), waiting: wakes.waits(lane) };
       });
@@ -489,7 +529,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   }
 
   return {
-    tools, view, offer, moved: wakes.moved, stop: wakes.stop,
+    tools, view, offer, moved: wakes.moved,
+    // Where a folder is asked about (setup/offers.mjs), made after the loop.
+    asks(o) { offers = o; }, stop: wakes.stop,
     // What an agent read for itself, through board_inbox or lane_resume, is heard as well.
     read(lane, items) {
       const fresh = items.filter((x) => x.author === 'owner' && !x.withheld && Number.isInteger(x.event) && !told.heardBy(x.event).some((h) => h.lane === lane));

@@ -72,7 +72,9 @@ const parsed = (text) => { try { return JSON.parse(text); } catch { return null;
 //   unknown    a cut0 that does not know this key
 //
 // lane: the chat whose key it is, when it is not the lead's. waitMs: how long each of its two requests
-export async function askAsLead(api, key, { method = 'GET', route, body, lane = null, waitMs = 0 } = {}) {
+// may take. headers: more of them to send, and then those of the answer come back too. none has sent when
+// the request was out before its answer was lost: what it asked for may have been done.
+export async function askAsLead(api, key, { method = 'GET', route, body, lane = null, waitMs = 0, headers = null } = {}) {
   const url = URL.parse(String(api));
   if (url?.protocol !== 'http:' || !Object.hasOwn(LOOPBACK, url.hostname) || url.username || url.password) return { why: 'elsewhere' };
   const at = { hostname: url.hostname, port: Number(url.port || 80) };
@@ -94,8 +96,8 @@ export async function askAsLead(api, key, { method = 'GET', route, body, lane = 
     if (!LOOPBACK[url.hostname].includes(ends.localAddress) || ends.localPort !== at.port || !sameText(proof, lane ? proofForLane(key, lane, number, ends) : proofFor(key, number, ends))) return { why: 'unknown' };
     const r = await one(agent, at, {
       method, path: route, on: asked.socket, waitMs, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    }).catch((e) => (e.code === 'MOVED' ? { why: 'other' } : { why: 'none', cause: e.code ?? e.message }));
-    return r.why ? r : { status: r.status, out: parsed(r.text) ?? {} };
+      headers: { ...headers, 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    }).catch((e) => (e.code === 'MOVED' ? { why: 'other' } : { why: 'none', sent: true, cause: e.code ?? e.message }));
+    return r.why ? r : { status: r.status, out: parsed(r.text) ?? {}, ...(headers ? { headers: r.headers } : {}) };
   } finally { agent.destroy(); }
 }

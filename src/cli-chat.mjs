@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Said } from './cli-said.mjs';
 import { LIMIT, askCut0 } from './agent-loop/ask.mjs';
-import { dropKey, foldersOf, isLaneName, keepFolders, readKey } from './agent-loop/connection.mjs';
+import { execFile } from 'node:child_process';
+import { foldersOf, isLaneName, keepFolders, readKey } from './agent-loop/connection.mjs';
 
 // Printed and gone from this process, before anything is said to be heard.
 const out = (text, to = process.stdout) => new Promise((resolve) => { to.write(text, () => resolve()); });
@@ -87,9 +88,18 @@ export async function hook(a, rest, { keysOf }) {
         await out(answerFor('SessionStart', `cut0 is not connected to this chat any more (${lane}), so nothing of it arrives here. The person can take its lines out of this project's settings: ${removeLine(lane, keyDir)}`));
         return 0;
       }
+      // Said once, as a chat starts: what it makes would reach nobody, and it could not know.
+      if (r.why === 'none' && h.hook_event_name === 'SessionStart') {
+        const { startLine } = await import('./agent-loop/lines.mjs');
+        await out(answerFor('SessionStart', `cut0, which keeps the record of this film, is not running, so the person sees nothing of what you make here. Start it: ${startLine(keyDir)} . If you may not, give the person that line to paste into Terminal.`));
+        return 0;
+      }
       if (r.why || !r.text) return 0;
       if (wait) { await out(`${r.text}\n`, process.stderr); await r.said(); return 2; }
-      await out(answerFor(h.hook_event_name, r.text));
+      // A chat turned on with one yes (cut0 use) has the tools from the command line.
+      const tools = h.hook_event_name === 'SessionStart' && foldersOf(keyDir, lane).some((f) => f.by === 'use')
+        ? `\ncut0's tools, when you have none of its own: ${(await import('./agent-loop/lines.mjs')).callLine(keyDir)} <tool> '<json>'. Without a tool it lists them.` : '';
+      await out(answerFor(h.hook_event_name, `${r.text}${tools}`));
       await r.said();
       return 0;
     }
@@ -102,6 +112,22 @@ async function yes(question) {
   const { createInterface } = await import('node:readline/promises');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try { return /^\s*y(es)?\s*$/i.test(await rl.question(question)); } finally { rl.close(); }
+}
+
+// The other half of a chat's connection: its tools through cut0's own program (mcp-stdio.mjs) and no more
+// over the address. Claude Code keeps that in settings of its own, so its own command does it, in the folder
+// the chat was connected in, after the same yes and with its words shown before.
+const TOOLS_TOO = (lane, keyDir, { MCP_REMOVE, mcpAdd }) => [
+  'And its tools come through a program of cut0\'s own, which finds cut0 again by itself after it was stopped. Two commands put it in the place of the address in Claude Code\'s settings for this folder, with no key in them:',
+  `  claude ${MCP_REMOVE.join(' ')}`, `  ${mcpAdd(lane, keyDir)}`,
+];
+async function toolsToo(lane, keyDir, cwd) {
+  const { MCP_REMOVE, mcpWords, mcpAdd } = await import('./agent-loop/lines.mjs');
+  const claude = (words) => new Promise((resolve) => { execFile('claude', words, { cwd, timeout: 60000 }, (e) => resolve(!e)); });
+  await claude(MCP_REMOVE); // none there is as good
+  if (await claude(mcpWords(lane, keyDir))) { console.log('Its tools come through cut0\'s own program now. Restart the chat once.'); return 0; }
+  console.error(`Claude Code did not take the second command, so this folder may be without cut0's tools now. Run it yourself here:\n  ${mcpAdd(lane, keyDir)}`);
+  return 1;
 }
 
 export async function hooks(a, [what, lane], { keysOf, asLead }) {
@@ -127,25 +153,32 @@ export async function hooks(a, [what, lane], { keysOf, asLead }) {
   if (what === 'add') {
     const command = hookLine(lane, keyDir);
     const plan = S.planAdd(folder, command);
-    if (plan.same && readKey(keyDir, lane)) { console.log(`${plan.file} has these lines already. Nothing was changed.`); return 0; }
+    const on = plan.same && !!readKey(keyDir, lane);
+    if (a.tools === true && !keyDir) throw new Said('There is no key folder to read the chat\'s key from. Name your cut0\'s own with --keys.');
+    if (on && a.tools === true) {
+      console.log([`${plan.file} has the lines already that let the chat hear cut0.`, ...TOOLS_TOO(lane, keyDir, await import('./agent-loop/lines.mjs'))].join('\n'));
+      if (!(await decide('Do it? (y/n) '))) { console.log('Nothing was changed.'); return 0; }
+      return toolsToo(lane, keyDir, given);
+    }
+    if (on) { console.log(`${plan.file} has these lines already. Nothing was changed.`); return 0; }
     console.log([
       `For the chat to hear cut0 by itself, cut0 adds this to ${plan.file}${plan.raw === null ? ', which it makes' : ''}:`,
       ...MOMENTS.map(([event, when]) => `  ${event.padEnd(17)}when ${when}`),
       'Each time it runs one command, on this Mac, and hands the chat what your cut0 answers, which is often nothing:',
       `  ${command}`,
       `It holds for this project alone and holds no key: cut0 keeps the chat's key in its own key folder while this is on, readable by you alone.${plan.replaces.length ? ` It takes the place of the lines for ${plan.replaces.join(', ')}.` : ''} ${plan.raw === null ? '' : `Everything else in the file stays${plan.spacing ? ', laid out anew' : ''}. `}To take it out: ${removeLine(lane, keyDir)}`,
+      ...(a.tools === true ? TOOLS_TOO(lane, keyDir, await import('./agent-loop/lines.mjs')) : []),
       ...(plan.off ? ['This project switches hooks off (disableAllHooks), so nothing is heard until that is changed.'] : []),
     ].join('\n'));
     if (!(await decide('Add it? (y/n) '))) { console.log('Nothing was changed.'); return 0; }
     const { code } = await asLead('/api/tokens/keep', { lane });
     if (code) { console.error('Nothing was changed.'); return code; }
-    if (plan.same) { console.log('The lines were there already, and cut0 has the key for them again.'); return 0; }
-    try { S.add(plan); } catch (e) { if (!foldersOf(keyDir, lane).length) dropKey(keyDir, lane); throw e; }
-    const was = [lane, ...plan.replaces].map(record).find(Boolean)?.made;
-    for (const l of plan.replaces) if (l !== lane) keepFolders(keyDir, l, foldersOf(keyDir, l).filter((f) => f.folder !== folder));
-    keepFolders(keyDir, lane, [...foldersOf(keyDir, lane).filter((f) => f.folder !== folder), { folder, made: plan.replaces.length ? was ?? null : plan.made }]);
-    console.log('Added. A chat that runs here hears it from its next message on.');
-    return 0;
+    if (plan.same) console.log('The lines were there already, and cut0 has the key for them again.');
+    else {
+      (await import('./claude-code/put-lines.mjs')).putLines({ folder, lane, keyDir, plan });
+      console.log('Added. A chat that runs here hears it from its next message on.');
+    }
+    return a.tools === true ? toolsToo(lane, keyDir, given) : 0;
   }
 
   const plan = S.planRemove(folder, (l) => record(l)?.made ?? null);

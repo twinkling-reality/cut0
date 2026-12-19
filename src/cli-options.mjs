@@ -33,6 +33,10 @@ export const COMMANDS = {
   'lost-key': takes({ values: 'data keys', flags: 'start-new-chain' }),
   restore: takes({ values: 'data keys backups', flags: 'replace', count: 1 }),
   token: takes({ sub: { mint: asks({ values: MINT }), revoke: asks({ values: 'lane' }) } }),
+  // Turning cut0 on in a folder with one yes of the person's, and a tool of cut0's as the chat there.
+  use: asks({ values: 'project title', lists: 'footage', flags: 'wait again', count: 1 }),
+  call: takes({ values: 'lane keys data file', flags: 'about', count: 2 }),
+  mcp: takes({ values: 'lane keys' }),
   connect: asks({ values: MINT }),
   disconnect: asks({ values: 'lane' }),
   ingest: asks({ values: 'project folder title skip', flags: 'reference derived', maybe: 'retry-failed' }),
@@ -48,7 +52,7 @@ export const COMMANDS = {
   check: asks({ values: 'lane session helper at', count: Infinity }),
   // What Claude Code runs for a connected chat, and the owner putting it in a project's settings.
   hook: takes({ values: 'keys data', flags: 'wait again', count: 1 }),
-  hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes', count: 1 }), remove: takes({ values: 'keys data folder', count: 1 }) } }),
+  hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes tools', count: 1 }), remove: takes({ values: 'keys data folder', count: 1 }) } }),
   checkpoint: asks({ values: 'done next cursor' }),
   // What follows its own options is another program's command (commandOf).
   run: takes({ values: 'keys data' }),

@@ -3,7 +3,37 @@
 Every agent works as a lane, and the lane comes from its token. The lead's token, minted at first
 start into the data folder's `lead.token`, mints and revokes lane tokens.
 
-## Connect a Claude Code chat in one step
+## Tell the agent to use cut0
+
+The short way, for any agent that runs commands on this Mac. In the folder of your film, say to it:
+
+> Use cut0 for this film.
+
+The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The page it
+opens lists all that cut0 would do there, each with a tick that you can take off:
+
+- **Hear this chat**: the chat gets a key of its own, and Claude Code gets the lines that let it [hear cut0
+  by itself](agents-hear-by-themselves.md).
+- **Show the versions it saves in this folder**: [the folder is followed](work-folders.md), read only.
+- **Read in the footage in ...**: one line for each folder of clips found there, with how many, how long and
+  how large.
+
+Return says yes to what is ticked, `N` says no, Esc leaves it for later. Nothing is on before that press,
+and no agent can press it for you. The chat goes on by itself after it: there is no path to type, no line
+to paste and nothing to restart. What you left out, a no, and footage you took out of the film again are
+remembered: the agent is told so, and asks again only when you tell it to.
+
+When the chat later uses clips from a folder that cut0 has not read in, or saves versions in one that it
+does not follow, it gives you a link to the same page with only that on it, once.
+
+If the agent does not know where cut0 is, say it once: "Use cut0 for this film, it is in <the folder you
+cloned it into>", or give it the address of the repository.
+
+Two things stay yours. A browser that has never been signed in needs `board-link` once, which you run and
+the agent does not, because the address it prints signs in as you. And cut0 has to run: the agent can
+start it, or gives you the one line that does.
+
+## Connect a Claude Code chat with a line to paste
 
 ```sh
 node bin/cut0.mjs connect --lane editor --title "The reel film" --project reel --data ../cut0-data
@@ -17,10 +47,11 @@ claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --h
 
 Paste it into a terminal in the chat's folder. It adds cut0 to Claude Code's own settings for that
 folder (the local scope, kept in Claude Code's per-user config), so nothing is written into the
-folder. Behind it on the same line is `&& ... hooks add <chat>`: it shows what would let the chat
-[hear cut0 by itself](agents-hear-by-themselves.md), in which file of the folder, and adds it only if you
-answer `y`. Restart the chat, or open `/mcp` in it, to see cut0. `claude mcp list`, run in the same
-folder, checks that it connects.
+folder. Behind it on the same line is `&& ... hooks add <chat> --tools`: it shows what would let the chat
+[hear cut0 by itself](agents-hear-by-themselves.md), in which file of the folder, and the two `claude mcp`
+commands that put cut0's own program in the place of the address, so that the chat [finds cut0 again by
+itself](#a-chat-that-lost-cut0). It does both only if you answer `y`. Restart the chat, or open `/mcp` in it,
+to see cut0. `claude mcp list`, run in the same folder, checks that it connects.
 
 The token is printed once, on your terminal. cut0 keeps only its hash, and its logs blank it; with the
 chat's hooks on it keeps the token too ([where](../explanation/security.md#a-chats-key)).
@@ -120,6 +151,36 @@ claude mcp remove --scope local cut0; claude mcp add --transport http --scope lo
 To let the chat go instead, pick Disconnect: the count is put away, and cut0 shows the line that takes
 cut0 out of the folder. Calls with a token cut0 never made are only counted, all together.
 
+## A chat that lost cut0
+
+Claude Code asks an address that stopped answering again five times, about half a minute in all. cut0 can
+take longer than that to start, and then a chat that was open stays without it until you open `/mcp` there
+and press Reconnect, although cut0 runs again.
+
+A chat that has cut0's own program instead is never cut off. The program (`cut0 mcp`) runs as long as the
+chat does, and asks cut0 anew each time:
+
+- While cut0 starts, a question waits for it, up to 100 seconds. When none is there it waits 20 seconds, and
+  for the next minute not at all. Then the agent gets one plain line: that cut0 is not running or still
+  starting, that nothing was asked or written, and what starts it.
+- What waited is sent once. When cut0 stops after a question reached it and before it answered, only a
+  question that reads is asked again. Of anything else the agent is told that it may have been written, and
+  to look first.
+- The key is in no setting and no command line: the program reads it from [the file cut0 keeps it
+  in](../explanation/security.md#a-chats-key).
+
+The line of `connect` and of Connect a chat sets this up when you answer `y`. **A chat connected before that
+needs one line, once**, in a terminal in its folder, with its own name in place of `chat-1`:
+
+```sh
+node <the cut0 folder>/bin/cut0.mjs hooks add chat-1 --tools
+```
+
+Then restart the chat. cut0 keeps a chat's key only while its hooks are on. If they never were, it says so:
+then choose the chat in Settings, pick Connect again and paste the line that shows.
+
+An agent whose program takes an address only keeps the address, and connects again in its own way.
+
 ## Mint a lane token
 
 ```sh
@@ -194,7 +255,17 @@ those in turn. The reply says how many lanes it ended (`ended`), the lane itself
 ## Connect Claude Code by hand
 
 The line `connect` prints is the whole setup. To write the server into a folder's `.mcp.json`
-instead, keep the token in `CUT0_LANE_TOKEN`:
+instead, for a chat whose hooks are on, name cut0's own program:
+
+```json
+{
+  "mcpServers": {
+    "cut0": { "command": "node", "args": ["<the cut0 folder>/bin/cut0.mjs", "mcp", "--lane", "editor"] }
+  }
+}
+```
+
+Or name the address, and keep the token in `CUT0_LANE_TOKEN`:
 
 ```json
 {

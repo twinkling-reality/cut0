@@ -339,6 +339,8 @@ export function plansMade(film, asks) {
   for (const n of film.byId.values()) for (const v of n.versions) if (v.owner && v.state === 'not built' && made.has(v.branch) && made.get(v.branch) === v.direction) v.state = 'superseded';
 }
 
+// Whether a version in the story as read names a clip cut0 does not have.
+export const lacksClips = (n) => list(obj(n)?.choices).some((c) => list(c?.options).some((o) => o?.followed?.missing > 0)) || list(obj(n)?.children).some(lacksClips);
 export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
 
 // Each chat's name as the read says it, by its lane, from the versions it made; one that is only a

@@ -1,4 +1,6 @@
 // The address of what an agent made, for the person it works for: one form for a version, a comparison
+// of versions, a question (#/see/b12, #/see/b3-b4-b5, #/see/d7, #/see/p9), the page that turns cut0 on
+// for a folder (#/see/s4, setup/offers.mjs), and any of them together.
 // It holds cut0's own ids alone: no path, no name, no key, and it signs nobody in. The board reads here
 // what the ids are now (GET /api/board/link): the film they are in, which of them are gone, what has
 // come since, and the one line that says so.
@@ -7,8 +9,8 @@ import { clock, listed, plural } from './agent-loop/words.mjs';
 
 // The most things one address names; it fits a line of a chat whole.
 export const MOST_LINKED = 12;
-const ANY = /(?<![A-Za-z0-9])[bdp]\d{1,12}(?![A-Za-z0-9])/g;
-const KIND = { b: 'version', d: 'question', p: 'post' };
+const ANY = /(?<![A-Za-z0-9])[bdps]\d{1,12}(?![A-Za-z0-9])/g;
+const KIND = { b: 'version', d: 'question', p: 'post', s: 'setup' };
 // How far a question asked again and again is followed to its newest.
 const MOST_AGAIN = 100;
 
@@ -16,7 +18,8 @@ const MOST_AGAIN = 100;
 export const idsOf = (text) => [...new Set(String(text ?? '').match(ANY) ?? [])].slice(0, MOST_LINKED);
 export const linkTo = (origin, ids) => `${origin}/#/see/${ids.slice(0, MOST_LINKED).join('-')}`;
 
-export function createLinks({ store, now = () => Date.now() }) {
+// setup(id): a setup question as it stands, or null.
+export function createLinks({ store, setup = () => null, now = () => Date.now() }) {
   const db = store.db;
   const q = {
     version: db.prepare('SELECT id, event, time, project, scene FROM branches WHERE id = ?'),
@@ -38,6 +41,7 @@ export function createLinks({ store, now = () => Date.now() }) {
   function thing(id) {
     const kind = KIND[id[0]];
     if (kind === 'version') { const b = q.version.get(id); return b ? { ...b, kind } : null; }
+    if (kind === 'setup') { const o = setup(id); return o ? { id, kind, project: o.project, scene: null, event: 0, time: o.time, state: o.state } : null; }
     let at = null;
     let next = id;
     for (let i = 0; next && i < MOST_AGAIN; i++) {
@@ -55,7 +59,7 @@ export function createLinks({ store, now = () => Date.now() }) {
     return r ? { question: d.question, answer: { label: r.pick?.label ?? r.text ?? null, time: r.time } } : {};
   }
 
-  const WORDS = { version: 'version', question: 'question', post: 'post' };
+  const WORDS = { version: 'version', question: 'question', post: 'post', setup: 'question' };
   const named = (ids) => { const kinds = new Set(ids.map((id) => KIND[id[0]])); return kinds.size === 1 ? WORDS[[...kinds][0]] : 'thing'; };
   function lineOf({ ids, gone, elsewhere, things, newer }) {
     if (!ids.length) return 'That address names nothing cut0 knows. This is the film as it is now.';

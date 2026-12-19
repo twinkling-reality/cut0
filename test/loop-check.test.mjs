@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { tool, tmpDir } from './helpers.mjs';
 import { madeFilm, cut0, P, CLIPS, wordsIn } from './loop-made.mjs';
+import { DAEMON } from '../src/store.mjs';
 
 let f;
 let chat;
@@ -245,4 +246,20 @@ test('how a file says where a sound starts is told once to each chat, and to non
   await f.save('dawn-v22', f.cut(['net', 0, 3], ['boat', 5, 7], ['net', 4, 6]));
   assert.doesNotMatch(await first('dawn-v22'), SOUND);
   assert.doesNotMatch(await second('dawn-v22'), SOUND, 'nor to the same chat in another window');
+});
+
+test('a clip cut0 does not have: while its footage is still coming in, the person is not asked for a folder', async () => {
+  const c = await f.chat();
+  const who = { session: 'aaaaaaaa-coming' };
+  await f.hear(c.token, 'session_brief', who);
+  const folder = path.join(f.root, 'Card');
+  f.d.store.addFolder(DAEMON, P, { path: folder });
+  const scan = (status) => f.d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, ?, 'scan', ?, '[]', '{}', ?)").run(P, folder, status, new Date().toISOString());
+  scan('running');
+  const id = await f.save('dawn-v30', f.cut(['boat', 0, 3], ['ferry', 0, 2]));
+  const said = await f.hear(c.token, 'version_faults', { ...who, version: id });
+  assert.match(said, /Shot 2 cannot be matched to a clip and a range cut0 has yet: it is still finding the clips/);
+  assert.doesNotMatch(said, /--footage/);
+  scan('done');
+  assert.match(await f.hear(c.token, 'version_faults', { ...who, version: id }), /Shot 2 cannot be matched[^]*cut0 use --footage <that folder> asks the person, once/);
 });

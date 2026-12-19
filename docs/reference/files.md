@@ -105,6 +105,12 @@ Any program that can read the key folder can act as the owner until a passkey is
 `~/Library/LaunchAgents`, with paths and options and no key or token. `cut0 service uninstall`
 removes it. Nothing else cut0 does writes there.
 
+## The one file in a folder of yours
+
+When you say yes to hearing a Claude Code chat, with `cut0 hooks add` or on the page of `cut0 use`, cut0 puts
+its lines into `.claude/settings.local.json` of the folder the chat works in, beside what is there already.
+`cut0 hooks remove` takes them out. It writes nothing else in a folder of yours.
+
 ## What cut0 reads and never writes
 
 - Source media in ingested folders and `--footage` folders: read only.

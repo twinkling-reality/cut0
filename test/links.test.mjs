@@ -5,11 +5,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { board, boardGet, request, waitFor } from './helpers.mjs';
+import { board, boardGet, makeMedia, request, tmpDir, waitFor } from './helpers.mjs';
 import { madeFilm, ok, CLIPS, P } from './loop-made.mjs';
 import { idsOf, linkTo } from '../src/links.mjs';
-import { DAEMON } from '../src/store.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 let f;
@@ -124,6 +125,56 @@ test('the page opens on what the address names, the newer one a press away, gone
     await open([q]);
     const done = await until('his answer', (s) => /^You, /.test(s.who ?? ''));
     assert.equal(done.question, 'The sea');
+
+    // He uses the second while the page is still reading the film as it was before, and says why at once: the
+    // words are on the one he used.
+    await open([one, two, three]);
+    await until('the three', (s) => s.chosen === 'One');
+    await key('ArrowRight');
+    await until('the second of them', (s) => s.chosen === 'Two');
+    const held = [];
+    tab.on('Fetch.requestPaused', ({ requestId }) => held.push(requestId));
+    const go = () => tab.send('Fetch.continueRequest', { requestId: held.shift() });
+    await tab.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/board/story*', requestStage: 'Response' }] });
+    // The page hears of it once its stream is open.
+    await waitFor(() => f.d.stream.clients().length, { timeoutMs: 15000 });
+    await version('Opening five', 'Opening');
+    await waitFor(() => held.length, { timeoutMs: 15000 });
+    await key('u', 'KeyU');
+    await waitFor(() => f.d.store.listPrecedents({ project: P }).some((p) => p.kind === 'pick' && JSON.stringify(p).includes(`"${two}"`)), { timeoutMs: 15000 });
+    await go();
+    await until('the film as it was before, read', (s) => !/✓/.test(s.versions[0]));
+    assert.equal((await ev(SEEN)).chosen, 'Two', 'still the one in his hand');
+    await key('v', 'KeyV');
+    await waitFor(() => ev('return document.querySelector(".chapter-ask-field")?.offsetParent != null'), { timeoutMs: 15000 });
+    await key('1', 'Digit1');
+    await tab.send('Input.insertText', { text: 'it opens on the sea' });
+    await key('Enter');
+    await waitFor(() => f.d.store.getBranch(two).verdict, { timeoutMs: 15000 });
+    await tab.send('Fetch.disable');
+    const used = await until('it is the first of the row', (s) => /^Two/.test(s.versions[0]));
+    assert.match(used.chosen, /^Two/);
+
+    // The first the address names is in hand, also when another stands before it in the row.
+    await open([three, one, two]);
+    const inOrder = await until('the first it names', (s) => s.chosen);
+    assert.deepEqual([inOrder.chosen, inOrder.versions.length], ['Three', 3]);
+
+    // Picked while its clips are still being read in: his pick, and in the film by itself once they are.
+    const movie = (await makeMedia(tmpDir('links-movie'), ['clip30.mp4']))['clip30.mp4'];
+    for (const n of ['evening-v1', 'evening-v2']) {
+      fs.copyFileSync(movie, path.join(f.work, `${n}-preview.mp4`));
+      await f.save(n, f.cut(['tide', 0, 3]));
+      await waitFor(async () => { await f.look(); return f.d.store.getBranch(f.branch(n)).state === 'done'; }, { timeoutMs: 20000 });
+    }
+    await open([f.branch('evening-v1'), f.branch('evening-v2')]);
+    assert.equal((await until('the two', (s) => s.chosen)).rows.State, 'Not in the film');
+    await key('u', 'KeyU');
+    assert.equal((await until('his pick', (s) => /^Picked/.test(s.rows.State))).rows.State, 'Picked, cannot play in the film yet');
+    assert.doesNotMatch(await ev('return document.querySelector(".chapter-fixed").textContent'), /Use this version/i, 'used already');
+    f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: 'a0000000000008810', path: '/made/late/tide.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: true } });
+    f.d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, '/made/late', 'scan', 'done', '[]', '{}', ?)").run(P, new Date().toISOString());
+    await until('in the film', (s) => s.rows.State === 'In the film');
 
     // Gone: the film, with one line that says so.
     await open(['b99999']);

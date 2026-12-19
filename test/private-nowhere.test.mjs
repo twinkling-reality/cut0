@@ -150,6 +150,9 @@ test('the private name of a part, of a version and of another film is in nothing
     assert.match(save, new RegExp(`part ${f.S.Opening}, is locked as it stands in ${v1}`));
     // The line for the person has no name, and the same address.
     assert.match(await hear('the end', 'version_faults', { at: 'end' }), new RegExp(`\\nA new version is ready to look at: http://localhost:\\d+/#/see/${v1}$`));
+    // What the owner said of it, as the answer to what the chat sent them.
+    await f.owned('verdict', { target: v1, verdict: 'revise', note: 'slower' });
+    assert.match(await hear('the message after', 'turn_news'), /You sent them a version at \d\d:\d\d: /);
     const start = await hear('a start', 'session_brief', {}, { session: 'names-2' });
     assert.match(start, new RegExp(`\\(locked\\): part ${f.S.Opening}, as it stands in ${v1}`));
     assert.match(start, /keep this shot whole/);

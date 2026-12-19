@@ -185,6 +185,17 @@ no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
 Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
 itself once that is done, in this tab or another.
 
+## Turning cut0 on for a folder
+
+`/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the question, and one line for
+each thing cut0 would do in that folder, all ticked. Up and Down choose a line and the right side says
+what it means and names the folder. Space, or a press on the line, takes its tick off and puts it back.
+Return says yes to what is ticked, `N` says no, Esc leaves it waiting. After the yes the same lines say how
+each stands, how far the footage is read in too, and Return goes to the film.
+
+`GET /api/board/setup?id=s4` (the owner's session) reads the same; the press is the owner action
+[`turn_on`](owner-actions.md).
+
 ## A film with nothing in it
 
 With no film, or one with no versions, the film has one place, "Your footage". The empty place names

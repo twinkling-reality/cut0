@@ -22,7 +22,7 @@
 .settings .st-row.value-gives .st-name { flex: none; }
 .settings .st-row.value-gives .st-value { flex: 1 1 0; min-width: 0; max-width: none; }
 /* A value that is not there, and one on its way to the daemon. */
-.settings .st-value.absent, .settings .st-row.busy .st-value { color: var(--ink-3); }
+.settings .st-value.absent, .settings .st-name.absent, .settings .st-row.busy .st-value { color: var(--ink-3); }
 /* A value that says what is wrong: the fault colour, on words alone (board.css --fault). */
 .settings .st-value.fault, .settings .st-d-value.fault { color: var(--fault); }
 /* The chosen row: the band (board.css .chosen-band). */

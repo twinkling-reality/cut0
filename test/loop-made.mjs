@@ -112,6 +112,15 @@ export const cut0 = (args, { input = '', cwd = HOME, env = {} } = {}) => new Pro
   p.stdin.end(input);
 });
 
+// A stand-in for the claude program, for the PATH of a command: it writes down each time it is run, the folder
+// and then the words, and ends with the code when it is asked to add something.
+export function claudeProgram(code = 0) {
+  const dir = tmpDir('loop-claude');
+  const log = path.join(dir, 'asked');
+  fs.writeFileSync(path.join(dir, 'claude'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify([process.cwd(), ...process.argv.slice(2)]) + '\\n');\nprocess.exit(process.argv[3] === 'add' ? ${code} : 0);\n`, { mode: 0o755 });
+  return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` }, asked: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []) };
+}
+
 // A chat in Claude Code, as far as its hooks go: it runs what a settings file says for an event, with
 // the input its documentation gives, and keeps what would be put in front of the model.
 export function claudeCode({ settings, cwd, session }) {

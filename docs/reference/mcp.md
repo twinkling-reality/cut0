@@ -1,7 +1,8 @@
 # MCP server
 
 cut0 is an MCP server over Streamable HTTP at `POST http://127.0.0.1:<port>/mcp`. The caller's
-lane and scopes come from its bearer token. Replies are JSON only.
+lane and scopes come from its bearer token. Replies are JSON only. A chat can also have the same over stdio,
+through a program that stays when cut0 stops and starts again: [`cut0 mcp`](cli.md#mcp).
 
 ## Protocol revisions
 
