@@ -124,7 +124,8 @@ their ids are listed.
 - `version_states`: live updates to a version branch's `state`, `built_s`, `row`, `held`,
   `held_options`, or `held_about` (`{"branch", "state"?, "built_s"?, "row"?, "held"?, "held_options"?,
   "held_about"?, "why"?, "class"?}`, `null` clears a field). `why` gives the reason of a version that was
-  saved without one, once; a version that has a reason keeps it (409). `held_options` takes 2 to 12 options (`{id, label,
+  saved without one, once; a version that has a reason keeps it (409). The reason is as private as its
+  version: class P is refused on one that is open. `held_options` takes 2 to 12 options (`{id, label,
   note?, recommended?, branch?, media?, song?}`), `held_about` the shots the question is about; both
   require an active `held`, and a new `held` without them leaves the old ones behind. A lane updates only branches it authored, within its
   work scope, and never overwrites or clears a `version_state` set by the owner (403/409). After

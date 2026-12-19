@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tool } from './helpers.mjs';
 import { madeFilm, CLIPS, P, wordsIn } from './loop-made.mjs';
-import { DAEMON, extractorActor } from '../src/store.mjs';
+import { DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { askInFile, reasonOf, NO_LINE } from '../src/says-why.mjs';
 import { readVersion } from '../src/work-folders/version-file.mjs';
 
@@ -115,6 +115,31 @@ test('versions saved as records: the answer asks with the first of them as the e
   // It is found by its reason like any other, by the one who wrote it.
   const found = JSON.stringify(await f.ask(token, 'find', { project: Q, text: 'made up what it is for' }));
   assert.ok(found.includes(a), found.slice(0, 400));
+});
+
+test('a reason given later is as private as its version, never more: an open version takes none that is private, and a log that holds one keeps it from every reader', async () => {
+  const own = 'dawn-film';
+  f.d.store.createProject(DAEMON, { id: own, title: 'Made up, with a private reason' });
+  const token = await f.lane('keeper');
+  const dawn = (await f.ask(token, 'film_parts', { project: own, patch: [{ op: 'upsert_part', name: 'Dawn', current: null }] })).scenes[0].id;
+  const open = (await f.ask(token, 'film_parts', { project: own, patch: [{ op: 'add_version', scene: dawn, label: 'Dawn one', state: 'not built' }] })).branches[0].id;
+  const refused = await tool(f.d, token, 'propose', { project: own, version_states: [{ branch: open, why: 'a zorilla for his mother', class: 'P' }] });
+  assert.equal(refused.status, 422, refused.text);
+  assert.match(refused.text, /\.class","fix":"version b\d+ is open, and its reason is read with it/);
+  // As a cut0 that took one wrote it.
+  const reads = async () => JSON.stringify([f.d.store.getBranch(open), await f.ask(token, 'read', { uri: `cut0://branch/${open}` }), await f.ask(token, 'find', { project: own, text: 'zorilla mother' }),
+    f.d.store.db.prepare("SELECT ref FROM reason_search WHERE reason_search MATCH 'zorilla'").all()]);
+  f.d.store.appendEvents([{ env: { ...agentActor('keeper'), project: own, ref: open, class: 'P' }, kind: 'version_state', payload: { branch: open, why: 'a zorilla for his mother' } }]);
+  assert.doesNotMatch((await reads()).replaceAll('zorilla mother', ''), /for his mother|"ref"/);
+  assert.deepEqual(f.d.store.rebuildViews().changed, []);
+  assert.doesNotMatch((await reads()).replaceAll('zorilla mother', ''), /for his mother|"ref"/);
+  // It still takes an open one, and a private version takes one that is private with it.
+  await f.ask(token, 'propose', { project: own, version_states: [{ branch: open, why: 'it starts on the water' }] });
+  assert.equal(reasonOf(f.d.store.getBranch(open)), 'it starts on the water');
+  const shut = (await f.ask(token, 'film_parts', { project: own, patch: [{ op: 'add_version', scene: dawn, label: 'Dawn two', state: 'not built', class: 'P' }] })).branches[0].id;
+  await f.ask(token, 'propose', { project: own, version_states: [{ branch: shut, why: 'a genet for his father' }] });
+  assert.deepEqual([f.d.store.getBranch(shut).class, reasonOf(f.d.store.getBranch(shut))], ['P', 'a genet for his father']);
+  assert.equal(f.d.store.db.prepare('SELECT class FROM events ORDER BY id DESC LIMIT 1').get().class, 'P');
 });
 
 test('a made-up agent that does only what it is asked ends with a reason on every version and shot', async () => {

@@ -256,7 +256,9 @@ export function createBranchStore(ctx, h) {
     if (why && isForm(why)) c.fail('why', 'why still holds the form it was asked in: put your own reason in its place.');
     c.done();
     if (why && reasonOf(json(b.data))) throw new Refusal({ field: 'why', fix: `version ${b.id} gives its reason already: make a new version for a new one.` }, 409);
-    const cls = why && b.class !== 'D' ? b.class : given;
+    // It is read with its version, wherever that is read: it is of the version's class, and never more private.
+    if (why && given === 'P' && b.class === 'D') throw new Refusal({ field: 'class', fix: `version ${b.id} is open, and its reason is read with it: leave class out to give the reason openly, or save a new version with class "P" for one that stays private.` });
+    const cls = why ? b.class : given;
     const branchExists = (id) => !!get('SELECT 1 FROM branches WHERE id = ? AND project = ?', id, project);
     const exportExists = (id) => !!get('SELECT 1 FROM exports WHERE id = ? AND project = ?', id, project);
     const assetExists = (id) => !!assetOf(project)(id);

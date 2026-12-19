@@ -92,15 +92,17 @@ export function applyGraph(ctx, ev, p) {
       indexReasons(`${p.label}\n${sceneWords}\n${p.rationale ?? ''}\n${p.why && p.why !== p.rationale ? p.why : ''}`, ev.ref, 'branch', p.ranges[0]?.asset ?? null);
       break;
     case 'version_state': {
-      const b = p.why !== undefined ? get('SELECT data, scene, project FROM branches WHERE id = ?', p.branch) : null;
-      if (b) {
+      // A reason given after its version was saved stands where one given with it would have. One that is
+      // more private than its version does not: whoever reads the version would read it.
+      const b = p.why !== undefined ? get('SELECT data, scene, project, class FROM branches WHERE id = ?', p.branch) : null;
+      if (b && (ev.class === 'D' || b.class !== 'D')) {
         const data = { ...json(b.data), why: p.why, rationale: p.why };
         run('UPDATE branches SET data = ? WHERE id = ?', JSON.stringify(data), p.branch);
         run("DELETE FROM reason_search WHERE ref = ? AND type = 'branch'", p.branch);
         const key = get('SELECT key FROM scenes WHERE project = ? AND id = ?', b.project, b.scene)?.key ?? '';
         indexReasons(`${data.label}\n${key.replace(/-/g, ' ')}\n${p.why}`, p.branch, 'branch', data.ranges?.[0]?.asset ?? null);
-        if (Object.keys(p).every((k) => k === 'branch' || k === 'why')) break;
       }
+      if (b && Object.keys(p).every((k) => k === 'branch' || k === 'why')) break;
       const cur = get('SELECT * FROM branch_states WHERE branch = ?', p.branch);
       const brow = cur ? null : get('SELECT data, class, author, time, event FROM branches WHERE id = ?', p.branch);
       const bdata = brow ? json(brow.data) ?? {} : {};
