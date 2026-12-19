@@ -63,7 +63,8 @@ export function createChecks({ store }) {
     const k = knownOf(project);
     let matched = 0;
     const rows = entry.parsed.rows.map((r) => {
-      const asset = (r.media ? clipOf(project, r.media) : null) ?? (r.file ? clipOf(project, r.file) : null);
+      const times = { in: r.src_in, out: r.src_out };
+      const asset = (r.media ? clipOf(project, r.media, times) : null) ?? (r.file ? clipOf(project, r.file, times) : null);
       if (asset) matched++;
       return { ...r, part, asset };
     });

@@ -324,7 +324,7 @@ export function createKeeps({ store }) {
   function stoodShots(project, l) {
     if (l.stood?.read) {
       const value = parse(q.event.get(l.stood.read)?.payload)?.value;
-      return (value?.shots ?? []).map((s, i) => piece({ ...s, asset: s.asset ?? (s.media ? followed?.clipOf(project, s.media) ?? null : null) }, i));
+      return (value?.shots ?? []).map((s, i) => piece({ ...s, asset: s.asset ?? (s.media ? followed?.clipOf(project, s.media, s) ?? null : null) }, i));
     }
     return (l.stood?.shots ?? []).map(([asset, from, to], i) => ({ index: i + 1, asset, in: from, out: to }));
   }

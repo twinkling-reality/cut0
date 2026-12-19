@@ -16,6 +16,7 @@ import { createAgentLoop } from './agent-loop/loop.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
+import { coveredBy, filmIn } from './not-searched.mjs';
 import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
 import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
@@ -260,7 +261,26 @@ export function createDoorTools({
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
   // may not read it (a run's, or one capped to class D).
   const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') || !graph.ofFilm(ctx.lane, project) ? null : heardNew(store.db, project, ctx.lane));
+  // An address, with what was left out of its answer for a switch of the owner's, said first: a long
+  // answer is cut at its end. That there is no such record says it too, alike whether one is kept back.
   function readUri(uri, bound = null) {
+    const refused = (e) => {
+      const line = e instanceof Refusal && e.status === 404 ? graph.notShared(coveredBy(uri, { missing: true }), bound ?? filmIn(uri)) : null;
+      throw line ? new Refusal(e.problems.map((p, i) => (i ? p : { ...p, fix: `${p.fix} ${line}` })), 404) : e;
+    };
+    let res;
+    try { res = readBare(uri, bound); } catch (e) { refused(e); }
+    return typeof res?.then === 'function' ? res.then((r) => saidFirst(uri, bound, r), refused) : saidFirst(uri, bound, res);
+  }
+  function saidFirst(uri, bound, res) {
+    const covers = coveredBy(uri);
+    if (!covers.length || / not searched/.test(res.line ?? '')) return res;
+    const line = graph.notShared(covers, bound ?? filmIn(uri) ?? res.project ?? res.branch?.project ?? (res.asset ? store.assetPaths(res.asset)[0]?.project : null) ?? null);
+    if (!line) return res;
+    const { uri: at, ...rest } = res;
+    return { uri: at, not_shared: line, ...rest };
+  }
+  function readBare(uri, bound) {
     if (typeof uri !== 'string' || !uri.startsWith('cut0://')) throw new Refusal({ field: 'uri', fix: 'uri is a cut0:// address, e.g. "cut0://projects", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", "cut0://claim/<id>".' });
     gate.uri(uri, bound);
     let m;
@@ -468,12 +488,12 @@ export function createDoorTools({
       const out = (found, past = 0, left = null) => {
         const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
-        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.` } : left ? { line: left } : {}), items, ...rulesIn(standing) };
+        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), items, ...rulesIn(standing) };
       };
       if (phrasings.length) {
         const searched = types ?? ['precedent', 'decision', 'observation', 'range_fact'];
         if (types?.includes('asset')) throw new Refusal({ field: 'type', fix: 'phrasings search words, and an asset has none: leave type out, and the footage is found by what was seen, heard and said of it.' });
-        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: types?.map((t) => (t === 'fact' ? 'range_fact' : t)), limit, footage: (h) => line(h, true) }), 0, a.project ? graph.leftOut(a.project, searched) : null);
+        return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: types?.map((t) => (t === 'fact' ? 'range_fact' : t)), limit, footage: (h) => line(h, true) }), 0, a.project ? graph.leftOut(a.project, searched) : graph.notShared(['records']));
       }
       if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
         if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
@@ -536,7 +556,8 @@ export function createDoorTools({
       if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
       if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
       if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, scene: said.scene, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
-      return out(items.slice(0, limit), Math.max(0, items.length - limit));
+      // The rules that reach the part named come with the list, so what is kept back of them is said too.
+      return out(items.slice(0, limit), Math.max(0, items.length - limit), graph.leftOut(a.project, [t, ...(standing ? ['precedent'] : [])]));
     },
 
     brief(ctx, a = {}) {
@@ -1037,8 +1058,9 @@ export function createDoorTools({
         : work.thread ? ` You write on the scenes thread ${work.thread} spans: read cut0://story/${project}, then call brief with project ${project} next.`
           : project ? ` It is on project ${project}: call brief with project ${project} next.${writeScopeOf(store, lane) ? ` You write only in project ${project}; you read every project.` : ''}` : ' Read cut0://projects for the project ids, then call brief with yours.';
       const bound = `${work.title ? ` Your work: ${work.title}.` : ''}${where}`;
+      const unshared = film ? graph.notShared(['records'], film) : null;
       return {
-        lane, work, checkpoint, cursor, posts, inbox, ...(keeps ? { keeps } : {}), ...(heard ? { heard } : {}), open_asks: asks,
+        lane, ...(unshared ? { not_shared: unshared } : {}), work, checkpoint, cursor, posts, inbox, ...(keeps ? { keeps } : {}), ...(heard ? { heard } : {}), open_asks: asks,
         claims: { total: claims.length, by_status: claims.reduce((m, c) => ({ ...m, [c.status]: (m[c.status] ?? 0) + 1 }), {}) },
         line: (row || claims.length
           ? `${lane}: ${posts.length} posts (${open} open decisions), ${claims.length} live claims, ${inbox.items.length} owner answers, comments or verdicts since cursor ${cursor}.`

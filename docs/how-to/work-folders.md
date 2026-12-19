@@ -154,8 +154,10 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
 - **What plays in the film does not change.** Only you pick.
 - **Its clips.** A shot's `media` is matched to the project's clips on your side only: first by
   the start of a clip's id (exactly one clip must start so; with two or more none is picked, never
-  a guess), then by file name, then by the start of a file name (8 characters or more of it:
-  exactly one of the project's files must start so). With every clip matched, and each source
+  a guess), then by file name, then by the same name under another type of file (`gate.mov` for a clip
+  cut0 holds as `gate.mp4`: exactly one clip of that kind may carry the name, and the shot's range has
+  to lie in it; the shot then says so in `clip_line`), then by the start of a file name (8 characters or
+  more of it: exactly one of the project's files must start so). With every clip matched, and each source
   range as long as its place when `rec` places the shots, the version plays from cut0's own clips;
   else it plays from its movie only, and its `refused` says why. A shot whose `media` matches
   nothing (a rendered piece, black) stays in the list, marked `missing`, with its place and length

@@ -20,6 +20,7 @@ import { Refusal } from './refusal.mjs';
 import { parseSubject, rangeUri, readTime, round6 } from './records.mjs';
 import { finalCut } from './final-cut.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
 import { stemOf } from './work-folders/version-file.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
 
@@ -41,6 +42,8 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 // Whether a shot has a length: an unusable one may carry no in and out.
 const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
+// What kind of clip a file's name says it is, by its type: null for a name that gives none cut0 reads.
+const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : null);
 
 // What a state of a file plays, in one text: the same text, the same cut. A shot that names no
 const playKey = (v) => sha(JSON.stringify([
@@ -171,6 +174,7 @@ function createVersionShots(store) {
       const byPath = new Map();
       const byBase = new Map();
       const byStem = new Map();
+      const extOf = new Map();
       const byId = new Map();
       const add = (map, key, asset) => map.set(key, (map.get(key) ?? new Set()).add(asset));
       for (const r of q.paths.all(project)) {
@@ -179,11 +183,12 @@ function createVersionShots(store) {
         const base = path.basename(r.path).toLowerCase();
         add(byBase, base, asset);
         add(byStem, stemOf(base), asset);
+        extOf.set(`${stemOf(base)}\0${asset}`, path.extname(base));
         const id = String(r.asset).toLowerCase();
         const list = byId.get(id.slice(0, ID_LEAD)) ?? [];
         if (!list.some((x) => x.id === id)) byId.set(id.slice(0, ID_LEAD), [...list, { id, asset }]);
       }
-      names.projects.set(project, { byPath, byBase, byStem, byId, starts: new Map() });
+      names.projects.set(project, { byPath, byBase, byStem, byId, extOf, starts: new Map(), others: new Map() });
     }
     return names.projects.get(project);
   }
@@ -191,7 +196,10 @@ function createVersionShots(store) {
   // {} when none does. First by the start of a clip's id (its first 8 characters or more): exactly
   // one clip must start so, and with two or more none is picked. Then by its path, else its file
   // name, else (when it gives no extension) its name without one; a name two different clips carry
-  function clipMatch(project, media) {
+  // matches neither. Then by the same name under another type of file of the same kind (otherType). Last,
+  // by the start of a file name (8 characters or more of it): exactly one of the project's files must
+  // start so. times: { in, out } of the shot, in seconds of the clip it names.
+  function clipMatch(project, media, times = null) {
     const { byPath, byBase, byStem, byId, starts } = clipsOf(project);
     if (ID_START.test(media)) {
       const start = media.toLowerCase();
@@ -204,6 +212,8 @@ function createVersionShots(store) {
     const sets = [byBase.get(base), ...(path.extname(base) ? [] : [byStem.get(base)])].filter((s) => s?.size);
     for (const set of sets) if (set.size === 1) return { asset: [...set][0] };
     if (sets.length) return { more: true };
+    const other = otherType(project, base, times);
+    if (other) return other;
     if (base.length < ID_LEAD) return {};
     if (!starts.has(base)) {
       const hits = new Set();
@@ -212,8 +222,31 @@ function createVersionShots(store) {
     }
     return starts.get(base);
   }
-  const clipOf = (project, media) => clipMatch(project, media).asset ?? null;
-  const matched = (v) => v.shots.map((s) => (s.asset || !s.media ? s : { ...s, asset: clipOf(v.project, s.media) }));
+  function otherType(project, base, times) {
+    const { byStem, extOf, others } = clipsOf(project);
+    if (!others.has(base)) {
+      const named = path.extname(base);
+      const kind = kindOf(named);
+      const stem = stemOf(base);
+      const hits = kind ? [...(byStem.get(stem) ?? [])].map((id) => store.getAsset(id)).filter((a) => a?.type === kind) : [];
+      const [a] = hits;
+      // Half a frame past the end is still the end, as a file that rounds its times writes it.
+      const end = a && kind !== 'image' ? (readTime(a.duration_exact ?? a.duration)?.toNumber() ?? 0) + 0.5 / (readTime(a.rate)?.toNumber() || 1000) : Infinity;
+      others.set(base, hits.length > 1 ? { more: true } : a ? { asset: a.id, named, held: extOf.get(`${stem}\0${a.id}`), end } : null);
+    }
+    const { end, ...hit } = others.get(base) ?? {};
+    if (hit.more) return hit;
+    return hit.asset && (end === Infinity || (times && timed(times) && times.in < end && times.out <= end)) ? hit : null;
+  }
+  const clipOf = (project, media, times = null) => clipMatch(project, media, times).asset ?? null;
+  // A state's shots with the clips cut0 has now: a clip taken in after the file was read is matched. One
+  // matched under another type of file carries both types (as), and is worked out each time, so the file
+  // it names takes its place once cut0 has it.
+  const matched = (v) => v.shots.map((s) => {
+    if (s.asset || !s.media) return s;
+    const { asset = null, named, held } = clipMatch(v.project, s.media, s);
+    return { ...s, asset, ...(named ? { as: { named, held } } : {}) };
+  });
 
   // The Final Cut projects of a project, listed once for each library read (listing them reads
   // every one of them).

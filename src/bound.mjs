@@ -132,7 +132,9 @@ export function boundGate(store) {
       if (how === 'refused') throw refused('uri', uri);
       const list = ['projects', 'identities', 'vocabulary'].includes(kind) && uri === `cut0://${kind}`;
       if (!how || (!list && ['own', 'reach'].includes(how) && !within(kind, uri, bound))) {
-        throw new Refusal({ field: 'uri', fix: `no ${uri} in project ${bound}.` }, 404);
+        // One record is answered as the door answers one it keeps back, so that the two are not told apart.
+        const one = (RECORD_TABLES[kind] || LEVEL_RECORD.test(kind)) && /^cut0:\/\/[a-z]+\/([a-z]{1,2}\d+)$/.exec(uri);
+        throw new Refusal({ field: 'uri', fix: one ? `no ${kind} ${one[1]}.` : `no ${uri} in project ${bound}.` }, 404);
       }
     },
     route(method, p, bound) {

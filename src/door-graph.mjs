@@ -71,7 +71,7 @@ import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
-import { notSearched } from './not-searched.mjs';
+import { notSearched, leftOutLine } from './not-searched.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 // What propose takes besides claims, in the order they are written (a link or step may name a
@@ -559,6 +559,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const what = (types ?? Object.keys(covers)).flatMap((t) => covers[t] ?? []);
     return notSearched(what.filter((w) => !(w === 'speech' ? speechSeen : seen)(project, 'P')), { project: !!project, because: unread(project) });
   }
+  // The line for what a read of a film leaves out for a switch of its owner's, or null. what: what the
+  // read covers (not-searched.mjs). Without a film, what is kept back in any.
+  function notShared(what, project = null) {
+    const films = project ? [project].filter((p) => store.getProject(p)) : store.listProjects().map((p) => p.id);
+    const may = { speech: (p) => speechSeen(p, 'P'), joins: (p) => speechSeen(p, 'P'), records: (p) => seen(p, 'P'), faces: (p) => !project || store.settingOf(p, 'vision.faces') === true };
+    return leftOutLine(what.filter((k) => films.some((p) => !may[k](p))), { project: !!project, because: unread(project) });
+  }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
   function search({ text, phrasings = [], project, scene, topics, types, limit = 20, footage = null }) {
     const all = [...(isStr(text) ? [text] : []), ...phrasings];
@@ -815,8 +822,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const kept = none || outOfScope ? { kept_shots: [], locked_parts: [] } : keepsOf(store).viewFor(project, briefReader).reaching(scene);
     const keptLine = keepsLine({ kept_shots: kept.kept_shots.length, locked_parts: kept.locked_parts.length });
     const turnedDown = versions.filter((b) => ownerVerdict(b)?.turned_down).length;
+    const unshared = notShared(['records', 'joins'], project);
     const rawRes = {
-      project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
+      project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
       ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
       kept_shots: kept.kept_shots,
@@ -883,6 +891,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // One line: each run of white space with a line break in it becomes one space (one pass, linear).
   const one = (s) => String(s ?? '').replace(/\s+/g, (w) => (w.includes('\n') ? ' ' : w));
   const HEAD = 'Read-only: made from cut0\'s records. Changes go through cut0 (propose, the board), never into this file.';
+  // What every such file starts with: that, and what is left out of it for a switch of the owner's.
+  const headOf = (line) => [HEAD, ...(line ? ['', line] : [])];
   function mdPrecedent(p) {
     const out = [`- **${p.id}** ${one(p.line)}`];
     for (const s of p.source ?? []) out.push(`  - source: ${one(s.file)}${s.line ? `, line ${s.line} now` : ''}: "${one(short(s.quote, 300))}"`);
@@ -895,7 +905,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     brief(project) {
       const b = guard(brief({ project }));
       return [
-        `# ${one(b.project.title)}`, '', HEAD, '', '## Standing precedents', '',
+        `# ${one(b.project.title)}`, '', ...headOf(b.not_shared), '', '## Standing precedents', '',
         ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), ...(b.standing_left_out ? ['', one(b.standing_left_out.line)] : []), '',
         ...(b.kept_shots.length || b.locked_parts.length ? ['## Kept by the owner', '', ...[...b.locked_parts, ...b.kept_shots].map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
         ...(b.open_asks.length ? ['## The owner asks', '', ...b.open_asks.map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
@@ -931,14 +941,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         if (!byScene.has(k)) byScene.set(k, []);
         byScene.get(k).push(p);
       }
-      const out = [`# Precedents: ${project}`, '', HEAD, '', 'Each line keeps the owner\'s scope: one item, a kind of item, or a standing rule. Superseded and reversed ones come after what replaced them.', ''];
+      const out = [`# Precedents: ${project}`, '', ...headOf(notShared(['records'], project)), '', 'Each line keeps the owner\'s scope: one item, a kind of item, or a standing rule. Superseded and reversed ones come after what replaced them.', ''];
       for (const [k, list] of byScene) out.push(`## ${k}`, '', ...list.map(mdPrecedent), '');
       if (!v.precedents.length) out.push('None yet.', '');
       return out.join('\n');
     },
     decisions(project) {
       const list = guard(store.listDecisions({ project }).map(decisionView).filter(Boolean));
-      const out = [`# Decisions: ${project}`, '', HEAD, ''];
+      const out = [`# Decisions: ${project}`, '', ...headOf(notShared(['records'], project)), ''];
       for (const d of list) {
         out.push(`## ${d.id}: ${one(d.question)}`, '', `Status: ${d.status}${d.scene ? `. Scene: ${d.scene}` : ''}${d.topics?.length ? `. Topics: ${d.topics.join(', ')}` : ''}.`, '');
         for (const o of d.options) out.push(`- ${o.id}: ${one(o.label)}${o.recommended === true ? ' (recommended)' : ''}`);
@@ -1624,7 +1634,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // The bible of an identity as Markdown, from its records.
   function bibleOf(id) {
     const v = identityShown(id);
-    const out = [`# ${one(v.identity.title)}: bible`, '', HEAD, ''];
+    const out = [`# ${one(v.identity.title)}: bible`, '', ...headOf(notShared(['records'], binding.getStore() ?? null)), ''];
     if (v.identity.about) out.push(one(v.identity.about), '');
     const list = (title, items, none = 'None yet.') => out.push(`## ${title}`, '', ...(items.length ? items : [none]), '');
     list('Where it publishes', v.outlets.flatMap((o) => [`- **${o.id}** ${o.platform}: ${one(o.title)}`, ...o.facts.map((f) => `  - Platform fact **${f.id}**: ${one(f.text)} (${f.source.url ?? one(f.source.title)}, as of ${f.as_of})`)]));
@@ -1653,5 +1663,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, as: (lane, fn, cap = null, film = null) => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), allows, ofFilm, seen, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

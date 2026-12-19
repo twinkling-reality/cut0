@@ -15,8 +15,8 @@ test('a film with nothing decided yet is a few lines', async () => {
   const c = await f.chat({ title: 'Cut the opening' });
   const text = await f.hear(c.token, 'session_brief', { session: 's' });
   assert.match(text, /^cut0 keeps the record of this film, harbour, titled "Harbour morning"\. This chat is chat-1 there\.$/m);
-  assert.match(text, /The owner has set no rule for it yet\./);
-  assert.ok(wordsIn(text) <= 60, `${wordsIn(text)} words`);
+  assert.match(text, /No rule of the owner's that this chat may read stands for it yet\.\nWhat people say and private records are left out: the owner has not shared them for this film\./);
+  assert.ok(wordsIn(text) <= 80, `${wordsIn(text)} words`);
 });
 
 test('what stands, nearest to the work first, with what waits for an answer', async () => {
@@ -41,12 +41,12 @@ test('what stands, nearest to the work first, with what waits for an answer', as
   assert.equal(text.match(/Decided since[^]*?\nA version/)[0].split('\n').length, 3, 'what is said above is not said again as news');
   assert.match(text, new RegExp(`The owner waits for 1 answer .*:\n- ${ask} \\(\\d\\d:\\d\\d\\): "Can it start later\\?"`));
   assert.match(await f.hear(c.token, 'session_brief', { session: 's' }), new RegExp(`Picked by the owner: ${v} for ${f.S.Opening}\\.`));
-  assert.ok(wordsIn(text) < 190, `${wordsIn(text)} words`);
+  assert.ok(wordsIn(text) < 210, `${wordsIn(text)} words`);
 
   const helper = await f.hear(c.token, 'session_brief', { session: 's', helper: 'h1' });
   for (const id of [no, near, film, keep, lock]) assert.ok(helper.includes(`- ${id} `), `${id} is not in the helper's part:\n${helper}`);
   assert.doesNotMatch(helper, new RegExp(`${ask}|Picked|last note`));
-  assert.ok(wordsIn(helper) < 130, `${wordsIn(helper)} words`);
+  assert.ok(wordsIn(helper) < 150, `${wordsIn(helper)} words`);
 });
 
 test('it comes again after a compaction, and a session that goes on hears only what is new', async () => {

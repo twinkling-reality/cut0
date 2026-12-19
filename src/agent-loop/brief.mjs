@@ -101,7 +101,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
       const rest = r.lines.length - shown.length + r.left;
       out.push(`The owner's standing rulings, nearest to this work first:`, ...shown);
       if (rest) out.push(`${rest} more ${rest === 1 ? 'is' : 'are'} at cut0://precedents/${project}.`);
-    } else out.push('The owner has set no rule for it yet.');
+    } else out.push(graph.notShared(['records'], project) ? 'No rule of the owner\'s that this chat may read stands for it yet.' : 'The owner has set no rule for it yet.');
 
     const s = stays(project, on, say, reader);
     if (s.lines.length) {
@@ -110,6 +110,9 @@ export function createBrief({ store, graph, follows, news, carries }) {
       out.push(`What has to stay (${[s.kept ? plural(s.kept, 'shot') : null, s.locked ? plural(s.locked, 'part') : null].filter(Boolean).join(', ')}):`, ...shown);
       if (rest) out.push(`${rest} more ${rest === 1 ? 'is' : 'are'} at ${everything}.`);
     }
+    // What the owner keeps to themselves is said to be kept, never what it is or whether there is any.
+    const unshared = graph.notShared(['speech', 'records'], project);
+    if (unshared) out.push(unshared);
     if (helper) return { text: out.join('\n'), told, left };
 
     const asks = graph.openAsks(project, { lane, scene: on });

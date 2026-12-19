@@ -61,6 +61,7 @@ const NONE_LINE = 'cut0 does not have this piece';
 const STREAM_LIST = 20;
 // Whether a shot has a length: an unusable one may carry no in and out.
 const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
+const TYPE_LINE = (as) => `matched by its name: the file says ${as.named}, and cut0 holds this clip as ${as.held}`;
 const MORE_LINE = 'more than one clip in cut0 answers to this name, so none was picked';
 // A movie whose only fault is where its index sits still plays as it is: the board asks for it in ranges.
 const PLAYS_AS_IT_IS = new Set(['MP4 index at the end']);
@@ -1140,7 +1141,8 @@ export function createWorkFolders({
         const base = {
           index: i + 1, row: s.row ?? String(i + 1), kind: 'clip', scene: v.scene ?? null, scene_name: v.scene_name ?? null, version: v.branch ?? v.id,
           clip: s.asset ?? null,
-          ...(gone ? { missing: true, missing_line: s.unusable ?? (clipMatch(project, s.media).more ? MORE_LINE : NONE_LINE) } : {}),
+          ...(gone ? { missing: true, missing_line: s.unusable ?? (clipMatch(project, s.media, s).more ? MORE_LINE : NONE_LINE) } : {}),
+          ...(s.as ? { clip_line: TYPE_LINE(s.as) } : {}),
           ...(s.unusable ? { unusable: true } : {}), media: s.media ?? null,
           source_in_s: has ? round6(s.in) : null, source_out_s: has ? round6(s.out) : null,
           // A shot's length is its place's when rec places it, else its source range's.
