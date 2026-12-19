@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { Refusal } from './refusal.mjs';
 import { parseSubject, rangeUri, readTime, round6 } from './records.mjs';
-import { finalCut } from './scene-tree.mjs';
+import { finalCut } from './final-cut.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { stemOf } from './work-folders/version-file.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
