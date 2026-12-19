@@ -24,6 +24,7 @@ import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv, readRangeUri } from './time.mjs';
 import { copyOf } from './copies.mjs';
+import { filesOf } from './held-copies.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { FILM } from './scenes.mjs';
@@ -180,6 +181,8 @@ export function createDoorTools({
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const muted = mutedBy(store);
+  // The files of a film an agent may know of: none that is held whole.
+  const clipsTold = (project, opts) => store.listAssets(project, opts).filter((a) => heldOf(a.id) !== true);
   const visible = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
   const clipNames = createNamedClips({ store, workFolders, heldOf, shown: visible });
   const checkModel = (v, field = 'model') => {
@@ -304,7 +307,7 @@ export function createDoorTools({
 
   function projectView(uri, p) {
     const all = store.jobSummary(p.id);
-    const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') ? { ref: j.ref } : {}) })) };
+    const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') && heldOf(j.ref) !== true ? { ref: j.ref } : {}) })) };
     // A folder whose scan failed, found nothing or could not read something, with why.
     const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
     // The steps that failed, by cause: how many, why, and what fixes it. Files are not named here, and
@@ -320,7 +323,7 @@ export function createDoorTools({
         // What tries them again, once they are put right.
         ...(scans.length || failed.length ? { again: `node bin/cut0.mjs ingest --project ${p.id} --retry-failed` } : {}),
       },
-      folders: store.folders(p.id).length, assets: store.listAssets(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
+      folders: store.folders(p.id).length, assets: clipsTold(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
       exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
       open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
     };
@@ -660,7 +663,7 @@ export function createDoorTools({
       if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
       const t = types?.[0] ?? 'asset';
       const overlap = a.asset && a.in !== undefined && a.out !== undefined ? [Number(readTime(a.in)?.toNumber()), Number(readTime(a.out)?.toNumber())] : undefined;
-      if (t === 'asset') items = store.listAssets(a.project, { type: a.kind }).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
+      if (t === 'asset') items = clipsTold(a.project, { type: a.kind }).map((x) => ({ id: x.id, type: 'asset', uri: `cut0://asset/${x.id}`, line: `${x.type} ${x.duration ?? ''}${x.duration ? ' s' : ''} ${x.width ? `${x.width}x${x.height}` : ''} ${x.rate ? `${round6(seconds(x.rate).toNumber())} fps` : ''}`.replace(/\s+/g, ' ').trim() }));
       if (t === 'claim') items = store.listClaims({ project: a.project, asset: a.asset, predicate: a.predicate, status: a.status, author: a.author, overlap }).map((c) => line({ type: 'claim', ref: c.id })).filter(Boolean);
       if (t === 'observation') items = store.listObservations({ project: a.project, asset: a.asset, prefix: a.name, overlap }).map((o) => line({ type: 'observation', ref: o.id })).filter(Boolean);
       if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
@@ -1041,7 +1044,7 @@ export function createDoorTools({
       const explicitModel = checkModel(input.model);
       const answerModel = resolveModel(ctx, explicitModel);
       const who = env({ ...ctx, model: explicitModel ?? ctx.model });
-      const was = new Map(holds.map((h) => [h.asset, JSON.stringify(store.heldOf(h.asset))]));
+      const was = new Map(holds.flatMap((h) => [...filesOf(store, h.asset).keys()]).map((id) => [id, JSON.stringify(store.heldOf(id))]));
       const { post, duplicate } = store.atomic(() => {
         const out = store.addPost(who, { ...p, media: pub, ...(said.scene ? { scene: said.scene } : {}) }, files);
         if (!out.duplicate) {

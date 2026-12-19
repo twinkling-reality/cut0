@@ -24,6 +24,7 @@ import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
 import { openGate } from './heavy/gate.mjs';
+import { holdWithFiles } from './held-copies.mjs';
 
 export {
   HANDLED, mediaType, listMedia, memoryPressure, probeOf, resolveAsset,
@@ -111,6 +112,27 @@ export function createIngest({
     wakeAll();
     return job;
   };
+  // After a hold is added or let go, what was made with the old one is made again; after a release the file is
+  // measured again, since nothing was measured inside what was held.
+  function holdChanged(asset, { released = false } = {}) {
+    // A clip that is out of its film too: it is as held when it is back.
+    for (const p of store.assetPaths(asset, null, { ever: true })) {
+      if (released) { api.reanalyse(p.project, asset); continue; }
+      api.remake('proxy', p.project, asset);
+      // Frame prints are made again without what is held, or removed.
+      if (['video', 'image'].includes(store.getAsset(asset)?.type)) api.remake('prints', p.project, asset);
+      // A song or transcript is measured again with the held ranges silent; till then none of the older run is given out.
+      if (store.jobFor('music', asset, p.project)) api.remake('music', p.project, asset);
+      if (store.jobFor('speech', asset, p.project) || store.db.prepare("SELECT 1 FROM main.runs WHERE project = ? AND asset = ? AND extractor = 'cut0.speech' LIMIT 1").get(p.project, asset)) {
+        api.remake('speech', p.project, asset);
+      }
+    }
+    for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {
+      api.remake('post-media', store.getPost(r.post)?.project ?? null, r.post, { n: r.n });
+    }
+  }
+  ctx.holdChanged = holdChanged;
+
   const tryAgain = createTryAgain({ store, needs, extractor, retryFailed: backfills.retryFailed, handledBy, rescan: (project, scan) => folder(project, scan.ref, scan.data) });
   // Looks at the tools when something failed for one, so that what is said of it is true now.
   const look = async (project = null) => { if (waitsOnTool(store, project)) await needs.look(); };
@@ -124,7 +146,7 @@ export function createIngest({
     }
   };
 
-  return {
+  const api = {
     dirs,
     paused: scheduler.paused,
     pools: scheduler.pools,
@@ -138,6 +160,9 @@ export function createIngest({
       fs.mkdirSync(dirs.work, { recursive: true, mode: 0o700 });
       const n = store.requeueRunning();
       if (n) log(`requeued ${n} jobs that were running when the daemon stopped`);
+      const hc = holdWithFiles(store);
+      hc.forEach((id) => holdChanged(id));
+      if (hc.length) log(`held ${hc.length} more ${hc.length === 1 ? 'file' : 'files'} of clips that are held back`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfills.backfillPrints();
@@ -195,5 +220,9 @@ export function createIngest({
       wakeAll();
     },
     servedRoots: ctx.servedRoots,
+    // Writes a new file down, held from then on when it is another file of a held clip (copy.mjs).
+    takeIn: ctx.takeIn,
+    holdChanged,
   };
+  return api;
 }

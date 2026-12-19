@@ -6,12 +6,13 @@ import { breakdownOf, momentsOf } from '../src/breakdown.mjs';
 import { findingsOf } from '../src/findings.mjs';
 
 // The media read by its two shorter forms (index=1, ids=a,b), of `assets` as the whole read gives them;
-export function mediaPart(q, project, assets) {
+// null when it is asked whole. `copies`: the ids of a clip's other files, under its own.
+export function mediaPart(q, project, assets, copies = {}) {
   const head = (n) => ({ project, sources: 'files', total: assets.length, matching: n });
   if (q.get('index') === '1') {
     const offset = Number(q.get('offset') ?? 0);
     const clips = assets.filter((c) => !q.get('kind') || (c.type ?? 'video') === q.get('kind'));
-    return { ...head(clips.length), offset, limit: 10000, ...shortRows(clips.slice(offset, offset + 10000).map((c) => ({ ...c, asset: c, has: c.has ?? [] }))) };
+    return { ...head(clips.length), offset, limit: 10000, ...shortRows(clips.slice(offset, offset + 10000).map((c) => ({ ...c, asset: c, has: c.has ?? [] }))), copies };
   }
   if (!q.has('ids')) return null;
   const ids = new Set(q.get('ids').split(','));

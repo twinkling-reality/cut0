@@ -116,6 +116,7 @@ import { startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
 import { PARTS_FROM } from './store-parts.mjs';
 import { createKeptCheck, startUpkeep } from './upkeep.mjs';
+import { filesOf } from './held-copies.mjs';
 
 export { defaultKeyDir };
 export const DEFAULT_PORT = 4756;
@@ -468,7 +469,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
-  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -691,26 +692,6 @@ async function startOn(servers, opts, hold, say = () => {}) {
     status: store.holdOf(a.id, firstPath !== undefined ? firstPath : store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
     url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
-  const remakeFor = (asset, { released = false } = {}) => {
-    // A clip that is out of its film too: it is as held when it is back.
-    for (const p of store.assetPaths(asset, null, { ever: true })) {
-      if (released) ingest.reanalyse(p.project, asset);
-      else {
-        ingest.remake('proxy', p.project, asset);
-        // Frame prints are made again without what is held, or removed.
-        if (['video', 'image'].includes(store.getAsset(asset)?.type)) ingest.remake('prints', p.project, asset);
-        // A song or transcript is measured again with the held ranges silent; till then none of the older run is given out.
-        if (store.jobFor('music', asset, p.project)) ingest.remake('music', p.project, asset);
-        if (store.jobFor('speech', asset, p.project) || store.db.prepare("SELECT 1 FROM main.runs WHERE project = ? AND asset = ? AND extractor = 'cut0.speech' LIMIT 1").get(p.project, asset)) {
-          ingest.remake('speech', p.project, asset);
-        }
-      }
-    }
-    for (const r of store.db.prepare('SELECT post, n FROM media WHERE json_extract(data, \'$.asset\') = ?').all(asset)) {
-      ingest.remake('post-media', store.getPost(r.post)?.project ?? null, r.post, { n: r.n });
-    }
-  };
-
   // A file of the page: a kind a page is made of, inside the folder where its links lead, with no
   // dot at the start of any name on the way, asked for or resolved.
   const dotted = (parts) => parts.some((x) => x.startsWith('.'));
@@ -943,9 +924,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
               continue;
             }
             if (ev.kind !== 'hold') continue;
-            const assets = ev.payload?.asset ? [ev.payload.asset]
-              : store.db.prepare('SELECT DISTINCT asset FROM main.asset_paths WHERE path = ?').all(ev.payload?.path ?? null).map((r) => r.asset);
-            for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
+            const released = !!ev.payload.release;
+            const assets = ev.payload?.asset ? [ev.payload.asset] : store.assetsAt(ev.payload?.path);
+            for (const asset of released ? assets : new Set(assets.flatMap((a) => [...filesOf(store, a).keys()]))) ingest.holdChanged(asset, { released });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
           // The film one yes makes comes before what is done in it.

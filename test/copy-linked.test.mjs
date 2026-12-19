@@ -134,6 +134,19 @@ test('both files in one folder: one is analysed', async () => {
   await m.close();
 });
 
+test('among many clips of one length, the one it is another file of is found, however long ago it came in', async () => {
+  const at = path.join(dir, 'many');
+  const first = await write(`${at}/camera/00.mp4`, record({ scene: 20, take: 200, seconds: 3 }));
+  for (let i = 1; i < 15; i++) await write(`${at}/camera/${String(i).padStart(2, '0')}.mp4`, record({ scene: 20 + i, take: 200 + i, seconds: 3 }));
+  fs.mkdirSync(`${at}/edit`, { recursive: true });
+  const second = await remake(first, `${at}/edit/copy.mov`, small);
+  const m = await film('many-data');
+  assert.equal((await m.takeIn(`${at}/camera/`)).length, 45);
+  assert.deepEqual(await m.takeIn(`${at}/edit`), []);
+  assert.equal(m.of(await m.idOf(second), 'copy.of')[0].value.of, await m.idOf(first));
+  await m.close();
+});
+
 test('a second take of the same scene with the same sound laid under it is not a copy', async () => {
   const at = path.join(dir, 'takes');
   const one = record({ scene: 5, take: 51, seconds: 6, people: 1 });
@@ -189,4 +202,37 @@ test('two clips taken in before cut0 looked for copies are looked at once, at th
   assert.equal(copyIndexOf(m.store, 'film').canonicalOf.get(b), a);
   await again.stop();
   m.store.close?.();
+});
+
+test('a new file of a clip he holds back is held from the first moment it is here, and a clip that only looks like it is not', async () => {
+  const at = path.join(dir, 'kept-back');
+  const one = record({ scene: 8, take: 81, seconds: 6, people: 1 });
+  const first = await write(`${at}/camera/a.mp4`, one);
+  fs.mkdirSync(`${at}/edit`, { recursive: true });
+  const second = await remake(first, `${at}/edit/b.mov`, small);
+  const other = await write(`${at}/edit/c.mp4`, { ...record({ scene: 8, take: 82, seconds: 6, people: 1 }), wave: one.wave });
+  const m = await film('kept-back-data');
+  await m.takeIn(`${at}/camera`);
+  const [a, b, c] = [await m.idOf(first), await m.idOf(second), await m.idOf(other)];
+  m.store.ownerHold({ asset: a, hold: true });
+  m.ingest.holdChanged(a);
+  // Asked at every turn the program gives anybody else, while the files come in.
+  const open = { [b]: 0, [c]: 0 };
+  let asks = 0, on = true;
+  const ask = () => {
+    if (!on) return;
+    asks += 1;
+    for (const x of m.store.listAssets('film')) if (x.id in open && !m.store.heldOf(x.id)) open[x.id] += 1;
+    setImmediate(ask);
+  };
+  ask();
+  const read = await m.takeIn(`${at}/edit`);
+  on = false;
+  assert.deepEqual([m.store.heldOf(a), m.store.heldOf(b), m.store.heldOf(c)], [true, true, null]);
+  assert.ok(open[c] > 0 && asks > 100, `asked often enough to see the other file: ${open[c]} of ${asks}`);
+  assert.equal(open[b], 0, 'never there and not held');
+  assert.deepEqual(read.filter((x) => /b$/.test(x)), [], 'and nothing is read out of it');
+  assert.ok(read.includes('vision c'), 'the other is a clip like any');
+  assert.ok(!m.log.some((l) => l.includes(b) || l.includes('b.mov')), m.log.join('\n'));
+  await m.close();
 });

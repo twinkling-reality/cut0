@@ -63,6 +63,7 @@ import {
   holdIndex, applyHold, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
 import { checkInParts, fillTables } from './store-parts.mjs';
+import { filesOf, holdsToAdd, mayHold } from './held-copies.mjs';
 
 export {
   VERSION, SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS,
@@ -375,6 +376,8 @@ export function openStore(file, {
     applyEvent(db, vq, row);
     if (row.project && moves(kind, payload)) unsettled.add(row.project);
     authApply(row);
+    // Every file of a held clip is held, from this same write on (held-copies.mjs).
+    if (auth.holds.all.size) for (const asset of mayHold(store, row, payload)) store.holdFilesOf(asset, row.project);
     eventList()?.push({ id, ref, kind, class: row.class, supersedes: typeof payload?.supersedes === 'string' ? payload.supersedes : null });
     if (watch) relays.after(watch);
     return { id, time, ref };
@@ -736,9 +739,15 @@ export function openStore(file, {
     release(input, request) {
       const { asset = null, path: filePath = null, project = null } = input ?? {};
       if (!asset && !filePath) throw new Refusal({ field: 'asset', fix: 'give the asset id (or the file path) whose hold the owner releases.' });
-      const only = (x) => q.assetsAt.all(x).every((r) => r.asset === asset);
-      const paths = asset ? [...new Set(store.assetPaths(asset).map((x) => x.path))].filter((x) => auth.holds.paths.has(x) && only(x)) : [];
-      return { kind: 'hold', project, ref: null, about: asset ? { asset } : null, class: 'N', payload: { asset, path: filePath, ...(paths.length ? { paths } : {}), release: true, request: requestMeta(request) } };
+      const letGo = (id, at = null) => {
+        const only = (x) => q.assetsAt.all(x).every((r) => r.asset === id);
+        const paths = id ? [...new Set(store.assetPaths(id, null, { ever: true }).map((x) => x.path))].filter((x) => auth.holds.paths.has(x) && only(x)) : [];
+        return { kind: 'hold', project, ref: null, about: id ? { asset: id } : null, class: 'N', payload: { asset: id, path: at, ...(paths.length ? { paths } : {}), release: true, request: requestMeta(request) } };
+      };
+      // A file let go by its path is free when nothing else holds it.
+      const free = asset ? [asset] : store.assetsAt(filePath).filter((id) => !store.holdOf(id, null, (h, key) => key === `path:${filePath}`));
+      const others = new Set(free.flatMap((id) => [...filesOf(store, id).keys()]).filter((id) => !free.includes(id) && store.heldOf(id)));
+      return [letGo(asset, filePath), ...[...others].map((id) => letGo(id))];
     },
     check(input, request) {
       const { project, ...rest } = input ?? {};
@@ -1130,18 +1139,19 @@ export function openStore(file, {
         return append({ ...env, project, class: 'N', about: asset ? { asset } : undefined }, 'hold', { asset, path: filePath, hold });
       });
     },
-    ownerRelease(input, request) { return writeOwner([draftOf('release', input, request)])[0]; },
+    ownerRelease(input, request) { return writeOwner(draftsOf('release', input, request))[0]; },
     ownerHold(input, request) { return writeOwner([draftOf('hold', input, request)])[0]; },
-    holdOf(asset, filePath) {
+    // except(hold, key): the holds that do not count.
+    holdOf(asset, filePath, except = () => false) {
       const { all, paths, byAsset } = auth.holds;
       if (!all.size) return null;
       let h = null;
-      if (asset) for (const k of byAsset.get(asset) ?? []) h = mergeHolds(h, all.get(k).hold, { cap: false });
+      if (asset) for (const k of byAsset.get(asset) ?? []) if (!except(all.get(k), k)) h = mergeHolds(h, all.get(k).hold, { cap: false });
       if (paths.size) {
         const at = asset ? q.pathsOf.all(asset).map((r) => r.path) : [];
         for (const p of filePath ? [filePath, ...at] : at) {
           const v = paths.get(p);
-          if (v && !(asset && v.asset === asset)) h = mergeHolds(h, v.hold, { cap: false });
+          if (v && !(asset && v.asset === asset) && !except(v, `path:${p}`)) h = mergeHolds(h, v.hold, { cap: false });
         }
       }
       if (!asset && filePath && Array.isArray(h) && h.length > HOLD_RANGES) {
@@ -1154,6 +1164,13 @@ export function openStore(file, {
       }
       return capHold(h);
     },
+    // Holds each other file of the clip this one is of as this one is held, where it is not yet.
+    holdFilesOf(asset, project = null) {
+      return tx(() => holdsToAdd(store, asset).map((p) => { append({ ...DAEMON, project, class: 'N', about: { asset: p.asset } }, 'hold', p); return p.asset; }));
+    },
+    // Every file held now, in whole or in part, by the same holds heldOf goes by.
+    filesHeld: () => [...new Set([...auth.holds.byAsset.keys(), ...[...auth.holds.paths.keys()].flatMap((x) => store.assetsAt(x))])],
+    assetsAt: (filePath) => q.assetsAt.all(filePath ?? null).map((r) => r.asset),
     heldOf(asset) {
       if (heldMemo.at !== head) { heldMemo.at = head; heldMemo.of.clear(); }
       if (!heldMemo.of.has(asset)) {

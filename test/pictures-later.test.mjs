@@ -42,10 +42,10 @@ function film(name, clips) {
   const dataDir = tmpDir(name);
   const store = openStore(path.join(dataDir, 'cut0.db'));
   store.createProject(DAEMON, { id: 'film', title: 'Film' });
-  for (const [n, { file = true, type = 'video' } = {}] of clips) {
+  for (const [n, { file = true, type = 'video', long = 4 } = {}] of clips) {
     const p = path.join(dataDir, `clip_${n}.mov`);
     if (file === true) fs.writeFileSync(p, `clip ${n}`); else if (file) fs.copyFileSync(file, p);
-    store.recordAsset(E, 'film', { id: id(n), path: file ? p : `fcp://library/clip_${n}`, type, probe: { type, duration: 4, width: 640, height: 360, rate: '25' } });
+    store.recordAsset(E, 'film', { id: id(n), path: file ? p : `fcp://library/clip_${n}`, type, probe: { type, duration: long, width: 640, height: 360, rate: '25' } });
   }
   // Nothing else can be read of such a file: the other steps fail at once.
   const none = async () => { throw new Error('made up'); };
@@ -132,7 +132,8 @@ test('it starts when nothing else is to be done, one at a time, and takes its us
 
 test('the frames are looked at in lots, a hold that comes meanwhile is kept, and what is there is not done twice', async () => {
   const file = (await makeMedia(tmpDir('later-small'), ['late.mp4']))['late.mp4'];
-  const f = film('later-frames', [[1, { file }], [2, { file }]]);
+  // Two lengths: a hold on one file of a clip would be on the other too.
+  const f = film('later-frames', [[1, { file }], [2, { file, long: 9 }]]);
   const { store } = f;
   putPictureModel(f.dataDir);
   const see = (n, count) => store.atomic(() => store.observe(store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(n), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: count }, (_, t) => ({ t: t + 0.5, labels: [], people: 0, faces: 0 })) } }]));

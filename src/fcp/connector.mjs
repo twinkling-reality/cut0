@@ -772,6 +772,7 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
     if (!hashActor) hashActor = extractorActor('hash', 'sha256', `ffmpeg ${await toolVersion()}`);
     return hashActor;
   };
+  const takeIn = ingest?.takeIn ?? store.recordAsset;
   const ensureProject = () => { if (!store.getProject(project)) store.createProject(DAEMON, { id: project }); };
 
   // 1) Tie any played asset already ingested in another cut0 project (even if this was a backup read).
@@ -783,7 +784,7 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
     const localPath = store.assetPaths(cid).find((p) => p.path.startsWith('/') && !p.reference)?.path ?? null;
     if (!localPath) continue;
     ensureProject();
-    const rec = store.recordAsset(await getProbeActor(), project, {
+    const rec = await takeIn(await getProbeActor(), project, {
       id: cid, path: localPath, reference: false, type: existing.type, probe: probeOf(existing),
     });
     if (rec.added) {
@@ -830,7 +831,7 @@ async function ingestPlayedFiles({ store, project, dataDir, ingest, toIngest = [
       continue;
     }
     ensureProject();
-    const { asset, added } = store.recordAsset(await getProbeActor(), project, {
+    const { asset, added } = await takeIn(await getProbeActor(), project, {
       id: actualId, path: targetPath, reference: false, type: info.type, probe: probeOf(info),
     });
     if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await getHashActor(), actualId, full);

@@ -23,7 +23,7 @@ export async function everyRead(d, film) {
   const like = (re) => [...ids].filter((x) => re.test(x));
   const versions = [...like(/^b\d+$/), film.sequence];
   const scenes = like(/^sc\d+$/);
-  const assets = [film.a, film.b, film.song, film.sequence];
+  const assets = [film.a, film.b, film.song, film.sequence, ...(film.more ?? [])];
   const on = ['true', 'false'];
   const VALUES = {
     id: [...ids], project: ['film', 'other'], asset: assets, in: ['0', '1'], out: ['2', '3'], scene: scenes, part: scenes, a: versions, b: versions, version: versions,

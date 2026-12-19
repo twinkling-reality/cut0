@@ -40,6 +40,7 @@ import { createChecks, suggestionsOf } from './learning.mjs';
 import { boardCall, boardStep } from './reasons.mjs';
 import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { keepsOf } from './keeps.mjs';
@@ -111,6 +112,8 @@ const IDS_MOST = 120;
 
 // Two shorter forms of the media read, for a view that must not wait on everything found in every clip:
 //   index=1   every clip in one short row, up to INDEX_MOST at a time: its id, its shape and its day
+//             (by their places in `shapes` and `days`), and INDEX_BITS. A clip that is there in more files
+//             than one (copies.mjs) is one row, and `copies` has the ids of the others under its own
 //   ids=a,b   up to IDS_MOST clips by their ids, each as the whole read gives it, and no facets
 export function shortRows(rows) {
   const bits = Object.values(INDEX_BITS);
@@ -118,6 +121,22 @@ export function shortRows(rows) {
   const at = (table, key) => { if (!table.has(key)) table.set(key, table.size); return table.get(key); };
   const clips = rows.map((row) => [row.asset.id, at(tables.shapes, `${row.asset.width ?? 0} ${row.asset.height ?? 0}`), at(tables.days, row.day ?? null), bits.reduce((sum, is, i) => sum + (is(row) ? 2 ** i : 0), 0)]);
   return { bits: Object.keys(INDEX_BITS), shapes: [...tables.shapes.keys()].map((x) => x.split(' ').map(Number)), days: [...tables.days.keys()], clips };
+}
+
+// Media rows with each clip once: { rows, copies }. Of several files of one clip the one the owner named stands
+// for all, else the one with the best picture, and says what was found in any of them.
+export function oncePerClip(rows, { siblingsOf, canonicalOf }) {
+  const byId = new Map(rows.map((row) => [row.asset.id, row]));
+  const copies = {};
+  const first = (a, b) => !!b.owner_label - !!a.owner_label || (canonicalOf.get(b.asset.id) === b.asset.id) - (canonicalOf.get(a.asset.id) === a.asset.id);
+  const out = rows.flatMap((row) => {
+    const files = (siblingsOf.get(row.asset.id) ?? []).map((id) => byId.get(id)).filter(Boolean).sort(first);
+    if (files.length < 2) return [row];
+    if (files[0] !== row) return [];
+    copies[row.asset.id] = files.slice(1).map((f) => f.asset.id);
+    return [{ ...row, has: [...new Set(files.flatMap((f) => f.has))], film: row.film ?? files.find((f) => f.film)?.film ?? null }];
+  });
+  return { rows: out, copies };
 }
 
 // ingestWait(): why ingest waits now (its load or memory gate), or null. ingest: the daemon's, for what
@@ -422,7 +441,12 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     };
     if (q.get('index') === '1') {
       const far = Math.min(INDEX_MOST, Math.max(1, Number(q.get('limit') ?? INDEX_MOST) || INDEX_MOST));
-      return kept({ project, sources, total: rows.length, matching: hits.length, offset, limit: far, ...shortRows(hits.slice(offset, offset + far)) });
+      const { rows: clips, copies } = oncePerClip(hits, copyIndexOf(store, project));
+      const part = clips.slice(offset, offset + far);
+      return kept({
+        project, sources, total: rows.length - (hits.length - clips.length), matching: clips.length, offset, limit: far, ...shortRows(part),
+        copies: Object.fromEntries(part.filter((row) => copies[row.asset.id]).map((row) => [row.asset.id, copies[row.asset.id]])),
+      });
     }
     if (only) return { project, sources, total: rows.length, matching: hits.length, assets: hits.map((row) => clipOf(row, project)) };
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.

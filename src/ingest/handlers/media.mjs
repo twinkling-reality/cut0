@@ -105,7 +105,7 @@ export function createMediaHandlers(ctx) {
         const { id, full, known, split } = await resolveAsset(store, real, sampled, { project: job.project });
         if (split && store.assetPaths(id, job.project).some((p) => p.path === real)) continue;
         const info = await inspect(real, 'path', { id });
-        const { asset, added: isNew } = store.recordAsset(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
+        const { asset, added: isNew } = await ctx.takeIn(probe, job.project, { id, path: real, reference, type: info.type, probe: probeOf(info) });
         if (split) log(`scan: two files share content id ${sampled} but not their bytes: ${id} is its own asset`);
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
         if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }

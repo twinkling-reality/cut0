@@ -9,6 +9,8 @@
 //
 // The link is looked at once more over the whole clip before anything is carried, when both are measured
 // from end to end. When that says no, the link is undone and every step does its own work.
+//
+import fs from 'node:fs';
 import { alikeAtAll, glance, later, lookAt, mayBe } from '../../copy-look.mjs';
 import { partDone } from '../../heavy/job.mjs';
 import { seconds } from '../../time.mjs';
@@ -22,15 +24,20 @@ const CARRIED = ['sound', 'speech', 'vision', 'faces', 'faces-reid', 'music', 's
 const PICTURES = new Set(['vision', 'faces', 'faces-reid', 'vlm', 'visual-embed']);
 const SEEN_AT = 768; // pixels of the long side the sharpest of them looks at
 const SOUNDS = new Set(['sound', 'speech', 'music']); // steps that hear only: their times go by the sound
+// For one new clip: the clips of its length and shape whose small picture is held against its own, the nearest
+// in length first, and how many of those that are alike at all are looked at from place to place.
+const MOST_GLANCES = 60;
 const MOST_LOOKS = 12;
-const GLANCES = 400;
+const NEAR = 0.05; // seconds: within it the newer clip goes first
+const GLANCES = 5000; // clips whose one small picture (5 KB) is kept in memory: a start looks at all of a film once
 
 const long = (a) => Math.max(a?.width ?? 0, a?.height ?? 0);
 const exactly = (a) => { try { return seconds(a.duration_exact ?? a.duration).toNumber(); } catch { return Number(a.duration) || 0; } };
 const soundOf = (a) => (a.sound && a.sound_status !== 'no decoder' && a.media?.sound_status !== 'no decoder' ? a.sound.stream ?? 0 : null);
 
 export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
-  const { store, sourceFile, localFile, log } = ctx;
+  const { store, sourceFile, localFile, ownFile, log } = ctx;
+  ctx.takeIn = takeIn;
   ctx.candidates = candidates;
   ctx.waitForSource = waitForSource;
   ctx.carry = carry;
@@ -47,21 +54,28 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     return { link, source: store.getAsset(link.of) };
   }
 
+  // Where a clip can be read. One that he holds back also while its folder is out of the film: a file of it that
+  // comes in is held with it.
+  const fileOfClip = (project, id) => localFile(project, id)
+    ?? (store.heldOf(id) ? store.assetPaths(id, null, { ever: true }).map((p) => p.path).find((f) => f.startsWith('/') && ownFile(f) && fs.existsSync(f)) : null) ?? null;
   const clipOf = (asset) => ({ duration: exactly(asset), rate: asset.rate, width: asset.width, height: asset.height });
-  function candidates(project, asset) {
-    if (asset?.type !== 'video' || store.heldOf(asset.id)) return [];
+  // Clips of the film taken in before this one that have its length and shape: every held one, and those
+  // of the others that are no copies themselves. None for a file that is held with the clip it is linked to.
+  function candidates(project, asset, held = false) {
+    if (asset?.type !== 'video' || (store.heldOf(asset.id) && linkOf(project, asset.id)?.of)) return [];
     const mine = clipOf(asset);
     if (!(mine.duration > 0)) return [];
     const at = store.db.prepare('SELECT min(event) AS e FROM asset_paths WHERE project = ? AND asset = ?');
     const born = at.get(project, asset.id)?.e ?? Infinity;
-    return store.listAssets(project, { type: 'video' })
-      .filter((a) => a.id !== asset.id && mayBe(mine, clipOf(a)) && !store.heldOf(a.id) && !linkOf(project, a.id)?.of && localFile(project, a.id))
-      .map((a) => ({ asset: a, born: at.get(project, a.id)?.e ?? 0 }))
+    const all = (held ? store.filesHeld().filter((id) => store.assetPaths(id, null, { ever: true }).some((p) => p.project === project)).map((id) => store.getAsset(id)).filter((a) => a?.type === 'video') : store.listAssets(project, { type: 'video' }))
+      .filter((a) => a.id !== asset.id && mayBe(mine, clipOf(a)) && (store.heldOf(a.id) || !linkOf(project, a.id)?.of) && fileOfClip(project, a.id))
+      .map((a) => ({ asset: a, held: !!store.heldOf(a.id), off: Math.round(Math.abs(exactly(a) - mine.duration) / NEAR), born: at.get(project, a.id)?.e ?? 0 }))
       .filter((c) => c.born < born)
-      .sort((x, y) => y.born - x.born).slice(0, MOST_LOOKS).map((c) => c.asset);
+      .sort((x, y) => y.held - x.held || x.off - y.off || y.born - x.born);
+    return all.slice(0, Math.max(MOST_GLANCES, all.filter((c) => c.held).length)).map((c) => c.asset);
   }
 
-  const input = (project, asset) => ({ ...clipOf(asset), file: sourceFile(project, asset.id), stream: asset.plan?.video ?? 0, sound: soundOf(asset) });
+  const input = (project, asset, file = null) => ({ ...clipOf(asset), file: file ?? fileOfClip(project, asset.id) ?? sourceFile(project, asset.id), stream: asset.plan?.video ?? 0, sound: soundOf(asset) });
   async function glanceOf(project, asset) {
     const key = asset.id;
     if (!glances.has(key)) {
@@ -80,26 +94,50 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
       return { status: 'skipped', note: 'it could not be looked at for being a copy: it is analysed on its own' };
     }
   }
+  // Looks at a file beside each of these clips, until one is the same recording: { found, looked }.
+  async function beside(project, asset, others, file = null) {
+    const looked = [];
+    let looks = 0;
+    const mine = file ? await glance(input(project, asset, file)) : await glanceOf(project, asset);
+    for (const other of others) {
+      if (!alikeAtAll(mine, await glanceOf(project, other).catch(() => null))) { looked.push({ asset: other.id, same: false }); continue; }
+      if (looks >= MOST_LOOKS && !store.heldOf(other.id)) continue;
+      looks += 1;
+      const seen = await sideBySide(input(project, other), input(project, asset, file));
+      partDone();
+      looked.push({ asset: other.id, same: seen.same, pictures: seen.pictures, sound: seen.sound });
+      if (seen.same) return { found: { other, seen }, looked };
+    }
+    return { found: null, looked };
+  }
+  const keep = (project, asset, { found, looked }) => store.observe(store.startRun(actor(), project, { asset: asset.id, params: { clips: looked.length } }), [{
+    name: 'copy.of',
+    value: found ? { of: found.other.id, offset_s: found.seen.offset_s, sound_offset_s: found.seen.sound_offset_s, by: byOf(found.seen), numbers: found.seen.numbers, looked } : { of: null, looked },
+  }]);
+
+  async function takeIn(env, project, file) {
+    let said = null;
+    const asset = { ...file.probe, id: file.id, type: file.type };
+    const held = store.hasHolds() && store.heldOf(file.id) !== true ? candidates(project, asset, true) : [];
+    if (held.length) {
+      try { said = await beside(project, asset, held, file.path); } catch (e) { log(`a new file could not be looked at beside what is held: ${String(e?.message ?? e).split('\n')[0]}`); }
+    }
+    return store.atomic(() => {
+      const written = store.recordAsset(env, project, file);
+      if (said?.found) keep(project, asset, said);
+      return written;
+    });
+  }
+
   async function look(job) {
     const asset = store.getAsset(job.ref);
     const others = candidates(job.project, asset);
-    const looked = [];
-    let found = null;
-    const mine = others.length ? await glanceOf(job.project, asset) : null;
-    for (const other of others) {
-      if (store.heldOf(other.id) || store.heldOf(asset.id)) continue;
-      if (!alikeAtAll(mine, await glanceOf(job.project, other).catch(() => null))) { looked.push({ asset: other.id, same: false }); continue; }
-      const seen = await sideBySide(input(job.project, other), input(job.project, asset));
-      partDone();
-      looked.push({ asset: other.id, same: seen.same, pictures: seen.pictures, sound: seen.sound });
-      if (seen.same) { found = { other, seen }; break; }
-    }
-    if (!looked.length) return { status: 'skipped', note: 'no clip of its length and shape is here' };
-    const run = store.startRun(actor(), job.project, { asset: asset.id, params: { clips: looked.length } });
-    store.observe(run, [{
-      name: 'copy.of',
-      value: found ? { of: found.other.id, offset_s: found.seen.offset_s, sound_offset_s: found.seen.sound_offset_s, by: byOf(found.seen), numbers: found.seen.numbers, looked } : { of: null, looked },
-    }]);
+    if (!others.length) return { status: 'skipped', note: 'no clip of its length and shape is here' };
+    const before = new Set(store.filesHeld());
+    const { found, looked } = await beside(job.project, asset, others);
+    keep(job.project, asset, { found, looked });
+    for (const id of store.filesHeld()) if (!before.has(id)) ctx.holdChanged(id);
+    if (found && store.heldOf(asset.id)) return { note: 'another file of a clip that is held back: held with it' };
     // Where both are measured from end to end already, the later look is now, not when something is carried.
     const link = found && sourceFor(job.project, asset.id);
     if (link && [found.other, asset].every((a) => contours(job.project, a.id).motion) && !stands(job.project, asset, link)) return { note: `looked like ${found.other.id}, and parts ways with it further on: not a copy` };

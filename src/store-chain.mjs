@@ -423,7 +423,8 @@ export function holdIndex() {
 }
 
 // The keys a hold event names: a release by asset clears every hold placed with that asset and the
-export const holdKeys = (p) => [p.asset ? `asset:${p.asset}` : null, p.path ? `path:${p.path}` : null, ...(p.paths ?? []).map((x) => `path:${x}`)].filter(Boolean);
+// holds on the paths it was recorded at when it was released (paths, written into the event). A hold taken
+export const holdKeys = (p) => [p.asset ? (p.copy_of ? `copy:${p.asset}:${p.copy_of}` : `asset:${p.asset}`) : null, p.path ? `path:${p.path}` : null, ...(p.paths ?? []).map((x) => `path:${x}`)].filter(Boolean);
 
 // One hold event applied to the holds now.
 export function applyHold(ix, p, ev) {
@@ -433,7 +434,7 @@ export function applyHold(ix, p, ev) {
   }
   for (const key of holdKeys(p)) {
     const old = ix.all.get(key);
-    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, hold: mergeHolds(old ? old.hold : null, p.hold, { cap: false }), event: ev.id, actor: ev.actor });
+    ix.put(key, { asset: p.asset ?? null, path: p.path ?? null, copy_of: p.copy_of ?? null, hold: mergeHolds(old ? old.hold : null, p.hold, { cap: false }), event: ev.id, actor: ev.actor });
   }
 }
 

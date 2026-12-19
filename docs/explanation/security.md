@@ -237,6 +237,16 @@ file is recorded too keeps its hold, which still holds every file recorded there
 clears the hold on that path. After either, the file, or each file recorded at that path, is
 analysed again under what is still held.
 
+A hold is on the clip. Every file that cut0 tells to be the same clip
+([The same clip in another file](../how-to/ingest-footage.md#the-same-clip-in-another-file)) is held with it,
+by a `hold` event of cut0's own that names the file it comes from (`copy_of`), in the same write that holds
+the first one or links the two. A held range is moved to the moment the other file shows it, with a tenth of
+a second more on each side. A release of any of these files is written for all of them. A new file of the
+length and shape of a held clip is looked at beside it before it is written down, so it is held from the
+moment it is there. This needs the held clip's file: while that is away, a new file of it is told to be one
+only once its own loudness and movement are measured, and is held from then on. When a link is undone, both
+files stay held until each is released.
+
 ## Served files
 
 Posts read only inside the folders cut0 serves: ingested folders and folders named with

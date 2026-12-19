@@ -198,8 +198,8 @@ A link is made only when the movement says yes and nothing says no. Where little
 say yes too; sound alone is never enough, because one song lies under many clips. Not linked: another take,
 a trimmed file, one at another speed, one with a title burnt in or with other sound, and a clip in which
 nothing moves, because nothing in its pictures tells one recording from the next. Two steps look at the
-picture again when the first file is smaller than what they read. A clip you hold back passes on nothing,
-and nothing is written to it from another.
+picture again when the first file is smaller than what they read. The library shows the clip once, and says
+how many copies of it there are.
 
 Clips taken in before cut0 did this are looked at once, after the next start and when nothing else
 is waiting: those with a clip of the same length beside them. Their analysis stays as it is.
@@ -227,3 +227,6 @@ These are options of `cut0 serve`:
 A hold is the owner's: the `hold` action on a file or a range of it, and `release` to end it
 ([Owner actions](../reference/owner-actions.md)). The board has no control for either yet. A held file
 is not analysed, and nothing about it reaches an agent. See [The owner, agents and privacy](../explanation/security.md#holds).
+
+You hold the clip, not the file: every other file of it is held too, also one that is taken in later, and
+letting one of them go lets all of them go. The library says "Held back" with the facts of the clip.

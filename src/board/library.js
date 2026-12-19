@@ -72,7 +72,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   L = {
     api, project, title, film, goPart, closed,
     clips: [], byId: new Map(), total: 0, needs: new Map(), told: false, sum: null, people: [], said: '',
-    open: 'seen', narrow: {}, seen: [], sound: null, best: null, copies: null, delivery: null,
+    open: 'seen', narrow: {}, seen: [], sound: null, best: null, delivery: null,
     list: [], chosen: 0, focus: 'grid', gcur: null, rowAt: new Map(), unfolded: null,
     q: '', results: null, rchosen: 0, searching: false,
     records: new Map(), moment: 0, renaming: null, posters: new Map(),
@@ -87,17 +87,20 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   addEventListener('resize', draw);
   draw();
   try {
+    const other = new Map();
     const index = (offset) => api.read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', index: '1', offset: String(offset) })}`);
     const first = await index(0);
-    let clips = clipsIn(first);
+    let clips = clipsIn(first, other);
     while (L === me && clips.length < (first?.matching ?? 0)) {
-      const next = clipsIn(await index(clips.length));
+      const next = clipsIn(await index(clips.length), other);
       if (!next.length) break;
       clips = clips.concat(next);
     }
     if (L !== me) return;
     me.clips = clips;
     me.byId = new Map(clips.map((c) => [c.id, c]));
+    // Another file of a clip is found by its own id and shown as the clip.
+    for (const c of clips) for (const id of other.get(c.id) ?? []) me.byId.set(id, c);
     me.total = first?.total ?? clips.length;
     refilter();
     // The first clips drawn are drawn whole.
@@ -116,20 +119,16 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   if (L !== me) return;
   draw();
   // The best unused moments (ledger.mjs, view unused: scored 4 or 5, in no version), each clip at its
+  // first and strongest one; the lines said to the camera and in
   // the background (speech-meta.mjs, timings only). A read refused or missing leaves its group out.
-  const [best, copies, spoken] = await Promise.all([
+  const [best, spoken] = await Promise.all([
     api.read(`/api/board/ledger?${new URLSearchParams({ project, view: 'unused', limit: '500', fields: 'asset,peak_s' })}`).catch(() => null),
-    api.read(`/api/board/copies?${new URLSearchParams({ project })}`).catch(() => null),
     api.read(`/api/board/speech-meta?${new URLSearchParams({ project, clips: '1' })}`).catch(() => null),
   ]);
   if (L !== me) return;
   if (Array.isArray(best?.unused_moments)) {
     me.best = new Map();
     for (const m of best.unused_moments) if (typeof m?.asset === 'string' && Number.isFinite(Number(m.peak_s)) && !me.best.has(m.asset)) me.best.set(m.asset, Number(m.peak_s));
-  }
-  if (Array.isArray(copies?.groups)) {
-    me.copies = new Map();
-    for (const g of copies.groups) for (const x of g.copies ?? []) if (typeof x?.asset === 'string') me.copies.set(x.asset, (g.copies ?? []).length - 1);
   }
   // Both rows only when the read answers and names at least one clip between them.
   const { to_camera: camera = [], background = [] } = spoken?.clips ?? {};
@@ -169,13 +168,15 @@ const styled = () => sheet('library');
 
 // The clips of a read of short rows: each with its shape and its day, what was found in it, and
 // whether the film uses it and whether it has a name better than its file's.
-function clipsIn(r) {
+// files: each clip's other files are put in it, by the id of the one that is shown.
+function clipsIn(r, files) {
+  for (const [id, more] of Object.entries(r?.copies ?? {})) files.set(id, more);
   const names = Array.isArray(r?.bits) ? r.bits : [];
   const sets = new Map();
   const setOf = (bits) => { if (!sets.has(bits)) sets.set(bits, names.filter((_, i) => (bits >> i) & 1)); return sets.get(bits); };
   return (Array.isArray(r?.clips) ? r.clips : []).map(([id, shape, day, bits]) => {
     const found = setOf(bits);
-    return { id, width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), told: false };
+    return { id, files: [id, ...files.get(id) ?? []], width: r.shapes[shape]?.[0], height: r.shapes[shape]?.[1], day: r.days[day], has: found, used: found.includes('used'), labeled: found.includes('labeled'), told: false };
   });
 }
 // What is shown of a clip beyond its place in the list (its name, its length, its pictures) is asked when
@@ -290,7 +291,7 @@ function groupsOf() {
       { key: 'with', text: 'With speech', count: count('said', (c) => has(c, 'speech.text')), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
       { key: 'without', text: 'Without speech', count: count('said', (c) => !has(c, 'speech.text')), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: (c) => !has(c, 'speech.text') }) },
       // Said to the camera, and in the background (speech-meta.mjs: timings only, no words).
-      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: count('said', (c) => L.delivery[key].has(c.id)), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
+      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: count('said', (c) => inAny(c, L.delivery[key])), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
     ],
   });
   // SOUND: music heard, from the sound search. Listed only once it can narrow (or to say it is not
@@ -299,7 +300,7 @@ function groupsOf() {
   if (soundEmpty || L.sound?.size) {
     groups.push({
       key: 'sound', title: 'Sound', empty: soundEmpty,
-      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: L.sound.size, on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
+      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: L.clips.filter((c) => inAny(c, L.sound)).length, on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
     });
   }
   // TAKEN: by day, in date order, for the clips whose date taken cut0 read (a clip's day in the
@@ -319,13 +320,15 @@ function groupsOf() {
     rows: [
       { key: 'used', text: 'Used', count: count('film', usedOf), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
       { key: 'unused', text: 'Not used', count: count('film', (c) => !usedOf(c)), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
-      ...(best ? [{ key: 'best', text: 'Best unused', count: count('film', (c) => best.has(c.id)), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
+      ...(best ? [{ key: 'best', text: 'Best unused', count: count('film', (c) => inAny(c, best)), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
     ],
   });
   return groups;
 }
+// Whether one of a clip's files is among these.
+const inAny = (c, ids) => c.files.some((id) => ids.has(id));
 function keep(c, except = null) {
-  return Object.entries(L.narrow).every(([k, v]) => k === except || !v || (v.ids ? v.ids.has(c.id) : v.test(c)));
+  return Object.entries(L.narrow).every(([k, v]) => k === except || !v || (v.ids ? inAny(c, v.ids) : v.test(c)));
 }
 function refilter() {
   const was = L.list[L.chosen]?.id;
@@ -747,9 +750,12 @@ async function runSearch(q) {
       for (const g of r?.groups ?? []) {
         const id = g.asset?.id;
         if (!id) continue;
-        me.results.rows.push({ clip: me.byId.get(id) ?? { ...g.asset, told: true }, m: g.moments?.[0] ?? null });
+        const clip = me.byId.get(id) ?? { ...g.asset, told: true, files: [id] };
+        // Found in two files of one clip: it is one result, where it was found first.
+        if (me.results.rows.some((x) => x.clip === clip)) { me.results.twice = (me.results.twice ?? 0) + 1; continue; }
+        me.results.rows.push({ clip, m: g.moments?.[0] ?? null });
       }
-      me.results.total = r?.assets ?? me.results.rows.length;
+      me.results.total = r?.assets == null ? me.results.rows.length : r.assets - (me.results.twice ?? 0);
       draw();
       if (!r?.groups?.length || offset + PAGE >= (r.assets ?? 0)) break;
     }
@@ -916,8 +922,11 @@ function rowsOf(c, rec) {
   if (tDay) rows.push(['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken']);
   const uses = (rec?.film ?? c.film)?.uses ?? [];
   if (uses.length) rows.push(['Used in', usesOf(uses), null, 'used']);
-  const others = L.copies?.get(c.id) ?? 0;
-  if (others > 0) rows.push(['Copies', `${plural(others, 'other copy', 'other copies')}`, null, 'copies']);
+  const others = c.files.length - 1;
+  const also = others > 0 ? [['Also', plural(others, 'copy', 'copies'), null, 'copies']] : [];
+  const held = rec?.hold === true ? 'The whole clip' : Array.isArray(rec?.hold) ? rec.hold.map(([a, b]) => `${time(a)} to ${time(Math.ceil(b))}`).join(', ') : null;
+  if (held) rows.splice(1, 0, ['Held back', held, null, 'held'], ...also);
+  else rows.push(...also);
   return rows;
 }
 // The parts a clip is used in, by the main screen's names, each once, in film order.

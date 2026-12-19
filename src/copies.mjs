@@ -110,7 +110,7 @@ function loadSampledEmbeddings(db, project, candidateIds) {
   try {
     const ids = [...candidateIds];
     const placeholders = ids.map(() => '?').join(',');
-    rows = db.prepare(`SELECT asset, t, vec FROM visual_embeddings WHERE project = ? AND asset IN (${placeholders}) ORDER BY asset, t`).all(project, ...ids);
+    rows = db.prepare(`SELECT asset, t, vec FROM main.visual_embeddings WHERE project = ? AND asset IN (${placeholders}) ORDER BY asset, t`).all(project, ...ids);
   } catch {
     return map;
   }
@@ -217,7 +217,7 @@ function loadContours(db, project, obsName, candidateIds, durations) {
   const ids = [...candidateIds];
   const placeholders = ids.map(() => '?').join(',');
   const rows = db.prepare(`
-    SELECT asset, value FROM observations
+    SELECT asset, value FROM main.observations
     WHERE project = ? AND name = ? AND asset IN (${placeholders})
     ORDER BY event DESC
   `).all(project, obsName, ...ids);
@@ -243,10 +243,12 @@ function loadContours(db, project, obsName, candidateIds, durations) {
   return map;
 }
 
-function looksOf(db, project) {
+// The newest look at each clip of a film (copy.of), or at one of these.
+function looksOf(db, project, ids = null) {
   const seen = new Set();
   const out = [];
-  for (const r of db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'copy.of' ORDER BY event DESC").all(project)) {
+  for (const r of db.prepare(`SELECT asset, value FROM main.observations WHERE project = ? AND name = 'copy.of'
+    ${ids ? `AND asset IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY event DESC`).all(project, ...ids ?? [])) {
     if (seen.has(r.asset)) continue;
     seen.add(r.asset);
     try { out.push({ asset: r.asset, value: JSON.parse(r.value) }); } catch { /* ignore */ }
@@ -254,10 +256,14 @@ function looksOf(db, project) {
   return out;
 }
 
-function readCopyIndex(store, project) {
-  const db = store.db;
-  const firstPath = store.assetFirstPaths(project);
-  const videos = store.listAssets(project).filter((a) => {
+// The videos of a film that are files of their own. out: with those of a folder taken out of it
+// (clips-out.mjs). among: only these of them.
+function videosOf(store, project, { out = false, among = null } = {}) {
+  const firstPath = new Map();
+  const places = `SELECT asset, path FROM ${out ? 'main.' : ''}asset_paths WHERE project = ? ${among ? `AND asset IN (${among.map(() => '?').join(',')})` : ''} ORDER BY event`;
+  for (const r of store.db.prepare(places).all(project, ...among ?? [])) if (!firstPath.has(r.asset)) firstPath.set(r.asset, r.path);
+  return [...firstPath.keys()].map((id) => store.getAsset(id)).filter((a) => {
+    if (!a) return false;
     if (a.type !== 'video') return false;
     if (a.source === 'board' || a.source === 'fcp-library') return false;
     const fp = firstPath.get(a.id) ?? '';
@@ -276,7 +282,13 @@ function readCopyIndex(store, project) {
       quality: qualityScore(a),
     };
   });
+}
 
+// Which of these videos are copies of one another, pair by pair: [{ a, b, similarity, method }]. only: the
+// pairs of this one. What is kept of them is read from the tables themselves, so of those that are out too.
+function linksAmong(store, project, videos, only = null) {
+  const db = store.db;
+  const about = (x, y) => !only || x === only || y === only;
   // Step 1: fast candidate pair filter by exact hash OR duration+aspect proximity.
   const pairCandidates = [];
   const needFeatureIds = new Set();
@@ -296,18 +308,19 @@ function readCopyIndex(store, project) {
   // What the look at two clips said, when the newer came in: a yes links them, a no is not asked again. Where
   // it could say neither (nothing moved at the places it looked at), what is kept of both clips is asked.
   const known = new Map(videos.map((v) => [v.id, v]));
-  for (const { asset, value } of looksOf(db, project)) {
+  for (const { asset, value } of looksOf(db, project, only ? videos.map((v) => v.id) : null)) {
     if (!known.has(asset)) continue;
     for (const x of value.looked ?? []) {
       if (!known.has(x.asset)) continue;
       const open = ['nothing', 'unsure'].includes(x.pictures) && x.sound !== 'other';
       if (!open) seenPair.add(pairOf(asset, x.asset));
-      if (value.of === x.asset) confirmedEdges.push({ a: value.of, b: asset, similarity: value.numbers?.looks ?? 1, method: (value.by ?? ['pictures']).join('+') });
+      if (value.of === x.asset && about(asset, x.asset)) confirmedEdges.push({ a: value.of, b: asset, similarity: value.numbers?.looks ?? 1, method: (value.by ?? ['pictures']).join('+') });
     }
   }
   for (const g of byHash.values()) {
     for (let i = 0; i < g.length; i++) {
       for (let j = i + 1; j < g.length; j++) {
+        if (!about(g[i].id, g[j].id)) continue;
         seenPair.add(pairOf(g[i].id, g[j].id));
         confirmedEdges.push({ a: g[i].id, b: g[j].id, similarity: 1, method: 'sha256' });
       }
@@ -322,6 +335,7 @@ function readCopyIndex(store, project) {
       const b = byDur[j];
       const tol = Math.min(0.25, Math.max(0.10, 0.005 * a.duration));
       if (b.duration - a.duration > tol) break;
+      if (!about(a.id, b.id)) continue;
       if (a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0) {
         const ra = a.w / a.h;
         const rb = b.w / b.h;
@@ -368,6 +382,32 @@ function readCopyIndex(store, project) {
       });
     }
   }
+
+  return confirmedEdges;
+}
+
+// The other files that are linked to this one itself, each with how much later it shows the same: the least
+// and the most it may be, since its pictures and its sound can be a frame or two apart. Those that are out of
+// the film are with them. among: only these.
+export function linkedTo(store, project, asset, among = null) {
+  const videos = videosOf(store, project, { out: true, among: among && [...new Set([asset, ...among])] });
+  if (videos.length < 2 || !videos.some((v) => v.id === asset)) return [];
+  const look = (id) => looksOf(store.db, project, [id])[0]?.value;
+  return linksAmong(store, project, videos, asset).map(({ a, b }) => {
+    const other = a === asset ? b : a;
+    const [mine, its] = [look(asset), look(other)];
+    const [on, way] = its?.of === asset ? [its, 1] : mine?.of === other ? [mine, -1] : [{}, 1];
+    const by = [on.offset_s ?? 0, on.sound_offset_s ?? on.offset_s ?? 0].map((x) => x * way);
+    return { asset: other, later: [Math.min(...by), Math.max(...by)] };
+  });
+}
+
+// Every pair of linked files of a film, those that are out of it with them: [[one, other]].
+export const pairsOf = (store, project) => linksAmong(store, project, videosOf(store, project, { out: true })).map(({ a, b }) => [a, b]);
+
+function readCopyIndex(store, project) {
+  const videos = videosOf(store, project);
+  const confirmedEdges = linksAmong(store, project, videos);
 
   // Step 3: union-find into connected copy groups; pick best copy as canonical.
   const parent = new Map();

@@ -21,7 +21,7 @@ with it (422, field `class`): nothing marked private is stored as shared.
 | `answer`, `comment` | An answer to a post, or a comment on one. |
 | `confirm` | Confirm an answer a lane relayed from chat, as the owner's own answer with the same words. |
 | `setting` | A project setting (below). |
-| `hold`, `release` | Hold a file or a range, or release it. A release by asset clears every hold on that file. |
+| `hold`, `release` | Hold a file or a range, or release it. Both go for every file of the same clip: a hold on one is on all, and a release by asset clears every hold on each, as one signed event per file. |
 | `tag`, `untag` | Add or remove an owner tag on a media asset in a project: `{"op": "tag", "project", "asset", "tag"}` (reserved tags include `"favourite"` and `"reject"`, plus any custom mark up to 64 characters). |
 | `note` | Pin a note at a timecode of a sequence: `{"op": "note", "project", "sequence", "t", "text", "class"?}`. Stores a time-anchored `note` precedent starting at `status: "open"` (until a subsequent version/export declares `answers_notes: [noteId, ...]`) and returns the resolved clip, source range, row, scene, and version in `resolution` on finish. |
 | `note_status`, `note_verify`, `note_reopen` | Update the owner lifecycle state of a note precedent (`note_verify`: mark answered note verified; `note_reopen`: reopen an answered note to `status: "open"` with optional `reason` until a newer version/export answers it again; `note_status`: explicit `{project, note, status: "open" \| "answered", version?, verified?, reason?}`). Owner-only. |
