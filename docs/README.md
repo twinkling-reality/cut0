@@ -10,6 +10,10 @@ a design.
 
 ## How-to guides
 
+- [Check what this Mac needs](how-to/check-your-mac.md): one command that lists what is there, what
+  is missing and the step that fixes it.
+- [Start cut0 at login](how-to/start-at-login.md): install it as a service, see whether it runs,
+  undo it.
 - [Connect an agent](how-to/connect-an-agent.md): lane tokens, scopes, budgets and the MCP
   configuration for Claude Code.
 - [Ingest footage](how-to/ingest-footage.md): add a folder, skip folders, queue failed jobs again,

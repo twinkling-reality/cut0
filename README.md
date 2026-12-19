@@ -42,6 +42,8 @@ footage, frames or file paths.
 - Node.js 24 or later. cut0 uses only Node's built-in modules: there is nothing to install.
 - `ffmpeg` and `ffprobe` on your `PATH`.
 
+`node bin/cut0.mjs doctor` lists what this Mac has and lacks, with the step that fixes each.
+
 ## Quick start
 
 ```sh

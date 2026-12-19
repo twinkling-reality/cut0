@@ -6,8 +6,9 @@ node bin/cut0.mjs <command> [options]
 
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
-Every command but `serve`, `demo`, `board-link` and `passkeys` talks to the daemon at `--api` (by default
-`http://127.0.0.1:4756`, or `CUT0_API`) with the token in `CUT0_LANE_TOKEN` or `--token`.
+Every command but `serve`, `demo`, `doctor`, `service`, `board-link`, `passkeys` and `listen-check`
+talks to the daemon at `--api` (by default `http://127.0.0.1:4756`, or `CUT0_API`) with the token in
+`CUT0_LANE_TOKEN` or `--token`.
 `token`, `connect`, `disconnect`, `backup`, `import-board` and `import-fcp` use the lead's token from
 `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data` next to the
 repository. `--json` prints the daemon's reply as JSON.
@@ -18,7 +19,7 @@ repository. `--json` prints the daemon's reply as JSON.
 | --- | --- |
 | 0 | Done. |
 | 2 | Refused: the message says what to fix. |
-| 1 | The daemon could not be reached, or failed. |
+| 1 | The daemon could not be reached, or failed. For `doctor`: something stops cut0 from starting. |
 
 ## serve
 
@@ -70,6 +71,64 @@ the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the
 extractor across repeated fresh demo runs without recompiling. Refuses reserved ports (`4756`,
 `4777`, `4793`) and refuses existing non-empty `--data`, `<data>-keys` (or `--keys`) or
 `<data>-footage` folders with exit code 2.
+
+## doctor
+
+```sh
+cut0 doctor [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--separate-device mps|cpu] [--agent <program>] [--claude-projects <dir>] [--agents <dir>] [--json]
+```
+
+Lists what this Mac has and lacks for cut0, each with the step that fixes it. It needs no daemon,
+changes nothing and fetches nothing. The options mean what they mean for `serve`: give it the ones
+you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops cut0 from starting, 1 when something does, 2
+for an option it cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
+
+`--json` prints `{ok, line, stops, counts, data, keys, port, checks}`:
+
+- `ok`: whether nothing stops the start; `stops`: the ids of the checks that do.
+- `counts`: how many checks are `ready`, `missing` and `not_needed`.
+- `data`, `keys`, `port`: the folders and the port that were looked at. `keys` and `port` are left
+  out on a Node that is too old, where only Node is checked and `skipped` says so.
+- `checks`: each with `id`, `name`, `feature` (null for what cut0 needs to start), `required`,
+  `state` (`ready`, `missing` or `not_needed`), `line`, and `fix` (null when ready). The port's
+  check also has `found` (`free`, `cut0` or `other`). `timed_out` is true on a check that ran out of
+  time.
+
+The signed-in owner reads the same list from a running daemon: `GET /api/board/doctor`
+([HTTP API](http-api.md)).
+
+## service
+
+```sh
+cut0 service install [--data <dir>] [--port 4756] [the options of serve]
+cut0 service uninstall
+cut0 service status [--port 4756] [--json]
+```
+
+Installs cut0 as a launch agent of yours, so it starts at login and starts again if it stops. See
+[Start cut0 at login](../how-to/start-at-login.md).
+
+`install` writes one file, `cut0.daemon.plist`, and asks launchd to load it. The file runs `node
+bin/cut0.mjs serve` with the port, the data folder and the options given, all as absolute paths, at
+nice 10 and with umask 077 as `scripts/dev.zsh` does, and its output goes to `daemon.log` in the
+data folder. A `node` from Homebrew is named by the link that stays across its upgrades. Of the
+environment the file holds a `PATH` made of the folders `node` and the tools cut0 calls were found
+in and the system's own, and `CUT0_PYTHON`, `CUT0_EXTRACT_CACHE` and `CLAUDE_CONFIG_DIR` when they
+are set. It never holds a key or a token. `--accept-log` and `--verify-full` are refused.
+
+`uninstall` stops cut0 and removes that file, and only when cut0 wrote it. `status` says whether it
+is installed, loaded and running, and whether cut0 answers on its port; `--json` prints
+`{installed, file, foreign, loaded, running, pid, gone, port, data, answering}`, where `foreign`
+means a file of that name cut0 did not write and `gone` is the program it starts that is no longer
+there, or null.
+
+| Option | Meaning |
+| --- | --- |
+| `--agents <dir>` | The folder the file goes in, `~/Library/LaunchAgents` by default. |
+| `--loader <program>` | The program that loads it, called as `launchctl` is, `/bin/launchctl` by default. |
+
+Exit codes: 0 done, 2 refused with nothing written, 1 when the file was written or removed but
+launchd did not do its part.
 
 ## listen-check
 

@@ -16,7 +16,8 @@ This needs the lead's token, which the command reads from the data folder.
 
 ## Restore a backup
 
-1. Stop the daemon: `zsh scripts/dev.zsh stop`.
+1. Stop the daemon: `zsh scripts/dev.zsh stop`, or `node bin/cut0.mjs service uninstall` when it is
+   installed to [start at login](start-at-login.md), which would start it again.
 2. Put the backup in place of `cut0.db` in the data folder.
 3. Start with `--accept-log`, since the log head kept in the key folder is newer than the backup:
 

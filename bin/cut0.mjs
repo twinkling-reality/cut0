@@ -2,10 +2,10 @@
 // cut0 on the command line: start the daemon, or call it as a lane. The lane's token comes from
 // CUT0_LANE_TOKEN (or --token); the lead's token is in the data folder's lead.token.
 // Exit codes: 0 done, 2 refused (the reply says what to fix), 1 could not reach the daemon or failed.
+// doctor: 0 when nothing stops cut0 from starting, 1 when something does.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { claudeAdd, CLAUDE_REMOVE } from '../src/connect.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: cut0 <command> [options]
@@ -18,6 +18,18 @@ const USAGE = `usage: cut0 <command> [options]
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
   demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
+  doctor     [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--agent <program>]
+             [--claude-projects <dir>] [--separate-device mps|cpu] [--agents <dir>] [--json]
+                                            (what this Mac has and lacks for cut0, each with the step that fixes it;
+                                             needs no daemon, changes nothing and fetches nothing;
+                                             exit 0 when nothing stops cut0 from starting, 1 when something does)
+  service    install [--data <dir>] [--port 4756] [the folder and program options of serve]
+             | uninstall | status [--json]
+                                            (a launch agent that starts cut0 at login and again if it stops,
+                                             with its output in the data folder's daemon.log)
+             [--agents <dir>] [--loader <program>]
+                                            (another folder for the agent file and another program to load it
+                                             than ~/Library/LaunchAgents and launchctl)
   listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
@@ -53,7 +65,7 @@ const USAGE = `usage: cut0 <command> [options]
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
 
-  Every command but serve and board-link talks to the daemon at --api (default
+  Every command but serve, demo, doctor, service, board-link, passkeys and listen-check talks to the daemon at --api (default
   http://127.0.0.1:4756) with the token in CUT0_LANE_TOKEN or --token. token uses the lead's
   token from --data <dir>/lead.token when no --token is given; ingest needs the lead's token.
   The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
@@ -123,6 +135,7 @@ const mintBody = (a) => ({
 // into that folder). With --json, the .mcp.json entry for other MCP clients. The token goes to this
 async function connect(a) {
   a.lead = true;
+  const { claudeAdd } = await import('../src/connect.mjs');
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;
   const url = `${apiOf(a).replace(/\/+$/, '')}/mcp`;
@@ -138,6 +151,7 @@ async function connect(a) {
 
 async function disconnect(a) {
   a.lead = true;
+  const { CLAUDE_REMOVE } = await import('../src/connect.mjs');
   const { code } = await send(a, 'POST', '/api/tokens/revoke', { lane: a.lane });
   if (code) return code;
   console.log(CLAUDE_REMOVE);
@@ -217,6 +231,70 @@ async function listenCheck(a) {
   const { loudness, ...rest } = r.measures;
   console.log(JSON.stringify({ title: r.title, from_s: r.from_s, separated: r.separated, ...rest, loudness: { t0: loudness.t0, step: loudness.step, points: loudness.mix.length } }, null, 2));
   return 0;
+}
+
+function badOptions(a, names) {
+  const bare = names.find((k) => a[k] === true);
+  if (bare) return `--${bare} needs a value.`;
+  if (a.port !== undefined && !/^\d+$/.test(a.port)) return `--port ${a.port} is not a port: give a number from 1 to 65535.`;
+  return null;
+}
+
+// What this Mac has and lacks for cut0, with no daemon. Nothing is changed and nothing is fetched.
+// The command ends once the list is out, so a lookup the system never answers (a folder on a
+// volume that went away) cannot keep it open, and a stop takes the programs it asked with it.
+async function doctor(a) {
+  const bad = badOptions(a, ['data', 'keys', 'port', 'cache', 'separate', 'separate-device', 'agent', 'claude-projects', 'agents']);
+  if (bad) { console.error(bad); return 2; }
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(1));
+  const { runDoctor, doctorText } = await import('../src/doctor.mjs');
+  const str = (k) => (typeof a[k] === 'string' ? a[k] : undefined);
+  const r = await runDoctor({
+    dataDir: a.data ?? defaultData(), keyDir: str('keys'), port: a.port !== undefined ? Number(a.port) : undefined, cacheDir: str('cache'),
+    claudeProjects: str('claude-projects'), agent: str('agent'), separate: str('separate'), separateDevice: str('separate-device'), agentsDir: str('agents'),
+  });
+  await new Promise((done) => process.stdout.write(a.json ? `${JSON.stringify(r, null, 2)}\n` : doctorText(r), done));
+  process.exit(r.ok ? 0 : 1);
+}
+
+// <program> name another folder for the agent file and another program to load it than
+// ~/Library/LaunchAgents and launchctl.
+async function service(a, rest) {
+  const what = rest[0];
+  if (!['install', 'uninstall', 'status'].includes(what)) {
+    console.error('usage: cut0 service install [--data <dir>] [--port 4756] [the folder and program options of serve] | uninstall | status [--json]');
+    return 2;
+  }
+  const bad = badOptions(a, ['data', 'keys', 'port', 'board', 'cache', 'backups', 'claude-projects', 'claude-skip', 'separate', 'separate-device', 'load-limit', 'qos', 'agent', 'agent-model', 'max-runs', 'agents', 'loader'])
+    ?? ([...a.footage, ...a.notes].includes(true) ? '--footage and --notes each need a folder.' : null);
+  if (bad) { console.error(bad); return 2; }
+  if (process.platform !== 'darwin' || typeof process.getuid !== 'function') { console.error('cut0 service starts cut0 with launchd, which is part of macOS.'); return 2; }
+  const s = await import('../src/service.mjs');
+  const { runProgram, probePort } = await import('../src/doctor-probes.mjs');
+  const { DEFAULT_PORT } = await import('../src/daemon.mjs');
+  const agentsDir = typeof a.agents === 'string' ? path.resolve(a.agents) : s.defaultAgentsDir();
+  const loader = typeof a.loader === 'string' ? a.loader : s.LOADER;
+  // Asking launchd is quick; letting go of an agent can take as long as cut0 takes to stop.
+  const base = { agentsDir, load: (args) => runProgram(loader, args, { timeoutMs: args[0] === 'print' ? 5000 : 30000 }), uid: process.getuid(), probe: (p) => probePort(p) };
+  const port = a.port !== undefined ? Number(a.port) : DEFAULT_PORT;
+  let r;
+  if (what === 'install') {
+    const serve = s.serveArgsOf(a);
+    if (serve.refused) { console.error(serve.refused); return 2; }
+    const dataDir = path.resolve(a.data ?? defaultData());
+    const { runDoctor } = await import('../src/doctor.mjs');
+    r = await s.install({
+      ...base, dataDir, port, serveArgs: serve.args, env: process.env,
+      checks: () => runDoctor({ dataDir, keyDir: typeof a.keys === 'string' ? a.keys : undefined, port, only: 'start' }),
+    });
+  } else if (what === 'uninstall') {
+    r = await s.uninstall(base);
+  } else {
+    r = await s.status({ ...base, port });
+    if (a.json) { const { code, lines, ...facts } = r; console.log(JSON.stringify(facts, null, 2)); return code; }
+  }
+  for (const l of r.lines) (r.code ? console.error : console.log)(l);
+  return r.code;
 }
 
 async function main(argv) {
@@ -323,6 +401,8 @@ async function main(argv) {
       return 0;
     }
     case 'listen-check': return listenCheck(a);
+    case 'doctor': return doctor(a);
+    case 'service': return service(a, rest);
     case 'passkeys': return passkeys(a, rest);
     case 'token':
       a.lead = true;

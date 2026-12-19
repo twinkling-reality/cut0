@@ -4,13 +4,21 @@ This tutorial starts cut0 on your Mac, opens the owner's board, ingests a folder
 connects a Claude Code chat as an agent.
 
 You need macOS 26 with Xcode or the Command Line Tools, Node.js 24 or later, and `ffmpeg` and
-`ffprobe` on your `PATH`.
+`ffprobe` on your `PATH`. Some features need more (face matching and visual search need Python, for
+one); the first step lists what this Mac has and lacks.
 
-## 1. Start the daemon
+## 1. Check this Mac and start the daemon
 
 ```sh
 git clone https://github.com/twinkling-reality/cut0.git
 cd cut0
+node bin/cut0.mjs doctor
+```
+
+`doctor` lists what cut0 needs, what is there, and the exact step that fixes each thing that is
+not. It changes nothing. When it says that nothing stops cut0 from starting, start it:
+
+```sh
 zsh scripts/dev.zsh start
 ```
 
@@ -77,6 +85,8 @@ node bin/cut0.mjs read cut0://project/demo
 
 ## Next
 
+- [Check what this Mac needs](how-to/check-your-mac.md) says what each feature needs.
+- [Start cut0 at login](how-to/start-at-login.md) keeps it running without a terminal.
 - [Connect an agent](how-to/connect-an-agent.md) explains scopes, budgets and roles.
 - [Enrol and manage passkeys](how-to/passkeys.md) makes every owner action need your passkey.
 - [How cut0 works](explanation/architecture.md) explains the log, the records and who may write

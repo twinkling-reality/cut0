@@ -73,6 +73,7 @@ import { createNotesViews } from './notes.mjs';
 import { createPresenceViews } from './presence.mjs';
 import { createListener } from './listen.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
+import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
 import { closeVisualWorkers } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
@@ -345,8 +346,9 @@ export async function startDaemon(opts = {}) {
     keepAwake.sync(needed, needed > 0);
   };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
+  const fireworksKey = fireworksKeyOf({ keyDir: realKeys });
   runner = createRunner({
-    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey: fireworksKeyOf({ keyDir: realKeys }), onLiveChange: syncKeepAwake,
+    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey, onLiveChange: syncKeepAwake,
     ...(opts.maxRuns !== undefined ? { maxRuns: opts.maxRuns } : {}),
     ...(opts.agent ?? {}),
   });
@@ -390,6 +392,16 @@ export async function startDaemon(opts = {}) {
   const speechSearch = createSpeechViews({ store });
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
+  // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
+  const doctorViews = createDoctorViews({
+    options: () => ({
+      dataDir: realData, keyDir: realKeys, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
+      ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
+      ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
+      ...(opts.doctor?.options ?? {}),
+    }),
+    deps: opts.doctor?.deps ?? {},
+  });
 
   // ---------- the owner's session ----------
   // A secret persisted (mode 600) in the key folder so reloads, extra tabs, and daemon restarts
@@ -783,7 +795,7 @@ export async function startDaemon(opts = {}) {
         if (!hasSession(req)) return noSession(res);
         const followedView = workFolders.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
-        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? listener.view(p);
+        const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return sendJson(res, 200, passkeys.view());

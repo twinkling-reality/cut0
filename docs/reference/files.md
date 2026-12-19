@@ -11,7 +11,7 @@ with mode 700 and every file in it 600. It holds:
 - The Swift extractor, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
 - `backups/`: nightly backups, unless `--backups` names another folder.
-- `daemon.log`, when started with `scripts/dev.zsh`.
+- `daemon.log`, when started with `scripts/dev.zsh` or as a [service](../how-to/start-at-login.md).
 
 cut0 will not ingest a folder that holds its data folder or its key folder.
 
@@ -30,6 +30,12 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 
 Any program that can read the key folder can act as the owner until a passkey is enrolled. See
 [The owner, agents and privacy](../explanation/security.md#what-this-does-not-cover).
+
+## The launch agent
+
+`cut0 service install` writes one file outside these folders: `cut0.daemon.plist` in
+`~/Library/LaunchAgents`, with paths and options and no key or token. `cut0 service uninstall`
+removes it. Nothing else cut0 does writes there.
 
 ## What cut0 reads and never writes
 

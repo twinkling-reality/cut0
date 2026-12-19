@@ -1,0 +1,645 @@
+// cut0 doctor: what this Mac has and lacks for cut0, as one list of checks.
+//
+// It needs no running daemon, changes nothing and fetches nothing. Every lookup reads: a program
+// on the PATH, a program's own version line, a file's presence and mode, free space, one GET on
+// one-time link is only looked at from outside (is it there, whose is it, its mode): it is never
+// opened, and of the environment only whether a name is set is read, never its value.
+//
+// Each check is one need:
+//   id        a stable name for a program to read
+//   name      a short name for a person
+//   feature   null for what cut0 needs to start, else the feature that needs it
+//   required  true when cut0 does not start without it
+//   state     'ready', 'missing', or 'not_needed' (not needed until you use the feature)
+//   line      one plain sentence
+//   fix       for a miss, the exact command or step that fixes it: printed, never run
+//   timed_out true when the check ran out of time (it then counts as not ready)
+// A need of a feature cut0 uses on its main path (ingest, footage analysis) is 'missing' when
+// absent; a need of a feature the owner turns on is 'not_needed'. Neither stops the start.
+//
+// Every check has a time limit (CHECK_MS, or TOOLS_CHECK_MS where three programs answer in turn)
+// and says so when it runs out; whatever it started is stopped before the doctor returns. A data or
+// key folder that does not answer (a disk that went away) is asked once, and every check that looks
+// into it says so instead of asking again.
+//
+// The engine's own names (where the key folder is, which Python the helpers run with, the source
+// files the helpers are built from) are read from the modules that use them, after the Node
+// check, so the doctor cannot drift from the daemon and still loads on a Node that is too old.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { whichOn, runProgram, probePort, quoted } from './doctor-probes.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+export const PACKAGE_FILE = path.join(REPO, 'package.json');
+export const PYTHON_NEEDS_SCRIPT = path.join(REPO, 'native', 'python-needs.py');
+
+export const CHECK_MS = 5000;
+export const TOOLS_CHECK_MS = 10000;
+// native/cut0-extract.swift uses SpeechTranscriber and SpeechAnalyzer with no availability guard,
+// so it is built against, and runs on, macOS 26 or later (docs/getting-started.md says the same).
+export const EXTRACT_MACOS = 26;
+// Core Audio process taps (tools/listen/cut0-listen.swift, and TAP_DARWIN in listen.mjs).
+export const LISTEN_MACOS = [14, 2];
+// The model files the helpers open, by the names the code that opens them uses:
+// extract.mjs and native/faces-reid.py; native/siglip2.py and visual-search.mjs; vlm.mjs.
+export const FACE_MODELS = ['scrfd_10g_bnkps.onnx', 'glintr100.onnx'];
+export const VISUAL_MODELS = [
+  { id: 'tokenizer', name: 'Tokenizer', any: ['tokenizer.model'] },
+  { id: 'text-model', name: 'Text model', any: ['onnx/text_model_int8.onnx', 'onnx/text_model.onnx'] },
+  { id: 'vision-model', name: 'Vision model', any: ['onnx/vision_model.onnx', 'onnx/vision_model_fp16.onnx', 'vision_model.onnx', 'vision_model_fp16.onnx'] },
+];
+export const VLM_MODELS = ['Qwen3-VL-8B-Instruct-Q4_K_M.gguf', 'mmproj-F16.gguf'];
+// What each Python helper imports, as the module and the name pip installs it by.
+export const FACE_MODULES = [['numpy', 'numpy'], ['cv2', 'opencv-python'], ['onnxruntime', 'onnxruntime']];
+export const VISUAL_MODULES = [...FACE_MODULES, ['sentencepiece', 'sentencepiece'], ['PIL', 'pillow']];
+export const SEPARATE_MODULES = [['torch', 'torch'], ['torchaudio', 'torchaudio'], ['numpy', 'numpy']];
+const ROUTING_NAMES = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'];
+
+class Limit extends Error { constructor(line, fix) { super(line); this.fix = fix; } }
+const SILENT = Symbol('silent');
+const AGAIN = 'Run cut0 doctor again; if it says the same, run the program this check names by hand to see why it does not answer.';
+const once = (fn) => { let p; return () => (p ??= fn()); };
+const isFile = async (p) => { try { return (await fsp.stat(p)).isFile(); } catch { return false; } };
+const isDir = async (p) => { try { return (await fsp.stat(p)).isDirectory(); } catch { return false; } };
+const inside = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+const gb = (bytes) => (bytes >= 10 * 1024 ** 3 ? Math.floor(bytes / 1024 ** 3) : Math.floor((bytes / 1024 ** 3) * 10) / 10);
+const sourceTag = async (file) => crypto.createHash('sha256').update(await fsp.readFile(file)).digest('hex').slice(0, 12);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// What a promise gives, or SILENT when it has not settled in time.
+const within = async (promise, ms) => {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(SILENT), ms); });
+  try { return await Promise.race([promise, late]); } finally { clearTimeout(timer); }
+};
+
+// The real path of a folder, through its nearest parent when it is not there yet: the path the
+// daemon will have for it once it has made it.
+async function realOf(dir, realpath) {
+  const rest = [];
+  for (let up = path.resolve(dir); ; up = path.dirname(up)) {
+    try { return path.join(await realpath(up), ...rest); } catch { /* look one up */ }
+    if (up === path.dirname(up)) return path.resolve(dir);
+    rest.unshift(path.basename(up));
+  }
+}
+
+async function nearestExisting(dir) {
+  let at = path.resolve(dir);
+  for (;;) {
+    try { await fsp.stat(at); return at; } catch { /* look one up */ }
+    const up = path.dirname(at);
+    if (up === at) return at;
+    at = up;
+  }
+}
+
+// The engine's names, from the modules that own them.
+async function engineParts() {
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service] = await Promise.all([
+    import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
+    import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
+    import('./keep-awake.mjs'), import('./service.mjs'),
+  ]);
+  return {
+    defaultKeyDir: daemon.defaultKeyDir, DEFAULT_PORT: daemon.DEFAULT_PORT,
+    SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
+    LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
+    FIREWORKS_KEY_FILE: route.FIREWORKS_KEY_FILE, MANAGED_SETTINGS: route.MANAGED_SETTINGS,
+    claudeRoot: claude.defaultRoot, SCHEMA_KEYED: records.SCHEMA_KEYED,
+    // An unattended batch stops under this much free space (its default min_free_gb), so the
+    // doctor asks for the same.
+    FREE_FLOOR_GB: batches.DEFAULT_BATCH_LIMITS.min_free_gb,
+    siglipDir: visual.defaultSiglipModelsDir, CAFFEINATE: awake.DEFAULT_CAFFEINATE,
+    agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir,
+  };
+}
+
+async function readLog(file) {
+  const { DatabaseSync } = await import('node:sqlite');
+  let location = file;
+  if (!((await isFile(`${file}-wal`)) && (await isFile(`${file}-shm`)))) {
+    location = pathToFileURL(file);
+    location.searchParams.set('immutable', '1');
+  }
+  let db;
+  try {
+    db = new DatabaseSync(location, { readOnly: true });
+    const row = db.prepare('SELECT id, schema FROM events ORDER BY id DESC LIMIT 1').get();
+    return { events: row?.id ?? 0, schema: row?.schema ?? null };
+  } catch (e) {
+    if (/no such table/.test(String(e?.message))) return { events: 0, schema: null };
+    return { error: String(e?.message ?? e).split('\n')[0].slice(0, 200) };
+  } finally {
+    try { db?.close(); } catch { /* never opened */ }
+  }
+}
+
+const sayState = (def, r) => (r.state ?? (r.ok ? 'ready' : def.required || def.main ? 'missing' : 'not_needed'));
+const row = (def, r) => ({
+  id: def.id, name: def.name, feature: def.feature, required: def.required, state: sayState(def, r), line: r.line, fix: r.ok ? null : r.fix ?? null,
+  ...(r.found !== undefined ? { found: r.found } : {}), ...(r.timed_out ? { timed_out: true } : {}),
+});
+
+// One check under its time limit. A check that throws is reported as not ready, with its reason.
+async function limited(def, ms) {
+  const out = (line, fix = AGAIN) => row(def, { ok: false, timed_out: true, line, fix });
+  // A check still going at its limit ends by itself later; its end is then no one's to hear.
+  const going = Promise.resolve().then(def.fn);
+  going.catch(() => {});
+  try {
+    const r = await within(going, ms);
+    return r === SILENT ? out(`This check did not finish within ${ms / 1000} s, so cut0 cannot say.`) : row(def, r);
+  } catch (e) {
+    if (e instanceof Limit) return out(e.message, e.fix);
+    return row(def, { ok: false, line: `This could not be checked: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}.`, fix: 'Run cut0 doctor again.' });
+  }
+}
+
+//       Ask and Agent runs), separate (the separation model's folder, or the command the daemon
+//       was given for it) and separateDevice, agentsDir (where the service's file would be),
+//       python, uid, limitMs, toolsLimitMs, packageFile, parts (any of the engine's names).
+export async function runDoctor(opts = {}, deps = {}) {
+  if (typeof opts.dataDir !== 'string' || !opts.dataDir) throw new Error('cut0 doctor: dataDir must be given');
+  const stop = new AbortController();
+  const d = {
+    nodeVersion: process.versions.node, platform: process.platform, env: process.env, uid: process.getuid?.() ?? null, run: runProgram, probePort,
+    statfs: (dir) => fsp.statfs(dir), realpath: (p) => fsp.realpath(p), limitMs: CHECK_MS, toolsLimitMs: TOOLS_CHECK_MS, packageFile: PACKAGE_FILE, ...deps,
+  };
+  const which = d.which ?? ((name) => whichOn(name, d.env.PATH ?? ''));
+  const notMine = (st) => d.uid !== null && d.uid !== undefined && st.uid !== d.uid;
+  const set = (name) => typeof d.env[name] === 'string' && d.env[name].trim() !== '';
+  // A program's answer within the limit; a program that does not answer in time ends its check.
+  const ask = async (cmd, args, ms = d.limitMs) => {
+    const r = await d.run(cmd, args, { timeoutMs: ms, signal: stop.signal });
+    if (r?.timedOut) throw new Limit(`${cmd} did not answer within ${ms / 1000} s, so cut0 cannot say.`);
+    return r ?? { missing: true };
+  };
+
+  const dataDir = path.resolve(opts.dataDir);
+  const pkg = JSON.parse(await fsp.readFile(d.packageFile, 'utf8'));
+  const nodeNeed = Number(/(\d+)/.exec(String(pkg.engines?.node ?? ''))?.[1] ?? 0);
+  const nodeHave = Number(String(d.nodeVersion).split('.')[0]);
+  const defs = [];
+  const add = (id, name, feature, kind, fn, ms = d.limitMs) => defs.push({ id, name, feature, required: kind === 'start', main: kind === 'main', fn, ms });
+
+  add('node', 'Node.js', null, 'start', async () => (nodeHave >= nodeNeed
+    ? { ok: true, line: `${d.nodeVersion}; cut0 needs ${nodeNeed} or later.` }
+    : { ok: false, line: `This is ${d.nodeVersion}, and cut0 needs ${nodeNeed} or later.`, fix: `Install Node.js ${nodeNeed} or later (https://nodejs.org, or: brew install node), then run cut0 doctor again.` }));
+
+  const finish = (checks, more = {}) => {
+    const stops = checks.filter((c) => c.required && c.state !== 'ready').map((c) => c.id);
+    const counts = { ready: 0, missing: 0, not_needed: 0 };
+    for (const c of checks) counts[c.state] += 1;
+    const ok = stops.length === 0;
+    return {
+      ok,
+      line: ok ? 'Nothing stops cut0 from starting on this Mac.' : `cut0 cannot start yet: ${plural(stops.length, 'thing', 'things')} to fix first.`,
+      stops, counts, data: dataDir, ...more, checks,
+    };
+  };
+  // On a Node that is too old the engine's modules do not load, so the rest waits for Node.
+  if (nodeHave < nodeNeed) {
+    const checks = [await limited(defs[0], d.limitMs)];
+    return finish(checks, { skipped: `The other checks need Node.js ${nodeNeed}: they were not run.` });
+  }
+
+  const parts = { ...(await engineParts()), ...(d.parts ?? {}) };
+  // The two folders by their real paths, each asked once and within the limit.
+  const silent = [];
+  const real = async (dir) => {
+    const r = await within(realOf(dir, d.realpath), d.limitMs);
+    if (r !== SILENT) return r;
+    silent.push(dir);
+    return dir;
+  };
+  const realData = await real(dataDir);
+  const givenKeys = path.resolve(opts.keyDir ?? parts.defaultKeyDir(realData));
+  const keyDir = await real(givenKeys);
+  const at = (p) => {
+    const dir = silent.find((s) => inside(p, s));
+    if (dir) throw new Limit(`${dir} did not answer within ${d.limitMs / 1000} s, so cut0 cannot say.`, 'See that the disk this folder is on is connected, or name another folder, then run cut0 doctor again.');
+    return p;
+  };
+  const port = opts.port ?? parts.DEFAULT_PORT;
+  const binDir = path.resolve(opts.binDir ?? path.join(realData, 'bin'));
+  const cacheDir = typeof opts.cacheDir === 'string' ? path.resolve(opts.cacheDir) : set('CUT0_EXTRACT_CACHE') ? path.resolve(d.env.CUT0_EXTRACT_CACHE.trim()) : null;
+  const dbFile = path.join(realData, 'cut0.db');
+
+  // ---------- what several checks ask, asked once ----------
+  const log = once(async () => {
+    try { if (!(await fsp.stat(at(dbFile))).isFile()) return null; } catch (e) {
+      if (e?.code === 'EACCES') return { shut: true };
+      if (e instanceof Limit) throw e;
+      return null;
+    }
+    return readLog(dbFile);
+  });
+  const macos = once(async () => {
+    if (d.platform !== 'darwin') return { version: null, major: 0, minor: 0 };
+    const r = await ask('/usr/bin/sw_vers', ['-productVersion']);
+    const m = /^(\d+)(?:\.(\d+))?/.exec(String(r.stdout ?? '').trim());
+    return m && r.code === 0 ? { version: String(r.stdout).trim(), major: Number(m[1]), minor: Number(m[2] ?? 0) } : { version: null, major: 0, minor: 0 };
+  });
+  // The developer tools: asked for their folder first, since the swiftc in /usr/bin is a stand-in
+  // that opens an install window when no tools are there, and the doctor opens nothing.
+  const tools = once(async () => {
+    if (d.platform !== 'darwin') return { dir: null };
+    const sel = await ask('/usr/bin/xcode-select', ['-p'], d.toolsLimitMs);
+    const dir = sel.code === 0 ? String(sel.stdout).trim() : null;
+    if (!dir || !(await isDir(dir))) return { dir: null };
+    const swiftc = await which('swiftc');
+    if (!swiftc) return { dir, swiftc: null, swift: null };
+    const v = await ask(swiftc, ['--version'], d.toolsLimitMs);
+    const swift = v.code === 0 ? /Swift version ([\d.]+)/.exec(`${v.stdout}\n${v.stderr}`)?.[1] ?? null : null;
+    if (!swift) return { dir, swiftc, swift: null };
+    const s = await ask('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-version'], d.toolsLimitMs);
+    const sdk = s.code === 0 && /^\d+(\.\d+)*$/.test(String(s.stdout).trim()) ? String(s.stdout).trim() : null;
+    return { dir, swiftc, swift, sdk, sdkMajor: sdk ? Number(sdk.split('.')[0]) : null };
+  });
+  // One Python and the modules it has, looked up without importing them (native/python-needs.py; -B:
+  // no compiled file is written). The python3 in /usr/bin is a stand-in of the same kind as swiftc.
+  const probes = new Map();
+  const python = (name, modules, isolated = false) => {
+    const key = `${name}\0${isolated}`;
+    if (!probes.has(key)) {
+      probes.set(key, (async () => {
+        const file = await which(name);
+        if (!file || (file === '/usr/bin/python3' && !(await tools()).dir)) return { file: null };
+        const r = await ask(file, ['-B', ...(isolated ? ['-I'] : []), PYTHON_NEEDS_SCRIPT, ...modules]);
+        let answer = null;
+        try { answer = JSON.parse(String(r.stdout ?? '').trim().split('\n').pop()); } catch { /* not its answer */ }
+        if (r.code !== 0 || !answer || typeof answer.modules !== 'object') return { file, failed: r.missing ? 'it could not be run' : `it ended with code ${r.code}` };
+        return { file, version: String(answer.python), managed: answer.managed === true, modules: answer.modules };
+      })());
+    }
+    return probes.get(key);
+  };
+  const helperName = d.python ? d.python() : parts.findOnnxPython();
+  const helperModules = [...new Set(VISUAL_MODULES.map(([m]) => m))];
+  const helper = () => python(helperName, helperModules);
+  const install = (p, pip) => {
+    if (!p.managed) return `${quoted(p.file)} -m pip install ${pip}`;
+    const dir = path.join(path.dirname(dataDir), 'cut0-python');
+    const own = quoted(path.join(dir, 'bin', 'python'));
+    return `${quoted(p.file)} -m venv ${quoted(dir)} && ${own} -m pip install ${pip}, then start cut0 with CUT0_PYTHON=${own} set`;
+  };
+
+  // What stands in the way of cut0 using its data or key folder, or null. A folder of yours with
+  // another mode does not: cut0 sets it to 700 at each start.
+  const barred = async (dir, st, what, flag) => {
+    if (notMine(st)) return { ok: false, line: `${dir} belongs to another user, and cut0 sets its ${what} folder to mode 700 at each start.`, fix: `Name a folder of your own: ${flag} <folder>.` };
+    try { await fsp.access(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK); } catch (e) {
+      if (e?.code === 'EROFS') return { ok: false, line: `${dir} is on a disk that can only be read.`, fix: `Name a folder on another disk: ${flag} <folder>.` };
+      if ((st.mode & 0o500) !== 0o500) return { ok: false, line: `${dir} is closed, so cut0 doctor cannot look inside it.`, fix: `chmod 700 ${quoted(dir)}` };
+    }
+    return null;
+  };
+
+  // ---------- what cut0 needs to start ----------
+  add('data', 'Data folder', null, 'start', async () => {
+    let st = null;
+    at(dataDir);
+    try { st = await fsp.stat(dataDir); } catch (e) { if (e?.code !== 'ENOENT') return { ok: false, line: `${dataDir} cannot be read (${e.code ?? e.message}).`, fix: 'Name another folder: --data <folder>.' }; }
+    if (st && !st.isDirectory()) return { ok: false, line: `${dataDir} is a file, not a folder.`, fix: 'Name a folder for the data: --data <folder>.' };
+    if (st) return (await barred(dataDir, st, 'data', '--data')) ?? { ok: true, line: `${dataDir} is there and yours to write.` };
+    const up = await nearestExisting(dataDir);
+    try { await fsp.access(up, fs.constants.W_OK | fs.constants.X_OK); } catch {
+      return { ok: false, line: `${dataDir} is not there, and cut0 cannot make it: ${up} is not yours to write.`, fix: 'Name a folder you can write to: --data <folder>.' };
+    }
+    if (!(await isDir(up))) return { ok: false, line: `${dataDir} is not there, and cut0 cannot make it: ${up} is a file.`, fix: 'Name a folder for the data: --data <folder>.' };
+    return { ok: true, line: `${dataDir} is not there yet; cut0 makes it at the first start.` };
+  });
+
+  add('database', 'Database', null, 'start', async () => {
+    const l = await log();
+    if (!l) return { ok: true, line: 'No database yet; cut0 makes one at the first start.' };
+    if (l.shut) return { ok: false, line: 'This cannot be looked at until the data folder above is opened.', fix: 'Fix the data folder above, then run cut0 doctor again.' };
+    if (l.error) return { ok: false, line: `cut0.db in the data folder cannot be read (${l.error}).`, fix: 'Put the newest file from the backups folder in its place, as docs/how-to/back-up-and-restore.md says.' };
+    if (l.schema !== null && l.schema > parts.SCHEMA_KEYED) {
+      return { ok: false, line: `cut0.db was written by a newer cut0 (its log is at version ${l.schema}; this clone knows up to ${parts.SCHEMA_KEYED}).`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
+    }
+    return { ok: true, line: `cut0.db opens read-only: ${plural(l.events, 'event', 'events')} in its log.` };
+  });
+
+  add('keys', 'Key folder', null, 'start', async () => {
+    if (inside(keyDir, realData) || inside(realData, keyDir)) {
+      return { ok: false, line: `The key folder (${keyDir}) and the data folder must each be outside the other.`, fix: 'Name a key folder elsewhere: --keys <folder>.' };
+    }
+    let st = null;
+    at(keyDir);
+    try { st = await fsp.stat(keyDir); } catch { /* not there yet */ }
+    const there = !!st?.isDirectory();
+    if (st && !there) return { ok: false, line: `${keyDir} is a file, not a folder.`, fix: 'Name a folder for the keys: --keys <folder>.' };
+    const bar = there ? await barred(keyDir, st, 'key', '--keys') : null;
+    if (bar) return bar;
+    const l = await log();
+    const events = l?.events ?? 0;
+    const keyed = events > 0 && l.schema >= parts.SCHEMA_KEYED;
+    const hasKey = there && await isFile(path.join(keyDir, 'log.key'));
+    if (keyed && !hasKey) {
+      return { ok: false, line: `The log in the data folder was chained with a key, and that key is not in ${keyDir}.`, fix: 'Start cut0 with the key folder this data folder was used with (--keys <folder>), or put that folder back from your copy of it.' };
+    }
+    if (hasKey && events > 0 && !(await isFile(path.join(keyDir, 'head.json')))) {
+      return { ok: false, line: `The log head cut0 keeps in ${keyDir} is missing, so it cannot tell whether events were cut off the log.`, fix: 'Put head.json back from your copy of the key folder. Start with --accept-log only if you know why it is gone.' };
+    }
+    if (there) return { ok: true, line: hasKey ? `${keyDir} holds the log key.` : `${keyDir} is there; cut0 makes its keys at the first start.` };
+    return { ok: true, line: `No key folder yet; cut0 makes ${keyDir} at the first start.` };
+  });
+
+  add('port', 'Port', null, 'start', async () => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, line: `${port} is not a port.`, fix: 'Give a number from 1 to 65535: --port <number>.' };
+    if (opts.running) return { ok: true, found: 'cut0', line: `cut0 is answering on ${port}: this is the daemon you asked.` };
+    const r = await d.probePort(port, { timeoutMs: Math.max(500, d.limitMs - 500) });
+    if (r.state === 'free') return { ok: true, found: 'free', line: `${port} is free.` };
+    if (r.state === 'cut0') return { ok: true, found: 'cut0', line: `cut0 is already answering on ${port}.` };
+    return {
+      ok: false, found: 'other', ...(r.silent ? { timed_out: true } : {}),
+      line: r.silent ? `Something holds ${port} and did not answer within ${Math.max(500, d.limitMs - 500) / 1000} s: another program, or a cut0 that is stuck.` : `Another program is answering on ${port}.`,
+      fix: `Stop it, or start cut0 on another port: CUT0_PORT=${port + 1} zsh scripts/dev.zsh start`,
+    };
+  });
+
+  if (opts.only !== 'start') {
+    // ---------- ingest ----------
+    const media = (name, without) => add(name, name, 'ingest', 'main', async () => {
+      const file = await which(name);
+      if (!file) return { ok: false, line: `Not on your PATH, so ${without}.`, fix: 'brew install ffmpeg' };
+      const r = await ask(file, ['-hide_banner', '-version']);
+      const version = r.code === 0 ? new RegExp(`^${name} version (\\S+)`, 'm').exec(String(r.stdout))?.[1] ?? null : null;
+      if (!version) return { ok: false, line: `${file} did not answer with its version${r.code ? ` (it ended with code ${r.code})` : ''}.`, fix: 'brew reinstall ffmpeg' };
+      return { ok: true, line: `${version} at ${file}.` };
+    });
+    media('ffmpeg', 'cut0 cannot make proxies, previews or stills, or measure loudness and motion');
+    media('ffprobe', 'cut0 cannot read a media file at ingest');
+
+    add('disk', 'Free space', 'ingest', 'main', async () => {
+      const st = await d.statfs(await nearestExisting(at(dataDir)));
+      const free = Number(BigInt(st.bavail) * BigInt(st.bsize));
+      const floor = parts.FREE_FLOOR_GB;
+      if (free >= floor * 1024 ** 3) return { ok: true, line: `${gb(free)} GB free where the data folder is; cut0 wants ${floor} GB or more.` };
+      return {
+        ok: false,
+        line: `Only ${gb(free)} GB free where the data folder is. Under ${floor} GB an unattended batch stops, and proxies, previews and the nightly backups may not fit.`,
+        fix: 'Free some space on that disk, or keep the data on a bigger one: --data <folder>.',
+      };
+    });
+
+    add('macos', 'macOS', 'footage analysis', 'main', async () => {
+      const m = await macos();
+      if (d.platform !== 'darwin') return { ok: false, line: 'This is not a Mac; cut0 measures sound, speech and pictures with macOS.', fix: 'Run cut0 on a Mac.' };
+      if (!m.version) return { ok: false, line: 'The macOS version could not be read (sw_vers gave none).', fix: 'Run sw_vers -productVersion by hand to see why.' };
+      if (m.major >= EXTRACT_MACOS) return { ok: true, line: `${m.version}; the extractor needs ${EXTRACT_MACOS} or later.` };
+      return { ok: false, line: `This Mac runs ${m.version}; the extractor that measures sound, speech and pictures needs ${EXTRACT_MACOS} or later.`, fix: 'Update macOS: System Settings > General > Software Update.' };
+    });
+
+    add('tools', 'Developer tools', 'footage analysis', 'main', async () => {
+      const t = await tools();
+      if (d.platform !== 'darwin') return { ok: false, line: 'The extractor is built with Apple\'s Swift compiler, which this system does not have.', fix: 'Run cut0 on a Mac.' };
+      if (!t.dir) return { ok: false, line: 'Neither Xcode nor the Command Line Tools are installed, so cut0 cannot build its extractor.', fix: 'xcode-select --install' };
+      if (!t.swift) return { ok: false, line: `The developer tools in ${t.dir} have no Swift compiler that answers.`, fix: 'xcode-select --install' };
+      if (t.sdkMajor !== null && t.sdkMajor !== undefined && t.sdkMajor < EXTRACT_MACOS) {
+        return { ok: false, line: `Swift ${t.swift} is here, with the macOS ${t.sdk} SDK; the extractor needs the macOS ${EXTRACT_MACOS} SDK.`, fix: 'Update Xcode or the Command Line Tools: System Settings > General > Software Update.' };
+      }
+      return { ok: true, line: `Swift ${t.swift}${t.sdk ? ` with the macOS ${t.sdk} SDK` : ''}, in ${t.dir}.` };
+    }, d.toolsLimitMs);
+
+    add('extractor', 'Extractor', 'footage analysis', 'main', async () => {
+      const name = `cut0-extract-${await sourceTag(parts.SWIFT_SOURCE)}`;
+      if (await isFile(at(path.join(binDir, name)))) return { ok: true, line: `Built (${name} in the data folder).` };
+      if (cacheDir && await isFile(path.join(cacheDir, name))) return { ok: true, line: `A built copy is in ${cacheDir}; cut0 takes it at the first ingest.` };
+      const [m, t] = [await macos(), await tools()];
+      const can = m.major >= EXTRACT_MACOS && !!t.swift && !(t.sdkMajor !== null && t.sdkMajor !== undefined && t.sdkMajor < EXTRACT_MACOS);
+      if (can) return { ok: true, line: 'Not built yet; cut0 builds it from native/cut0-extract.swift at the first ingest.' };
+      return { ok: false, line: 'Not built, and it cannot be built here until macOS and the developer tools above are ready.', fix: 'Fix macOS and Developer tools above, then run cut0 doctor again.' };
+    }, d.toolsLimitMs);
+
+    // ---------- the Python helpers: face matching and visual search ----------
+    const pythonNeeds = (prefix, feature, modules, why) => {
+      add(`${prefix}.python`, 'Python', feature, 'optional', async () => {
+        const p = await helper();
+        if (!p.file) return { ok: false, line: `No Python was found (${helperName}), and ${why} runs on one.`, fix: 'Install Python 3.11 (brew install python@3.11, or https://www.python.org/downloads/), or name yours: CUT0_PYTHON=<path to python>.' };
+        if (p.failed) return { ok: false, line: `Python at ${p.file} did not answer: ${p.failed}.`, fix: `Run it by hand to see why: ${quoted(p.file)} --version` };
+        return { ok: true, line: `${p.version} at ${p.file}.` };
+      });
+      for (const [module, pip] of modules) {
+        add(`${prefix}.${module.toLowerCase()}`, pip, feature, 'optional', async () => {
+          const p = await helper();
+          if (!p.file || p.failed) return { ok: false, line: 'This cannot be looked up until Python above answers.', fix: 'Fix Python above, then run cut0 doctor again.' };
+          if (p.modules[module] === true) return { ok: true, line: `Installed for ${p.file}.` };
+          return { ok: false, line: `Not installed for ${p.file}.`, fix: install(p, pip) };
+        });
+      }
+    };
+    const facesDir = path.join(realData, 'models', 'auraface-v1');
+    pythonNeeds('faces', 'face matching', FACE_MODULES, 'face matching');
+    for (const name of FACE_MODELS) {
+      add(`faces.${path.parse(name).name}`, name, 'face matching', 'optional', async () => ((await isFile(at(path.join(facesDir, name))))
+        ? { ok: true, line: 'In models/auraface-v1 in the data folder.' }
+        : { ok: false, line: 'Not in models/auraface-v1 in the data folder.', fix: `Put the AuraFace v1 file ${name} in ${facesDir}.` }));
+    }
+    const visualDir = parts.siglipDir(realData);
+    pythonNeeds('visual', 'visual search', VISUAL_MODULES, 'visual search');
+    for (const m of VISUAL_MODELS) {
+      add(`visual.${m.id}`, m.name, 'visual search', 'optional', async () => {
+        for (const rel of m.any) if (await isFile(at(path.join(visualDir, rel)))) return { ok: true, line: `${rel} is in models/siglip2-so400m in the data folder.` };
+        return { ok: false, line: 'Not in models/siglip2-so400m in the data folder.', fix: `Put the SigLIP 2 file ${m.any[0]}${m.any.length > 1 ? ` (or ${m.any[1]})` : ''} in ${visualDir}, under that name.` };
+      });
+    }
+
+    // ---------- local clip descriptions ----------
+    const vlmDir = path.join(realData, 'models', 'qwen3-vl-8b');
+    add('describe.llama-mtmd-cli', 'llama-mtmd-cli', 'local clip descriptions', 'optional', async () => {
+      const file = await which('llama-mtmd-cli');
+      return file ? { ok: true, line: `At ${file}.` } : { ok: false, line: 'llama-mtmd-cli is not on your PATH; it runs the local model that describes clips.', fix: 'brew install llama.cpp' };
+    });
+    for (const name of VLM_MODELS) {
+      add(`describe.${path.parse(name).name}`, name, 'local clip descriptions', 'optional', async () => ((await isFile(at(path.join(vlmDir, name))))
+        ? { ok: true, line: 'In models/qwen3-vl-8b in the data folder.' }
+        : { ok: false, line: 'Not in models/qwen3-vl-8b in the data folder.', fix: `Put the Qwen3-VL-8B-Instruct file ${name} in ${vlmDir}.` }));
+    }
+
+    // The cloud pass (off unless the owner turns vlm.cloud on) calls Anthropic with the key in the
+    // environment, else through Claude Code (vlm.mjs).
+    add('describe-cloud', 'Anthropic', 'cloud clip descriptions', 'optional', async () => {
+      if (set('ANTHROPIC_API_KEY')) return { ok: true, line: 'ANTHROPIC_API_KEY is set here, and the cloud pass uses it once vlm.cloud is on.' };
+      if (await which('claude')) return { ok: true, line: 'No ANTHROPIC_API_KEY here, so the cloud pass goes through Claude Code once vlm.cloud is on.' };
+      return { ok: false, line: 'No ANTHROPIC_API_KEY here and no claude on your PATH, so clips cannot be described in the cloud.', fix: 'Install Claude Code (https://claude.com/claude-code) and sign in to it once: claude' };
+    });
+
+    // ---------- listen ----------
+    add('listen.macos', 'macOS', 'listen', 'optional', async () => {
+      const m = await macos();
+      const need = LISTEN_MACOS.join('.');
+      if (m.major > LISTEN_MACOS[0] || (m.major === LISTEN_MACOS[0] && m.minor >= LISTEN_MACOS[1])) return { ok: true, line: `${m.version}; listening needs ${need} or later.` };
+      return { ok: false, line: `${m.version ? `This Mac runs ${m.version}` : 'This is not a Mac'}; listening needs ${need} or later.`, fix: 'Update macOS: System Settings > General > Software Update.' };
+    });
+    add('listen.tool', 'Capture tool', 'listen', 'optional', async () => {
+      const name = `cut0-listen-${await sourceTag(parts.LISTEN_SOURCE)}`;
+      if (await isFile(at(path.join(binDir, name)))) return { ok: true, line: `Built (${name} in the data folder).` };
+      const t = await tools();
+      if (t.swift) return { ok: true, line: 'Not built yet; cut0 builds it from tools/listen/cut0-listen.swift at the first listen.' };
+      return { ok: false, line: 'Not built, and there are no developer tools to build it with.', fix: 'xcode-select --install' };
+    }, d.toolsLimitMs);
+    const separate = typeof opts.separate === 'string' && opts.separate ? parts.separateCommand(opts.separate, opts.separateDevice ?? 'mps') : Array.isArray(opts.separate) ? opts.separate : null;
+    if (separate && separate.length < 5) {
+      // A command of another shape than separateCommand's (a stand-in): cut0 does not look inside it.
+      add('listen.separate', 'Separation model', 'listen', 'optional', async () => ({ ok: true, line: 'A separation command of its own was given to this daemon; cut0 doctor does not look inside it.' }));
+    } else if (!separate) {
+      add('listen.separate', 'Separation model', 'listen', 'optional', async () => ({
+        ok: false, line: 'No folder was named for the model that splits sound into speech, music and effects; without it a listen is refused.',
+        fix: 'Set the folder up as docs/how-to/listen-to-a-clip.md says, then start cut0 with --separate <folder> (and give cut0 doctor the same).',
+      }));
+    } else {
+      const [py, , , code, weights] = separate;
+      const sep = () => python(py, SEPARATE_MODULES.map(([m]) => m), true);
+      add('listen.separate.python', 'Separation Python', 'listen', 'optional', async () => {
+        const p = await sep();
+        if (!p.file) return { ok: false, line: `There is no Python at ${py}.`, fix: `Make the environment: python3 -m venv ${quoted(path.dirname(path.dirname(py)))}` };
+        if (p.failed) return { ok: false, line: `Python at ${p.file} did not answer: ${p.failed}.`, fix: `Run it by hand to see why: ${quoted(p.file)} --version` };
+        return { ok: true, line: `${p.version} at ${p.file}.` };
+      });
+      for (const [module, pip] of SEPARATE_MODULES) {
+        add(`listen.separate.${module}`, pip, 'listen', 'optional', async () => {
+          const p = await sep();
+          if (!p.file || p.failed) return { ok: false, line: 'This cannot be looked up until the separation Python above answers.', fix: 'Fix the separation Python above, then run cut0 doctor again.' };
+          if (p.modules[module] === true) return { ok: true, line: `Installed for ${p.file}.` };
+          return { ok: false, line: `Not installed for ${p.file}.`, fix: `${quoted(p.file)} -m pip install ${pip}` };
+        });
+      }
+      add('listen.separate.code', 'Model code', 'listen', 'optional', async () => ((await isDir(code))
+        ? { ok: true, line: `${code} is there.` } : { ok: false, line: `There is no folder ${code}.`, fix: `Put the Bandit-v2 code in ${code}.` }));
+      add('listen.separate.weights', 'Model weights', 'listen', 'optional', async () => ((await isFile(weights))
+        ? { ok: true, line: `${weights} is there.` } : { ok: false, line: `There is no file ${weights}.`, fix: `Put the model's weights at ${weights}.` }));
+    }
+    add('listen.chrome', 'Google Chrome', 'listen', 'optional', async () => ((await isFile(parts.CHROME))
+      ? { ok: true, line: 'Installed; cut0 plays a page in a headless copy of its own when the page does not play in cut0\'s player.' }
+      : { ok: false, line: 'Not in /Applications, so a page that does not play in cut0\'s own player cannot be heard.', fix: 'Install Google Chrome in /Applications.' }));
+
+    // ---------- Ask and Agent runs, and where their model calls go ----------
+    const agent = typeof opts.agent === 'string' && opts.agent ? opts.agent : 'claude';
+    const agentFile = once(() => which(agent));
+    add('runs.agent', 'Claude Code', 'Ask and Agent runs', 'optional', async () => {
+      const file = await agentFile();
+      return file ? { ok: true, line: `${agent} is at ${file}.` }
+        : { ok: false, line: `${agent} is not ${agent.includes('/') ? 'a program on this Mac' : 'on your PATH'}, so an Ask or Agent run cannot start.`, fix: 'Install Claude Code (https://claude.com/claude-code), or name the program: --agent <program>.' };
+    });
+    add('route.anthropic', 'Route anthropic', 'Ask and Agent runs', 'optional', async () => {
+      const key = `ANTHROPIC_API_KEY is ${set('ANTHROPIC_API_KEY') ? 'set here and goes to runs' : 'not set here'}.`;
+      if (await agentFile()) return { ok: true, line: `The default route: runs use Claude Code's own sign-in, which cut0 cannot see from outside. ${key}` };
+      return { ok: false, line: `The default route needs Claude Code, which was not found. ${key}`, fix: 'Install Claude Code (https://claude.com/claude-code) and sign in to it once: claude' };
+    });
+    add('route.fireworks', 'Route fireworks', 'Fireworks runs', 'optional', async () => {
+      const file = path.join(keyDir, parts.FIREWORKS_KEY_FILE);
+      const step = `Put the key alone in ${file}, run chmod 600 ${quoted(file)}, then start cut0 again.`;
+      if (opts.fireworks === true) return { ok: true, line: 'This daemon holds a Fireworks key.' };
+      if (set('CUT0_FIREWORKS_KEY')) return { ok: true, line: 'CUT0_FIREWORKS_KEY is set here; a daemon started from here uses it.' };
+      at(file);
+      let st;
+      try { st = await fsp.lstat(file); } catch { return { ok: false, line: 'No Fireworks key: CUT0_FIREWORKS_KEY is not set here and the key folder has no fireworks.key.', fix: step }; }
+      if (!st.isFile()) return { ok: false, line: 'fireworks.key in the key folder is not a file, so cut0 does not use it.', fix: step };
+      if (notMine(st)) return { ok: false, line: 'fireworks.key in the key folder belongs to another user, so cut0 does not use it.', fix: step };
+      if ((st.mode & 0o077) !== 0) return { ok: false, line: 'fireworks.key in the key folder can be read by others, so cut0 does not use it.', fix: `chmod 600 ${quoted(file)}` };
+      return { ok: true, line: 'fireworks.key is in the key folder, yours alone to read.' };
+    });
+    add('route.environment', 'Other routing', 'Ask and Agent runs', 'optional', async () => {
+      const names = ROUTING_NAMES.filter(set);
+      const managed = await isFile(parts.MANAGED_SETTINGS);
+      if (!names.length && !managed) return { ok: true, line: 'Nothing else here changes where a run sends its model calls.' };
+      return {
+        ok: true,
+        line: [names.length ? `Set here, and Claude Code follows ${names.length === 1 ? 'it' : 'them'}: ${names.join(', ')}.` : null,
+          managed ? 'Claude Code has managed settings on this Mac, which win over cut0\'s route.' : null].filter(Boolean).join(' '),
+      };
+    });
+
+    // ---------- the rest ----------
+    add('lead-token', 'Lead token', 'agent chats', 'main', async () => {
+      const file = at(path.join(realData, 'lead.token'));
+      let st;
+      try { st = await fsp.lstat(file); } catch { return { ok: false, state: 'not_needed', line: 'No lead.token in the data folder yet; cut0 mints it at the first start.', fix: 'Start cut0: zsh scripts/dev.zsh start' }; }
+      if ((st.mode & 0o077) !== 0) return { ok: false, line: 'lead.token is in the data folder, and other users of this Mac can read it.', fix: `chmod 600 ${quoted(file)}` };
+      return { ok: true, line: 'lead.token is in the data folder, yours alone to read.' };
+    });
+    const chats = path.resolve(opts.claudeProjects ?? parts.claudeRoot());
+    add('claude-chats', 'Claude Code chats', 'Claude Code sessions', 'optional', async () => {
+      if (!(await isDir(chats))) return { ok: false, line: `${chats} is not there: Claude Code has not kept a chat on this Mac, or keeps them elsewhere.`, fix: 'Use Claude Code once, or name its folder: --claude-projects <folder>.' };
+      try { await fsp.access(chats, fs.constants.R_OK | fs.constants.X_OK); } catch {
+        return { ok: false, line: `${chats} is there, and cut0 may not read it.`, fix: `chmod u+rx ${quoted(chats)}` };
+      }
+      return { ok: true, line: `${chats} is there and readable. cut0 reads a folder of it only after you turn that folder on.` };
+    });
+    add('keep-awake', 'caffeinate', 'keep awake', 'optional', async () => ((await isFile(parts.CAFFEINATE))
+      ? { ok: true, line: `${parts.CAFFEINATE} is there; cut0 holds the Mac awake with it while a run that asks for that is going.` }
+      : { ok: false, line: `${parts.CAFFEINATE} is not there, so the Mac may sleep during a long run.`, fix: 'It is part of macOS: update or repair macOS.' }));
+    const agentsDir = path.resolve(opts.agentsDir ?? parts.defaultAgentsDir());
+    add('service', 'Launch agent', 'the service', 'optional', async () => {
+      const s = await parts.agentState(agentsDir);
+      const step = ['node bin/cut0.mjs service install --data', quoted(dataDir), ...(givenKeys !== path.resolve(parts.defaultKeyDir(realData)) ? ['--keys', quoted(givenKeys)] : []),
+        ...(port !== parts.DEFAULT_PORT ? ['--port', port] : [])].join(' ');
+      if (s.ours) {
+        const gone = await parts.agentGone(s.text);
+        if (gone) return { ok: false, line: `Installed, but ${gone}, which it starts cut0 with, is no longer there.`, fix: `Install it again, with the options you gave it: ${step}` };
+        return { ok: true, line: `Installed: ${s.file} starts cut0 at login and again if it stops.` };
+      }
+      if (s.there) return { ok: false, line: `Not installed by cut0: ${s.file} is there and cut0 did not write it.`, fix: `Move that file away yourself, then: ${step}` };
+      return { ok: false, line: 'Not installed: cut0 runs only while you have started it.', fix: step };
+    });
+  }
+
+  let checks;
+  try {
+    checks = await Promise.all(defs.map((def) => limited(def, def.ms)));
+  } finally {
+    stop.abort();
+  }
+  return finish(checks, { keys: keyDir, port });
+}
+
+const FEATURE_TITLE = (f) => f.charAt(0).toUpperCase() + f.slice(1);
+const LABEL = { ready: 'ready', missing: 'missing', not_needed: 'not needed' };
+
+// The list as a person reads it: what stops the start first, then each feature with its needs.
+export function doctorText(r) {
+  const out = ['cut0 doctor', r.line];
+  const { missing, not_needed: later } = r.counts;
+  const off = r.checks.filter((c) => !c.required && c.state === 'missing').length;
+  if (off) out.push(`${plural(off, 'need is', 'needs are')} missing: a feature is off until ${off === 1 ? 'it is' : 'they are'} fixed.`);
+  if (later) out.push(`${plural(later, 'need is', 'needs are')} not needed until you use ${later === 1 ? 'its' : 'their'} feature.`);
+  if (!missing && !later) out.push('Every feature has what it needs.');
+  if (r.skipped) out.push(r.skipped);
+  const groups = [];
+  for (const c of r.checks) {
+    const title = c.required ? 'To start cut0' : FEATURE_TITLE(c.feature);
+    let g = groups.find((x) => x.title === title);
+    if (!g) groups.push(g = { title, rows: [] });
+    g.rows.push(c);
+  }
+  const pad = ' '.repeat(14);
+  for (const g of groups) {
+    out.push('', g.title);
+    for (const c of g.rows) {
+      out.push(`  ${LABEL[c.state].padEnd(10)}  ${c.name}: ${c.line}${c.state === 'not_needed' ? ` Not needed until you use ${c.feature}.` : ''}`);
+      if (c.fix) out.push(`${pad}Fix: ${c.fix}`);
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+// The same list as a read for the signed-in owner (GET /api/board/doctor, guarded by the daemon
+// like every board read). The daemon gives how it was started; the list is kept for ttlMs, so a
+// page that asks often starts no more programs than one ask.
+export function createDoctorViews({ options, deps = {}, run = runDoctor, ttlMs = 30000 }) {
+  let kept = null;
+  let at = 0;
+  let going = null;
+  const read = () => {
+    if (kept && Date.now() - at < ttlMs) return kept;
+    going ??= run(options(), deps).then((r) => { kept = r; at = Date.now(); return r; }).finally(() => { going = null; });
+    return going;
+  };
+  return { route(p) { return p === '/api/board/doctor' ? read() : undefined; } };
+}
