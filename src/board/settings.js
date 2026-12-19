@@ -5,6 +5,9 @@
 //            up to three switches, so while it is changed each stands as a label and value row
 //
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
+// jobs), /api/board/explain (the premise), /api/board/film (Final Cut projects), /api/board/folders
+// (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
+// connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
 import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -42,6 +45,10 @@ const WINDOW = 7;
 const FADE = 32;
 const FACTS = 8;
 const ACTIVE_MS = 10 * 60 * 1000;
+// How often the folders are read again while one is being read in, and the states it is that in
+// (ingest/owner.mjs folderProgress).
+const FOLLOW_MS = 2000;
+const MOVING = new Set(['waiting', 'finding', 'reading']);
 // The clients an agent may say it is, as their makers write them; any other as it says it.
 const CLIENTS = { 'claude-code': 'Claude Code', 'claude-ai': 'Claude' };
 
@@ -135,7 +142,7 @@ export async function openSettings(hostOrDeps, maybeDeps) {
     d: {}, failed: new Set(),
     open: 'film', at: {}, win: new Map(),
     editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
-    groups: [], rows: [], cur: null,
+    groups: [], rows: [], cur: null, timer: 0, moved: null,
   };
   const me = S;
   await styled();
@@ -151,6 +158,7 @@ export function closeSettings() {
   if (!S) return;
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
+  clearTimeout(S.timer);
   S.el?.remove();
   document.getElementById('board')?.removeAttribute('aria-hidden');
   const was = S;
@@ -191,8 +199,23 @@ async function load(only = Object.keys(READS)) {
       if (S !== me) return;
       me.failed.add(k);
     }
+    if (k === 'folders') follow();
     drawSoon();
   }));
+}
+
+// While a folder is being read in, its row says how far it is: the folders are read again until
+// each is in or has failed, and not while a choice or the field is open. Once a folder has moved on
+// to its next state so have the clips and the layers, so those are read again too.
+function follow() {
+  clearTimeout(S.timer);
+  const added = (S.d.folders?.folders ?? []).filter((x) => x.ingest);
+  const states = added.map((x) => `${x.path} ${x.ingest.state}`).join('\n');
+  if (S.moved !== null && S.moved !== states) load(['state', 'analyzers', 'coverage']);
+  S.moved = states;
+  if (!added.some((x) => MOVING.has(x.ingest.state))) return;
+  const again = () => { if (S.editing || S.busy) S.timer = setTimeout(again, FOLLOW_MS); else load(['folders']); };
+  S.timer = setTimeout(again, FOLLOW_MS);
 }
 
 let soon = 0;
@@ -237,6 +260,8 @@ function settingRow(name) {
   return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts: [], change };
 }
 
+const addRow = (key, name, op, again) => ({ key, name, value: '', facts: [], change: { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024, op, again } });
+
 function groupsOf() {
   const p = projectOf();
   const st = S.d.state;
@@ -264,10 +289,15 @@ function groupsOf() {
   const clips = counts.video ?? 0;
   const also = [counts.image ? plural(counts.image, 'still') : null, counts.audio ? plural(counts.audio, 'sound') : null].filter(Boolean);
   const footage = [{ key: 'clips', name: 'Clips', value: st ? [String(clips), ...also].join(', ') : '' }, settingRow('vision.faces')];
-  const folders = (S.d.folders?.folders ?? []).map((x) => ({
-    key: `folder:${x.id ?? x.path}`, name: x.name || x.path, value: plural(x.count ?? 0, 'clip'),
-    facts: [x.path ? ['Path', x.path] : null],
+  const notIn = (x) => !!x.ingest && x.ingest.state !== 'done';
+  const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a))).map((x) => ({
+    key: `folder:${x.id ?? x.path}`, name: x.name || x.path,
+    value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : plural(x.count ?? 0, 'clip'), absent: !!x.ingest && !notIn(x) && !x.count,
+    sentence: [x.ingest?.waiting, x.ingest?.wrong].filter(Boolean).join(' ') || null,
+    facts: [x.path ? ['Path', x.path] : null, x.ingest?.files ? ['Files', `${x.ingest.files.done} of ${x.ingest.files.total}`] : null,
+      x.ingest?.state === 'reading' ? ['Steps', `${x.ingest.steps.finished} of ${x.ingest.steps.total}`] : null],
   }));
+  const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders']);
   const inv = S.d.analyzers?.analyzers ?? [];
   const layers = [];
   for (const [layer, word, types] of LAYERS) {
@@ -349,9 +379,9 @@ function groupsOf() {
     facts: [['Path', f.folder], f.on && f.since ? ['Since', dayOf(f.since)] : null, ...versionFacts(f)],
     change: { kind: 'choice', options: ON_OFF, now: !!f.on, op: folderOp({ folder: f.folder }), again: ['wf'] },
   });
-  const addRow = { key: 'wf-add', name: 'Add a folder', value: '', facts: [], change: { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024, op: (t) => folderOp({ folder: t })(true), again: ['wf'] } };
+  const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf']);
   const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
-  connections.push({ head: 'Folders followed for versions', rows: wf ? [...loose.slice().sort(byPath).map(wfRow), addRow] : [], none: noneOf('wf', '') });
+  connections.push({ head: 'Folders followed for versions', rows: loose.slice().sort(byPath).map(wfRow), last: wf ? addFolder : null, none: noneOf('wf', '') });
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
   const titles = new Map((S.d.agents?.agents ?? []).filter((a) => a?.lane && typeof a.title === 'string' && a.title.trim()).map((a) => [a.lane, a.title.trim()]));
@@ -392,14 +422,14 @@ function groupsOf() {
 
   return [
     { key: 'film', title: 'Film', parts: [{ rows: film }] },
-    { key: 'footage', title: 'Footage', parts: [{ rows: footage }, { head: 'Folders', rows: folders, none: noneOf('folders', 'None yet') }, { head: 'Analysed', rows: layers, none: noneOf('analyzers', 'Nothing analysed yet') }] },
+    { key: 'footage', title: 'Footage', parts: [{ rows: footage }, { head: 'Folders', rows: folders, last: S.d.folders ? addFootage : null, none: noneOf('folders', 'None yet') }, { head: 'Analysed', rows: layers, none: noneOf('analyzers', 'Nothing analysed yet') }] },
     { key: 'agents', title: 'Permissions', parts: [{ rows: permissions }] },
     { key: 'runs', title: 'Runs', parts: [{ rows: runs }] },
     { key: 'connected', title: 'Connections', parts: connections },
     ...(others.length ? [{ key: 'other', title: 'Other', parts: other }] : []),
   ];
 }
-const rowsOf = (g) => g.parts.flatMap((x) => x.rows);
+const rowsOf = (g) => g.parts.flatMap((x) => (x.last ? [...x.rows, x.last] : x.rows));
 
 // ---------- the page ----------
 
@@ -469,18 +499,21 @@ function drawRows(lay, g, cur) {
     const id = `${g.key}/${k}`;
     const n = part.rows.length;
     const c = part.rows.indexOf(cur);
-    if (part.head) kids.push(h('p', { class: `st-head${c >= 0 ? ' on' : ''}`, text: part.head }));
+    const within = c >= 0 || (!!part.last && part.last === cur);
+    if (part.head) kids.push(h('p', { class: `st-head${within ? ' on' : ''}`, text: part.head }));
     let from = 0;
     let to = n;
     if (n > STRETCH) {
-      from = c < 0 ? 0 : clamp(clamp(S.win.get(id) ?? 0, c - WINDOW + 1, c), 0, n - WINDOW);
+      const was = within ? S.win.get(id) ?? 0 : 0;
+      from = clamp(c < 0 ? was : clamp(was, c - WINDOW + 1, c), 0, n - WINDOW);
       to = from + WINDOW;
-      if (c >= 0) S.win.set(id, from); else S.win.delete(id);
+      if (within) S.win.set(id, from); else S.win.delete(id);
     }
     if (from > 0) kids.push(rest(from, 'before', part.rows[from - 1]));
     for (const r of part.rows.slice(from, to)) kids.push(rowEl(r));
     if (to < n) kids.push(rest(n - to, 'more', part.rows[to]));
     if (!n && part.none) kids.push(h('p', { class: 'st-none', text: part.none }));
+    if (part.last) kids.push(rowEl(part.last));
   });
   const top = box.scrollTop;
   box.replaceChildren(...kids);
@@ -687,7 +720,9 @@ async function send(r, op, again, typed = null) {
   me.said.delete(r.key);
   draw();
   try {
-    await me.api.act([op]);
+    const a = await me.api.act([op]);
+    // A folder of footage that was taken and then could not be started: the daemon says why here.
+    if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
   } catch (e) {
     if (S !== me) return;
     me.busy = null;

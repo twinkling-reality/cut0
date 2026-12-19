@@ -487,9 +487,10 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
   const touchLane = (name, time) => vq.touchLane.run(name, time, time);
 
   const p = JSON.parse(ev.payload);
+  const maker = () => (ev.actor_type === 'daemon' && Number.isInteger(p.owner_event) ? 'owner' : ev.actor);
   switch (ev.kind) {
     case 'project':
-      vq.project.run(ev.project, ev.id, ev.time, ev.actor, p.title);
+      vq.project.run(ev.project, ev.id, ev.time, maker(), p.title);
       break;
     case 'project_title':
       vq.projectTitle.run(p.title, ev.project);
@@ -509,7 +510,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
       break;
     case 'folder':
-      vq.folder.run(ev.project, p.path, ev.id, ev.actor, p.reference ? 1 : 0);
+      vq.folder.run(ev.project, p.path, ev.id, maker(), p.reference ? 1 : 0);
       break;
     case 'asset':
       vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));

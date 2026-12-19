@@ -235,7 +235,9 @@ cut0 ingest --project <id> --folder <dir> [--title <text>] [--reference] [--skip
 cut0 ingest --project <id> --retry-failed [all]
 ```
 
-Lead only. See [Ingest footage](../how-to/ingest-footage.md).
+Lead only. The owner adds a folder from the board with the `ingest` owner action, which starts the
+same ingest. A folder that cannot be read fails, with why in `cut0 status --project <id>`. See
+[Ingest footage](../how-to/ingest-footage.md).
 
 ## status
 

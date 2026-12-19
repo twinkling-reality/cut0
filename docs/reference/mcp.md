@@ -110,7 +110,7 @@ other paths (a work folder, a Final Cut library read) are measured as they arriv
 | Address | What it holds |
 | --- | --- |
 | `cut0://projects` | Every project. |
-| `cut0://project/<id>` | A project: assets, ingest progress, exports, open decisions. |
+| `cut0://project/<id>` | A project: assets, ingest progress, exports, open decisions. `ingest.scans` lists each folder scan that failed, found nothing or could not read something: `{job, status, line}`, with no folder named. |
 | `cut0://asset/<id>` | An asset: probe, observations, moments, claims. |
 | `cut0://range/<asset>/<in>-<out>` | What was measured and claimed in a range of exact seconds: loudness, motion, held frames, sound, Vision, camera motion, shot framing, visual quality, moments, speech, claims, owner words, and per-layer analyzer/version provenance. |
 | `cut0://observation/<id>` | One observation with its full series. |

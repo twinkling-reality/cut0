@@ -11,6 +11,14 @@ import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
 
+export function scanRefusal(e) {
+  const code = e?.code;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'the folder is not there any more. Put it back, then add it again';
+  if (code === 'EPERM') return 'macOS did not let cut0 read the folder. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again';
+  if (code === 'EACCES') return 'the folder\'s permissions do not let cut0 read it. Change them, then add the folder again';
+  return `the folder could not be read${typeof code === 'string' ? ` (${code})` : ''}. Add it again to try once more`;
+}
+
 export function createMediaHandlers(ctx) {
   const {
     store, extractor, dataDir, keyDir, dirs, log, remuxHevc,
@@ -50,13 +58,17 @@ export function createMediaHandlers(ctx) {
   async function scan(job) {
     const { folder, reference, skip: names = [], derived = false } = job.data;
     const skipped = [];
-    const files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped });
+    const closed = [];
+    let files;
+    // A folder that went since it was added, or one cut0 may not read, fails the scan with why: it is
+    try { files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed }); } catch (e) { throw new Error(scanRefusal(e)); }
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
     let added = 0;
     let failed = 0;
     for (const [i, file] of files.entries()) {
-      report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`);
+      // How many files were looked at, of how many: kept as the job's live progress too.
+      report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`, { done: i, total: files.length });
       try {
         const real = await fsp.realpath(file);
         const sampled = (await contentId(real)).id;
@@ -73,9 +85,10 @@ export function createMediaHandlers(ctx) {
         log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
       }
     }
+    if (files.length) report(1, undefined, { done: files.length, total: files.length });
     return {
-      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}`,
-      data: { files: files.length, added, failed, skipped: skipped.length },
+      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}`,
+      data: { files: files.length, added, failed, skipped: skipped.length, closed: closed.length },
     };
   }
 

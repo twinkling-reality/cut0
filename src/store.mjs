@@ -126,6 +126,7 @@ export function openStore(file, {
     verifyRows: db.prepare(`SELECT ${COLS.join(', ')}, prev, hash FROM events WHERE id > ? ORDER BY id`),
     allEvents: db.prepare('SELECT id, time, kind, project, actor, actor_type, actor_tool, actor_version, run, ref, about_asset, about_in, about_out, derived_from, class, payload FROM events ORDER BY id'),
     project: db.prepare('SELECT * FROM projects WHERE id = ?'),
+    ownerEvent: db.prepare("SELECT 1 FROM events WHERE id = ? AND actor_type = 'owner'"),
     asset: db.prepare('SELECT * FROM assets WHERE id = ?'),
     assetPath: db.prepare('SELECT * FROM asset_paths WHERE project = ? AND path = ?'),
     inProject: db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND asset = ? LIMIT 1'),
@@ -787,6 +788,14 @@ export function openStore(file, {
   };
   const draftOf = (op, input, request) => draftsOf(op, input, request)[0];
 
+  // What cut0 writes to carry out an event of the owner's names it by its id. Only cut0's own writes
+  // name one, and only one the owner wrote.
+  const carriesOut = (env, event) => {
+    if (event === undefined || event === null) return {};
+    if (env.type !== 'daemon' || !q.ownerEvent.get(event)) throw new Error('owner_event is the id of an event the owner wrote, named by cut0 alone');
+    return { owner_event: event };
+  };
+
   const store = {
     db,
     fastPath,
@@ -802,12 +811,12 @@ export function openStore(file, {
 
     // ---------- projects and folders ----------
 
-    createProject(env, { id, title } = {}) {
+    createProject(env, { id, title, owner_event } = {}) {
       checkProjectId(id, 'id');
       if (title !== undefined && !isStr(title)) throw new Refusal({ field: 'title', fix: 'title is a short name for the project.' });
       return tx(() => {
         if (q.project.get(id)) return { project: store.getProject(id), created: false };
-        append({ ...env, project: id, ref: id }, 'project', { title: title ?? id });
+        append({ ...env, project: id, ref: id }, 'project', { title: title ?? id, ...carriesOut(env, owner_event) });
         return { project: store.getProject(id), created: true };
       });
     },
@@ -842,11 +851,11 @@ export function openStore(file, {
       return tx(() => append({ ...env, project, ref: project, class: cls }, 'project_premise', { premise: clean }));
     },
 
-    addFolder(env, project, { path: folderPath, reference = false }) {
+    addFolder(env, project, { path: folderPath, reference = false, owner_event }) {
       needProject(project);
       return tx(() => {
         const seen = db.prepare('SELECT 1 FROM folders WHERE project = ? AND path = ?').get(project, folderPath);
-        if (!seen) append({ ...env, project, class: 'N' }, 'folder', { path: folderPath, reference: !!reference });
+        if (!seen) append({ ...env, project, class: 'N' }, 'folder', { path: folderPath, reference: !!reference, ...carriesOut(env, owner_event) });
         return { added: !seen };
       });
     },

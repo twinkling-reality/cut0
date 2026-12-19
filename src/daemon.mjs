@@ -18,6 +18,7 @@ import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusa
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
+import { createOwnerIngest } from './ingest/owner.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
@@ -279,7 +280,7 @@ export async function startDaemon(opts = {}) {
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() },
   });
-  const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project) });
+  const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project), ingestWait: () => ingest.waitNote?.() ?? null });
   const guideViews = createGuideViews({ store, again: (project, version) => runner.guideAgain(project, version) });
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
@@ -327,6 +328,9 @@ export async function startDaemon(opts = {}) {
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
   const connect = createConnect({ store, door, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
+  // The owner's own ingest (ingest/owner.mjs): a folder of footage added from the board starts the
+  // ingest the lead's `cut0 ingest` starts, kept as the owner's doing.
+  const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
   // Sleep assertion held only while runs or active batches opting into keep-awake are running.
   const keepAwake = createKeepAwake({ log, ...(opts.keepAwake ?? {}) });
   let runner = null;
@@ -743,7 +747,7 @@ export async function startDaemon(opts = {}) {
             for (const asset of assets) remakeFor(asset, { released: !!ev.payload.release });
           }
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written) });
+          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await runner.written(written)), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written) });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
         const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;

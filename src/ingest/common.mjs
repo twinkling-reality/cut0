@@ -41,13 +41,17 @@ export const mediaType = (file) => {
 
 // Media files under a folder: not hidden, not inside app or library bundles or the folders in skip
 // (cut0's own data and keys), never through a link. Derived folders are skipped unless derived is
-// true, and so are the folders named in names: a folder name, or a path relative to the folder.
-export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [] } = {}) {
+// folder that cannot be read throws, so it is never taken for an empty one; one inside it goes into
+export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [] } = {}) {
   const out = [];
   const named = namesOf(names);
   const walk = async (dir) => {
     let entries;
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) {
+      if (dir === folder) throw e;
+      closed.push(path.relative(folder, dir));
+      return;
+    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;

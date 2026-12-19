@@ -7,6 +7,7 @@ import { Refusal, checkProjectId, isStr, unknownFields } from './refusal.mjs';
 import { validatePost } from './posts.mjs';
 import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
+import { createFolderIngest, scanSaid } from './ingest/folder.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim, checkAnswersNotes } from './records.mjs';
@@ -75,6 +76,7 @@ export function createDoorTools({
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
 }) {
+  const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
   const allowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!store.settingOf(project, 'share.speech')));
   const privateAllowed = (cls, project) => graph.allows(cls) && (cls === 'D' || (cls === 'P' && !!project && !!store.settingOf(project, 'share.private')));
   const claimAllowed = (c) => (isSceneClaim(c) ? privateAllowed(c.class, c.project) : allowed(c.class, c.project));
@@ -210,9 +212,11 @@ export function createDoorTools({
       const p = store.needProject(m[1]) && store.getProject(m[1]);
       const all = store.jobSummary(p.id);
       const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') ? { ref: j.ref } : {}) })) };
+      // A folder whose scan failed, found nothing or could not read something, with why.
+      const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
       const line = ingest?.statusLine ? ingest.statusLine(jobs) : (jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`);
       return {
-        uri, project: p, ingest: { ...jobs, ...(ingest?.paused ? { paused: ingest.paused } : {}), line },
+        uri, project: p, ingest: { ...jobs, ...(ingest?.paused ? { paused: ingest.paused } : {}), line, ...(scans.length ? { scans } : {}) },
         folders: store.folders(p.id).length, assets: store.listAssets(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
         exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
         open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
@@ -1012,29 +1016,7 @@ export function createDoorTools({
         const left = Object.values(r.left).reduce((x, y) => x + y, 0);
         return { ...r, line: `Queued ${r.requeued} failed jobs of ${a.project} again${r.then ? ` and ${r.then} that use their results` : ''}; ${left} failed jobs left as they are.` };
       }
-      if (!isStr(a.folder) || !path.isAbsolute(a.folder)) throw new Refusal({ field: 'folder', fix: 'folder is the absolute path of a folder of footage, stills or sound on this Mac.' });
-      let real;
-      try { real = await fsp.realpath(a.folder); } catch { throw new Refusal({ field: 'folder', fix: 'that folder does not exist on this Mac.' }); }
-      if (!fs.statSync(real).isDirectory()) throw new Refusal({ field: 'folder', fix: 'that is a file, not a folder: give the folder that holds the media.' });
-      if ([dataDir, keyDir].filter(Boolean).some((own) => inside(own, [real]) || inside(real, [own]))) {
-        throw new Refusal({ field: 'folder', fix: 'that folder holds cut0\'s own data folder or keys, or is inside them: give a folder of footage, stills or sound.' });
-      }
-      if (a.title !== undefined) checkShape(a.title, 'title');
-      const skip = a.skip ?? [];
-      if (!Array.isArray(skip) || skip.length > 100 || !skip.every((s) => isStr(s) && s.length <= 300 && !path.isAbsolute(s) && !s.split('/').includes('..'))) {
-        throw new Refusal({ field: 'skip', fix: 'skip lists folders to leave out: folder names or paths inside the folder, e.g. ["exports", "old/renders"].' });
-      }
-      if (a.derived !== undefined && typeof a.derived !== 'boolean') throw new Refusal({ field: 'derived', fix: 'derived is true to ingest frames, thumbnails and editors\' caches too.' });
-      const { created } = store.createProject(env(ctx), { id: a.project, title: a.title });
-      const { added } = store.addFolder(env(ctx), a.project, { path: real, reference: !!a.reference });
-      const job = ingest.folder(a.project, real, { reference: !!a.reference, skip, derived: a.derived === true });
-      const wait = ingest.waitNote?.();
-      const waitNote = wait ? ` ${wait[0].toUpperCase()}${wait.slice(1)}.` : '';
-      return {
-        project: a.project, job: job.id, created,
-        ...(ingest.paused ? { paused: ingest.paused } : {}),
-        line: `${created ? 'Created' : 'Using'} project ${a.project}; ${added ? 'added the folder and started' : 'started again'} ingest (job ${job.id}).${waitNote} Progress: read("cut0://project/${a.project}").`,
-      };
+      return addFolder(env(ctx), a);
     },
 
     async export_fcpxml(ctx, a = {}) {

@@ -6,6 +6,9 @@
 //   /api/board/activity/<id>       one call with every record it touched
 //   /api/board/lanes               each lane's profile: scopes, budget, declared model, client, counts
 //   /api/board/lanes/<lane>        one profile with its recent calls
+//   /api/board/folders?project     the folders added to a project and the folders its media sits
+//                                  in, each with its count; an added one with how far its
+//                                  reading-in is (ingest/owner.mjs)
 //   /api/board/media?project       a project's media with facets: day, device, place, kind, held,
 //                                  used in the film, sequence, observation types; each also a filter
 //   /api/board/asset/<id>/record   one asset whole: its details, observations, claims, the owner's
@@ -41,6 +44,7 @@ import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { attachJsonBuf } from './media.mjs';
 import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
+import { folderProgress } from './ingest/owner.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
@@ -94,7 +98,7 @@ const inFolder = (filePath, dir) => {
   return parent === dir || parent.startsWith(dir === '/' ? '/' : `${dir}/`);
 };
 
-export function createOwnerViews({ store, card = (a) => a }) {
+export function createOwnerViews({ store, card = (a) => a, ingestWait = () => null }) {
   const db = store.db;
   const search = createMomentSearch({ store, card });
   const mediaCache = new Map();
@@ -167,12 +171,21 @@ export function createOwnerViews({ store, card = (a) => a }) {
     return { list, localPaths };
   }
 
+  // Each folder that was added to the project (by the owner's ingest or the lead's) also says how
   function folders(q) {
     const project = q.get('project');
     checkProjectId(project, 'project');
     store.needProject(project);
     const { list } = foldersFor(project);
-    return { project, folders: list };
+    const added = new Map(store.folders(project).map((f) => [normDir(f.path), f.path]));
+    const wait = ingestWait() ?? null;
+    return {
+      project,
+      folders: list.map((f) => {
+        const ingest = added.has(f.path) ? folderProgress(store, project, added.get(f.path), { wait }) : null;
+        return ingest ? { ...f, ingest } : f;
+      }),
+    };
   }
 
   // Every media item of a project with what the facets need, from a few queries.

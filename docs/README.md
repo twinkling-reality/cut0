@@ -16,8 +16,8 @@ a design.
   undo it.
 - [Connect an agent](how-to/connect-an-agent.md): lane tokens, scopes, budgets and the MCP
   configuration for Claude Code.
-- [Ingest footage](how-to/ingest-footage.md): add a folder, skip folders, queue failed jobs again,
-  tune QoS.
+- [Ingest footage](how-to/ingest-footage.md): add a folder from the board or the command line,
+  follow its progress, skip folders, queue failed jobs again, tune QoS.
 - [Enrol and manage passkeys](how-to/passkeys.md): enrol, add a second passkey, recover, verify.
 - [Back up and restore](how-to/back-up-and-restore.md): nightly backups, a backup on demand, a
   restore.

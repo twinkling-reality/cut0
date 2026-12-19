@@ -1,0 +1,199 @@
+// The owner's own ingest: a folder of footage added from the board, as an owner event of kind
+// "connector" (written through /api/owner/begin and finish, like every owner action, and signed
+// with the passkey once one is enrolled):
+//
+//   { op: 'ingest', project: 'film', folder: '/absolute/path', title: 'Film' }
+//
+// title names the project when this folder is its first (its id, when no title is given); for a
+// project that exists it is left out of the event. Once the event is written cut0 starts the ingest
+//
+// What the owner did is the owner's: this event says it, signed. The project and folder events that
+// follow are cut0's own, as the owner writes no event of those kinds and every event of the owner's
+// carries the owner's proof; each names this event (owner_event), so the store keeps the project
+// and the folder as made by the owner, never by the lead.
+//
+//
+// How far a folder is comes from what the engine keeps already: its scan job and the jobs on the
+// clips under it (folderProgress). The owner reads it per folder in /api/board/folders: a few
+// words for the folder's row, and apart from them why nothing moves now and what went wrong.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Refusal, DAEMON, checkProjectId, unknownFields, singleLine, requestMeta } from '../refusal.mjs';
+import { checkShape } from '../door-filter.mjs';
+import { createFolderIngest, scanSaid, count } from './folder.mjs';
+
+export const SOURCE = 'ingest';
+const MAX_PATH = 1024;
+const LIVE = new Set(['queued', 'running']);
+
+// What a refusal says. None carries a path.
+export const FIX = Object.freeze({
+  absolute: 'folder is the absolute path of one folder of footage on this Mac, e.g. "/Volumes/Work/footage".',
+  missing: 'folder is not a folder on this Mac: give the absolute path of the folder the footage is in.',
+  wide: 'folder is the folder the footage is in, not a whole disk or your home folder.',
+  own: 'folder is, holds or sits in a folder cut0 keeps its own files in: give the folder the footage is in.',
+  denied: 'folder cannot be opened: macOS did not let cut0 read it. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again.',
+  closed: 'folder cannot be opened: its permissions do not let cut0 read it. Change them, then add the folder again.',
+  title: 'title is a short single-line name for the film, up to 200 characters.',
+  reading: 'folder is in this project already and is being read in now: nothing was started again.',
+  added: 'folder is in this project already: nothing was started again.',
+  twice: 'folder is named twice: add it once.',
+});
+
+// Said while ingest holds back for this Mac (its load or memory gate, which the status line names).
+export const BUSY = 'This Mac is busy now. Reading in goes on by itself when it is not.';
+
+const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+
+function realFolder(folder) {
+  const abs = path.resolve(folder);
+  try { return fs.realpathSync.native(abs); } catch { return abs; }
+}
+
+function wholeDisk(real, stat) {
+  if (real === path.parse(real).root) return true;
+  try { return stat(real).dev !== stat(path.dirname(real)).dev; } catch { return false; }
+}
+
+// Why a folder cannot be read, or null when it can: nothing in it is kept here.
+function closedWhy(real, open) {
+  try { open(real); return null; } catch (e) { return e?.code === 'EPERM' ? FIX.denied : e?.code === 'EACCES' ? FIX.closed : FIX.missing; }
+}
+const openFolder = (dir) => { const d = fs.opendirSync(dir); try { d.readSync(); } finally { d.closeSync(); } };
+
+// keep: the folders cut0 keeps its own files in (the data folder, the key folder): never ingested.
+// stat and open are the system calls, given so a test can stand in a disk or a closed folder.
+export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open = openFolder } = {}) {
+  const bad = (field, fix, status) => { throw new Refusal({ field, fix }, status); };
+  const extra = unknownFields(input ?? {}, ['project', 'folder', 'title'], { what: 'adding a folder of footage' });
+  if (extra.length) throw new Refusal(extra);
+  const { project, folder, title } = input ?? {};
+  checkProjectId(project, 'project');
+  if (typeof folder !== 'string' || !folder || folder.length > MAX_PATH || folder.includes('\0') || !path.isAbsolute(folder)) bad('folder', FIX.absolute);
+  const real = realFolder(folder);
+  let st = null;
+  try { st = stat(real); } catch { /* gone */ }
+  if (!st?.isDirectory()) bad('folder', FIX.missing, 404);
+  const home = realFolder(os.homedir());
+  if (wholeDisk(real, stat) || real === home || within(home, real)) bad('folder', FIX.wide);
+  for (const k of keep.filter(Boolean).map(realFolder)) {
+    if (within(real, k) || within(k, real)) bad('folder', FIX.own);
+  }
+  const why = closedWhy(real, open);
+  if (why) bad('folder', why, why === FIX.missing ? 404 : 403);
+  let name = null;
+  if (title !== undefined) {
+    name = typeof title === 'string' ? singleLine(title, 200) : '';
+    if (!name) bad('title', FIX.title);
+    // The door refuses a title shaped like a path or a file name: said here, before anything is written.
+    checkShape(name, 'title');
+  }
+  return { source: SOURCE, project, folder: real, ...(name ? { title: name } : {}) };
+}
+
+// Said of what is not finished, so never 100.
+const percent = (done, total) => `${Math.min(99, Math.floor((done / total) * 100))} percent`;
+
+// How far the reading-in of one folder of a project is, from the jobs the engine keeps: its newest
+// scan, and the newest job of each kind on a clip of the project whose file is under the folder.
+// Null for a folder no scan was queued for. `wait` is what ingest waits on now (its load or memory
+//
+//   state     waiting (the scan is queued), finding (the scan runs), reading (jobs on its clips
+//   waiting   why nothing moves now, while the folder is not finished and ingest waits (BUSY)
+//   files     while finding: how many files were looked at, of how many
+//   unreadable  files the scan could not read, when there are any
+//   job       the scan's id
+export function folderProgress(store, project, folder, { wait = null } = {}) {
+  const scan = store.jobFor('scan', folder, project);
+  if (!scan) return null;
+  const base = folder.endsWith(path.sep) ? folder : folder + path.sep;
+  // Every path under the folder: from "<folder>/" up to, not with, "<folder>0" (the character after "/").
+  const rows = store.db.prepare(`SELECT status, count(*) AS n FROM (SELECT max(id), status FROM jobs WHERE project = ? AND kind <> 'scan'
+    AND ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?) GROUP BY ref, kind) GROUP BY status`)
+    .all(project, project, base, `${base.slice(0, -1)}0`);
+  const by = Object.fromEntries(rows.map((r) => [r.status, r.n]));
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  const open = (by.queued ?? 0) + (by.running ?? 0);
+  const steps = { finished: total - open, total, failed: by.failed ?? 0 };
+  const held = wait ? { waiting: BUSY } : {};
+  const out = (state, line, more = {}, wrong = []) => ({ state, line, ...more, ...(wrong.length ? { wrong: wrong.join(' ') } : {}), job: scan.id, steps });
+  if (scan.status === 'queued') return out('waiting', 'Waiting to start', held);
+  if (scan.status === 'running') {
+    const p = scan.live_progress;
+    const files = p && p.total > 0 ? { done: Math.min(p.done, p.total), total: p.total } : null;
+    return out('finding', files ? `Finding clips, ${percent(files.done, files.total)}` : 'Finding clips', files ? { files } : {});
+  }
+  if (scan.status !== 'done') return out('failed', 'Could not be read', {}, scanSaid(scan));
+  const found = Number(scan.data?.files) || 0;
+  const unreadable = Number(scan.data?.failed) || 0;
+  const wrong = [...scanSaid(scan), ...(steps.failed ? [`${count(steps.failed, 'step')} failed.`] : [])];
+  const more = unreadable ? { unreadable } : {};
+  if (open) return out('reading', `Reading in, ${percent(steps.finished, total)}`, { ...held, ...more }, wrong);
+  return out('done', total || found > unreadable ? 'Read in' : 'Nothing read in', more, wrong);
+}
+
+// ingest: the daemon's ingest, which the shared function (ingest/folder.mjs) starts.
+export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
+  const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
+  const wait = () => ingest.waitNote?.() ?? null;
+  // A folder the project has already is refused, unless it was never looked at or its last scan left
+  // something out.
+  const again = (project, folder) => {
+    if (!store.getProject(project) || !store.folders(project).some((f) => f.path === folder)) return;
+    const scan = store.jobFor('scan', folder, project);
+    if (!scan || scanSaid(scan).length) return;
+    throw new Refusal({ field: 'folder', fix: LIVE.has(scan.status) ? FIX.reading : FIX.added }, 409);
+  };
+
+  store.ownerOp('ingest', (input, request) => {
+    const c = validateOwnerIngest(input, { keep: [dataDir, keyDir] });
+    const fresh = !store.getProject(c.project);
+    again(c.project, c.folder);
+    const { title, ...rest } = c;
+    return {
+      kind: 'connector', project: c.project, ref: null, about: null, class: 'N',
+      payload: { ...rest, ...(fresh ? { title: title ?? c.project } : {}), request: requestMeta(request) },
+      check: (before) => {
+        if (before.some((d) => d.kind === 'connector' && d.payload?.source === SOURCE && d.project === c.project && d.payload.folder === c.folder)) {
+          throw new Refusal({ field: 'folder', fix: FIX.twice }, 409);
+        }
+        again(c.project, c.folder);
+        let st = null;
+        try { st = fs.statSync(c.folder); } catch { /* gone */ }
+        if (!st?.isDirectory()) throw new Refusal({ field: 'folder', fix: FIX.missing }, 404);
+      },
+    };
+  });
+
+  const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
+  return {
+    progress: (project, folder) => folderProgress(store, project, folder, { wait: wait() }),
+
+    // After an owner action is written: start the ingest of each folder in it, as `cut0 ingest`
+    // does, and say that it started. A start that is refused says why.
+    async written(list) {
+      const all = [];
+      for (const w of list) {
+        const ev = readEvent.get(w.id);
+        if (ev?.kind !== 'connector') continue;
+        let p = null;
+        try { p = JSON.parse(ev.payload); } catch { continue; }
+        if (p?.source !== SOURCE || typeof p.folder !== 'string') continue;
+        try {
+          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}) }, { ownerEvent: w.id });
+          const progress = folderProgress(store, ev.project, p.folder, { wait: wait() });
+          all.push({
+            project: ev.project, created: !!r.created, job: r.job, progress,
+            line: `${r.created ? 'Made the project, added the folder' : 'Added the folder'} and started reading it in.${progress?.waiting ? ` ${progress.waiting}` : ''}`,
+          });
+        } catch (e) {
+          if (e?.name !== 'Refusal') throw e;
+          all.push({ project: ev.project, refused: e.problems.map((x) => x.fix).join(' ') });
+        }
+      }
+      if (!all.length) return {};
+      return { ingest: all[0], ...(all.length > 1 ? { ingests: all } : {}) };
+    },
+  };
+}
