@@ -11,7 +11,7 @@
 // on the same frame and cannot be told apart in what is written; more than half a frame apart they
 // land on different frames, an audible jump. With no rate the points must agree to the microsecond.
 // Song joins (song-maps.mjs) and the edit table checker (edit-table.mjs) both use this.
-import { frameRate } from './scene-tree.mjs';
+import { frameRate } from './final-cut.mjs';
 
 export const CONTINUES_WITHIN_FRAMES = 0.5;
 const EXACT_S = 1e-6;
