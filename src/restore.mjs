@@ -277,6 +277,7 @@ function tell({ dataDir, given, nights, root, read, dir, from, aside, end, sourc
   if (aside) lines.push(`The database it replaced is kept as ${aside}. Once you are sure you do not need it, delete that file${SIDES.some((s) => exists(aside + s)) ? ' and the ones beside it that begin with its name' : ''}.`);
   lines.push('A backup holds the database only: the log, and what is built from it. It does not hold proxies, posters, previews, exports, the copies of Final Cut libraries, the lead token or the key folder.'
     + (missing.length ? ` This data folder has no ${missing.join(' or ')}: copy them from the old data folder if you can.` : ''));
+  lines.push('Versions saved since then in the work folders you follow, and calls made and words typed in the chats you follow, come back by themselves once cut0 runs: it reads them again from their files on this Mac. A folder you turned on since then is off, so turn it on again.');
   const whole = read.verdict.state === 'whole';
   if (from && whole) {
     lines.push(from === dir ? `Its key is in ${dir}.` : `Its key was found in ${from} and copied into ${dir}.`);

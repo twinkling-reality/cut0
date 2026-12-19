@@ -35,7 +35,8 @@
 //
 // What the connector has read (offsets, calls still waiting for a result, the subagents it knows)
 // is kept in the data folder, so a restart goes on where it stopped; each call is kept once, by its
-// tool call id.
+// tool call id. After an older backup was put in the place of the database, that file does not fit it
+// (../read-marks.mjs): the transcripts are read again from their start, what is not kept is kept, and
 //
 // Where a folder is on this Mac (places.mjs) is learned the same way and kept in the same state: the
 // newest cwd on the lines of a folder that is on, when its dashed form is the folder's name. It is
@@ -53,7 +54,9 @@ import { SOURCE, FOLDER, SESSION, readSwitches, whileOff, whileHeardOff } from '
 import { keepHeard, lineKey, heardDraft, heardBoard } from './heard.mjs';
 import { agrees, SLACK_MS } from './link.mjs';
 import { folderNameOf, placeFor } from './places.mjs';
+import { leftOut } from './left-out.mjs';
 import { diskFull } from '../sqlite-safe.mjs';
+import { marksOf } from '../read-marks.mjs';
 
 export { folderNameOf };
 
@@ -142,7 +145,10 @@ export function createClaudeCode({
   const dir = path.join(dataDir, 'claude-code');
   const stateFile = path.join(dir, 'state.json');
   const switches = { folders: new Map(), sessions: new Map(), last: 0 };
+  let out;
+  const marks = marksOf(store.db, 'claude-code');
   let state = load();
+  let caughtUp = false;
   // The owner's drops and corrections of heard records.
   store.ownerOp?.('heard', (input, request) => heardDraft(store.db, input, request));
   let dirty = false;
@@ -152,15 +158,18 @@ export function createClaudeCode({
   // The calls in flight as the activity log's watchers last heard of them.
   let lastShown = null;
 
+  // What was read, and what to leave out of it (left-out.mjs). A state that is not of this database
+  // (read-marks.mjs) says nothing of what is kept here: every transcript is read again from its
+  // start. Only what it says of the files themselves goes on, and what the owner had off or dropped.
   function load() {
-    try {
-      const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      if (s?.v === 1 && s.files && s.pending) {
-        const places = s.places && typeof s.places === 'object' && !Array.isArray(s.places) ? s.places : {};
-        return { ...fresh(), ...s, places, stats: { ...fresh().stats, ...s.stats } };
-      }
-    } catch { /* none yet, or unreadable: start over; calls kept before are not kept twice */ }
-    return fresh();
+    let s = null;
+    try { s = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* none yet, or unreadable: start over; calls kept before are not kept twice */ }
+    if (!(s?.v === 1 && s.files && s.pending)) s = null;
+    const object = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+    const fits = s !== null && marks.fits(s.mark);
+    out = leftOut(store.db, s?.out, fits ? null : iso(now()));
+    if (fits) return { ...fresh(), ...s, places: object(s.places), stats: { ...fresh().stats, ...s.stats } };
+    return { ...fresh(), ...(s ? { places: object(s.places), titles: object(s.titles), metas: object(s.metas), agents: object(s.agents), prompts: object(s.prompts) } : {}) };
   }
   // What is known of subagents is kept for the newest ones only.
   const newest = (o, n) => (Object.keys(o).length > n ? Object.fromEntries(Object.entries(o).slice(-n)) : o);
@@ -174,7 +183,8 @@ export function createClaudeCode({
     state.tasks = newest(state.tasks, KNOWN_MAX / 10);
     state.places = newest(state.places, PLACES_MAX);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFile(stateFile, JSON.stringify(state));
+    state.out = out.note(switches);
+    marks.write((mark) => writeFile(stateFile, JSON.stringify({ ...state, mark })));
     dirty = false;
   }
   // The key of the path tags: made at first use, kept in the data folder (mode 600).
@@ -260,7 +270,7 @@ export function createClaudeCode({
     const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
     if (!Number.isFinite(t)) return;
     const time = iso(t);
-    if (whileOff(folder, time)) return;
+    if (whileOff(folder, time) || out.off(name, time)) return;
     const had = Object.hasOwn(state.places, name) ? state.places[name] : null;
     if (had && typeof had.time === 'string' && had.time > time) return;
     if (had?.cwd === cwd && had.time === time) return;
@@ -480,7 +490,7 @@ export function createClaudeCode({
     for (const it of itemsOf(o)) {
       const agent = file.agent ?? (it.sidechain ? it.agent ?? 'sidechain' : null);
       const lane = laneOf(file.session, agent);
-      const off = whileOff(folder, it.time);
+      const off = whileOff(folder, it.time) || out.off(file.folder, it.time);
       if (it.kind === 'prompt') {
         file.turns = { ...file.turns, [lane]: (file.turns?.[lane] ?? 0) + 1 };
         // A subagent's first prompt: the hash that ties it to its parent's call.
@@ -489,8 +499,13 @@ export function createClaudeCode({
         dirty = true;
       } else if (it.kind === 'use') {
         if (off) { state.stats.while_off++; dirty = true; continue; }
-        if (store.activity.hasExternal(keyOf(it.id))) continue;
-        const full = switches.sessions.get(file.session)?.full_text === true;
+        const had = store.activity.externalOf(keyOf(it.id));
+        if (had) {
+          // Kept before: it counts for the transcript it was made in, not for a copy of it.
+          if (had.lane === lane) { file.calls = (file.calls ?? 0) + 1; dirty = true; }
+          continue;
+        }
+        const full = switches.sessions.get(file.session)?.full_text === true && !out.textOff(file.session, it.time);
         const args = redactInput(it.name, it.input, { full, key: tagKey() });
         if (TASK_TOOLS.has(it.name)) {
           const list = state.tasks[file.session] ?? [];
@@ -551,14 +566,16 @@ export function createClaudeCode({
       state.files[fileKey] = file;
       dirty = true;
     }
-    const r = readNew(abs, file, { maxBytes: Math.max(64 * 1024, Math.min(READ_MAX, budget)) });
+    const most = Math.max(64 * 1024, Math.min(READ_MAX, budget));
+    const r = readNew(abs, file, { maxBytes: most });
+    if (r.bytes >= most) caughtUp = false;
     if (r.gone) {
       delete state.files[fileKey];
       dirty = true;
       return 0;
     }
     // Read again from the start: its turns are counted again from the start.
-    if (r.restarted) { state.stats.restarts++; file.turns = {}; }
+    if (r.restarted) { state.stats.restarts++; file.turns = {}; file.calls = 0; }
     if (r.skipped) state.stats.skipped_lines += r.skipped;
     if (r.state.offset !== file.offset || r.state.ino !== file.ino || r.state.skipping !== file.skipping) dirty = true;
     Object.assign(file, r.state);
@@ -604,9 +621,11 @@ export function createClaudeCode({
         if (!text) continue;
         const time = typeof o.timestamp === 'string' && Number.isFinite(Date.parse(o.timestamp)) ? new Date(Date.parse(o.timestamp)).toISOString() : null;
         // A message with no time cannot be placed against the switches: not kept.
-        if (!time || whileOff(folder, time) || whileHeardOff(folder, time)) { state.stats.heard_while_off++; continue; }
+        if (!time || whileOff(folder, time) || whileHeardOff(folder, time) || out.off(name, time) || out.heardOff(name, time)) { state.stats.heard_while_off++; continue; }
         const session = typeof o.sessionId === 'string' && SESSION.test(o.sessionId) ? o.sessionId : t.session;
-        if (keepHeard(store.db, { key: lineKey(session, o, line), project: folder.project, folder: name, session, time, text, now: iso(now()) })) state.stats.heard++;
+        const key = lineKey(session, o, line);
+        if (out.dropped(key)) continue;
+        if (keepHeard(store.db, { key, project: folder.project, folder: name, session, time, text, now: iso(now()) })) state.stats.heard++;
       }
       if (r.state.offset !== had.offset || r.state.ino !== had.ino || r.state.skipping !== had.skipping) dirty = true;
       state.heard[fileKey] = { ino: r.state.ino, dev: r.state.dev, offset: r.state.offset, skipping: r.state.skipping };
@@ -614,24 +633,31 @@ export function createClaudeCode({
     return read;
   }
 
+  // The switches, as the log says them now. A change of them is written with what was read (out).
+  function look() {
+    readSwitches(store.db, switches);
+    if ((switches.folders.size || switches.sessions.size) && state.out?.at !== switches.last) dirty = true;
+  }
+
   // One pass: read the switches from the log, then what is new in each folder that is on.
   function tick() {
     showRunning();
     for (const late of state.late?.splice(0) ?? []) keep(...late);
-    readSwitches(store.db, switches);
+    look();
     const on = onFolders();
+    caughtUp = true;
     let read = 0;
     const before = state.stats.calls;
     if (on.length) {
       const real = realRoot();
       let budget = os.loadavg()[0] > loadLimit ? BUSY_BYTES : tickBytes;
       for (const [name, folder] of on) {
-        if (budget <= 0) break;
+        if (budget <= 0) { caughtUp = false; break; }
         const fp = folderPath(real, name);
         if (!fp) continue;
         try {
           for (const t of transcripts(fp)) {
-            if (budget <= 0) break;
+            if (budget <= 0) { caughtUp = false; break; }
             const n = follow(name, folder, fp, t, budget);
             read += n;
             budget -= n;
@@ -701,6 +727,9 @@ export function createClaudeCode({
       readSwitches(store.db, switches);
       return listed(realRoot());
     },
+    // Whether the chats are read up to now, as far as they are read at all: the calls that say who
+    // wrote a file are then kept.
+    readUp: () => !timer || caughtUp,
   };
 
   function status() {
@@ -864,7 +893,7 @@ export function createClaudeCode({
       clearInterval(timer);
       timer = null;
       store.activity.dropRunning?.(running);
-      try { save(); } catch { /* the data folder is gone */ }
+      try { look(); save(); } catch { /* the data folder is gone */ }
     },
   };
 }

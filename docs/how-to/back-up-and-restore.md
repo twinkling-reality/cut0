@@ -99,6 +99,11 @@ What was written after the backup is not in it. That includes what opens the boa
 and passkeys you took away since work again until you take them away again, and passkeys you added since
 are gone.
 
+What cut0 only followed comes back by itself at the next start: it reads the work folders, chats and Final
+Cut backups that were on when the backup was made again, from their files on this Mac, and keeps nothing
+twice. A version comes back as its file is now. What you had turned off, and typed words you dropped, stay
+out of what is read again. A folder you turned on after the backup is off again: turn it on once more.
+
 ## Restore by hand
 
 Use `cut0 restore` when you can: it checks the backup first. These steps do the same with no checks,

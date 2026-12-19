@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parsePlist, parseBinaryPlist, UID, PlistError, MAX_PLIST_BYTES, MAX_PLIST_NODES } from '../src/fcp/plist.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { createFcpWatch } from '../src/fcp/watch.mjs';
 import { nskaDecode, NskaError, MAX_NSKA_NODES } from '../src/fcp/nska.mjs';
 import { parseXml, find, findall, findtext, attr } from '../src/fcp/xml.mjs';
@@ -181,7 +182,7 @@ test('binary plist: refuses L > 4 integer markers, duplicate offsets, oversized 
     fs.writeFileSync(path.join(b, 'Settings.plist'), bomb);
     const dataDir = path.join(tmp, 'data');
     fs.mkdirSync(dataDir, { mode: 0o700 });
-    const w = createFcpWatch({ store: { enqueueJob: () => ({ id: 'j1' }) }, dataDir, everyMs: 60000 });
+    const w = createFcpWatch({ store: { db: new DatabaseSync(':memory:'), enqueueJob: () => ({ id: 'j1' }) }, dataDir, everyMs: 60000 });
     w.set({ project: 'p1', root });
     const wt0 = performance.now();
     assert.deepEqual(w.tick(), []);

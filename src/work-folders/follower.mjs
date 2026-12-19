@@ -25,12 +25,15 @@
 // when both have ended.
 //
 // State (data/work-folders/state.json): the size, time and hash of each file read, so a restart
+// reads nothing twice, and what is known of each movie. Lost, or not of this database any more, as
+// after an older backup was put in its place (../read-marks.mjs), it is rebuilt from the folders and
 // the log with no second version.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal.mjs';
 import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
+import { marksOf } from '../read-marks.mjs';
 import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
 import { pathField } from '../redact.mjs';
 import { keyIn } from '../own-keys.mjs';
@@ -66,6 +69,8 @@ const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
 const BY_NEIGHBOURS = new Set(['method', 'join']);
 // The reader's own number: a file read by an older reader is read once more, so that what a newer
 export const READER = 5;
+// How long the files wait for the chats to be read again first.
+const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
 const LISTS = ['titles', 'pieces', 'meant'];
 
@@ -87,6 +92,9 @@ export function createWorkFolders({
   const switches = { folders: new Map(), last: 0 };
   // files: path -> { size, mtime, hash, id?, problem? }; previews: version id -> what plays.
   let state = { v: 1, files: {}, previews: {} };
+  const marks = marksOf(db, 'work-folders');
+  let again = true;
+  const began = now();
   let dirty = false;
   let ver = 0;
   let timer = null;
@@ -110,14 +118,38 @@ export function createWorkFolders({
 
   try {
     const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    if (s && s.v === 1 && s.files && typeof s.files === 'object') state = { v: 1, files: s.files, previews: s.previews && typeof s.previews === 'object' ? s.previews : {} };
+    if (s && s.v === 1 && s.files && typeof s.files === 'object') {
+      again = !marks.fits(s.mark);
+      state = { v: 1, files: again ? {} : s.files, previews: s.previews && typeof s.previews === 'object' ? s.previews : {} };
+    }
   } catch { /* none yet, or unreadable: rebuilt from the folders and the log */ }
+  // A movie made ready is found by its name in this data folder, also when the folder was moved.
+  for (const [id, p] of Object.entries(state.previews)) {
+    if (!p?.made) continue;
+    const here = path.join(playDir, path.basename(p.made));
+    if (here === p.made) continue;
+    if (fs.existsSync(here)) p.made = here; else delete state.previews[id];
+  }
 
   function save() {
     if (!dirty) return;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileAtomic(stateFile, JSON.stringify(state), { mode: 0o600 });
+    marks.write((mark) => writeFileAtomic(stateFile, JSON.stringify({ ...state, mark }), { mode: 0o600 }));
     dirty = false;
+  }
+  // Before every file is read once more, as after an older backup was put in the place of the
+  // was found on the movie of a version that the log does not hold is found again.
+  function ready() {
+    if (!again) return true;
+    if (places?.readUp?.() === false && now() - began < CHATS_FIRST_MS) return false;
+    for (const [id, p] of Object.entries(state.previews)) {
+      if (versions.get(id)?.branch || !(p?.checks || p?.compare)) continue;
+      const { checks: _checks, compare: _compare, ...rest } = p;
+      state.previews[id] = rest;
+      dirty = true;
+    }
+    again = false;
+    return true;
   }
   const changed = () => { ver++; dirty = true; };
   // Whoever listens (the owner's live stream) is told once after a look that changed something.
@@ -538,6 +570,7 @@ export function createWorkFolders({
       readSwitches(db, switches);
       if (switches.last !== before) ver++;
       sync();
+      if (!ready()) return;
       for (const [root, sw] of switches.folders) {
         if (!sw.on || !sw.project) continue;
         try { scan(root, sw); } catch (e) {

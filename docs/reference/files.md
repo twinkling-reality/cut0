@@ -13,6 +13,9 @@ with mode 700 and every file in it 600. It holds:
 - `lead.token`: the lead's token, minted at first start.
 - `chats.json`: when each lane was last heard from, and how many calls came with a token of it that has
   ended and when (mode 600, 500 lanes at the most, written at most every 5 seconds). No token.
+- `work-folders/state.json`, `claude-code/state.json` and `fcp-watch.json`: how far the folders, chats and
+  Final Cut backups you follow were read (mode 600). Each carries a mark that the database holds too. One
+  whose mark is not the database's, as after a restore, is not believed, and cut0 reads again.
 - Proxies, posters, previews and exports.
 - The footage reader, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.

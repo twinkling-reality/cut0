@@ -486,6 +486,7 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
   pendingByDb.set(db, pendingPushed);
   const recordsFor = db.prepare('SELECT record, change, kind FROM call_records WHERE call = ? ORDER BY rowid LIMIT ?');
   const hasKey = db.prepare('SELECT call FROM call_keys WHERE key = ?');
+  const laneOfKey = db.prepare('SELECT c.lane FROM call_keys k LEFT JOIN calls c ON c.id = k.call WHERE k.key = ?');
   const insertKey = db.prepare('INSERT INTO call_keys (key, call) VALUES (?, ?)');
   const linkOf = db.prepare('SELECT l.other, l.side, c.* FROM call_links l JOIN calls c ON c.id = l.other WHERE l.call = ?');
   const insertLink = db.prepare('INSERT INTO call_links (call, other, side) VALUES (?, ?, ?)');
@@ -990,6 +991,9 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
 
     // Whether an external call with this key is kept.
     hasExternal(key) { return !!hasKey.get(key); },
+    // The same with the lane it was kept for: { lane }, null once its row was pruned; or null for a
+    // call that was never kept.
+    externalOf(key) { return laneOfKey.get(key) ?? null; },
 
     // One call seen from both sides: the door's row and a connector's row. Both stay; each shows
     // the other as its link, and the calls list shows the pair once. A row is linked at most once,

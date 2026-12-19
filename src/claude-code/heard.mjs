@@ -153,6 +153,13 @@ export function sync(db) {
   if (dropped || owed.has(db)) forget(db);
 }
 
+// The keys of the records the owner dropped (a session and a line, no words).
+export function droppedKeys(db) {
+  ensure(db);
+  sync(db);
+  return db.prepare('SELECT key FROM heard WHERE dropped IS NOT NULL ORDER BY n').all().map((r) => r.key);
+}
+
 // ---------- reading ----------
 
 const recordOf = (db, row) => ({

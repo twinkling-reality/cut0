@@ -308,7 +308,7 @@ test('non-string libraryID, failed readSide, symlinked copy source, watch cap an
   // 5) Active watches are capped at MAX_WATCHES
   const watchData = path.join(dir, 'watch-data');
   fs.mkdirSync(watchData, { mode: 0o700 });
-  const w = createFcpWatch({ store: { enqueueJob: () => ({ id: 'j1' }) }, dataDir: watchData });
+  const w = createFcpWatch({ store: { db: new DatabaseSync(':memory:'), enqueueJob: () => ({ id: 'j1' }) }, dataDir: watchData });
   for (let i = 0; i < MAX_WATCHES; i++) w.set({ project: `p${i}` });
   assert.throws(() => w.set({ project: 'p-extra' }), (e) => e.name === 'Refusal' && e.status === 422 && /watches/.test(e.message));
   // Updating an existing watch or turning one off still succeeds

@@ -3,13 +3,15 @@
 // picker as one import). Each tick compares the newest finished backup with the one seen last; a
 // new one queues an fcp-read job, which the light loop runs at background QoS, and which writes
 // the steps since the read before. Watches are kept in the data folder (mode 600), and only their
-// ids go in the jobs table.
+// ids go in the jobs table. After an older backup was put in the place of the database, the reads
+// since are not in it (../read-marks.mjs), so the newest backup of each library is read again.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { listBackups, DEFAULT_ROOT } from './backups.mjs';
 import { Refusal } from '../refusal.mjs';
 import { writeFileAtomic } from '../io-safe.mjs';
+import { marksOf } from '../read-marks.mjs';
 
 const FILE = 'fcp-watch.json';
 export const WATCH_EVERY_MS = 2 * 60 * 1000;
@@ -23,10 +25,6 @@ export function readWatches(dataDir) {
 }
 export const watchOf = (dataDir, id) => readWatches(dataDir).find((w) => w.id === id) ?? null;
 
-function writeWatches(dataDir, list) {
-  writeFileAtomic(path.join(dataDir, FILE), JSON.stringify(list, null, 1), { mode: 0o600, fsync: false });
-}
-
 // What a watch shows: no library name and no folder, only whether one was given.
 const shown = (w) => ({
   id: w.id, project: w.project, library_named: !!w.library, root_given: !!w.root,
@@ -35,21 +33,33 @@ const shown = (w) => ({
 
 export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs = WATCH_EVERY_MS, list = listBackups, maxWatches = MAX_WATCHES }) {
   let timer = null;
+  const marks = marksOf(store.db, 'fcp-watch');
+  let fits = false;
+  const write = (all) => marks.write((mark) => writeFileAtomic(path.join(dataDir, FILE), JSON.stringify(all.map((w) => ({ ...w, mark })), null, 1), { mode: 0o600, fsync: false }));
+  function watches() {
+    const all = readWatches(dataDir);
+    if (!fits && all.some((w) => !marks.fits(w.mark))) {
+      for (const w of all) delete w.seen;
+      write(all);
+    }
+    fits = true;
+    return all;
+  }
   const newestKey = (w) => {
     const b = list(w.root ?? DEFAULT_ROOT, w.library ?? null).find((x) => x.finished);
     return b ? `${b.bundle}:${b.inode}:${b.lastWriteMs}` : null;
   };
   const update = (id, change) => {
-    const all = readWatches(dataDir);
+    const all = watches();
     const w = all.find((x) => x.id === id);
     if (w) Object.assign(w, change);
-    writeWatches(dataDir, all);
+    write(all);
   };
 
   // Queue a read for each watch whose newest finished backup is one it has not seen. Returns the job ids.
   function tick() {
     const queued = [];
-    for (const w of readWatches(dataDir)) {
+    for (const w of watches()) {
       let key;
       try { key = newestKey(w); } catch (e) {
         log(`fcp watch ${w.id}: the backups could not be listed (${e.code ?? 'error'})`);
@@ -69,13 +79,13 @@ export function createFcpWatch({ store, dataDir, ingest, log = () => {}, everyMs
     // Turn a watch on (or off with on: false). One watch per project and backups source.
     set({ project, library = null, root = null, on = true }) {
       const id = crypto.createHash('sha256').update([project, library ?? '', root ?? ''].join('\u0000')).digest('hex').slice(0, 12);
-      const current = readWatches(dataDir);
+      const current = watches();
       const rest = current.filter((w) => w.id !== id);
       if (on && rest.length >= maxWatches) {
         throw new Refusal({ field: 'watch', fix: `at most ${maxWatches} library watches may be active at once; turn off an unused watch with on: false first.` }, 422);
       }
       const w = { id, project, library, root, since: new Date().toISOString() };
-      writeWatches(dataDir, on ? [...rest, w] : rest);
+      write(on ? [...rest, w] : rest);
       return on ? shown(w) : { id, project, off: true };
     },
     tick,
