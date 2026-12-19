@@ -23,6 +23,7 @@ import { round6 } from './records.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
 import { agentCommand, trialOf } from './agent-program.mjs';
 import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
+import { ANSWER_MS, WHO_SERVES, keepRefusal, notAnthropic, refusalOf, standingOf } from './who-serves.mjs';
 import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered, sendFailed, stillsLimits, stillsSpentUsd, within } from './stills-sent.mjs';
 
 export const VLM_CLOUD_MODEL = 'claude-sonnet-4-6';
@@ -286,7 +287,7 @@ const PRICE = { input: 3, output: 15, cache_write: 3.75, cache_read: 0.30 }; // 
 const STILL_TOKENS = 1600; // the most a still can be to this model
 // What an error says when the connection never stood, so nothing went over it.
 const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID']);
-const OTHER_PROVIDER = 'another provider';
+export const OTHER_PROVIDER = 'another provider';
 const failed = (message, { why, left, cost_usd = null, most_usd = null, again = false }) => Object.assign(new Error(message), { why, left, cost_usd, most_usd, again });
 
 // The program that is asked where there is no key for the API, and the key, are those cut0 was started with,
@@ -294,13 +295,13 @@ const failed = (message, { why, left, cost_usd = null, most_usd = null, again = 
 // whoever runs it. A test that gives a key names its own address for the API too.
 const programOf = (agent) => { try { return agentCommand(agent); } catch (e) { throw failed(e.message, { why: 'no agent program', left: false }); } };
 
-export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
+export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, answerMs, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
   if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
   const content = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
   content.push({ type: 'text', text: prompt });
-  return typeof apiKey === 'string' && apiKey.trim().length > 10
+  return hasKey(apiKey)
     ? askAnthropic({ content, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl })
-    : askClaudeCode({ content, model, timeoutMs, before, managedSettings, program: programOf(agent) });
+    : askClaudeCode({ content, model, timeoutMs, answerMs, before, managedSettings, program: programOf(agent) });
 }
 
 async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
@@ -330,12 +331,33 @@ async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, befo
   };
 }
 
-const FIRST = 'Pictures of one video clip come next. Answer this with the one word: ready';
-async function askClaudeCode({ content, model, timeoutMs, before, managedSettings, program }) {
+// What that program is given of cut0's own environment: nothing that says where its calls go.
+function envForStills() {
   const env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   for (const k of ['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) if (process.env[k] !== undefined) env[k] = process.env[k];
+  return env;
+}
+const hasKey = (apiKey) => typeof apiKey === 'string' && apiKey.trim().length > 10;
+
+// Whether the program the stills would go to was refused a moment ago, as it stands now. Starts nothing.
+function refusedNow(agent) {
+  if (hasKey(agent?.key) || !agent?.command?.length) return false;
+  return refusalOf(standingOf({ program: agent.command, env: envForStills(), managedSettings: MANAGED_SETTINGS })) !== null;
+}
+
+// Claude Code says who serves it before a still goes to it (who-serves.mjs), and the stills go to that
+// same program. Where this Mac's managed settings send its calls elsewhere it is not even started
+// (--restricted leaves out the user's own settings, not those).
+async function askClaudeCode({ content, model, timeoutMs, answerMs = ANSWER_MS, before, managedSettings, program }) {
+  const env = envForStills();
+  const standing = standingOf({ program, env, managedSettings });
+  const refusal = (why, left = false) => failed(`${why}${left ? '' : ', so no still was sent'}`, { why: OTHER_PROVIDER, left });
+  // A refusal is said once: whoever comes after it in the time it stands is told that it was.
+  const refuse = (why, left) => Object.assign(refusal(why, left), { said: !keepRefusal(standing, why) });
+  const stands = refusalOf(standing);
+  if (stands) throw Object.assign(refusal(stands), { said: true });
   const to = providerOf(env, managedSettings);
-  if (!to.anthropic) throw failed(`Claude Code would send the stills to ${to.host ?? to.via} (from its ${to.source}), not to Anthropic, so none was sent`, { why: OTHER_PROVIDER, left: false });
+  if (!to.anthropic) throw refuse(`This Mac's ${to.source} send Claude Code's calls to ${to.host ?? to.via}, not to Anthropic`);
   return new Promise((resolve, reject) => {
     const child = spawn(program[0], [
       ...program.slice(1),
@@ -352,9 +374,10 @@ async function askClaudeCode({ content, model, timeoutMs, before, managedSetting
       '--disable-slash-commands',
       '--max-budget-usd', String(STILLS_CALL_MAX_USD),
     ], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    const say = (c) => child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: c } })}\n`);
+    const say = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
+    const ask = (n) => say({ type: 'control_request', request_id: `cut0-${n}`, request: { subtype: WHO_SERVES[n] } });
+    const answers = [];
     let left = false;
-    let served = null;
     let cost = null;
     let servedModel = model;
     let said = null;
@@ -366,15 +389,28 @@ async function askClaudeCode({ content, model, timeoutMs, before, managedSetting
       if (over) return;
       over = true;
       clearTimeout(timer);
+      clearTimeout(slow);
       if (e) { try { child.kill('SIGKILL'); } catch { /* it has ended */ } reject(e); } else resolve(value);
     };
     const fail = (message, why, { again = /\b(?:429|529)\b|overloaded|rate.?limit|timeout/i.test(message), known = false } = {}) => end(failed(message, { why, left, cost_usd: known || !left ? cost : null, again }));
     const timer = setTimeout(() => fail('Claude Code took too long to answer', 'no answer in time', { again: false }), timeoutMs);
-    const other = () => fail(left ? 'Claude Code says that Anthropic does not serve it' : 'Claude Code does not say that Anthropic serves it, so no still was sent', OTHER_PROVIDER, { again: false });
+    const no = (why) => end(refuse(why, left));
+    const slow = setTimeout(() => no('Claude Code did not say in time who serves it'), answerMs);
     const read = (j) => {
-      if (j.type === 'system' && j.subtype === 'init') {
-        served = j.served_by_anthropic === true;
-        if (!served) return other();
+      if (j.type === 'control_response' && !left && j.response?.request_id === `cut0-${answers.length}`) {
+        if (j.response.subtype !== 'success') return no('Claude Code is too old to say who serves it: update it');
+        answers.push(j.response.response ?? null);
+        if (answers.length < WHO_SERVES.length) return ask(answers.length);
+        const against = notAnthropic(answers, { env, managedSettings });
+        if (against) return no(against);
+        clearTimeout(slow);
+        try { before(); } catch (e) { return end(Object.assign(e, { left: false })); }
+        left = true;
+        say({ type: 'user', message: { role: 'user', content } });
+        child.stdin.end();
+      } else if (j.type === 'system' && j.subtype === 'init') {
+        // Said again as the stills are read. A no now is too late for these, not for the next clip's.
+        if (j.served_by_anthropic === false) return no('Claude Code says that Anthropic does not serve it');
         if (typeof j.model === 'string') servedModel = j.model;
       } else if (j.type === 'assistant') {
         if (typeof j.message?.model === 'string') servedModel = j.message.model;
@@ -384,17 +420,9 @@ async function askClaudeCode({ content, model, timeoutMs, before, managedSetting
         if (Number.isFinite(j.total_cost_usd)) cost = Number(j.total_cost_usd);
         const text = typeof j.result === 'string' && j.result.trim() ? j.result : said;
         if (j.is_error === true || !text) return fail(`Claude Code could not answer: ${String(text ?? err).slice(0, 300)}`, 'it could not answer', { known: Number.isFinite(j.total_cost_usd) });
-        if (left) {
-          const n = (k) => Number(j.usage?.[k] ?? 0);
-          answer = { text, model: servedModel, cost_usd: Number.isFinite(j.total_cost_usd) ? round6(cost) : null, input_tokens: n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'), output_tokens: n('output_tokens') };
-          return undefined;
-        }
-        if (served !== true) return other();
-        try { before(); } catch (e) { return end(Object.assign(e, { left: false, cost_usd: cost })); }
-        left = true;
-        said = null;
-        say(content);
-        child.stdin.end();
+        if (!left) return no('Claude Code answered before it was asked anything');
+        const n = (k) => Number(j.usage?.[k] ?? 0);
+        answer = { text, model: servedModel, cost_usd: Number.isFinite(j.total_cost_usd) ? round6(cost) : null, input_tokens: n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens'), output_tokens: n('output_tokens') };
       }
       return undefined;
     };
@@ -416,7 +444,7 @@ async function askClaudeCode({ content, model, timeoutMs, before, managedSetting
       if (answer && code === 0) end(null, answer);
       else fail(`Claude Code ended (${code}) ${answer ? 'after its answer' : 'before it had answered'}: ${err.trim().slice(-300)}`, 'it ended early', { known: !!answer });
     });
-    say([{ type: 'text', text: FIRST }]);
+    ask(0);
   });
 }
 
@@ -653,6 +681,9 @@ export async function analyseAssetVlm({
     return { status: 'budget_stopped', reason: `stopped at $${capOf().toFixed(2)}: $${spent.toFixed(2)} of it is spent, and a call may cost up to $${STILLS_CALL_MAX_USD.toFixed(2)}`, spent_usd: spent, asset: assetId };
   };
   if (backend === 'cloud' && roomUnder(store, project, capOf()) === 'stop') return atStop();
+  // Refused a moment ago: nothing is cut out of this clip for it, and it is not said again.
+  const refusedBefore = { status: 'skipped', reason: 'not_served_by_anthropic', asset: assetId };
+  if (backend === 'cloud' && refusedNow(agent)) return refusedBefore;
 
   const dur = Number(asset.duration) || 0;
   if (!(dur > 0)) return { status: 'skipped', reason: 'no_duration', asset: assetId };
@@ -797,6 +828,7 @@ export async function analyseAssetVlm({
         const known = res ?? e;
         sendFailed({ store, project, asset: asset.id, id: sent.id, stills: frames.length, why: res ? 'its answer could not be read' : e.why ?? 'it failed', left: e.left !== false, cost_usd: known.cost_usd, most_usd: known.most_usd });
         if (e.skip) return e.skip === 'stop' ? atStop() : { status: 'skipped', reason: e.skip, asset: assetId };
+        if (e.said) return refusedBefore;
         if (!e.again || n >= 3) throw e;
         await sleepMs(waitMs * (2 ** n));
         continue;

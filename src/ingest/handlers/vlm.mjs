@@ -3,9 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkInput } from '../../media.mjs';
-import { analyseAssetVlm, startLocalVlmServer } from '../../vlm.mjs';
+import { OTHER_PROVIDER, analyseAssetVlm, startLocalVlmServer } from '../../vlm.mjs';
 import { stillsSpentUsd } from '../../stills-sent.mjs';
 import { HELD } from '../common.mjs';
+
+const REFUSED_BEFORE = 'No still was sent: a moment ago the agent program was found not to be served by Anthropic';
 
 export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
   const { store, dataDir, dirs, log, sourceFile, localFile } = ctx;
@@ -51,7 +53,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
       agent: ctx.agent ?? null,
     });
     if (r.status === 'budget_stopped') return { status: 'skipped', note: r.reason, data: r };
-    if (r.status === 'skipped') return { status: 'skipped', note: r.reason, data: r };
+    if (r.status === 'skipped') return { status: 'skipped', note: r.reason === 'not_served_by_anthropic' ? REFUSED_BEFORE : r.reason, data: r };
     return {
       note: `${backend} ${r.pass} VLM: ${r.segments} seg${r.segments === 1 ? '' : 's'}, ${r.keyframes} frames${r.cost_usd ? `, $${r.cost_usd.toFixed(4)}` : ''} (${r.wall_ms} ms)`,
       data: r,
@@ -82,6 +84,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     let consecutiveFailures = 0;
     let budgetStopped = false;
     let quotaStopped = false;
+    let refused = null; // why the stills may not go to the program: said once, and no other clip is tried
     let inFlight = 0;
     const errors = [];
     const modelsDir = path.join(dataDir, 'models', 'qwen3-vl-8b');
@@ -127,7 +130,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
     const localServerUrl = explicitServerUrl ?? managedServer?.url ?? null;
 
     const worker = async () => {
-      while (!isStopping() && !budgetStopped && !quotaStopped) {
+      while (!isStopping() && !budgetStopped && !quotaStopped && !refused) {
         const idx = cursor++;
         if (idx >= items.length) break;
         const item = items[idx];
@@ -167,10 +170,14 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
               if (r.status === 'done') { done++; consecutiveFailures = 0; }
               else if (r.status === 'budget_stopped') budgetStopped = true;
               else if (r.reason === 'already_done') { skipped++; alreadyDone++; consecutiveFailures = 0; }
-              else skipped++;
+              else {
+                skipped++;
+                if (r.reason === 'not_served_by_anthropic') refused ??= REFUSED_BEFORE;
+              }
             }
           }
         } catch (e) {
+          if (e?.why === OTHER_PROVIDER) refused = e.message;
           failed++;
           consecutiveFailures++;
           const rawMsg = String(e?.message || e);
@@ -197,7 +204,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
 
     const spentUsd = backend === 'cloud' ? stillsSpentUsd(store, job.project) : 0;
     return {
-      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}`,
+      note: `${backend} ${pass} VLM batch: ${done} done, ${skipped} skipped (${alreadyDone} already done), ${failed} failed${backend === 'cloud' ? `, $${spentUsd.toFixed(4)} total spend` : ''}${budgetStopped ? ' [stopped at budget cap]' : ''}${quotaStopped ? ' [stopped at provider quota/error limit]' : ''}${refused ? ` [stopped: ${refused}]` : ''}`,
       data: {
         backend, pass, total: items.length, done, skipped, already_done: alreadyDone, failed,
         budget_stopped: budgetStopped, quota_stopped: quotaStopped, spent_usd: spentUsd,

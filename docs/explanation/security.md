@@ -245,9 +245,15 @@ of clips to Claude" for a film (`vlm.cloud`), in Settings under Permissions, whe
   clip's length in a fixed text. Never a whole clip, sound, speech, a file name, a path or the film's
   name, nor a still of anything you hold back, or within half a second of it.
 - **To whom:** Anthropic, at its own address with `ANTHROPIC_API_KEY`, or else through Claude Code, the
-  program cut0 was started with for its runs (`--agent`). Claude Code is first asked one thing with no picture in it, and the stills go only once it has said that
-  Anthropic serves it; it is not started at all where this Mac's managed settings send it elsewhere. cut0
-  relies on what Claude Code says of itself there.
+  program cut0 was started with for its runs (`--agent`). That same program is first asked two things on
+  its own stream, neither of them a question to a model: which provider it is set up for, and
+  the settings it goes by. The stills go only if it names Anthropic and no setting sends its calls to
+  another address. A program too old to say gets none. It is not started at all where this Mac's managed
+  settings send it elsewhere.
+- **What that proves:** what Claude Code says of itself right before the stills go to it. cut0 cannot see
+  the calls it makes. It says once more who serves it as it reads the stills: a no there is too late for
+  those, which are counted, and its answer is thrown away. After any no, cut0 sends it nothing for five
+  minutes, unless the program, its environment or the managed settings change before that.
 - **When:** only when an agent asks for descriptions of clips, with a key that may add footage (a connected
   chat's may not), or a program with your session does. Turning it on sends nothing by itself. Right before
   the stills of a clip leave cut0 looks again at whether it is on, what is held and your two limits.
