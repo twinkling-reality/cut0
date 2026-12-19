@@ -80,7 +80,8 @@ Creates a synthetic film (generated with `ffmpeg` test patterns and tones, zero 
 fresh data folder with ordered scenes, scene roles, Final Cut project versions and agent versions
 carrying one-line directions and craft steps, threads spanning scenes, one completed Agent run
 (with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
-Agent run actively working. Prints the board link and serves until interrupted; `--no-serve` builds
+Agent run actively working. Prints the board link (into a file or a pipe, the command that shows it) and
+serves until interrupted; `--no-serve` builds
 the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the built
 footage reader across repeated fresh demo runs without building it again. Without `--port` it takes the first free
 port from 4810 on. Refuses a port that is taken, reserved ports (`4756`,

@@ -47,8 +47,9 @@ real cut0 gets an answer for that one's address and port, not for its own.
 ## The owner's session
 
 At its first start the daemon makes the owner's session secret (32 random bytes) and keeps it in the key
-folder. At each start it makes a one-time code and prints a link to the board with it. `cut0 board-link`
-prints the current unused link.
+folder. At each start it makes a one-time code and a link to the board with it. The link is printed to a
+terminal only, never into a file or a pipe, so it is in no log; `cut0 board-link` prints the current
+unused one.
 
 | Route | What it does |
 | --- | --- |

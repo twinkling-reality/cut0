@@ -527,8 +527,15 @@ async function main(argv) {
         await demo.stop();
         return 0;
       }
-      console.log('The example film is ready. Open it in your browser with this link, which works once:');
-      console.log(`  ${demo.boardLink}`);
+      // The link signs in as the owner: it is for the person at a terminal, never for a file or a pipe.
+      if (process.stdout.isTTY === true) {
+        console.log('The example film is ready. Open it in your browser with this link, which works once:');
+        console.log(`  ${demo.boardLink}`);
+      } else {
+        const { quoted } = await import('../src/doctor-probes.mjs');
+        console.log('The example film is ready. To see the one-time link that opens it:');
+        console.log(`  node bin/cut0.mjs board-link --keys ${quoted(demo.keyDir)}`);
+      }
       console.log('Nothing in it is real footage, and your own cut0 is not touched. Ctrl-C stops it.');
       console.log(`Its files are in ${demo.dataDir} and the two folders beside it, -keys and -footage: delete them when you are done.`);
       let stopping = false;
