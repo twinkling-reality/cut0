@@ -35,12 +35,10 @@ function canSeeSpeech(reader, project, cls = 'P') {
   return !!reader.seen?.(project, cls);
 }
 
-function canSeeFactClass(reader, project, cls, kind) {
-  if (reader.owner) return true;
-  if (cls === 'N') return false;
-  if (cls === 'D') return !!reader.seen?.(project, 'D');
-  const isSpeech = String(kind ?? '').toLowerCase().includes('speech');
-  return isSpeech ? canSeeSpeech(reader, project, 'P') : !!reader.seen?.(project, 'P');
+// A stored fact, written by an agent or the owner, is a private record, whatever it is about; the facts
+// made from transcript lines are read as speech is.
+function canSeeFactClass(reader, project, cls) {
+  return reader.owner || (cls !== 'N' && !!reader.seen?.(project, cls));
 }
 
 // Merge contiguous/overlapping Apple SoundAnalysis windows per open-vocabulary label into [from_s, to_s] spans.
@@ -195,7 +193,7 @@ function buildCorpus(store, project, reader, { bound = null, includeHistory = fa
   // 1) Stored canonical hash-chained range_facts (own project + cross-project verified Class D on shared assets).
   const stored = store.listRangeFacts({ project, includeCrossProject: true, includeSuperseded: includeHistory, limit: 10000 });
   for (const rf of stored) {
-    if (!canSeeFactClass(reader, project, rf.class, rf.kind)) continue;
+    if (!canSeeFactClass(reader, project, rf.class)) continue;
     const hold = heldOf(rf.asset);
     if (!isOwner) {
       if (hold === true) continue;
@@ -409,7 +407,7 @@ export function briefVerifiedFacts(store, project, { reader, limit = 50 } = {}) 
   const out = [];
   for (const rf of rows) {
     if (!['confirmed', 'measured'].includes(rf.checked)) continue;
-    if (!canSeeFactClass(reader, project, rf.class, rf.kind)) continue;
+    if (!canSeeFactClass(reader, project, rf.class)) continue;
     const hold = store.heldOf(rf.asset);
     if (!isOwner) {
       if (hold === true) continue;

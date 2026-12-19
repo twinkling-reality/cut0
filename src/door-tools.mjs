@@ -13,7 +13,7 @@ import { WHYS } from './ingest/why.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { heardNew } from './claude-code/heard.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
-import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim, checkAnswersNotes } from './records.mjs';
+import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
@@ -89,11 +89,13 @@ export function createDoorTools({
   exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, markClean = (x) => x, redact = (e) => e,
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
-  const allowed = (cls, project) => graph.speechSeen(project, cls);
+  // What may go out is said once, in door-graph.mjs: what is said in the footage, and every other
+  // private record.
+  const speechAllowed = (cls, project) => graph.speechSeen(project, cls);
   const privateAllowed = (cls, project) => graph.seen(project, cls);
-  const claimAllowed = (c) => (isSceneClaim(c) ? privateAllowed(c.class, c.project) : allowed(c.class, c.project));
+  const claimAllowed = (c) => privateAllowed(c.class, c.project);
   const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
-  const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? (isSceneClaim(c) ? PRIVATE : withheld('P')) : withheld('held'));
+  const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? PRIVATE : withheld('held'));
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const muted = mutedBy(store);
@@ -136,7 +138,7 @@ export function createDoorTools({
     const out = { id: o.id, name: o.name, about: o.about, run: o.run, extractor: o.extractor, class: o.class, uri: `cut0://observation/${o.id}` };
     // What is said opens with share.speech; every other private measurement, such as a name in the
     // owner's library, with share.private.
-    if (!(o.name.startsWith('speech.') ? allowed : privateAllowed)(o.class, o.project)) return { ...out, ...(o.class === 'P' && !o.name.startsWith('speech.') ? PRIVATE : withheld(o.class)) };
+    if (!(o.name.startsWith('speech.') ? speechAllowed : privateAllowed)(o.class, o.project)) return { ...out, ...(o.class === 'P' && !o.name.startsWith('speech.') ? PRIVATE : withheld(o.class)) };
     if (full || o.value !== undefined) out.value = full ? o.value : summarize(o);
     return out;
   }
@@ -172,7 +174,7 @@ export function createDoorTools({
     media: p.media.map((m) => ({ n: m.n, label: m.label ?? null, asset: m.asset, ...(m.preview ? { preview: m.preview } : {}), type: m.type, duration: m.duration ?? null, status: m.status ?? null })),
     answers: p.answers, comments: p.comments,
   };
-  const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : allowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...withheld(w.class) });
+  const wordsView = (w) => (w.class === 'N' || !visible(w.about) ? null : privateAllowed(w.class, w.project) ? w : { id: w.id, time: w.time, about: w.about, ...(w.class === 'P' ? PRIVATE : withheld(w.class)) });
 
   // searched: found by a word in it, so one that is withheld is not given at all.
   function line(hit, searched = false) {
@@ -203,8 +205,7 @@ export function createDoorTools({
     if (hit.type === 'range_fact') {
       const rf = store.getRangeFact(hit.ref);
       if (!rf || rf.superseded_by) return null;
-      const isSp = String(rf.kind ?? '').toLowerCase().includes('speech');
-      if (rf.class === 'N' || (rf.class === 'D' && !graph.allows('D')) || (rf.class === 'P' && !(isSp ? allowed('P', rf.project) : privateAllowed('P', rf.project)))) return null;
+      if (!privateAllowed(rf.class, rf.project)) return null;
       if (!visible({ asset: rf.asset, in_s: rf.from_s, out_s: rf.to_s })) return null;
       return {
         id: rf.id, type: 'range_fact', uri: rf.uri, subject: rf.subject, asset: rf.asset,
@@ -475,7 +476,7 @@ export function createDoorTools({
           {
             owner: false,
             seen: (p, cls) => privateAllowed(cls, p),
-            speechSeen: (p, cls) => allowed(cls, p),
+            speechSeen: (p, cls) => speechAllowed(cls, p),
             shown: visible,
             lane: ctx.lane,
           },

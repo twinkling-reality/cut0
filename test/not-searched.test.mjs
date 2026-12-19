@@ -68,7 +68,8 @@ test('once what people say is shared it is searched, and the line names only wha
   await share('share.speech', true);
   assert.match((await answer('this film', 'speech?q', SAID)).text, /quokkaspeech/);
   assert.equal(await line('this film', 'find what is said'), 'Private records are not searched: the owner has not shared them for this film.');
-  for (const ask of ['speech?q', 'footage?speech_q', "find the owner's words"]) assert.doesNotMatch(await line('this film', ask), /not searched/, ask);
+  for (const [ask, what] of [["find the owner's words", "The owner's private words"], ['find a claim', 'Private records']]) assert.equal(await line('this film', ask), `${what} are not searched: the owner has not shared them for this film.`);
+  for (const ask of ['speech?q', 'footage?speech_q']) assert.doesNotMatch(await line('this film', ask), /not searched/, ask);
   // Sharing reaches the film's own agents and those of no film, no one else.
   assert.match((await answer('no film', 'speech?q', SAID)).text, /quokkaspeech/);
   for (const who of ['another film', 'work in another film', 'no class P']) await alike(who);
@@ -81,7 +82,7 @@ test('once what people say is shared it is searched, and the line names only wha
 
   // Private records alone: a search does not tell which lines were said.
   await share('share.speech', false);
-  await alike('this film', ['find what is said', "find the owner's words", 'speech?q', 'footage?speech_q']);
+  await alike('this film', ['find what is said', 'speech?q', 'footage?speech_q']);
   assert.equal(await line('this film', 'find what is said'), 'What people say is not searched: the owner has not shared it for this film.');
 });
 

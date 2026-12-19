@@ -4,6 +4,8 @@
 // with that would tell the chat what was said, one word at a time.
 const NAMES = { speech: 'what people say', words: "the owner's private words", records: 'private records' };
 
+// what: what the search covers and this chat may not read: 'speech' (share.speech), 'words'
+// and 'records' (share.private). project: whether the search named one: class P is searched in one film at
 // a time. because: 'key' when the key itself reads no class P, 'film' when the chat works in another
 // film, whatever the owner shares. Null with nothing left out.
 export function notSearched(what, { project = true, because = null } = {}) {

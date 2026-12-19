@@ -105,7 +105,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   const storedFactsByAsset = new Map();
   for (const rf of store.listRangeFacts({ project, includeCrossProject: true, limit: 10000 })) {
     if (rf.checked === 'rejected' || rf.superseded_by) continue;
-    if (!canSeeClass(reader, project, rf.class, String(rf.kind).toLowerCase().includes('speech'))) continue;
+    if (!canSeeClass(reader, project, rf.class)) continue;
     let arr = storedFactsByAsset.get(rf.asset);
     if (!arr) { arr = []; storedFactsByAsset.set(rf.asset, arr); }
     arr.push(rf);

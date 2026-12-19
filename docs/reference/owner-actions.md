@@ -167,8 +167,8 @@ Settings are per project, written with the `setting` op.
 
 | Setting | Values | Effect |
 | --- | --- | --- |
-| `share.speech` | `true`, `false` | Transcript lines, and the owner's and agents' private words about the footage (class P `words` and claims), reach this film's agents, and those given no film. Off by default. |
-| `share.private` | `true`, `false` | Private story records and other class P text reach this film's agents, and those given no film. Off by default. |
+| `share.speech` | `true`, `false` | What is said in the footage (class P transcript lines), and nothing else, reaches this film's agents, and those given no film. Off by default. |
+| `share.private` | `true`, `false` | Every other private record reaches them: names, notes and the rest of the story records, and the owner's words and private claims and facts about the footage. Off by default. |
 | `reasons.before_pick` | `true`, `false` | Agents' reasons show on the owner's board before the pick. On unless turned off; off, they wait for the pick or a `reveal`. What agents read of each other's reasons is not changed by it. |
 | `run.provider` | `"anthropic"`, `"any"` | Whether a run may send model calls to a provider other than Anthropic. `"any"` by default. |
 | `run.route` | `"anthropic"`, `"fireworks"` | Where a run sends its model calls: Anthropic, or Fireworks (Nexus Auto). `"anthropic"` by default. See [Runs](runs.md#route). |

@@ -14,7 +14,7 @@ import { limitsRead } from './limits.mjs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr, unknownFields } from './refusal.mjs';
-import { readTime, isSceneClaim } from './records.mjs';
+import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
 import { HELD, PRIVATE } from './graph.mjs';
@@ -141,7 +141,6 @@ const capping = new AsyncLocalStorage();
 const binding = new AsyncLocalStorage();
 const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.includes(cls); };
 
-const SPEECH_PRIVATE = Object.freeze({ withheld: 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' });
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
 export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null }) {
@@ -170,7 +169,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const readsAs = () => `${allows('D') ? 1 : 0}${allows('P') ? 1 : 0}|${filmOfLane(calling.getStore()) ?? ''}|${binding.getStore() ?? ''}`;
   const seen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.private')));
   const speechSeen = (project, cls) => allows(cls) && (cls === 'D' || (cls === 'P' && shares(project, 'share.speech')));
-  const claimSeen = (c) => !!c && (isSceneClaim(c) ? seen : speechSeen)(c.project, c.class);
+  const claimSeen = (c) => !!c && seen(c.project, c.class);
   const notesReal = notes.map((n) => { try { return fs.realpathSync(n); } catch { return null; } }).filter(Boolean);
   const noteCache = new Map();
 
@@ -504,14 +503,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // The types whose class P records this reader may search in a film, and the line for what a search of
   // these types (and kind of range fact) leaves out (not-searched.mjs).
   const privateTypes = (project) => [...new Set([
-    ...(speechSeen(project, 'P') ? ['observation', 'owner_words', 'claim', 'range_fact'] : []),
-    ...(seen(project, 'P') ? ['observation', 'claim', 'range_fact', ...GRAPH_TYPES] : []),
+    ...(speechSeen(project, 'P') ? ['observation'] : []),
+    ...(seen(project, 'P') ? ['observation', 'owner_words', 'claim', 'range_fact', ...GRAPH_TYPES] : []),
   ])];
   function leftOut(project, types, kind = null) {
-    const covers = { observation: ['speech', 'records'], owner_words: ['words'], claim: ['speech', 'records'], decision: ['records'], precedent: ['records'], branch: ['records'], step: ['records'], guide: ['records'] };
-    covers.fact = covers.range_fact = !kind ? ['speech', 'records'] : String(kind).toLowerCase().includes('speech') ? ['speech'] : ['records'];
+    const covers = { observation: ['speech', 'records'], owner_words: ['words'], claim: ['records'], decision: ['records'], precedent: ['records'], branch: ['records'], step: ['records'], guide: ['records'] };
+    covers.fact = covers.range_fact = !kind || String(kind).toLowerCase().includes('speech') ? ['speech', 'records'] : ['records'];
     const what = (types ?? Object.keys(covers)).flatMap((t) => covers[t] ?? []);
-    return notSearched(what.filter((w) => !(w === 'records' ? seen : speechSeen)(project, 'P')), { project: !!project, because: unread(project) });
+    return notSearched(what.filter((w) => !(w === 'speech' ? speechSeen : seen)(project, 'P')), { project: !!project, because: unread(project) });
   }
   // The union of one or more phrasings: precedents and decisions first, best first, then the other
   // types asked for. Up to `limit` of each group.
@@ -650,7 +649,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (item.type === 'verdict') {
       const c = store.getClaim(item.claim);
       if (c && claimSeen(c) && shown(c.about)) return item;
-      const reason = !c || c.class === 'N' ? CLASS_N : !claimSeen(c) ? (isSceneClaim(c) ? PRIVATE : SPEECH_PRIVATE) : HELD;
+      const reason = !c || c.class === 'N' ? CLASS_N : !claimSeen(c) ? PRIVATE : HELD;
       return {
         event: item.event, type: 'verdict', project: item.project, claim: item.claim, predicate: item.predicate,
         subject: item.subject, time: item.time, author: item.author, target: item.target, verdict: item.verdict, ...reason,
@@ -941,8 +940,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if ((m = /^cut0:\/\/fact\/(rf\d+)$/.exec(uri))) {
       const rf = store.getRangeFact(m[1]);
       if (!rf) throw new Refusal({ field: 'uri', fix: `no fact ${m[1]}.` }, 404);
-      const isSp = String(rf.kind ?? '').toLowerCase().includes('speech');
-      if (rf.class === 'N' || (rf.class === 'D' && !seen(rf.project, 'D')) || (rf.class === 'P' && !(isSp ? speechSeen(rf.project, 'P') : seen(rf.project, 'P')))) {
+      if (!seen(rf.project, rf.class)) {
         throw new Refusal({ field: 'uri', fix: `no fact ${m[1]}.` }, 404);
       }
       if (!shown({ asset: rf.asset, in_s: rf.from_s, out_s: rf.to_s })) {

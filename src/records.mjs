@@ -16,8 +16,9 @@ export const CLASSES = ['N', 'P', 'D'];
 export const VERDICTS = ['accept', 'reject', 'pick', 'edit'];
 export const VERSION_VERDICT_STATUSES = ['keep', 'pick', 'accept', 'reject', 'cut', 'revise', 'hold', 'maybe'];
 export const BASES = ['measured', 'judged'];
-// share.speech lets class P transcript lines reach agents; share.private lets the other class P
-// records (decisions, precedents and the rest of the story records marked P) reach them.
+// share.speech lets what is said in the footage (class P transcript lines) reach a film's agents, and
+// nothing else; share.private lets every other class P record reach them: the owner's words, claims and
+// facts about the footage, names, decisions, precedents and the rest of the story records.
 // A setting's type, the list of its values, or the whole numbers it may be. run.provider: whether a
 // run may use a model provider other than Anthropic (any), or must not start when it would
 // (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
@@ -41,8 +42,6 @@ const MAX_VALUE = 64 * 1024;
 const TIME = /^(\d{1,15})(?:\/(\d{1,15}))?s?$/;
 
 export const round6 = (x) => Math.round(x * 1e6) / 1e6;
-
-export const isSceneClaim = (c) => !!c && (c.predicate === 'film.premise' || c.predicate === 'scene.role' || c.predicate === 'scene.line' || c.predicate === 'scene.planned_after' || (typeof c.subject === 'string' && c.subject.startsWith('cut0://scene/')));
 
 // A short one-line direction on a version (1 to 8 words, at most 120 characters).
 export function checkDirection(text, field = 'direction') {

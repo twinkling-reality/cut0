@@ -121,9 +121,10 @@ Every event has a class:
 
 - **D**, derived: measurements, labels, structure and decisions. Any agent may read it.
 - **P**, private: it leaves through the door only when the owner shares it, and then to the agents of that
-  film and those given no film, never to an agent whose work is in another film. Transcript lines reach
-  them only when the owner turns on `share.speech` for a project, and the other class P records,
-  such as private story records, library names, marker text, and owner-chosen Final Cut template or
+  film and those given no film, never to an agent whose work is in another film. What is
+  said in the footage (transcript lines) reaches them only when the owner turns on `share.speech` for a
+  project, which opens nothing else, and the other class P records, such as private story records, the
+  owner's words and private claims about the footage, library names, marker text, and owner-chosen Final Cut template or
   custom effect names, only when the owner turns on `share.private`. Custom template and effect
   parameter names are never stored in class D observations. A search that leaves class P out says so in
   its answer, in the same words whether or not something would have matched. An owner action that has

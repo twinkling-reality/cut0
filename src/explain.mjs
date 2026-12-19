@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { OWNER } from './store.mjs';
 import { HELD, PRIVATE, RULING_STATUS } from './graph.mjs';
-import { round6, rangeUri, isSceneClaim } from './records.mjs';
+import { round6, rangeUri } from './records.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
@@ -144,9 +144,7 @@ function canSeeSpeech(reader, project, cls = 'P') {
 function canSeeClaim(reader, project, c) {
   if (!c) return false;
   if (reader.owner) return true;
-  if (c.class === 'N') return false;
-  if (c.class === 'D') return !!reader.seen?.(project, 'D');
-  return isSceneClaim(c) ? !!reader.seen?.(project, 'P') : canSeeSpeech(reader, project, 'P');
+  return c.class !== 'N' && !!reader.seen?.(project, c.class);
 }
 
 function playableLeaves(top) {

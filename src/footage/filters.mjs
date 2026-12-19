@@ -228,8 +228,9 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
   }
 
   // Also include stored range_facts analyzers (agents / owner / external local VLMs), each with the facts
-  const may = (cls, ofSpeech) => Number(canSeeClass(reader, project, cls, ofSpeech));
-  const readable = isOwner ? '1' : `CASE class WHEN 'D' THEN ${may('D')} WHEN 'P' THEN CASE WHEN lower(kind) LIKE '%speech%' THEN ${may('P', true)} ELSE ${may('P')} END ELSE 0 END`;
+  // this reader may read (a stored fact is a private record, whatever it is about).
+  const may = (cls) => Number(canSeeClass(reader, project, cls));
+  const readable = isOwner ? '1' : `CASE class WHEN 'D' THEN ${may('D')} WHEN 'P' THEN ${may('P')} ELSE 0 END`;
   const storedFactAnalyzers = store.db.prepare(`
     SELECT COALESCE(analyzer, author) AS analyzer, analyzer_version AS version, source, COUNT(*) AS facts, COUNT(DISTINCT asset) AS assets
     FROM range_facts
