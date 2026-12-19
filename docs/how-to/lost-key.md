@@ -10,12 +10,14 @@ cut0 will not start: the event log in <data folder> was chained with a key that 
 
 ## First, look for the key folder
 
-Moving the data folder or the clone does not lose it: cut0 finds it again by itself. Three things can
+Moving the data folder or the clone does not lose it: cut0 finds it again by itself. Four things can
 look like a lost key:
 
 - You start cut0 with `--keys <folder>`, and it was left out or mistyped. cut0 looks for other key
   folders in `~/Library/Application Support/cut0/` only, so name yours again. The message says which
-  key folder the last start on this data folder used.
+  key folder this data folder was last used with.
+- The data folder is a copy, and the one it was copied from is still there with its key folder. See
+  [A copy beside the first one](#a-copy-beside-the-first-one).
 - The key is there and cannot be read. The message then names the file and the command that opens it,
   such as `chmod 600 <key folder>/log.key`. That key is not lost.
 - The data folder came from another Mac without its key folder, or the key folder was deleted. Look on
@@ -24,6 +26,19 @@ look like a lost key:
   `--keys <folder>`.
 
 Nothing is lost in any of these.
+
+### A copy beside the first one
+
+A key folder keeps where its log ends, so it is for one data folder. cut0 never starts a copy with the
+key folder of the data folder it was copied from while that one is still there: each would write over
+where the log of the other ends.
+
+- When that key folder is in `~/Library/Application Support/cut0/`, start the copy without `--keys`. It
+  gets a key folder of its own, and from there on each goes its own way.
+- When it is anywhere else, give the copy a key of its own:
+  `node bin/cut0.mjs lost-key --data <copy> --start-new-chain`. In the copy, the events from before
+  that can no longer be proven; the first one stays as it is.
+- When you moved the data folder by copying it, put the old one away first, then start.
 
 ## See what the log can still prove
 

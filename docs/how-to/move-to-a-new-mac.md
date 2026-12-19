@@ -6,7 +6,8 @@ Three things make up your cut0: the clone, the data folder and the
 ## To another folder or disk on this Mac
 
 1. Stop cut0: `zsh scripts/dev.zsh stop`, or `node bin/cut0.mjs service uninstall`.
-2. Move the data folder, the clone or both.
+2. Move the data folder, the clone or both. If you copied the data folder to another disk, put the old
+   one away: cut0 takes two that are there for a [copy](lost-key.md#a-copy-beside-the-first-one).
 3. Start cut0 with the data folder's new place. From the moved clone:
 
    ```sh

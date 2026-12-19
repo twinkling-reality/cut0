@@ -84,14 +84,14 @@ test('a mistyped --keys: the folder is said not to be there, no new chain is beg
   const end = await w.run('one', { add: 3, keyDir: keys });
   const wrong = w.at('my kyes');
   const no = await message(w.start('one', { keyDir: wrong }));
-  for (const part of [`There is no folder ${wrong}: see that its name is right.`, `The last start on this data folder used the key folder ${keys}.`]) assert.ok(no.includes(part), `${part}\n${no}`);
+  for (const part of [`There is no folder ${wrong}: see that its name is right.`, `This data folder was last used with the key folder ${keys}.`]) assert.ok(no.includes(part), `${part}\n${no}`);
   for (const start of [false, true]) {
     const r = await w.lost('one', { given: wrong, start });
     assert.equal(r.code, 2);
     assert.ok(said(r).includes(`There is no key folder at ${wrong}: see that its name is right. Nothing was changed.`) && said(r).includes(keys), said(r));
   }
   assert.equal(fs.existsSync(wrong), false);
-  assert.ok(said(await w.lost('one')).includes(`The last start on this data folder used the key folder ${keys}.`));
+  assert.ok(said(await w.lost('one')).includes(`This data folder was last used with the key folder ${keys}.`));
   assert.equal((await w.run('one', { keyDir: keys })).id, end.id);
 
   // Begun all the same, with the key in a folder that is there: the right key is not called wrong.
@@ -106,7 +106,7 @@ test('a mistyped --keys: the folder is said not to be there, no new chain is beg
   assert.deepEqual([look.code, new RegExp(`A new chain was begun in this log at event ${at} .* with a key that is not in ${keys}`).test(said(look))], [2, true], said(look));
   assert.equal((await w.run('one', { keyDir: second })).id, at);
   // A log that was changed after it is still called changed.
-  assert.match(await message(w.start('one', { keyDir: keys })), new RegExp(`The last start on this data folder used the key folder ${second}`));
+  assert.match(await message(w.start('one', { keyDir: keys })), new RegExp(`This data folder was last used with the key folder ${second}`));
 });
 
 test('the newest events of a database that was moved away: no empty log is begun over them, with --new and --accept-log too', async () => {

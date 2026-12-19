@@ -16,7 +16,7 @@ import path from 'node:path';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { hashAt, logEnds, newerLog, openToRead, surveyLog, turnHolds, verdictOf } from './log-check.mjs';
-import { CLONE, DB_NAME, HEAD_FILE, command, keepRecord, keyDirOf, keyFolderHint, keyFolders, keysRoot, lastKeyFolder, ownKey, readKey, readRecord, realOf, shutKey, unusedName, writeNewKey } from './key-folder.mjs';
+import { CLONE, DB_NAME, HEAD_FILE, command, keepRecord, keyDirOf, keyFolderHint, keyFolders, keysRoot, copyOf, lastKeyFolder, noteKeyFolder, notShared, otherWith, ownKey, readKey, readRecord, realOf, shutKey, unusedName, writeNewKey } from './key-folder.mjs';
 import { holdToWrite } from './in-use.mjs';
 
 const num = (n) => n.toLocaleString('en-US');
@@ -47,7 +47,9 @@ export function readWhole({ file, dir, folders, onEvents = null }) {
   try { survey = surveyLog(db, keys.map((k) => k.key), { onEvents }); } finally { db.close(); }
   const verdict = verdictOf(survey);
   // A key that once proved this very log from end to end, and now does not: the log is not what it was.
-  const proved = keys.some((k) => k.record?.whole && k.record.log === ends.first.hash);
+  // One that began a new chain in a copy of it never proved this one.
+  const ofCopy = (k) => k.dir !== dir && k.record?.began && hashAt(file, k.record.began.id) !== k.record.began.hash;
+  const proved = keys.some((k) => k.record?.whole && k.record.log === ends.first.hash && !ofCopy(k));
   return {
     ends, keys, own: keys[0]?.dir === dir, survey, verdict, shut: closed[0]?.dir === dir || verdict.state !== 'whole' ? closed[0] ?? null : null,
     changedAt: verdict.state === 'changed' ? verdict.at : verdict.state === 'lost' && proved ? verdict.from : null,
@@ -62,6 +64,7 @@ export function readWhole({ file, dir, folders, onEvents = null }) {
 //   apart      it is another copy of the log than the one the head kept here is of
 //   headless   its key fits, and the head kept beside the key is gone
 //   lost       the only way on is a new chain
+//   shared     its key fits, and the key folder is the one of another data folder that is there
 //   newer      a newer cut0 wrote it: this one cannot tell
 //   shut       a key is there and cannot be read: not a lost one
 //   turned     a new chain was begun in it, with a key cut0 does not find
@@ -83,6 +86,8 @@ export function lookAtLog({ dataDir: asked, given = null, root = keysRoot(), onE
   }
   const head = own ? readHeadFile(path.join(dir, HEAD_FILE)) : null;
   const fits = own && survey.runs.at(-1).by === 0;
+  const shared = fits ? notShared(dir, dataDir, { log: ends.first.hash, root }) : null;
+  if (shared) return { ...found, state: 'shared', shared };
   if (fits && head?.id > 0 && hashAt(file, head.id) !== head.hash) return { ...found, state: head.id > ends.last.id ? 'cut' : 'apart', head };
   if (fits && !head) return { ...found, state: 'headless' };
   if (verdict.state === 'whole') {
@@ -117,7 +122,8 @@ export function explain(look) {
   if (look.state === 'none') return { code: 2, lines: [`There is no event log in ${dataDir}: give the data folder with --data <folder>.`] };
   if (look.state === 'newer') return { code: 2, lines: [`This cannot be told by this cut0: ${look.newer} Nothing was changed.`, 'Update this clone (git pull), then run this again.'] };
   if (look.state === 'whole') return { code: 0, lines: [`The key of this log is not lost: it is in ${dir}, and it proves all ${num(look.ends.last.id)} events.`, `Start cut0 as usual: ${start}`] };
-  if (look.state === 'elsewhere') return { code: 0, lines: [`The key of this log is not lost: it is in ${look.where}, and it proves all ${num(look.ends.last.id)} events.`, look.given ? `Start cut0 with it: ${command('serve', '--data', dataDir, '--keys', look.where)}` : `Start cut0 as usual, and it finds it: ${start}`] };
+  if (look.state === 'elsewhere') return { code: 0, lines: [`The key of this log is not lost: it is in ${look.where}, and it proves all ${num(look.ends.last.id)} events.`, look.given && !otherWith(look.where, dataDir, look.ends.first.hash) ? `Start cut0 with it: ${command('serve', '--data', dataDir, '--keys', look.where)}` : `Start cut0 as usual, and it finds it: ${command('serve', '--data', dataDir)}`] };
+  if (look.state === 'shared') return { code: 2, lines: [`The key of this log is not lost. ${look.shared.line}`, look.shared.fix] };
   const restore = `Put a backup from before that in its place: ${command('restore', '--data', dataDir, ...where)} lists them.`;
   if (look.state === 'changed') return { code: 2, lines: [`This is not a lost key: the log in ${dataDir} was changed outside cut0, at ${events(look.at, look.at)} first.`, ...runLines(look), restore, 'No new chain is started on a log that was changed.'] };
   if (look.state === 'shut') return { code: 2, lines: [`This is not a lost key: ${look.shut}`, 'Nothing was changed.'] };
@@ -125,7 +131,7 @@ export function explain(look) {
     return {
       code: 2, lines: [
         `A new chain was begun in this log at event ${num(look.turn.id)} (${look.turn.time}), with a key that is not in ${dir}. Nothing was changed outside cut0: that key is in the key folder this command was given then.`,
-        `Start cut0 with that folder: ${command('serve', '--data', dataDir, '--keys', '<that key folder>')}.${keyFolderHint(dataDir, dir)}`,
+        `Start cut0 with that folder: ${command('serve', '--data', dataDir, '--keys', '<that key folder>')}.${keyFolderHint(dataDir, dir, root)}`,
         `If it is gone for good, put back a backup from before event ${num(look.turn.id)}: ${command('restore', '--data', dataDir, ...where)} lists them.`,
       ],
     };
@@ -149,16 +155,17 @@ export function explain(look) {
   }
   if (look.state === 'taken') return { code: 2, lines: [`The key in ${dir} made none of this log's events and belongs to another log, so it is left alone.`, 'Name an empty folder for the new key: --keys <folder>.'] };
   const n = look.ends.last.id;
+  const copy = copyOf(dataDir, root);
   const go = command('lost-key', '--data', dataDir, ...where, '--start-new-chain');
   const lines = [
     `The log in ${dataDir} holds ${num(n)} events. cut0 looked for its key in ${look.own || look.keys.length ? 'its key folder' : dir} and in ${look.searched} other key ${look.searched === 1 ? 'folder' : 'folders'} in ${root}.`,
     ...runLines(look),
     '',
-    look.verdict.state === 'two' ? 'All of it is proven, but by two keys, and a start checks a log with one.' : 'If you have that key folder anywhere (the old Mac, a backup of your home folder), nothing is lost:',
-    ...(look.verdict.state === 'two' ? [] : [`copy it into ${root} under any name and start cut0 as usual, or name it with --keys <folder>.${keyFolderHint(dataDir, dir)}`]),
+    look.verdict.state === 'two' ? 'All of it is proven, but by two keys, and a start checks a log with one.' : copy ? copy : 'If you have that key folder anywhere (the old Mac, a backup of your home folder), nothing is lost:',
+    ...(look.verdict.state === 'two' || copy ? [] : [`copy it into ${root} under any name and start cut0 as usual, or name it with --keys <folder>.${keyFolderHint(dataDir, dir, root)}`]),
     ...(look.fits && look.verdict.state === 'lost' ? ['', `The key here made the events from ${num(look.verdict.to + 1)} on. That is so when cut0 was once started with --accept-log after its key was lost. If that never happened, the earlier events were changed, and a backup is the way back, not a new chain.`] : []),
     '',
-    'If it is gone for good, cut0 can start a new chain. This is what it means:',
+    copy ? 'This is what a new chain means, for the copy alone:' : 'If it is gone for good, cut0 can start a new chain. This is what it means:',
     '  Nothing is taken out of the log. All of it stays, and is used as before.',
     `  ${upper(events(1, n))} can no longer be proven. Whether one of them was changed before today cannot be known, now or later.`,
     '  From then on every change is noticed again. For a later event cut0 says which one it was; for one of',
@@ -174,7 +181,7 @@ const given = (look) => look.given;
 // The new chain is begun with both folders held from before the look on, so no cut0 writes meanwhile.
 export async function lostKey({ dataDir, given: named = null, root = keysRoot(), start = false, onEvents = null, log = () => {}, now = () => new Date() }) {
   // A name nobody used before is a slip; a key folder that was used and is gone is what this is for.
-  if (named && !fs.existsSync(named) && lastKeyFolder(realOf(dataDir)) !== realOf(named)) return { code: 2, lines: [`There is no key folder at ${path.resolve(named)}: see that its name is right. Nothing was changed.${keyFolderHint(realOf(dataDir), realOf(named))}`, 'To start a new chain with its key in a new folder, make that folder first.'] };
+  if (named && !fs.existsSync(named) && lastKeyFolder(realOf(dataDir)) !== realOf(named)) return { code: 2, lines: [`There is no key folder at ${path.resolve(named)}: see that its name is right. Nothing was changed.${keyFolderHint(realOf(dataDir), realOf(named), root)}`, 'To start a new chain with its key in a new folder, make that folder first.'] };
   const look = () => lookAtLog({ dataDir, given: named, root, onEvents });
   if (!start || !fs.existsSync(path.join(dataDir, DB_NAME))) return explain(look());
   const { release, line } = await holdToWrite(dataDir, named ? realOf(named) : keyDirOf(realOf(dataDir), { root }), 'cut0 lost-key');
@@ -197,6 +204,7 @@ function beginChain(look, { log, now, root }) {
   const key = look.reuse ? ownKey(dir) : crypto.randomBytes(32);
   writeHead(end);
   if (!look.reuse) writeNewKey(dir, key);
+  let began;
   const store = openStore(file, { key, keyDir: dir, verifyFull: true, onHead: writeHead });
   try {
     const at = store.head();
@@ -206,12 +214,14 @@ function beginChain(look, { log, now, root }) {
       env: { ...DAEMON, class: 'N' }, kind: 'chain',
       payload: { v: 1, why: 'the key of the events before this one was lost', events: end.id, last: end.hash, digest: survey.digest, found: survey.runs.slice(0, 100).map((r) => ({ from: r.from, to: r.to, by: how[r.by] ?? 'a key cut0 had' })) },
     }]);
+    began = { id: end.id + 1, hash: hashAt(file, end.id + 1) };
     const chain = store.verifyChain();
     if (!chain.ok) throw new Error(`the new chain does not hold (event ${chain.bad}). Nothing was taken out of the log; run this again.`);
     const views = store.rebuildViews();
     if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
   } finally { store.close(); }
-  keepRecord(dir, { data: look.dataDir, clone: CLONE, log: look.ends.first.hash, whole: true, others: readRecord(dir)?.others ?? {}, moved: null, backups: readRecord(dir)?.backups ?? null }, { root, now: now() });
+  keepRecord(dir, { data: look.dataDir, clone: CLONE, log: look.ends.first.hash, whole: true, others: readRecord(dir)?.others ?? {}, moved: null, began, backups: readRecord(dir)?.backups ?? null }, { root, now: now() });
+  try { noteKeyFolder(look.dataDir, dir); } catch { /* for words only: the next start notes it */ }
   return {
     code: 0,
     lines: [

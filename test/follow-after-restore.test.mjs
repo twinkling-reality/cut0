@@ -478,7 +478,7 @@ test('data of an earlier cut0 that this one sets back: the lost time stays out o
   }
 });
 
-test('a data folder copied whole goes on where it stopped', async (t) => {
+test('a data folder copied whole, with its key folder, goes on where it stopped', async (t) => {
   const w = await made(t, 'copy');
   await since(w);
   const all = async () => [await w.names(), w.branches(), w.calls().length, await w.heard()];
@@ -486,7 +486,9 @@ test('a data folder copied whole goes on where it stopped', async (t) => {
   await w.d.stop();
   const to = path.join(w.dir, 'copied');
   fs.cpSync(w.o.dataDir, to, { recursive: true });
+  fs.cpSync(w.o.keyDir, path.join(w.dir, 'copied keys'), { recursive: true });
   w.o.dataDir = to;
+  w.o.keyDir = path.join(w.dir, 'copied keys');
   await w.start();
   const events = w.d.store.head().id;
   assert.equal(w.d.claudeCode.tick().read, 0, 'no chat is read again');

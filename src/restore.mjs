@@ -19,7 +19,7 @@ import { alive } from './folder-lock.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { readHeadFile, CHECKPOINT_FILE } from './store.mjs';
 import { fileThere, hashAt, logEnds, openToRead } from './log-check.mjs';
-import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, ownKey, readKey, readRecord, realOf, takeKeys, unusedName } from './key-folder.mjs';
+import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, notShared, otherWith, ownKey, readKey, readRecord, realOf, takeKeys, unusedName } from './key-folder.mjs';
 import { readWhole } from './new-chain.mjs';
 import { holdToWrite } from './in-use.mjs';
 import { diskFull } from './sqlite-safe.mjs';
@@ -158,6 +158,8 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
     if (read.changedAt !== null) return no(`This backup cannot be used: its log was changed outside cut0 (event ${num(read.changedAt)} shows it). Nothing was changed. Take another one: ${command('restore', ...own)} lists them.`);
     if (read.shut) return no(`Nothing was changed: ${read.shut.line}.`);
     const end = read.ends.last;
+    const shared = notShared(dir, dataDir, { log: read.ends.first.hash, root });
+    if (shared) return no(`${shared.line} Nothing was changed.`, `If you meant that one: ${command('restore', backup, '--data', otherWith(dir, dataDir, read.ends.first.hash), ...keyed, ...(backupsDir ? ['--backups', folder] : []))}. To make a second data folder from this backup, run this again without --keys.`);
 
     // ---------- what is there now ----------
     const said = compare(db, read.ends, part);
@@ -196,7 +198,7 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
       const others = { ...(readRecord(dir)?.others ?? {}) };
       const mine = ownKey(dir);
       for (const f of folders) if (f.dir !== dir && mine && readKey(f.dir)?.equals(mine) && others[f.name] !== 'apart') others[f.name] = readHeadFile(path.join(f.dir, HEAD_FILE))?.hash ?? 'none';
-      keepRecord(dir, { data: dataDir, clone: CLONE, log: read.ends.first.hash, whole: read.verdict.state === 'whole', others, moved: readRecord(dir)?.moved ?? null, backups: nights, back: { end: end.id, time: now().toISOString() } }, { root, now: now() });
+      keepRecord(dir, { data: dataDir, clone: CLONE, log: read.ends.first.hash, whole: read.verdict.state === 'whole', others, moved: readRecord(dir)?.moved ?? null, began: readRecord(dir)?.began ?? readRecord(from)?.began ?? null, backups: nights, back: { end: end.id, time: now().toISOString() } }, { root, now: now() });
     }
     onStep('mend');
     mend(dataDir);

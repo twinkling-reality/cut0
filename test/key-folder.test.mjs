@@ -13,6 +13,8 @@ import { startTestDaemon, request, waitFor, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { runDoctor } from '../src/doctor.mjs';
+import { lostKey } from '../src/new-chain.mjs';
+import { restore } from '../src/restore.mjs';
 import { CLONE, defaultKeyDir, findKeyFolder, keyDirOf, readKey, readRecord } from '../src/key-folder.mjs';
 
 let n = 0;
@@ -140,6 +142,87 @@ test('a copy with the original still there: each goes on by itself, and neither 
   await w.run('older');
   fs.rmSync(w.at('one'), { recursive: true });
   for (let i = 0; i < 2; i++) await w.run('older', { add: 1 });
+});
+
+test('one key folder named for a data folder and for its copy, one after the other: the second is refused, says which one it is of, and what it names works', async () => {
+  // keys: a key folder anywhere, and one in the key root.
+  for (const keys of ['mine', 'library/cut0/mine']) {
+    const w = place('shared');
+    const keyDir = w.at(keys);
+    const lost = (data, more) => lostKey({ dataDir: w.at(data), root: w.root, ...more });
+    await w.run('one', { keyDir, add: 2 });
+    const backup = await w.run('one', { keyDir, look: (d) => { w.backup = d.backup().name; } });
+    fs.cpSync(w.at('one'), w.at('copy'), { recursive: true });
+    const kept = treeOf(keyDir);
+    const bytes = fs.readFileSync(w.at('copy', 'cut0.db'));
+    const inRoot = keys !== 'mine';
+    const way = inRoot ? `start it without --keys, and it gets a key folder of its own: node bin/cut0.mjs serve --data ${w.at('copy')}.` : `give it a key of its own: node bin/cut0.mjs lost-key --data ${w.at('copy')} --start-new-chain.`;
+    const names = [`the one of the data folder ${w.at('one')}, which is still there`, `If ${w.at('copy')} is the copy, ${way}`, `If ${w.at('one')} is only left over from a move, move it away`];
+    const same = (said) => { for (const part of names) assert.ok(said.includes(part), `${part}\n${said}`); assert.deepEqual(treeOf(keyDir), kept, 'the key folder is as it was'); assert.deepEqual(fs.readFileSync(w.at('copy', 'cut0.db')), bytes); };
+    for (const more of [{}, { acceptLog: true }]) same(await message(w.start('copy', { keyDir, ...more })));
+    for (const start of [false, true]) {
+      const r = await lost('copy', { given: keyDir, start });
+      assert.equal(r.code, 2);
+      same(r.lines.join('\n'));
+    }
+    const put = await restore({ dataDir: w.at('copy'), given: keyDir, backup: w.backup, root: w.root, replace: true });
+    assert.equal(put.code, 2);
+    assert.match(put.lines.join('\n'), new RegExp(`the one of the data folder ${w.at('one')}, .*Nothing was changed\\..*restore .* --data ${w.at('one')} .*run this again without --keys`, 's'));
+    const asked = await runDoctor({ dataDir: w.at('copy'), keyDir, port: await freePort(), only: 'start', claudeProjects: w.at('chats'), agentsDir: w.at('agents') }, { parts: { defaultKeyDir: (d) => defaultKeyDir(d, w.root) } });
+    const check = asked.checks.find((c) => c.id === 'keys');
+    same(`${check.line} ${check.fix}`);
+
+    // Started with no key folder named: in the key root it is found, and copied; elsewhere the one it
+    // was last used with is not given as advice, since it is the other one's.
+    if (!inRoot) {
+      const said = await message(w.start('copy'));
+      for (const part of [`looks like a copy of the data folder ${w.at('one')}`, 'Do not start this one with that folder', way]) assert.ok(said.includes(part), `${part}\n${said}`);
+      assert.doesNotMatch(said, /If you have its key folder|If you know it as yours/);
+      const told = (await lost('copy')).lines.join('\n');
+      assert.ok(told.includes('looks like a copy') && told.includes('for the copy alone') && !told.includes('name it with --keys <folder>'), told);
+      assert.equal((await lost('copy', { start: true })).code, 0);
+    }
+    const copy = await w.run('copy', { add: 3 });
+    assert.equal((await w.run('copy')).id, copy.id);
+    assert.equal(readRecord(w.own('copy')).data, w.at('copy'));
+    // The first one goes on with its own.
+    const one = await w.run('one', { keyDir, add: 1 });
+    assert.deepEqual([one.id, head(keyDir).id, head(w.own('copy')).id], [backup.id + 1, backup.id + 1, copy.id]);
+
+    // Moved by copying, with the old one put away: the key folder goes along.
+    fs.cpSync(w.at('one'), w.at('moved'), { recursive: true });
+    assert.match(await message(w.start('moved', { keyDir })), /only left over from a move/);
+    fs.renameSync(w.at('one'), w.at('one old'));
+    for (let i = 0; i < 2; i++) await w.run('moved', { keyDir, add: 1 });
+    // Put back beside it, the old one is now the second.
+    assert.match(await message(w.start('one old', { keyDir })), new RegExp(`the one of the data folder ${w.at('moved')}, which is still there`));
+    // The other one got a key of its own: this one may have the key folder.
+    if (!inRoot) {
+      assert.equal((await lost('moved', { start: true })).code, 0);
+      assert.match(await message(w.start('one old', { keyDir })), /events were cut off the end/);
+      await w.run('one old', { keyDir, acceptLog: true });
+    }
+  }
+});
+
+test('a copy put where another log was: an empty folder named for it gets the key, and the first one keeps its own', async () => {
+  const w = place('swapped-copy');
+  await w.run('one', { add: 1 });
+  await w.run('two', { add: 4 });
+  fs.renameSync(w.at('one'), w.at('old'));
+  fs.cpSync(w.at('two'), w.at('one'), { recursive: true });
+  const kept = treeOf(w.own('two'));
+  const said = await message(w.start('one'));
+  assert.match(said, /belongs to another log that was here/);
+  assert.ok(said.includes(`The data folder ${w.at('two')} uses that one and is still there, so this is a copy`) && said.includes('--keys <empty folder>'), said);
+  assert.doesNotMatch(said, new RegExp(`--keys ${w.own('two')}`));
+  assert.match(await message(w.start('one', { keyDir: w.own('two') })), /Two data folders never share a key folder/);
+  assert.match(await message(w.start('one', { keyDir: w.at('not there') })), /start without --keys\.$/);
+  fs.mkdirSync(w.at('its own'));
+  for (let i = 0; i < 2; i++) await w.run('one', { keyDir: w.at('its own'), add: 1 });
+  assert.deepEqual(treeOf(w.own('two')), kept);
+  await w.run('two');
+  await w.run('old');
 });
 
 test('a cut-back copy left where the data folder was does not pass a cut-back log for an older copy', async () => {

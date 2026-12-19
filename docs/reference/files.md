@@ -43,8 +43,10 @@ up. Where a disk has no such locks, cut0 locks a small file of its own in the fo
 `cut0 restore`, `cut0 lost-key --start-new-chain`, `cut0 demo` and `cut0 service install` take the same
 lock while they work, so no cut0 starts on the folder in the middle of them.
 
-The key folder is locked in the same way. It keeps the head of one log, so it is for one data folder
-at a time: a cut0 on another data folder that names the same key folder is refused.
+The key folder is locked in the same way. It keeps the head of one log, so it is for one data folder:
+a cut0 on another data folder that names the same key folder is refused, also when the first one is
+stopped, for as long as the first one is there
+([A copy beside the first one](../how-to/lost-key.md#a-copy-beside-the-first-one)).
 
 A cut0 from before this lock takes none. A newer one notices it when it starts, by the database the
 older one has open, and leaves the folder to it. An older cut0 that is started while a newer one

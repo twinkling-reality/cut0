@@ -105,11 +105,49 @@ export function lastKeyFolder(dataDir) {
     return absolute(keys) && !/\p{Cc}/u.test(keys) ? keys : null;
   } catch { return null; }
 }
+export function noteKeyFolder(dataDir, keys) {
+  writeFileAtomic(path.join(dataDir, HINT_FILE), `${JSON.stringify({ keys })}\n`, { mode: 0o600, fsync: false });
+}
 // The same said to a person, when it is another folder than the one looked in, or ''.
-export function keyFolderHint(dataDir, dir) {
+export function keyFolderHint(dataDir, dir, root) {
   const keys = lastKeyFolder(dataDir);
   if (!keys || keys === dir || sameDir(keys, dir)) return '';
-  return ` The last start on this data folder used the key folder ${keys}${dirThere(keys) ? `. If you know it as yours: ${command('serve', '--data', dataDir, '--keys', keys)}` : ', which is not there now'}.`;
+  const used = ` This data folder was last used with the key folder ${keys}`;
+  if (!dirThere(keys)) return `${used}, which is not there now.`;
+  const copy = copyOf(dataDir, root);
+  return copy ? ` ${copy}` : `${used}. If you know it as yours, and no other data folder uses it: ${command('serve', '--data', dataDir, '--keys', keys)}.`;
+}
+
+// The other data folder that a key folder belongs to, or null: it is there, with this very log in it,
+// and it was not started with a key folder of its own since. One of the two is then a copy. Each would
+// write over where the log of the other ends, so a second one never uses that key folder.
+export function otherWith(dir, dataDir, log) {
+  const at = readRecord(dir)?.data;
+  if (!at || !log || /\p{Cc}/u.test(at) || samePlace(at, dataDir) || endsOf(at)?.first.hash !== log) return null;
+  try {
+    const [a, b] = [at, dataDir].map((d) => fs.statSync(path.join(d, DB_NAME)));
+    if (a.dev === b.dev && a.ino === b.ino) return null;
+  } catch { /* no database in this one yet */ }
+  const now = lastKeyFolder(at);
+  return now && !sameDir(now, dir) && there(path.join(now, KEY_FILE)) ? null : at;
+}
+// How a copy goes on by itself: a key folder in the key root is found by the start, which copies it.
+const ofItsOwn = (dataDir, keys, root, more = []) => (sameDir(path.dirname(keys), root) ? `start it without --keys, and it gets a key folder of its own: ${command('serve', '--data', dataDir, ...more)}`
+  : `give it a key of its own: ${command('lost-key', '--data', dataDir, '--start-new-chain')}`);
+// Why a data folder does not use the key folder of another one, and what to do: { line, fix }, or null.
+export function notShared(dir, dataDir, { log = endsOf(dataDir)?.first.hash, root = keysRoot(), more = [] } = {}) {
+  const at = otherWith(dir, dataDir, log);
+  return at ? {
+    line: `The key folder ${dir} is the one of the data folder ${at}, which is still there with this same log in it. Two data folders never share a key folder: each would write over where the log of the other ends.`,
+    fix: `If ${dataDir} is the copy, ${ofItsOwn(dataDir, dir, root, more)}. If ${at} is only left over from a move, move it away and run this again.`,
+  } : null;
+}
+// What to say of a data folder that names the key folder of another one as its last: a copy that was
+// not started yet, as it seems, for no key is read because of that name. Null when there is none.
+export function copyOf(dataDir, root = keysRoot()) {
+  const keys = lastKeyFolder(dataDir);
+  const at = keys ? otherWith(keys, dataDir, endsOf(dataDir)?.first.hash) : null;
+  return at ? `This looks like a copy of the data folder ${at}, which is still there and uses the key folder ${keys}. Do not start this one with that folder: each would write over where the log of the other ends. If you made this copy, ${ofItsOwn(dataDir, keys, root)}. If ${at} is only left over from a move, move it away, and start this one with ${command('serve', '--data', dataDir, '--keys', keys)}.` : null;
 }
 
 // No database, and the newest events of one still beside where it was: an empty log begun there would
@@ -128,10 +166,12 @@ export function eventsLeft(dataDir, more = []) {
 }
 
 // What a key folder says about its data folder: {data, clone, time, log, whole, moved, others,
+// backups, back, began}, or null.
 //   log     the hash of the log's first event, which says which log it is.
 //   whole   this folder's key has proven that log from its first event to its last.
 //   backups where the nightly backups go, when --backups named another folder than the usual one.
 //   back    { end, time }: an older log was put in the place of a longer one then, ending at event end.
+//   began   { id, hash }: the event that began a new chain with this folder's key (new-chain.mjs).
 //   moved   the folder was made by finding another one again: true when the data folder it came
 //           from was gone (a move), false when it was still there (a copy).
 //   others  key folders with the same key that this data folder has settled with, by name: a log
@@ -144,6 +184,7 @@ export function readRecord(dir) {
       data: r.data, clone: absolute(r.clone) ? r.clone : null, time: r.time, log: HEX64.test(r.log) ? r.log : null, whole: r.whole === true, moved: typeof r.moved === 'boolean' ? r.moved : null,
       backups: absolute(r.backups) ? r.backups : null,
       back: Number.isInteger(r.back?.end) && typeof r.back.time === 'string' ? { end: r.back.end, time: r.back.time } : null,
+      began: Number.isInteger(r.began?.id) && HEX64.test(r.began.hash) ? { id: r.began.id, hash: r.began.hash } : null,
       others: r.others && typeof r.others === 'object' && !Array.isArray(r.others) ? r.others : {},
     };
   } catch { return null; }
@@ -215,7 +256,7 @@ export function keysForStart({ dataDir, keyDir = null, keysRoot: root = keysRoot
       if (back !== null) keys.record.back = { end: back, time: new Date().toISOString() };
       for (const line of keys.notes) log(line);
       keepRecord(keys.dir, { ...keys.record, whole: whole || keys.record.whole }, { root });
-      try { writeFileAtomic(path.join(data, HINT_FILE), `${JSON.stringify({ keys: keys.dir })}\n`, { mode: 0o600, fsync: false }); } catch (e) { log(`where the key folder is could not be noted in the data folder: ${e.message}`); }
+      try { noteKeyFolder(data, keys.dir); } catch (e) { log(`where the key folder is could not be noted in the data folder: ${e.message}`); }
       return keys.record.back ?? null;
     },
   };
@@ -249,7 +290,7 @@ export function findKeyFolder({ dataDir, given = null, root = keysRoot(), backup
   const settled = { ...(was?.others ?? {}) };
   let ends = null;
   const wholeOf = (record) => record?.whole === true && record.log === ends?.first.hash;
-  const use = (more = {}) => ({ dir, from: null, notes, record: { data: dataDir, clone, log: ends?.first.hash ?? null, whole: wholeOf(was), others: settled, moved: was?.moved ?? null, back: was?.back ?? null }, ...more });
+  const use = (more = {}) => ({ dir, from: null, notes, record: { data: dataDir, clone, log: ends?.first.hash ?? null, whole: wholeOf(was), others: settled, moved: was?.moved ?? null, back: was?.back ?? null, began: was?.began ?? null }, ...more });
   const start = (keys) => command('serve', '--data', dataDir, '--keys', keys, ...named(null, backupDir));
 
   // One that cannot be read is said by the store, which opens it next.
@@ -298,13 +339,16 @@ export function findKeyFolder({ dataDir, given = null, root = keysRoot(), backup
       if (!right) {
         orShut();
         const turn = turnHolds(file);
-        if (turn) refuse(`a new chain was begun in the event log in ${dataDir} at event ${turn.id} (${turn.time}), with a key that is not in ${dir}: it is in the key folder that cut0 lost-key was given then. Start with that one: ${start('<that key folder>')}.${keyFolderHint(dataDir, dir)}`);
+        if (turn) refuse(`a new chain was begun in the event log in ${dataDir} at event ${turn.id} (${turn.time}), with a key that is not in ${dir}: it is in the key folder that cut0 lost-key was given then. Start with that one: ${start('<that key folder>')}.${keyFolderHint(dataDir, dir, root)}`);
         // No other key fits either: the check of the whole log says what is wrong with it.
         return use();
       }
       refuse(`the event log in ${dataDir} was chained with a key that is not in ${dir}, the key folder cut0 expected for it: that one belongs to another log that was here. The key of this log is in ${right.dir}. `
-        + `If you put this log here yourself, start once with its key folder: ${start(right.dir)}. cut0 remembers it.`);
+        + (otherWith(right.dir, dataDir, ends.first.hash) ? `The data folder ${right.record.data} uses that one and is still there, so this is a copy. If you put it here yourself, make an empty folder and start once with it: ${start('<empty folder>')}. The copy gets its own key folder there, and cut0 remembers it.`
+          : `If you put this log here yourself, start once with its key folder: ${start(right.dir)}. cut0 remembers it.`));
     }
+    const shared = notShared(dir, dataDir, { log: ends.first.hash, root, more: named(null, backupDir) });
+    if (shared) refuse(`${shared.line[0].toLowerCase()}${shared.line.slice(1)} Nothing was changed. ${shared.fix}`);
     // A data folder that went to another place and came back: the folder it used there may hold a
     // later head than the one here. Only looked at when there is one with the same key.
     for (const f of others) {
@@ -329,12 +373,15 @@ export function findKeyFolder({ dataDir, given = null, root = keysRoot(), backup
     orShut();
     const tried = others.length ? `None of the ${others.length} other key ${others.length === 1 ? 'folder' : 'folders'} in ${root} holds it either.` : `There is no other key folder in ${root}.`;
     const none = given && !dirThere(dir) ? `There is no folder ${dir}: see that its name is right. ` : '';
-    refuse(`${none}the event log in ${dataDir} was chained with a key that is not in ${dir}, the key folder ${given ? 'you named' : 'cut0 expected for it'}. ${tried}${keyFolderHint(dataDir, dir)} `
-      + `If you have its key folder, start once with it: ${start('<key folder>')}; or copy that folder into ${root} under any name, and start as usual. `
-      + `If it is lost for good, this says what can still be done: ${command('lost-key', '--data', dataDir, ...named(given && dirThere(dir) ? given : null, null))}.`);
+    const copy = copyOf(dataDir, root);
+    refuse(`${none}the event log in ${dataDir} was chained with a key that is not in ${dir}, the key folder ${given ? 'you named' : 'cut0 expected for it'}. ${tried}${copy ? '' : keyFolderHint(dataDir, dir, root)} `
+      + (copy ?? `If you have its key folder, start once with it: ${start('<key folder>')}; or copy that folder into ${root} under any name, and start as usual. `
+      + `If it is lost for good, this says what can still be done: ${command('lost-key', '--data', dataDir, ...named(given && dirThere(dir) ? given : null, null))}.`));
   }
-  if (given) {
-    refuse(`the event log in ${dataDir} was chained with a key that is not in ${dir}, the key folder you named. It is in ${found[0].dir}: start without --keys, or with ${start(found[0].dir)}.`);
+  // An empty folder named for a copy is filled below like its own one.
+  const alone = found.find((f) => f.place !== 'there');
+  if (given && (alone || !dirThere(dir))) {
+    refuse(`the event log in ${dataDir} was chained with a key that is not in ${dir}, the key folder you named. It is in ${found[0].dir}: start without --keys${alone ? `, or with ${start(alone.dir)}` : ''}.`);
   }
   // The folder whose kept head is this log's end, or the latest event on it.
   const best = (list) => list.sort((x, y) => (y.head?.id ?? 0) - (x.head?.id ?? 0) || (x.place === 'there') - (y.place === 'there'))[0];
@@ -356,7 +403,7 @@ export function findKeyFolder({ dataDir, given = null, root = keysRoot(), backup
   notes.push(from.place === 'there'
     ? `the key of this log was found in ${from.dir}; its data folder ${from.record.data} is still there, so this is a copy of it${from === whole ? ` from before its event ${ends.last.id + 1}` : ''}: the two go their own ways from here`
     : `the key of this log was found in ${from.dir}${from.record ? `, from when its data folder was ${from.record.data}` : ''}, and is copied into ${dir}; the old key folder is left as it is`);
-  return use({ from: { dir: from.dir, head }, record: { data: dataDir, clone, log: ends.first.hash, whole: wholeOf(from.record), others: settled, moved: from.place === 'unknown' ? null : from.place === 'gone', back: from.record?.back ?? null } });
+  return use({ from: { dir: from.dir, head }, record: { data: dataDir, clone, log: ends.first.hash, whole: wholeOf(from.record), others: settled, moved: from.place === 'unknown' ? null : from.place === 'gone', back: from.record?.back ?? null, began: from.record?.began ?? null } });
 }
 
 // Copy what a key folder keeps for good into the folder for this place: the Fireworks key, the log
@@ -385,7 +432,7 @@ export function keepRecord(dir, record, { root = null, now = new Date() } = {}) 
   const time = new Date(Math.max(now.getTime(), ...before.map((t) => t + 1))).toISOString();
   const log = record.log ?? endsOf(data)?.first.hash ?? null;
   writeRecord(dir, {
-    data, clone, time, ...(log ? { log } : {}), ...(record.whole ? { whole: true } : {}), ...(record.backups ? { backups: record.backups } : {}), ...(record.back ? { back: record.back } : {}), ...(moved === null || moved === undefined ? {} : { moved }),
+    data, clone, time, ...(log ? { log } : {}), ...(record.whole ? { whole: true } : {}), ...(record.backups ? { backups: record.backups } : {}), ...(record.back ? { back: record.back } : {}), ...(record.began ? { began: record.began } : {}), ...(moved === null || moved === undefined ? {} : { moved }),
     ...(Object.keys(others ?? {}).length ? { others } : {}),
   });
 }
@@ -419,9 +466,11 @@ export function keysFromOutside({ dataDir, dir, root, given = false, hasKey, eve
     if (from) return { ok: true, line: `The data folder was moved or copied: the key of its log is in ${from.dir}, and cut0 copies it into ${dir} at the next start.` };
     return {
       ok: false, line: `The log in the data folder was chained with a key, and that key is not in ${dir}${given ? '' : `, nor is it known to be in another folder in ${root}`}.`,
-      fix: `Start cut0 with the key folder this data folder was used with (--keys <folder>), or copy that folder into ${root} under any name.${keyFolderHint(dataDir, dir)} If it is lost: ${command('lost-key', '--data', dataDir, ...(given ? ['--keys', dir] : []))}`,
+      fix: `Start cut0 with the key folder this data folder was used with (--keys <folder>), or copy that folder into ${root} under any name.${keyFolderHint(dataDir, dir, root)} If it is lost: ${command('lost-key', '--data', dataDir, ...(given ? ['--keys', dir] : []))}`,
     };
   }
+  const shared = running ? null : notShared(dir, dataDir, { root });
+  if (shared) return { ok: false, ...shared };
   // The head is kept after each event is written, so one read first is never ahead of a whole log.
   if (!head || running || on(head)) return null;
   const ends = endsOf(dataDir);
