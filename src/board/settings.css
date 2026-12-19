@@ -20,6 +20,8 @@
 .settings .st-row.value-gives .st-value { flex: 1 1 0; min-width: 0; max-width: none; }
 /* A value that is not there, and one on its way to the daemon. */
 .settings .st-value.absent, .settings .st-row.busy .st-value { color: var(--ink-3); }
+/* A value that says what is wrong: the fault colour, on words alone (board.css --fault). */
+.settings .st-value.fault, .settings .st-d-value.fault { color: var(--fault); }
 /* The chosen row: the band (board.css .chosen-band). */
 
 .settings .st-head { display: flex; align-items: center; flex: none; width: var(--w); height: 22px; margin: 12px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
@@ -37,6 +39,8 @@
 .settings .st-d-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .settings .st-d-value { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .settings .st-d-value.absent, .settings .st-d-value.busy { color: var(--ink-3); }
+
+.settings .st-line .st-d-value > span { white-space: nowrap; }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .settings .st-d-said.refused { color: var(--ink); }

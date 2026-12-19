@@ -7,6 +7,8 @@ with mode 700 and every file in it 600. It holds:
 
 - `cut0.db`: the SQLite database (WAL), with the event log and the views built from it.
 - `lead.token`: the lead's token, minted at first start.
+- `chats.json`: when each lane was last heard from, and how many calls came with a token of it that has
+  ended and when (mode 600, 500 lanes at the most, written at most every 5 seconds). No token.
 - Proxies, posters, previews and exports.
 - The Swift extractor, built from `native/cut0-extract.swift` at the first ingest.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.

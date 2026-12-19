@@ -43,11 +43,55 @@ same folder.
 
 ## Connect a chat from the board
 
-The board connects a chat in one action, with no command first: the owner's `connect` action
-(see [Owner actions](../reference/owner-actions.md)) names the project, and a scene if the chat
-works on one. cut0 names the lane `chat-1`, `chat-2` and so on, and answers once with the same
-`claude mcp add` line. The story of the whole film lists the connected chats by name under
-`connected`, and the owner's `disconnect` action ends one.
+In Settings, under Connections, choose Connect a chat and press Return. cut0 connects a chat to the
+open film and shows the same `claude mcp add` line once. Return copies it. Paste it in Terminal, in
+the chat's folder, then restart the chat.
+
+The line holds the chat's token. The board keeps it in memory only, on the screen and nowhere else:
+it is gone when you press Esc, choose another row, leave Settings or load the page again, and by
+itself once the chat has called. If you lost it, choose the chat, press Return and pick Connect
+again: that makes a new line, and the old one stops working. What you copied stays on the clipboard
+until you copy something else.
+
+The chats are named Chat 1, Chat 2 and so on (the lanes `chat-1`, `chat-2`), or by the title of their
+work. The list holds every chat with a token that works only in the open film, so one connected with
+`cut0 connect --project` is in it too. Each says one of four things:
+
+- **Not heard from yet**: no call has come with its token since it was connected.
+- **Heard 3 min ago**: when its last call came.
+- **Key refused, connect again**: it calls with a token that has ended (below).
+- **Old key refused**: it was connected again and its newest call came with the token before. Paste the
+  new line if you have not, then restart the chat.
+
+To disconnect one, choose it, press Return and pick Disconnect. Its token ends, and so do those of
+the lanes it minted. cut0 shows the `claude mcp remove` line, to paste in the same folder.
+
+A Claude Code chat that cut0 only reads, from a folder followed under Connections, has no token, so
+there is nothing to disconnect: turn its folder off instead. A chat connected to another film is
+disconnected in that film's Settings.
+
+Both are owner actions, `connect` and `disconnect`
+(see [Owner actions](../reference/owner-actions.md)), which can also name a scene, a role and a title.
+What they do is kept as the owner's: the token, and its end, name the owner's event, and the lead has
+no part in it.
+
+## A chat whose key is refused
+
+A chat goes on calling with a token that was revoked or has expired when its folder still holds the
+old line. Every such call gets 401 with the same words as a token cut0 never made, so the chat cannot
+tell which it is. cut0 counts them for the owner: per chat how many and when the last one came,
+without the token or any part of it. The chat is then marked Key refused under Connections.
+
+To fix it, choose the chat, press Return and pick Connect again. cut0 ends the token it had, if one
+still worked, makes a new one for the same lane with the same scopes, budget, scene, role and title,
+and shows one line that takes the old entry out of the folder and adds the new one:
+
+```sh
+claude mcp remove --scope local cut0; claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
+```
+
+To let the chat go instead, pick Disconnect: the count is put away, and cut0 shows the line that takes
+cut0 out of the folder. Calls with a token cut0 never made are only counted, all together.
 
 ## Mint a lane token
 

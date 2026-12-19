@@ -468,6 +468,10 @@ export function prepApply(db) {
   };
 }
 
+// Who a project, a folder or a key is kept as made by: the owner, when cut0 wrote it to carry out an
+// event of the owner's (store.mjs carriesOut); else who wrote it.
+export const makerOf = (ev, p) => (ev.actor_type === 'daemon' && Number.isInteger(p.owner_event) ? 'owner' : ev.actor);
+
 // Apply one event to the views. Used live and by rebuildViews(), so both always agree.
 export function applyEvent(db, vq, ev, lastWorked = null) {
   const index = (text, ref, type, project, cls, asset) => {
@@ -487,10 +491,9 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
   const touchLane = (name, time) => vq.touchLane.run(name, time, time);
 
   const p = JSON.parse(ev.payload);
-  const maker = () => (ev.actor_type === 'daemon' && Number.isInteger(p.owner_event) ? 'owner' : ev.actor);
   switch (ev.kind) {
     case 'project':
-      vq.project.run(ev.project, ev.id, ev.time, maker(), p.title);
+      vq.project.run(ev.project, ev.id, ev.time, makerOf(ev, p), p.title);
       break;
     case 'project_title':
       vq.projectTitle.run(p.title, ev.project);
@@ -510,7 +513,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
       break;
     case 'folder':
-      vq.folder.run(ev.project, p.path, ev.id, maker(), p.reference ? 1 : 0);
+      vq.folder.run(ev.project, p.path, ev.id, makerOf(ev, p), p.reference ? 1 : 0);
       break;
     case 'asset':
       vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));
@@ -625,7 +628,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       vq.expDownload.run(ev.time, p.export ?? ev.ref);
       break;
     case 'token':
-      vq.token.run(p.hash, p.lane, JSON.stringify(p.scopes), JSON.stringify(p.budget ?? {}), ev.id, ev.time, ev.actor, p.note ?? null);
+      vq.token.run(p.hash, p.lane, JSON.stringify(p.scopes), JSON.stringify(p.budget ?? {}), ev.id, ev.time, makerOf(ev, p), p.note ?? null);
       break;
     case 'revoke':
       if (p.hash) vq.revokeHash.run(p.hash);

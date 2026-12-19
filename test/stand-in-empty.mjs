@@ -8,6 +8,7 @@
 //   readback, edit-table        Review's Final Cut (no readback: no heading)
 //   coverage                    Settings' share of each analysed layer
 //   work-folders                Settings' folders followed for versions (none followed)
+//   chats                       Settings' chats connected to the film (none connected)
 export const EMPTY_READS = Object.freeze({
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },
@@ -23,6 +24,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/edit-table': { rows: [], checks: { faults: [], warnings: [], notes: [] } },
   '/api/board/coverage': { layers: {} },
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
+  '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },
 });
 
 // The empty answer for a path, leaving out those named in `but`; null for any other path.

@@ -51,7 +51,7 @@ import {
   CHECKPOINT_FILE, sha256, hashEvent, readHeadFile, removeCheckpoint,
   tryFastCheckpoint, writeCleanCheckpoint, closeWithCheckpoint, invalidateCheckpoint,
   verifyChain as verifyChainRows, viewDigests as computeViewDigests, snapshotViews,
-  holdIndex, applyHold, prepApply, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
+  holdIndex, applyHold, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
 
 export {
@@ -187,7 +187,7 @@ export function openStore(file, {
     if (ev.kind === 'passkey') { auth.passkey = true; return; }
     const p = JSON.parse(ev.payload);
     if (ev.kind === 'token') {
-      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: ev.actor, note: p.note ?? null, revoked: false, expires: p.expires ?? null, ...(p.classes ? { classes: p.classes } : {}), ...(Array.isArray(p.tools) ? { tools: p.tools } : {}) });
+      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: makerOf(ev, p), note: p.note ?? null, revoked: false, expires: p.expires ?? null, ...(p.classes ? { classes: p.classes } : {}), ...(Array.isArray(p.tools) ? { tools: p.tools } : {}) });
     } else if (ev.kind === 'revoke') {
       for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) { t.revoked = true; t.revokedAt ??= ev.time; }
     } else if (ev.kind === 'setting') {
@@ -1165,7 +1165,7 @@ export function openStore(file, {
 
     // ---------- tokens: only the hash is stored ----------
 
-    mintToken(env, { lane, scopes, budget = {}, note = null, expires = null, classes = null, tools = null }) {
+    mintToken(env, { lane, scopes, budget = {}, note = null, expires = null, classes = null, tools = null, owner_event }) {
       checkLane(lane);
       if (expires !== null && !Number.isFinite(Date.parse(expires))) throw new Error('expires is an ISO time');
       if (expires !== null && [].concat(scopes).includes('tokens')) throw new Error('a token that expires has no tokens scope');
@@ -1173,9 +1173,10 @@ export function openStore(file, {
       if (tools !== null && !(Array.isArray(tools) && tools.length && tools.every((t) => typeof t === 'string' && /^[a-z_]{1,64}$/.test(t)))) throw new Error('tools is a non-empty list of tool names');
       const raw = `cut0_${crypto.randomBytes(24).toString('base64url')}`;
       const hash = sha256(raw);
+      const owned = carriesOut(env, owner_event);
       tx(() => {
-        if ([...auth.tokens.values()].some((t) => t.lane === lane && !t.revoked)) append({ ...env, class: 'N', ref: lane }, 'revoke', { lane, replaced: true });
-        append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note, ...(expires ? { expires } : {}), ...(classes ? { classes } : {}), ...(tools ? { tools } : {}) });
+        if ([...auth.tokens.values()].some((t) => t.lane === lane && !t.revoked)) append({ ...env, class: 'N', ref: lane }, 'revoke', { lane, replaced: true, ...owned });
+        append({ ...env, class: 'N', ref: lane }, 'token', { hash, lane, scopes, budget, note, ...(expires ? { expires } : {}), ...(classes ? { classes } : {}), ...(tools ? { tools } : {}), ...owned });
       });
       return { token: raw, lane, scopes, budget, ...(expires ? { expires } : {}), ...(classes ? { classes } : {}), ...(tools ? { tools: [...tools] } : {}) };
     },
@@ -1185,8 +1186,10 @@ export function openStore(file, {
       if (!t || t.revoked || (t.expires && Date.now() >= Date.parse(t.expires))) return null;
       return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event, ...(t.classes ? { classes: [...t.classes] } : {}), ...(t.tools ? { tools: [...t.tools] } : {}) };
     },
-    revokeTokens(env, { lane, token }) {
-      return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', token ? { hash: sha256(token) } : { lane: checkLane(lane) }));
+    // The lane of a key cut0 made, ended or not, or null: how a refused call is told by its chat (chats.mjs).
+    laneOfKey(raw) { return typeof raw === 'string' && raw.startsWith('cut0_') ? auth.tokens.get(sha256(raw))?.lane ?? null : null; },
+    revokeTokens(env, { lane, token, owner_event }) {
+      return tx(() => append({ ...env, class: 'N', ref: lane ?? null }, 'revoke', { ...(token ? { hash: sha256(token) } : { lane: checkLane(lane) }), ...carriesOut(env, owner_event) }));
     },
     tokens() { return [...auth.tokens.values()].sort((a, b) => a.event - b.event).map((t) => ({ lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, time: t.time, revoked: t.revoked, revokedAt: t.revokedAt ?? null, note: t.note, expires: t.expires, by: t.actor, ...(t.classes ? { classes: [...t.classes] } : {}), ...(t.tools ? { tools: [...t.tools] } : {}) })); },
     tokensAt() { return auth.at; },

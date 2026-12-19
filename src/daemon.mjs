@@ -35,6 +35,7 @@ import { createRunner, fireworksKeyOf } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
+import { createChats } from './chats.mjs';
 import { sendJson, attachJsonBuf, serveMedia, inside, setQos, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
@@ -330,8 +331,10 @@ export async function startDaemon(opts = {}) {
   const door = createDoor({ store, ingest, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, workFolders: workFolders.story, remakeFor: (asset) => remakeFor(asset), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
   const passkeys = createPasskeys({ store, origin: boardOrigin });
+  // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
+  const chats = createChats({ store, dataDir: realData, log });
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
-  const connect = createConnect({ store, door, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
+  const connect = createConnect({ store, door, chats, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
   // The owner's own ingest (ingest/owner.mjs): a folder of footage added from the board starts the
   // ingest the lead's `cut0 ingest` starts, kept as the owner's doing.
   const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
@@ -488,6 +491,7 @@ export async function startDaemon(opts = {}) {
   };
   const needToken = (req) => {
     const ctx = tokenCtx(req);
+    if (!ctx) chats.refused(req.headers.authorization);
     if (!ctx) throw Object.assign(new Refusal({ field: 'authorization', fix: 'send your lane token: Authorization: Bearer <token>. The lead mints one per lane with `cut0 token mint --lane <name>`.' }, 401), { bearer: true });
     return ctx;
   };
@@ -565,6 +569,7 @@ export async function startDaemon(opts = {}) {
       if (p === '/mcp') {
         if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); return res.end(); }
         const ctx = { ...needToken(req), via: 'mcp' };
+        chats.heard(ctx.lane);
         door.gate.route(req.method, p, door.boundOf(ctx));
         const text = await readBody(req);
         if (jsonDepthOver(text)) return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` } });
@@ -801,7 +806,7 @@ export async function startDaemon(opts = {}) {
         if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
-        const followedView = workFolders.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams);
         if (followedView !== undefined) return sendJson(res, 200, followedView);
         const view = ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return sendJson(res, 200, await view);
@@ -865,6 +870,7 @@ export async function startDaemon(opts = {}) {
 
       if (p.startsWith('/api/')) {
         const ctx = { ...needToken(req), via: 'http' };
+        chats.heard(ctx.lane);
         // A run's token: only the routes bound.mjs opens to it.
         const bound = door.boundOf(ctx);
         door.gate.route(req.method, p, bound);
@@ -981,6 +987,7 @@ export async function startDaemon(opts = {}) {
     fcpWatch.stop();
     await door.bases.stop();
     claudeCode.stop();
+    chats.stop();
     await workFolders.stop();
     await ingest.stop();
     extractor.closeWorkers?.();

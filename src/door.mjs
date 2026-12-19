@@ -394,19 +394,25 @@ export function createDoor({
       throw new Refusal({ field: 'lane', fix: `${lane} was minted by another lane: only that lane or the lead mints or revokes its tokens.` }, 403);
     }
   }
-  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal, project, scene, thread } = {}, { allowChat = false } = {}) {
+  // ownerEvent: the owner's own connect or disconnect (connect.mjs), which this carries out with the
+  // lead's scopes and budget. cut0 writes it and names that event, so it is kept as the owner's and
+  // never the lead's, and a lane the owner connected is in no team. Only there may a lane be named
+  // chat-<n>, and only there is a live token replaced by a new one (replace).
+  const writes = (ctx, ownerEvent) => (ownerEvent === null ? { by: ctx.lane, env: env(ctx) } : { by: 'owner', env: DAEMON, owner_event: ownerEvent });
+  function mintToken(ctx, { lane, scopes = LANE_SCOPES, budget = {}, note, model, role, title, goal, project, scene, thread } = {}, { ownerEvent = null, replace = false } = {}) {
+    const who = writes(ctx, ownerEvent);
     need(ctx, 'tokens');
     if (model !== undefined && !(typeof model === 'string' && model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model the lane runs on, up to 120 characters.' });
     checkLane(lane);
     if (/^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named run-... are cut0\'s own Ask and Agent runs: pick another name.' });
-    if (!allowChat && /^chat-\d+$/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named chat-<n> are reserved for chats connected from the board: pick another name.' }, 403);
+    if (ownerEvent === null && /^chat-\d+$/.test(lane)) throw new Refusal({ field: 'lane', fix: 'lanes named chat-<n> are reserved for chats connected from the board: pick another name.' }, 403);
     if (lane === 'lead') throw new Refusal({ field: 'lane', fix: 'lead is the lead\'s own lane: cut0 makes its token when it starts. Pick another name.' }, 403);
     const bad = [].concat(scopes).filter((s) => !SCOPES.includes(s));
     if (bad.length) throw new Refusal({ field: 'scopes', fix: `unknown scopes ${bad.join(', ')}; scopes are ${SCOPES.join(', ')}.` });
     const wider = [].concat(scopes).filter((s) => !ctx.scopes.includes(s));
     if (wider.length) throw new Refusal({ field: 'scopes', fix: `a token grants only scopes its minter has: ${wider.join(', ')} ${wider.length === 1 ? 'is' : 'are'} not in ${ctx.lane}'s token.` }, 403);
     mayManage(ctx, lane);
-    if (store.tokens().some((t) => t.lane === lane && live(t))) {
+    if (!(replace && ownerEvent !== null) && store.tokens().some((t) => t.lane === lane && live(t))) {
       throw new Refusal({ field: 'lane', fix: `${lane} has a live token: revoke it first (cut0 token revoke --lane ${lane}), then mint a new one.` }, 409);
     }
     if (ctx.lane !== 'lead') {
@@ -429,14 +435,15 @@ export function createDoor({
     const work = workFor(store, project, { scene, thread });
     if (project !== undefined) store.needProject(project);
     return store.atomic(() => {
-      const minted = store.mintToken(env(ctx), { lane, scopes: [].concat(scopes), budget: granted, note: note ?? `minted by ${ctx.lane}` });
-      const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: ctx.lane, team: { id: ctx.lane, title: joining.goal }, title: joining.title, project: project ?? null });
-      if (work) giveWork(store, lane, project, work, { by: ctx.lane });
-      else if (store.workOf(lane)?.scene || store.workOf(lane)?.thread) giveWork(store, lane, store.workOf(lane).project, {}, { by: ctx.lane });
+      const minted = store.mintToken(who.env, { lane, scopes: [].concat(scopes), budget: granted, note: note ?? `minted by ${who.by}`, owner_event: who.owner_event });
+      const joined = store.joinRole({ role: joining.role, lane, source: 'mint', by: who.by, team: ownerEvent === null ? { id: ctx.lane, title: joining.goal } : null, title: joining.title, project: project ?? null });
+      if (work) giveWork(store, lane, project, work, { by: who.by });
+      else if (store.workOf(lane)?.scene || store.workOf(lane)?.thread) giveWork(store, lane, store.workOf(lane).project, {}, { by: who.by });
       return { ...minted, role: joined.role, ...(joined.known ? { known_roles: joined.known } : {}), ...(work ? { work: { project, ...work } } : {}) };
     });
   }
-  function revokeTokens(ctx, { lane, token } = {}) {
+  function revokeTokens(ctx, { lane, token } = {}, { ownerEvent = null } = {}) {
+    const who = writes(ctx, ownerEvent);
     need(ctx, 'tokens');
     if (!token) {
       if (lane === 'lead' && ctx.lane !== 'lead') throw new Refusal({ field: 'lane', fix: 'only the lead revokes the lead\'s token.' }, 403);
@@ -445,10 +452,10 @@ export function createDoor({
     return store.atomic(() => {
       const of = token ? store.tokenFor(token)?.lane : lane;
       const was = store.tokens().some((t) => t.lane === of && live(t));
-      store.revokeTokens(env(ctx), { lane, token });
+      store.revokeTokens(who.env, { lane, token, owner_event: who.owner_event });
       const lives = new Set(store.tokens().filter(live).map((t) => t.lane));
       const under = of && of !== 'lead' && !lives.has(of) ? treesOf(store).under(of).filter((l) => lives.has(l)) : [];
-      for (const l of under) store.revokeTokens(env(ctx), { lane: l });
+      for (const l of under) store.revokeTokens(who.env, { lane: l, owner_event: who.owner_event });
       const lanes = `${under.length} live lane${under.length === 1 ? '' : 's'} minted under`;
       const line = token ? `Revoked that token${under.length ? ` and every token of the ${lanes} ${of}` : ''}.` : `Revoked every token of ${lane}${under.length ? ` and of the ${lanes} it` : ''}.`;
       return { line, ended: (was && !lives.has(of) ? 1 : 0) + under.length };
@@ -505,7 +512,10 @@ export function createDoor({
     rulings,
     scrub,
     nValues,
-    mint(ctx, a = {}, opts = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a, opts)); },
+    mint(ctx, a = {}) { return track(ctx, 'token_mint', a, () => mintToken(ctx, a)); },
     revoke(ctx, a = {}) { return track(ctx, 'token_revoke', a, () => revokeTokens(ctx, a)); },
+    // The owner's connect and disconnect: no call of the lead's, so none in the activity log.
+    connect: (ctx, a, ownerEvent, { replace = false } = {}) => mintToken(ctx, a, { ownerEvent, replace }),
+    disconnect: (ctx, a, ownerEvent) => revokeTokens(ctx, a, { ownerEvent }),
   };
 }

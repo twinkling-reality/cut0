@@ -12,6 +12,7 @@ import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
+import { chatsPart, chatsElsewhere, copyLine, followChats } from './chats.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
@@ -113,6 +114,7 @@ const VERSIONS_LINE = 'Reads the version files agents save in this folder. cut0 
 // switched there: the whole of it while its chats are not read, its second half once they are.
 const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder by its full path below.';
 const NO_PATH_ON_LINE = 'Add the folder by its full path below.';
+const ONLY_READ = 'cut0 only reads this chat, so there is nothing to disconnect.';
 
 // The daemon's reason for a refusal in the screen's own words: each setting by its name here, each
 // value as the screen shows it, the film's id as "this film".
@@ -135,12 +137,12 @@ function plain(line, project) {
 // Opens Settings over the board: `api` the board's daemon calls, `project` the film, `title` its
 export async function openSettings(hostOrDeps, maybeDeps) {
   const host = hostOrDeps instanceof Element ? hostOrDeps : document.body;
-  const { api, project, title = null, closed = () => {} } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
+  const { api, project, title = null, closed = () => {}, open = null } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
   if (S || !project || !api) return;
   S = {
     api, project, title, closed, host,
     d: {}, failed: new Set(),
-    open: 'film', at: {}, win: new Map(),
+    open: 'film', start: open, at: {}, win: new Map(),
     editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
     groups: [], rows: [], cur: null, timer: 0, moved: null,
   };
@@ -151,6 +153,7 @@ export async function openSettings(hostOrDeps, maybeDeps) {
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
+  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), load, close: stopEditing, draw });
   await load();
 }
 
@@ -159,6 +162,8 @@ export function closeSettings() {
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   clearTimeout(S.timer);
+  S.unfollow?.();
+  stopEditing();
   S.el?.remove();
   document.getElementById('board')?.removeAttribute('aria-hidden');
   const was = S;
@@ -186,6 +191,7 @@ const READS = {
   wf: (p) => `/api/board/work-folders?${new URLSearchParams({ project: p })}`,
   lanes: () => '/api/board/lanes',
   agents: () => '/api/board/agents',
+  chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
 };
 async function load(only = Object.keys(READS)) {
   const me = S;
@@ -244,6 +250,7 @@ function shareOf(c) {
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
+//              value (`hint` stands in an empty field), or { kind: 'act', label } for an act with
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
 function settingRow(name) {
@@ -260,7 +267,7 @@ function settingRow(name) {
   return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts: [], change };
 }
 
-const addRow = (key, name, op, again) => ({ key, name, value: '', facts: [], change: { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024, op, again } });
+const addRow = (key, name, op, again, how = { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024 }) => ({ key, name, value: '', facts: [], change: { ...how, op, again } });
 
 function groupsOf() {
   const p = projectOf();
@@ -384,20 +391,24 @@ function groupsOf() {
   connections.push({ head: 'Folders followed for versions', rows: loose.slice().sort(byPath).map(wfRow), last: wf ? addFolder : null, none: noneOf('wf', '') });
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
+  const asChat = new Set((S.d.chats?.chats ?? []).map((c) => c.lane));
+  const elsewhere = chatsElsewhere(S);
   const titles = new Map((S.d.agents?.agents ?? []).filter((a) => a?.lane && typeof a.title === 'string' && a.title.trim()).map((a) => [a.lane, a.title.trim()]));
-  const live = (lanes ?? []).filter((l) => (l.tokens?.live ?? 0) > 0 || (l.last_call && now - Date.parse(l.last_call) < ACTIVE_MS))
+  const live = (lanes ?? []).filter((l) => !asChat.has(l.lane)).filter((l) => (l.tokens?.live ?? 0) > 0 || (l.last_call && now - Date.parse(l.last_call) < ACTIVE_MS))
     .sort((a, b) => String(b.last_call ?? '').localeCompare(String(a.last_call ?? '')));
   const clientOf = (l) => (l.client && typeof l.client === 'object' && typeof l.client.name === 'string' && l.client.name.trim() ? CLIENTS[l.client.name.trim()] ?? l.client.name.trim() : null);
+  connections.push(chatsPart(S, { row: addRow, when: whenOf, none: noneOf('chats', ''), of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), client: clientOf(l), work: l.work?.scene_name } : {}; } }));
   const agentRow = (l) => {
     const name = titles.get(l.lane) ?? (typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null);
     const model = modelOf(l.model);
     const client = clientOf(l);
     return {
-      key: `lane:${l.lane}`, name: name ?? 'Untitled agent', value: model ?? 'Model not said', absent: !model,
+      key: `lane:${l.lane}`, name: name ?? elsewhere.get(l.lane)?.name ?? 'Untitled agent', value: model ?? 'Model not said', absent: !model,
+      sentence: l.tokens && !l.tokens.minted ? ONLY_READ : elsewhere.get(l.lane)?.sentence ?? null,
       facts: [client ? ['Client', [client, l.client.version].filter(Boolean).join(' ')] : null, l.first_call ? ['First call', dayOf(l.first_call)] : null, l.last_call ? ['Last call', whenOf(l.last_call, now)] : null],
     };
   };
-  if (!live.length) connections.push({ head: 'Agents connected now', rows: [], none: noneOf('lanes', 'No agent is connected now') });
+  if (!live.length) { if (!asChat.size) connections.push({ head: 'Agents connected now', rows: [], none: noneOf('lanes', 'No agent is connected now') }); }
   else {
     const by = new Map();
     for (const l of live) { const c = clientOf(l); if (!by.has(c)) by.set(c, []); by.get(c).push(l); }
@@ -430,6 +441,23 @@ function groupsOf() {
   ];
 }
 const rowsOf = (g) => g.parts.flatMap((x) => (x.last ? [...x.rows, x.last] : x.rows));
+
+// Where Settings was asked to open (`start`): at that group once it is drawn and, when there is nothing
+// in it yet to add to, on its row that adds one, by the reads that say so. Until they are in Return does
+// nothing, so that the first one does what the chosen row says; it is dropped once the owner moves.
+const STARTS = {
+  connected: { reads: ['chats'], row: () => (S.d.chats?.chats.some((c) => c.live) === false ? 'chat-add' : null) },
+  footage: { reads: ['state', 'folders'], row: () => (S.d.folders?.folders?.length === 0 && !Object.values(projectOf()?.assets ?? {}).some(Boolean) ? 'folder-add' : null) },
+};
+function startAt(groups) {
+  if (S.start === null) return;
+  const at = Object.hasOwn(STARTS, S.start) ? STARTS[S.start] : { reads: ['state'], row: () => null };
+  if (groups.some((g) => g.key === S.start)) S.open = S.start;
+  if (at.reads.some(waiting)) return;
+  const key = at.row();
+  if (key) S.at[S.open] = { key, i: 0 };
+  S.start = null;
+}
 
 // ---------- the page ----------
 
@@ -464,6 +492,7 @@ function draw() {
   frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: projectOf()?.title ?? S.title ?? '' })], viewsRow('settings'));
   const groups = groupsOf();
   S.groups = groups;
+  startAt(groups);
   const g = groups.find((x) => x.key === S.open) ?? groups[0];
   S.open = g.key;
   const rows = rowsOf(g);
@@ -493,7 +522,7 @@ function drawRows(lay, g, cur) {
   const box = S.parts.rows;
   const kids = [];
   const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}`, type: 'button', 'data-row': r.key, onclick: () => choose(r.key) },
-    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}`, text: r.value }));
+    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: r.value }));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   g.parts.forEach((part, k) => {
     const id = `${g.key}/${k}`;
@@ -563,7 +592,7 @@ function drawDetail(lay, r) {
     if (e?.kind === 'choice') {
       kids.push(h('div', { class: 'st-choices' }, ...picksOf(r.change).map((o, i) => choiceEl(i + 1, o.word, o.v === o.now))));
     } else if (e && e.kind !== 'switches') kids.push(S.field);
-    else if (!e && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+    else if (!e && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     if (r.sentence) kids.push(h('p', { class: 'st-d-sentence', text: r.sentence }));
@@ -594,13 +623,13 @@ function commandsOf(r) {
     const n = picksOf(r.change).length;
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
-  if (e) return [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
+  if (e) return [{ id: 'save', keys: ['Return'], label: e.label ?? 'Save' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   const cmds = [];
   if (S.groups.length > 1) cmds.push({ id: 'groups', keys: ['↑', '↓'], label: 'Groups' });
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
   if (r && !S.busy) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
-    else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: 'Change' });
+    else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
   }
   return cmds;
 }
@@ -619,13 +648,16 @@ function onKey(ev) {
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
+  // A Return held down does nothing more, so one held from what opened Settings starts nothing here.
+  if (k === 'Enter' && ev.repeat) { ev.preventDefault(); return; }
   if (ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field')) {
     if (k === 'Enter') { ev.preventDefault(); save(); } else if (k === 'Escape') { ev.preventDefault(); stopEditing(); draw(); }
     return;
   }
   const done = () => ev.preventDefault();
+  // While a choice is open only its numbers and Esc do anything; while a line is, Return copies it.
   if (S.editing) {
-    if (/^[1-9]$/.test(k)) { done(); pick(Number(k)); } else if (k === 'Escape') { done(); stopEditing(); draw(); }
+    if (/^[1-9]$/.test(k)) { done(); pick(Number(k)); } else if (k === 'Escape') { done(); stopEditing(); draw(); } else if (k === 'Enter') { done(); save(); }
     return;
   }
   if (k === 'Escape') { done(); return closeSettings(); }
@@ -642,6 +674,7 @@ function onKey(ev) {
 function openGroup(key) {
   if (key === S.open || !S.groups.some((g) => g.key === key)) return;
   S.open = key;
+  S.start = null;
   stopEditing();
   S.parts.rows.scrollTop = 0;
   draw();
@@ -654,6 +687,7 @@ function choose(key) {
   const i = S.rows.findIndex((r) => r.key === key);
   if (i < 0 || S.rows[i] === S.cur) return;
   S.at[S.open] = { key, i };
+  S.start = null;
   stopEditing();
   draw();
 }
@@ -673,9 +707,10 @@ function stopEditing() {
 // Nothing is sent yet.
 function change() {
   const r = S.cur;
-  if (!r?.change || S.busy || S.editing) return;
+  if (!r?.change || S.busy || S.editing || S.start !== null) return;
   S.said.delete(r.key);
   const c = r.change;
+  if (c.kind === 'act') return send(r, c.op(), c.again);
   S.editing = { key: r.key, kind: c.kind };
   if (c.kind !== 'choice' && c.kind !== 'switches') {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
@@ -706,7 +741,8 @@ function pick(n) {
 function save() {
   const r = S.cur;
   const e = S.editing;
-  if (!e || e.kind === 'choice' || !r?.change) return;
+  if (e?.kind === 'line') return copyLine(S.field);
+  if (!e || e.kind === 'choice' || e.kind === 'switches' || !r?.change) return;
   const text = String(S.field?.value ?? '').trim();
   stopEditing();
   S.typed.delete(r.key);
@@ -723,6 +759,7 @@ async function send(r, op, again, typed = null) {
     const a = await me.api.act([op]);
     // A folder of footage that was taken and then could not be started: the daemon says why here.
     if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
+    if (S === me) r.change?.took?.(a, r);
   } catch (e) {
     if (S !== me) return;
     me.busy = null;
@@ -733,6 +770,7 @@ async function send(r, op, again, typed = null) {
   }
   if (S !== me) return;
   me.busy = null;
+  if (me.editing) draw();
   await load(again);
 }
 
