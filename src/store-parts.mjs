@@ -15,10 +15,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { VIEWS, VIEW_TABLES, makeIndexes } from './store-schema.mjs';
+import { BIG, VIEWS, VIEW_TABLES, makeIndexes } from './store-schema.mjs';
 import { addSum, digestsHash, sumText } from './store-chain.mjs';
 
-export const BIG = ['runs', 'observations', 'search', 'moment_search'];
+// The events that measurements make, and how many events or rows are one part.
 export const PART_KINDS = ['run', 'observation'];
 const PART = 100000;
 // A shorter log is read in one pass sooner than the threads are up.

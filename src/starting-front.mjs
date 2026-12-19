@@ -1,0 +1,24 @@
+// A second small process that answers on cut0's port for as long as the first one reads a long log: one
+// process does one thing at a time, and while it reads it could say nothing. It is handed the port
+// already open, says what starting-page.mjs says, and hands it back, open, when the first one is there
+import http from 'node:http';
+import { startingAnswer } from './starting-page.mjs';
+
+let at = null;
+let over = false;
+const doors = [];
+const open = new Set();
+const shut = () => { for (const d of doors.splice(0)) d.close(); };
+const end = () => { if (!open.size) process.exit(0); };
+process.on('message', (m, door) => {
+  if (m.page) {
+    const web = http.createServer(startingAnswer({ at: () => at, ...m.page, headers: { ...m.page.headers, connection: 'close' } }));
+    doors.push(door);
+    door.on('connection', (sock) => { open.add(sock); sock.on('close', () => { open.delete(sock); if (over) end(); }); web.emit('connection', sock); });
+    process.send('open');
+  } else if (m.back) {
+    let n = 0;
+    doors.forEach((d, i) => process.send({ back: i }, d, () => { if (++n === doors.length) shut(); }));
+  } else at = m.at;
+});
+process.on('disconnect', () => { over = true; shut(); setTimeout(() => process.exit(0), 1000); end(); });

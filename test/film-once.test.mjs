@@ -9,6 +9,7 @@ import { openStore } from '../src/store.mjs';
 import { createStory } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
 import { reviewVersion } from '../src/critic.mjs';
+import { shotsOfVersion } from '../src/shots.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { makeRealSize } from './real-size-made.mjs';
 
@@ -40,6 +41,9 @@ test('the film is read once for all its versions, and again after an event', () 
   assert.ok(versions.length >= 9, `${versions.length} versions`);
   for (const v of versions) reviewVersion(s, 'film', v);
   assert.ok(reads() <= 2, `the film was read ${reads()} times for ${versions.length} versions`);
+  const reviewed = reads();
+  for (const v of versions) shotsOfVersion(s, 'film', v);
+  assert.ok(reads() - reviewed <= 2, `and ${reads() - reviewed} times for their shots`);
   const before = reads();
   s.ownerWords({ project: 'film', text: 'keep the quiet part' });
   reviewVersion(s, 'film', versions[0]);
@@ -50,15 +54,16 @@ test('the film is read once for all its versions, and again after an event', () 
 test('each version is told as it is told alone, in whatever order they are asked for', () => {
   const one = open();
   const versions = versionsOf(one.s);
-  const together = new Map(versions.map((v) => [v, JSON.stringify(reviewVersion(one.s, 'film', v))]));
+  const said = (s, v) => JSON.stringify([reviewVersion(s, 'film', v), shotsOfVersion(s, 'film', v)]);
+  const together = new Map(versions.map((v) => [v, said(one.s, v)]));
   one.s.close();
   const other = open();
-  for (const v of [...versions].reverse()) assert.equal(JSON.stringify(reviewVersion(other.s, 'film', v)), together.get(v), v);
+  for (const v of [...versions].reverse()) assert.equal(said(other.s, v), together.get(v), v);
   other.s.close();
   for (const v of [versions[0], versions.at(-2), 'film']) {
     const alone = open();
-    assert.equal(JSON.stringify(reviewVersion(alone.s, 'film', v)), together.get(v), `${v} alone`);
+    assert.equal(said(alone.s, v), together.get(v), `${v} alone`);
     alone.s.close();
   }
-  assert.ok([...together.values()].some((x) => JSON.parse(x).findings.length > 2), 'there is something to find');
+  assert.ok([...together.values()].some((x) => JSON.parse(x)[0].findings.length > 2), 'there is something to find');
 });

@@ -6,6 +6,7 @@
 //
 //   stopped   cut0 was asked whether it is there and nothing took the call
 //   silent    it took the call and did not answer in ANSWER_MS
+//   starting  it answers that it still reads its log (starting-page.mjs), and nothing else yet
 //   closed    it answers and does not know him any more (keys of its own, or signed out elsewhere)
 //   other     it answers with another page than the one open here (the mark in the stream's hello)
 //   broken    its log does not hold together, so it saves nothing (the stream's `log`). It comes before
@@ -32,6 +33,7 @@ export const opensBy = () => (K.passkey ? 'This page needs opening again.' : 'Th
 function words() {
   if (K.broken) return [fault('cut0 cannot save.'), 'Stop it, then in Terminal: cut0 doctor'];
   if (K.down === 'stopped') return [fault('cut0 is not running.'), 'In Terminal: zsh scripts/dev.zsh start'];
+  if (K.down === 'starting') return ['cut0 is still starting.', 'Trying again.'];
   if (K.down) return [fault('cut0 is not answering.'), 'Trying again.'];
   if (K.closed) return [opensBy(), K.passkey ? 'Reload it.' : 'In Terminal: cut0 board-link'];
   if (K.other) return ['cut0 was updated.', 'Reload this page.'];
@@ -67,6 +69,7 @@ async function asked() {
   try {
     const r = await fetch('/api/session/status', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS) });
     s = await r.json().catch(() => null);
+    if (r.status === 503 && s?.error === 'starting') down = 'starting';
   } catch (e) { down = e?.name === 'TimeoutError' ? 'silent' : 'stopped'; }
   // The page is going: its own requests were cut short, and that says nothing of cut0.
   if (leaving) return false;

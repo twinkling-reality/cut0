@@ -1,6 +1,7 @@
 // Store DDL, SQLite triggers, view definitions, schema hash, and schema/job migrations.
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA_VERSION, SCHEMA_KEYED } from './records.mjs';
 import { undo } from './sqlite-safe.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.mjs';
@@ -366,8 +367,32 @@ export function syncTriggers(db, text = SCHEMA) {
   }
 }
 
+// The tables measurements are in: nearly all of a long log.
+export const BIG = ['runs', 'observations', 'search', 'moment_search'];
+// The tables a database has in the given schema, by name: how each is made, with its indexes. What a
+// search index is kept in goes by that index.
+export function madeOf(db, schema = 'main') {
+  const of = new Map(VIEW_TABLES.map((t) => [t, []]));
+  for (const x of db.prepare(`SELECT type, name, tbl_name, sql FROM ${schema}.sqlite_master ORDER BY name`).all()) {
+    const t = of.has(x.tbl_name) ? x.tbl_name : BIG.find((b) => x.tbl_name.startsWith(`${b}_`));
+    if (t) of.get(t).push([x.type, x.name, x.sql]);
+  }
+  return of;
+}
+// Whether those tables have the columns they have now, whatever is hung on them.
+function bigAsNow(db) {
+  const now = new DatabaseSync(':memory:');
+  try {
+    now.exec(`CREATE TABLE events (${COLS.join(', ')}); ${VIEWS}`);
+    const tables = (d) => JSON.stringify(BIG.map((t) => madeOf(d).get(t).filter(([type]) => type === 'table')));
+    return tables(db) === tables(now);
+  } finally { now.close(); }
+}
+
 // Ensure all tables, views, triggers, and migrations exist. Returns true if views must be rebuilt.
-export function ensureSchema(db, onStep = null) {
+// later: who asks checks all of the log next, so tables that can be kept until then are: filling them
+// again is what takes long.
+export function ensureSchema(db, onStep = null, { later = false } = {}) {
   let stale = false;
   db.exec('PRAGMA journal_mode = WAL');
   db.exec(SCHEMA);
@@ -421,7 +446,8 @@ export function ensureSchema(db, onStep = null) {
       if (!hasCol('batch_tasks', 'shard_assets')) db.exec('ALTER TABLE batch_tasks ADD COLUMN shard_assets TEXT');
     }
     if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels || !hadComments))) {
-      for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
+      const keep = later && bigAsNow(db) ? BIG : [];
+      for (const t of VIEW_TABLES) if (!keep.includes(t)) db.exec(`DROP TABLE IF EXISTS ${t}`);
       db.exec(VIEWS);
       stale = true;
     }

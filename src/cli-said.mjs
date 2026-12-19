@@ -128,11 +128,12 @@ export function notThere(has, { data, port = null }) {
 
 // The line for a command that did not send the lead's key (lead-door.mjs askAsLead says why), as
 // { line, code }. data is the data folder, and named is it too when the person named it.
-export function notSent({ why, cause }, { api, data, named = null }) {
+export function notSent({ why, cause, line = null }, { api, data, named = null }) {
   const file = path.join(data, 'lead.token');
   const url = URL.parse(String(api));
   const port = Number(url?.port) || null;
   if (why === 'none' || !/^https?:$/.test(url?.protocol ?? '')) return noAnswer(api, cause, { data: named });
+  if (why === 'starting') return { code: 1, line: `${line} Nothing was asked. Run this again when it is up.` };
   const code = 2;
   if (why === 'elsewhere') return { code, line: `The key in ${file} goes only to a cut0 on this Mac, such as http://127.0.0.1:4756, and ${api} is not that. For a cut0 elsewhere, give a lane token of its own with --token.` };
   if (why === 'older') return { code, line: `What answers at ${api} cannot show that it is the cut0 of ${data}, so the key was not sent. If it is a cut0 from before this version, stop it and start it again from here: ${port && port !== 4756 ? `CUT0_PORT=${port} ` : ''}zsh scripts/dev.zsh stop, then ${startStep({ port, data: named })}` };

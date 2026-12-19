@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { sameText } from './own-keys.mjs';
+import { startingLine } from './start-progress.mjs';
 
 export const QUESTION = '/api/proof';
 const NUMBER = /^[A-Za-z0-9_-]{43}$/;
@@ -83,6 +84,9 @@ export async function askAsLead(api, key, { method = 'GET', route, body, lane = 
       return e.code === 'TOO_LONG' ? { why: 'other' } : { why: 'none', cause: e.code === 'NO_ANSWER' ? 'it did not answer in time' : e.code ?? e.message };
     }
     if (asked.status === 401 && /realm="cut0"/.test(asked.headers['www-authenticate'] ?? '')) return { why: 'older' };
+    // It can prove nothing yet: the key waits too. Only a line cut0 itself could have said is passed on.
+    const starting = asked.status === 503 ? startingLine(parsed(asked.text)?.line) : null;
+    if (starting) return { why: 'starting', line: starting };
     const proof = asked.status === 200 ? parsed(asked.text)?.proof : null;
     if (typeof proof !== 'string') return { why: 'other' };
     const mine = asked.socket;

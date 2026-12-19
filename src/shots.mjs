@@ -14,7 +14,7 @@ import { round6 } from './records.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, resolveRef, expandSegments, sameShots } from './compare.mjs';
+import { filmNow, resolveRef, expandSegments, sameShots } from './compare.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { underHold } from './holds.mjs';
 import { rateFor } from './frame-rate.mjs';
@@ -249,8 +249,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
   }
 
   if (!result || (techniques && !result.read)) {
-    const ctx = createProjectContext(store, project, reader);
-    const film = filmForReader(ctx);
+    const { ctx, film } = filmNow(store, project, reader);
     const copyIdx = copyIndexOf(store, project);
     const sceneNames = new Map();
     for (const r of store.db.prepare('SELECT id, name, key FROM scenes WHERE project = ?').all(project)) {

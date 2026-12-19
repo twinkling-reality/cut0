@@ -10,15 +10,18 @@ DATA=${CUT0_DATA:-${REPO:h}/cut0-data}
 LOG=$DATA/daemon.log
 umask 077
 
+# One whose start reads a long log has the port already and says there how far it is: it is not up yet.
+still() { grep -q "^{\"pid\":$1,.*\"state\":\"starting\"" $DATA/running.json 2>/dev/null }
 pids() {
   for pid in $(lsof -t -nP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null); do
-    ps -o command= -p $pid | grep -q 'cut0.mjs serve' && print $pid
+    ps -o command= -p $pid | grep -q 'cut0.mjs serve' && ! still $pid && print $pid
   done
 }
 
 # The process the data folder's own note names (src/folder-lock.mjs).
 noted() { sed -n 's/^{"pid":\([0-9]*\),.*/\1/p' $DATA/running.json 2>/dev/null }
 
+# One that is still starting on this data folder for this port.
 starting() {
   local pid=$(noted)
   [[ -n $pid && -z $(pids) ]] && ps -o command= -p $pid | grep -q "cut0.mjs serve --port $PORT " && print $pid
@@ -60,7 +63,7 @@ case $1 in
       print "already up on http://localhost:$PORT"
       open_it; exit 0
     fi
-    if lsof -t -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+    if [[ -z $(starting) ]] && lsof -t -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
       print "port $PORT is taken by another program. Stop it, or start cut0 on another port: CUT0_PORT=$((PORT + 1)) zsh scripts/dev.zsh start"; exit 1
     fi
     if ! { mkdir -p $DATA && chmod 700 $DATA } 2>/dev/null; then print "cut0 cannot make its data folder at $DATA. Name one you can write to: CUT0_DATA=<folder> zsh scripts/dev.zsh start"; exit 1; fi

@@ -98,7 +98,7 @@ export function autoKey(p) {
 // gives one; activityTotal: what the whole activity log holds.
 export function openStore(file, {
   key = null, keyDir = null, verifyFull = false, expectedHead = undefined, requireHead = false,
-  onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false, onStep = null,
+  onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false, onStep = null, checksNext = false,
 } = {}) {
   const hmacKey = key ? crypto.createSecretKey(key) : null;
   let realKeyDir = null;
@@ -120,7 +120,7 @@ export function openStore(file, {
   if (!fastCp) {
     // Remove any stale or invalid checkpoint before full initialization so it can never validate a tampered DB.
     if (cpFile) removeCheckpoint(cpFile);
-    stale = ensureSchema(db, onStep);
+    stale = ensureSchema(db, onStep, { later: checksNext });
   }
 
   const fastPath = fastCp !== null;
@@ -611,6 +611,8 @@ export function openStore(file, {
   // { chain, views } as verifyChain and rebuildViews say it, or null, when those are to be asked. Nothing
   // may write meanwhile; if anything did, it is asked again in one pass.
   let made = null;
+  // Tables this cut0 emptied itself, to make them in its own way, were not changed by anybody.
+  const changedOf = (changed) => { const own = stale; stale = false; return own ? [] : changed; };
   async function checkParts(o = {}) {
     if (!key || file === ':memory:') return null;
     const others = writeCount.get().data_version;
@@ -631,7 +633,7 @@ export function openStore(file, {
         viewsVerified = true;
         cachedViewDigestsHash = res.digestHash;
         cachedViewDigestsAt = head.hash;
-        return { changed: res.changed };
+        return { changed: changedOf(res.changed) };
       },
     };
   }
@@ -2016,7 +2018,7 @@ export function openStore(file, {
       const { changed, digestHash } = rebuildViewsDiff(db, () => store.rebuild(), onStep);
       cachedViewDigestsHash = digestHash;
       cachedViewDigestsAt = head.hash;
-      return { changed };
+      return { changed: changedOf(changed) };
     },
     invalidateCheckpoint() {
       checkpointBlocked = true;
@@ -2084,6 +2086,7 @@ export function openStore(file, {
     laneModel: (lane) => store.activity?.laneModel?.(lane) ?? null,
     sceneFor: store.sceneFor, scenesAround: store.scenesAround, scenesUnder: store.scenesUnder, getThread: store.getThread, threadsOver: store.threadsOver,
   }));
-  if (stale) store.rebuild();
+  // The check that comes next fills them again (checksNext): checkInParts or rebuildViews.
+  if (stale && !checksNext) { store.rebuild(); stale = false; }
   return store;
 }

@@ -12,6 +12,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { startHeld } from './folder-lock.mjs';
@@ -110,11 +111,14 @@ import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } f
 import { chainBreak } from './log-check.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
 import { startMeter } from './start-progress.mjs';
+import { startingAnswer, startingApart } from './starting-page.mjs';
 import { PARTS_FROM } from './store-parts.mjs';
 import { createKeptCheck, startUpkeep } from './upkeep.mjs';
 
 export { defaultKeyDir };
 export const DEFAULT_PORT = 4756;
+// A database this large is not looked through in a moment (answerEarly).
+const APART_BYTES = 256 * 2 ** 20;
 const SESSION_HEADER = 'x-cut0-session';
 const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 3600;
@@ -229,7 +233,17 @@ export function boardFolder(dir, own) {
 // data folder, and one data folder per key folder.
 export const startDaemon = (opts = {}) => startHeld(opts, start);
 
-async function start(opts, hold, say = () => {}) {
+// What was opened for the start is closed again when it does not come up.
+async function start(opts, hold, say) {
+  const servers = [];
+  try { return await startOn(servers, opts, hold, say); } catch (e) {
+    for (const s of servers) { s.close(); s.closeAllConnections?.(); }
+    await servers.apart?.end();
+    throw e;
+  }
+}
+
+async function startOn(servers, opts, hold, say = () => {}) {
   process.umask(0o077);
   const dataDir = path.resolve(opts.dataDir);
   // Held before its log and its key folder are looked at; one that is not there yet, once it is made.
@@ -274,13 +288,34 @@ async function start(opts, hold, say = () => {}) {
   let versionResults = null;
   // How far it is while it reads all of the log (start-progress.mjs); nothing once it is up.
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
+  let at = null;
   let loop = null;
-  const store = openStore(path.join(realData, 'cut0.db'), {
-    onStep: (...a) => meter?.step(...a),
+  let port = null;
+  const listen = async () => {
+    servers.push(await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1'));
+    ({ port } = servers[0].address());
+    try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
+  };
+  // A start that reads a long log says so on its port meanwhile (starting-page.mjs). A short one is over
+  // process of its own: making an index, or the tables again, keeps this one busy for longer than
+  // anybody would wait for an answer.
+  let starting = null;
+  const answerEarly = async () => {
+    await listen();
+    const page = { port, files: boardDir ?? fileURLToPath(new URL('./board', import.meta.url)), headers: SECURITY_HEADERS };
+    starting = startingAnswer({ at: () => at, ...page });
+    for (const s of servers) s.on('request', starting);
+    return page;
+  };
+  const dbFile = path.join(realData, 'cut0.db');
+  const bytes = ['', '-wal'].reduce((n, x) => n + (fs.statSync(dbFile + x, { throwIfNoEntry: false })?.size ?? 0), 0);
+  if (bytes >= (opts.apartBytes ?? APART_BYTES)) servers.apart = await startingApart(servers, await answerEarly());
+  const store = openStore(dbFile, {
+    onStep: (...a) => { at = a; meter?.step(...a); servers.apart?.at(a); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
     onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
-    log, asItIs: opts.acceptLog === true,
+    log, asItIs: opts.acceptLog === true, checksNext: true,
   });
   unsecret = (t) => store.activity.unsecret(t);
   // The owner's own text is refused when it carries a key, cut0's own or one it keeps secret: the
@@ -295,6 +330,10 @@ async function start(opts, hold, say = () => {}) {
   let views;
   let back = null;
   try {
+    if (!store.fastPath && store.head().id >= (opts.partsFrom ?? PARTS_FROM)) {
+      at = ['check', 0, store.head().id];
+      if (!starting) await answerEarly();
+    }
     if (store.fastPath && !opts.verifyFull && !opts.acceptLog && !fresh) {
       const now = store.head();
       chain = { ok: true, events: now.id, head: now.hash, keyed: store.verifiedKeyed, fastPath: true };
@@ -385,10 +424,8 @@ async function start(opts, hold, say = () => {}) {
     fs.writeFileSync(leadFile, `${leadToken}\n`, { mode: 0o600 });
   }
 
-  // Listen first, so a test can ask for any free port (0) and the origin names the real one.
-  const servers = [await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1').catch((e) => { store.close(); throw e; })];
-  const port = servers[0].address().port;
-  try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
+  // Listen first, so that the origin names the real port.
+  if (port === null) await listen().catch((e) => { store.close(); throw e; });
   for (const s of servers) s.on('connection', (sock) => sock.setNoDelay(true));
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
@@ -1185,7 +1222,8 @@ async function start(opts, hold, say = () => {}) {
         try { if (res.headersSent) res.destroy(); else sendJson(res, 500, { error: 'server error' }); } catch { res.destroy(); }
       });
     };
-    for (const s of servers) s.on('request', answer);
+    for (const s of servers) { if (starting) s.off('request', starting); s.on('request', answer); }
+    await servers.apart?.back();
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
     batches.start();

@@ -226,7 +226,7 @@ async function readFirst() {
   const q = new URLSearchParams({ project });
   const read = (path) => api.read(path).catch(() => null);
   const connected = st.read?.connected ?? [];
-  const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}`), read(`/api/board/folders?${q}`),
+  const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}&without=.assets,.claims,.posts,.queue`), read(`/api/board/folders?${q}`),
     read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0', fields: 'id,poster,day,duration,width,height', without: 'facets,people' })}`), connected.length ? read('/api/board/lanes') : null]);
   if (st.project !== project) return;
   // cut0 did not answer: what was known stays.

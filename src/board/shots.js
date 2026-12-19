@@ -303,7 +303,7 @@ export async function openShots({ api, project, title, version = null, part = nu
   document.addEventListener('visibilitychange', onShown);
   draw();
   readKept();
-  const read = story ?? await api.read(`/api/board/story?${new URLSearchParams({ project })}`).catch(() => null);
+  const read = story ?? await api.read(`/api/board/story?${new URLSearchParams({ project, without: 'checks' })}`).catch(() => null);
   if (R !== me) return;
   takeStory(read);
   const all = me.parts.flatMap((p) => p.rows);

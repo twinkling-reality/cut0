@@ -377,7 +377,7 @@ function cutOf(back, table) {
 // The headings under CHECKS, in the order they stand: its key, its name, its reads and what makes
 // their answers (one not there yet, or never, is null) into findings by kind.
 const MORE = [
-  { key: 'export', title: 'Export', reads: [(project) => `/api/board/export-checks?${new URLSearchParams({ project })}`], of: exportOf },
+  { key: 'export', title: 'Export', reads: [(project) => `/api/board/export-checks?${new URLSearchParams({ project, without: 'detail,time' })}`], of: exportOf },
   { key: 'taste', title: 'Taste', reads: [(project) => `/api/board/taste?${new URLSearchParams({ project })}`], of: tasteOf },
   { key: 'flags', title: 'Flags', reads: [(project) => `/api/board/flags?${new URLSearchParams({ project, limit: '1' })}`], of: flagsOf },
   { key: 'cut', title: 'Final Cut', reads: [(project) => `/api/board/readback?${new URLSearchParams({ project })}`, (project) => `/api/board/edit-table?${new URLSearchParams({ project, fields: 'row,rec_in', without: '.columns' })}`], of: cutOf },
@@ -594,7 +594,7 @@ function relist() {
     const kind = row.slice(6);
     R.list = R.checks.by.get(kind) ?? [];
     if (!R.checks.by.has(kind)) { const me = R; readCheck(kind).then(() => { if (R === me && me.row === row) { relist(); draw(); } }); }
-  }  else R.list = R.more.get(groupOf(row))?.by.get(row.slice(row.indexOf(':') + 1)) ?? [];
+  } else R.list = R.more.get(groupOf(row))?.by.get(row.slice(row.indexOf(':') + 1)) ?? [];
   const at = was?.id ? R.list.findIndex((x) => x.id === was.id) : R.list.indexOf(was);
   R.chosen = at >= 0 ? at : clamp(R.chosen, 0, Math.max(0, R.list.length - 1));
   for (const el of R.els.values()) el.remove();

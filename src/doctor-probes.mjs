@@ -92,7 +92,7 @@ export function probePort(port, { timeoutMs = 3000 } = {}) {
     const end = (r) => { if (!done) { done = true; clearTimeout(timer); req.destroy(); resolve(r); } };
     const req = http.request({ host: '127.0.0.1', port, path: '/api/status', method: 'GET', headers: { host: `127.0.0.1:${port}` } }, (res) => {
       res.resume();
-      end({ state: res.statusCode === 401 && /realm="cut0"/.test(String(res.headers['www-authenticate'] ?? '')) ? 'cut0' : 'other' });
+      end({ state: [401, 503].includes(res.statusCode) && /realm="cut0"/.test(String(res.headers['www-authenticate'] ?? '')) ? 'cut0' : 'other' });
     });
     const timer = setTimeout(() => end({ state: 'other', silent: true }), timeoutMs);
     req.on('error', (e) => end({ state: e?.code === 'ECONNREFUSED' ? 'free' : 'other' }));

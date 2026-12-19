@@ -6,13 +6,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import { world, freePort, isUp, sleep, unlink, HERE } from './service-made.mjs';
 import { startTestDaemon, waitFor } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
 import { VIEW_TABLES } from '../src/store-schema.mjs';
-import { startMeter, doingLine, DOING_LINE } from '../src/start-progress.mjs';
+import { startMeter, doingLine, startingLine, DOING_LINE } from '../src/start-progress.mjs';
+import { askAsLead } from '../src/lead-door.mjs';
+import { notSent } from '../src/cli-said.mjs';
 import { holdFolder, folderHolder } from '../src/folder-lock.mjs';
+import { probePort } from '../src/doctor-probes.mjs';
 
 const made = [];
 after(async () => { for (const w of made) await w.end(); });
@@ -72,6 +76,94 @@ test('cut0 writes it into its log file as it starts, before its port is there, a
   order.push(lines.findIndex((l) => /^cut0 has read its log, in \d+ seconds\.$/.test(l)), lines.findIndex((l) => l.startsWith('cut0 on http://localhost:')));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   assert.equal(JSON.parse(fs.readFileSync(path.join(o.dataDir, 'running.json'), 'utf8')).doing ?? null, null);
+});
+
+test('a long start answers on its port from its beginning: how far it is, and nothing of what it holds', async (t) => {
+  const dir = tempDir('long-answers');
+  const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats') };
+  const first = await startTestDaemon('long', o);
+  first.store.atomic(() => { for (let i = 0; i < 12000; i++) first.store.createProject(DAEMON, { id: `film-${i}`, title: 'Made up' }); });
+  const total = first.store.head().id.toLocaleString('en-US');
+  await first.stop();
+  const port = await freePort();
+  const ask = (p, o2 = {}) => fetch(`http://localhost:${port}${p}`, o2).then(async (r) => ({ status: r.status, type: r.headers.get('content-type'), realm: r.headers.get('www-authenticate'), text: await r.text() })).catch(() => null);
+  const starting = startTestDaemon('long', { ...o, port, verifyFull: true, partsFrom: 1000 });
+  let up = false;
+  starting.then(() => { up = true; }, () => { up = true; });
+  const said = [];
+  while (!up) { const r = await Promise.all([ask('/'), ask('/api/status'), ask('/api/board/state?project=film-1', { headers: { 'sec-fetch-site': 'same-origin' } }), ask('/mcp', { method: 'POST', body: '{}' }), ask('/board.css'), probePort(port), askAsLead(`http://localhost:${port}`, 'made-up', { route: '/api/status' })]); if (!up && r.every(Boolean)) said.push(r); }
+  const d = await starting;
+  t.after(() => d.stop());
+  // A round in which all of them found the port open; it may open in the middle of one.
+  const [page, status, read, mcp, css, probe, lead] = said.find((r) => r.slice(0, 4).every((x) => x.status === 503) && r[5].state !== 'free' && r[6].why === 'starting') ?? assert.fail(JSON.stringify(said).slice(0, 400));
+  const line = new RegExp(`^cut0 is still starting\\.( It (checks that its log is whole|compares its tables with its log): [\\d,]+ of (${total} events|\\d+ tables)\\.)?$`);
+  assert.match(page.type, /^text\/html/);
+  assert.match(/<p class="only">([^<]*)<\/p>/.exec(page.text)[1], line);
+  assert.match(page.text, /http-equiv="refresh"/);
+  for (const r of [status, read, mcp]) { assert.equal(r.status, 503); assert.match(JSON.parse(r.text).line, line); assert.deepEqual(Object.keys(JSON.parse(r.text)), ['error', 'line']); }
+  assert.equal(css.status, 200);
+  assert.equal(probe.state, 'cut0', 'whoever looks for it there knows it');
+  // A command with the lead's key keeps it, and is told why.
+  assert.match(lead.line, line);
+  assert.deepEqual(notSent(lead, { api: `http://localhost:${port}`, data: o.dataDir }), { code: 1, line: `${lead.line} Nothing was asked. Run this again when it is up.` });
+  assert.deepEqual([startingLine(`${lead.line} Open http://made.up/`), startingLine('cut0 is still starting. It asks for your key.x'), startingLine(null)], [null, null, null]);
+  // Then the board itself, on the same port, with everything checked.
+  assert.equal((await ask('/api/status')).status, 401);
+  assert.equal(d.port, port);
+  assert.deepEqual([d.chain.ok, d.views.changed], [true, []]);
+});
+
+test('a start that does not come up gives its port back', async () => {
+  const dir = tempDir('long-fails');
+  const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats') };
+  const first = await startTestDaemon('long', o);
+  first.store.atomic(() => { for (let i = 0; i < 3000; i++) first.store.createProject(DAEMON, { id: `film-${i}`, title: 'Made up' }); });
+  await first.stop();
+  const head = path.join(o.keyDir, 'head.json');
+  const kept = JSON.parse(fs.readFileSync(head, 'utf8'));
+  fs.writeFileSync(head, JSON.stringify({ ...kept, id: kept.id + 5 }));
+  const port = await freePort();
+  for (const how of [{ partsFrom: 1000 }, { partsFrom: 1000, apartBytes: 0 }]) {
+    await assert.rejects(startTestDaemon('long', { ...o, port, ...how }), /events were cut off the end/);
+    assert.equal((await probePort(port)).state, 'free');
+  }
+});
+
+test('a start that is busy with a large log answers all the same, from before the log is open', async (t) => {
+  const dir = tempDir('long-busy');
+  const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'chats') };
+  const first = await startTestDaemon('long', o);
+  first.store.atomic(() => { for (let i = 0; i < 3000; i++) first.store.createProject(DAEMON, { id: `film-${i}`, title: 'Made up' }); });
+  await first.stop();
+  const port = await freePort();
+  // Asked from a thread of its own, at both addresses: this one is as busy as the start.
+  const asker = new Worker(`const { parentPort, workerData: port } = require('node:worker_threads');
+    const said = []; let over = false; parentPort.on('message', () => { over = true; });
+    (async () => { for (let n = 0; !over; n++) {
+      const at = n % 2 ? '127.0.0.1' : '[::1]';
+      said.push(await fetch('http://' + at + ':' + port + '/').then(async (r) => ({ at, status: r.status, text: await r.text() }), () => ({ at, status: 0 })));
+      await new Promise((r) => setTimeout(r, 20));
+    } parentPort.postMessage(said); })();`, { eval: true, workerData: port });
+  t.after(() => asker.terminate());
+  // Nothing else is done for a while as it is opened, and again as it is read.
+  const still = new Int32Array(new SharedArrayBuffer(4));
+  let n = 0;
+  const now = () => { if ([5, 60].includes(++n)) Atomics.wait(still, 0, 0, 1500); return performance.now(); };
+  const d = await startTestDaemon('long', { ...o, port, verifyFull: true, apartBytes: 0, meter: { now } });
+  let up = true;
+  const stop = async () => { if (up) { up = false; await d.stop(); } };
+  t.after(stop);
+  asker.postMessage('over');
+  const said = await new Promise((resolve) => asker.once('message', resolve));
+  const line = (r) => /<p class="only">([^<]*)<\/p>/.exec(r.text)?.[1];
+  const meanwhile = said.filter((r) => r.status === 503);
+  for (const at of ['127.0.0.1', '[::1]']) assert.ok(meanwhile.filter((r) => r.at === at).length > 10, `${at}: ${meanwhile.length} of ${said.length}`);
+  assert.ok(meanwhile.some((r) => /^cut0 is still starting\. It puts its tables in order: \d+ of \d+ steps\.$/.test(line(r))), JSON.stringify([...new Set(meanwhile.map(line))]));
+  // Once it has answered it is never found closed, up to the board's own answer.
+  assert.deepEqual(said.slice(said.findIndex((r) => r.status === 503)).filter((r) => r.status === 0), []);
+  assert.equal((await fetch(`http://localhost:${port}/api/status`)).status, 401);
+  await stop();
+  assert.equal((await probePort(port)).state, 'free');
 });
 
 test('the note of a data folder passes on such a line and no other text', async () => {

@@ -26,6 +26,10 @@ function answer(r, text) {
   return body;
 }
 
+// One request. When nothing answers it, or a cut0 that is still starting, the page asks whether cut0 is
+// there at all (live.js). What only reads (`held`, told when it begins to wait) then waits until it is,
+// and until it knows him, and is asked again: a view shows what it was about to show, and no "could not
+// be read" stands in it. What changes something is never sent twice by itself.
 async function call(path, init, held = null) {
   for (let tries = 0; ; tries++) {
     let r;
@@ -33,6 +37,7 @@ async function call(path, init, held = null) {
     try {
       r = await fetch(path, init);
       text = await r.text();
+      if (r.status === 503 && text.startsWith('{"error":"starting"')) answer(r, text);
     } catch (e) {
       if (!held || !opens()) { lost(); throw e; }
       if (!(await lost()) && tries) throw e;
@@ -125,7 +130,7 @@ export function createApi() {
               }
               wait = p.retry() ?? wait;
             }
-            if (r.ok) lost();
+            if (r.ok || r.status === 503) lost();
           } catch { if (stopped) return; lost(); }
           off?.();
           await new Promise((res) => setTimeout(res, wait));

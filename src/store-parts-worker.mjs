@@ -5,9 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { SCHEMA_KEYED } from './records.mjs';
-import { COLS, VIEWS, VIEW_INDEXES, VIEW_TABLES, ZERO } from './store-schema.mjs';
+import { BIG, COLS, VIEWS, VIEW_INDEXES, VIEW_TABLES, ZERO, madeOf } from './store-schema.mjs';
 import { applyEvent, eventText, prepApply, rowSum, sha256, sumText, tableSum, ROW_SUM } from './store-chain.mjs';
-import { BIG, PART_KINDS } from './store-parts.mjs';
+import { PART_KINDS } from './store-parts.mjs';
 
 const { file, key } = workerData;
 const hmacKey = crypto.createSecretKey(Buffer.from(key));
@@ -85,17 +85,9 @@ function rest() {
   return { did: 'applied' };
 }
 
-// search index is kept in goes by that index.
-const things = (schema) => {
-  const of = new Map(VIEW_TABLES.map((t) => [t, []]));
-  for (const x of memory.prepare(`SELECT type, name, tbl_name, sql FROM ${schema}.sqlite_master ORDER BY name`).all()) {
-    const t = of.has(x.tbl_name) ? x.tbl_name : BIG.find((b) => x.tbl_name.startsWith(`${b}_`));
-    if (t) of.get(t).push([x.type, x.name, x.sql]);
-  }
-  return of;
-};
+// The tables that are not made as cut0 makes them today, with the same indexes and nothing more.
 function otherwiseMade() {
-  const [now, there] = [things('main'), things('log')];
+  const [now, there] = [madeOf(memory), madeOf(memory, 'log')];
   return VIEW_TABLES.filter((t) => JSON.stringify(now.get(t)) !== JSON.stringify(there.get(t)));
 }
 function finish({ worked, scratch }) {

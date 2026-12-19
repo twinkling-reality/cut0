@@ -39,7 +39,7 @@ const END = {};
 }
 let n = 0;
 // A copy of that log, changed from outside as a program with the file open could.
-function copy(change = null) {
+function copy(change = null, opts = {}) {
   const file = path.join(ROOT, `c${++n}.db`);
   fs.copyFileSync(BASE, file);
   if (change) {
@@ -50,7 +50,7 @@ function copy(change = null) {
   }
   const steps = [];
   const said = [];
-  const s = openStore(file, { key: KEY, onStep: (...a) => steps.push(a), log: (l) => said.push(l) });
+  const s = openStore(file, { key: KEY, onStep: (...a) => steps.push(a), log: (l) => said.push(l), ...opts });
   steps.length = 0;
   return { s, file, steps, said };
 }
@@ -148,6 +148,37 @@ test('a table made another way, or with something hung on it, is made again', as
   s.rebuildViews();
   assert.equal(how(s), want);
   s.close();
+});
+
+test('after an update the tables measurements are in stay, and the others are filled by the check that comes next', async () => {
+  const plain = copy();
+  const want = plain.s.snapshot();
+  plain.s.close();
+  const many = (s) => ['runs', 'observations', 'search', 'moment_search', 'projects', 'claims'].map((t) => s.db.prepare(`SELECT count(*) AS n FROM ${t}`).get().n);
+  // As an older cut0 left it, from before there was a table of place names.
+  const { s, steps } = copy((db) => db.exec('DROP TABLE place_names'), { checksNext: true });
+  assert.deepEqual(many(s), [...['runs', 'observations', 'search', 'moment_search'].map((t) => want[t].length), 0, 0]);
+  assert.deepEqual((await s.checkInParts(small)).views(), { changed: [] }, 'nobody changed them');
+  assert.deepEqual(s.snapshot(), want);
+  assert.deepEqual(steps.filter(([w]) => w === 'build'), [], 'the log was not gone through one by one');
+  assert.deepEqual(s.rebuildViews().changed, []);
+  s.close();
+  // The one pass fills them as well, and so does a store that nobody checks next.
+  const short = copy((db) => db.exec('DROP TABLE place_names'), { checksNext: true });
+  assert.equal(await short.s.checkInParts(), null);
+  assert.deepEqual(short.s.rebuildViews(), { changed: [] });
+  assert.deepEqual(short.s.snapshot(), want);
+  short.s.close();
+  const alone = copy((db) => db.exec('DROP TABLE place_names'));
+  assert.deepEqual(alone.s.snapshot(), want);
+  alone.s.close();
+  // One of the big tables in an older shape goes with the others.
+  const older = copy((db) => db.exec('DROP TABLE place_names; ALTER TABLE runs ADD COLUMN extra TEXT'), { checksNext: true });
+  assert.deepEqual(many(older.s), [0, 0, 0, 0, 0, 0]);
+  assert.equal(await older.s.checkInParts(small), null);
+  assert.deepEqual(older.s.rebuildViews(), { changed: [] });
+  assert.deepEqual(older.s.snapshot(), want);
+  older.s.close();
 });
 
 test('a short log is left to the one pass, and so is one that something else writes to meanwhile', async () => {
