@@ -5,6 +5,7 @@
 //   - Runs millisecond free-text semantic search (visual_q) via a persistent lazy local text-encoder
 //     worker (native/siglip2.py --text-worker) with LRU query vector caching and strict hold filtering.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
@@ -12,11 +13,16 @@ import { fileURLToPath } from 'node:url';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { findOnnxPython } from './extract.mjs';
+import { jobSignalNow, nicedCmd } from './media.mjs';
 
 export const SIGLIP2_MODEL = 'siglip2-so400m-patch14-384';
 export const SIGLIP2_DIM = 1152;
 const SIGLIP2_SCRIPT = fileURLToPath(new URL('../native/siglip2.py', import.meta.url));
 const QUERY_CACHE_MAX = 128;
+// The program that looks at pictures holds its model in memory: it is closed when it had no work this long.
+const VISION_IDLE_MS = 60000;
+// One number for every clip: the program is kept for each number of threads, and two would hold the model twice.
+const VISION_THREADS = Math.max(2, Math.min(12, Math.floor(os.availableParallelism() / 2)));
 
 // Precomputed IEEE-754 float16 -> float32 lookup table (65,536 entries) for ultra-fast matrix load.
 const F16_LUT = new Float32Array(65536);
@@ -95,6 +101,11 @@ export function upsertVisualEmbeddings(store, project, asset, frames, { model = 
   });
   return written;
 }
+
+// The clips of a film whose pictures can be searched.
+export const visualAssets = (store, project, { model = SIGLIP2_MODEL } = {}) => new Set(
+  store.db.prepare('SELECT DISTINCT asset FROM visual_embeddings WHERE project = ? AND model = ?').all(project, model).map((r) => r.asset),
+);
 
 export function visualEmbeddingStats(store, project, { model = SIGLIP2_MODEL } = {}) {
   const row = store.db.prepare(`
@@ -229,7 +240,9 @@ export function searchVisualEmbeddings(store, project, queryVec, {
 
 // ---------- Persistent lazy Python workers (text encoder + vision batch encoder) ----------
 
-function createLineWorker(scriptArgs) {
+// niced: it runs behind the owner's apps, as the other media tools do. idleMs: closed after this long without work.
+function createLineWorker(scriptArgs, { niced = false, idleMs = null } = {}) {
+  let idle = null;
   let proc = null;
   let rl = null;
   let queue = Promise.resolve();
@@ -237,6 +250,7 @@ function createLineWorker(scriptArgs) {
   let stderrTail = '';
 
   function close() {
+    clearTimeout(idle);
     if (proc) {
       try { proc.stdin.end(); } catch {}
       try { proc.kill('SIGTERM'); } catch {}
@@ -250,20 +264,29 @@ function createLineWorker(scriptArgs) {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
     const py = findOnnxPython();
     stderrTail = '';
-    proc = spawn(py, [SIGLIP2_SCRIPT, ...scriptArgs], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const command = [py, [SIGLIP2_SCRIPT, ...scriptArgs]];
+    proc = spawn(...(niced ? nicedCmd(...command) : command), { stdio: ['pipe', 'pipe', 'pipe'] });
+    // One that ended at once, for a module it lacks, is told by its close below, not by what could not be written to it.
+    proc.stdin.on('error', () => {});
     proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-2000); });
+    // One that was closed may still end while the next one works: what it says then is not the next one's.
+    const mine = proc;
     rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => {
+      if (proc !== mine) return;
       const w = waiters.shift();
+      if (idleMs) { clearTimeout(idle); idle = setTimeout(() => { if (!waiters.length) close(); }, idleMs); idle.unref(); }
       if (!w) return;
       try { w.resolve(JSON.parse(line)); } catch (e) { w.reject(e); }
     });
     proc.on('error', (e) => {
+      if (proc !== mine) return;
       for (const w of waiters.splice(0)) w.reject(e);
       proc = null;
       rl = null;
     });
     proc.on('close', (code) => {
+      if (proc !== mine) return;
       const msg = `siglip2 worker exited (${code}): ${stderrTail.trim().slice(-240)}`;
       for (const w of waiters.splice(0)) w.reject(new Error(msg));
       proc = null;
@@ -307,6 +330,13 @@ export function siglipAvailable(modelsDir) {
     && (fs.existsSync(path.join(modelsDir, 'onnx', 'text_model_int8.onnx')) || fs.existsSync(path.join(modelsDir, 'onnx', 'text_model.onnx')));
 }
 
+// Whether pictures can be looked at here too, so that new ones can be searched by words: what
+// native/siglip2.py opens for it.
+export function siglipLooks(modelsDir) {
+  return siglipAvailable(modelsDir)
+    && ['onnx/vision_model.onnx', 'onnx/vision_model_fp16.onnx', 'vision_model.onnx', 'vision_model_fp16.onnx'].some((f) => fs.existsSync(path.join(modelsDir, f)));
+}
+
 export async function encodeVisualQuery(query, { modelsDir } = {}) {
   const clean = String(query ?? '').trim();
   if (!clean) return null;
@@ -332,15 +362,30 @@ export async function encodeVisualQuery(query, { modelsDir } = {}) {
   return copy;
 }
 
-export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = 12 } = {}) {
+export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = VISION_THREADS } = {}) {
   if (!modelsDir) throw new Error('modelsDir is required');
+  const sig = jobSignalNow();
+  const stopped = () => Object.assign(new Error('siglip2 aborted'), { name: 'AbortError' });
+  if (sig?.aborted) throw stopped();
   const key = `${modelsDir}\0${threads}`;
   let w = visionWorkers.get(key);
   if (!w) {
-    w = createLineWorker(['--models-dir', modelsDir, '--embed-batch', '--threads', String(threads), '--batch-size', String(batchSize)]);
+    w = createLineWorker(['--models-dir', modelsDir, '--embed-batch', '--threads', String(threads), '--batch-size', String(batchSize)], { niced: true, idleMs: VISION_IDLE_MS });
     visionWorkers.set(key, w);
   }
-  const resp = await w.send({ file, timestamps, is_image: isImage, batch_size: batchSize }, 600000);
+  // cut0 stops: so does what it waits for.
+  const stop = () => w.close();
+  sig?.addEventListener('abort', stop, { once: true });
+  const turn = (w.turn ?? Promise.resolve()).then(() => {
+    if (sig?.aborted) throw stopped();
+    return w.send({ file, timestamps, is_image: isImage, batch_size: batchSize }, 600000);
+  });
+  w.turn = turn.catch(() => {});
+  let resp;
+  try { resp = await turn; } catch (e) {
+    if (sig?.aborted) throw stopped();
+    throw e;
+  } finally { sig?.removeEventListener('abort', stop); }
   if (!resp?.ok) throw new Error(resp?.error || 'siglip2 vision embedding failed');
   return resp;
 }

@@ -40,7 +40,7 @@ tools) says so and counts as not ready.
 | Ingest | `ffmpeg` and `ffprobe`; 5 GB free where the data folder is, the space under which an unattended batch stops too. |
 | Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its footage reader with them at the first ingest. |
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. |
-| Visual search | Python with those three, `sentencepiece` and `pillow`; the SigLIP 2 files in `models/siglip2-so400m` in the data folder. |
+| Visual search | Python with those three, `sentencepiece` and `pillow`; the SigLIP 2 files in `models/siglip2-so400m` in the data folder. With them there, each new clip and photo is made searchable by what is in the picture, and those from before are done at the next start, one at a time, while cut0 has nothing else to do. |
 | Local clip descriptions | `llama-mtmd-cli`; the two Qwen3-VL files in `models/qwen3-vl-8b` in the data folder. |
 | Cloud clip descriptions | `ANTHROPIC_API_KEY`, or Claude Code. Off unless you turn `vlm.cloud` on: in Settings, under Permissions, "Let Claude describe clips from stills". What it sends is in [The owner, agents and privacy](../explanation/security.md#stills-of-clips). |
 | Listen | macOS 14.2, the developer tools, the separation model's folder and Google Chrome. See [Listen to a clip](listen-to-a-clip.md). |

@@ -27,6 +27,7 @@ export const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png'
 export const META_TYPES = new Set(['video', 'image', 'audio']);
 export const HEARD_KINDS = new Set(['music', 'speech']);
 export const HELD = Object.freeze({ status: 'skipped', note: 'held by the owner: not analysed' });
+export const NO_PICTURE_MODEL = 'no SigLIP 2 models in the data folder';
 export const NO_SOUND = Object.freeze({ status: 'skipped', note: 'no sound stream' });
 export const NO_DECODER = Object.freeze({ status: 'skipped', note: 'sound cannot be decoded' });
 

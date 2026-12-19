@@ -5,18 +5,25 @@ import { leftOutLine, notSearched } from '../not-searched.mjs';
 
 const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
 const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
+// Photographs have no length.
+const lasting = (s) => (s > 0 ? ` (${lengthOf(s)})` : '');
 export function lengthOf(s) {
   const [n, unit] = s >= 3600 ? [Math.round(s / 360) / 10, 'hour'] : s >= 60 ? [Math.round(s / 60), 'minute'] : [Math.round(s), 'second'];
   return `${n} ${unit}${n === 1 ? '' : 's'}`;
 }
 
+// Fewer shots than this is little: the answer says then what could not be looked at.
+export const LITTLE = 3;
+
 // clips: as the film's profiles give them, so a clip that is held back is in no count. described: whether a
-export function coverageOf(clips, described, layers = LAYERS) {
-  const out = { read: 0, read_s: 0, described: 0, unread: 0, unread_s: 0 };
+// clip is described in words. layers: what had to be read of a clip for it to be looked through. hasFile:
+// whether a clip has a file on this Mac; one known from a library alone is never going to be read.
+export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => true } = {}) {
+  const out = { read: 0, read_s: 0, described: 0, unread: 0, unread_s: 0, fileless: 0 };
   for (const c of clips) {
     const s = c.asset.type === 'image' ? 0 : Number(c.asset.duration) || 0;
     const told = described(c);
-    if (told || layers.some((l) => c.analyzers[l])) { out.read += 1; out.read_s += s; if (told) out.described += 1; } else { out.unread += 1; out.unread_s += s; }
+    if (told || layers.some((l) => c.analyzers[l])) { out.read += 1; out.read_s += s; if (told) out.described += 1; } else if (!hasFile(c)) out.fileless += 1; else { out.unread += 1; out.unread_s += s; }
   }
   return out;
 }
@@ -27,18 +34,29 @@ export function lookedLine(c, { off = [], because = null } = {}) {
   const only = c.read - c.described;
   const how = !c.described ? ', by what was recognised in them alone: none is described in words'
     : only ? `: ${c.described} described in words, ${only} only by what was recognised in ${only === 1 ? 'it' : 'them'}` : c.read === 1 ? ', described in words' : ', each described in words';
-  const read = c.read ? `Looked through ${clipsOf(c.read)} (${lengthOf(c.read_s)})${how}.`
-    : c.unread ? 'Nothing was looked through.' : 'This film has no clips yet.';
-  const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'} (${lengthOf(c.unread_s)}) ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
-  return [read, left, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
+  const read = c.read ? `Looked through ${clipsOf(c.read)}${lasting(c.read_s)}${how}.`
+    : c.unread || c.fileless ? 'Nothing was looked through.' : 'This film has no clips yet.';
+  const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'}${lasting(c.unread_s)} ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
+  const apart = c.fileless ? `${c.read || c.unread ? `${c.fileless} more` : c.fileless} ${c.fileless === 1 ? 'is' : 'are'} known from a library only and cannot be read.` : null;
+  return [read, left, apart, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
 }
+
+// Where the pictures themselves can be searched: the clips that cannot be found that way, and why. soon: how
+// many nobody looked at yet; fileless: how many have no file on this Mac.
+export function picturesLine({ soon, fileless }) {
+  if (!soon && !fileless) return null;
+  const why = [[soon, 'not done yet'], [fileless, `known from a library only, with no file of ${fileless === 1 ? 'its' : 'their'} own`]].filter(([n]) => n);
+  return `${clipsOf(soon + fileless)} cannot be searched by picture: ${why.map(([n, said]) => (why.length > 1 ? `${n} ${said}` : said)).join(', ')}.`;
+}
+// And how many can, for a search of the pictures.
+export const seenLine = (n) => (n ? `Looked through the pictures of ${clipsOf(n)}.` : 'No pictures were looked through.');
 
 // The same for a question about what people say alone. shared: whether this chat may read it.
 export function heardLine(c, shared) {
   const all = c.read + c.unread;
-  if (!shared) return `None of the ${clipsOf(all)} (${lengthOf(c.read_s + c.unread_s)}) was looked through: the question is about what people say.`;
-  const left = c.unread ? ` What is said in ${c.unread} more (${lengthOf(c.unread_s)}) is not written down yet.` : '';
-  return `Looked through what is said in ${clipsOf(c.read)} (${lengthOf(c.read_s)}).${left}`;
+  if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was looked through: the question is about what people say.`;
+  const left = c.unread ? ` What is said in ${c.unread} more${lasting(c.unread_s)} is not written down yet.` : '';
+  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}`;
 }
 
 export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';

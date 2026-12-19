@@ -4,7 +4,8 @@ import { heardHeld } from '../holds.mjs';
 import { stillsLimits } from '../stills-sent.mjs';
 import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
-import { META_READER, META_TYPES } from './common.mjs';
+import { defaultSiglipModelsDir, siglipLooks } from '../visual-search.mjs';
+import { META_READER, META_TYPES, NO_PICTURE_MODEL } from './common.mjs';
 
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
 export const HANDLED = [
@@ -23,7 +24,7 @@ export const DOWNSTREAM = {
   sound: ['speech', 'segment'],
   speech: ['segment'],
   motion: ['segment'],
-  vision: ['segment'],
+  vision: ['segment', 'visual-embed'],
 };
 
 export const LAYER_TYPES = {
@@ -43,7 +44,7 @@ export const LAYER_TYPES = {
 };
 
 export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
-  const { store, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
+  const { store, dataDir, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   // whose reading failed for a reason cut0 kept: the owner tries those again, cut0 does not alone.
@@ -90,6 +91,32 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       store.enqueueJob({ project: r.project, ref: r.asset, kind: 'prints', after: proxy ? [proxy.id] : [] });
     }
     return rows.length;
+  }
+
+  // Videos and stills nobody made searchable by what is in the picture, when the model for it is here: the newest
+  // first, behind all other work (LATER_TIER), once. One that was asked for before the model was here counts as
+  // not asked for; one that is held, or whose file is not here, waits for a later start.
+  function backfillPictures() {
+    if (!siglipLooks(defaultSiglipModelsDir(dataDir))) return 0;
+    const rows = store.db.prepare(`SELECT p.project, p.asset, max(p.event) AS came FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type IN ('video', 'image')
+      AND NOT EXISTS (SELECT 1 FROM visual_embeddings v WHERE v.project = p.project AND v.asset = p.asset)
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'visual-embed' AND j.ref = p.asset AND j.project = p.project
+        AND NOT (j.status = 'skipped' AND coalesce(j.note, '') LIKE ?))
+      GROUP BY p.project, p.asset ORDER BY came DESC`).all(`${NO_PICTURE_MODEL}%`);
+    const seen = new Map();
+    const here = rows.filter((r) => {
+      const file = localFile(r.project, r.asset, seen);
+      return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true;
+    });
+    if (!here.length) return 0;
+    store.atomic(() => {
+      for (const r of here) {
+        const before = ['proxy', 'vision'].map((kind) => store.jobFor(kind, r.asset, r.project)?.id);
+        store.enqueueJob({ project: r.project, ref: r.asset, kind: 'visual-embed', after: before, later: true });
+      }
+    });
+    return here.length;
   }
 
   // Songs ingested before music analysis existed: measure them too, once.
@@ -317,6 +344,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   return {
     backfillMeta,
     backfillPrints,
+    backfillPictures,
     backfillMusic,
     remeasureHeard,
     backfillFaces,

@@ -261,7 +261,7 @@ export const JOB_PLAN = {
   scan: ['cpu', 0], 'post-media': ['encode', 0], proxy: ['encode', 1],
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], music: ['cpu', 2],
   motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], prints: ['decode', 2],
-  'faces-reid': ['gpu', 2], 'visual-embed': ['gpu', 2],
+  'faces-reid': ['gpu', 2], 'visual-embed': ['gpu', 3],
   vlm: ['gpu', 2], 'vlm-batch': ['gpu', 2],
   segment: ['cpu', 3], hash: ['cpu', 3],
   'fcp-read': ['light', 2], meta: ['light', 2],
@@ -284,6 +284,9 @@ export function defaultResourceSlots({ cpus = os.availableParallelism(), memGb =
 export const DEFAULT_RESOURCE_SLOTS = defaultResourceSlots();
 // Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
 export const FIRST_ANALYSIS_TIER = 2;
+// Work for clips that came in before cut0 did it: one at a time, and only while nothing else is queued or
+// running and no preview the owner asked for waits.
+export const LATER_TIER = 9;
 export const planOf = (kind, data = null) => {
   if ((kind === 'vlm' || kind === 'vlm-batch') && data?.backend === 'cloud') return ['cloud', 2];
   return JOB_PLAN[kind] ?? ['cpu', 2];
@@ -338,7 +341,8 @@ export function migrateJobs(db) {
   for (const row of db.prepare("SELECT id, kind, data, resource, tier FROM jobs WHERE status = 'queued'").all()) {
     let data = null;
     try { data = JSON.parse(row.data); } catch {}
-    const [res, tier] = planOf(row.kind, data);
+    const [res, usual] = planOf(row.kind, data);
+    const tier = row.tier >= LATER_TIER ? row.tier : usual;
     if (res !== row.resource || tier !== row.tier) setQueued.run(res, tier, row.id);
   }
 }

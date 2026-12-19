@@ -136,6 +136,8 @@ export function createIngest({
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfills.backfillPrints();
       if (fp) log(`queued the frame prints of ${fp} files ingested before`);
+      const pi = backfills.backfillPictures();
+      if (pi) log(`queued ${pi} files ingested before to be searched by picture, behind all other work`);
       const mu = backfills.backfillMusic();
       if (mu) log(`queued the music analysis of ${mu} songs ingested before`);
       const mh = backfills.remeasureHeard();

@@ -2,11 +2,12 @@
 // type it names, and told how much was looked through: nothing found is never told as nothing there.
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
-import { CLIPS, SEVEN, asset, makeAskedFilm, nameOf } from './asked-made.mjs';
+import { CLIPS, SEVEN, asset, makeAskedFilm, nameOf, putPictureModel } from './asked-made.mjs';
 import { mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
-import { DAEMON } from '../src/store.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 import { askedWords, findWords } from '../src/footage/described.mjs';
-import { lengthOf, nextStep } from '../src/footage/looked.mjs';
+import { lengthOf, lookedLine, nextStep, picturesLine } from '../src/footage/looked.mjs';
+import { SIGLIP2_DIM, upsertVisualEmbeddings } from '../src/visual-search.mjs';
 
 let d; let token;
 const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
@@ -107,8 +108,40 @@ test('a rare word of a way fits closely and a common one does not, and the next 
   assert.ok(best.get('c0').score > best.get('c1').score);
   assert.equal(best.get('c40'), undefined);
   assert.deepEqual([0.6, 1, 59, 125, 3600, 9000].map(lengthOf), ['1 second', '1 second', '59 seconds', '2 minutes', '1 hour', '2.5 hours']);
+  assert.equal(lookedLine({ read: 3, read_s: 0, described: 3, unread: 1, unread_s: 0 }), 'Looked through 3 clips, each described in words. 1 more clip is not read yet.', 'photographs have no length');
   const all = { unread: 0 };
   assert.match(nextStep('film', { ways: 3, coverage: all, pictures: true, speech: true }), /visual_q=/);
   assert.match(nextStep('film', { ways: 3, coverage: all, speech: true }), /share what is said/);
   assert.match(nextStep('film', { ways: 3, coverage: all }), /view=clips&sort=time/);
+});
+
+test('an answer with little in it says how many clips cannot be searched by picture, and why', async () => {
+  const d = await startTestDaemon('little-found', { workFolders: false, claudeCode: false, fcpWatch: false });
+  try {
+    makeAskedFilm(d.store);
+    const library = 'a0000000000000077';
+    d.store.recordAsset(extractorActor('probe', 'probe', '1'), 'film', { id: library, path: 'fcp://library/clip_77', type: 'video', probe: { type: 'video', duration: 9, width: 640, height: 360, rate: '25' } });
+    const token = await mint(d, 'cutter', ['read']);
+    const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
+    const read = async (q) => (await tool(d, token, 'read', { uri: `cut0://footage/film${q}` })).json;
+    const none = { phrasings: ['a submarine', 'periscope'] };
+    assert.doesNotMatch((await find(none)).looked, /by picture/, 'not where pictures cannot be searched at all');
+    assert.match((await find(none)).looked, /1 more clip \(40 seconds\) is not read yet\. 1 more is known from a library only and cannot be read\./);
+    putPictureModel(d.dataDir, ['tokenizer.model', 'onnx/text_model.onnx']);
+    const line = (n, soon) => `${n} clips cannot be searched by picture: ${soon} not done yet, 1 known from a library only, with no file of its own.`;
+    assert.ok((await find(none)).looked.endsWith(line(10, 9)), (await find(none)).looked);
+    for (const c of ['girl', 'dunes', 'bench']) upsertVisualEmbeddings(d.store, 'film', asset(c), [{ t: 1, vec: new Float32Array(SIGLIP2_DIM).fill(0.03) }]);
+    assert.ok((await find(none)).looked.endsWith(line(7, 6)), 'said as it is now, not as it was kept');
+    assert.ok((await find({ text: 'submarine', type: 'observation' })).looked.endsWith(line(7, 6)));
+    assert.ok((await read('?q=submarine')).looked.endsWith(line(7, 6)));
+    assert.doesNotMatch((await read('')).looked, /by picture/, 'nor where much was found');
+    // A clip that is held is in no number.
+    assert.equal((await ownerPost(d, 'hold', { asset: asset('street'), hold: true })).status, 201);
+    assert.ok((await find(none)).looked.endsWith(line(6, 5)));
+    const one = await find({ ...none, asset: library });
+    assert.match(one.looked, /^Nothing was looked through\. 1 is known from a library only and cannot be read\..* 1 clip cannot be searched by picture: known from a library only, with no file of its own\.$/);
+  } finally { await d.stop(); }
+  assert.equal(picturesLine({ soon: 0, fileless: 0 }), null);
+  assert.equal(picturesLine({ soon: 1, fileless: 0 }), '1 clip cannot be searched by picture: not done yet.');
+  assert.equal(picturesLine({ soon: 0, fileless: 4 }), '4 clips cannot be searched by picture: known from a library only, with no file of their own.');
 });

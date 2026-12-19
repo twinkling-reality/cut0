@@ -7,7 +7,7 @@ import { readerKey } from '../reader-key.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import {
-  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable, visualEmbeddingStats,
+  encodeVisualQuery, searchVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable, visualAssets,
 } from '../visual-search.mjs';
 import {
   OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT, MAX_CACHE,
@@ -19,7 +19,7 @@ import { askedWords, describedIn, findWords, isAsked, namesPeople, PEOPLE_COUNTS
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
-import { NOTHING, coverageOf, heardLine, lookedLine, nextStep } from './looked.mjs';
+import { LITTLE, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine } from './looked.mjs';
 import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 
@@ -40,13 +40,26 @@ function storedFacts(store, project, reader) {
 // What of the film's footage this reader could not look in: what is said, private records, people by their
 // faces, as not-searched.mjs names them.
 const keptBack = (reader, project, prof) => [...(canSeeSpeech(reader, project, 'P') ? [] : ['speech']), ...(canSeeClass(reader, project, 'P') ? [] : ['records']), ...(prof.facesEnabled ? [] : ['faces'])];
-const covered = (prof, descriptionsOf, asset = null) => coverageOf([...prof.clips.values()].filter((c) => !asset || c.asset.id === asset), (c) => descriptionsOf(c).some((x) => x.whole));
-const spoken = (prof, asset = null) => coverageOf([...prof.clips.values()].filter((c) => c.asset.type !== 'image' && (!asset || c.asset.id === asset)), () => false, ['speech']);
-const picturesFound = (store, project, dataDir) => !!dataDir && siglipAvailable(defaultSiglipModelsDir(dataDir)) && visualEmbeddingStats(store, project).frames > 0;
+const ofClip = (prof, asset) => [...prof.clips.values()].filter((c) => !asset || c.asset.id === asset);
+const covered = (prof, descriptionsOf, files, asset = null) => coverageOf(ofClip(prof, asset), (c) => descriptionsOf(c).some((x) => x.whole), { hasFile: (c) => files.has(c.asset.id) });
+// The clips with a file on this Mac: not those that are known from a library or a board alone.
+const withFile = (store) => new Set(store.db.prepare("SELECT DISTINCT asset FROM asset_paths WHERE path LIKE '/%'").all().map((r) => r.asset));
+const spoken = (prof, asset = null) => coverageOf([...prof.clips.values()].filter((c) => c.asset.type !== 'image' && (!asset || c.asset.id === asset)), () => false, { layers: ['speech'] });
+// The clips whose pictures can be searched by words here, or null where that cannot be done on this Mac.
+const picturesHere = (store, project, dataDir) => (dataDir && siglipAvailable(defaultSiglipModelsDir(dataDir)) ? visualAssets(store, project) : null);
+// What an answer with little in it says of the clips that cannot be found by their pictures.
+function picturesLeft(prof, pictures, files, asset = null) {
+  if (!pictures) return null;
+  const left = ofClip(prof, asset).filter((c) => ['video', 'image'].includes(c.asset.type) && !pictures.has(c.asset.id));
+  const soon = left.filter((c) => files.has(c.asset.id)).length;
+  return picturesLine({ soon, fileless: left.length - soon });
+}
+const joined = (...lines) => lines.filter(Boolean).join(' ');
 
 // How much of the film there is to look through, for a search that goes another way through it: { looked, next }.
 // said: what the answer says elsewhere is left out of it. next: the one step that could still find it.
-export function footageLooked(store, project, reader, { asset = null, ways = 1, dataDir = null, said = [], speech = false } = {}) {
+// speech: the search is of what people say alone. found: how much that search gave.
+export function footageLooked(store, project, reader, { asset = null, ways = 1, dataDir = null, said = [], speech = false, found = 0 } = {}) {
   const prof = projectClipProfiles(store, project, reader);
   const because = reader.unread?.(project) ?? null;
   const off = keptBack(reader, project, prof);
@@ -56,8 +69,11 @@ export function footageLooked(store, project, reader, { asset = null, ways = 1, 
     return { looked: heardLine(heard, shared), next: nextStep(project, shared || because ? { ways: 1, coverage: heard } : { coverage: {}, speech: true }) };
   }
   const stored = storedFacts(store, project, reader);
-  const coverage = covered(prof, (c) => describedIn([...c.facts, ...(stored.get(c.asset.id) ?? [])]), asset);
-  return { looked: lookedLine(coverage, { off: off.filter((w) => !said.includes(w)), because }), next: nextStep(project, { ways, coverage, pictures: picturesFound(store, project, dataDir), speech: off.includes('speech') && !because }) };
+  const files = withFile(store);
+  const pictures = picturesHere(store, project, dataDir);
+  const coverage = covered(prof, (c) => describedIn([...c.facts, ...(stored.get(c.asset.id) ?? [])]), files, asset);
+  const looked = joined(lookedLine(coverage, { off: off.filter((w) => !said.includes(w)), because }), found < LITTLE ? picturesLeft(prof, pictures, files, asset) : null);
+  return { looked, next: nextStep(project, { ways, coverage, pictures: !!pictures?.size, speech: off.includes('speech') && !because }) };
 }
 
 export function queryFootage(store, project, opts = {}, reader = OWNER_READER, { bound = null, visualHits = null, dataDir = null } = {}) {
@@ -70,7 +86,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   store.needProject(project);
 
   const head = !visualHits && !bound ? (store.head?.()?.hash ?? null) : null;
-  const qfKey = head ? `${project}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}\0${JSON.stringify(opts)}` : null;
+  // Which pictures can be searched is not in the log, so the answer is kept for as many as there were.
+  const pictures = picturesHere(store, project, dataDir);
+  const qfKey = head ? `${project}\0${pictures?.size ?? ''}\0${readerKey(reader, project)}${reader.unread?.(project) ?? ''}:${scope?.scene ?? ''}\0${JSON.stringify(opts)}` : null;
   if (head && qfKey) {
     let entry = queryFootageCache.get(store);
     if (!entry || entry.head !== head) {
@@ -576,7 +594,9 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     }
   }
 
-  const coverage = covered(prof, descriptionsOf, opts.asset);
+  const files = withFile(store);
+  const coverage = covered(prof, descriptionsOf, files, opts.asset);
+  const close = ways ? [...new Set(matches.map((m) => m.asset))].filter((id) => found?.best.get(id).close).length : null;
   const because = reader.unread?.(project) ?? null;
   const off = isOwner ? [] : keptBack(reader, project, prof);
   // Every condition of the question that is not a word looked for.
@@ -600,9 +620,12 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     count: outMatches.length,
     ...(found ? { words: { shots_with: found.shots_with, ...(asked.words.length > 1 ? { clips_with_all: [...new Set(matches.map((m) => m.asset))].filter((id) => found.best.get(id).all).length } : {}), ...(Object.values(found.shots_with).includes(0) ? { common_here: found.common() } : {}) } } : {}),
     ...(Object.values(apart).some(Boolean) ? { counted_apart: Object.fromEntries(Object.entries(apart).filter(([, n]) => n)) } : {}),
-    ...(ways ? { close: [...new Set(matches.map((m) => m.asset))].filter((id) => found?.best.get(id).close).length } : {}),
-    looked: lookedLine(coverage, { because, off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
-    ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, pictures: !opts.visual_q && picturesFound(store, project, dataDir), speech: off.includes('speech') && !because })}` }),
+    ...(ways ? { close } : {}),
+    looked: joined(
+      visualHits ? seenLine(ofClip(prof, opts.asset).filter((c) => visualHits.clips.has(c.asset.id)).length) : lookedLine(coverage, { because, off: ways ? off : off.filter((w) => w === 'faces' && !opts.person) }),
+      (close ?? finalList.length) < LITTLE ? picturesLeft(prof, visualHits?.clips ?? pictures, files, opts.asset) : null,
+    ),
+    ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     matches: outMatches,
     line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${asked?.nobody && !people ? ' Words do not count people: for shots with nobody in them add people=none.' : ''}${asked && !asked.words.length ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
@@ -644,6 +667,7 @@ export async function queryFootageAsync(store, project, opts = {}, reader = OWNE
     asset: opts.asset ?? null,
     limit: opts.limit ?? DEFAULT_LIMIT,
   });
+  visualHits.clips = visualAssets(store, project);
   const res = queryFootage(store, project, opts, reader, { bound, visualHits, dataDir });
   if (res.visual_search) {
     res.visual_search.encode_ms = round2(tEnc - t0);

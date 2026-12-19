@@ -1,6 +1,8 @@
 // A made-up film in which a kite is flown in three clips: in two one sees it and the words that describe them
 // never name it, in the third it is only spoken of. And the seven calls an agent made, one after the other,
 // to find such a thing.
+import fs from 'node:fs';
+import path from 'node:path';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 
 const E = Object.fromEntries(['probe', 'vision', 'vlm', 'sound', 'speech'].map((n) => [n, extractorActor(n, n, '1')]));
@@ -41,3 +43,7 @@ export const SEVEN = [
   { phrasings: WAYS[0], type: 'observation' }, { phrasings: WAYS[0], type: 'range_fact' },
   { text: 'kite', type: 'observation' }, { text: 'kite', type: 'range_fact' },
 ];
+// The files of the model that looks at pictures, empty: what is here is looked for by their names alone.
+export function putPictureModel(dataDir, files = ['tokenizer.model', 'onnx/text_model.onnx', 'onnx/vision_model.onnx']) {
+  for (const f of files) { const p = path.join(dataDir, 'models', 'siglip2-so400m', f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ''); }
+}

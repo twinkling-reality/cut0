@@ -37,6 +37,11 @@ comes before any analysis. Jobs pause while the load or memory pressure is high.
 utility QoS and the analysis at background QoS. The job picker reads an index, not the whole
 queue.
 
+Where the SigLIP 2 files are in the data folder, each clip and photo is made searchable by what is in
+the picture (`visual-embed`) once its frames have been looked at. The ones that came in before are
+queued at the next start, the newest first, in a last tier: one at a time, and only while no other job
+is queued or running and no preview you asked for waits. A folder counts as read in without it.
+
 ## Search
 
 The owner's search matches words, and other phrasings of the same question, by stem in speech

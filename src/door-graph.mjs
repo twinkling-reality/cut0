@@ -1507,7 +1507,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://facts/<project>, not in the query string.' });
       const facts = listed('facts', query, parseFactsQuery(query), (asked) => queryRangeFacts(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, leftOut }, { bound }));
       const given = query.has('limit') ? facts : factsForAgent(facts, { project: proj, query: query.toString(), rest });
-      return query.get('q') ? saysLooked(given, facts.facts.length, lookedFor(proj, { asset: query.get('asset'), said: ['speech', 'records'] })) : given;
+      return query.get('q') ? saysLooked(given, facts.facts.length, lookedFor(proj, { asset: query.get('asset'), said: ['speech', 'records'], found: facts.facts.length })) : given;
     }
     if (uri.startsWith('cut0://footage/')) {
       const qIdx = uri.indexOf('?');

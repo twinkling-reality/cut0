@@ -114,7 +114,9 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
   if (!scan) return null;
   const base = folder.endsWith(path.sep) ? folder : folder + path.sep;
   // Every path under the folder: from "<folder>/" up to, not with, "<folder>0" (the character after "/").
-  const rows = store.db.prepare(`SELECT status, count(*) AS n FROM (SELECT max(id), status FROM jobs WHERE project = ? AND kind <> 'scan'
+  // A step that was run again counts as its newest run. The last one, which makes its pictures
+  // searchable, takes long and nothing waits for it: a folder is read in without it.
+  const rows = store.db.prepare(`SELECT status, count(*) AS n FROM (SELECT max(id), status FROM jobs WHERE project = ? AND kind <> 'scan' AND NOT (kind = 'visual-embed' AND status IN ('queued', 'running'))
     AND ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?) GROUP BY ref, kind) GROUP BY status`)
     .all(project, project, base, `${base.slice(0, -1)}0`);
   const by = Object.fromEntries(rows.map((r) => [r.status, r.n]));

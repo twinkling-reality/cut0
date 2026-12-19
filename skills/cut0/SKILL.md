@@ -89,8 +89,8 @@ each rule, version by version, and what he had to say twice.
   sees, what one hears. `items` are the shots that fit best, one a clip, and `records` the owner's
   rules and decisions. For a rule, write it in the owner's vocabulary and add `topics`.
 - Nothing found is not "there is none". `looked` says how much of the footage was looked through and
-  what was not: clips not read yet, words the owner has not shared. Take the step in `next` before you
-  tell the owner anything is missing.
+  what was not: clips not read yet, words the owner has not shared, pictures not searchable yet. Take
+  the step in `next` before you tell the owner anything is missing.
 - `find` with `text` needs every word to appear. Use it for names you know.
 - `find` with a `type` and no text lists records: `decision`, `precedent`, `branch`, `concept`,
   `step`, `guide`, `claim`, `observation`, `post`, `owner_words`, `asset`.

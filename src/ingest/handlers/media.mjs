@@ -7,6 +7,7 @@ import {
   soundInfoOf, decodableCodec, isNoDecoderError, inside,
 } from '../../media.mjs';
 import { extractorActor } from '../../store.mjs';
+import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
 import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
@@ -46,7 +47,12 @@ export function createMediaHandlers(ctx) {
       if (isRef && asset.type === 'video') ids.push(mJob.id);
     }
     if (asset.type === 'video') ids.push(store.enqueueJob({ project, ref, kind: 'motion', after: [after] }).id);
-    if (asset.type === 'video' || asset.type === 'image') ids.push(store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id] }).id);
+    if (asset.type === 'video' || asset.type === 'image') {
+      const seen = store.enqueueJob({ project, ref, kind: 'vision', after: [proxyJob.id] }).id;
+      ids.push(seen);
+      // The frames that were looked at, made searchable by what is in the picture, where the model for it is here.
+      if (siglipLooks(defaultSiglipModelsDir(dataDir))) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [seen] });
+    }
     if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
       store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id] });
     }

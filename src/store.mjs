@@ -50,7 +50,7 @@ import { formatOf, noteFormat } from './log-format.mjs';
 import { saidWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
-  JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
+  JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
   PROGRESS_TABLE,
 } from './store-schema.mjs';
 import {
@@ -64,7 +64,7 @@ export {
   VERSION, SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS,
   OWNER, DAEMON, extractorActor, agentActor, JOB_PLAN, RESOURCES,
   DEFAULT_RESOURCE_SLOTS, defaultResourceSlots,
-  FIRST_ANALYSIS_TIER, VIEW_TABLES, PROGRESS_TABLE, requestMeta, CHECKPOINT_FILE,
+  FIRST_ANALYSIS_TIER, LATER_TIER, VIEW_TABLES, PROGRESS_TABLE, requestMeta, CHECKPOINT_FILE,
   SCHEMA_HASH, readHeadFile, round6,
 };
 
@@ -411,6 +411,8 @@ export function openStore(file, {
       try { fn(entry); } catch { /* listener error never breaks store */ }
     }
   }
+  const laterMay = () => !db.prepare(`SELECT 1 FROM jobs WHERE (status IN ('queued', 'running') AND tier < ${LATER_TIER}) OR (status = 'running' AND tier >= ${LATER_TIER}) LIMIT 1`).get()
+    && !db.prepare("SELECT 1 FROM preview_queue WHERE qos = 'owner' LIMIT 1").get();
   function setProgress(scope, key, patch = {}) {
     if (!PROGRESS_SCOPES.has(scope)) throw new Error(`unknown progress scope ${JSON.stringify(scope)}`);
     const k = String(key);
@@ -1623,15 +1625,20 @@ export function openStore(file, {
 
     // ---------- jobs (worker bookkeeping, not events) ----------
 
-    enqueueJob({ project = null, ref = null, kind, after = [], data = {} }) {
+    // later: behind everything else (LATER_TIER). Asked for again in the usual way, it takes its usual place.
+    enqueueJob({ project = null, ref = null, kind, after = [], data = {}, later = false }) {
       const live = kind === 'post-media' && Number.isInteger(data?.n)
         ? db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND json_extract(data, '$.n') = ? AND status IN ('queued', 'running')").get(kind, ref, project, data.n)
         : db.prepare("SELECT id FROM jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
-      if (live) return jobOut(q.job.get(live.id));
+      if (live) {
+        if (!later) db.prepare("UPDATE jobs SET tier = ? WHERE id = ? AND status = 'queued' AND tier >= ?").run(planOf(kind, data)[1], live.id, LATER_TIER);
+        return jobOut(q.job.get(live.id));
+      }
       return tx(() => {
         const deps = [...new Set(after.filter((x) => Number.isInteger(x)))];
         const open = deps.filter((id) => !FINISHED.has(q.job.get(id)?.status ?? 'done'));
-        const [resource, tier] = planOf(kind, data);
+        const [resource, usual] = planOf(kind, data);
+        const tier = later ? LATER_TIER : usual;
         const r = db.prepare('INSERT INTO jobs (project, ref, kind, status, after, data, created, resource, tier, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(project, ref, kind, 'queued', JSON.stringify(deps), JSON.stringify(data), new Date().toISOString(), resource, tier, open.length);
         const id = Number(r.lastInsertRowid);
@@ -1642,11 +1649,12 @@ export function openStore(file, {
     },
     nextJob(resources = RESOURCES) {
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
-      const top = media ? FIRST_ANALYSIS_TIER - 1 : 1e9;
+      const most = laterMay() ? LATER_TIER : LATER_TIER - 1;
+      const top = media ? FIRST_ANALYSIS_TIER - 1 : most;
       const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? ORDER BY tier, id LIMIT 1");
       let best = null;
       for (const r of resources) {
-        const row = pick.get(r, UNGATED.has(r) ? 1e9 : top);
+        const row = pick.get(r, UNGATED.has(r) ? most : top);
         if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
       }
       return jobOut(best);

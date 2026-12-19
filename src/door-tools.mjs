@@ -513,7 +513,7 @@ export function createDoorTools({
       const asked = isStr(a.text) ? a.text.trim() : '';
       const out = (found, past = 0, left = null) => {
         // Where the footage was searched too: how much of it there was to look through, and where to look next.
-        const there = a.project && asked && (!types || types.some((t) => FOOTAGE_TYPES.has(t))) ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'] }) : null;
+        const there = a.project && asked && (!types || types.some((t) => FOOTAGE_TYPES.has(t))) ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
         const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : {};
         const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
