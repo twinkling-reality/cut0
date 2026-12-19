@@ -9,7 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
-import { jobSignalNow } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
 import { fileURLToPath } from 'node:url';
 import { overlaps } from './holds.mjs';
