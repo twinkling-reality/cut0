@@ -17,6 +17,17 @@
 // the film screen when it opens this), /api/board/shots (a version's shots, asked as the film screen
 // asks it: chapters.js shotsAsk), /api/board/stills (the pictures), /api/board/media (the clips'
 // labels, for a shot's Clip). Read when the read gives them and never required: a shot's what, why,
+// join and method (the shots read of a version picked up from a work folder gives them: work-folders/
+// follower.mjs shots); and on such a version in the story read, under its `followed` (follower.mjs
+// which way it takes the part (`direction`) and why it was made (`reasons`). A read that is refused
+// leaves its place as it was.
+//
+// A shot with no picture (a rendered piece, black, a piece cut0 does not have, a clip cut0 does not
+// hold: the daemon answers its still with none, "not in cut0") is the empty picture in the grid, its
+// time under it, and the empty picture large when in hand. A clip cut0 does not hold says so where
+// the reason stands, pale, as a missing piece does (as its Clip fact where the shot has a reason),
+// and the top line says how many of the whole version's shots are not in cut0, in the daemon's own
+// words, once for all of them. Such a shot is played only by the version's own movie.
 import { h } from './view.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -59,15 +70,38 @@ const span = (t) => {
 };
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 const NO_REASON = 'No reason recorded';
+const HIDDEN = 'hidden until you pick';
+const told = (s) => { const t = plain(s); return t === HIDDEN ? null : t; };
+// The daemon's words for a still it cannot give because cut0 does not hold the clip (the top line
+// counts such shots in those words), and what the page says of one such shot: in its picture's
+// name and where its reason stands, or as its Clip fact.
+const NOT_IN = 'not in cut0';
+const NOT_HELD = 'cut0 does not have this clip';
+const NOT_HELD_FACT = 'Not in cut0';
+// How long after a version is newly chosen a scroll with no hand behind it is taken as one made on
+// the version before. Measured in headless Chrome at 1100 by 700 (six turns of the wheel, then the
+// version above within 8 ms, six runs timed): that scroll landed 2 to 12 ms after the change. 100 ms
+// is a pick from that: room for a slow frame, and shorter than any second move by hand.
+const CARRY_MS = 100;
 
 // ---------- the film's parts and versions ----------
 
+// What the story read says of a version the daemon picked up from a work folder, which the film
+// screen does not keep, by the version's id and branch. It stands under the version's `followed`
+// (follower.mjs story.option), never on the version itself: its own line as its file gives it now,
+// the version it came after (`before`: that version's branch and its id in the folder, and the name
+// its file gave it), and when its file last changed.
 function extrasOf(read) {
   const by = new Map();
   const walk = (n) => {
     for (const c of Array.isArray(n?.choices) ? n.choices : []) {
       for (const o of Array.isArray(c?.options) ? c.options : []) {
-        const x = { line: plain(o?.line), after: plain(o?.after), followed: !!o?.followed };
+        const f = o?.followed && typeof o.followed === 'object' ? o.followed : null;
+        const b = f?.before && typeof f.before === 'object' ? f.before : null;
+        const x = {
+          followed: !!o?.followed, line: told(f?.line), saved: typeof f?.changed === 'string' && f.changed ? f.changed : null,
+          before: b ? { keys: [b.branch, b.id].filter((k) => typeof k === 'string' && k), name: plain(b.version) } : null,
+        };
         for (const k of [o?.id, o?.branch, o?.version]) if (typeof k === 'string') by.set(k, x);
       }
     }
@@ -120,9 +154,11 @@ export async function openShots({ api, project, title, version = null, part = nu
     // Each version's shots by its ask: null while asked, false when the read refuses, else the list.
     reads: new Map(),
     chosen: -1, els: new Map(), tl: null, rows: [],
+    // When the version in hand was newly chosen, while nothing has moved its grid since; else 0.
+    fresh: 0,
     // The version's movie: its element by the preview's address, and whether it is on and paused.
     video: null, movie: null, raf: 0,
-    labels: null,
+    labels: null, listed: false,
     // The stills asked and kept for this view (grid.js).
     k: stillsKeeper(api, () => draw()),
   };
@@ -175,7 +211,15 @@ function styled() {
 function build() {
   const el = h('section', { class: 'shots-view', 'aria-label': 'Shots' });
   const list = h('div', { class: 'sv-list' }, h('div', { class: 'sv-space' }));
-  list.addEventListener('scroll', drawSoon, { passive: true });
+  // A version newly chosen opens at its first shot (pickRow). A turn of the wheel made on the
+  // version before can land its scroll just after that, on the new version: with no turn of the
+  // wheel and no shot brought into view since the change, that scroll is not this version's, and
+  // the grid is put back at its head.
+  list.addEventListener('scroll', () => {
+    if (R?.fresh && performance.now() - R.fresh < CARRY_MS && list.scrollTop > 0) list.scrollTop = 0;
+    else drawSoon();
+  }, { passive: true });
+  list.addEventListener('wheel', () => { if (R) R.fresh = 0; }, { passive: true });
   el.append(h('header', { class: 'sv-top' }), h('div', { class: 'sv-groups scroll-fade' }), list, h('div', { class: 'sv-large' }), h('div', { class: 'sv-words' }), h('div', { class: 'sv-commands' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
@@ -213,11 +257,12 @@ function readLabels() {
     for (let got = 0; ;) {
       const r = await me.api.read(`/api/board/media?${new URLSearchParams({ project: me.project, kind: 'video', limit: '1000', offset: String(got) })}`);
       const assets = Array.isArray(r?.assets) ? r.assets : [];
-      if (R !== me || !assets.length) return;
+      if (R !== me) return;
       for (const c of assets) me.labels.set(c.id, c.label_source && c.label_source !== 'filename' && plain(c.label) ? plain(c.label) : null);
       got += assets.length;
+      me.listed = !assets.length || got >= (r.matching ?? 0);
       draw();
-      if (got >= (r.matching ?? 0)) return;
+      if (me.listed) return;
     }
   })().catch(() => {});
 }
@@ -233,6 +278,7 @@ function pickRow(key) {
     R.key = key;
     R.chosen = -1;
     R.parts_.list.scrollTop = 0;
+    R.fresh = performance.now();
   }
   if (R.open !== row.node.id) R.unfolded = null;
   R.open = row.node.id;
@@ -342,6 +388,24 @@ function pictureOf(s, place, wanted = true) {
   const ask = askOf(s);
   return ask ? R.k.pick([ask], place, wanted) : null;
 }
+// Why a shot has no picture and will have none: '' with no clip to ask for (a rendered piece,
+// black, a piece cut0 does not have), else the daemon's word for the still it answers with none
+// (NOT_IN for a clip cut0 does not hold). null: it has a picture, or its still is not answered yet.
+function gapOf(s) {
+  const ask = askOf(s);
+  return ask ? R.k.none(ask) : '';
+}
+// The count of shots not in cut0 is of the whole version, not of the rows in view: a shot whose
+// clip the media read does not list is asked for its still wherever it stands. For a clip cut0
+// does not hold the daemon answers none at once and makes nothing.
+function wantUnlisted(list) {
+  if (!R.listed) return;
+  for (const s of list) {
+    if (typeof s.clip !== 'string' || R.labels.has(s.clip)) continue;
+    const ask = askOf(s);
+    if (ask) R.k.want(ask);
+  }
+}
 
 // ---------- drawing ----------
 
@@ -352,16 +416,24 @@ function draw() {
   const row = here();
   const read = readOf(row);
   // The film's name, then the version in hand as every view's count: its part and name, how many
+  // shots, how many of them are not in cut0 when any are (the daemon's own words for a clip it
+  // does not hold, said here once for all of them), and how long, once the read has them.
   const name = !row ? '' : row.node.unplaced ? row.v.label : `${row.node.name} ${row.v.now ? row.v.label.toLowerCase() : row.v.label}`;
-  const counted = (n) => (read && read.list.length ? `${n}, ${plural(read.total, 'shot')}, ${span(read.dur)}` : n);
+  const lost = read ? read.list.filter((s) => gapOf(s) === NOT_IN).length : 0;
+  const counts = read && read.list.length ? [plural(read.total, 'shot'), lost ? `${lost} ${NOT_IN}` : null, span(read.dur)].filter(Boolean) : [];
   const title = h('span', { class: 'frame-title', text: R.title ?? '' });
-  const count = h('span', { class: 'sv-count', text: counted(name) });
+  const count = h('span', { class: 'sv-count' });
   frameLine(P.top, lay.fr, [title, count], viewsRow('film'));
-  if (row && count.getBoundingClientRect().top > title.getBoundingClientRect().top + 1) count.textContent = counted(row.v.label);
+  const tries = [[name, ...counts], [row?.v.label ?? '', ...counts], ...(counts.length ? [counts, counts.slice(0, -1)] : [])];
+  for (const t of tries) {
+    count.textContent = t.join(', ');
+    if (count.getBoundingClientRect().top <= title.getBoundingClientRect().top + 1) break;
+  }
   R.k.wants.clear();
   drawGroups(lay);
   drawChosen(lay, innerHeight);
   drawTiles(lay);
+  wantUnlisted(read ? read.list : []);
   drawCommands(lay);
   R.k.askSoon();
 }
@@ -457,6 +529,8 @@ function drawTiles(lay) {
     el.classList.toggle('chosen', i === R.chosen);
     Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${8 + r * rowH}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
     const pic = pictureOf(s, `${R.key} ${i}`, true);
+    if (gapOf(s) === NOT_IN) el.setAttribute('aria-label', `${el.lastChild.textContent}, ${NOT_HELD}`);
+    else el.removeAttribute('aria-label');
     const [pw, ph] = sizeIn(cw, pic?.img);
     setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic ? 'waiting' : 'none');
     Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
@@ -475,6 +549,7 @@ function drawTiles(lay) {
 function reveal() {
   const box = R.parts_.list;
   if (!R.tl || R.chosen < 0) return;
+  R.fresh = 0;
   const { rowH, cols } = R.tl;
   const k = Math.floor(R.chosen / cols);
   const y = 8 + k * rowH;
@@ -499,19 +574,30 @@ function wordsOf(row) {
   let gone = null;
   if (s) {
     kids.push(h('p', { class: 'sv-name sv-what', text: said(s.what) ?? `Shot ${R.chosen + 1}` }), h('p', { class: 'sv-sub', text: `${R.chosen + 1} of ${read.total}` }));
+    // A piece cut0 does not have says so, in the daemon's own sentence, where no why is given. So
+    const lost = gapOf(s) === NOT_IN;
     why = plain(s.why);
-    if (!why && s.missing) gone = plain(s.missing_line);
-    const label = typeof s.clip === 'string' ? R.labels?.get(s.clip) ?? null : null;
+    if (!why) gone = s.missing ? plain(s.missing_line) : lost ? NOT_HELD : null;
+    const label = lost ? (why ? NOT_HELD_FACT : null) : typeof s.clip === 'string' ? R.labels?.get(s.clip) ?? null : null;
     facts.push(['Join', said(s.join), 'join'], ['Method', said(s.method), 'method'], ['Clip', label, 'clip'], ['Length', span(s.film_out_s - s.film_in_s), 'length'], ['Part', plain(s.scene_name), 'part']);
   } else {
     const v = row.v;
     const x = R.extras.get(v.id) ?? R.extras.get(v.branch) ?? {};
     kids.push(h('p', { class: 'sv-name', text: v.label }), read && list.length ? h('p', { class: 'sv-sub', text: `${plural(read.total, 'shot')}, ${span(read.dur)}` }) : null);
-    why = row.node.unplaced ? (v.part ? `No part named ${v.part}` : null) : x.line ?? ([v.direction, v.reason].filter(Boolean).map(sentence).join(' ') || null);
-    const before = x.after ? R.parts.flatMap((p) => p.rows).find((r) => r.v.branch === x.after || r.v.id === x.after) : null;
-    facts.push(['After', before?.v.label ?? null, 'after'], ['By', v.owner ? 'You' : v.writer ?? null, 'by'], ['Saved', dayOf(v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
+    // One picked up from a work folder says its file's own line, as it is now: the reason cut0
+    // keeps for it is a copy of the line its file had when first picked up (or the engine's
+    // sentence that it gave none), so it does not stand in for the line. One of cut0's own says
+    // which way it takes the part and why it was made.
+    const way = v.direction ? sentence(v.direction) : null;
+    why = row.node.unplaced ? (v.part ? `No part named ${v.part}` : null) : x.followed ? x.line ?? way : ([way, v.reason && sentence(v.reason)].filter(Boolean).join(' ') || null);
+    // The version it came after: by its name here when the film has it, else the name its file gave it.
+    const b = x.before;
+    const before = b ? R.parts.flatMap((p) => p.rows).find((r) => b.keys.includes(r.v.branch) || b.keys.includes(r.v.id)) : null;
+    // Saved: when a followed version's file last changed (a version not placed gives it as its
+    // time), else the date an agent gave the version.
+    facts.push(['After', b ? before?.v.label ?? b.name : null, 'after'], ['By', v.owner ? 'You' : v.writer ?? null, 'by'], ['Saved', dayOf(x.saved ?? v.date), 'saved'], ['From', v.followed || x.followed ? 'Folder' : null, 'from']);
   }
-  kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : gone ? 'missing' : 'none', text: why ?? gone ?? NO_REASON }));
+  kids.push(h('p', { class: `sv-sentence${why ? '' : ' pale'}`, 'data-why': why ? 'said' : gone ? (s?.missing ? 'missing' : 'not held') : 'none', text: why ?? gone ?? NO_REASON }));
   const dl = h('dl', { class: 'sv-rows' });
   for (const [a, b, id] of facts) if (b) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, text: b }));
   if (dl.childElementCount) kids.push(dl);
@@ -528,11 +614,13 @@ function drawChosen(lay, H) {
   if (!row) { P.words.replaceChildren(); P.large.style.display = 'none'; return; }
   const list = shotsHere();
   const s = R.chosen >= 0 ? list[R.chosen] : null;
-  if (s) readLabels();
+  if (list.length) readLabels();
   P.words.replaceChildren(...wordsOf(row));
   // The movie stands in the large place while it is on, and for the version in hand when ready.
   const movie = (R.movie || R.chosen < 0) ? videoOf(row) : null;
-  const pic = movie ? { img: movie } : s && !askOf(s) ? { img: null } : pictureOf(s ?? list[0], 'large');
+  // A shot with no picture (a rendered piece, black, a clip cut0 does not hold) is the empty
+  // picture, large too.
+  const pic = movie ? { img: movie } : s && gapOf(s) != null ? { img: null } : pictureOf(s ?? list[0], 'large');
   P.large.style.display = pic ? '' : 'none';
   P.large.classList.toggle('movie', !!movie);
   if (!pic) {

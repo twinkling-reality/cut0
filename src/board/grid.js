@@ -83,6 +83,17 @@ export function stillsKeeper(api, draw) {
     }
     return pic;
   };
+  // Why an ask has no still and will have none: the daemon's own word for it ("not in cut0" for a
+  // clip it does not hold), '' where it gave none; null while the still is there, on its way or
+  // not asked yet.
+  k.none = (ask) => { const s = k.stills.get(JSON.stringify(ask.of)); return s?.status === 'none' ? s.why ?? '' : null; };
+  // A still wanted for what it answers and not for a place on the screen: asked with the others,
+  // after them, and never decoded here.
+  k.want = (ask) => {
+    const key = JSON.stringify(ask.of);
+    const s = k.stills.get(key);
+    if (!s?.url && s?.status !== 'none' && s?.status !== 'asked' && !k.wants.has(key)) k.wants.set(key, { ask, next: s?.next ?? 0 });
+  };
   // A still decoded, kept as the film keeps its own (canvas.js still), once for each place it shows
   // at: black bars inside it are cut off, so an upright clip in a wide frame shows at its own shape.
   // It fades in when it arrives, as the Library's pictures do. One that does not decode is no picture.
@@ -123,7 +134,7 @@ export function stillsKeeper(api, draw) {
     due.forEach(([key], i) => {
       const x = answers[i];
       if (x?.status === 'ready' && typeof x.url === 'string' && x.url.startsWith('/media/still/')) k.stills.set(key, { url: x.url, status: 'ready' });
-      else if (x?.status === 'none' || x?.status === 'refused') k.stills.set(key, { url: null, status: 'none' });
+      else if (x?.status === 'none' || x?.status === 'refused') k.stills.set(key, { url: null, status: 'none', why: x.status === 'none' && typeof x.why === 'string' ? x.why : null });
       else k.stills.set(key, { url: null, status: x?.status ?? 'failed', next: Date.now() + (x?.status === 'pending' || x?.status === 'waiting' || x?.status === 'not made' ? AGAIN_MS : FAILED_MS) });
     });
     // Drawn again, each place says what it waits for now: its still again later, another, or none.
