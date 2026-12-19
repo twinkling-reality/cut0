@@ -164,6 +164,18 @@ test('a split edit: a J cut and an L cut written as audioStart and audioDuration
   assert.ok(how.subgoals.flatMap((sg) => sg.steps).some((st) => st.technique === 'j-cut'), JSON.stringify(how.subgoals.map((sg) => sg.label)));
 });
 
+test('a sound that only rounding would take out of its media is not refused', () => {
+  const a = v('a0000000000000025', { rate: '30000/1001', duration: 4.3377 });
+  const audio = (...clips) => buildFcpxml({ title: 't', event: 'e', rate: '24000/1001', clips }).info.clips.map((x) => x.audio ?? null);
+  // 22 frames into the clip is between two of its own pictures, and the sound starts where the clip does.
+  assert.deepEqual(audio(clip(a, 0, 2.002), { ...clip(a, 0.917583, 3.003), audioStart: 0 })[1].lead, 22);
+  // The sound runs to the last moment of the clip, which is no whole number of frames.
+  const [, end] = audio(clip(a, 0, 2.002), { ...clip(a, 1.001, 3.003), audioDuration: 3.3367 });
+  assert.ok(end.frames >= 79 && 1.001 + end.frames * 1001 / 24000 <= 4.3377, JSON.stringify(end));
+  // It comes in with the first picture of the version, give or take less than a frame.
+  assert.deepEqual(audio(clip(a, 0, 0.5), { ...clip(a, 1.001, 2.002), audioStart: 0.4905 })[1].lead, 12);
+});
+
 test('a split edit cut0 cannot write is refused with why', () => {
   const a = v('a0000000000000025');
   const mute = v('a0000000000000027', { sound: null });

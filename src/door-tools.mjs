@@ -22,7 +22,7 @@ import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
 import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
-import { seconds, readTv, readRangeUri } from './time.mjs';
+import { seconds, readTv, readRangeUri, rateOf, isProjectRate } from './time.mjs';
 import { copyOf } from './copies.mjs';
 import { filesOf } from './held-copies.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from './door-graph.mjs';
@@ -137,9 +137,14 @@ export function createDoorTools({
   // ends apart from the picture, the range says so too, as far as the version's movie plays it: inside the
   // clip and the version (preview-plan.mjs). A shot the owner holds part of keeps its sound with the picture,
   // and so does every shot over the owner's own timeline, whose edits are worked out from pictures.
+  // said: each shot's in and out as the version's file has them, before they were put on the clip's frames.
   function rangesToWrite(b, base) {
-    const sounds = (base ? null : versionShotsOf(store).playing(b.id, b.project, {})?.sounds) ?? [];
-    const spans = b.ranges.map((r) => [readTime(r.in), readTime(r.out)]);
+    const plays = base ? null : versionShotsOf(store).playing(b.id, b.project, {});
+    const sounds = plays?.sounds ?? [];
+    const said = plays?.said ?? null;
+    return { said, ranges: withSounds(b, sounds, b.ranges.map((r, i) => [readTime(said?.[i]?.in ?? r.in), readTime(said?.[i]?.out ?? r.out)])) };
+  }
+  function withSounds(b, sounds, spans) {
     const whole = spans.every(([from, to]) => from && to) ? spans.reduce((n, [from, to]) => n.add(to.sub(from)), seconds(0)) : null;
     let at = seconds(0);
     return b.ranges.map((r, i) => {
@@ -1240,7 +1245,12 @@ export function createDoorTools({
       need(ctx, 'export');
       store.needProject(a.project);
       const named = versionNamed(a);
-      if (named && a.ranges === undefined && a.edits === undefined && a.cut_list === undefined) a = { ...a, ranges: rangesToWrite(named, a.base) };
+      let said = null;
+      if (named && a.ranges === undefined && a.edits === undefined && a.cut_list === undefined) {
+        const own = rangesToWrite(named, a.base);
+        said = own.said;
+        a = { ...a, ranges: own.ranges };
+      }
       const withBase = a.base !== undefined && a.base !== null && a.base !== false;
       if (a.edits !== undefined && !withBase) throw new Refusal({ field: 'edits', fix: 'edits are edits of a base, the owner\'s own timeline: give base too (its id and base_version, from the listing), or give ranges alone.' });
       if (a.edits !== undefined && a.ranges !== undefined) throw new Refusal({ field: 'edits', fix: 'give ranges (a version: cut0 works out the edits) or edits (your own), not both.' });
@@ -1508,8 +1518,15 @@ export function createDoorTools({
           split[k] = readTime(r[k]);
           if (split[k] === null) throw new Refusal({ field: `${field}.${k}`, fix: `${k} is seconds on the asset, like in and out: a number or an exact time like "1001/30000".` });
         }
-        return { asset, src, in: about.in, out: about.out, note, name: a.labels?.[i], ...split, held: store.holdOf(asset.id, src) };
+        // The range lies on the clip's own frames. What was asked for, before it was put there, says how long it
+        // lasts and where its sound is (fcpxml.mjs).
+        const asked = said?.[i] ?? (r && typeof r === 'object' && readTime(r.in) && readTime(r.out) ? { in: readTime(r.in).toString(), out: readTime(r.out).toString() } : null);
+        return { asset, src, in: about.in, out: about.out, ...(asked ? { said: asked } : {}), note, name: a.labels?.[i], ...split, held: store.holdOf(asset.id, src) };
       });
+      // The rate of a file that is asked for with none: the version's own, else the film's, where a Final Cut
+      // project can have it; else the one most of its clips have (sequenceRate).
+      const shotsIn = versionShotsOf(store);
+      const projectRate = (x) => { const r = rateOf(x?.toString()); return r && isProjectRate(r) ? r.toString() : undefined; };
       const isOf = versionOf(ctx, a, named, a.edits !== undefined ? null : withCutList ? resolvedCutList.spine.filter((x) => x.kind === 'clip' && x.in !== undefined) : clips);
       let text; let info; let format; let made = null; let sha;
       if (base) {
@@ -1544,13 +1561,13 @@ export function createDoorTools({
         ({ text, info } = buildCutListFcpxml({
           title: a.title ?? a.name,
           event: a.event ?? `cut0 ${a.project}`,
-          rate: a.rate,
+          rate: a.rate ?? projectRate(shotsIn.filmRate(a.project)),
           ...resolvedCutList,
         }));
         format = 'FCPXML 1.14';
         sha = crypto.createHash('sha256').update(text).digest('hex');
       } else {
-        ({ text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate }));
+        ({ text, info } = buildFcpxml({ title: a.title ?? a.name, event: a.event ?? `cut0 ${a.project}`, clips, rate: a.rate ?? projectRate((isOf ? shotsIn.playing(isOf.id, a.project, {})?.rate : null) ?? null) ?? projectRate(shotsIn.filmRate(a.project)) }));
         format = 'FCPXML 1.14';
         sha = crypto.createHash('sha256').update(text).digest('hex');
       }

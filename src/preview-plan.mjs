@@ -147,6 +147,13 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
   return { kind: 'export', rate: x.rate ? seconds(x.rate) : null, size, length, items, ...(notes.length ? { notes } : {}) };
 }
 
+// The rate most of a list have, the earlier on a tie; null for none.
+function mostOf(rates) {
+  const seen = new Map();
+  for (const r of rates) seen.set(r.toString(), { r, n: (seen.get(r.toString())?.n ?? 0) + 1 });
+  return [...seen.values()].reduce((m, x) => (!m || x.n > m.n ? x : m), null)?.r ?? null;
+}
+
 // Ranges laid end to end on one lane from 0: a branch's cut in order, or the media of a decision's
 // option. Each is an address or { asset, in, out } (null in and out: the whole file). A range of a
 // Final Cut sequence plays as sequence(asset) lays it out (a read of the library), its items cut to
@@ -156,10 +163,14 @@ export function exportVersion(store, x, { playable = () => true } = {}) {
 // sounds: for each range, where its own sound starts and ends in its file ({ in, out }, each null where
 // it is with the picture): that sound plays over its own time, under the ranges beside it too, as a
 // split edit of a sequence does.
-export function rangesVersion(store, ranges, { playable = () => true, song = null, sequence = () => null, sounds = null } = {}) {
+// said: for each range, the in and out its version gives it, where the range itself was put on the frames of
+// its clip: it lasts as long as they say. rate: the frame rate the version counts in. With none it is the rate
+// of a Final Cut sequence it plays, else film, the film's, else the one most of its clips have.
+export function rangesVersion(store, ranges, { playable = () => true, song = null, sequence = () => null, sounds = null, said = null, rate = null, film = null } = {}) {
   let at = ZERO;
   let size = null;
-  let rate = null;
+  let sequenceRate = null;
+  const rates = [];
   const items = [];
   const notes = [];
   const apart = [];
@@ -168,7 +179,8 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
     const asset = r && ASSET_ID.test(String(r.asset)) ? store.getAsset(r.asset) : null;
     const laid = asset?.type === 'sequence' ? sequence(asset.id) : null;
     const from = r?.in ?? ZERO;
-    const to = r?.out ?? laid?.length ?? lengthOf(asset) ?? ZERO;
+    const own = said?.[i] ? { in: seconds(said[i].in), out: seconds(said[i].out) } : null;
+    const to = own ? from.add(own.out.sub(own.in)) : r?.out ?? laid?.length ?? lengthOf(asset) ?? ZERO;
     if (to.cmp(from) <= 0) {
       const what = asset?.type === 'image' ? `the still ${asset.id}` : asset ? `${asset.id}` : 'an unknown file';
       notes.push(`range ${i + 1}, ${what} with no in and out (left out: give it in and out to show it)`);
@@ -176,12 +188,13 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
     }
     const v = laid ?? (asset ? { size: displaySizeOf(asset), rate: asset.rate ? seconds(asset.rate) : null } : {});
     if (!size && v.size) size = v.size;
-    if (!rate && v.rate) rate = v.rate;
+    if (laid?.rate) sequenceRate ??= laid.rate;
+    else if (v.rate) rates.push(v.rate);
     if (laid) items.push(...cutTo(laid, from, to, at, `${i + 1}/`));
     else {
       const span = blankItem({ id: String(i + 1), at, end: at.add(to.sub(from)) });
       items.push(asset?.type === 'sequence' ? { ...span, kind: 'sequence', opaque: true, sequence: asset.id } : withFile(span, asset, from, { playable }));
-      if (sounds?.[i] && items.at(-1).sound) apart.push({ it: items.at(-1), asset, from, to, sound: sounds[i] });
+      if (sounds?.[i] && items.at(-1).sound) apart.push({ it: items.at(-1), asset, from: own?.in ?? from, to: own?.out ?? to, sound: sounds[i] });
     }
     at = at.add(to.sub(from));
   });
@@ -196,7 +209,7 @@ export function rangesVersion(store, ranges, { playable = () => true, song = nul
     Object.assign(it, { sound: false, split: true });
   }
   if (song) notes.push(`${OWN_SONG} ${song.asset} from ${s3(seconds(song.song_in))} s (preview the song on its own)`);
-  return { kind: 'ranges', rate, size, length: at, items, notes };
+  return { kind: 'ranges', rate: rate ?? sequenceRate ?? film ?? mostOf(rates), size, length: at, items, notes };
 }
 
 // A version with a song under it: from `from` in the song's file, coming in at `at` on the version's own

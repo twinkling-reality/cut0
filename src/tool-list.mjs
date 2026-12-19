@@ -60,7 +60,7 @@ const SAY = {
   },
   export_fcpxml: {
     what: 'Write a file for Final Cut Pro; the owner opens it from the board (for a movie to watch: deliver). Give version ("b12") to write what it plays, or ranges in order ({asset*, in*, out*, audioStart, audioDuration}, an address, or a claim or observation id), or cut_list for several lanes, or base to write over the owner\'s own timeline: alone it lists the items, with ranges it makes it play them, with base_version and edits it changes items. Read cut0://ask/export_fcpxml before the last two.',
-    fields: { rate: 'e.g. "30000/1001"', version: 'the version it is the file of', answers_notes: 'owner note ids', dry_run: 'true: check, write nothing', base: 'a base id ("b3"), or true for the newest', base_version: 'from the listing', labels: '', cut_list: '{spine*: [...], connected, markers}', edits: '' },
+    fields: { rate: 'e.g. "30000/1001"; else the version\'s own, or the film\'s', version: 'the version it is the file of', answers_notes: 'owner note ids', dry_run: 'true: check, write nothing', base: 'a base id ("b3"), or true for the newest', base_version: 'from the listing', labels: '', cut_list: '{spine*: [...], connected, markers}', edits: '' },
   },
   deliver: {
     what: 'For watching: the film as one movie file, its parts joined in order at one loudness and checked at every join. make asks for it; status says how it stands, and when it waits, which part is missing, out of date or held: export that one again and ask once more.',

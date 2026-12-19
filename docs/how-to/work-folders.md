@@ -97,7 +97,7 @@ Every other file is ignored.
 | `preview` | no | The movie of this version, as a path inside the folder. |
 | `fcp` | no | The name of the Final Cut project this version is. |
 | `title` | no | A title, shown beside the version. |
-| `fps` | no | The frame rate the shots' `rec` frames count in: a number, or text like `"24000/1001"`. Without it cut0 uses the project's own frame rate from its Final Cut read: the rate of the Final Cut project the version is tied to, else the one rate every project of the library has. cut0 has no rate of its own. |
+| `fps` | no | The frame rate the shots' `rec` frames count in: a number, or text like `"24000/1001"`. Without it cut0 uses the project's own frame rate from its Final Cut read: the rate of the Final Cut project the version is tied to, else the one rate every project of the library has. cut0 has no rate of its own. The version's preview and its file for Final Cut Pro are made at this rate. |
 | `preview_from_s` | no | How many seconds into the part the version's movie begins. 0 without it: the movie begins at the start of the part. |
 
 A shot may also carry `rec`: its place in the version, `[start, end)` in whole frames counted from

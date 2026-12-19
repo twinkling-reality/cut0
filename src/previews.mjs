@@ -301,11 +301,11 @@ export function createPreviews({
     if (side.kind === 'branch') {
       const b = store.getBranch(side.branch);
       const then = side.state ? shots.played(side.branch, saidWhen(side.state)) : null;
-      return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence, sounds: then?.sounds });
+      return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence, sounds: then?.sounds, said: then?.said, rate: then?.rate ? seconds(then.rate) : null, film: shots.filmRate(project) });
     }
     if (side.kind === 'option') {
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
-      return rangesVersion(viewStore, o.media, { playable, song: o.song, sequence });
+      return rangesVersion(viewStore, o.media, { playable, song: o.song, sequence, film: shots.filmRate(project) });
     }
     if (side.kind === 'ranges') return rangesVersion(viewStore, side.ranges, { playable, sequence });
     return assetVersion(assetOf(side.asset), { playable });

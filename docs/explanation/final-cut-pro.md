@@ -7,8 +7,19 @@ in Final Cut Pro, and cut0 learns what happened in an edit by reading copies of 
 
 `export_fcpxml` writes ranges in order as an FCPXML 1.14 file. Clip starts sit on each media's own
 frame grid, counted from its timecode; offsets and durations sit on the sequence grid. A range that
-runs a fraction of a frame past the end of its media is trimmed to its last whole frame without a
-warning. The output validates against Apple's DTD.
+runs a fraction of a frame past the end of its media starts up to a frame earlier, or where it cannot,
+is trimmed to its last whole frame without a warning. The output validates against Apple's DTD.
+
+The sequence has the rate that is asked for (`rate`). With none it is the version's own: the `fps` of its
+file, or the rate of the Final Cut project it is tied to. A version that gives none takes the film's: the
+rate of the newest Final Cut project read, else the one most of the film's version files count in. Only
+where the film has none is it the rate most of the clips have. Clips of other rates play beside each other
+in it at their own speed.
+
+Every cut lands on the frame of the sequence nearest to where the lengths before it add up to, whatever
+the clips were filmed at, so a version of whole frames keeps each of them, and the file, the version and
+its preview are as long as each other. A preview is made at the same rate, above 30 frames a second at
+half of it.
 
 A file belongs to the version it is of. An agent names the version, or cut0 finds the one with the same
 ranges, and that version shows the file on the board, under "Export": a press downloads it. A person
@@ -18,7 +29,8 @@ A range may carry a **split edit**, where its sound starts or ends at another ti
 picture: `audioStart` (where the sound starts, in seconds on the asset) and `audioDuration` (how
 long it runs), the attributes FCPXML gives "to define J/L cuts (i.e., split edits) on composite A/V
 clips" (FCPXML 1.14 DTD). In a **J cut** the sound starts before the picture; in an **L cut** it
-runs on after it. Each edge of the sound lands on the nearest frame of the sequence. A split is
+runs on after it. Each edge of the sound lands on the nearest frame of the sequence, counted from the
+picture as it was asked for. A split is
 refused, with why, when the media has no sound, when the sound would run outside its media, or
 when it would start before the timeline does. A field the export accepts always reaches the file.
 

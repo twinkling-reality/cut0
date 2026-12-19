@@ -163,6 +163,11 @@ export function resourceMaker(newId) {
 // clips: [{ asset (from the store), src (the media file), in, out (exact seconds on the asset), name, note,
 // held (the owner's hold on the asset: true or ranges [[s, e], ...] in its seconds),
 // audioStart, audioDuration (a split edit: where its sound starts, exact seconds on the asset, and
+// how long it runs; either may be left out: the sound starts at in, or ends at out),
+// said ({ in, out }: the range as it was asked for, where in and out were put on the clip's own frames; it
+// says how long the clip lasts and what its sound is measured from) }]
+// Each cut lands on the frame of the sequence nearest to where the lengths before it add up to, so no
+// rounding is carried on to the cuts after it.
 export function buildFcpxml({ title, event, clips, rate }) {
   if (!Array.isArray(clips) || clips.length === 0) throw new Refusal({ field: 'clips', fix: 'give at least one range to export.' });
   for (const [i, c] of clips.entries()) {
@@ -189,6 +194,8 @@ export function buildFcpxml({ title, event, clips, rate }) {
   const spine = [];
   const laid = [];
   let at = 0n;
+  // How far the lengths asked for run ahead of the frames laid, less than a frame.
+  let ahead = new Q(0n);
   // A held stretch is a gap, black and silent, joined to a gap just before it.
   let gapEnd = null;
   const gap = (from, frames) => {
@@ -204,10 +211,19 @@ export function buildFcpxml({ title, event, clips, rate }) {
     const a = measure(c.asset);
     // The in-point moves to the media frame at or before it; the length stays the one asked for.
     let tIn = floorTo(Q.of(c.in), a.grid);
-    let frames = nearestFrame(Q.of(c.out).sub(Q.of(c.in)), seq);
+    const from = Q.of(c.said?.in ?? c.in);
+    const to = Q.of(c.said?.out ?? c.out);
+    const lasts = to.sub(from).mul(seq).add(ahead);
+    let frames = lasts.roundHalfUp();
     if (frames < 1n) frames = 1n;
-    // Inside the asset: end on its last whole frame at the latest.
-    const room = frameAtOrBefore(a.whole.sub(tIn), seq);
+    ahead = lasts.sub(new Q(frames));
+    // Inside the asset: end on its last whole frame at the latest. Where only rounding passes it, the
+    // picture starts up to a frame earlier and lasts as long as it was asked to.
+    let room = frameAtOrBefore(a.whole.sub(tIn), seq);
+    if (frames - room === 1n) {
+      const back = floorTo(a.whole.sub(onGrid(frames, seq)), a.grid);
+      if (back.n >= 0n && tIn.sub(back).cmp(new Q(1n).div(seq).add(new Q(1n).div(a.grid))) < 0) { tIn = back; room = frames; }
+    }
     if (frames > room) {
       // Rounding a range to whole sequence frames can pass the media's end by a frame: trimmed quietly.
       if (frames - room > 1n) warnings.push(`clip ${i + 1} (${c.asset.id}) ran past the end of its media and was moved inside it`);
@@ -220,7 +236,8 @@ export function buildFcpxml({ title, event, clips, rate }) {
     }
     const own = c.asset.type === 'video' ? a.grid : null;
     const conform = own && !own.eq(seq) ? conformName(own) : null;
-    const split = splitOf(c, i, { a, tIn, at, seq, frames });
+    const split = splitOf(c, i, { a, tIn, at, seq, frames, from, to });
+    if (split) tIn = split.tIn;
     const tc = /;|,/.test(c.asset.timecode ?? '') ? 'DF' : 'NDF';
     // One piece of the clip: n frames from the media at time from, laid at frame off.
     let pieces = 0;
@@ -788,17 +805,26 @@ export function buildCutListFcpxml({ title, event, rate, spine: spineIn = [], co
 
 // A split edit of clip i: its sound from audioStart for audioDuration (seconds on the asset), as the
 // clip's own audioStart and audioDuration: how many sequence frames the sound starts before the
-function splitOf(c, i, { a, tIn, at, seq, frames }) {
+// picture (lead, negative when after it) and runs (frames), each end the nearest whole frame to where it
+// was asked for beside the picture (from and to, the range as asked for). The sound stays inside its media,
+// runs at least a frame, and starts no earlier than the timeline. Where only the rounding to whole frames
+// would take its start before its media, the picture starts on a later frame of its own instead (tIn), less
+// than a frame on; where that cannot be, and at the other ends, the sound is a frame shorter.
+function splitOf(c, i, { a, tIn, at, seq, frames, from: cIn, to: cOut }) {
   if (c.audioStart === undefined && c.audioDuration === undefined) return null;
   const field = `clips[${i}]`;
   if (c.asset.type !== 'video' || !c.asset.sound) throw new Refusal({ field, fix: `${c.asset.id} has ${c.asset.type === 'video' ? 'no sound' : 'no picture'}, so its sound cannot start or end apart from its picture: drop audioStart and audioDuration from this range.` });
   const fd = new Q(1n).div(seq);
-  const aIn = c.audioStart === undefined ? Q.of(c.in) : Q.of(c.audioStart);
-  const len = c.audioDuration === undefined ? Q.of(c.out).sub(aIn) : Q.of(c.audioDuration);
-  let lead = nearestFrame(tIn.sub(aIn), seq);
-  let n = nearestFrame(len, seq);
+  const aIn = c.audioStart === undefined ? cIn : Q.of(c.audioStart);
+  const len = c.audioDuration === undefined ? cOut.sub(aIn) : Q.of(c.audioDuration);
+  let lead = nearestFrame(cIn.sub(aIn), seq);
+  let n = nearestFrame(len, seq) < 1n ? 0n : lead + frames + nearestFrame(aIn.add(len).sub(cOut), seq);
+  if (aIn.n >= 0n && fd.mul(lead).cmp(tIn) > 0) {
+    const later = onGrid(ceilFrames(fd.mul(lead), a.grid), a.grid);
+    if (later.sub(tIn).cmp(fd.add(new Q(1n).div(a.grid))) < 0 && later.add(fd.mul(frames)).cmp(a.whole) <= 0) tIn = later;
+  }
   const early = tIn.sub(fd.mul(lead));
-  if (aIn.n >= 0n && ((early.n < 0n && early.add(fd).n >= 0n) || (at - lead === -1n && Q.of(c.in).sub(aIn).sub(fd.mul(at)).cmp(fd) < 0))) { lead -= 1n; n -= 1n; }
+  if (aIn.n >= 0n && ((early.n < 0n && early.add(fd).n >= 0n) || (at - lead === -1n && cIn.sub(aIn).sub(fd.mul(at)).cmp(fd) < 0))) { lead -= 1n; n -= 1n; }
   const past = tIn.sub(fd.mul(lead)).add(fd.mul(n)).sub(a.whole);
   if (past.n > 0n && past.cmp(fd) < 0 && aIn.add(len).cmp(a.whole) <= 0) n -= 1n;
   if (n < 1n) throw new Refusal({ field, fix: `its sound would run ${len.toNumber().toFixed(3)} s: give an audioDuration of at least one frame (${fd.toNumber().toFixed(4)} s).` });
@@ -810,7 +836,7 @@ function splitOf(c, i, { a, tIn, at, seq, frames }) {
   const lo = from.cmp(tIn) < 0 ? from : tIn;
   const hi = [from.add(fd.mul(n)), tIn.add(fd.mul(frames))].reduce((x, y) => (y.cmp(x) > 0 ? y : x));
   if (c.held === true || (Array.isArray(c.held) && c.held.some(([s, e]) => seconds(s).cmp(hi) < 0 && seconds(e).cmp(lo) > 0))) throw new Refusal({ field, fix: 'the owner holds part of what this range would play, picture or sound, and what is held is left out as a gap, which a split edit cannot span: drop audioStart and audioDuration from this range.' }, 403);
-  return { start: a.start.add(from), duration: fd.mul(n), lead, frames: n };
+  return { start: a.start.add(from), duration: fd.mul(n), lead, frames: n, tIn };
 }
 
 // ---------- reading ----------

@@ -169,7 +169,8 @@ export function createRulings({ store, checks }) {
   // no longer that cut, and neither is one whose Final Cut project was changed since, which is left out.
   function versionOfIn(id, S, n) {
     const when = ruledWhen({ id: n.id, voice: n.author, said_at: n.data?.said_at ?? null });
-    const raw = shots.played(id, when)?.ranges ?? S.versions.ranges.get(id);
+    const then = shots.played(id, when);
+    const raw = then?.ranges ?? S.versions.ranges.get(id);
     if (!raw?.length) return null;
     if (raw.some((r) => S.asset(r.asset)?.type === 'sequence')) {
       S.library = true;
@@ -183,7 +184,7 @@ export function createRulings({ store, checks }) {
     }
     if (!ranges.length) return null;
     const { run, mayDrop } = effectiveRun(ranges, S.held);
-    return { id, ranges, run, mayDrop };
+    return { id, ranges, said: then?.said ?? null, run, mayDrop };
   }
 
   function turnedDownIn(p, S) {
@@ -515,12 +516,15 @@ export function createRulings({ store, checks }) {
     } catch { return null; }
   }
 
+  // What a version plays laid at a sequence rate, cached per project state: as its ranges have it and, for
+  // one followed from a file, as its file says it (an export is written from either). None when it cannot be laid.
   function playsOf(S, v, rate) {
     const key = `${v.id}|${rate}`;
     if (!S.playsCache.has(key)) {
-      let x = null;
-      try { x = playOf(layout(v.ranges.map((r) => ({ asset: S.asset(r.asset), in: r.in, out: r.out, held: S.held(r.asset) })), rate), S.asset); } catch { x = null; }
-      S.playsCache.set(key, x);
+      const lay = (said) => {
+        try { return playOf(layout(v.ranges.map((r, i) => ({ asset: S.asset(r.asset), in: r.in, out: r.out, ...(said?.[i] ? { said: said[i] } : {}), held: S.held(r.asset) })), rate), S.asset); } catch { return null; }
+      };
+      S.playsCache.set(key, [lay(null), ...(v.said ? [lay(v.said)] : [])]);
     }
     return S.playsCache.get(key);
   }
@@ -571,7 +575,7 @@ export function createRulings({ store, checks }) {
           if (v.ranges.some((r) => !S.asset(r.asset))) continue;
           play ??= playOf(laid, S.asset);
           const vp = playsOf(S, v, laid.rate);
-          if (samePlay(vp, play) || samePlay(vp, canonOf())) failed.set(rulingId, 'ranges');
+          if (vp.some((x) => samePlay(x, play) || samePlay(x, canonOf()))) failed.set(rulingId, 'ranges');
         }
       };
       checkCandidates(exactBucket);

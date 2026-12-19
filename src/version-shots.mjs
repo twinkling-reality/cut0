@@ -19,6 +19,8 @@ import path from 'node:path';
 import { Refusal } from './refusal.mjs';
 import { parseSubject, rangeUri, readTime, round6 } from './records.mjs';
 import { finalCut } from './final-cut.mjs';
+import { projectFrameRate } from './frame-rate.mjs';
+import { nearestFrame, onGrid, rateOf, seconds } from './time.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
@@ -322,6 +324,24 @@ function createVersionShots(store) {
     const one = rates.size === 1 ? numOf([...rates][0]) : null;
     return one ? { fps: one, from: 'final cut' } : null;
   }
+  // The frame rate of a film, for a cut that gives none of its own, as an exact rate: the newest Final Cut
+  // project read, else the rate most of its version files count in; null when neither says one.
+  const films = new Map();
+  function filmRate(project) {
+    sync();
+    const mark = `${marks.assets}\0${marks.library}\0${revision}`;
+    if (films.get(project)?.mark !== mark) {
+      const own = projectFrameRate(store, project);
+      const counts = new Map();
+      for (const v of own?.source === 'project' ? [] : versions.values()) {
+        const r = v.project === project ? rateOf(v.fps) : null;
+        if (r) counts.set(r.toString(), { rate: r, n: (counts.get(r.toString())?.n ?? 0) + 1 });
+      }
+      const most = [...counts.values()].reduce((m, x) => (!m || x.n > m.n ? x : m), null);
+      films.set(project, { mark, rate: own?.source === 'project' ? own.rate : most?.rate ?? null });
+    }
+    return films.get(project).rate;
+  }
   // Where a version's shots lie in its part, from their rec frames: { placed: true, fps, from,
   // first, last (frames from the part's start), line } or { placed: false, line }, where line says
   // in plain words why rec was not used, or what is odd in it; null when there is nothing to say.
@@ -346,10 +366,14 @@ function createVersionShots(store) {
   // there are none, duration_s is the length the file gives, and refused says in plain words what
   // was wrong when no clip was missing. sounds, beside the ranges and only when the file gives any:
   // where each shot's own sound starts and ends in its clip, null as far as it is not said.
+  // A range lies on its clip's own frames, up to half of one beside what the file says. said, beside the
+  // ranges, is each shot as the file has it, exactly: its in, and an out as far behind it as the shot lasts
+  // in whole frames of the version's rate (its rec, else its in and out). rate is that rate, null with none.
   // state: { project, shots, fps?, fcp? }.
   function cutOf(state) {
     const shots = matched(state);
     const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
+    const rate = rateOf((place.placed ? place.fps : rateFor(state.project, state.fps ?? null, state.fcp?.sequence ?? null)?.fps) ?? null);
     const total = place.placed ? round6((place.last - place.first) / place.fps)
       : shots.length && shots.every(timed) ? round6(shots.reduce((n, s) => n + (s.out - s.in), 0)) : null;
     const none = (refused = null) => ({ ranges: [], duration_s: total, refused });
@@ -364,7 +388,15 @@ function createVersionShots(store) {
         return { uri: r.subject, asset: r.about.asset, in: r.about.in, out: r.about.out };
       });
       const sounds = shots.map((s) => (s.sound_in === undefined && s.sound_out === undefined ? null : { in: s.sound_in ?? null, out: s.sound_out ?? null }));
-      return { ranges, ...(sounds.some(Boolean) ? { sounds } : {}), duration_s: round6(ranges.reduce((n, r) => n + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0)), refused: null };
+      const said = shots.map((s) => {
+        if (!timed(s)) return null;
+        const from = seconds(s.in);
+        const lasts = seconds(s.out).sub(from);
+        const frames = !rate ? null : place.placed ? BigInt(s.rec[1] - s.rec[0]) : nearestFrame(lasts, rate);
+        return { in: from.toString(), out: from.add(frames ? onGrid(frames, rate) : lasts).toString() };
+      });
+      const length = said.reduce((n, r) => (r ? n.add(seconds(r.out).sub(seconds(r.in))) : n), seconds(0));
+      return { ranges, said, rate: rate?.toString() ?? null, ...(sounds.some(Boolean) ? { sounds } : {}), duration_s: round6(length.toNumber()), refused: null };
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       return none(e.problems.map((p) => p.fix).join(' ').slice(0, 600));
@@ -630,7 +662,7 @@ function createVersionShots(store) {
 
   return {
     sync, versions, revision: () => revision,
-    clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, placeOf, cutOf,
+    clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.
     stateOf: (event) => stateAt({ event }),

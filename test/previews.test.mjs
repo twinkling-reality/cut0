@@ -352,6 +352,10 @@ test('a J or an L cut inside a clip plays as the library stores it, and a change
   assert.deepEqual([toneAt(ch2, b.from_s + 2.25), toneAt(ch2, a.from_s + 1.75)], [440, 880]);
 });
 
+// A version that gives no rate of its own plays in the film's, that of the newest Final Cut project read
+// (24000/1001 here): so many seconds, in whole frames of it.
+const inFrames = (s) => Math.round(((Math.round((s * 24000) / 1001) * 1001) / 24000) * 1e6) / 1e6;
+
 test('a version of a part plays its ranges in order: a branch, or the media of a decision\'s option', async () => {
   const maker = agentActor('maker');
   const red = ids['red.mov'];
@@ -359,10 +363,10 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   const b = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'red then blue', rationale: 'two shots', ranges: [{ asset: red, in: 0, out: 1 }, { asset: blue, in: 2, out: '17/5' }] }).id;
   const res = await agentPreview({ project: 'film', recipe: 'range', of: { branch: b } });
   assert.equal(res.status, 200, res.text);
-  assert.equal(res.json.duration_s, 2.4);
+  assert.equal(res.json.duration_s, inFrames(2.4));
   assert.deepEqual(res.json.parts[0].of, { branch: b, in_s: 0, out_s: 2.4 });
   const window = await agentPreview({ project: 'film', recipe: 'range', of: { branch: b, in: 1, out: 2 } });
-  assert.deepEqual(window.json.parts[0].of, { branch: b, in_s: 1, out_s: 2 });
+  assert.deepEqual(window.json.parts[0].of, { branch: b, in_s: inFrames(1), out_s: inFrames(2) });
   await d.previews.idle();
   const file = fileOfPreview(res.json.id);
   assert.deepEqual([await colourAt(file, 0.5), await colourAt(file, 1.5)], ['red', 'blue']);
@@ -375,7 +379,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   }).id;
   const a = await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'A' } });
   assert.equal(a.status, 200, a.text);
-  assert.deepEqual([a.json.duration_s, a.json.parts[0].of], [2, { decision: dec, option: 'A', in_s: 0, out_s: 2 }]);
+  assert.deepEqual([a.json.duration_s, a.json.parts[0].of], [inFrames(2), { decision: dec, option: 'A', in_s: 0, out_s: 2 }]);
   assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { decision: dec, option: 'B' } })).json.id, res.json.id, 'the same as its branch');
   // A range of a sequence in the list plays as the newest read places it: cuts, lanes, L cuts and fades.
   const mixed = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with the cut', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }, { asset: SEQ, in: 2, out: 3 }, { asset: SEQ, in: 5, out: 7 }] }).id;
@@ -392,7 +396,7 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   // Stills and ranges of unknown length cannot be laid end to end: they are left out, and said to be.
   const still = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with a still', rationale: 'x', ranges: [`cut0://asset/${ids['still.jpg']}`, { asset: red, in: 0, out: 1 }] }).id;
   const st = await agentPreview({ project: 'film', recipe: 'range', of: { branch: still } });
-  assert.equal(st.json.duration_s, 1);
+  assert.equal(st.json.duration_s, inFrames(1));
   assert.ok(st.json.not_shown.includes(`range 1, the still ${ids['still.jpg']} with no in and out (left out: give it in and out to show it)`), st.text);
   // A song under a version plays from film times: it is not laid under the preview.
   const sung = d.store.addBranch(maker, 'film', { scene: 'Opening', label: 'with a song', rationale: 'x', ranges: [{ asset: red, in: 0, out: 1 }], song: { asset: blue, song_in: 1, film_in: 0 } }).id;
@@ -407,8 +411,9 @@ test('a version of a part plays its ranges in order: a branch, or the media of a
   const both = await agentPreview({ project: 'film', recipe: 'grid', cells: [{ decision: songOption, option: 'A' }, { decision: songOption, option: 'B' }] });
   assert.ok(both.json.not_shown.includes(`A: the song under it, ${blue} from 2 s (preview the song on its own)`), both.text);
   assert.ok(!both.json.not_shown.some((l) => l.startsWith('B: the song')));
+  // A long version shows its first minute, to the last frame at or before it.
   const long = d.store.addBranch(maker, 'film', { scene: 'Middle', label: 'long', rationale: 'x', ranges: [{ asset: ids['long.mp4'], in: 0, out: 70 }] }).id;
-  assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { branch: long } })).json.duration_s, 60);
+  assert.equal((await agentPreview({ project: 'film', recipe: 'range', of: { branch: long } })).json.duration_s, 59.976583);
   const bad = async (of, status, re) => {
     const r = await agentPreview({ project: 'film', recipe: 'range', of });
     assert.equal(r.status, status, r.text);
@@ -426,7 +431,7 @@ test('an export plays its clips in order, as its file lays them', async () => {
   assert.equal(x.status, 201, x.text);
   const res = await agentPreview({ project: 'film', recipe: 'range', of: { export: x.json.id } });
   assert.equal(res.status, 200, res.text);
-  assert.deepEqual([res.json.duration_s, res.json.parts[0].of], [2, { export: x.json.id, in_s: 0, out_s: 2 }]);
+  assert.deepEqual([res.json.duration_s, res.json.parts[0].of], [inFrames(2), { export: x.json.id, in_s: 0, out_s: inFrames(2) }]);
   await d.previews.idle();
   const file = fileOfPreview(res.json.id);
   assert.deepEqual([await colourAt(file, 0.5), await colourAt(file, 1.5)], ['red', 'blue']);
