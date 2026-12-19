@@ -46,10 +46,10 @@ before(async () => {
 after(async () => { await m?.stop(); });
 
 test('a chat that made versions is named by its work, with what it made newest first', async () => {
-  d.store.joinRole({ role: 'Pacing', lane: 'lane-pacing', source: 'mint', title: 'Lengths and breaths', project: FILM });
+  d.store.joinRole({ role: 'Pacing', lane: 'lane-pacing', source: 'mint', title: 'Long shots and short', project: FILM });
   const one = await m.version('Market', 'Faces first', [['boat', 0, 2], ['gull', 1, 3]]);
   const two = await m.version('Market', 'Short ending', [['net', 0, 2]], { held: 'Which song ends it?' });
-  const c = named(read(), 'Lengths and breaths');
+  const c = named(read(), 'Long shots and short');
   assert.ok(c, JSON.stringify(read().chats));
   assert.deepEqual(c.made.map((x) => [x.kind, x.id, x.place, x.text]).sort(), [['question', two, 'Market', 'Which song ends it?'], ['version', one, 'Market', 'Faces first'], ['version', two, 'Market', 'Short ending']].sort());
   assert.ok(c.made[0].time >= c.made.at(-1).time);
@@ -58,12 +58,12 @@ test('a chat that made versions is named by its work, with what it made newest f
 });
 
 test('whose question it is: by its lane, also of a chat that has been quiet for days', async () => {
-  const held = named(read(), 'Lengths and breaths').made.find((x) => x.kind === 'question').id;
+  const held = named(read(), 'Long shots and short').made.find((x) => x.kind === 'question').id;
   const quiet = await connect();
   const r = await tool(d, quiet.token, 'propose', { project: FILM, decisions: [{ choice: 'evening.order', scene: m.S[FILM].Evening, question: 'Lamp or rope first?', options: [{ id: 'A', label: 'Lamp' }, { id: 'B', label: 'Rope' }] }] });
   const q = r.json.records.decisions?.[0] ?? Object.values(r.json.records).flat()[0];
   const now = read([held, q, 'd999999999']);
-  assert.equal(now.chats.find((c) => c.id === now.asked[held])?.name, 'Lengths and breaths');
+  assert.equal(now.chats.find((c) => c.id === now.asked[held])?.name, 'Long shots and short');
   assert.equal(now.chats.find((c) => c.id === now.asked[q])?.name, quiet.number);
   assert.ok(!('d999999999' in now.asked));
   // Three days on nobody has worked, and whose question it is still stands.
