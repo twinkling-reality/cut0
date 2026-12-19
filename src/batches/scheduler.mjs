@@ -69,7 +69,7 @@ export function createBatches({
       let stopAt = null;
       if (input.stop_at !== undefined && input.stop_at !== null) {
         if (!isStr(input.stop_at) || input.stop_at.length > 64 || !ISO_TS.test(input.stop_at.trim()) || !Number.isFinite(Date.parse(input.stop_at.trim()))) {
-          fail('stop_at', 'stop_at must be an ISO 8601 timestamp, e.g. "2026-12-17T07:00:00Z".');
+          fail('stop_at', 'stop_at must be an ISO 8601 timestamp, e.g. "2026-03-17T07:00:00Z".');
         }
         if (Date.parse(input.stop_at.trim()) <= now()) {
           fail('stop_at', 'stop_at must be a future ISO 8601 timestamp.');

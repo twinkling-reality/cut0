@@ -128,7 +128,7 @@ const referenceSchema = {
   },
   additionalProperties: false,
 };
-const versionDateSchema = { type: ['string', 'null'], maxLength: 40, description: 'ISO date ("2026-12-16") or ISO-8601 timestamp when this version was cut' };
+const versionDateSchema = { type: ['string', 'null'], maxLength: 40, description: 'ISO date ("2026-03-16") or ISO-8601 timestamp when this version was cut' };
 const versionVerdictSchema = {
   anyOf: [
     { type: 'string', minLength: 1, maxLength: 2000 },

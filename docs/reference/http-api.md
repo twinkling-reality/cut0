@@ -317,19 +317,19 @@ followed, what the board needs to show it in one read. 422 (`session`) for an id
 
 ```json
 {
-  "time": "2026-12-16T14:02:10.000Z",
+  "time": "2026-03-16T14:02:10.000Z",
   "session": "5f5f5f5f-0000-4000-8000-00000000005f",
   "folder": "-synthetic-work-alpha", "on": true, "project": "film", "full_text": false,
   "lanes": [
     { "lane": "claude-code:5f5f5f5f", "agent": null, "title": null, "type": null, "finished": null,
-      "steps": 5, "first": "2026-12-16T13:01:02.000Z", "last": "2026-12-16T13:58:40.000Z",
-      "line": "Trim the drive", "in_flight": [{ "tool": "Bash", "line": "Render the cut", "since": "2026-12-16T14:01:55.000Z" }] },
+      "steps": 5, "first": "2026-03-16T13:01:02.000Z", "last": "2026-03-16T13:58:40.000Z",
+      "line": "Trim the drive", "in_flight": [{ "tool": "Bash", "line": "Render the cut", "since": "2026-03-16T14:01:55.000Z" }] },
     { "lane": "claude-code:5f5f5f5f.fa11fa11", "agent": "fa11fa11fa11fa11", "title": "Find the cuts", "type": "Explore",
-      "finished": false, "steps": 1, "first": "2026-12-16T13:20:00.000Z", "last": "2026-12-16T13:20:00.000Z",
+      "finished": false, "steps": 1, "first": "2026-03-16T13:20:00.000Z", "last": "2026-03-16T13:20:00.000Z",
       "line": "Listed files matching \"src/**\"", "in_flight": [] }
   ],
   "plan": {
-    "time": "2026-12-16T13:58:40.000Z", "intro": "Cutting the reel",
+    "time": "2026-03-16T13:58:40.000Z", "intro": "Cutting the reel",
     "items": [
       { "text": "Lay out the scenes", "status": "completed" },
       { "text": null, "status": "completed" },

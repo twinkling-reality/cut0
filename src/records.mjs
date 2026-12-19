@@ -545,18 +545,19 @@ export function validateClaim(input, i = 0) {
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
+// Version date: ISO date ("2026-03-16") or ISO-8601 timestamp ("2026-03-16T14:30:00Z").
 export function checkVersionDate(value, field = 'date', { allowNull = false } = {}) {
   if (value === null) {
     if (allowNull) return null;
-    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-03-16" or timestamp like "2026-03-16T14:30:00Z".` });
   }
   if (typeof value !== 'string' || value.length > 40) {
-    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-03-16" or timestamp like "2026-03-16T14:30:00Z".` });
   }
   const clean = value.trim();
   const m = ISO_DATE_RE.exec(clean);
   if (!m) {
-    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-12-16" or timestamp like "2026-12-16T14:30:00Z".` });
+    throw new Refusal({ field, fix: `${field} is an ISO date like "2026-03-16" or timestamp like "2026-03-16T14:30:00Z".` });
   }
   const y = Number(m[1]);
   const mo = Number(m[2]);

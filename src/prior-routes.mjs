@@ -57,7 +57,7 @@ export function priorRouteChange(store, who, project, input, { partLookup = null
   const droppedAtOf = (v) => {
     if (v === undefined || v === null) return undefined;
     if (!isStr(v) || v.length > 64 || !ISO.test(v.trim())) {
-      fail('dropped_at', 'dropped_at is a date or ISO 8601 timestamp up to 64 characters, e.g. "2026-12-15" or "2026-12-15T14:10:00Z".');
+      fail('dropped_at', 'dropped_at is a date or ISO 8601 timestamp up to 64 characters, e.g. "2026-03-15" or "2026-03-15T14:10:00Z".');
     }
     return v.trim();
   };

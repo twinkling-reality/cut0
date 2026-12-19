@@ -72,7 +72,7 @@ function activityQuery(q) {
   for (const k of ['since', 'until']) {
     const v = q.get(k);
     if (v === null) continue;
-    if (!Number.isFinite(Date.parse(v))) bad(k, `${k} is a time, e.g. 2026-12-14T09:00:00Z.`);
+    if (!Number.isFinite(Date.parse(v))) bad(k, `${k} is a time, e.g. 2026-03-14T09:00:00Z.`);
     out[k] = new Date(Date.parse(v)).toISOString();
   }
   const record = q.get('record');

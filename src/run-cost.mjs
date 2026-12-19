@@ -9,6 +9,7 @@ import { USUAL_AGENT } from './agent-program.mjs';
 export const COST_SETTING = 'run.cost_max_usd';
 export const COST_RANGE = Object.freeze({ min: 1, max: 100 });
 // The limit of a run, its plan and its change together, while the owner has set none. It is a choice and
+// no measurement: no real run was measured when it was made. It is a fifth of what a whole
 // batch may spend unless told otherwise (DEFAULT_BATCH_LIMITS.max_cost_usd, 25). The owner sets their own
 // from what their runs really cost, which costsOf gives.
 export const DEFAULT_COST_MAX_USD = 5;
