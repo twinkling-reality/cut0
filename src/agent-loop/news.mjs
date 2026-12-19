@@ -14,7 +14,9 @@ import { reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED } from '../learning.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
+// The most decisions one look gathers, and the most reports: the next look goes on from there.
 const MOST_READ = 400;
+const MOST_REPORTS = 50;
 // A rule's words and the check that measures it are written side by side in one press.
 const BESIDE = 8;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -31,11 +33,14 @@ export function createNews({ store, graph, carries }) {
   const { plain, quoted } = safeWords(carries);
   const db = store.db;
   const q = {
-    owner: db.prepare("SELECT id, time, kind, project, ref, class, payload FROM events WHERE actor_type = 'owner' AND id > ? AND id <= ? ORDER BY id LIMIT ?"),
+    // What is told of this film, and the rulings of other films that may reach it.
+    owner: db.prepare(`SELECT id, time, kind, project, ref, class, payload FROM events WHERE actor_type = 'owner' AND id > ? AND id <= ?
+      AND (kind IN ('precedent', 'check', 'lift') OR (project = ? AND kind IN ('override', 'verdict', 'version_state', 'version_hold', 'agent_ask', 'answer', 'comment', 'owner_words', 'scene_work', 'project_premise', 'scene')))
+      ORDER BY id`),
     any: db.prepare("SELECT id FROM events WHERE actor_type = 'owner' AND id > ? LIMIT 1"),
     reported: db.prepare("SELECT id, event, time, project, class FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? AND event <= ? ORDER BY event LIMIT ?"),
     reportedAny: db.prepare("SELECT 1 FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? LIMIT 1"),
-    passed: db.prepare("SELECT a.event, a.time, a.data, p.id AS post, p.title FROM answers a JOIN posts p ON p.id = a.post WHERE p.lane = ? AND p.project = ? AND a.author = 'relayed' AND a.event > ? AND a.event <= ? ORDER BY a.event LIMIT 50"),
+    passed: db.prepare("SELECT a.event, a.time, a.data, p.id AS post, p.title FROM answers a JOIN posts p ON p.id = a.post WHERE p.lane = ? AND p.project = ? AND a.author = 'relayed' AND a.event > ? AND a.event <= ? ORDER BY a.event LIMIT ?"),
     check: db.prepare('SELECT * FROM checks WHERE id = ?'),
     claim: db.prepare('SELECT author, class FROM claims WHERE id = ?'),
     note: db.prepare('SELECT * FROM owner_words WHERE id = ?'),
@@ -84,21 +89,28 @@ export function createNews({ store, graph, carries }) {
   }
   const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
 
-  function since({ project, lane, after, upto, scope = null, scene = null, short = false }) {
+  // Everything decided in (after, upto] that concerns the lane on this film: { items, read }, each item
+  // { ref, event, from, also, group, text }, the ones that matter most first. from: the first event it is
+  // holds. heard: whether this agent was told of an event after its place, which is then left out. short:
+  function since({ project, lane, after, upto, scope = null, scene = null, short = false, heard = () => false }) {
     const reader = graph.reader();
     const say = names(project, reader);
     const items = [];
-    const counts = { confirmed: 0, rejected: 0, parts: 0, claimsAt: null, partsAt: null };
-    const rows = q.owner.all(after, upto, MOST_READ + 1);
-    const more = rows.length > MOST_READ;
+    const counts = { confirmed: 0, rejected: 0, parts: 0, claimsAt: null, partsAt: null, claimsFrom: null, partsFrom: null };
+    const knew = (event) => event <= after || heard(event);
     // Whether a part is one this lane works on, or one around it.
     const near = scope?.scenes ? new Set([...scope.scenes, ...(scope.scene ? store.scenesAround?.(project, scope.scene) ?? [] : [])]) : null;
     const mine = (id) => !near || !id || id === FILM || near.has(id);
-    const add = (group, ref, event, text) => items.push({ group, ref, event, text });
+    let fresh = 0;
+    const add = (group, ref, event, text, from = event) => { const known = heard(event); if (!known) fresh++; items.push({ group, ref, event, from, also: [], known, text }); };
     const rulesTold = new Map(); // a rule's words: the event that wrote them
     let openAsks = null;
 
-    for (const e of rows.slice(0, MOST_READ)) {
+    let read = upto;
+    let last = after;
+    for (const e of q.owner.iterate(after, upto, project)) {
+      if (fresh >= MOST_READ) { read = last; break; }
+      last = e.id;
       const p = parse(e.payload) ?? {};
       const at = `${clock(e.time)}: the owner`;
       const here = e.project === project;
@@ -108,7 +120,7 @@ export function createNews({ store, graph, carries }) {
           if (!t || !reader.seen(t.project, t.class) || !['standing', 'open'].includes(t.status)) break;
           if (!here && !((t.level ?? 'work') !== 'work' && reaches(db, project, { ...t, project: t.project }))) break;
           // One that takes back only what was never told says nothing.
-          if (t.kind === 'reversal' && t.supersedes.every((id) => Number(id.slice(1)) > after)) break;
+          if (t.kind === 'reversal' && t.supersedes.every((id) => !knew(Number(id.slice(1))))) break;
           const [group, what] = ruling(t, say);
           if (!mine(t.scene) || (short && !['rule', 'no'].includes(group))) break;
           add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`);
@@ -122,7 +134,7 @@ export function createNews({ store, graph, carries }) {
           const kept = c.measure === KEPT;
           const locked = c.measure === LOCKED;
           const gone = p.retire !== undefined;
-          if (gone ? c.event > after : c.status !== 'standing') break;
+          if (gone ? !knew(c.event) : c.status !== 'standing') break;
           const text = d.text && (d.words_class !== 'P' || reader.seen(c.project, 'P')) ? saying(d.text) : '';
           if (kept || locked) {
             if (!here || !mine(d.scene)) break;
@@ -136,13 +148,13 @@ export function createNews({ store, graph, carries }) {
           if (from && !reader.seen(from.project, from.class)) break;
           const beside = items.find((x) => x.group === 'rule' && Math.abs(e.id - x.event) <= BESIDE && (gone ? / took back /.test(x.text) : true)
             && (gone || (from && x.ref === from.id) || (d.text && rulesTold.get(plain(d.text).toLowerCase()) === x.event)));
-          if (beside) { if (!gone && !beside.text.toLowerCase().includes(`"${says.toLowerCase()}"`)) beside.text += ` cut0 measures it as: ${says}.`; break; }
+          if (beside) { beside.also.push({ ref: c.id, event: e.id }); if (!gone && !beside.text.toLowerCase().includes(`"${says.toLowerCase()}"`)) beside.text += ` cut0 measures it as: ${says}.`; break; }
           add('rule', c.id, e.id, gone ? `${c.id}, ${at} dropped a rule: ${says}.` : `${c.id}, ${at} set a rule cut0 measures${reachOf(c.level)}: ${says}.${text}`);
           break;
         }
         case 'lift': {
           const t = p.declined ? null : store.getPrecedent(p.precedent);
-          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || t.event > after || !reaches(db, project, t)) break;
+          if (!t || !reader.seen(t.project, t.class) || t.status !== 'standing' || !knew(t.event) || !reaches(db, project, t)) break;
           add('rule', t.id, e.id, `${t.id}, ${at} made an earlier ruling reach further${reachOf(p.level)}.${wordsOf(t)}`);
           break;
         }
@@ -156,7 +168,7 @@ export function createNews({ store, graph, carries }) {
             if (b && reader.seen(b.project, e.class) && mine(b.scene)) add('verdict', b.id, e.id, `${b.id}, ${at} marked ${say.version(b.id)}, as ${quoted(p.verdict, 40)}.${saying(p.note)}`);
           } else {
             const c = q.claim.get(e.ref);
-            if (c?.author === lane && reader.seen(project, e.class)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; }
+            if (c?.author === lane && reader.seen(project, e.class)) { counts[p.verdict === 'rejected' || p.verdict === 'reject' ? 'rejected' : 'confirmed']++; counts.claimsAt = e; counts.claimsFrom ??= e.id; }
           }
           break;
         case 'version_state': {
@@ -175,7 +187,7 @@ export function createNews({ store, graph, carries }) {
         case 'agent_ask': {
           if (!here || short) break;
           if (p.take_back) {
-            if (Number(String(p.take_back).slice(1)) <= after && (!p.lane || p.lane === lane)) add('ask', p.take_back, e.id, `${p.take_back}, ${at} took this ask back.`);
+            if (knew(Number(String(p.take_back).slice(1))) && (!p.lane || p.lane === lane)) add('ask', p.take_back, e.id, `${p.take_back}, ${at} took this ask back.`);
             break;
           }
           openAsks ??= new Map(graph.openAsks(project, { lane, scene }).map((a) => [a.id, a]));
@@ -205,19 +217,20 @@ export function createNews({ store, graph, carries }) {
           if (here && !short && reader.seen(project, e.class) && p.premise) add('other', project, e.id, `${clock(e.time)}: the owner set what the film is about.${saying(p.premise)}`);
           break;
         case 'scene':
-          if (here && !short) { counts.parts++; counts.partsAt = e; }
+          if (here && !short) { counts.parts++; counts.partsAt = e; counts.partsFrom ??= e.id; }
           break;
         default:
       }
     }
     if (counts.claimsAt) {
       const { confirmed, rejected, claimsAt: e } = counts;
-      add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`);
+      add('verdict', e.ref, e.id, `${clock(e.time)}: the owner looked at ${plural(confirmed + rejected, 'claim')} of yours${rejected ? ` and turned down ${rejected}` : ''}.`, counts.claimsFrom);
     }
-    if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`);
+    if (counts.partsAt) add('other', project, counts.partsAt.id, `${clock(counts.partsAt.time)}: the owner changed the parts of the film${counts.parts > 1 ? ` ${counts.parts} times` : ''}: cut0://story/${project} has them as they are.`, counts.partsFrom);
 
     // What agents reported the owner said, never as the owner's own act.
-    for (const r of q.reported.all(project, after, upto, 50)) {
+    const some = (rows) => { if (rows.length > MOST_REPORTS) { rows.pop(); read = rows.at(-1).event; } return rows; };
+    for (const r of some(q.reported.all(project, after, read, MOST_REPORTS + 1))) {
       const t = reader.seen(r.project, r.class) ? store.getPrecedent(r.id) : null;
       if (!t || t.relayed_by === lane || !['standing', 'open'].includes(t.status) || !mine(t.scene)) continue;
       const [group, what] = ruling(t, say);
@@ -225,14 +238,14 @@ export function createNews({ store, graph, carries }) {
       add('reported', t.id, r.event, `${t.id}, ${clock(t.time)}: the agent ${plain(t.relayed_by ?? 'of another chat')} reports that the owner ${what}. Its report${t.words ? ` reads ${quoted(t.words.text)}` : ' gives no words'}; the owner has not confirmed it on the board.`);
     }
     if (!short) {
-      for (const r of q.passed.all(lane, project, after, upto)) {
+      for (const r of some(q.passed.all(lane, project, after, read, MOST_REPORTS + 1))) {
         const p = parse(r.data) ?? {};
         if (p.relayed_by === lane) continue;
         add('reported', r.post, r.event, `${r.post}, ${clock(r.time)}: the agent ${plain(p.relayed_by ?? 'of another chat')} reports an answer of the owner's to your post${p.option !== undefined ? `, option ${plain(p.option)}` : ''}${p.text ? `, as ${quoted(p.text)}` : ''}; the owner has not confirmed it on the board.`);
       }
     }
     items.sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group) || b.event - a.event);
-    return { items, more };
+    return { items: items.filter((x) => !x.known), read };
   }
 
   // An open ask of the owner's, with how it is answered.

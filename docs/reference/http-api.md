@@ -66,11 +66,12 @@ words are what the same token gets through the other tools, and no more.
 | Tool | Arguments | Its words |
 | --- | --- | --- |
 | `session_brief` | `session`, `helper?`, `again?` | The brief at the start of a session or of a helper. `again`: a session that goes on, so only what is new. |
-| `turn_news` | `session`, `helper?`, `wait?` | What the owner decided since this session last heard. `wait`: hold the call until a decision of the owner's is to wake the chat, where [`chat_wakes`](owner-actions.md) is on; `again: true` says to ask once more. |
+| `turn_news` | `session`, `helper?`, `wait?` | What the owner decided since this session last heard. `wait`: hold the call until a decision of the owner's is to wake the chat, where [`chat_wakes`](owner-actions.md) is on. `again: true` says to ask once more, `spent: true` that the day's number is used up, `off: true` that it is off or the token has ended. |
 | `version_faults` | `session`, `helper?`, `cwd?`, `files?`, `at?`, or `version?` | What is wrong with the versions of `files`, and with those this session saved. `at`: `step` or `end`; without it, all of it. |
 
 Once the words are in front of the model, send `turn_news {heard: <the answer's heard>}`. What was never
-said to be heard is told again. These calls have a budget of their own beside the lane's, five times its
+said to be heard is told again; to another `step` of the same session only after five seconds, as several
+tools may end together. What has no room in one answer comes with the next ones. These calls have a budget of their own beside the lane's, five times its
 calls a minute, and one that says nothing leaves no line in the activity log.
 
 ## The owner's session

@@ -33,6 +33,10 @@ const SETTLE_MS = 15000;
 const MOST_FILES = 8;
 const MOST_VERSIONS = 5;
 const MOST_HELD = 500;
+// How long what one step was handed is not handed to another that ends beside it, unless it was printed
+// and is told: tools that run at the same time end together.
+const HANDED_MS = 5000;
+const BRIEF = 'brief';
 const QUIET = Object.freeze({ text: '' });
 const SAME = { missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -48,7 +52,7 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, timing: { stepMs = SETTLE_MS, ...waits } = {}, now = () => Date.now() }) {
+export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, quoted, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
@@ -87,11 +91,20 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
   // ---------- heard once it was printed ----------
 
   const held = new Map();
-  function answer(w, text, heard, more = {}) {
+  // gave: what is in it, by the names below, for the steps that end beside this one.
+  function answer(w, text, heard, gave = []) {
     const id = randomUUID();
-    held.set(id, { lane: w.lane, heard });
+    held.set(id, { lane: w.lane, agent: w.agent, at: now(), gave, heard });
     if (held.size > MOST_HELD) held.delete(held.keys().next().value);
-    return { text: clean(text), heard: id, ...more };
+    return { text: clean(text), heard: id };
+  }
+  const itemName = (x) => `e${x.event}`;
+  const stateName = (branch, state) => `${branch}@${state}`;
+  // What an agent was handed a moment ago and has not said it printed.
+  function handed(w) {
+    const out = new Set();
+    for (const h of held.values()) if (h.lane === w.lane && h.agent === w.agent && now() - h.at < handedMs) for (const x of h.gave) out.add(x);
+    return out;
   }
   function settle(lane, id) {
     const h = held.get(id);
@@ -104,38 +117,51 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
   // ---------- the three answers ----------
 
   const film = (w) => `the film ${w.project}, titled ${quoted(store.getProject(w.project).title, MOST_TITLE)}`;
-  const refs = (items) => items.map(({ ref, event }) => ({ ref, event }));
+  const NONE = new Set();
+  const look = (w) => news.since({
+    project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene, short: !!w.helper, heard: (event) => told.knows(w.lane, w.agent, event),
+  });
+  // Where an agent goes on from: what was read, but nothing that is still to be told.
+  const placeAfter = (read, untold) => untold.reduce((n, x) => Math.min(n, x.from - 1), read);
 
-  function newsOf(w, { items, more }, how) {
+  // gave: what another step of the same moment was handed. It is left to that one, and not yet told.
+  function newsOf(w, { items: all, read }, how, gave = NONE) {
+    const items = all.filter((x) => !gave.has(itemName(x)));
+    if (!items.length) return { text: '', upto: placeAfter(read, all), gave: [], said: () => {} };
     const { lines, left } = fitting(items.map((x) => `- ${x.text}`), MOST_NEWS);
+    const more = read < w.head;
     const rest = left || more ? [`${more ? 'More' : `${left} more`} ${left === 1 && !more ? 'is' : 'are'} in board_inbox and at cut0://precedents/${w.project}.`] : [];
     const head = `From cut0, which keeps the record of ${film(w)}. Decided since ${w.helper ? 'this helper started' : 'this chat last heard'}:`;
-    const said = refs(items.slice(0, lines.length));
-    return { text: [head, ...lines, ...rest].join('\n'), said: () => told.said(w.lane, w.agent, said, how) };
+    const given = items.slice(0, lines.length);
+    return {
+      text: [head, ...lines, ...rest].join('\n'), upto: placeAfter(read, all.filter((x) => !given.includes(x))), gave: given.map(itemName),
+      said: () => told.said(w.lane, w.agent, given.flatMap(({ ref, event, also }) => [{ ref, event }, ...also]), how),
+    };
   }
-  function decided(w, how, { settled = false } = {}) {
+  function decided(w, how, { settled = false, gave } = {}) {
     if (!news.any(w.project, w.upto)) return null;
     if (settled && now() - Date.parse(newest.get()?.time ?? 0) < stepMs) return null;
-    const got = news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene, short: !!w.helper });
-    return got.items.length ? newsOf(w, got, how) : { text: '', said: () => {} };
+    return newsOf(w, look(w), how, gave);
   }
 
   function briefOf(w) {
-    const fresh = w.helper || !news.any(w.project, w.upto) ? [] : news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene }).items;
+    const { items: fresh, read } = w.helper || !news.any(w.project, w.upto) ? { items: [], read: w.head } : look(w);
     const b = brief.of({ project: w.project, lane: w.lane, scene: w.scene, scope: w.scope, helper: !!w.helper, fresh });
-    return { text: b.text, heard: () => { move(w, { upto: w.head, briefed: true }); told.said(w.lane, w.agent, b.told, 'start'); } };
+    return { text: b.text, heard: () => { move(w, { upto: placeAfter(read, b.left), briefed: true }); told.said(w.lane, w.agent, b.told, 'start'); } };
   }
   const briefFor = (w) => { const b = briefOf(w); return answer(w, b.text, b.heard); };
 
   // The versions looked at, as lines, and what has then been heard. end: the turn is ending.
   const before = new Map(); // an agent and a version: what it was last told of it
-  function checked(w, branches, { end = false, asked = false } = {}) {
+  function checked(w, branches, { end = false, asked = false, gave = NONE } = {}) {
     const blocks = [];
     const heard = [];
+    const given = [];
     let room = MOST_FAULTS;
     for (const id of branches) {
       const r = faults.of(w.project, id, { end: end || asked });
-      if (!r) continue;
+      if (!r || gave.has(stateName(id, r.state))) continue;
+      given.push(stateName(id, r.state));
       const had = told.toldOf(w.lane, w.agent, id, r.state);
       const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
       const key = `${w.lane}\0${w.agent}\0${id}`;
@@ -161,7 +187,7 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
         ...(same.length ? [`${fresh.length ? '- ' : ''}Still as it was: ${listed(same.map((f) => SAME[f.key] ?? f.key))}.`] : []),
       ].join('\n'));
     }
-    return { text: blocks.join('\n'), heard: () => { for (const f of heard) f(); } };
+    return { text: blocks.join('\n'), gave: given, heard: () => { for (const f of heard) f(); } };
   }
 
   function ofItsTurn(w, cwd) {
@@ -209,8 +235,8 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
       if (w.session && !w.briefed) return briefFor(w);
       const n = decided(w, w.session ? 'turn' : 'asked');
       if (!n) return QUIET;
-      if (!n.text) { move(w, { upto: w.head }); return QUIET; }
-      return answer(w, n.text, () => { move(w, { upto: w.head }); n.said(); });
+      if (!n.text) { move(w, { upto: n.upto }); return QUIET; }
+      return answer(w, n.text, () => { move(w, { upto: n.upto }); n.said(); }, n.gave);
     },
 
     // What is wrong with a version. With files (and at left out), each as it stands now; at "step",
@@ -239,10 +265,12 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
         return answer(w, none ? (a.version ? `The film ${w.project} has no version ${a.version} that this key may read.` : 'cut0 has no version from that file: it holds none, or it is in no folder cut0 follows for this film. The owner turns a folder on in cut0.') : join(...wrong, c.text), c.heard);
       }
       // A chat cut0 was joined to while it ran, and a helper nobody briefed: what it starts with, now.
-      if (w.session && !w.briefed) {
+      const gave = handed(w);
+      const briefed = w.briefed || gave.has(BRIEF);
+      if (w.session && !briefed) {
         const b = briefOf(w);
-        const c = checked(w, named);
-        return answer(w, join(b.text, ...wrong, c.text), () => { b.heard(); c.heard(); });
+        const c = checked(w, named, { gave });
+        return answer(w, join(b.text, ...wrong, c.text), () => { b.heard(); c.heard(); }, [BRIEF, ...c.gave]);
       }
       if (a.at === 'end') {
         works(w, a.cwd, named);
@@ -253,15 +281,16 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
       works(w, a.cwd, named);
       const since = mine(w, follows?.changedSince?.(w.project, w.saves, a.cwd) ?? []);
       const alone = !beside(w, a.cwd);
-      const waits = since.find((v) => !alone && !writers.has(v.branch) && now() - Date.parse(v.time) < UNNAMED_MS);
+      const waits = since.find((v) => gave.has(stateName(v.branch, v.state)) || (!alone && !writers.has(v.branch) && now() - Date.parse(v.time) < UNNAMED_MS));
       const changed = waits ? since.filter((v) => v.state < waits.state) : since;
       for (const v of changed) if (!named.includes(v.branch) && !told.toldOf(w.lane, w.agent, v.branch, v.state).chat) named.push(v.branch);
       const saves = changed.reduce((n, v) => Math.max(n, v.state), w.saves);
-      const c = checked(w, named.slice(-MOST_VERSIONS));
-      const n = decided(w, 'step', { settled: true });
+      const c = checked(w, named.slice(-MOST_VERSIONS), { gave });
+      // The brief says it all: the step that was handed it tells it.
+      const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
       const out = join(...wrong, c.text, n?.text);
-      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? w.head : w.upto, saves }); n?.said(); c.heard(); };
-      if (out) return answer(w, out, heard);
+      const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); c.heard(); };
+      if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
       if (n || saves > w.saves) store.atomic(heard);
       return QUIET;
     },
@@ -280,12 +309,22 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
 
   async function waitFor(ctx, a) {
     if (!a.session) throw new Refusal({ field: 'session', fix: 'say which session waits.' });
-    const look = () => { const w = who(ctx, { session: a.session }); return w && news.any(w.project, w.upto) ? news.since({ project: w.project, lane: w.lane, after: w.upto, upto: w.head, scope: w.scope, scene: w.scene }).items : []; };
-    const r = await wakes.wait(ctx.lane, a.session, { look, spent: () => told.wakesSince(ctx.lane, wakes.day()) });
-    if (!r.items) return { text: '', ...r };
-    const w = who(ctx, { session: a.session });
-    const n = newsOf(w, { items: r.items, more: false }, 'woken');
-    return answer(w, n.text, () => { move(w, { upto: w.head }); n.said(); });
+    const { lane } = ctx;
+    const alive = () => ctx.key === undefined || store.keyHolds(ctx.key);
+    const r = await wakes.wait(lane, a.session, {
+      alive,
+      look() {
+        const w = who(ctx, { session: a.session });
+        return { w, after: w ? told.newestOf(lane, w.agent) : 0, ...(w && news.any(w.project, w.upto) ? look(w) : { items: [] }) };
+      },
+      spent: () => told.wakesSince(lane, wakes.day()),
+      take: (most) => told.wake(lane, wakes.day(), most),
+    });
+    if (!r.news) return { text: '', ...r };
+    if (!alive()) return { text: '', off: true };
+    const { w } = r.news;
+    const n = newsOf(w, r.news, 'woken');
+    return answer(w, n.text, () => { move(w, { upto: n.upto }); n.said(); }, n.gave);
   }
 
   // ---------- for the owner: who heard what ----------

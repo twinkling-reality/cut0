@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS loop_told (n INTEGER PRIMARY KEY, lane TEXT NOT NULL,
 CREATE INDEX IF NOT EXISTS loop_told_event ON loop_told (event);
 CREATE INDEX IF NOT EXISTS loop_told_lane ON loop_told (lane, time);
 CREATE TABLE IF NOT EXISTS loop_saves (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, agent TEXT NOT NULL, branch TEXT NOT NULL, state INTEGER NOT NULL, said TEXT NOT NULL, time TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS loop_saves_state ON loop_saves (branch, state);`);
+CREATE INDEX IF NOT EXISTS loop_saves_state ON loop_saves (branch, state);
+CREATE TABLE IF NOT EXISTS loop_wakes (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, time TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS loop_wakes_lane ON loop_wakes (lane, time);`);
   ready.add(db);
 }
 
@@ -36,14 +38,18 @@ export function createTold({ db, now = () => Date.now() }) {
     place: db.prepare('SELECT upto, saves, began, briefed, time FROM loop_places WHERE lane = ? AND agent = ?'),
     newest: db.prepare('SELECT max(upto) AS upto, max(time) AS time FROM loop_places WHERE lane = ?'),
     put: db.prepare(`INSERT INTO loop_places (lane, agent, upto, saves, began, briefed, time) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (lane, agent) DO UPDATE SET upto = excluded.upto, saves = excluded.saves, briefed = coalesce(excluded.briefed, briefed), time = excluded.time`),
+      ON CONFLICT (lane, agent) DO UPDATE SET upto = max(upto, excluded.upto), saves = max(saves, excluded.saves), briefed = coalesce(excluded.briefed, briefed), time = excluded.time`),
     places: db.prepare('SELECT count(*) AS n FROM loop_places'),
     oldPlaces: db.prepare('DELETE FROM loop_places WHERE (lane, agent) IN (SELECT lane, agent FROM loop_places ORDER BY time LIMIT ?)'),
     say: db.prepare('INSERT INTO loop_told (lane, agent, ref, event, how, time) VALUES (?, ?, ?, ?, ?, ?)'),
     trimTold: db.prepare('DELETE FROM loop_told WHERE n <= (SELECT max(n) FROM loop_told) - ?'),
     ofEvent: db.prepare('SELECT lane, agent, how, min(time) AS time FROM loop_told WHERE event = ? GROUP BY lane, agent ORDER BY time, lane'),
     lastOf: db.prepare('SELECT max(time) AS time FROM loop_told WHERE lane = ?'),
-    waked: db.prepare("SELECT count(DISTINCT time) AS n FROM loop_told WHERE lane = ? AND how = 'woken' AND time >= ?"),
+    knows: db.prepare('SELECT 1 FROM loop_told WHERE event = ? AND lane = ? AND agent = ? LIMIT 1'),
+    newestOf: db.prepare('SELECT max(event) AS event FROM loop_told WHERE lane = ? AND agent = ?'),
+    wake: db.prepare('INSERT INTO loop_wakes (lane, time) VALUES (?, ?)'),
+    waked: db.prepare('SELECT count(*) AS n FROM loop_wakes WHERE lane = ? AND time >= ?'),
+    trimWakes: db.prepare('DELETE FROM loop_wakes WHERE n <= (SELECT max(n) FROM loop_wakes) - ?'),
     save: db.prepare('INSERT INTO loop_saves (lane, agent, branch, state, said, time) VALUES (?, ?, ?, ?, ?, ?)'),
     saves: db.prepare('SELECT lane, agent, said FROM loop_saves WHERE branch = ? AND state = ?'),
     trimSaves: db.prepare('DELETE FROM loop_saves WHERE n <= (SELECT max(n) FROM loop_saves) - ?'),
@@ -57,6 +63,8 @@ export function createTold({ db, now = () => Date.now() }) {
     chatPlace: (lane) => q.newest.get(lane)?.upto ?? null,
     // When one last got an answer by itself, or null.
     lastPlace: (lane) => q.newest.get(lane)?.time ?? null,
+    // How far an agent has heard, never back from where it was. upto: of the owner's decisions; saves: of
+    // the versions saved; began: where the log stood when it was first heard from.
     put(lane, agent, { upto, saves, began, briefed = false }) {
       q.put.run(lane, agent, upto, saves, began, briefed ? iso() : null, iso());
       if (++puts % 200 === 0 && q.places.get().n > MOST_PLACES) q.oldPlaces.run(MOST_PLACES / 10);
@@ -72,7 +80,18 @@ export function createTold({ db, now = () => Date.now() }) {
     // The agents one decision was put in front of, the first first: [{ lane, agent, how, time }].
     heardBy: (event) => q.ofEvent.all(event).map((r) => ({ lane: r.lane, helper: r.agent.includes('/'), how: r.how, time: r.time })),
     lastSaid: (lane) => q.lastOf.get(lane)?.time ?? null,
+    // Whether an agent was told of an event in words, and the newest it was told of, or 0.
+    knows: (lane, agent, event) => !!q.knows.get(event, lane, agent),
+    newestOf: (lane, agent) => q.newestOf.get(lane, agent).event ?? 0,
+    // The turns cut0 started of a chat since a time, in whichever of its windows. wake: one more, unless
+    // that makes more than `most`: counted as it is started, whether or not its words are ever printed.
     wakesSince: (lane, time) => q.waked.get(lane, time).n,
+    wake(lane, time, most) {
+      if (q.waked.get(lane, time).n >= most) return false;
+      q.wake.run(lane, iso());
+      q.trimWakes.run(MOST_TOLD);
+      return true;
+    },
     // A state of a version an agent was told of, with the faults it was told, by their names.
     looked(lane, agent, branch, state, keys) {
       q.save.run(lane, agent, branch, state, JSON.stringify(keys), iso());

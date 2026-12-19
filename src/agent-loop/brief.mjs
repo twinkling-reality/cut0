@@ -90,6 +90,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
     const p = store.getProject(project);
     const on = scope?.scene ?? scene;
     const told = [];
+    let left = []; // of what was decided since, what has no room here
     const note = (lines) => { for (const l of lines) { const id = /^- ([a-z]+\d+) /.exec(l)?.[1]; if (id) told.push({ ref: id, event: Number(id.replace(/\D/g, '')) }); } return lines; };
     const out = [`cut0 keeps the record of this film, ${project}, titled ${quoted(p?.title ?? project, MOST_TITLE)}. ${helper ? `The chat that started you is ${lane} there` : `This chat is ${lane} there`}${on ? `, on ${say.part(on)}` : scope?.thread ? `, on the thread ${scope.thread}` : ''}.`];
     const everything = `cut0://md/${project}/brief`;
@@ -109,7 +110,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
       out.push(`What has to stay (${[s.kept ? plural(s.kept, 'shot') : null, s.locked ? plural(s.locked, 'part') : null].filter(Boolean).join(', ')}):`, ...shown);
       if (rest) out.push(`${rest} more ${rest === 1 ? 'is' : 'are'} at ${everything}.`);
     }
-    if (helper) return { text: out.join('\n'), told };
+    if (helper) return { text: out.join('\n'), told, left };
 
     const asks = graph.openAsks(project, { lane, scene: on });
     if (asks.length) {
@@ -127,7 +128,8 @@ export function createBrief({ store, graph, follows, news, carries }) {
 
     if (late.length) {
       out.push('Decided since this chat last heard:', ...shown);
-      told.push(...late.slice(0, shown.length).map(({ ref, event }) => ({ ref, event })));
+      told.push(...late.slice(0, shown.length).flatMap(({ ref, event, also }) => [{ ref, event }, ...also]));
+      left = late.slice(shown.length);
       if (late.length > shown.length) out.push(`${late.length - shown.length} more are in board_inbox and at cut0://precedents/${project}.`);
     }
     const waits = q.waits.all(lane, project).map((x) => x.id);
@@ -135,7 +137,7 @@ export function createBrief({ store, graph, follows, news, carries }) {
     const last = store.lastCheckpoint(lane);
     if (last?.next) out.push(`This chat's own last note, ${clock(last.time)}: next, ${quoted(typeof last.next === 'string' ? last.next : JSON.stringify(last.next), 120)}`);
     out.push(`${follows?.follows?.(project) ? 'A version file saved in a folder cut0 follows is measured against all this as it is saved. ' : 'cut0 follows no folder of this film: a version reaches it through the propose tool. '}The film's parts and versions: cut0://story/${project}. Everything above in full: ${everything}.`);
-    return { text: out.join('\n'), told };
+    return { text: out.join('\n'), told, left };
   }
   return { of };
 }

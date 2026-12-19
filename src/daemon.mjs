@@ -579,7 +579,7 @@ async function start(opts, hold, say = () => {}) {
   const tokenCtx = (req) => {
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
     const t = m ? store.tokenFor(m[1]) : null;
-    return t ? { lane: t.lane, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}), ...(t.tools ? { tools: t.tools } : {}) } : null;
+    return t ? { lane: t.lane, key: t.event, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}), ...(t.tools ? { tools: t.tools } : {}) } : null;
   };
   const needToken = (req) => {
     const ctx = tokenCtx(req);

@@ -1305,6 +1305,11 @@ export function openStore(file, {
       if (!t || t.revoked || (t.expires && Date.now() >= Date.parse(t.expires))) return null;
       return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event, ...(t.classes ? { classes: [...t.classes] } : {}), ...(t.tools ? { tools: [...t.tools] } : {}) };
     },
+    // Whether the key an event made still holds: a call that waits asks again before it answers.
+    keyHolds(event) {
+      for (const t of auth.tokens.values()) if (t.event === event) return !t.revoked && !(t.expires && Date.now() >= Date.parse(t.expires));
+      return false;
+    },
     // The lane of a key cut0 made, ended or not, or null: how a refused call is told by its chat (chats.mjs).
     laneOfKey(raw) { return typeof raw === 'string' && raw.startsWith('cut0_') ? auth.tokens.get(sha256(raw))?.lane ?? null : null; },
     revokeTokens(env, { lane, token, owner_event }) {
