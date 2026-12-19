@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr, singleLine, requestMeta,
+  Refusal, checkLane, checkProjectId, OWNER_VOICES, isStr, singleLine, requestMeta, unknownFields,
   VERSION, OWNER, DAEMON, extractorActor, agentActor,
 } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
@@ -716,6 +716,19 @@ export function openStore(file, {
       const { project } = input ?? {};
       checkProjectId(project, 'project');
       needProject(project);
+      // The shot a version lost, asked back (shot-back.mjs).
+      if (input.shot_back !== undefined) return store.shotBackDraft(input, request);
+      if (input.take_back !== undefined) {
+        const bad = unknownFields(input, ['op', 'project', 'take_back'], { what: 'ask_agent with take_back' });
+        if (bad.length) throw new Refusal(bad);
+        const old = isStr(input.take_back) ? store.getAsk(input.take_back) : null;
+        if (!old || old.project !== project) throw new Refusal({ field: 'take_back', fix: `no ask ${JSON.stringify(input.take_back)} in project ${project}: give an ask's id, like "k12".` }, 404);
+        if (old.status !== 'open') throw new Refusal({ field: 'take_back', fix: `${old.id} is ${old.status === 'answered' ? 'answered' : 'taken back'} already.` }, 409);
+        return {
+          kind: 'agent_ask', project, ref_prefix: 'k', about: null, class: old.class,
+          payload: { take_back: old.id, ...(old.lane ? { lane: old.lane } : {}), ...(old.role ? { role: old.role } : {}), ...(old.scene ? { scene: old.scene } : {}), request: requestMeta(request) },
+        };
+      }
       const ask = checkAskInput(input, store, project);
       return {
         kind: 'agent_ask', project, ref_prefix: 'k', about: null, class: ask.cls,
@@ -1260,7 +1273,7 @@ export function openStore(file, {
       const wRow = store.activeWorkOf?.(lane) ?? store.workOf?.(lane) ?? null;
       const workJoin = store.workOfLane?.(lane) ?? null;
       const workProject = wRow?.project ?? workJoin?.project ?? null;
-      const workScene = wRow?.scene ?? null;
+      const workParts = JSON.stringify(workProject ? [...store.askPartsOf(workProject, lane)] : []);
       const rows = db.prepare(`WITH mine AS (SELECT id, json_extract(data, '$.option.decision') AS answers FROM branches WHERE author = ?),
         asked AS (SELECT id FROM decisions WHERE author = ? UNION SELECT answers FROM mine WHERE answers IS NOT NULL
           UNION SELECT o.decision FROM options o WHERE json_extract(o.data, '$.branch') IN (SELECT id FROM mine)),
@@ -1268,7 +1281,11 @@ export function openStore(file, {
           OR EXISTS (SELECT 1 FROM json_each(p.data, '$.branches') j WHERE j.value IN (SELECT id FROM mine)))
         SELECT e.* FROM events e WHERE e.id > ? AND (
           (e.kind IN ('answer', 'comment') AND e.actor IN (${OWNER_VOICES.map(() => '?').join(', ')}) AND e.ref IN (SELECT id FROM posts WHERE lane = ?))
-          OR (e.kind = 'verdict' AND e.ref IN (SELECT id FROM claims WHERE author = ?))
+          OR (e.kind = 'verdict' AND (e.ref IN (SELECT id FROM claims WHERE author = ?) OR e.ref IN (SELECT id FROM mine)))
+          OR (e.kind = 'version_state' AND e.actor_type = 'owner' AND json_type(e.payload, '$.verdict') IS NOT NULL AND e.ref IN (SELECT id FROM mine))
+          OR (e.kind = 'version_result' AND json_extract(e.payload, '$.branch') IN (SELECT id FROM mine)
+            AND EXISTS (SELECT 1 FROM json_each(e.payload, '$.rules') j WHERE json_extract(j.value, '$.breaks') > 0
+              AND (json_type(j.value, '$.kept') IS NOT NULL OR json_type(j.value, '$.locked') IS NOT NULL)))
           OR (e.kind = 'precedent' AND (e.ref IN (SELECT id FROM ruled)
             OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.supersedes') s WHERE s.value IN (SELECT id FROM ruled))))
           OR (e.kind = 'version_hold' AND (json_extract(e.payload, '$.to') = ? OR e.ref IN (SELECT id FROM mine)))
@@ -1276,10 +1293,11 @@ export function openStore(file, {
           OR (e.kind = 'agent_ask' AND (
             json_extract(e.payload, '$.lane') = ?
             OR (json_extract(e.payload, '$.lane') IS NULL AND ? IS NOT NULL AND json_extract(e.payload, '$.role') = ? AND (? IS NULL OR e.project = ?))
-            OR (json_extract(e.payload, '$.lane') IS NULL AND json_extract(e.payload, '$.role') IS NULL AND ? IS NOT NULL AND e.project = ? AND json_extract(e.payload, '$.scene') = ?)
+            OR (json_extract(e.payload, '$.lane') IS NULL AND json_extract(e.payload, '$.role') IS NULL AND e.project = ? AND json_extract(e.payload, '$.scene') IN (SELECT value FROM json_each(?)))
           )))
-        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workScene, workProject, workScene, limit + 1);
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workProject, workParts, limit + 1);
       const more = rows.length > limit;
+      const versionAt = db.prepare('SELECT label, scene, class FROM branches WHERE id = ?');
       const items = rows.slice(0, limit).map((r) => {
         const { id, ...v } = voice(r.id, r.time, r.actor, r.payload);
         if (r.kind === 'precedent') {
@@ -1290,7 +1308,29 @@ export function openStore(file, {
           return { event: id, type: 'version_hold', project: r.project, branch: r.ref, class: r.class, ...v };
         }
         if (r.kind === 'agent_ask') {
-          return { event: id, type: 'agent_ask', project: r.project, ask: r.ref, class: r.class, ...v };
+          const { take_back: back, ...rest } = v;
+          return { event: id, type: 'agent_ask', project: r.project, ask: back ?? r.ref, class: r.class, ...rest, ...(back ? { taken_back: true } : {}) };
+        }
+        // What a version this lane made breaks of what the owner keeps (keeps.mjs), found by cut0 as the
+        // version appeared or changed.
+        if (r.kind === 'version_result') {
+          const b = versionAt.get(v.branch);
+          const broke = (v.rules ?? []).filter((x) => x.breaks > 0 && (x.kept || x.locked));
+          return {
+            event: id, type: 'keep_broken', project: r.project, branch: v.branch, label: b?.label ?? null, scene: b?.scene ?? null, time: v.time, author: v.author, class: b?.class ?? r.class,
+            broken: broke.filter((x) => x.kept).map((x) => ({ check: x.check, ...x.kept })), locked: broke.filter((x) => x.locked).map((x) => ({ check: x.check, ...x.locked })),
+            line: broke.map((x) => x.line).join(' '),
+          };
+        }
+        // The owner's verdict on a version this lane made, whichever action wrote it. A verdict he
+        // took back reads as verdict null.
+        if (r.kind === 'version_state' || (r.kind === 'verdict' && /^b\d+$/.test(r.ref))) {
+          const b = versionAt.get(r.ref);
+          const said = r.kind === 'verdict' ? { status: v.verdict, text: v.note ?? null } : v.verdict;
+          return {
+            event: id, type: 'verdict', project: r.project, branch: r.ref, label: b?.label ?? null, scene: b?.scene ?? null, time: v.time, author: v.author,
+            verdict: said?.status ?? null, note: said?.text ?? null, class: r.class === 'P' || b?.class === 'P' ? 'P' : r.class, proof: v.proof, ...(v.unverified ? { unverified: true } : {}),
+          };
         }
         if (r.kind === 'lift') {
           const { declined, from: _f, ...rest } = v;

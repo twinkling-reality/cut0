@@ -232,6 +232,10 @@ it with `warning: true`: "2 shots the owner liked in opening v1 were removed or 
 v2". The version is taken in all the same. A shot that only moved is not lost. No warning is
 built on `keep`.
 
+**A shot you keep, a part you lock.** A `liked` is an agent's report. To have cut0 watch over a shot
+itself, keep it, or lock the part: a file saved here later that loses the shot or changes the part
+says so, and by how much. See [Keep a shot, lock a part](keep-and-lock.md).
+
 **Titles and rendered pieces.** When this file and the one before both give `titles`, the
 version carries `titles_changed`: `{appeared, gone, moved}`, each a list of titles, a moved one
 with `was` (its times before). A title is the same title when its words are the same. Likewise

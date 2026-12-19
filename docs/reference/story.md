@@ -22,6 +22,10 @@ movie saved beside its file (an agent's read of the same option carries `followe
 the `change` of each shot, when a liked was said, how much its checks found and which stretches of its movie are flagged against the movie before, and no movie); one whose part matches no part of the film is listed in `unplaced`
 with `kind: "followed"` and its name.
 
+An option whose version the owner's kept shots or locked parts reach carries `keeps`: what it breaks
+of them, or that it holds them. Its fields are in
+[HTTP API](http-api.md#what-a-version-breaks-of-what-the-owner-keeps).
+
 ## The answer
 
 | Field | What it holds |

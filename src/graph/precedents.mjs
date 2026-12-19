@@ -9,6 +9,9 @@ import {
   OPTION_ID, CHOICE, ISO, LINE_NO, terms, anyOf, check, branchLabels, onePick,
 } from './schema.mjs';
 
+// The rules of the owner's that no limit ever cuts: every no, and every rule he locked.
+export const alwaysTold = (p) => p.kind === 'rejection' || p.lock === 'locked';
+
 export function createPrecedentStore(ctx, h) {
   const { db, tx, append, needProject } = ctx;
   const { get, all, decisionRow, sceneField, plannedAfterField, mediaList, song, sourceKey, liveDecision } = h;
@@ -319,6 +322,10 @@ export function createPrecedentStore(ctx, h) {
   // The precedents an agent must see for a scene and topics, without searching: every standing
   // precedent of that scene and of the scenes around it up to the film and inside it (scenes.mjs),
   // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
+  // What applies to the work in hand comes first: the owner's noes and locked rules, then those of
+  // this part and these topics, then those of the film, then those lifted from other works; in each,
+  // the rules before the single picks, the newest first. Nothing is cut here: an answer that lists
+  // fewer says how many it leaves out (door-graph.mjs, told).
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
   function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
@@ -350,10 +357,13 @@ export function createPrecedentStore(ctx, h) {
       const onThread = here && r.scene === null ? JSON.parse(r.data).thread ?? null : null;
       const whole = here && (r.scene === FILM || (r.scene === null && !onThread));
       const shared = want.size > 0 && JSON.parse(r.topics).some((t) => want.has(t));
-      if (sameScene || whole || shared || (onThread && threads.has(onThread)) || (above && !here)) hits.push({ row: r, wide });
+      const spanned = !!onThread && threads.has(onThread);
+      if (!(sameScene || whole || shared || spanned || (above && !here))) continue;
+      const rank = alwaysTold({ kind: r.kind, lock: r.l_lock }) ? 0 : shared || spanned || (sameScene && r.scene !== FILM) ? 1 : here ? 2 : 3;
+      hits.push({ row: r, wide, rank });
     }
-    hits.sort((a, b) => Number(b.wide) - Number(a.wide));
-    return hits.slice(0, 40).map((h) => precedentOut(h.row));
+    hits.sort((a, b) => a.rank - b.rank || Number(b.wide) - Number(a.wide));
+    return hits.map((h) => precedentOut(h.row));
   }
 
   return {

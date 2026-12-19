@@ -9,6 +9,7 @@ import { contentId, inspect, withHold, inside, attachPushedIds } from './media.m
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { createFolderIngest, scanSaid } from './ingest/folder.mjs';
 import { agentMayRead } from './scan-rules.mjs';
+import { heardNew } from './claude-code/heard.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, isSceneClaim, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
@@ -24,6 +25,7 @@ import { placementOf } from './levels.mjs';
 import { planFilmParts, planFilmPatch } from './scene-plan.mjs';
 import { reviewVersion, applyCriticHold } from './critic.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { keepsOf, keepsLine } from './keeps.mjs';
 import { checkShape } from './door-filter.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
@@ -60,13 +62,21 @@ export const short = (v, n = 80) => {
 };
 const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a.in_s}-${a.out_s} s` : a?.asset ?? 'project');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// The owner's standing rules an answer carries (door-graph.mjs, told), with how many it leaves out.
+const rulesIn = (told) => (told ? { standing: told.list, ...(told.left ? { standing_left_out: told.left } : {}) } : {});
+// The asks an answer leaves open, or null: a shot the owner asked back is back only when a version plays
+// it (shot-back.mjs).
+function stillOpen(store, ids) {
+  const asks = [...new Set(ids)].filter((id) => store.getAsk(id)?.status === 'open');
+  return asks.length ? { asks, line: ` ${asks.join(', ')} ${asks.length === 1 ? 'stays' : 'stay'} open until a version plays the shot the owner asked back; your answer is kept with ${asks.length === 1 ? 'it' : 'them'}.` } : null;
+}
 // The versions a propose made or changed, measured against the owner's standing rules: what they
 // break rides back as warnings, never a refusal (version-results.mjs).
-function measuredReply(store, project, records = {}) {
+function measuredReply(store, project, reader, records = {}) {
   const list = [...(records.branches ?? []), ...(records.version_states ?? [])].filter((id) => typeof id === 'string' && /^b\d+$/.test(id));
   if (!list.length) return { reply: {}, line: '' };
   let reply = {};
-  try { reply = versionResultsOf(store).replyFor(versionResultsOf(store).measureMany(list.map((branch) => ({ project, branch })))); } catch { /* advisory: a write is never refused for it */ }
+  try { reply = versionResultsOf(store).replyFor(versionResultsOf(store).measureMany(list.map((branch) => ({ project, branch }))), reader); } catch { /* advisory: a write is never refused for it */ }
   const n = reply.warnings?.length ?? 0;
   return { reply, line: n ? ` ${plural(n, 'rule')} of the owner's broken in what you made, listed in warnings (advisory, nothing refused).` : '' };
 }
@@ -202,6 +212,11 @@ export function createDoorTools({
 
   // ---------- read ----------
 
+  // The film a lane's last call was about.
+  const lastFilm = store.db.prepare('SELECT project FROM calls WHERE lane = ? AND project IS NOT NULL AND status < 400 ORDER BY id DESC LIMIT 1');
+  // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
+  // may not read it (a run's, or one capped to class D).
+  const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') ? null : heardNew(store.db, project, ctx.lane));
   function readUri(uri, bound = null) {
     if (typeof uri !== 'string' || !uri.startsWith('cut0://')) throw new Refusal({ field: 'uri', fix: 'uri is a cut0:// address, e.g. "cut0://projects", "cut0://project/<id>", "cut0://asset/<id>", "cut0://range/<asset>/<in>-<out>", "cut0://claim/<id>".' });
     gate.uri(uri, bound);
@@ -411,7 +426,7 @@ export function createDoorTools({
       const phrasings = graph.phrasingsOf(a);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
-      const out = (items) => ({ count: items.length, items, ...(standing ? { standing } : {}) });
+      const out = (items, more = 0) => ({ count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: give limit (up to 100), or narrow the list, for the rest.` } : {}), items, ...rulesIn(standing) });
       if (phrasings.length) {
         if (types && types.some((t) => !GRAPH_TYPES.includes(t))) throw new Refusal({ field: 'type', fix: `phrasings search story records: type is one of ${GRAPH_TYPES.join(', ')}, or left out for precedents, decisions and concepts.` });
         return out(graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types, limit }));
@@ -460,6 +475,7 @@ export function createDoorTools({
         return out(mapped);
       }
       let items = [];
+      let more = 0;
       if (isStr(a.text)) {
         const shared = a.project ? store.settingsOf(a.project) : {};
         const cls = ['D', ...(shared['share.speech'] || shared['share.private'] ? ['P'] : [])].filter(graph.allows);
@@ -482,15 +498,17 @@ export function createDoorTools({
         if (t === 'post') items = store.listPosts({ project: a.project, lane: a.lane }).map((p) => line({ type: 'post', ref: p.id }));
         if (t === 'owner_words') items = store.listOwnerWords({ project: a.project, asset: a.asset }).map((w) => line({ type: 'owner_words', ref: w.id, project: a.project })).filter(Boolean);
         if (GRAPH_TYPES.includes(t)) items = graph.list(t, { project: a.project, scene: said.scene, status: a.status, kind: a.kind, decision: a.decision, branch: a.branch });
+        more = Math.max(0, items.length - limit);
         items = items.slice(0, limit);
       }
-      return out(items);
+      return out(items, more);
     },
 
     brief(ctx, a = {}) {
       need(ctx, 'read');
       const { res, prefixBuf, pushedIds, standingById } = graph.briefCached(a);
-      const rolesPart = guard(graph.roles(ctx.lane, boundOf(ctx), standingById));
+      const heard = heardOf(ctx, a.project);
+      const rolesPart = guard({ ...graph.roles(ctx.lane, boundOf(ctx), standingById), ...(heard ? { heard } : {}) });
       const out = { ...res, standing: [...res.standing], ...rolesPart };
       const rolesJson = JSON.stringify(rolesPart);
       if (prefixBuf && rolesJson.length > 2 && rolesJson.startsWith('{')) {
@@ -701,7 +719,7 @@ export function createDoorTools({
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
-      const measured = measuredReply(store, a.project, records);
+      const measured = measuredReply(store, a.project, graph.reader(), records);
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
@@ -712,7 +730,7 @@ export function createDoorTools({
         committed: totalCount,
         ids,
         ...(listKeys.length ? { records } : {}),
-        ...(standing ? { standing } : {}),
+        ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
         ...measured.reply,
         line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${checks.line(checked)}${measured.line}`,
@@ -756,7 +774,8 @@ export function createDoorTools({
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
-      const measured = measuredReply(store, a.project, records);
+      const measured = measuredReply(store, a.project, graph.reader(), records);
+      const open = hasAsks ? stillOpen(store, a.answers_asks) : null;
       let criticHolds = null;
       if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
         criticHolds = [];
@@ -783,8 +802,8 @@ export function createDoorTools({
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...(standing ? { standing } : {}), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...measured.reply,
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.length ? ` Follow the ${standing.length} standing precedent${standing.length === 1 ? '' : 's'} listed for this scene and its topics.` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}`,
+        ids, ...(lists.length ? { records } : {}), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}. The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${open?.line ?? ''}`,
       };
     },
 
@@ -866,7 +885,8 @@ export function createDoorTools({
       const proxies = files.filter((f) => f.proxy);
       if (proxies.length) postNotes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
       if (p.supersedes) postNotes.push(`folds ${p.supersedes} under it`);
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(pushed ? { standing: pushed } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.` };
+      const left = input.answers_asks === undefined ? null : stillOpen(store, input.answers_asks);
+      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}` };
     },
 
     board_inbox(ctx, a = {}) {
@@ -964,16 +984,23 @@ export function createDoorTools({
       const on = scopeOf(store, lane);
       const project = on?.project ?? w?.project ?? null;
       const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
+      const checkpoint = store.lastCheckpoint(lane);
+      const film = boundOf(ctx) ?? project ?? lastFilm.get(lane)?.project ?? checkpoint?.project ?? posts.at(-1)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
+      const part = on?.scene ?? (() => { const aw = store.activeWorkOf?.(lane); return aw?.project === film ? aw?.scene ?? null : null; })();
+      const keeps = film && store.getProject(film) ? { project: film, scene: part, ...keepsOf(store).countsFor(film, part) } : null;
+      const heard = film && store.getProject(film) ? heardOf(ctx, film) : null;
+      const asks = film && store.getProject(film) ? graph.openAsks(film, { lane, scene: part }) : [];
       const where = work.scene ? ` You write on scene ${work.scene} and the scenes inside it: call brief with project ${project} and scene ${work.scene} next.`
         : work.thread ? ` You write on the scenes thread ${work.thread} spans: read cut0://story/${project}, then call brief with project ${project} next.`
           : project ? ` It is on project ${project}: call brief with project ${project} next.${writeScopeOf(store, lane) ? ` You write only in project ${project}; you read every project.` : ''}` : ' Read cut0://projects for the project ids, then call brief with yours.';
       const bound = `${work.title ? ` Your work: ${work.title}.` : ''}${where}`;
       return {
-        lane, work, checkpoint: store.lastCheckpoint(lane), cursor, posts, inbox,
+        lane, work, checkpoint, cursor, posts, inbox, ...(keeps ? { keeps } : {}), ...(heard ? { heard } : {}), open_asks: asks,
         claims: { total: claims.length, by_status: claims.reduce((m, c) => ({ ...m, [c.status]: (m[c.status] ?? 0) + 1 }), {}) },
         line: (row || claims.length
           ? `${lane}: ${posts.length} posts (${open} open decisions), ${claims.length} live claims, ${inbox.items.length} owner answers, comments or verdicts since cursor ${cursor}.`
-          : `${lane} has no posts, claims or checkpoints yet.`) + bound,
+          : `${lane} has no posts, claims or checkpoints yet.`) + bound + (keeps ? keepsLine(keeps, { project: keeps.project }) : '') + (heard ? ` ${heard.line}` : '')
+          + (asks.length ? ` The owner waits for ${plural(asks.length, 'answer')}${asks.length >= 100 ? ' or more' : ''}: open_asks lists what he asked and how to answer.` : ''),
       };
     },
 

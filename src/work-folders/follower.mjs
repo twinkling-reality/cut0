@@ -151,7 +151,7 @@ export function createWorkFolders({
       try { v = JSON.parse(r.value); } catch { continue; }
       if (!v || typeof v.id !== 'string') continue;
       const prev = versions.get(v.id);
-      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, born: prev?.born ?? r.event, revisions: (prev?.revisions ?? 0) + 1 });
+      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, born: prev?.born ?? r.event, event: r.event, turned: prev && prev.hash === v.hash ? prev.turned : r.event, revisions: (prev?.revisions ?? 0) + 1 });
     }
     if (rows.length) ver++;
   }
@@ -1267,8 +1267,27 @@ export function createWorkFolders({
     },
   };
 
+  // For the engine's own use (keeps.mjs), never a read: a followed version's shots as its file gives
+  // them now, matched to cut0's clips, with one frame in seconds (0 when no rate is known), the event
+  // that last changed what the file says and the one that holds it; or null for any other version.
+  function versionOf(project, branch) {
+    const v = ofBranch(branch);
+    return v && v.project === project ? { shots: matched(v), frame: frameOf(v), event: v.turned, read: v.event } : null;
+  }
+
   return {
-    tick, shots, story, serverOf, streamState,
+    tick, shots, story, serverOf, streamState, versionOf, clipOf,
+    // The version a followed version is compared with, by its id in the film; undefined for any other.
+    beforeOf(project, branch) {
+      const v = ofBranch(branch);
+      return v && v.project === project ? linkOf(v).before?.branch ?? null : undefined;
+    },
+    // Why a shot of a followed version is there, as the owner may read it: { text }, text null when no
+    // file says; undefined for any other version. The words are the owner's side alone.
+    whyOf(project, branch, shot) {
+      const v = ofBranch(branch);
+      return v && v.project === project && v.shots[shot - 1] ? { text: reasonOut(saidBy(v, shot - 1, 'why'), v) } : undefined;
+    },
     status: () => view(null),
     idle: async () => { while (jobs.size) await Promise.all([...jobs.values()]); },
     route(p, q) {

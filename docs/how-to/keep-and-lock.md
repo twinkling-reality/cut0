@@ -1,0 +1,64 @@
+# Keep a shot, lock a part, ask for a shot back
+
+An agent that rebuilds a scene can drop a shot you like without knowing it. Tell cut0 once what has
+to stay, and every agent is told before it cuts, and every new version is checked when it appears.
+
+## Keep a shot
+
+Keep it from the version it plays in, by the number of the shot:
+
+```json
+{"op": "keep", "project": "harbour", "version": "b12", "shot": 7, "text": "the gull turns its head"}
+```
+
+It may then stand anywhere in the film. Add `"scene"` to keep it in one part. Your words are
+optional; add `"class": "P"` to keep them from agents.
+
+What is kept is the range of the clip. A later shot may start earlier or end later; it may not lose
+any of the range. To let a shot change again, let it go:
+
+```json
+{"op": "keep", "project": "harbour", "let_go": "q12"}
+```
+
+## Lock a part
+
+Lock a part as it stands in a version you are happy with:
+
+```json
+{"op": "lock", "project": "harbour", "version": "b12"}
+```
+
+Agents may still propose a version of that part. Each one says that the part is locked and what it
+changes: shots trimmed, moved, dropped, added or shown in another way. Unlock it with
+`{"op": "lock", "project": "harbour", "unlock": "q13"}`.
+
+## When a version breaks one
+
+You do not have to find it. Each new version is checked as it appears, whether an agent made it in
+cut0 or saved it in a folder cut0 follows. What it breaks is on the version and on its place in the
+film: the kept shot that is gone or cut too short, by how much, and what stands in its place. The
+agent that made the version is told in its inbox, and `brief` names the newest version that loses a
+kept shot. Nothing is refused: you decide. The fields are in
+[HTTP API](../reference/http-api.md#what-a-version-breaks-of-what-the-owner-keeps).
+
+## Ask for a shot back
+
+A version lost a shot, or cut it short, and you want it again as it was. Say which version lost it and
+which shot of the version before it was:
+
+```json
+{"op": "ask_agent", "project": "harbour", "shot_back": {"version": "b14", "from": "b12", "shot": 3}}
+```
+
+For a shot you keep, the keep's id is enough: `"shot_back": {"version": "b14", "check": "q7"}`.
+
+The agent that made the version is told the clip, the range, the shot it goes after and why it was
+there. When that agent has gone, or the version came from a folder cut0 follows, the next agent that
+reads the film's brief gets it. You do not have to close it: the ask ends when a version plays the
+whole shot again. To drop it, send `{"op": "ask_agent", "project": "harbour", "take_back": "k12"}`.
+
+## Who may do this
+
+Both are owner actions: the board sends them to `/api/owner/begin`, then `/api/owner/finish`. See
+[Owner actions and settings](../reference/owner-actions.md). No agent can make one or let one go.

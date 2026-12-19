@@ -17,7 +17,8 @@ import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
-import { MEASURES, createChecks, measurableIn } from './learning.mjs';
+import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs';
+import { keepsOf } from './keeps.mjs';
 import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
 
@@ -39,6 +40,7 @@ export function versionResultsOf(store) {
 export function createVersionResults({ store }) {
   const db = store.db;
   const checks = createChecks({ store });
+  const keeps = keepsOf(store);
   const q = {
     any: db.prepare('SELECT 1 FROM version_results WHERE project = ? AND branch = ? AND state = ? LIMIT 1'),
     ofBranch: db.prepare('SELECT id, event, time, data FROM version_results WHERE project = ? AND branch = ? ORDER BY event'),
@@ -63,6 +65,8 @@ export function createVersionResults({ store }) {
       const run = q.timelineRun.get(project, a)?.run ?? null;
       parts.push(`${a}\0${d?.duration ?? ''}\0${run ? JSON.stringify(q.timeline.all(project, a, run).map((x) => [x.t_in, x.t_out, x.value])) : ''}`);
     }
+    const filed = keeps.filedShots(project, branch);
+    if (filed) parts.push(JSON.stringify(filed));
     return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
   }
 
@@ -76,12 +80,17 @@ export function createVersionResults({ store }) {
     const standing = checks.standing(project);
     const taste = standing.filter((c) => MEASURES[c.measure]?.taste);
     const other = standing.filter((c) => !MEASURES[c.measure]?.taste);
-    const rules = [];
+    const rules = keeps.rulesFor(project, branch);
     let shots = null;
-    if (standing.length) {
-      try { shots = shotsOfVersion(store, project, branch, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld); } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    const again = standing.length ? keeps.savedAgain(project, branch) : null;
+    if (again) shots = again.map((s, i) => ({ index: i + 1, clip: typeof s.in === 'number' && typeof s.out === 'number' ? s.asset : null, source_in_s: s.in, source_out_s: s.out }));
+    else if (standing.length) {
+      // A version cut0 has no clips to lay out for (a followed file that names a piece cut0 does not
+      // have) is still measured against what the owner keeps, which its file alone answers.
+      try { shots = shotsOfVersion(store, project, branch, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld); } catch (e) { if (!(e instanceof Refusal)) throw e; if (!rules.length) return null; }
     }
-    if (taste.length) {
+    const unread = again ? taste.length : standing.length && !shots ? standing.length : 0;
+    if (taste.length && shots && !again) {
       const t = evaluateTasteRules(store, project, branch, OWNER_READER);
       for (const r of t.rules.filter((x) => x.standing)) {
         const found = t.warnings.filter((w) => w.check === r.check);
@@ -89,7 +98,7 @@ export function createVersionResults({ store }) {
         rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS) });
       }
     }
-    if (other.length) {
+    if (other.length && shots) {
       const ranges = shots.filter((x) => x.clip).map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` }));
       const run = checks.run(project, ranges, { only: other });
       for (const c of other) {
@@ -103,12 +112,14 @@ export function createVersionResults({ store }) {
     }
     const breaks = rules.reduce((n, r) => n + r.breaks, 0);
     const broke = rules.filter((r) => r.breaks);
+    const left = unread ? ` ${plural(unread, 'rule')} could not be measured: ${again ? 'the file was saved again, and cut0 reads these in a version as it was first saved' : 'cut0 could not read its shots'}.` : '';
     return {
       branch, scene: b.scene ?? FILM, state, shots: shots ? shots.length : null, version_time: b.time,
       rule_count: rules.length, breaks, rules,
-      line: !rules.length ? `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`
-        : broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured. Advisory: nothing is refused.`
-          : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.`,
+      line: !rules.length && unread ? `${branch}:${left}`
+        : !rules.length ? `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`
+        : broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured.${left} Advisory: nothing is refused.`
+          : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${left}`,
     };
   }
 
@@ -127,20 +138,27 @@ export function createVersionResults({ store }) {
     if (fresh.length) {
       store.appendEvents(fresh.map(({ project, r }) => ({ env: { ...DAEMON, project, ref: (id) => `vr${id}`, class: 'D' }, kind: RESULT, payload: r })));
     }
-    return [...seen].map((k) => { const [project, branch] = k.split('\0'); return latest(project, branch); }).filter(Boolean);
+    // A shot the owner asked back is back when one of them plays it (shot-back.mjs).
+    const asked = [...seen].map((k) => k.split('\0'));
+    for (const [project, branch] of asked) keeps.shotsFound(project, branch);
+    return asked.map(([project, branch]) => latest(project, branch)).filter(Boolean);
   }
   const measure = (project, branch) => measureMany([{ project, branch }])[0] ?? null;
 
   function results(project, branch) { return q.ofBranch.all(project, branch).map(outOf); }
   function latest(project, branch) { const all = results(project, branch); return all.length ? all[all.length - 1] : null; }
 
-  function warningsOf(records) {
+  // The warnings a reply carries for the versions it made: one for each rule a version breaks. What
+  // it breaks of what the owner keeps is said as this reader may see it.
+  function warningsOf(records, reader) {
     const out = [];
     for (const r of records) {
+      const own = r.rules.some((y) => y.breaks && (y.kept || y.locked)) ? keeps.viewFor(store.getBranch(r.branch).project, reader).forVersion(r.branch) : null;
       for (const x of r.rules.filter((y) => y.breaks)) {
+        const said = [...(own?.broken ?? []), ...(own?.locked ?? [])].find((y) => y.check === x.check);
         out.push({
           version: r.branch, check: x.check, measure: x.measure, level: x.level, says: x.says, breaks: x.breaks, shots: x.shots,
-          severity: 'advisory', blocking: false, line: `${r.branch} breaks the owner's rule ${x.check} (${x.says}) ${plural(x.breaks, 'time')}${x.shots.length ? `, at shot${x.shots.length === 1 ? '' : 's'} ${x.shots.slice(0, 10).join(', ')}` : ''}.`,
+          severity: 'advisory', blocking: false, ...(said ? { [x.kept ? 'kept' : 'locked']: said } : {}), line: said ? `${r.branch}: ${said.line}` : `${r.branch} breaks the owner's rule ${x.check} (${x.says}) ${plural(x.breaks, 'time')}${x.shots.length ? `, at shot${x.shots.length === 1 ? '' : 's'} ${x.shots.slice(0, 10).join(', ')}` : ''}.`,
         });
       }
     }
@@ -148,10 +166,10 @@ export function createVersionResults({ store }) {
   }
   // What a reply adds: { warnings, measured } for the versions it made, or {}.
   // A version no rule reaches adds nothing to the reply.
-  function replyFor(records) {
+  function replyFor(records, reader = OWNER_READER) {
     const ruled = records.filter((r) => r.rule_count);
     if (!ruled.length) return {};
-    const warnings = warningsOf(ruled);
+    const warnings = warningsOf(ruled, reader);
     return {
       measured: ruled.map((r) => ({ version: r.branch, state: r.state, rule_count: r.rule_count, breaks: r.breaks })),
       ...(warnings.length ? { warnings } : {}),
@@ -203,7 +221,10 @@ export function createVersionResults({ store }) {
 
   // ---------- reads ----------
 
-  const agentRules = (r) => r.rules.map((x) => ({ check: x.check, measure: x.measure, says: x.says, breaks: x.breaks }));
+  const agentRules = (r) => r.rules.map((x) => ({
+    check: x.check, measure: x.measure, says: x.says, breaks: x.breaks,
+    ...(x.kept ? { kept: { state: x.kept.state, shot: x.kept.shot, lost_s: x.kept.lost_s } } : {}), ...(x.locked ? { locked: x.locked } : {}),
+  }));
   function resultView(r, owner) {
     if (!r) return null;
     if (owner) return r;
@@ -267,7 +288,7 @@ export function createVersionResults({ store }) {
     checkProjectId(project, 'project');
     store.needProject(project);
     const records = q.ofProject.all(project).map(outOf);
-    const all = db.prepare('SELECT * FROM checks ORDER BY event').all().filter((c) => reaches(db, project, c));
+    const all = db.prepare(`SELECT * FROM checks WHERE ${RULES_ONLY} ORDER BY event`).all().filter((c) => reaches(db, project, c));
     const retiredAt = new Map(db.prepare("SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL").all().map((r) => [r.id, r.time]));
     const timeOf = new Map(all.map((c) => [c.id, c.time]));
     const endOf = (c) => retiredAt.get(c.id) ?? (c.superseded_by ? timeOf.get(c.superseded_by) ?? null : null);

@@ -1,8 +1,16 @@
 // new versions, version states, posts, or claims back to the asks they answer.
+//
+// An ask closes at its first answer; a later answer is kept beside it (answers). An ask for a shot
+// back (shot_back, shot-back.mjs) is the exception: what an agent says is kept, and cut0 closes the
+// ask itself when a version plays the shot again. The owner may take an open ask back.
 import { Refusal, isStr, singleLine } from './refusal.mjs';
 import { roleKey } from './roles.mjs';
+import { scopeOf } from './scene-work.mjs';
 
-export const ASK_KINDS = Object.freeze({ owner: ['agent_ask'], agent: ['agent_ask_reply'] });
+export const ASK_KINDS = Object.freeze({ owner: ['agent_ask'], agent: ['agent_ask_reply'], daemon: ['agent_ask_reply'] });
+// A lane counts as on a part while its token is live and it has called cut0 within this time.
+const PRESENT_MS = 24 * 3600 * 1000;
+const RUN_LANE = /^run-/;
 export const ASK_VIEWS = `
 CREATE TABLE IF NOT EXISTS agent_asks (
   id TEXT PRIMARY KEY,
@@ -21,6 +29,8 @@ CREATE TABLE IF NOT EXISTS agent_asks (
   answered_ref TEXT,
   answer_text TEXT,
   answered_model TEXT,
+  shot_back TEXT,
+  answers TEXT,
   class TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_asks_proj ON agent_asks (project, status, event);
@@ -108,25 +118,48 @@ export function checkAskInput(input, store, project) {
 
 export function applyAgentAsks(db, ev, p) {
   if (ev.kind === 'agent_ask') {
+    if (p.take_back) {
+      db.prepare("UPDATE agent_asks SET status = 'taken_back' WHERE id = ? AND project = ? AND status = 'open'").run(p.take_back, ev.project);
+      return true;
+    }
     db.prepare(`INSERT OR REPLACE INTO agent_asks
-      (id, event, time, project, lane, role, scene, branch, text, status, answered_by, answered_event, answered_time, answered_ref, answer_text, answered_model, class)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, NULL, NULL, NULL, NULL, ?)`)
-      .run(ev.ref, ev.id, ev.time, ev.project, p.lane ?? null, p.role ?? null, p.scene ?? null, p.branch ?? null, p.text, ev.class);
+      (id, event, time, project, lane, role, scene, branch, text, status, answered_by, answered_event, answered_time, answered_ref, answer_text, answered_model, shot_back, answers, class)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, NULL, NULL, NULL, NULL, ?, NULL, ?)`)
+      .run(ev.ref, ev.id, ev.time, ev.project, p.lane ?? null, p.role ?? null, p.scene ?? null, p.branch ?? null, p.text, p.shot_back ? JSON.stringify(p.shot_back) : null, ev.class);
     return true;
   }
   if (ev.kind === 'agent_ask_reply') {
     const ids = Array.isArray(p.asks) ? p.asks : (p.ask ? [p.ask] : []);
-    const upd = db.prepare(`UPDATE agent_asks
-      SET status = 'answered', answered_by = ?, answered_event = ?, answered_time = ?, answered_ref = ?, answer_text = ?, answered_model = ?
-      WHERE id = ? AND project = ?`);
     const note = typeof p.note === 'string' && p.note.trim() ? singleLine(p.note, 500) : null;
     const model = typeof p.model === 'string' && p.model.trim() ? singleLine(p.model, 120) : null;
+    // cut0 found the shot in a version: the answer is that version's, by the lane that made it.
+    const found = ev.actor_type === 'daemon';
+    const by = found ? p.by ?? null : ev.actor;
+    const one = db.prepare('SELECT status, shot_back, answers FROM agent_asks WHERE id = ? AND project = ?');
+    const keep = db.prepare('UPDATE agent_asks SET answers = ? WHERE id = ?');
+    const close = db.prepare(`UPDATE agent_asks
+      SET status = 'answered', answered_by = ?, answered_event = ?, answered_time = ?, answered_ref = ?, answer_text = ?, answered_model = ?
+      WHERE id = ?`);
     for (const id of ids) {
-      upd.run(ev.actor, ev.id, ev.time, p.ref ?? null, note, model, id, ev.project);
+      const row = one.get(id, ev.project);
+      if (!row) continue;
+      keep.run(JSON.stringify([...(row.answers ? JSON.parse(row.answers) : []), { by, event: ev.id, time: ev.time, ref: p.ref ?? null, text: note, model, ...(found ? { found_by_cut0: true } : {}) }]), id);
+      if (row.status === 'open' && (found || !row.shot_back)) close.run(by, ev.id, ev.time, p.ref ?? null, note, model, id);
     }
     return true;
   }
   return false;
+}
+// The asks of a log an older cut0 kept without every answer, read again from the log alone.
+export function refillAsks(db) {
+  const rows = db.prepare("SELECT * FROM events WHERE kind IN ('agent_ask', 'agent_ask_reply') ORDER BY id").all();
+  db.exec('BEGIN');
+  try {
+    db.exec('DROP TABLE agent_asks');
+    db.exec(ASK_VIEWS);
+    for (const ev of rows) applyAgentAsks(db, ev, JSON.parse(ev.payload));
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 const askRow = (r) => (r ? {
@@ -146,12 +179,46 @@ const askRow = (r) => (r ? {
   answered_ref: r.answered_ref,
   answer_text: r.answer_text,
   model: r.answered_model ?? null,
+  ...(r.shot_back ? { shot_back: JSON.parse(r.shot_back) } : {}),
+  answers: r.answers ? JSON.parse(r.answers) : [],
   class: r.class,
 } : null);
 
 export function askStore({ db, tx, append }) {
   const qById = db.prepare('SELECT * FROM agent_asks WHERE id = ?');
+  const qOpen = db.prepare("SELECT * FROM agent_asks WHERE project = ? AND status = 'open' ORDER BY event");
+  const qLast = db.prepare('SELECT time FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1');
+
+  // The lanes at work in a project now: { live: lanes that can still read, on: the parts each is on }.
+  // A lane on a part is on the parts inside it too. A run answers what it was started for, so it
+  // is on no part here.
+  function lanesNow(store, project) {
+    const now = Date.now();
+    const live = new Set();
+    const on = new Set();
+    for (const t of store.tokens()) {
+      if (t.revoked || (t.expires && now >= Date.parse(t.expires)) || live.has(t.lane)) continue;
+      const last = [t.time, qLast.get(t.lane)?.time].filter(Boolean).sort().at(-1);
+      if (!last || now - Date.parse(last) > PRESENT_MS) continue;
+      live.add(t.lane);
+      if (!RUN_LANE.test(t.lane)) for (const s of partsOf(store, project, t.lane)) on.add(s);
+    }
+    return { live, on };
+  }
+  // The parts a lane is on now: the part it said last it is working on, else its work, with the parts
+  // inside.
+  function partsOf(store, project, lane) {
+    const w = lane ? store.activeWorkOf(lane) : null;
+    if (!w || w.project !== project) return new Set();
+    return w.scene ? store.scenesUnder(project, w.scene) : scopeOf(store, lane)?.scenes ?? new Set();
+  }
   return {
+    askPartsOf(project, lane) { return partsOf(this, project, lane); },
+    openShotAsks: (project) => qOpen.all(project).filter((r) => r.shot_back).map(askRow),
+    // cut0's own note that a version plays a shot the owner asked back: it closes the ask.
+    shotFound(env, project, ask, { ref, by = null, note }) {
+      return append({ ...env, project, ref: ask, class: 'D' }, 'agent_ask_reply', { asks: [ask], ref, by, note });
+    },
     getAsk: (id) => askRow(qById.get(id)),
     listAsks(project, { lane = null, role = null, scene = null, status = 'all', limit = 100 } = {}) {
       const where = ['project = ?'];
@@ -159,21 +226,34 @@ export function askStore({ db, tx, append }) {
       if (lane) { where.push('lane = ?'); args.push(lane); }
       if (role) { where.push('role = ?'); args.push(roleKey(role) || role); }
       if (scene) { where.push('scene = ?'); args.push(scene); }
-      if (status === 'open' || status === 'answered') { where.push('status = ?'); args.push(status); }
+      if (status === 'open' || status === 'answered' || status === 'taken_back') { where.push('status = ?'); args.push(status); } else where.push("status <> 'taken_back'");
       const lim = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : 100));
       return db.prepare(`SELECT * FROM agent_asks WHERE ${where.join(' AND ')} ORDER BY event DESC LIMIT ?`)
         .all(...args, lim).map(askRow);
     },
+    // The open asks a lane should answer: those sent to it or its role, those on the parts it is on or
+    // reads for (scene), those on no part, and those on a part nobody is on now, so a question of the
+    // owner's always reaches someone. A shot asked back from a lane that has gone is anyone's. A run,
+    // started for one job, is not given what is open to anyone. Each says who it is for: you, your
+    // role, your part, the film (it names no part) or anyone.
     openAsksFor(project, { lane = null, role = null, scene = null, limit = 25 } = {}) {
-      const clauses = [];
-      const args = [project];
-      if (lane) { clauses.push('lane = ?'); args.push(lane); }
-      if (role) { clauses.push('(lane IS NULL AND role = ?)'); args.push(role); }
-      if (scene) { clauses.push('(lane IS NULL AND role IS NULL AND scene = ?)'); args.push(scene); }
-      clauses.push('(lane IS NULL AND role IS NULL AND scene IS NULL)');
-      const lim = Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 25));
-      return db.prepare(`SELECT * FROM agent_asks WHERE project = ? AND status = 'open' AND (${clauses.join(' OR ')}) ORDER BY event ASC LIMIT ?`)
-        .all(...args, lim).map(askRow);
+      const rows = qOpen.all(project);
+      if (!rows.length) return [];
+      const mine = lane ? partsOf(this, project, lane) : new Set();
+      let now = null;
+      const lanes = () => (now ??= lanesNow(this, project));
+      const run = RUN_LANE.test(lane ?? '');
+      const whose = (r) => {
+        if (r.lane && r.lane === lane) return 'you';
+        if (r.lane && !(r.shot_back && !run && !lanes().live.has(r.lane))) return null;
+        if (r.role) return r.role === role ? 'your role' : null;
+        if (!r.scene) return 'the film';
+        if (r.scene === scene || mine.has(r.scene)) return 'your part';
+        return !run && !lanes().on.has(r.scene) ? 'anyone' : null;
+      };
+      const RANK = ['you', 'your role', 'your part', 'the film', 'anyone'];
+      return rows.map((r) => ({ r, for: whose(r) })).filter((x) => x.for).sort((a, b) => RANK.indexOf(a.for) - RANK.indexOf(b.for) || a.r.event - b.r.event)
+        .slice(0, Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 25))).map((x) => ({ ...askRow(x.r), for: x.for }));
     },
     answerAsks(env, project, asks, { ref = null, note = null, model = null } = {}) {
       const ids = checkAskIds(asks, 'answers_asks', {

@@ -171,14 +171,14 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     range_fact: (p) => pick(p, ['asset', 'subject', 'from_s', 'to_s', 'kind', 'label', 'source', 'checked']),
     range_fact_check: (p) => pick(p, ['fact', 'checked', 'dispute']),
     note_status: (p) => pick(p, ['note', 'status', 'version', 'verified', 'reason']),
-    agent_ask: (p) => pick(p, ['lane', 'role', 'scene', 'branch', 'text']),
-    agent_ask_reply: (p) => pick(p, ['asks', 'ref', 'note', 'model']),
+    agent_ask: (p) => pick(p, ['lane', 'role', 'scene', 'branch', 'text', 'shot_back', 'take_back']),
+    agent_ask_reply: (p) => pick(p, ['asks', 'ref', 'by', 'note', 'model']),
     person_name: (p) => pick(p, ['person', 'name']),
     place_name: (p) => pick(p, ['cell', 'name']),
     asset_label: (p) => pick(p, ['asset', 'label']),
     version_result: (p) => ({
       ...pick(p, ['branch', 'scene', 'state', 'rule_count', 'breaks', 'line']),
-      rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'shots'])),
+      rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'shots', 'kept', 'locked', 'line'])),
     }),
   };
   const eventOut = (ev) => ({

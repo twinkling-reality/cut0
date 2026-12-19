@@ -408,14 +408,19 @@ export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, rea
 
 // followed: the work folders (work-folders/follower.mjs), whose versions list their shots as their
 // files give them, with what, why, method and join; or null.
-export function createShotsViews({ store, followed = null }) {
+export function createShotsViews({ store, followed = null, keeps }) {
   return {
     route(p, q) {
       if (p !== '/api/board/shots') return undefined;
       const project = q.get('project');
       checkProjectId(project, 'project');
       const { version, limit } = parseShotsQuery(q);
-      return followed?.shots(project, version, { limit }) ?? shotsOfVersion(store, project, version, { limit }, OWNER_READER);
+      const read = followed?.shots(project, version, { limit }) ?? shotsOfVersion(store, project, version, { limit }, OWNER_READER);
+      if (!/^b\d+$/.test(String(read.version ?? ''))) return read;
+      // What this version does to what the owner keeps, and which kept shots each of its shots holds.
+      const view = keeps.viewFor(project);
+      const marks = view.marks(read.version);
+      return { ...read, keeps: view.forVersion(read.version), ...(marks.size ? { shots: read.shots.map((s) => (marks.has(s.index) ? { ...s, owner_kept: marks.get(s.index) } : s)) } : {}) };
     },
   };
 }

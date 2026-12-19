@@ -153,8 +153,23 @@ export const MEASURES = {
 };
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
+// What the owner keeps, in the same records as his checks: a shot (the owner action keep) and a part
+// of the film as it stands in one version (the action lock). Each is his alone, made and let go by
+// him: no lane proposes one, none runs on proposed ranges or exports, and none counts as a rule. What
+// a version breaks of them is worked out in keeps.mjs.
+export const KEPT = 'shot.kept';
+export const LOCKED = 'part.locked';
+export const KEEP_MEASURES = {
+  [KEPT]: { says: (c) => `a shot the owner keeps: ${c.in_s} to ${c.out_s} s of the clip${c.scene ? `, in ${c.scene}` : ''}` },
+  [LOCKED]: { says: (c) => `${c.scene} is locked as it stands in ${c.version}` },
+};
+const NOT_KEEPS = Object.keys(KEEP_MEASURES).map((k) => `'${k}'`).join(', ');
+// The SQL that leaves them out of a read of the rules a detector measures.
+export const RULES_ONLY = `measure NOT IN (${NOT_KEEPS})`;
+
 // The condition of a measure from an input's fields, or a refusal through fail(field, fix).
 export function conditionOf(measure, input, fail) {
+  if (Object.hasOwn(KEEP_MEASURES, measure)) return fail('measure', `${measure} is the owner's own record: he makes one with the action ${measure === KEPT ? 'keep' : 'lock'} and lets it go the same way.`);
   const m = MEASURES[measure];
   if (!m) return fail('measure', `measure is one of ${Object.keys(MEASURES).join(', ')}: a condition a detector here can measure. Other rules stay precedents for now.`);
   const condition = { ...m.dflt };
@@ -310,7 +325,7 @@ export function checkOut(row) {
     id: row.id, uri: `cut0://check/${row.id}`, project: row.project, time: row.time, measure: row.measure, condition: p.condition, scope: row.scope, ...(p.asset ? { asset: p.asset } : {}),
     level: row.level ?? 'work', ...(row.identity ? { identity: row.identity } : {}), ...(row.outlet ? { outlet: row.outlet } : {}), ...(row.lock ? { lock: row.lock } : {}),
     precedent: row.precedent, ...(p.proposal ? { proposal: p.proposal, quote: p.quote, said: p.said, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}) } : {}), cites: p.cites ?? [], status: row.status, superseded_by: row.superseded_by, ...(p.text ? { text: p.text } : {}),
-    says: `${MEASURES[row.measure]?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
+    says: `${(MEASURES[row.measure] ?? KEEP_MEASURES[row.measure])?.says(p.condition) ?? row.measure}${p.asset ? ` (asset ${p.asset})` : ''}`, confirmed: { event: row.event, proof: row.proof },
   };
 }
 
@@ -338,11 +353,11 @@ export function createChecks({ store }) {
     eventHash: db.prepare('SELECT hash FROM events WHERE id = ?'),
     changedAfter: db.prepare("SELECT 1 FROM events WHERE id > ? AND kind IN ('check', 'override', 'placement') LIMIT 1"),
     overrides: db.prepare("SELECT target FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL))"),
-    standingChecks: db.prepare("SELECT * FROM checks WHERE status = 'standing' AND (level = 'person' OR (level = 'work' AND project = ?) OR (level = 'identity' AND identity = ?) OR (level = 'outlet' AND outlet = ?)) ORDER BY event"),
+    standingChecks: db.prepare(`SELECT * FROM checks WHERE status = 'standing' AND ${RULES_ONLY} AND (level = 'person' OR (level = 'work' AND project = ?) OR (level = 'identity' AND identity = ?) OR (level = 'outlet' AND outlet = ?)) ORDER BY event`),
     outletPlatform: db.prepare('SELECT platform FROM outlets WHERE id = ?'),
     facts: db.prepare("SELECT * FROM level_records WHERE kind = 'fact' AND platform = ? AND status = 'standing' ORDER BY event"),
     decisionData: db.prepare('SELECT data FROM decisions WHERE id = ?'),
-    ownChecks: db.prepare('SELECT * FROM checks WHERE project = ? ORDER BY event'),
+    ownChecks: db.prepare(`SELECT * FROM checks WHERE project = ? AND ${RULES_ONLY} ORDER BY event`),
     precedentStatus: db.prepare('SELECT status FROM precedents WHERE id = ?'),
   };
   const standingCache = new Map();

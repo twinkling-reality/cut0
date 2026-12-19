@@ -57,6 +57,9 @@ is refused, and a token capped to class D sees each one withheld, so they never 
 through cut0's runner or a cloud route. A rule suggestion or a ruling that quotes one names it as
 `heard`, and cut0 marks whether the quote is really in it (`quote_verified`).
 
+An agent does not have to guess that there is something new: `brief` and `lane_resume` tell it how many
+messages came in since it last read them, and the address. They never carry the words.
+
 ## Choose where transcripts are read from
 
 These are options of `cut0 serve`:

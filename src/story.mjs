@@ -51,6 +51,7 @@ import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { createStoryChecks } from './continuity.mjs';
+import { keepsOf } from './keeps.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 
 const VERSIONS = 'versions:';
@@ -118,6 +119,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
   const storyChecks = createStoryChecks(store, readStore, project, { reader, film, branches });
+  const keepsView = keepsOf(store).viewFor(project, reader);
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);
@@ -281,6 +283,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       return Object.keys(exp).length ? exp : null;
     })();
     // A version followed from a work folder plays the movie saved beside its file.
+    const kept = refBranch ? keepsView.forVersion(refBranch.id) : null;
     const fol = followed && refBranch ? (reader.owner ? followed.option(project, refBranch.id) : followed.counts(project, refBranch.id)) : null;
     return {
       id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
@@ -302,6 +305,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       preview: fol?.preview ?? (held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide })),
       ...(fol ? { followed: fol.followed } : {}),
       ...(checks ? { checks } : {}),
+      // What it breaks of what the owner keeps, or that it holds it (keeps.mjs); left out when nothing
+      // he keeps reaches it.
+      ...(kept ? { keeps: kept } : {}),
       reasons: o.reasons(steps, told),
     };
   }

@@ -17,6 +17,9 @@
 // A rule suggestion or a ruling may name a record (heard: "hd12"): its quote is checked against the
 // record's text (case and spacing ignored) and marked quote_verified, true or false, never refused.
 //
+// How far each lane has read is kept beside the records (heard_looks), so brief and lane_resume say how
+// many it has not seen yet: a number, the time of the newest and the address, never the words.
+//
 // Agents read them at cut0://heard/<project>; a run's token (bound to a project, as cut0's own
 // runner and every cloud route mint) is refused, and a token capped to class D sees each record
 // withheld. Nothing here is ever sent to a model by cut0 itself.
@@ -39,6 +42,7 @@ CREATE TABLE IF NOT EXISTS heard (n INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQU
   time TEXT NOT NULL, kept TEXT NOT NULL, text TEXT, chars INTEGER NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
   about TEXT, guess INTEGER NOT NULL DEFAULT 1, about_event INTEGER, dropped TEXT, dropped_event INTEGER);
 CREATE INDEX IF NOT EXISTS heard_project ON heard (project, time);
+CREATE TABLE IF NOT EXISTS heard_looks (lane TEXT NOT NULL, project TEXT NOT NULL, n INTEGER NOT NULL, time TEXT NOT NULL, PRIMARY KEY (lane, project));
 CREATE TABLE IF NOT EXISTS heard_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);`);
   ready.add(db);
 }
@@ -191,9 +195,13 @@ export function heardBoard(db, project) {
 }
 
 // What an agent reads at cut0://heard/<project>. sharesP: whether the caller's token may read class P.
-export function heardDoor(db, project, { sharesP = true } = {}) {
+export function heardDoor(db, project, { sharesP = true, lane = null } = {}) {
   ensure(db);
   sync(db);
+  if (lane && sharesP) {
+    db.prepare('INSERT INTO heard_looks (lane, project, n, time) VALUES (?, ?, (SELECT coalesce(max(n), 0) FROM heard WHERE project = ?), ?) ON CONFLICT (lane, project) DO UPDATE SET n = excluded.n, time = excluded.time')
+      .run(lane, project, project, new Date().toISOString());
+  }
   const rows = db.prepare('SELECT * FROM heard WHERE project = ? ORDER BY time DESC, n DESC LIMIT ?').all(project, LIST_MAX);
   return {
     project, class: CLASS,
@@ -204,6 +212,23 @@ export function heardDoor(db, project, { sharesP = true } = {}) {
       if (!sharesP) return { id: idOf(r.n), time: r.time, about, withheld: CAPPED };
       return { id: idOf(r.n), time: r.time, about, text: r.text, ...(r.truncated ? { truncated: true } : {}) };
     }),
+  };
+}
+
+// What the owner typed that a lane has not read yet: { count, newest, last_look, uri, line }, or null
+// for nothing new. A count and times alone: the words are read at the address, by a token that may.
+export function heardNew(db, project, lane) {
+  ensure(db);
+  const look = db.prepare('SELECT n, time FROM heard_looks WHERE lane = ? AND project = ?').get(lane, project) ?? null;
+  const left = () => db.prepare('SELECT count(*) AS count, max(time) AS newest FROM heard WHERE project = ? AND n > ? AND dropped IS NULL').get(project, look?.n ?? 0);
+  if (!left().count) return null;
+  sync(db);
+  const { count, newest } = left();
+  if (!count) return null;
+  const uri = `cut0://heard/${project}`;
+  return {
+    count, newest, last_look: look?.time ?? null, uri,
+    line: `The owner typed ${count} message${count === 1 ? '' : 's'} in the agent chats ${look ? 'since you last looked' : 'that you have not read'}: read ${uri} before you go on.`,
   };
 }
 

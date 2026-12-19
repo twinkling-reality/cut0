@@ -26,6 +26,8 @@ export const INSTRUCTIONS = [
   'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
   'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each scene of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
   'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
+  'The same brief lists kept_shots (a clip and a range of it that must stay whole) and locked_parts (a part the owner wants left as it stands in one version): plan around both before you cut, and change one only when the owner asks you to.',
+  'The owner\'s open questions are in open_asks, in brief and lane_resume, also one about a part nobody is working on: answer each by putting its id in answers_asks of a propose or a board_post.',
   'Find things with find (words, or several phrasings in the owner\'s words from cut0://vocabulary, plus topics) and read them with read (cut0:// addresses). Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
   'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
   'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
@@ -700,8 +702,8 @@ export const TOOLS = [
   {
     name: 'brief', title: 'Brief for a scene of the film',
     description: 'What to know before working on a scene: the owner\'s standing precedents for that scene, the scenes around it and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
-      + 'the open decisions, the versions of the scene and of the scenes inside it, compact continuity issue counts, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
-      + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before.',
+      + 'the shots the owner keeps and the parts he locked (kept_shots, locked_parts: follow them before you cut), the open decisions, the versions of the scene and of the scenes inside it, each with the owner\'s verdict when he gave one (turned_down marks a no), compact continuity issue counts, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
+      + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before. heard: how many messages the owner typed in the agent chats that you have not read, and where to read them. open_asks: the owner\'s open questions you should answer, also those on a part nobody is working on, each with how to answer it.',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
     annotations: { readOnlyHint: true },
     _meta: { 'anthropic/alwaysLoad': true },
@@ -731,7 +733,7 @@ export const TOOLS = [
   },
   {
     name: 'board_inbox', title: 'Read the owner\'s answers and verdicts',
-    description: 'The owner\'s answers and comments on your posts, verdicts on your claims and rulings (precedents) on your decisions, verbatim with times, after a cursor. Pass the reply\'s next back as after next time and store it with lane_checkpoint. '
+    description: 'The owner\'s answers and comments on your posts, verdicts on your claims and on the versions you made, and rulings (precedents) on your decisions, verbatim with times, and any version you made that loses a shot the owner keeps or changes a part he locked (keep_broken), after a cursor. Pass the reply\'s next back as after next time and store it with lane_checkpoint. '
       + 'Without after, it starts at your last checkpoint\'s cursor. Authors: owner (on the board) or relayed (the owner\'s chat words, recorded by the lead).',
     inputSchema: { type: 'object', properties: { after: { type: 'integer', minimum: 0 } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -744,7 +746,7 @@ export const TOOLS = [
   },
   {
     name: 'lane_resume', title: 'Pick up a lane',
-    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, and the owner\'s answers, comments and verdicts since your stored cursor. Name the model you run on, and the owner sees it in your lane\'s profile.',
+    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, the owner\'s answers, comments and verdicts since your stored cursor, how many shots he keeps and parts he locked in your film (keeps; brief lists them), and how many messages he typed in the agent chats that you have not read (heard: count and where to read them). open_asks: the owner\'s open questions you should answer, each with how. Name the model you run on, and the owner sees it in your lane\'s profile.',
     inputSchema: { type: 'object', properties: { model: { type: 'string', maxLength: 120, description: 'the model you run on, as you know it' } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },

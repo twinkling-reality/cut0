@@ -281,7 +281,15 @@ other options: the owner gives reasons for any of them in `rejected`.
 Searching alone misses precedents. So any call that names a scene and topics (`brief`, `propose`,
 `board_post`, `find`) returns the standing precedents for them: on the scene, the scenes around it,
 the threads through it and the whole film. A lane given a scene or a thread gets those of its work
-when it names no scene. `find` takes several phrasings of one question and searches their union,
+when it names no scene.
+
+What applies to the work in hand comes first: the owner's noes and locked rules, then those of this
+scene and these topics, then those of the whole film, then those lifted from other works. One answer
+lists 40. Past that it says how many it leaves out and where they all are (`standing_left_out`:
+`count`, `uri`, `line`); a no or a locked rule is never left out, however many there are. `brief` for
+the whole film and `cut0://precedents/<project>` list every one.
+
+`find` takes several phrasings of one question and searches their union,
 and `cut0://vocabulary` lists the owner's words, topics, scene names and concept names to write
 them with.
 

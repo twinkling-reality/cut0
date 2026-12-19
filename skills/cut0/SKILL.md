@@ -17,9 +17,19 @@ see footage, frames or file paths through it: you get measurements, ids and `cut
 2. Call `brief` with the project, the scene of the film you work on (its id or key from
    `cut0://story/<project>`), and its topics. Read every item in `standing`: these are the owner's
    precedents you must follow, on the scene, the scenes around it and the whole film. Searching
-   alone misses them.
-3. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the scene
+   alone misses them. When `standing_left_out` is there, read the rest at its `uri`.
+3. Answer what the owner asked: `open_asks`, in both, lists his open questions, also one about a part
+   nobody is working on. Put the question's id in `answers_asks` of the `propose` or `board_post` that
+   answers it.
+4. Read `cut0://vocabulary` once. It lists the owner's feeling words, the topic names, the scene
    names, and the editing concepts with their aliases. Use these words when you search.
+
+## Leave what the owner keeps
+
+`brief` lists `kept_shots` (a clip and a range of it that must stay whole, in one part or anywhere in
+the film) and `locked_parts` (a part he wants left as it stands in one version): plan around both
+before you cut. You may propose a new version of a locked part when he asks for one; it says that the
+part is locked and what it changed.
 
 ## Follow the owner's precedents exactly
 

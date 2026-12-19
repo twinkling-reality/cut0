@@ -613,7 +613,8 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
   // The checks that reach a work, each with its level and whether an override here sets it aside.
   function checksFor(project, { overrides = null } = {}) {
     const o = overrides ?? overridesIn(project);
-    return all("SELECT * FROM checks WHERE status = 'standing' ORDER BY event").filter((q) => reaches(db, project, { level: q.level ?? 'work', project: q.project, identity: q.identity, outlet: q.outlet }))
+    // What the owner keeps (learning.mjs KEEP_MEASURES) is no rule to set against another.
+    return all("SELECT * FROM checks WHERE status = 'standing' AND measure NOT IN ('shot.kept', 'part.locked') ORDER BY event").filter((q) => reaches(db, project, { level: q.level ?? 'work', project: q.project, identity: q.identity, outlet: q.outlet }))
       .map((q) => {
         const d = JSON.parse(q.data);
         return { id: q.id, measure: q.measure, condition: d.condition, ...(d.asset ? { asset: d.asset } : {}), level: q.level ?? 'work', project: q.project, ...(q.lock ? { lock: q.lock } : {}), ...(o.has(q.id) ? { overridden_here: o.get(q.id) } : {}) };

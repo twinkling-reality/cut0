@@ -42,6 +42,7 @@ import { REVOKED } from './activity.mjs';
 import { filmUsesByAsset } from './moments.mjs';
 import { boardFind } from './board-find.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
+import { keepsOf } from './keeps.mjs';
 import { attachJsonBuf } from './media.mjs';
 import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
 import { folderProgress } from './ingest/owner.mjs';
@@ -533,8 +534,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const rawRole = q.get('role');
         const rawScene = q.get('scene');
         const rawStatus = q.get('status') ?? 'all';
-        if (!['all', 'open', 'answered'].includes(rawStatus)) {
-          throw new Refusal({ field: 'status', fix: 'status is "open", "answered" or "all".' });
+        if (!['all', 'open', 'answered', 'taken_back'].includes(rawStatus)) {
+          throw new Refusal({ field: 'status', fix: 'status is "open", "answered", "all" (both) or "taken_back".' });
         }
         let sceneId = null;
         if (rawScene) {
@@ -556,7 +557,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
           scene: sceneId,
           status: rawStatus,
           limit,
-        }).map((a) => {
+        }).map((row) => {
+          const a = row.shot_back ? { ...row, shot_back: keepsOf(store).shotBack(project, OWNER_READER, row) } : row;
           if (a.status !== 'answered') return a;
           const model = a.model ?? (a.answered_by ? store.activity.laneModel(a.answered_by) : null) ?? null;
           return { ...a, model };

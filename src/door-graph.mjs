@@ -40,6 +40,7 @@ import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
 import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
+import { keepsOf, keepsLine } from './keeps.mjs';
 import { readbackProjectVersion, parseReadbackQuery } from './fcp/readback.mjs';
 import { readMovieCompare } from './movie-compare.mjs';
 import { resolveTimecode } from './resolve.mjs';
@@ -59,6 +60,7 @@ import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
+import { alwaysTold } from './graph/precedents.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
@@ -81,6 +83,8 @@ export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// The verdict words that turn a version down.
+const TURNED_DOWN = new Set(['reject', 'cut']);
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
 // How to work with cut0, for agents: the same file as skills/cut0/SKILL.md.
@@ -92,6 +96,10 @@ const short = (v, n = 120) => {
   return s.length > n ? `${s.slice(0, n - 3)}...` : s;
 };
 const secs = (t) => (t === null || t === undefined ? null : readTime(t)?.toNumber() ?? null);
+
+// The most of the owner's standing rules one answer lists, his noes and locked rules aside: those are
+// all listed, always.
+const STANDING_MOST = 40;
 
 // What a media address is about: an asset, and seconds for a range.
 export function aboutOf(uri) {
@@ -219,6 +227,33 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       ...(b.song && heldOf(b.song.asset) ? { song: HELD } : {}),
     };
   }
+  // A version's own read says what it does to what the owner keeps (keeps.mjs), or null when nothing of
+  // it reaches the version.
+  const reader = () => ({ owner: false, seen, speechSeen, shown, why: (b) => { const v = branchView(b); return v?.why ?? v?.rationale ?? null; } });
+  // The shot an ask asks back (shot-back.mjs), as this reader may see it.
+  const shotBack = (project, ask) => keepsOf(store).shotBack(project, reader(), ask);
+  // The owner's open asks a lane should answer (agent-asks.mjs), for brief and lane_resume, each with how
+  // to answer it. One of a class this reader may not see is left out.
+  function openAsksOf(project, { lane = null, scene = null } = {}) {
+    const role = lane ? store.roleOfLane?.(lane)?.role ?? null : null;
+    return store.openAsksFor(project, { lane, role, scene, limit: 100 }).filter((a) => seen(project, a.class)).map((a) => {
+      const on = a.scene ? ` on ${scenesOf(project).find((s) => s.id === a.scene)?.name ?? a.scene}${a.branch ? ` (${a.branch})` : ''}` : a.branch ? ` on ${a.branch}` : '';
+      return {
+        id: a.id, time: a.time, lane: a.lane, role: a.role, scene: a.scene, branch: a.branch, text: a.text, for: a.for, ...(a.shot_back ? { shot_back: shotBack(project, a) } : {}),
+        line: `The owner asks${on}: "${a.text}"${a.for === 'anyone' ? ' No agent is on this part, so it is yours to answer.' : ''} ${a.shot_back ? 'Propose a version that plays the shot.' : `Answer with answers_asks ["${a.id}"] in propose or board_post.`}`,
+      };
+    });
+  }
+  const withKeeps = (b) => ({ ...b, keeps: keepsOf(store).viewFor(b.project, reader()).forVersion(b.id) });
+  // The owner's own verdict on a version, for the brief: the word, his text and when. An agent's
+  // report of one is not his (verified false) and is left to the version's own read.
+  function ownerVerdict(b) {
+    if (!b.verdict) return null;
+    if (b.verdict.withheld) return store.branchStateRow(b.id)?.verdict_owner_event ? b.verdict : null;
+    if (b.verdict.verified !== true) return null;
+    const { status, text, at } = b.verdict;
+    return { status, text, at, ...(TURNED_DOWN.has(status) ? { turned_down: true } : {}) };
+  }
   const linkShown = (l) => (l.project ? seen(l.project, l.class) : l.class === 'D') && shown(aboutOf(l.from));
   function conceptView(c) {
     if (!c) return null;
@@ -320,8 +355,19 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const work = scene ? null : scopeOf(store, calling.getStore());
     const mine = work?.project === project ? work : null;
     if (!project || (!scene && !mine && !topics?.length)) return undefined;
-    return store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: seen })
-      .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
+    return told(project, store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: seen })
+      .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)));
+  }
+  // Those rules as one answer carries them: { list, left }. Past STANDING_MOST the ones that apply least
+  // are left out, never a no or a locked rule, and left says how many and where they all are.
+  function told(project, all) {
+    const keep = Math.max(STANDING_MOST, all.filter(alwaysTold).length);
+    const count = all.length - keep;
+    const uri = `cut0://precedents/${project}`;
+    return {
+      list: all.slice(0, keep),
+      left: count > 0 ? { count, uri, line: `${count} more of the owner's standing rules reach${count === 1 ? 'es' : ''} this work and ${count === 1 ? 'is' : 'are'} not listed here: read ${uri}.` } : null,
+    };
   }
   // Every live precedent of a project that reaches past one item, and those about the whole film,
   // then those lifted to a level that reaches it from other works. Memoized per log head and caller
@@ -350,6 +396,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || (!p.scene && !p.thread) || p.scene === FILM) pushCompact(p);
     }
     for (const p of above) pushCompact(p);
+    out.sort((a, b) => Number(alwaysTold(b)) - Number(alwaysTold(a)));
     standingAllMemo.byKey.set(capKey, out);
     return [...out];
   }
@@ -528,8 +575,23 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       return { event: item.event, type: item.type, project: item.project, branch: item.branch, action: item.action, time: item.time, author: item.author, ...PRIVATE };
     }
     if (item.type === 'agent_ask') {
-      if (seen(item.project, item.class)) return item;
+      if (seen(item.project, item.class)) return item.shot_back ? { ...item, shot_back: shotBack(item.project, { id: item.ask, branch: item.branch, shot_back: item.shot_back }) } : item;
       return { event: item.event, type: item.type, project: item.project, ask: item.ask, time: item.time, author: item.author, ...PRIVATE };
+    }
+    // As it was measured then, for this reader: no clip the owner holds. His words are never in it.
+    if (item.type === 'keep_broken') {
+      const head = { event: item.event, type: item.type, project: item.project, branch: item.branch, time: item.time, author: item.author };
+      if (!seen(item.project, item.class)) return { ...head, ...PRIVATE };
+      const held = item.broken.some((x) => !shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s }));
+      return {
+        ...head, label: item.label, scene: item.scene,
+        broken: item.broken.map((x) => (shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s }) ? { ...x, replaced_by: x.replaced_by ? { shot: x.replaced_by.shot } : null } : { check: x.check, state: x.state, lost_s: x.lost_s, ...HELD })),
+        locked: item.locked, line: held ? 'This version loses a shot the owner keeps: broken lists it.' : item.line, read: `cut0://branch/${item.branch}`,
+      };
+    }
+    if (item.type === 'verdict' && item.branch) {
+      if (seen(item.project, item.class)) return item;
+      return { event: item.event, type: item.type, project: item.project, branch: item.branch, time: item.time, author: item.author, ...PRIVATE };
     }
     if (item.type === 'verdict') {
       const c = store.getClaim(item.claim);
@@ -603,7 +665,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const w = d.scene || d.scene_name !== undefined ? null : scopeOf(store, calling.getStore());
     const work = w?.project === project ? { ...(w.scene ? { scene: w.scene } : { thread: w.thread }), scenes: [...w.scenes] } : null;
     const scene = d.scene ?? work?.scene ?? null;
-    const rules = scene || work || d.topics?.length ? standing(project, d) : standingAll(project);
+    const { list: rules, left: rulesLeft } = scene || work || d.topics?.length ? standing(project, d) : { list: standingAll(project), left: null };
     // A scene no record has made yet holds nothing.
     const none = d.scene_name !== undefined;
     // A scene's records, the scenes inside it, and those of the scenes a change ended whose material
@@ -633,31 +695,33 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
-    const laneRoleKey = laneNow ? (store.roleOfLane?.(laneNow)?.role ?? null) : null;
     const reportedScene = !scene && laneNow ? (() => {
       const aw = store.activeWorkOf?.(laneNow);
       return aw?.project === project ? aw.scene : null;
     })() : null;
-    const openAsks = none || outOfScope ? [] : (store.openAsksFor?.(project, { lane: laneNow || null, role: laneRoleKey, scene: scene ?? reportedScene }) ?? [])
-      .filter((ak) => seen(project, ak.class))
-      .map((ak) => ({
-        id: ak.id, time: ak.time, lane: ak.lane, role: ak.role, scene: ak.scene, branch: ak.branch, text: ak.text,
-      }));
+    const openAsks = none || outOfScope ? [] : openAsksOf(project, { lane: laneNow || null, scene: scene ?? reportedScene });
+    // What the owner keeps that reaches this part, to be followed before anything is cut (keeps.mjs).
+    const kept = none || outOfScope ? { kept_shots: [], locked_parts: [] } : keepsOf(store).viewFor(project, briefReader).reaching(scene);
+    const keptLine = keepsLine({ kept_shots: kept.kept_shots.length, locked_parts: kept.locked_parts.length });
+    const turnedDown = versions.filter((b) => ownerVerdict(b)?.turned_down).length;
     const rawRes = {
       project: { id: p.id, title: p.title }, scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
       standing: rules,
+      ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
+      kept_shots: kept.kept_shots,
+      locked_parts: kept.locked_parts,
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       open_notes: openNotes,
       open_asks: openAsks,
       // What the newest version of this part broke of the owner's standing rules (version-results.mjs).
       ...(scene && !none && !outOfScope ? { newest_version: versionResultsOf(store).newestOf(project, scene, seen) } : {}),
-      branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children })),
+      branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children, verdict: ownerVerdict(b) })),
       scenes: scenesOf(project),
       levels,
       verified_facts: verifiedFacts,
       continuity,
       read_next: ['cut0://vocabulary', `cut0://story/${project}${scene ? `/${scene}` : ''}`, `cut0://precedents/${project}${scene ? `/${scene}` : ''}`, `cut0://md/${project}/brief`, `cut0://levels/${project}`, `cut0://facts/${project}`, `cut0://footage/${project}`, `cut0://analyzers/${project}`, `cut0://notes/${project}${scene ? `/${scene}` : ''}`, continuity.uri],
-      line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}. ${levels.line}`,
+      line: `${p.title}${scene ? `, scene ${scene}` : none ? `, a scene "${d.scene_name}" no record has made yet` : ''}: ${rules.length} standing precedent${rules.length === 1 ? '' : 's'} to follow${rulesLeft ? ` (${rulesLeft.count} more not listed: read ${rulesLeft.uri})` : ''}, ${open.length} open decision${open.length === 1 ? '' : 's'}, ${versions.length} version${versions.length === 1 ? '' : 's'}${turnedDown ? ` (${turnedDown} turned down by the owner)` : ''}.${keptLine}${openAsks.length ? ` The owner waits for ${openAsks.length} answer${openAsks.length === 1 ? '' : 's'}${openAsks.length >= 100 ? ' or more' : ''}: open_asks lists what he asked and how to answer.` : ''} ${levels.line}`,
     };
     const res = guard(rawRes);
     const jsonStr = JSON.stringify(res);
@@ -712,18 +776,22 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (p.rejected?.some((r) => r.reason)) for (const r of p.rejected.filter((x) => x.reason)) out.push(`  - turned down "${one(r.label ?? r.id)}": ${one(r.reason)}`);
     return out.join('\n');
   }
+  const verdictLine = (v) => (!v ? '' : v.withheld ? '. The owner gave a verdict, withheld here'
+    : `. Owner: ${[v.turned_down ? `turned down (${v.status})` : v.status, v.text ? `"${one(short(v.text, 300))}"` : null].filter(Boolean).join(', ')}`);
   const markdown = {
     brief(project) {
       const b = guard(brief({ project }));
       return [
         `# ${one(b.project.title)}`, '', HEAD, '', '## Standing precedents', '',
-        ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), '',
+        ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), ...(b.standing_left_out ? ['', one(b.standing_left_out.line)] : []), '',
+        ...(b.kept_shots.length || b.locked_parts.length ? ['## Kept by the owner', '', ...[...b.locked_parts, ...b.kept_shots].map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
+        ...(b.open_asks.length ? ['## The owner asks', '', ...b.open_asks.map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
         '## Open decisions', '',
         ...(b.open_decisions.length ? b.open_decisions.map((d) => `- **${d.id}** ${one(d.question)} (${d.options.map((o) => `${o.id}: ${one(o.label)}${o.recommended === true ? ', recommended' : ''}`).join('; ')})`) : ['None.']), '',
         '## Scenes', '',
         ...(b.scenes.length ? b.scenes.map((x) => `- ${one(x.name)} (\`${x.id}\`, \`${x.key}\`)`) : ['None named yet.']), '',
         '## Versions', '',
-        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s === null || x.duration_s === undefined ? 'unbuilt' : `${x.duration_s} s`}${x.parent ? `, from ${x.parent}` : ''}`) : ['None yet.']), '',
+        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s === null || x.duration_s === undefined ? 'unbuilt' : `${x.duration_s} s`}${x.parent ? `, from ${x.parent}` : ''}${verdictLine(x.verdict)}`) : ['None yet.']), '',
         '## Where this work sits', '', one(b.levels.line), '',
         ...(b.levels.arcs.length ? b.levels.arcs.map((x) => `- Arc **${x.id}** (identity): "${one(x.destination)}"`) : []),
         ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
@@ -798,7 +866,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const p = found(viewOf.precedent(m[1]), 'precedent', m[1]);
       return { uri, precedent: { ...p, source: located(p.source) } };
     }
-    if ((m = /^cut0:\/\/branch\/(b\d+)$/.exec(uri))) return { uri, branch: found(viewOf.branch(m[1]), 'branch', m[1]) };
+    if ((m = /^cut0:\/\/branch\/(b\d+)$/.exec(uri))) return { uri, branch: withKeeps(found(viewOf.branch(m[1]), 'branch', m[1])) };
     if ((m = /^cut0:\/\/step\/(s\d+)$/.exec(uri))) return { uri, step: found(viewOf.step(m[1]), 'step', m[1]) };
     if ((m = /^cut0:\/\/guide\/(g\d+)$/.exec(uri))) return { uri, guide: found(viewOf.guide(m[1]), 'guide', m[1]) };
     if ((m = /^cut0:\/\/concept\/([a-z0-9-]{1,64})$/.exec(uri))) return { uri, concept: found(viewOf.concept(m[1]), 'concept', m[1]) };
@@ -1032,7 +1100,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(hm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'heard address is cut0://heard/<project>.' }); }
       store.needProject(proj);
-      return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P') }) };
+      return { uri, ...heardDoor(store.db, proj, { sharesP: allows('P'), lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://taste/')) {
       const qIdx = uri.indexOf('?');
@@ -1405,5 +1473,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // Agent roles: the known ones and the caller's own, as agents may see them (roles.mjs).
   const roleView = roleViews({ store, seen, precedent: (id) => precedentView(store.getPrecedent(id)) });
-  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { as: (lane, fn, cap = null) => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn))), allows, reader, openAsks: openAsksOf, hits, line, list, search, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }
