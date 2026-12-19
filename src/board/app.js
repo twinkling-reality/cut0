@@ -177,7 +177,7 @@ function setRead(read) {
   const firstRead = !st.agents;
   const had = st.row?.parts ? chosenOf(st) : null;
   st.read = read;
-  callChats(read?.called);
+  callChats(read?.called, read?.names);
   if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
   plansMade(st.film, st.asks);

@@ -44,6 +44,7 @@ since ([what he said of a version that changed since](http-api.md#what-the-owner
 | `working` | Who works where (below). |
 | `connected` | On a read of the whole film: the chats connected to this work, each lane with a live token that writes only here, as `{lane, by, scene, thread, since}`. Never a token. The owner's `disconnect` action ends one. |
 | `called` | For the owner, on a read of the whole film: what those chats are called where cut0 knows their program, `{lane: name}`, such as `Claude Code`, and `Claude Code 2` for a second one; left out when there is none. |
+| `names` | For the owner, on a read of the whole film: what the Agents view calls the chat a lane is in, and the film with it, for each lane that made something in the film: the title of its work, else its program, else its number (`{ lane: name }`). A lane under a chat goes by the chat. |
 | `unplaced` | Choices on no scene, decisions the reader may not see, and, for the owner, the two versions of each run started on no scene (`run:<run>`). A run the owner started on a scene has its choice in that scene's `choices`, its options carrying a `preview` as a version's do; agents never read a run's choice. |
 | `line` | One plain line: how many scenes and choices, how many wait for the owner's pick, and how many scene changes wait for an answer. |
 

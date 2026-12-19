@@ -531,7 +531,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
   stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
-  const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called });
+  const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   createScenePlans({ store });
   createThreads({ store });
   createPriorRoutes({ store });

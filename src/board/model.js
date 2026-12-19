@@ -49,7 +49,7 @@ export function plain(s) {
 function askerOf(by) {
   const o = obj(by);
   if (!o) return null;
-  return o.owner === true ? 'You' : calledBy(plain(o.name)) ?? (str(o.lane) ? 'An agent' : null);
+  return o.owner === true ? 'You' : calledBy(plain(o.name), str(o.lane)) ?? (str(o.lane) ? 'An agent' : null);
 }
 
 // A URL's expiry (`exp`, in seconds since 1970), or null for none known: never taken as expired.
@@ -107,7 +107,7 @@ function versionOf(o, made) {
     // Why it was made, in its maker's words, when the read says (its reasons' why, else rationale,
     // else note), and who wrote that by name when the read names them.
     reason: plain(obj(o.reasons)?.why) ?? plain(obj(o.reasons)?.rationale) ?? plain(obj(o.reasons)?.note) ?? null,
-    writer: obj(o.by)?.owner === true ? null : calledBy(plain(obj(o.by)?.name)) ?? null,
+    writer: obj(o.by)?.owner === true ? null : calledBy(plain(obj(o.by)?.name), str(obj(o.by)?.lane)) ?? null,
     // Which chat made it here; none for a version read from a folder.
     lane: o.followed ? null : str(obj(o.by)?.lane),
     // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the

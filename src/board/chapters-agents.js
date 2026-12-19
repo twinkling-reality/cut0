@@ -9,7 +9,7 @@
 // it has called. It is working while it runs a call, or when its last call is inside the daemon's own
 // active window (roles.mjs STATE_ACTIVE_MS and activity.mjs ACTIVE_MS, both ten minutes). Never
 // shown: lane ids, tool names, token counts.
-import { chatName } from './chat-words.js';
+import { chatName, nameOfLane } from './chat-words.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
 
@@ -91,6 +91,6 @@ export function createAgents(api, changed) {
     // The lanes as last read, for who hears the owner now (kept.js); null before a read answers.
     lanes: () => a.lanes,
     // An agent's task name by its lane, any day, else null.
-    titleOf: (lane) => a.titles.get(lane) ?? null,
+    titleOf: (lane) => nameOfLane(lane) ?? a.titles.get(lane) ?? null,
   };
 }

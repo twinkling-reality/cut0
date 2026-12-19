@@ -146,7 +146,7 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
     }
   }
   for (const c of film.unplaced ?? []) choice(c, null);
-  for (const r of runs) if (r?.needs === 'plan' && typeof r.run === 'string') add('plan', r.run, r, { scene: r.scene ?? null, who: calledBy(r.by?.name ?? r.agent?.name) ?? CUT0, time: r.time });
+  for (const r of runs) if (r?.needs === 'plan' && typeof r.run === 'string') add('plan', r.run, r, { scene: r.scene ?? null, who: calledBy(r.by?.name ?? r.agent?.name, r.by?.lane) ?? CUT0, time: r.time });
   for (const p of film.proposals ?? []) add('change', p.id, p, { scene: [p.at, ...(p.scenes ?? [])].find((id) => film.byId.has(id) && id !== film.root.id) ?? null, who: p.by === 'You' ? null : p.by, time: p.time });
   for (const p of posts) {
     if (!p.asks || p.replaced || p.status === 'answered') continue;
@@ -154,7 +154,7 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
     if (p.status === 'relayed' && p.relayed) add('post', p.id, p, { scene, who: p.relayed.by, time: p.relayed.time, act: 'confirm' });
     else add('post', p.id, p, { scene, who: p.by, time: p.time, stale: overtaken(scene, p.time) });
   }
-  for (const l of listens) if (typeof l?.id === 'string') add('listen', l.id, l, { who: calledBy(l.by?.name) ?? (l.by?.lane ? 'An agent' : null), time: l.time });
+  for (const l of listens) if (typeof l?.id === 'string') add('listen', l.id, l, { who: calledBy(l.by?.name, l.by?.lane) ?? (l.by?.lane ? 'An agent' : null), time: l.time });
   for (const x of brokenBy({ film, keeps, read, asks })) {
     if (ms(x.time) == null) continue;
     const part = x.scene ? partOf(film, parts, x.scene) : null;

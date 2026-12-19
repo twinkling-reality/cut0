@@ -867,7 +867,7 @@ export function chatOf(st, ch, working = st.agents?.view()?.working ?? []) {
   const here = working.find((x) => on.has(x.lane) && x.part && x.part === ch?.part?.node.name)?.lane;
   const heard = (c) => [lanes.get(c.lane)?.last_call, c.since].filter(Boolean).sort().at(-1) ?? '';
   const lane = (ch?.down ? maker ?? here : here ?? maker) ?? [...on.values()].sort((a, b) => heard(b).localeCompare(heard(a)))[0].lane;
-  return { lane, name: st.agents?.titleOf(lane) ?? calledBy(on.get(lane).by?.name) ?? 'the chat', model: modelName(lanes.get(lane)?.model) ?? null };
+  return { lane, name: st.agents?.titleOf(lane) ?? calledBy(on.get(lane).by?.name, lane) ?? 'the chat', model: modelName(lanes.get(lane)?.model) ?? null };
 }
 const UNSAID = 'no model named';
 // The agent his words go to: the chat connected to this film by name, or the one at work on this part, by its

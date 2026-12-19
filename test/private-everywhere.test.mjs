@@ -2,6 +2,8 @@
 // listed here: they are read from the tools' own input schemas, from the acts of the person as the server
 // names them, from the kinds of events and from the tables of the log. Every field of text beside a private
 // mark gets a made-up word of its own, so a word that turns up says which field it came from. The person then
+// looks at every page and at every reason that waits, and a second agent of the film and the chats connected to
+// it and to another film write, read and are refused in every way there is.
 //
 // What is new is tried by itself. Where this test cannot make or ask for something, it fails and says what
 // to add: how it is made (MADE, ACTS), or by name and with the reason why it holds nothing (OPEN_*).
@@ -203,10 +205,9 @@ const OPEN_KINDS = {
   ...Object.fromEntries(['person_link', 'listen_decision'].map((k) => [k, 'always private, in no words'])),
 };
 const OPEN_TABLES = { 'kept_private.class': 'what a log of an older cut0 holds in the open (kept-private.test.mjs)' };
+// What an agent of the film is told where it asks for it, shared or not: the words of the person are said of
 // the film and stay (clips-out.mjs), and what he typed in a chat has a list of its own (heard.mjs).
-const ASKED_FOR = {
-  quokkaoutclipsetup: /cut0:\/\/setup\//, quokkaoutcliplink: /cut0:\/\/concept\//, quokkaoutclipwords: /"type":"owner_words"/, quokkaheard: /cut0:\/\/heard\/film/,
-};
+const ASKED_FOR = { quokkaoutclipwords: /"type":"owner_words"/, quokkaheard: /cut0:\/\/heard\/film/ };
 // What no agent reads though it is shared, by where its word was put.
 const NOT_READ = [
   [/verdict\.note$/, 'another name for the text of the same verdict'],
@@ -267,11 +268,13 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
 
     const rpc = (token, method, params = {}) => request(`${d.api}/mcp`, { method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params }, headers: { ...bearer(token), 'mcp-protocol-version': '2025-06-18' } });
     f.range = (asset, from, to) => `cut0://range/${asset}/${from}-${to}`;
-    const key = (lane, project, scopes = ['read', 'propose', 'post', 'export']) => store.mintToken(DAEMON, { lane, scopes, classes: ['D', 'P'], budget: { calls_per_minute: 100000, ...(project ? { project } : {}) } }).token;
-    const all = key('writer', null, SCOPES.filter((s) => s !== 'tokens'));
+    const key = (lane, scopes = ['read', 'propose', 'post', 'export']) => store.mintToken(DAEMON, { lane, scopes, classes: ['D', 'P'], budget: { calls_per_minute: 100000 } }).token;
+    // A chat as the person connects one, with a key that may ask as often as this test does.
+    const chat = async (lane, project) => { await f.own('connect', { project, lane }); return key(lane); };
+    const all = key('writer', SCOPES.filter((s) => s !== 'tokens'));
     const add = async (args) => (await f.made('propose', { project: 'film', ...args }, all)).records;
     const sceneNamed = (name) => store.db.prepare('SELECT id FROM scenes WHERE project = ? AND name = ?').get('film', name).id;
-    const planted = new Map();
+    const planted = new Map(); // word -> { at, never, unread }
     let n = 0;
     f.part = async () => { const name = `Part ${++n}`; await f.own('scene', { action: 'add', name }); return sceneNamed(name); };
     f.middle = await f.part();
@@ -303,6 +306,8 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     f.choice = async () => { const scene = await f.part(); await f.version(scene); return { choice: `versions:${scene}`, option: await f.version(scene) }; };
 
     // Two clips that are gone for agents: one the person holds, one in a folder taken out of the film. All that
+    // is said of them has a word, also what is not marked private. The person's own words alone stay said when
+    // the folder goes (ASKED_FOR).
     const gone = { held: 'a00000000000000e1', out: 'a00000000000000e2' };
     for (const [how, asset] of Object.entries(gone)) {
       const w = (x) => { planted.set(`quokka${how}clip${x}`, { at: `the clip ${how}: ${x}`, never: true }); return `quokka${how}clip${x} said softly`; };
@@ -317,7 +322,7 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
       await f.own('tag', { asset, tag: w('tag').split(' ')[0] });
       await f.own('range_fact', { asset, from_s: 0, to_s: 1, kind: 'mood', label: w('fact'), note: w('factnote') });
       await f.own('words', { text: w('words'), about: f.range(asset, 0, 1) });
-      await f.own('setup', { range: f.range(asset, 0, 1), promise: w('setup') });
+      await f.own('payoff', { range: f.range(asset, 2, 3), setup: (await f.own('setup', { range: f.range(asset, 0, 1), promise: w('setup') })).ref, text: w('payoff') });
       await add({ claims: [{ subject: f.range(asset, 0, 1), predicate: 'mood', value: w('claim'), confidence: 0.5 }], links: [{ from: f.range(asset, 0, 1), to: 'j-cut', relation: 'uses', note: w('link') }] });
       await (how === 'held' ? f.own('hold', { asset, hold: true }) : f.own('take_out', { folder }));
     }
@@ -380,6 +385,14 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
         if (!refusesMark(r)) missing.push(`${op} takes the private mark: ${r.status} ${r.text.slice(0, 300)}`);
       } else if (!refusesMark(bare) && !OPEN_ACTS[op]) missing.push(`${op} may keep something private: say in ACTS how, or in OPEN_ACTS why not`);
     }
+    // A change an agent asked for in private stays so when the person says yes to it. Its reason is then in
+    // the log alone.
+    const asked = store.db.prepare("SELECT id, project, data FROM scene_proposals WHERE action = 'divide' AND status = 'open'").all();
+    for (const { id, project, data } of asked) {
+      await f.own('scene_answer', { project, proposal: id, answer: 'accept' });
+      for (const w of wordsOf(data)) if (/reason$/.test(planted.get(w)?.at)) planted.get(w).unread = true;
+    }
+    if (!asked.length) missing.push('no part was asked to be divided');
     // A job of the chat's own, as the follower of Claude Code tells it, and runs the person starts: what they
     // are asked for, what they are sent, and the plan in the person's own words.
     const role = plant({}, 'a role', ['name', 'title', 'team']);
@@ -397,10 +410,10 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
       sent.set(`the words a run about ${body.version ?? body.scene} is sent`, prompt.replaceAll(body.text, ''));
       return r.json.run;
     };
-    const asked = plant({}, 'a run', ['text', 'plan']);
-    for (const version of [f.vp, f.v1, f.v2, f.inHidden]) await started({ mode: 'ask', version, text: asked.text });
+    const runWords = plant({}, 'a run', ['text', 'plan']);
+    for (const version of [f.vp, f.v1, f.v2, f.inHidden]) await started({ mode: 'ask', version, text: runWords.text });
     const run = await started({ mode: 'agent', scene: f.hidden, text: 'Hold it longer.' });
-    const go = await request(`${d.origin}/api/owner/run/go`, { method: 'POST', body: { run, plan: asked.plan }, headers: board(d) });
+    const go = await request(`${d.origin}/api/owner/run/go`, { method: 'POST', body: { run, plan: runWords.plan }, headers: board(d) });
     if (go.status !== 202) missing.push(`the plan was not taken: ${go.status} ${go.text.slice(0, 400)}`);
     await d.runner.live.get(run)?.done;
     took('runs');
@@ -475,13 +488,12 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     for (const [u, pair] of once) if (!/"error":"refused"/.test(first.answers.get(u))) uris.push(...others.get(pair));
     for (const p of films) await share(p, p === 'other');
     const asks = every.calls();
-    if (process.env.TIMES) { const by = {}; for (const u of uris) { const k = u.split('/')[2]; by[k] = (by[k] ?? 0) + 1; } console.error(JSON.stringify(Object.entries(by).sort((x, y) => y[1] - x[1]).slice(0, 14)), asks.length); }
     assert.deepEqual([...every.missing], [], 'say in VALUES (every-read.mjs) what these names take');
-    const readers = { 'an agent of this film': key('inside', null), 'a chat connected to this film': key('chat', 'film'), 'an agent of another film': key('outside', 'other') };
+    const readers = { 'an agent of this film': key('inside'), 'a chat connected to this film': await chat('here', 'film'), 'a chat connected to another film': await chat('there', 'other') };
     const wrong = {};
     const told = (who, when, answers, ok = () => false) => {
       const got = new Map();
-      for (const [asked, text] of answers) for (const w of wordsOf(text)) if (who === 'an agent of another film' || !ASKED_FOR[w]?.test(asked)) got.set(w, [...(got.get(w) ?? []), asked]);
+      for (const [asked, text] of answers) for (const w of wordsOf(text)) if (who === 'a chat connected to another film' || !ASKED_FOR[w]?.test(asked)) got.set(w, [...(got.get(w) ?? []), asked]);
       const list = [...got].filter(([w]) => !ok(w)).map(([w, at]) => {
         const text = answers.get(at[0]), i = text.toLowerCase().indexOf(w);
         return `${w} (${planted.get(w)?.at ?? 'private-made.mjs'}): ${at.length} answers: ${at.slice(0, 3).join('  ')}: ...${text.slice(Math.max(0, i - 90), i + w.length + 20)}...`;
@@ -494,18 +506,18 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     for (const [who, token] of Object.entries(readers)) {
       const { answers, broken } = await given(d, token, uris, asks);
       if (broken.length) wrong[`${who}: broken reads`] = broken;
-      told(who, 'nothing shared', answers, who === 'an agent of another film' ? undefined : reason);
+      told(who, 'nothing shared', answers, who === 'a chat connected to another film' ? undefined : reason);
     }
     took(`${uris.length + asks.length} reads, three times`);
     for (const p of ['film', ...f.projects]) await share(p, true);
     let after;
-    for (const who of ['an agent of this film', 'an agent of another film']) {
+    for (const who of ['an agent of this film', 'a chat connected to another film']) {
       const { answers } = await given(d, readers[who], uris, asks);
       const mine = who === 'an agent of this film';
       const got = told(who, 'all shared', answers, (w) => mine && (reason(w) || !planted.get(w)?.never));
       if (!mine) continue;
       after = [...new Set([...got.values()].flat())];
-      const never = [...planted].filter(([w, x]) => !x.never && !got.has(w) && !NOT_READ.some(([at]) => at.test(x.at))).map(([w, x]) => `${w} (${x.at})`);
+      const never = [...planted].filter(([w, x]) => !x.never && !x.unread && !got.has(w) && !NOT_READ.some(([at]) => at.test(x.at))).map(([w, x]) => `${w} (${x.at})`);
       if (never.length) wrong['shared, and yet in nothing an agent of this film reads'] = never;
     }
     took('shared');
@@ -515,10 +527,10 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
 
     // They write, naming what they may not see, and ask every method and route there is.
     const answers = new Map(sent);
-    const hidden = [f.hidden, f.vp, ...f.more, f.range(f.more[0], 0, 1)];
-    for (const name of withColumns('id', 'class')) for (const { id } of store.db.prepare(`SELECT max(id) AS id FROM main."${name}" WHERE class = 'P' AND typeof(id) = 'text' GROUP BY substr(id, 1, 2)`).all()) if (/^[a-z]{1,3}\d+$/.test(id)) hidden.push(id);
+    const hidden = new Set([f.hidden, f.vp, ...f.more, f.range(f.more[0], 0, 1)]);
+    for (const name of withColumns('id', 'class')) for (const { id } of store.db.prepare(`SELECT max(id) AS id FROM main."${name}" WHERE class = 'P' AND typeof(id) = 'text' GROUP BY substr(id, 1, 2)`).all()) if (/^[a-z]{1,3}\d+$/.test(id)) hidden.add(id);
     const writes = (ids) => TOOLS.flatMap((t) => askings(t, ids).map((args) => [t.name, args]));
-    for (const [who, ids] of [['an agent of this film', hidden], ['an agent of another film', hidden.slice(0, 2)]]) {
+    for (const [who, ids] of [['an agent of this film', [...hidden]], ['a chat connected to another film', [f.hidden, f.vp]]]) {
       const token = readers[who];
       const said = await given(d, token, [], [...writes(ids), ...idsOf('branches').map((version) => ['export_fcpxml', { project: 'film', name: `of-${version}`, version }])]);
       for (const [asked, text] of said.answers) answers.set(`${who}: ${asked}`, text);

@@ -21,7 +21,7 @@ export function factsOf({ project = null, state = null, folders = null, media = 
   return {
     project: own ? project : null, count,
     folders: arr(folders?.folders).filter((f) => f?.ingest).map((f) => ({ path: str(f.path), live: LIVE.has(f.ingest.state), line: str(f.ingest.line), waiting: str(f.ingest.waiting), wrong: str(f.ingest.wrong), got: (f.ingest.steps?.total ?? 0) > 0, again: arr(f.ingest.problems).some(worthAgain) })),
-    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: calledBy(str(c.by?.name)) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
+    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: calledBy(str(c.by?.name), c.lane) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
       .sort((a, b) => String(b.heard ?? '').localeCompare(String(a.heard ?? ''))),
     // His newest ask about the whole film.
     ask: arr(asks).filter((a) => !a.scene && !a.branch).map((a) => ({ text: str(a.text) ?? '', answer: str(a.answer_text), open: a.status !== 'answered' }))[0] ?? null,

@@ -27,7 +27,7 @@
 //
 // Everything is worked out from the log and the activity log as they stand; nothing is kept.
 import { Refusal, checkProjectId, singleLine } from './refusal.mjs';
-import { chatName } from './board/chat-words.js';
+import { UNTITLED, chatName } from './board/chat-words.js';
 import { foldPlan } from './claude-code/connector.mjs';
 import { MEASURES } from './learning.mjs';
 import { treesOf } from './trees.mjs';
@@ -85,6 +85,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     made: db.prepare(`SELECT id, time, kind, ref, actor, payload FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(MAKES)}) ORDER BY id DESC`),
     notes: db.prepare(`SELECT actor, count(*) AS n FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(NOTES)}) GROUP BY actor`),
     read: db.prepare(`SELECT DISTINCT c.lane, r.record FROM calls c JOIN call_records r ON r.call = c.id WHERE c.time >= ? AND +c.project = ? AND c.lane IS NOT NULL AND r.change = 'read' AND r.record GLOB '${CLIP}'`),
+    makers: db.prepare(`SELECT DISTINCT actor AS lane FROM events WHERE project = ? AND class <> 'N' AND id > ? AND actor_type = 'agent' AND kind IN (${list([...MAKES, ...NOTES])})`),
     heldBy: db.prepare('SELECT held_by AS lane FROM branch_states WHERE branch = ? AND held IS NOT NULL'),
   };
 
@@ -281,13 +282,32 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     return new Date(at).toISOString();
   }
 
+  // The lanes that made something in a film so far, read on from the last event read.
+  const makers = new Map();
+  function makersOf(project) {
+    const had = makers.get(project) ?? { id: 0, lanes: new Set() };
+    makers.set(project, had);
+    const newest = q.ends.get()?.b ?? 0;
+    if (newest > had.id) { for (const r of q.makers.all(project, had.id, ...MAKES, ...NOTES)) had.lanes.add(r.lane); had.id = newest; }
+    return had.lanes;
+  }
+
+  function namesIn(project) {
+    const g = grouping(project);
+    return (lane, record = null) => g.nameOf(g.chatOf(lane, record));
+  }
+
   return {
     view,
     // The name of the chat a lane is in, the one every view has for it: (lane, record) => name. `record`
     // settles whose it is where several sessions call with one key.
-    namesIn(project) {
-      const g = grouping(project);
-      return (lane, record = null) => g.nameOf(g.chatOf(lane, record));
+    namesIn,
+    // The same for the film itself: { lane: name }, for each lane that made something in it. One no name is
+    // known for is left out and keeps its role's, and so is a followed folder, which is nobody.
+    names(project) {
+      const lanes = [...makersOf(project)].filter((lane) => !FOLLOWED.test(lane));
+      const nameOf = lanes.length ? namesIn(project) : null;
+      return Object.fromEntries(lanes.map((lane) => [lane, nameOf(lane)]).filter(([, name]) => name !== UNTITLED));
     },
     route(p, query) {
       if (p !== '/api/board/agent-work') return undefined;

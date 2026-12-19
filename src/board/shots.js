@@ -197,7 +197,7 @@ function extrasOf(read) {
         // else no one (story.mjs byOf: lane, role, name). A lane's own name is never shown: it
         // is the machine's word for an agent, not a name. `lane`: which chat that is, to tell
         // whether it is still there to hear him; none for a version read from a folder.
-        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: calledBy(plain(o?.by?.name)), lane: f ? null : plain(o?.by?.lane), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
+        const x = { followed: !!o?.followed, time: typeof o?.time === 'string' ? o.time : null, by: calledBy(plain(o?.by?.name), o?.by?.lane), lane: f ? null : plain(o?.by?.lane), bare: plain(f?.version), line: told(f?.line), kept: f ? keptBack(f.line) : o?.reasons?.withheld != null, saved: typeof f?.changed === 'string' && f.changed ? f.changed : null, before: beforeOf(f?.before) };
         for (const k of [o?.id, o?.branch, o?.version]) if (typeof k === 'string') by.set(k, x);
       }
     }
