@@ -69,7 +69,7 @@ const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit'];
 // What a shot says about how it is cut against its neighbours.
 const BY_NEIGHBOURS = new Set(['method', 'join']);
 // The reader's own number: a file read by an older reader is read once more, so that what a newer
-export const READER = 5;
+export const READER = 6;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
@@ -961,6 +961,7 @@ export function createWorkFolders({
       ...(shown.some(([, n]) => n) ? { shown: Object.fromEntries(shown) } : {}),
       ...(v.titles ? { titles: v.titles.length } : {}), ...(v.pieces ? { pieces: v.pieces.length } : {}), ...(v.meant ? { meant: v.meant.length } : {}),
       ...(v.pieces && seen ? { pieces_missing: seen.filter((x) => !x).length } : {}),
+      ...(v.pieces?.some((p) => !p.shots) ? { pieces_not_known: v.pieces.filter((p) => !p.shots).length } : {}),
       ...(l.titles ? { titles_changed: sizes(l.titles) } : {}), ...(l.pieces ? { pieces_changed: sizes(l.pieces) } : {}),
       ...(t ? { edit_table: { status: t.status, rows: t.rows ?? null, faults: t.faults ?? null, warnings: t.warnings ?? null } } : {}),
       ...(m ? { movie_checks: { status: m.status, findings: m.total ?? null, kinds: m.kinds ?? null } } : {}),
@@ -1319,7 +1320,7 @@ export function createWorkFolders({
         ?? ['.mp4', '.mov', '.m4v'].map((x) => path.join(path.dirname(path.join(root, v.file)), `${stemOf(v.file)}-preview${x}`)).find((f) => plainFile(f));
       const m = movieChecksOut(v);
       return {
-        state: v.turned, time: v.time, shots: v.shots.length,
+        state: v.turned, time: v.time, shots: v.shots.length, before: linkOf(v).before?.branch ?? null,
         no_why: changesFor(v).said.flatMap((x, i) => (x.why ? [] : [i + 1])),
         missing: matched(v).flatMap((s, i) => (!s.asset || s.unusable ? [i + 1] : [])),
         preview: state.previews[v.id]?.status ?? (beside() ? 'pending' : 'none'),

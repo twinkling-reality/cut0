@@ -133,13 +133,34 @@ may name its edit table:
 | On the version | What it is |
 | --- | --- |
 | `titles` | `[{"from_s", "to_s", "what"}]`: the titles and when each shows. |
-| `pieces` | `[{"from_s", "to_s", "file", "what"}]`: a finished rendered piece that covers those seconds. `file` is looked for as the movie is: inside the folder, through no link. Each piece comes back with `found`, and a plain `line` when it is not there. |
-| `meant` | `[{"from_s", "to_s", "what"}]`: the stretches this version means to change. |
+| `pieces` | `[{"from_s", "to_s", "file", "what"}]`: a finished rendered piece that covers those seconds. `file` is looked for as the movie is: inside the folder, through no link. Each piece comes back with `found`, and a plain `line` when it is not there. With `shots` it also says what is inside ([below](#what-is-inside-a-rendered-piece)). |
+| `meant` | `[{"from_s", "to_s", "what"}]`: the stretches this version means to change. A moment the film shows twice, with one of the two in such a stretch, is no finding: it is counted as meant. |
 | `edit_table` | The version's edit table, a tab-separated `.tsv` file, as a path inside the folder ([The two checks](#the-two-checks)). Give `fps` with it: the table counts in frames. |
 
 A list is read whole or not at all: with one entry that cannot be read (no `from_s`, a `to_s`
 that is not after it, a piece with no `file`) the whole list is left out and named, so an entry
 cut0 could not read is never taken for one that went. An empty list says "none".
+
+### What is inside a rendered piece
+
+A rendered piece is one movie: cut0 cannot see which clips it was made of. Say it, with `shots` on the
+piece, in the same fields as a shot of the version. `rec` counts from the start of the piece, in the
+version's `fps`:
+
+```json
+{ "from_s": 12, "to_s": 18, "file": "pieces/map.mov", "what": "the map",
+  "shots": [{ "media": "harbour.mov", "in": 3, "out": 7, "rec": [0, 96] },
+            { "media": "gull.mov", "in": 10, "out": 12, "rec": [96, 144] }] }
+```
+
+These are uses of their clips like any other. So footage used twice is found across them, a clip that
+is only inside a piece is not called unused, and who and what is in the film is counted through them,
+in the place of whatever else the version lists for those seconds. A list that cannot be read is named
+in `left_out` (`pieces.shots`), and the piece stays. A piece that does not say what is inside counts as
+not known (`pieces_not_known`).
+
+A shot that lasts shorter than its source range is used for what is seen of it: at its `speed`, from its
+`in`. With no `speed` given, only what plays whichever part of the range does is counted.
 
 Fields cut0 does not know the meaning of (`cols`, among others) are left out and named in
 `left_out` on the board read, as is any value named above that cannot be read (`fps`,
@@ -257,8 +278,8 @@ arrives late or is saved again changes another version only through the chain th
 option carries `followed` with the counts above, `changes` (the `change` of each shot by its
 number, with `liked` as the `said` text where one is reported) and `lost_liked_shots` (`shot`,
 `how`, `said`). Of the rest it gets counts only, and only of what there is: `shown` (how many
-shots give a transition, a scale, a speed, a reframe), `titles`, `pieces`, `pieces_missing` and
-`meant` (how many), `titles_changed` and `pieces_changed` (how many appeared, went, moved),
+shots give a transition, a scale, a speed, a reframe), `titles`, `pieces`, `pieces_missing`,
+`pieces_not_known` (those that do not say what is inside) and `meant` (how many), `titles_changed` and `pieces_changed` (how many appeared, went, moved),
 `edit_table` (`status`, `rows`, `faults`, `warnings`), `movie_checks` (`status`, `findings`,
 and how many of each kind) and, for a version with a movie and a version before,
 `movie_compare` (`status`, the `counts`, and `stretches`: each flagged stretch with its

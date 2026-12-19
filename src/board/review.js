@@ -100,10 +100,10 @@ const KINDS = {
   duplicate_footage: {
     name: 'Footage used twice',
     looks: 'The same stretch of one clip appears twice in the film.',
-    line: (f) => `${span(f.detail?.overlap?.duration_s)} of one clip, used twice`,
+    line: (f) => `${span(f.detail?.overlap?.duration_s)} of one clip, used ${f.detail?.times > 2 ? `${f.detail.times} times` : 'twice'}`,
     rows: (f) => [
       ['Shared', span(f.detail?.overlap?.duration_s)],
-      f.ranges?.[1] && ['Again at', `${time(f.ranges[1].film_in_s)}${f.ranges[1].scene_name ? ` in ${f.ranges[1].scene_name}` : ''}`],
+      f.ranges?.[1] && ['Again at', f.ranges.slice(1).map((r) => `${time(r.film_in_s ?? r.part_in_s)}${r.scene_name ? ` ${r.film_in_s == null ? 'of' : 'in'} ${r.scene_name}` : ''}`).join(', ') + (f.detail?.times > f.ranges.length ? `, and ${f.detail.times - f.ranges.length} more` : '')],
     ],
   },
   adjacent_same_moment: {
@@ -168,7 +168,7 @@ const KINDS = {
   },
 };
 const ALIAS = { clip_used_twice: 'duplicate_footage' };
-const NOT_CHECKS = new Set(['song_joins', 'findings', 'total_issues', 'clip_used_twice']);
+const NOT_CHECKS = new Set(['song_joins', 'findings', 'total_issues', 'clip_used_twice', 'meant_twice', 'pieces_not_known']);
 const cap = (s) => { const t = String(s ?? '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 const reasonOf = (f) => f.detail?.reason ?? f.reason ?? (typeof f.message === 'string' ? /\(([^)]+)\)\.?$/.exec(f.message)?.[1] : null) ?? null;
 const sameShort = (r) => (/overlapping/.test(r ?? '') ? 'Same stretch of one clip' : /detected moment/.test(r ?? '') ? 'Both from one detected moment' : /repeated take/.test(r ?? '') ? 'A take repeated within 2 s' : /speech/.test(r ?? '') ? 'Same words within 3 s' : 'Two clips in a row, one moment');

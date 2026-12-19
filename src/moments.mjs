@@ -9,8 +9,7 @@ import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
-import { ZERO } from './scene-tree.mjs';
+import { createProjectContext, filmForReader, filmParts } from './compare.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { forgettable } from './newest.mjs';
@@ -80,17 +79,6 @@ export function parseMomentsQuery(q) {
 }
 
 // Collect all playable leaf scenes in film order under `top`.
-function playableLeaves(top) {
-  const out = [];
-  const walk = (n) => {
-    if (n.plays === 'pick') { out.push(n); return; }
-    if (n.children.length) { for (const c of n.children) walk(c); return; }
-    if (n.segs.length) out.push(n);
-  };
-  walk(top);
-  return out;
-}
-
 // Merge sorted [in_s, out_s] intervals into disjoint union intervals.
 export function mergeIntervals(ranges) {
   if (!ranges.length) return [];
@@ -134,11 +122,8 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
   }
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
-  const leaves = playableLeaves(film.root);
   const byAsset = new Map();
   const isOwner = !!reader.owner;
-  const opsCounter = { count: 0 };
-  let cursor = ZERO;
 
   const pushUse = (assetId, use) => {
     if (!assetId) return;
@@ -159,11 +144,10 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     }
   };
 
-  for (const n of leaves) {
-    const startAt = n.film_in ?? cursor;
-    const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
+  for (const { node: n, plays, uses } of filmParts(ctx, film)) {
+    if (!plays) continue;
     const version = n.pick?.version?.branch ?? null;
-    for (const it of expanded.items) {
+    for (const it of uses) {
       if (it.enabled === false || it.kind === 'gap' || it.kind === 'transition') continue;
       if (!isOwner && it.held) continue;
       const inS = it.sourceIn !== null ? round6(it.sourceIn.toNumber()) : 0;
@@ -175,7 +159,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
         for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
       }
     }
-    for (const tr of expanded.audioTracks) {
+    for (const tr of plays.audioTracks) {
       if (!isOwner && tr.held) continue;
       const inS = tr.sourceIn !== null ? round6(tr.sourceIn.toNumber()) : 0;
       const outS = tr.sourceOut !== null ? round6(tr.sourceOut.toNumber()) : round6(tr.end.sub(tr.at).toNumber());
@@ -186,7 +170,6 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
         for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
       }
     }
-    cursor = startAt.add(expanded.duration);
   }
 
   const out = new Map();

@@ -1,4 +1,7 @@
 // What is wrong with a version, for the agent that just saved it: a shot the owner keeps that it lost,
+// a part they locked that it changes, a rule of theirs it breaks and at which times, what the checks of
+// the film find in it that the version before did not have, the shots with no reason, and, once its turn
+// is ending, a movie that is not there.
 //
 // Nothing is worked out here that cut0 does not work out already: the version is measured as every
 // version is (version-results.mjs), its file is read as the followed folder is
@@ -9,11 +12,26 @@ import { Refusal } from '../refusal.mjs';
 import { FILM } from '../scenes.mjs';
 import { checkWordsClass } from '../learning.mjs';
 import { shotsOfVersion } from '../shots.mjs';
+import { continuityOf } from '../continuity.mjs';
+import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
+import { sharedMoment } from '../continuity/duplicates.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
 
 // The most places one rule is told at, the rest counted.
 const MOST_PLACES = 4;
+// The most one check of the film is told of, worst first, the rest counted.
+const MOST_FOUND = 2;
+
+const spanOf = (r) => ({ from: r.source_in_s, to: r.source_out_s });
+const bySame = {
+  // In each part no more often than it was.
+  duplicate_footage: (a, b) => a.asset === b.asset && a.scenes.every((s) => a.scenes.filter((x) => x === s).length <= b.scenes.filter((x) => x === s).length)
+    && !!sharedMoment({ from: a.overlap.in_s, to: a.overlap.out_s }, { from: b.overlap.in_s, to: b.overlap.out_s }),
+  mid_word_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.word_in_s === b.word_in_s,
+  adjacent_same_moment: (a, b) => [0, 1].every((i) => a.clips[i].asset === b.clips[i].asset && !!sharedMoment(spanOf(a.clips[i]), spanOf(b.clips[i]))),
+  join_level_jump: (a, b) => a.from_asset === b.from_asset && a.to_asset === b.to_asset && a.delta_lu * b.delta_lu > 0,
+};
 
 export function createFaults({ store, graph, follows, news, carries }) {
   const { plain, quoted } = safeWords(carries);
@@ -34,8 +52,53 @@ export function createFaults({ store, graph, follows, news, carries }) {
     return JSON.parse(c.data).text ?? (from?.words?.kind === 'verbatim' ? from.words.text : null);
   };
 
+  // What the checks of the film find in a version (continuity.mjs), as a lane may read it: by check, only
+  // what the version before did not have already (then; none to say all). Null when it may not read it.
+  function found(project, b, reader, then) {
+    const read = (branch, as) => { try { return continuityOf(store, project, { version: branch, reader: as }); } catch (e) { if (!(e instanceof Refusal)) throw e; return null; } };
+    const fresh = (as, shown = () => true) => {
+      const now = read(b.id, as);
+      if (!now) return null;
+      const was = then ? read(then, as) : null;
+      return Object.fromEntries(Object.entries(bySame).map(([k, same]) => [k, now[k].filter((x) => shown(x) && !was?.[k].some((y) => same(x, y)))]));
+    };
+    const out = fresh(reader);
+    // Cuts inside a word are told only when what is said is shared: else that there are some.
+    if (out && !speechAllowed(reader, project, 'P')) {
+      out.unsaid = fresh(OWNER_READER, (x) => !x.word_in_s || reader.shown({ asset: x.asset, in_s: x.clip.source_in_s, out_s: x.clip.source_out_s })).mid_word_cut.length;
+    }
+    return out;
+  }
+  // The same in words, worst first: what and where, never that it is wrong.
+  function foundWords(project, branch, c, say) {
+    if (!c) return [];
+    const shot = (n, at) => `${n ? `shot ${n}` : 'a shot'} (${place(at)})`;
+    const some = (list, words) => {
+      const left = list.length - MOST_FOUND;
+      return `${list.slice(0, MOST_FOUND).map(words).join('; ')}${left > 0 ? `; and ${left} more: cut0://continuity/${project}?version=${branch}` : ''}.`;
+    };
+    const span = (x) => `${round2(x.in_s)} to ${round2(x.out_s)} s of`;
+    const where = (o, part) => (o.scene !== part ? `${say.part(o.scene)} (${place(o.part_in_s)})` : o.inside_piece ? `a rendered piece (${place(o.part_in_s)})` : shot(o.shot, o.part_in_s));
+    const all = (x) => { const at = x.occurrences.slice(0, MOST_PLACES).map((o) => where(o, x.scenes[0])); return `${span(x.overlap)} ${x.asset} in ${listed(x.times > at.length ? [...at, `${x.times - at.length} more places`] : at)}`; };
+    // What its file says is meant is counted, not told: meant is also what a file lists as changed.
+    const twice = c.duplicate_footage.filter((x) => !x.meant);
+    const meant = c.duplicate_footage.filter((x) => x.meant?.by === 'version').length;
+    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, unsaid = 0 } = c;
+    const loud = [...level].sort((a, b) => b.abs_delta_lu - a.abs_delta_lu);
+    return [
+      twice.length ? { key: 'twice', text: `Shown twice: ${some(twice, all)}${meant ? ` ${meant} more in a stretch its file says is meant.` : ''}` }
+        : meant ? { key: 'twice', text: `Shown twice in a stretch its file says is meant: ${plural(meant, 'moment')}.` } : null,
+      word.length ? { key: 'word', text: `Cut inside a spoken word: ${some(word, (x) => `the ${x.edge === 'in' ? 'start' : 'end'} of ${shot(x.clip.shot, x.film_at_s)}`)}` } : null,
+      unsaid ? { key: 'word', text: 'Something about its spoken words is left out here: the owner does not share what is said with agents.' } : null,
+      near.length ? { key: 'near', text: `The same clip again ${near.some((x) => x.between) ? 'within a few shots' : 'in the next shot, at the same moment'}: ${some(near, (x) => `${shot(x.clips[0].shot, x.clips[0].film_in_s)} and ${shot(x.clips[1].shot, x.clips[1].film_in_s)}`)}` } : null,
+      loud.length ? { key: 'level', text: `The sound changes at a cut: ${some(loud, (x) => `${x.delta_lu < 0 ? 'falls' : 'rises'} ${Math.round(x.abs_delta_lu)} dB at ${shot(x.shot, x.film_at_s)}`)}` } : null,
+    ].filter(Boolean);
+  }
+
   // The faults of one version, each { key, text }, the gravest first. end: the turn is ending, or a
-  function of(project, branch, { end = false } = {}) {
+  // person asks, so what a later step would have put right is said too (a movie, what is in it). all: what
+  // the version before had already is said too. lane: whose work it is.
+  function of(project, branch, { end = false, all = false, lane = null } = {}) {
     const reader = graph.reader();
     const b = store.getBranch(branch);
     if (!b || b.project !== project || !reader.seen(project, b.class)) return null;
@@ -71,6 +134,7 @@ export function createFaults({ store, graph, follows, news, carries }) {
     }
     const file = follows?.said?.(project, branch) ?? null;
     if (file?.missing.length) out.push({ key: 'missing', text: `${file.missing.length === 1 ? 'Shot' : 'Shots'} ${numbers(file.missing)} cannot be matched to a clip and a range cut0 has, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured.` });
+    out.push(...foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say));
     if (file?.no_why.length) out.push({ key: 'why', text: file.no_why.length === file.shots ? 'No shot gives a reason (its why).' : `No reason (why) is given for ${file.no_why.length === 1 ? 'shot' : 'shots'} ${numbers(file.no_why)}.` });
     if (end && file) {
       if (file.preview === 'none') out.push({ key: 'preview', text: `It has no preview movie beside its file${b.ranges.length ? ': the owner sees its clips one after the other, and nothing that only the movie has' : ', so the owner cannot play it'}.` });

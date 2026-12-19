@@ -8,9 +8,10 @@ import { fileLinks } from './newest.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { overlaps, underHold, mutedBy } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
-import { ZERO, filmOf, frameRate } from './scene-tree.mjs';
+import { ZERO, filmOf, frameRate, segsOf, standingOf } from './scene-tree.mjs';
 import { scenesOfWork } from './scene-work.mjs';
 import { Q, seconds, readTv } from './time.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 const BRANCH_REF = /^b\d{1,15}$/;
 const EXPORT_REF = /^x\d{1,15}$/;
 const PLACEMENT_RANGE = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(-?\d+(?:[./]\d+)?)s?-(-?\d+(?:[./]\d+)?)s?$/;
@@ -705,6 +706,88 @@ export function expandSegments(ctx, film, segs, { startAt = ZERO, scene = null, 
   }
 
   return { items, audioTracks, duration: cursor.sub(startAt), rate };
+}
+
+// ---------- What a version shows of cut0's clips ----------
+
+// An item cut to a stretch of its timeline, its source range with it; null when none of it lies there.
+function itemWithin(it, from, to) {
+  const [at, end] = [qmax(it.at, from), qmin(it.end, to)];
+  if (end.cmp(at) <= 0) return null;
+  if (at.eq(it.at) && end.eq(it.end)) return it;
+  const cut = { ...it, at, end, duration: end.sub(at) };
+  if (it.sourceIn === null || it.sourceOut === null) return cut;
+  const pace = it.sourceOut.sub(it.sourceIn).div(it.duration);
+  return { ...cut, sourceIn: it.sourceIn.add(at.sub(it.at).mul(pace)), sourceOut: it.sourceOut.sub(it.end.sub(end).mul(pace)) };
+}
+// A shot as a version's file gives it (version-shots.mjs shownBy), as an item of the timeline, or null
+// when the clip has nothing there.
+function itemOfShot(ctx, s, startAt, scene, more = {}) {
+  const a = ctx.assetOf(s.asset);
+  if (!a) return null;
+  const still = a.type === 'image';
+  const [at, end] = [startAt.add(seconds(s.at)), startAt.add(seconds(s.end))];
+  const from = seconds(s.in);
+  const to = still ? seconds(s.out) : qmin(seconds(s.out), lengthOf(a) ?? seconds(s.out));
+  if (to.cmp(from) <= 0 || end.cmp(at) <= 0) return null;
+  const [sourceIn, sourceOut] = still ? [null, null] : [from, to];
+  const asset = ctx.canonicalAsset(s.asset);
+  return {
+    item: null, kind: 'clip', at, end, duration: end.sub(at), asset, libAsset: s.asset, sourceIn, sourceOut,
+    audioAsset: still ? null : asset, audioLibAsset: still ? null : s.asset, audioIn: sourceIn, audioOut: sourceOut,
+    held: ctx.isAssetRangeHeld(s.asset, from, to), retimed: false, enabled: true, rate: frameRate(a), scene, shot: s.shot, ...(s.eased ? { eased: true } : {}), ...more,
+  };
+}
+// What a version shows. plays: what it plays, as expandSegments gives it, from startAt on. when: the
+// moment it is asked for, with none given now. Gives
+//   items, audioTracks  what a check of the cut goes through, shot by shot. A version followed from a
+//                       folder has them by its own file, so also where cut0 lacks a clip of it; what lies
+//                       under a rendered piece is not among them, since the piece is seen and heard there.
+//   uses                each use of a clip (meant when its middle lies in a stretch the version lists as
+//                       meant), read here once for every read that asks what is used: the same
+//                       shots, and those inside its rendered pieces in the place of what lies under them.
+//   not_known           how many of its rendered pieces do not say what is inside.
+export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.scene ?? null, when = null } = {}) {
+  const file = branch?.id ? versionShotsOf(ctx.store).shownBy(branch.id, when) : null;
+  if (!file) {
+    // The shots of a version that is a list of ranges are known by their number.
+    const list = branch?.ranges?.length && plays.items.every((it) => !it.sequence) ? plays.items.map((it, i) => ({ ...it, shot: i + 1 })) : plays.items;
+    return { items: list, audioTracks: plays.audioTracks, uses: list, not_known: 0 };
+  }
+  const shots = branch.sequence ? null : file.shots.map((s) => ({ sure: s.sure, it: itemOfShot(ctx, s, startAt, scene) })).filter((x) => x.it);
+  const covers = file.pieces.map((p) => [startAt.add(seconds(p.at)), startAt.add(seconds(p.end))]);
+  const items = shots ? shots.filter((x) => x.sure && !covers.some(([from, to]) => x.it.at.cmp(to) < 0 && x.it.end.cmp(from) > 0)).map((x) => x.it) : plays.items;
+  const audioTracks = !shots ? plays.audioTracks : items.filter((it) => it.sourceIn !== null && ctx.assetOf(it.asset)?.type !== 'sequence')
+    .map(({ at, end, asset, libAsset, sourceIn, sourceOut, held }) => ({ at, end, asset, libAsset, sourceIn, sourceOut, held, retimed: false }));
+  let uses = shots ? shots.map((x) => x.it) : plays.items;
+  for (const [i, p] of file.pieces.entries()) {
+    if (!p.shots) continue;
+    const [from, to] = covers[i];
+    uses = uses.flatMap((it) => (it.end.cmp(from) <= 0 || it.at.cmp(to) >= 0 ? [it] : [itemWithin(it, it.at, from), itemWithin(it, to, it.end)].filter(Boolean)));
+    uses.push(...p.shots.map((s) => itemOfShot(ctx, s, startAt, scene, { inside: true })).filter(Boolean).map((it) => itemWithin(it, from, to)).filter(Boolean));
+  }
+  // Its middle: a file rounds its stretches, and a shot beside one is not in it.
+  const meant = (it) => { const t = it.at.sub(startAt).toNumber() + it.duration.toNumber() / 2; return file.meant.some((m) => t > m.at && t < m.end); };
+  uses = uses.map((it) => (meant(it) ? { ...it, meant: true } : it));
+  return { items, audioTracks, uses: uses.sort((a, b) => a.at.cmp(b.at)), not_known: file.pieces.filter((p) => !p.shots).length };
+}
+
+// The film as it stands (scene-tree.mjs standingOf), part by part: [{ node, branch, startAt, plays, uses,
+// it, or null when nothing does yet; startAt: where in the film, null with it; uses and not_known as seenIn
+export function filmParts(ctx, film, { top = film.root, scenes = null, opsCounter = { count: 0 } } = {}) {
+  // A version held back, or replaced by another, stands for nothing.
+  const newest = new Map([...(film.branchesById?.values() ?? [])].filter((b) => !b.held && b.state !== 'superseded').map((b) => [b.scene ?? FILM, b.id]));
+  let cursor = ZERO;
+  return standingOf(top, (id) => newest.get(id), scenes).map(({ node, plays: on, branch: id, pinned }) => {
+    const startAt = on ? node.film_in ?? cursor : null;
+    const from = startAt ?? ZERO;
+    const branch = id ? film.branchesById?.get(id) ?? ctx.store.getBranch(id) : null;
+    const plays = on ? expandSegments(ctx, film, node.segs, { startAt, scene: node.id, opsCounter }) : null;
+    if (plays) cursor = startAt.add(plays.duration);
+    const shown = plays ?? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch?.ranges), { scene: node.id, opsCounter });
+    const { uses, not_known } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
+    return { node, branch, startAt, plays, uses: uses.map((it) => ({ ...it, part_at: it.at.sub(from), version: branch?.id ?? null, ...(on ? {} : { off: true }) })), not_known };
+  });
 }
 
 // ---------- Loudness & beat-alignment helpers (shared with continuity.mjs) ----------

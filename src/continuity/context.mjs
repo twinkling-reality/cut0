@@ -46,27 +46,6 @@ export function framesCount(durQ, rate) {
   return f.isInteger() ? Number(f.n) : round6(f.toNumber());
 }
 
-export function playableLeaves(top, allowedScenes = null) {
-  const out = [];
-  const walk = (n) => {
-    if (allowedScenes && n.id !== FILM && !allowedScenes.has(n.id)) {
-      for (const c of n.children) walk(c);
-      return;
-    }
-    if (n.plays === 'pick') {
-      out.push(n);
-      return;
-    }
-    if (n.children.length) {
-      for (const c of n.children) walk(c);
-      return;
-    }
-    if (n.segs.length) out.push(n);
-  };
-  walk(top);
-  return out;
-}
-
 // Per-project observation helpers (bulk-queried once per run so 60-scene checks stay < 10 ms).
 export function createCheckHelpers(store, project, ctx, reader) {
   const db = store.db;
@@ -262,6 +241,23 @@ export function createCheckHelpers(store, project, ctx, reader) {
     return ctx.aliasesOf(id).some((x) => musicAssetSet.has(x));
   }
 
+  // Whether a moment that is shown twice is meant to be: { by: 'version' } when all of them but one lie in a
+  // stretch their version lists as meant; { by: 'owner' } when the owner kept each of them as a shot of its
+  // part, or gave each version they are in the verdict "keep" and it plays the same still; else null.
+  let keptShots = null;
+  function meantTwice(uses, clipOf) {
+    if (uses.filter((u) => !u.it.meant).length < 2) return { by: 'version' };
+    keptShots ??= db.prepare("SELECT id, data FROM checks WHERE project = ? AND status = 'standing' AND measure = 'shot.kept'").all(project).map((r) => {
+      const c = JSON.parse(r.data);
+      return { id: r.id, clip: c.asset, from: c.condition?.in_s, to: c.condition?.out_s, scene: c.condition?.scene ?? store.getBranch(c.from?.version)?.scene ?? null };
+    });
+    const keeps = (u) => keptShots.filter((k) => k.scene === u.it.scene && clipOf(k.clip) === u.clip && k.from < u.to && k.to > u.from).map((k) => k.id);
+    const kept = uses.map(keeps);
+    if (kept.every((k) => k.length) && new Set(kept.flat()).size >= uses.length) return { by: 'owner' };
+    const good = (u) => { const v = u.it.version ? store.getBranch(u.it.version)?.verdict : null; return v?.status === 'keep' && v.by === 'owner' && !v.changed_since; };
+    return uses.every(good) ? { by: 'owner' } : null;
+  }
+
   // Spoken words and dialogue spans on an asset, strictly gated on share.speech (Class P) and holds.
   const speechCache = new Map();
   function speechInfoOf(assetId) {
@@ -448,7 +444,7 @@ export function createCheckHelpers(store, project, ctx, reader) {
     } catch { /* ignore */ }
   }
 
-  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, songStructureOf, isMusicTrack, speechInfoOf, trackVolumeDb, exportedBranches, exportedScenes };
+  return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, songStructureOf, isMusicTrack, speechInfoOf, meantTwice, trackVolumeDb, exportedBranches, exportedScenes };
 }
 
 export function rangeEntry(it, sceneNameOf) {
@@ -457,8 +453,11 @@ export function rangeEntry(it, sceneNameOf) {
     ...(it.sequence ? { sequence: it.sequence } : {}),
     ...(it.scene ? { scene: it.scene, scene_name: sceneNameOf(it.scene) } : {}),
     ...(it.item ? { item: it.item } : {}),
-    film_in_s: round6(it.at.toNumber()),
-    film_out_s: round6(it.end.toNumber()),
+    ...(it.shot ? { shot: it.shot } : {}),
+    ...(it.inside ? { inside_piece: true } : {}),
+    film_in_s: it.off ? null : round6(it.at.toNumber()),
+    film_out_s: it.off ? null : round6(it.end.toNumber()),
+    ...(it.part_at ? { part_in_s: round6(it.part_at.toNumber()) } : {}),
     ...(it.sourceIn !== null && it.sourceIn !== undefined ? { source_in_s: round6(it.sourceIn.toNumber()) } : {}),
     ...(it.sourceOut !== null && it.sourceOut !== undefined ? { source_out_s: round6(it.sourceOut.toNumber()) } : {}),
   };

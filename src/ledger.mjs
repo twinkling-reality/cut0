@@ -12,9 +12,9 @@ import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { overlaps } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
-import { ZERO } from './scene-tree.mjs';
+import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from './compare.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { sameMoments } from './continuity/duplicates.mjs';
 import { rankMoments } from './moments.mjs';
 import { forgettable } from './newest.mjs';
 
@@ -45,21 +45,12 @@ export function parseLedgerQuery(q) {
   return { view, version, part, minScore, limit, includeClaimed };
 }
 
-function playableLeaves(top) {
-  const out = [];
-  const walk = (n) => {
-    if (n.plays === 'pick') { out.push(n); return; }
-    if (n.children.length) { for (const c of n.children) walk(c); return; }
-    if (n.segs.length) out.push(n);
-  };
-  walk(top);
-  return out;
-}
-
+// expanded: { uses, audioTracks }, the uses of clips as the film's parts and its versions have them
+// (timeline-expand.mjs seenIn), and its sound.
 function extractUsesFromExpanded(expanded, { sceneId, sceneName, versionId, versionLabel, isCurrent, ctx, copyIdx, isOwner }) {
   const uses = [];
   const seen = new Set();
-  const push = (assetRaw, libAsset, inS, outS, atS, durS, kind) => {
+  const push = (assetRaw, libAsset, inS, outS, atS, durS, kind, { inside = false, off = false, part_at = null } = {}) => {
     const aliases = new Set();
     for (const t of [assetRaw, libAsset].filter(Boolean)) {
       for (const a of ctx.aliasesOf(t)) aliases.add(a);
@@ -87,20 +78,23 @@ function extractUsesFromExpanded(expanded, { sceneId, sceneName, versionId, vers
       in_s: round6(inS),
       out_s: round6(outS),
       duration_s: round6(Math.max(0, outS - inS)),
-      film_in_s: round6(atS),
-      film_out_s: round6(atS + Math.max(0, durS)),
+      // A part the film does not play yet has no time in it: then only the time in the part is given.
+      film_in_s: off ? null : round6(atS),
+      film_out_s: off ? null : round6(atS + Math.max(0, durS)),
+      ...(part_at ? { part_in_s: round6(part_at.toNumber()) } : {}),
       kind,
+      ...(inside ? { inside_piece: true } : {}),
     });
   };
 
-  for (const it of expanded.items ?? []) {
+  for (const it of expanded.uses ?? []) {
     if (it.enabled === false || it.kind === 'gap' || it.kind === 'transition') continue;
     if (!isOwner && it.held) continue;
     const inS = it.sourceIn !== null ? it.sourceIn.toNumber() : 0;
     const outS = it.sourceOut !== null ? it.sourceOut.toNumber() : it.duration.toNumber();
     const atS = it.at.toNumber();
     const durS = it.duration.toNumber();
-    push(it.asset, it.libAsset, inS, outS, atS, durS, it.kind || 'video');
+    push(it.asset, it.libAsset, inS, outS, atS, durS, it.kind || 'video', it);
   }
   for (const tr of expanded.audioTracks ?? []) {
     if (!isOwner && tr.held) continue;
@@ -110,7 +104,7 @@ function extractUsesFromExpanded(expanded, { sceneId, sceneName, versionId, vers
     const durS = tr.end.sub(tr.at).toNumber();
     push(tr.asset, tr.libAsset, inS, outS, atS, durS, tr.role || 'audio');
   }
-  uses.sort((a, b) => a.film_in_s - b.film_in_s || a.in_s - b.in_s);
+  uses.sort((a, b) => (a.film_in_s ?? a.part_in_s) - (b.film_in_s ?? b.part_in_s) || a.in_s - b.in_s);
   return uses;
 }
 
@@ -131,32 +125,29 @@ function buildLedgerSnapshot(store, project, reader) {
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
   const copyIdx = copyIndexOf(store, project);
-  const leaves = playableLeaves(film.root);
   const currentVersionByScene = new Map();
   const sceneNameById = new Map();
   const currentUses = [];
-  const opsCounter = { count: 0 };
-  let cursor = ZERO;
+  let notKnown = 0;
 
-  for (const n of leaves) {
-    const startAt = n.film_in ?? cursor;
-    const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-    const verId = n.pick?.version?.branch ?? null;
+  // 1. The uses of the film as it stands, in film order: a part nothing plays in yet stands as its newest version.
+  for (const { node: n, branch, plays, uses: shown, not_known } of filmParts(ctx, film)) {
+    notKnown += not_known;
+    const verId = branch?.id ?? null;
     if (verId) currentVersionByScene.set(n.id, verId);
-    const sName = n.name ?? n.key ?? n.id;
+    const sName = isOwner || reader.seen(project, n.row.class) ? n.row.name || n.id : n.id;
     sceneNameById.set(n.id, sName);
-    const uses = extractUsesFromExpanded(expanded, {
+    const uses = extractUsesFromExpanded({ uses: shown, audioTracks: plays?.audioTracks }, {
       sceneId: n.id,
       sceneName: sName,
       versionId: verId,
-      versionLabel: n.pick?.version?.label ?? null,
+      versionLabel: branch?.label ?? null,
       isCurrent: true,
       ctx,
       copyIdx,
       isOwner,
     });
     currentUses.push(...uses);
-    cursor = startAt.add(expanded.duration);
   }
 
   // 2. Index every version (branch) of every live part (scene) in the project.
@@ -194,7 +185,7 @@ function buildLedgerSnapshot(store, project, reader) {
       let uses = [];
       try {
         const res = resolveRef(ctx, film, b.id, 'version');
-        uses = extractUsesFromExpanded(res, {
+        uses = extractUsesFromExpanded(seenIn(ctx, b, res), {
           sceneId: s.id,
           sceneName: s.name ?? s.key ?? s.id,
           versionId: b.id,
@@ -257,37 +248,29 @@ function buildLedgerSnapshot(store, project, reader) {
     });
   }
 
+  // 4. Detect duplicate source ranges used more than once across parts, by the one rule for it
+  // (continuity/duplicates.mjs). A sound that comes back is no picture that does.
+  const pictures = currentUses.filter((u) => !['audio', 'music', 'effects'].includes(u.kind) && ctx.assetOf(u.asset)?.type !== 'audio');
   const byCanonical = new Map();
-  for (const u of currentUses) {
-    if (u.kind === 'audio' || u.kind === 'music' || u.kind === 'effects') continue;
+  for (const u of pictures) {
     let arr = byCanonical.get(u.canonical_asset);
     if (!arr) { arr = []; byCanonical.set(u.canonical_asset, arr); }
     arr.push(u);
   }
-  const duplicateUses = [];
-  for (const [canonical, list] of byCanonical) {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ovIn = Math.max(a.in_s, b.in_s);
-        const ovOut = Math.min(a.out_s, b.out_s);
-        if (ovOut - ovIn <= 0.05) continue;
-        duplicateUses.push({
-          canonical_asset: canonical,
-          overlap_in_s: round6(ovIn),
-          overlap_out_s: round6(ovOut),
-          overlap_s: round6(ovOut - ovIn),
-          cross_part: a.scene !== b.scene,
-          via_linked_copy: a.asset !== b.asset,
-          occurrences: [
-            { scene: a.scene, scene_name: a.scene_name, version: a.version, asset: a.asset, in_s: a.in_s, out_s: a.out_s, film_in_s: a.film_in_s },
-            { scene: b.scene, scene_name: b.scene_name, version: b.version, asset: b.asset, in_s: b.in_s, out_s: b.out_s, film_in_s: b.film_in_s },
-          ],
-        });
-      }
-    }
-  }
+  const duplicateUses = sameMoments(pictures.map((u, n) => ({ clip: u.canonical_asset, from: u.in_s, to: u.out_s, u, n }))).map((x) => {
+    const of = x.uses.sort((p, q) => p.n - q.n).map((y) => y.u);
+    const a = of[0];
+    return {
+      canonical_asset: a.canonical_asset,
+      overlap_in_s: round6(x.from),
+      overlap_out_s: round6(x.to),
+      overlap_s: round6(x.to - x.from),
+      times: of.length,
+      cross_part: of.some((u) => u.scene !== a.scene),
+      via_linked_copy: of.some((u) => u.asset !== a.asset),
+      occurrences: of.map((u) => ({ scene: u.scene, scene_name: u.scene_name, version: u.version, asset: u.asset, in_s: u.in_s, out_s: u.out_s, film_in_s: u.film_in_s, part_in_s: u.part_in_s, ...(u.inside_piece ? { inside_piece: true } : {}) })),
+    };
+  });
   duplicateUses.sort((x, y) => Number(y.cross_part) - Number(x.cross_part) || y.overlap_s - x.overlap_s);
 
   // 5. Detect claim conflicts (another part using a source range claimed by a different scene).
@@ -314,7 +297,7 @@ function buildLedgerSnapshot(store, project, reader) {
     }
   }
 
-  const snap = { parts, currentUses, versionUsesMap, claims, claimConflicts, duplicateUses, copyIdx };
+  const snap = { parts, currentUses, versionUsesMap, claims, claimConflicts, duplicateUses, notKnown, copyIdx };
   if (head) ledgerCache.get(store)?.byKey.set(visKey, snap);
   return snap;
 }
@@ -340,7 +323,7 @@ export function projectLedger(store, project, opts = {}, reader = OWNER_READER) 
       const ctx = createProjectContext(store, project, reader);
       const film = filmForReader(ctx);
       const res = resolveRef(ctx, film, version, 'version');
-      versionUses = extractUsesFromExpanded(res, {
+      versionUses = extractUsesFromExpanded(seenIn(ctx, res.kind === 'branch' ? store.getBranch(res.ref) : null, res), {
         sceneId: res.scene ?? null,
         sceneName: res.scene ?? version,
         versionId: version,
@@ -382,6 +365,8 @@ export function projectLedger(store, project, opts = {}, reader = OWNER_READER) 
       seenCanonWindow.add(winKey);
       const claimHit = (claimsByCanon.get(canon) ?? []).find((cl) => m.in_s < cl.out_s - 0.05 && m.out_s > cl.in_s + 0.05);
       if (claimHit && !includeClaimed) continue;
+      // Used in a part that stands as a version the film does not play yet.
+      if (snap.currentUses.some((u) => u.film_in_s === null && u.canonical_asset === canon && m.in_s < u.out_s - 0.05 && m.out_s > u.in_s + 0.05)) continue;
       filtered.push({
         ...m,
         canonical_asset: canon,
@@ -404,6 +389,7 @@ export function projectLedger(store, project, opts = {}, reader = OWNER_READER) 
       active_claims: snap.claims.length,
       claim_conflicts: snap.claimConflicts.length,
       unused_high_score_total: unusedTotal,
+      ...(snap.notKnown ? { pieces_not_known: snap.notKnown } : {}),
     },
   };
   if (view === 'all' || view === 'unused') out.unused_moments = unusedMoments;

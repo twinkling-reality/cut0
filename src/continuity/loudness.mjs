@@ -10,7 +10,8 @@ export function checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, scene
     const prev = activeItems[i];
     const next = activeItems[i + 1];
     if (prev.kind === 'gap' || next.kind === 'gap') continue;
-    if (!prev.end.eq(next.at)) continue;
+    // Over a dissolve the sound goes from one to the other.
+    if (!prev.end.eq(next.at) || prev.eased) continue;
     if (!isOwner && (prev.held || next.held)) continue;
     const lv = clipLoudness(ctx, prev, 'out');
     const rv = clipLoudness(ctx, next, 'in');
@@ -28,6 +29,7 @@ export function checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, scene
         to_scene_name: sceneNameOf(next.scene),
         film_at: next.at.toString(),
         film_at_s: round6(next.at.toNumber()),
+        ...(next.shot ? { shot: next.shot } : {}),
         from_asset: prev.audioAsset ?? prev.asset,
         to_asset: next.audioAsset ?? next.asset,
         from_lufs: round2(lv),

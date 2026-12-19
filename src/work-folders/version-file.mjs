@@ -23,6 +23,9 @@
 // the shot then carries that field's name in "stops".
 //
 // A shot's trans_out, scale, speed and reframe, and the version's titles, pieces and meant, are
+// read as extras.mjs says. An entry of pieces may carry "shots" of its own: what is inside that
+// rendered piece, each read as a shot of the version is, its rec counted from the start of the piece.
+// edit_table names a tab-separated edit table inside the followed folder.
 //
 // Fields this reader does not know the meaning of (cols, among others) are left out and named in
 // left_out, never given a meaning; so is any value named above that cannot be read.
@@ -124,6 +127,68 @@ function likedOf(v) {
 const NO_SHOT = 'the file holds no readable shot here';
 const NO_PIECE = 'the file names no piece for this shot';
 
+// The shots of a version, or of one rendered piece of it, as the file gives them: { shots, usable,
+// first }, with how many say enough and what is wrong with the first that does not. What is left out of
+// them is added to leftOut, under the name of their list.
+function shotsOf(list, leftOut, at = 'shots') {
+  const shots = [];
+  let usable = 0;
+  let first = null;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) {
+      shots.push({ unusable: NO_SHOT });
+      first ??= `shot ${i + 1}: ${NO_SHOT}`;
+      continue;
+    }
+    const media = text(s.media, 500);
+    const tin = num(s.in);
+    const tout = num(s.out);
+    const times = timesFault(tin, tout);
+    const unusable = !media && times ? `${NO_PIECE}, and gives it ${times}` : !media ? NO_PIECE : times ? `the file gives this shot ${times}` : null;
+    const peak = num(s.peak);
+    const rec = recOf(s.rec);
+    if (s.rec !== undefined && s.rec !== null && !rec) leftOut.add(`${at}.rec`);
+    for (const k of Object.keys(s)) if (!KNOWN_SHOT.has(k)) leftOut.add(`${at}.${k}`);
+    const row = typeof s.num === 'number' ? String(s.num) : text(s.num, 40);
+    const liked = likedOf(s.liked);
+    if (s.liked !== undefined && s.liked !== null && s.liked !== false && !liked) leftOut.add(`${at}.liked`);
+    const stops = [...SAID, 'liked'].filter((k) => s[k] === false);
+    const shown = {};
+    for (const [name, as, read] of SHOWN) {
+      if (s[name] === undefined || s[name] === null) continue;
+      const got = read(s[name]);
+      if (got === null) leftOut.add(`${at}.${name}`);
+      else shown[as] = got;
+    }
+    shots.push({
+      ...(media ? { media } : {}),
+      ...(times ? {} : { in: tin, out: tout }),
+      ...(!times && peak !== null && peak >= tin && peak <= tout ? { peak } : {}),
+      ...(rec ? { rec } : {}),
+      ...(row ? { row } : {}),
+      ...Object.fromEntries(['what', ...SAID].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
+      ...(s.keep ? { keep: true } : {}),
+      ...(liked ? { liked } : {}),
+      ...shown,
+      ...(stops.length ? { stops } : {}),
+      ...(unusable ? { unusable } : {}),
+    });
+    if (unusable) first ??= `shot ${i + 1}: ${unusable}`;
+    else usable++;
+  }
+  return { shots, usable, first };
+}
+
+// What a file says is inside one of its rendered pieces: its shots, or null when it does not say, or
+// says it in a way that cannot be read (the list is then named as left out, and the piece stays).
+function insideOf(list, leftOut) {
+  if (list === undefined || list === null) return null;
+  const got = Array.isArray(list) && list.length <= MAX_SHOTS ? shotsOf(list, leftOut, 'pieces.shots') : null;
+  if (!got?.usable) { leftOut.add('pieces.shots'); return null; }
+  return got.shots;
+}
+
 // Whether the text of a file that does not parse still looks like a version: it names shots.
 export const namesShots = (raw) => /"shots"\s*:/.test(raw);
 
@@ -147,60 +212,16 @@ export function readVersion(raw, file) {
   if (doc.fps !== undefined && doc.fps !== null && fps === null) leftOut.add('fps');
   const from = num(doc.preview_from_s);
   if (doc.preview_from_s !== undefined && doc.preview_from_s !== null && (from === null || from < 0)) leftOut.add('preview_from_s');
-  const shots = [];
-  let usable = 0;
-  let first = null;
-  for (let i = 0; i < doc.shots.length; i++) {
-    const s = doc.shots[i];
-    if (!s || typeof s !== 'object' || Array.isArray(s)) {
-      shots.push({ unusable: NO_SHOT });
-      first ??= `shot ${i + 1}: ${NO_SHOT}`;
-      continue;
-    }
-    const media = text(s.media, 500);
-    const tin = num(s.in);
-    const tout = num(s.out);
-    const times = timesFault(tin, tout);
-    const unusable = !media && times ? `${NO_PIECE}, and gives it ${times}` : !media ? NO_PIECE : times ? `the file gives this shot ${times}` : null;
-    const peak = num(s.peak);
-    const rec = recOf(s.rec);
-    if (s.rec !== undefined && s.rec !== null && !rec) leftOut.add('shots.rec');
-    for (const k of Object.keys(s)) if (!KNOWN_SHOT.has(k)) leftOut.add(`shots.${k}`);
-    const row = typeof s.num === 'number' ? String(s.num) : text(s.num, 40);
-    const liked = likedOf(s.liked);
-    if (s.liked !== undefined && s.liked !== null && s.liked !== false && !liked) leftOut.add('shots.liked');
-    const stops = [...SAID, 'liked'].filter((k) => s[k] === false);
-    const shown = {};
-    for (const [name, as, read] of SHOWN) {
-      if (s[name] === undefined || s[name] === null) continue;
-      const got = read(s[name]);
-      if (got === null) leftOut.add(`shots.${name}`);
-      else shown[as] = got;
-    }
-    shots.push({
-      ...(media ? { media } : {}),
-      ...(times ? {} : { in: tin, out: tout }),
-      ...(!times && peak !== null && peak >= tin && peak <= tout ? { peak } : {}),
-      ...(rec ? { rec } : {}),
-      ...(row ? { row } : {}),
-      ...Object.fromEntries(['what', ...SAID].map((k) => [k, text(s[k])]).filter(([, v]) => v !== null)),
-      ...(s.keep ? { keep: true } : {}),
-      ...(liked ? { liked } : {}),
-      ...shown,
-      ...(stops.length ? { stops } : {}),
-      ...(unusable ? { unusable } : {}),
-    });
-    if (unusable) first ??= `shot ${i + 1}: ${unusable}`;
-    else usable++;
-  }
+  const { shots, usable, first } = shotsOf(doc.shots, leftOut);
   if (!usable) return { problem: `none of its ${doc.shots.length === 1 ? 'shots' : `${doc.shots.length} shots`} can be used (${first})` };
   // A list the file does not give is not there at all: an empty one says "none".
   const lists = {};
   for (const [name, opts] of LISTS) {
     if (doc[name] === undefined || doc[name] === null) continue;
     const got = stretchesOf(doc[name], opts);
-    if (got === null) leftOut.add(name);
-    else lists[name] = got;
+    if (got === null) { leftOut.add(name); continue; }
+    lists[name] = got;
+    if (name === 'pieces') got.forEach((p, i) => { const inside = insideOf(doc.pieces[i].shots, leftOut); if (inside) p.shots = inside; });
   }
   const table = text(doc.edit_table, MAX_PATH);
   if (doc.edit_table !== undefined && doc.edit_table !== null && !table) leftOut.add('edit_table');

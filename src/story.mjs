@@ -46,7 +46,7 @@ import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, PROPOSAL_ID } from './scenes.mjs';
-import { sinceFor } from './version-shots.mjs';
+import { sinceFor, versionShotsOf } from './version-shots.mjs';
 import { ZERO, filmOf, snapInto, splitAt } from './scene-tree.mjs';
 import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
@@ -245,7 +245,8 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const rowVal = o.branch?.row ?? null;
     const heldVal = o.branch?.held ?? null;
     const heldOpts = heldVal !== null ? (o.branch?.held_options ?? null) : null;
-    const checks = refBranch && shownSide && !held ? storyChecks.forVersion(refBranch.id) : null;
+    // A followed version is checked by its file, also where cut0 cannot play all of it.
+    const checks = refBranch && (shownSide || (!o.list.length && versionShotsOf(store).shownBy(refBranch.id)?.shots.length)) && !held ? storyChecks.forVersion(refBranch.id) : null;
     const by = o.maker === OWNER.actor ? { owner: true } : byOf(o.maker);
     const heldActor = heldVal !== null ? (st?.held_by ?? st?.author ?? o.branch?.author ?? o.maker) : null;
     const heldBy = heldActor ? (heldActor === OWNER.actor ? { owner: true } : byOf(heldActor)) : null;

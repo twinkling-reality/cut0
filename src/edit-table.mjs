@@ -23,6 +23,7 @@ import { scopeOf } from './scene-work.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { sharedMoment } from './continuity/duplicates.mjs';
 import { FILM } from './scenes.mjs';
 import { continuesAcross, fpsOfRate } from './frame-rate.mjs';
 import { readerKey } from './reader-key.mjs';
@@ -225,7 +226,7 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
       const shared = Math.min(a.to, b.to) - Math.max(a.from, b.from);
       if (shared <= frameS + 0.002) continue;
       if (a.row.kind === 'pic' && b.row.kind === 'pic') {
-        add(faults, a.part, a.row, 'clip_used_twice', `clip used twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
+        if (sharedMoment(a, b)) add(faults, a.part, a.row, 'clip_used_twice', `clip used twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
       } else if (a.row.kind === 'snd' && b.row.kind === 'snd') {
         if (a.music || b.music) {
           add(faults, a.part, a.row, 'song_played_twice', `song played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);

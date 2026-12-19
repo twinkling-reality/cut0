@@ -1,104 +1,185 @@
 // Duplicate footage reuse, adjacent same-moment clips, and placeholders left in done/exported parts.
+// The rule for "the same moment" is here alone: the ledger (../ledger.mjs) and the checks of an edit
+// table (../edit-table.mjs) ask it too, so no two reads of one film differ in what comes back.
 import { PRIVATE } from '../graph.mjs';
 import { round6 } from '../records.mjs';
+import { ZERO } from '../scene-tree.mjs';
 import { seconds } from '../time.mjs';
-import { qmin, qmax } from '../compare.mjs';
 import { MAX_DUPLICATE_PAIRS, PLACEHOLDER_RE, rangeEntry } from './context.mjs';
 
-export function checkDuplicateFootage({ allItems, otherFilmItems, isOwner, ctx, sceneNameOf, targetSceneId, targetVersion, findings }) {
-  const byAsset = new Map();
-  const addDupCandidate = (it, inTarget) => {
-    if (it.kind === 'gap' || it.kind === 'transition' || it.enabled === false) return;
-    if (!it.asset || it.sourceIn === null || it.sourceOut === null) return;
-    if (it.sourceOut.cmp(it.sourceIn) <= 0) return;
-    if (!isOwner && it.held) return;
-    let arr = byAsset.get(it.asset);
-    if (!arr) { arr = []; byAsset.set(it.asset, arr); }
-    arr.push({ ...it, _inTarget: inTarget });
-  };
-  for (const it of allItems) addDupCandidate(it, true);
-  for (const it of otherFilmItems) addDupCandidate(it, false);
-
-  const duplicate_footage = [];
-  for (const [asset, list] of byAsset) {
-    if (list.length < 2) continue;
-    list.sort((a, b) => a.sourceIn.cmp(b.sourceIn) || a.at.cmp(b.at));
-    for (let i = 0; i < list.length && duplicate_footage.length < MAX_DUPLICATE_PAIRS; i++) {
-      const a = list[i];
-      for (let j = i + 1; j < list.length && duplicate_footage.length < MAX_DUPLICATE_PAIRS; j++) {
-        const b = list[j];
-        if (b.sourceIn.cmp(a.sourceOut) >= 0) break;
-        if (!a._inTarget && !b._inTarget) continue;
-        const ovIn = qmax(a.sourceIn, b.sourceIn);
-        const ovOut = qmin(a.sourceOut, b.sourceOut);
-        if (ovOut.cmp(ovIn) <= 0) continue;
-        if (!isOwner && (a.held || b.held || ctx.isAssetRangeHeld(asset, ovIn, ovOut))) continue;
-        const [first, second] = a.at.cmp(b.at) <= 0 ? [a, b] : [b, a];
-        const ovDur = ovOut.sub(ovIn);
-        const dup = {
-          asset,
-          overlap: {
-            in: ovIn.toString(),
-            out: ovOut.toString(),
-            in_s: round6(ovIn.toNumber()),
-            out_s: round6(ovOut.toNumber()),
-            duration: ovDur.toString(),
-            duration_s: round6(ovDur.toNumber()),
-          },
-          same_scene: first.scene === second.scene,
-          scenes: [first.scene, second.scene],
-          occurrences: [first, second].map((c) => ({
-            scene: c.scene,
-            scene_name: sceneNameOf(c.scene),
-            film_in: c.at.toString(),
-            film_out: c.end.toString(),
-            film_in_s: round6(c.at.toNumber()),
-            film_out_s: round6(c.end.toNumber()),
-            source_in: c.sourceIn.toString(),
-            source_out: c.sourceOut.toString(),
-            source_in_s: round6(c.sourceIn.toNumber()),
-            source_out_s: round6(c.sourceOut.toNumber()),
-            ...(c.item ? { item: c.item } : {}),
-          })),
-        };
-        duplicate_footage.push(dup);
-        findings.push({
-          check: 'duplicate_footage',
-          alias: 'clip_used_twice',
-          severity: 'error',
-          message: `Source range ${dup.overlap.in_s}-${dup.overlap.out_s} s of ${asset} is used twice${dup.same_scene ? ' in the same scene' : ' across scenes'}.`,
-          scene: targetSceneId ?? first.scene,
-          version: targetVersion,
-          at_s: round6(first.at.toNumber()),
-          ranges: [rangeEntry(first, sceneNameOf), rangeEntry(second, sceneNameOf)],
-          detail: { asset, overlap: dup.overlap, same_scene: dup.same_scene, alias: 'clip_used_twice' },
-        });
+// How much two shots of one clip share before the moment is seen twice: 4 frames at 24 a second, what the
+// flash check calls too short to read as a shot. Less is two shots that meet, each rounded to its frames,
+// unless all of a shot that short lies in the other one.
+export const SAME_MOMENT_S = 4 / 24;
+// What two ranges of one clip share, [from, to] in seconds, or null when that is no moment seen twice.
+export function sharedMoment(a, b) {
+  const from = Math.max(a.from, b.from);
+  const to = Math.min(a.to, b.to);
+  const least = Math.min(SAME_MOMENT_S, a.to - a.from, b.to - b.from);
+  return to > from && to - from >= least - 1e-6 ? [from, to] : null;
+}
+// { clip, from, to } and whatever the caller keeps on it. clip is the same for a clip and each copy of it (copies.mjs). Uses are pictures: a
+// sound that comes back under another picture is none, and the caller leaves it out. asked: only of two uses
+// it is true of.
+export function sameMoments(uses, asked = () => true) {
+  const byClip = new Map();
+  for (const u of uses) {
+    if (!u.clip || !(u.to > u.from)) continue;
+    const list = byClip.get(u.clip);
+    if (list) list.push(u); else byClip.set(u.clip, [u]);
+  }
+  const out = [];
+  let pairs = 0;
+  for (const list of byClip.values()) {
+    const here = [];
+    list.sort((a, b) => a.from - b.from || a.to - b.to);
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length && list[j].from < list[i].to; j++) {
+        const both = asked(list[i], list[j]) ? sharedMoment(list[i], list[j]) : null;
+        if (!both) continue;
+        const [from, to] = both;
+        let one = here.find((m) => Math.abs(m.from - from) < SAME_MOMENT_S && Math.abs(m.to - to) < SAME_MOMENT_S && (m.uses.has(list[i]) || m.uses.has(list[j])));
+        if (!one) { one = { uses: new Set(), from, to }; here.push(one); out.push(one); }
+        one.uses.add(list[i]).add(list[j]);
+        if (++pairs >= MAX_DUPLICATE_PAIRS) return out.map((m) => ({ ...m, uses: [...m.uses] }));
       }
     }
   }
-  duplicate_footage.sort((a, b) => a.occurrences[0].film_in_s - b.occurrences[0].film_in_s || a.occurrences[1].film_in_s - b.occurrences[1].film_in_s);
-  return duplicate_footage;
+  return out.map((m) => ({ ...m, uses: [...m.uses] }));
 }
 
-export function checkAdjacentSameMoment({ mediaActive, isOwner, reader, project, helpers, ctx, sceneNameOf, targetVersion, findings }) {
+export const timesSaid = (n) => (n === 2 ? 'twice' : `${n} times`);
+const MOST_RANGES = 4;
+
+// uses: every use of a clip, [{ it, target }]: an item, and whether it is of what is checked or of the rest
+// of the film (then only told where it comes back in what is checked). One that is meant carries meant, and is
+// no finding.
+export function checkDuplicateFootage({ uses: all, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings }) {
+  const uses = [];
+  for (const { it, target } of all) {
+    if (it.kind === 'gap' || it.kind === 'transition' || it.enabled === false) continue;
+    const type = it.asset ? ctx.assetOf(it.asset)?.type : null;
+    // A still has no range: what comes back of it is the picture, for as long as both show it.
+    const still = type === 'image' && it.sourceIn === null;
+    if (!it.asset || type === 'audio' || (!still && (it.sourceIn === null || it.sourceOut === null))) continue;
+    if (!isOwner && it.held) continue;
+    const [tin, tout] = still ? [ZERO, it.duration] : [it.sourceIn, it.sourceOut];
+    uses.push({ clip: clipOf(it.asset), from: tin.toNumber(), to: tout.toNumber(), tin, tout, it, target, n: uses.length });
+  }
+
+  const duplicate_footage = [];
+  for (const { uses: of, from, to } of sameMoments(uses, (x, y) => x.target || y.target)) {
+    // What is checked first, then in the order of the film.
+    const shown = of.sort((x, y) => Number(y.target) - Number(x.target) || x.n - y.n);
+    const first = shown[0].it;
+    const { asset } = first;
+    const ovIn = (shown.find((u) => u.from === from) ?? shown[0]).tin;
+    const ovOut = (shown.find((u) => u.to === to) ?? shown[0]).tout;
+    if (!isOwner && shown.some((u) => ctx.isAssetRangeHeld(u.it.asset, ovIn, ovOut))) continue;
+    const copy = shown.find((u) => u.it.asset !== asset)?.it.asset;
+    const scenes = shown.map((u) => u.it.scene);
+    const ovDur = ovOut.sub(ovIn);
+    const dup = {
+      order: [shown[0].n, shown[1].n],
+      asset,
+      ...(copy ? { copy } : {}),
+      overlap: {
+        in: ovIn.toString(),
+        out: ovOut.toString(),
+        in_s: round6(from),
+        out_s: round6(to),
+        duration: ovDur.toString(),
+        duration_s: round6(ovDur.toNumber()),
+      },
+      times: shown.length,
+      same_scene: scenes.every((s) => s === scenes[0]),
+      scenes,
+      occurrences: shown.map(({ it: c, tin, tout }) => ({
+        scene: c.scene,
+        scene_name: sceneNameOf(c.scene),
+        asset: c.asset,
+        ...(c.shot ? { shot: c.shot } : {}),
+        film_in: c.off ? null : c.at.toString(),
+        film_out: c.off ? null : c.end.toString(),
+        film_in_s: c.off ? null : round6(c.at.toNumber()),
+        film_out_s: c.off ? null : round6(c.end.toNumber()),
+        part_in_s: round6(c.part_at.toNumber()),
+        source_in: tin.toString(),
+        source_out: tout.toString(),
+        source_in_s: round6(tin.toNumber()),
+        source_out_s: round6(tout.toNumber()),
+        ...(c.item ? { item: c.item } : {}),
+        ...(c.inside ? { inside_piece: true } : {}),
+      })),
+    };
+    const meant = helpers.meantTwice(shown, clipOf);
+    if (meant) dup.meant = meant;
+    duplicate_footage.push(dup);
+    if (meant) continue;
+    findings.push({
+      check: 'duplicate_footage',
+      alias: 'clip_used_twice',
+      severity: 'warning',
+      message: `Source range ${dup.overlap.in_s}-${dup.overlap.out_s} s of ${asset} is shown ${timesSaid(dup.times)}${dup.same_scene ? ' in the same scene' : ' across scenes'}.`,
+      scene: targetSceneId ?? first.scene,
+      version: targetVersion,
+      at_s: first.off ? null : round6(first.at.toNumber()),
+      ranges: shown.slice(0, MOST_RANGES).map((u) => rangeEntry(u.it, sceneNameOf)),
+      detail: { asset, overlap: dup.overlap, times: dup.times, same_scene: dup.same_scene, alias: 'clip_used_twice' },
+    });
+  }
+  // In the order of the film.
+  duplicate_footage.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
+  return duplicate_footage.map(({ order: _order, ...dup }) => dup);
+}
+
+// One clip that comes back after no more than this many other shots is said. Measured on cuts of 60 shots in
+// an order nobody chose: with one clip in four used twice, chance alone gives a return after 1 or 2 shots
+// 0.8 times in a cut, after up to 3 more than once, and what every cut has by chance says nothing.
+const FEW_SHOTS = 2;
+// A clip a cut goes back to more often than this is what it is built on (a talk, a song played), and no
+// return to it is said.
+const MOST_RETURNS = 2;
+
+// The shots of a cut that show a clip again a few shots later, another stretch of it: [{ prev, next, between }].
+// Not one whose sound or action ran on under what lies between, as under a cutaway.
+function comesBack(items, clipOf) {
+  const at = (it, i) => it.shot ?? i;
+  const uses = new Map();
+  items.forEach((it, i) => {
+    if (!it.asset || it.sourceIn === null || it.sourceOut === null) return;
+    const k = clipOf(it.asset);
+    if (!uses.has(k)) uses.set(k, []);
+    uses.get(k).push({ it, n: at(it, i) });
+  });
+  return [...uses.values()].filter((list) => list.length <= MOST_RETURNS + 1).flatMap((list) => list.slice(1).map((next, i) => {
+    const prev = list[i];
+    const ran = next.it.sourceIn.sub(prev.it.sourceOut).toNumber() - next.it.at.sub(prev.it.end).toNumber();
+    const twice = sharedMoment(...[prev, next].map(({ it }) => ({ from: it.sourceIn.toNumber(), to: it.sourceOut.toNumber() })));
+    return { prev: prev.it, next: next.it, between: next.n - prev.n - 1, quiet: !!twice || Math.abs(ran) < SAME_MOMENT_S };
+  })).filter((x) => !x.quiet && x.between >= 1 && x.between <= FEW_SHOTS);
+}
+
+export function checkAdjacentSameMoment({ mediaActive, isOwner, reader, project, helpers, ctx, clipOf, sceneNameOf, targetVersion, findings }) {
   const adjacent_same_moment = [];
   for (let i = 0; i + 1 < mediaActive.length; i++) {
     const prev = mediaActive[i];
     const next = mediaActive[i + 1];
     if (!isOwner && (prev.held || next.held)) continue;
     const gapBetween = next.at.sub(prev.end).toNumber();
-    if (gapBetween > 1.0) continue;
+    if (gapBetween > 1.0 || (prev.shot && next.shot && next.shot - prev.shot > 1)) continue;
     if (!prev.asset || !next.asset) continue;
 
     let why = null;
-    if (prev.asset === next.asset && prev.sourceIn !== null && prev.sourceOut !== null && next.sourceIn !== null && next.sourceOut !== null) {
+    const oneClip = clipOf(prev.asset) === clipOf(next.asset);
+    if (oneClip && prev.sourceIn !== null && prev.sourceOut !== null && next.sourceIn !== null && next.sourceOut !== null) {
       const a0 = prev.sourceIn.toNumber();
       const a1 = prev.sourceOut.toNumber();
       const b0 = next.sourceIn.toNumber();
       const b1 = next.sourceOut.toNumber();
-      const overlapsSrc = a0 < b1 - 1e-6 && b0 < a1 - 1e-6;
-      const contiguous = Math.abs(b0 - a1) <= 0.05;
-      if (overlapsSrc) {
+      // One shot cut in two that runs on, to within what the rule above lets two shots share, is none.
+      const contiguous = Math.abs(b0 - a1) < SAME_MOMENT_S;
+      if (sharedMoment({ from: a0, to: a1 }, { from: b0, to: b1 })) {
         why = 'overlapping source range shown back to back';
       } else if (!contiguous) {
         const segs = helpers.latestAssetObs(prev.asset, 'segment.moment');
@@ -110,7 +191,7 @@ export function checkAdjacentSameMoment({ mediaActive, isOwner, reader, project,
         if (sharedSeg) why = 'both clips come from the same detected moment';
         else if (b0 < a1 && a0 - b1 <= 2.0) why = 'repeated take from within 2 s of the same clip';
       }
-    } else if (prev.asset !== next.asset) {
+    } else if (!oneClip) {
       const t1 = helpers.latestAssetObs(prev.asset, 'meta.taken')[0]?.value?.time ?? ctx.assetOf(prev.asset)?.taken ?? null;
       const t2 = helpers.latestAssetObs(next.asset, 'meta.taken')[0]?.value?.time ?? ctx.assetOf(next.asset)?.taken ?? null;
       const ms1 = t1 ? Date.parse(t1) : NaN;
@@ -153,6 +234,19 @@ export function checkAdjacentSameMoment({ mediaActive, isOwner, reader, project,
         detail: { reason: why },
       });
     }
+  }
+  for (const { prev, next, between } of comesBack(mediaActive, clipOf)) {
+    if (!isOwner && (prev.held || next.held)) continue;
+    const entry = {
+      scene: next.scene, scene_name: sceneNameOf(next.scene), film_at_s: round6(next.at.toNumber()),
+      reason: `the same clip again after ${between} other shot${between === 1 ? '' : 's'}`, between,
+      clips: [rangeEntry(prev, sceneNameOf), rangeEntry(next, sceneNameOf)],
+    };
+    adjacent_same_moment.push(entry);
+    findings.push({
+      check: 'adjacent_same_moment', severity: 'info', message: `At ${entry.film_at_s} s: ${entry.reason}.`,
+      scene: next.scene, version: targetVersion, at_s: entry.film_at_s, ranges: entry.clips, detail: { reason: entry.reason, between },
+    });
   }
   return adjacent_same_moment;
 }

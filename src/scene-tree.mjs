@@ -141,6 +141,21 @@ function namedPlaces(store, decisions, branches) {
   return at;
 }
 
+export function standingOf(top, newestOf, scenes = null) {
+  const of = (n) => {
+    const open = !scenes || n.id === FILM || scenes.has(n.id);
+    const it = (plays, branch, pinned) => [{ node: n, plays, branch: branch ?? null, pinned: pinned ?? null }];
+    if (open && n.chosen) return it(false, n.chosen.branch, n.chosen.pinned);
+    if (open && n.plays === 'pick') return it(true, n.pick.version.branch, n.pick.pinned);
+    const kids = n.children.flatMap(of);
+    if (kids.length || !open) return kids;
+    if (!n.children.length && n.segs.length) return it(true);
+    const own = newestOf(n.id);
+    return own ? it(false, own) : [];
+  };
+  return of(top);
+}
+
 // Each is { scene, branch, ref }. `ref` is what its shots are read by (shots.mjs shotsOfVersion): the
 // version, or the scene itself where the film does not play what the version plays now: a pick that is
 // no version cut0 keeps (`branch` null), or one whose file changed since, which then has `pinned` (the
@@ -161,6 +176,7 @@ export function madeOf(film, newestOf) {
 
 // The film now: { root, nodes (live scenes by id), ended (rows), fc }. Each node: { id, row,
 // parent, children, depth, pick, plays, covered_by, segs (what it plays when not covered),
+// pieces and cutLength (its cut as read now), length, film_in, chosen (the version the owner picked when cut0
 export function filmOf(store, project, { decisions = store.listDecisions({ project }), branches = store.listBranches({ project }), precedents = null } = {}) {
   const fc = finalCut(store, project);
   const rows = store.sceneRows(project);
@@ -296,6 +312,7 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     const then = since ? shots.played(version.branch, ruledWhen(p)) : null;
     if (then) list = then.ranges;
     const segs = version ? segsOf(store, fc, list) : [];
+    n.chosen = version?.branch && !segs.length ? { branch: version.branch, pinned: then ? shots.pinOf(version.branch, ruledWhen(p)) : null } : null;
     if (segs.length) picks.set(n.id, { ruling: p.id, version, segs, ...(since ? { changed_since: { ...sinceSaid(since), plays: then ? 'as picked' : 'as it is now' } } : {}), ...(then ? { pinned: shots.pinOf(version.branch, ruledWhen(p)) } : {}) });
   }
 

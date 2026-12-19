@@ -42,7 +42,7 @@ const MOST_HELD = 500;
 const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const QUIET = Object.freeze({ text: '' });
-const SAME = { missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
+const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', missing: 'shots with no clip', why: 'shots with no reason', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 // The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no
@@ -164,7 +164,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     const given = [];
     let room = MOST_FAULTS;
     for (const id of branches) {
-      const r = faults.of(w.project, id, { end: end || asked });
+      const r = faults.of(w.project, id, { end: end || asked, all: asked, lane: w.lane });
       if (!r || gave.has(stateName(id, r.state))) continue;
       given.push(stateName(id, r.state));
       const had = told.toldOf(w.lane, w.agent, id, r.state);

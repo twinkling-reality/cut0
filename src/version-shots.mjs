@@ -46,8 +46,9 @@ const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
 const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'image' : AUDIO_EXT.has(ext) ? 'audio' : null);
 
 // What a state of a file plays, in one text: the same text, the same cut. A shot that names no
+// piece (black, a title) is known by what it says. A rendered piece is its file: to say what is inside
 const playKey = (v) => sha(JSON.stringify([
-  v.fps ?? null, v.titles ?? null, v.pieces ?? null,
+  v.fps ?? null, v.titles ?? null, v.pieces?.map(({ shots: _inside, ...p }) => p) ?? null,
   (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => s[k] ?? null)]),
 ]));
 
@@ -63,6 +64,29 @@ export const sinceSaid = (since, by = 'owner') => (since ? { at: since.at, line:
 export const sinceFor = (x, reader) => (x && reader?.owner && x.line === HIS ? { ...x, line: 'changed since you said this' } : x ?? null);
 // The same of the version he picked, where nothing beside it says that a pick is meant.
 export const sincePicked = (x, reader) => (x ? { at: x.at, line: `changed since ${reader?.owner ? 'you' : 'the owner'} picked it` } : null);
+
+// What is seen of a shot that lasts so many seconds: [in, out, sure]. At its speed it may play less of its
+// clip than the range the file gives, and then plays it from its in. With no speed given, which part of a
+// longer range plays is not said: what is seen then is only what every part of that length has in it.
+function seenOf(s, lasts, frame) {
+  const plays = lasts * Math.abs(s.speed ?? 100) / 100;
+  const over = s.out - s.in - plays;
+  if (over <= frame + 1e-6) return [s.in, s.out, over >= -frame - 1e-6];
+  return s.speed === undefined ? [s.out - plays, s.in + plays, false] : [s.in, s.in + plays, true];
+}
+// Shots laid one after the other from a moment on, by their rec at a frame rate, else by their lengths:
+function laid(shots, fps, from) {
+  const known = fps !== null || shots.every(timed);
+  let t = from;
+  return shots.flatMap((s, i) => {
+    const [at, end] = fps ? s.rec.map((f) => from + f / fps) : [t, t + (timed(s) ? s.out - s.in : 0)];
+    t = end;
+    if (!s.asset || s.unusable || !timed(s)) return [];
+    const [a, b, sure] = fps ? seenOf(s, end - at, 1 / fps) : [s.in, s.out, true];
+    const eased = s.transition_out && s.transition_out.kind !== 'cut';
+    return b - a > 1e-6 ? [{ shot: i + 1, asset: s.asset, in: a, out: b, at, end, sure: sure && known, ...(eased ? { eased } : {}) }] : [];
+  });
+}
 
 const memo = new WeakMap();
 // One for each store: the store's own reads, the work folders and the keeps share it. A read may hand
@@ -476,6 +500,37 @@ function createVersionShots(store) {
     return matched(r.cut === f.past.rows.at(-1).cut ? f.now : stateAt(r));
   }
 
+  // What a followed version shows of cut0's clips, by its own file, now or at a moment: { shots, pieces },
+  // in seconds from the start of its first shot, or null for a version that is not followed. Unlike what
+  // it plays, this is there too where cut0 lacks some of its clips. shots: [{ shot, asset, in, out, at,
+  // end, sure }], shot its number in the file, in and out what is seen of the clip, sure when that and
+  // its place are known. pieces: [{ at, end, shots }], shots the same inside a rendered piece, or null
+  // where the file does not say.
+  const shownNow = new Map();
+  function shownBy(branch, when = null) {
+    const f = filed(branch);
+    if (!f) return null;
+    const row = when ? rowAt(f.past, when) : null;
+    const state = !row || row.cut === f.past.rows.at(-1).cut ? f.now : stateAt(row);
+    const hit = shownNow.get(state.event);
+    if (hit && hit.clips === marks.clips && hit.library === marks.library) return hit.shown;
+    const shots = matched(state);
+    const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
+    const fps = place.placed ? place.fps : rateFor(state.project, state.fps ?? null, state.fcp?.sequence ?? null)?.fps ?? null;
+    const start = place.placed ? place.first / fps : 0;
+    const from = (state.preview_from_s ?? 0) - start;
+    const shown = {
+      shots: laid(shots, place.placed ? fps : null, -start),
+      pieces: (state.pieces ?? []).map((p) => {
+        const inside = p.shots ? matched({ project: state.project, shots: p.shots }) : null;
+        return { at: p.from_s + from, end: p.to_s + from, shots: inside && laid(inside, inside.every((s) => s.rec) ? fps : null, p.from_s + from) };
+      }),
+      meant: (state.meant ?? []).map((m) => ({ at: m.from_s + from, end: m.to_s + from })),
+    };
+    keepIn(shownNow, state.event, { clips: marks.clips, library: marks.library, shown });
+    return shown;
+  }
+
   // What the file of a followed version gave at an event and each time it came to play something else
   // since, newest first and no more than most of them; nothing for any other version.
   function pastShots(branch, event, most) {
@@ -567,6 +622,6 @@ function createVersionShots(store) {
     sync, versions, revision: () => revision,
     clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
-    playing, played, pinOf, spansOf, filedAt, pastShots, changedSince, branchOfOption,
+    playing, played, pinOf, spansOf, filedAt, shownBy, pastShots, changedSince, branchOfOption,
   };
 }

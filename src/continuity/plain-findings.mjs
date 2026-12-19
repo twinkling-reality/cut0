@@ -7,15 +7,16 @@ import { overlaps } from '../holds.mjs';
 import { FILM, SCENE_ID } from '../scenes.mjs';
 import { ZERO, finalCut } from '../scene-tree.mjs';
 import { scopeOf } from '../scene-work.mjs';
+import { copyIndexOf } from '../copies.mjs';
 import { seconds } from '../time.mjs';
-import { createProjectContext, filmForReader, resolveRef, expandSegments } from '../compare.mjs';
+import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from '../compare.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
 import { clusterFaceDetections, decodeFacePrint } from '../faces.mjs';
 import {
   DEFAULT_LOUDNESS_LU, OWNER_READER, speechAllowed, checkLoudnessThreshold,
-  playableLeaves, createCheckHelpers, continuityFullCache, contShownKey,
+  createCheckHelpers, continuityFullCache, contShownKey,
 } from './context.mjs';
-import { checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
+import { timesSaid, checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
@@ -91,7 +92,9 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   };
 
   const allItems = [];
-  const otherFilmItems = [];
+  // Every use of a clip: { it, target }, target for those of what is checked, not of the rest of the film.
+  const uses = [];
+  let notKnown = 0;
   const allAudio = [];
   const allSongs = [];
   const exportTransitionAts = [];
@@ -99,7 +102,6 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   let timelineRate = null;
   let rangeStart = null;
   let rangeEnd = ZERO;
-  const opsCounter = { count: 0 };
 
   if (version !== null && version !== undefined && String(version).trim() !== '') {
     const vRef = String(version).trim();
@@ -123,17 +125,20 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     }
     targetSceneId = vScene;
     timelineRate = resolved.rate;
+    const seen = seenIn(ctx, resolved.kind === 'branch' ? versionBranch : null, resolved);
     rangeStart = ZERO;
-    rangeEnd = resolved.duration;
+    rangeEnd = seen.items.reduce((end, it) => (it.end.cmp(end) > 0 ? it.end : end), resolved.duration);
     const seqSet = new Map();
-    for (const it of resolved.items) {
+    for (const it of seen.items) {
       const tagged = { ...it, scene: it.scene ?? vScene };
       allItems.push(tagged);
       if (tagged.sequence && tagged.run && !seqSet.has(`${tagged.sequence}\0${tagged.run}`)) {
         seqSet.set(`${tagged.sequence}\0${tagged.run}`, { sequence: tagged.sequence, run: tagged.run, shiftQ: ZERO });
       }
     }
-    for (const tr of resolved.audioTracks) allAudio.push(tr);
+    for (const it of seen.uses) uses.push({ it: { ...it, scene: it.scene ?? vScene, part_at: it.at, version: versionBranch?.id ?? null }, target: true });
+    notKnown = seen.not_known;
+    for (const tr of seen.audioTracks) allAudio.push(tr);
     if (resolved.kind === 'export') {
       for (const sg of resolved.songs ?? []) allSongs.push(sg);
       for (const t of resolved.transition_ats ?? []) if (typeof t === 'number' && Number.isFinite(t)) exportTransitionAts.push(t);
@@ -143,7 +148,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
         asset: versionBranch.song.asset,
         songIn: seconds(versionBranch.song.song_in ?? 0),
         filmIn: seconds(versionBranch.song.film_in ?? 0),
-        filmOut: resolved.duration,
+        filmOut: rangeEnd,
       });
     }
     checkedVersions.push({
@@ -156,33 +161,25 @@ export function continuityOf(store, project, { scene = null, version = null, lou
 
     // Also collect clips from the REST of the film (outside vScene) so duplicate_footage checks
     // "a source range used twice anywhere in the film" even when inspecting a single version.
-    if (preloaded?.leafItemsByScene) {
-      for (const [sid, list] of preloaded.leafItemsByScene) {
-        if (!vScene || sid !== vScene) for (const it of list) otherFilmItems.push(it);
-      }
-    } else {
-      const restLeaves = playableLeaves(film.root, scope ? scope.scenes : null).filter((n) => !vScene || n.id !== vScene);
-      let cursor = ZERO;
-      for (const n of restLeaves) {
-        const startAt = n.film_in ?? cursor;
-        const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-        for (const it of exp.items) otherFilmItems.push(it);
-        cursor = startAt.add(exp.duration);
-      }
+    // A part that holds its part, or lies in it, shows the same stretch of the film another way.
+    const own = vScene ? film.nodes.get(vScene) ?? null : null;
+    const within = (n, top) => { for (let x = n; x; x = x.parent) if (x === top) return true; return false; };
+    for (const p of preloaded?.parts ?? filmParts(ctx, film, { scenes: scope ? scope.scenes : null })) {
+      // An export of no scene is held only against what the film plays.
+      if (own ? !within(p.node, own) && !within(own, p.node) : vScene ? p.node.id !== vScene : p.plays) for (const it of p.uses) uses.push({ it, target: false });
     }
   } else {
-    const leaves = playableLeaves(top, sceneFilter);
     const currentByScene = new Map();
     for (const b of film.branchesById?.values() ?? []) {
       if (b.current && b.scene && !currentByScene.has(b.scene) && (isOwner || reader.seen(project, b.class))) {
         currentByScene.set(b.scene, b);
       }
     }
-    let fallbackCursor = ZERO;
-    for (const n of leaves) {
-      const startAt = n.film_in ?? fallbackCursor;
+    for (const { node: n, startAt, plays: expanded, uses: shown, not_known } of filmParts(ctx, film, { top, scenes: sceneFilter })) {
+      for (const it of shown) uses.push({ it, target: true });
+      notKnown += not_known;
+      if (!expanded) continue;
       if (rangeStart === null || startAt.cmp(rangeStart) < 0) rangeStart = startAt;
-      const expanded = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
       if (!timelineRate && expanded.rate) timelineRate = expanded.rate;
       const seqSet = new Map();
       for (const it of expanded.items) {
@@ -212,7 +209,6 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       });
       const endAt = startAt.add(expanded.duration);
       if (endAt.cmp(rangeEnd) > 0) rangeEnd = endAt;
-      fallbackCursor = endAt;
     }
   }
   if (rangeStart === null) rangeStart = ZERO;
@@ -223,11 +219,14 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const mediaActive = activeItems.filter((it) => it.kind !== 'gap' && it.kind !== 'transition' && it.kind !== 'title' && it.kind !== 'generator');
   const canSeeSpeech = speechAllowed(reader, project, 'P');
 
-  const duplicate_footage = checkDuplicateFootage({ allItems, otherFilmItems, isOwner, ctx, sceneNameOf, targetSceneId, targetVersion, findings });
+  // A clip and its copies are one clip.
+  const copies = copyIndexOf(store, project).canonicalOf;
+  const clipOf = (a) => copies.get(a) ?? a;
+  const duplicate_footage = checkDuplicateFootage({ uses, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings });
   const { flash_frames, gaps } = checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, sceneNameOf });
   const loudness_jumps = checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, sceneNameOf });
   const beat_sync = checkBeatSync({ ctx, allAudio, allSongs, rangeStart, rangeEnd, activeItems, isOwner, timelineRate, sceneNameOf });
-  const adjacent_same_moment = checkAdjacentSameMoment({ mediaActive, isOwner, reader, project, helpers, ctx, sceneNameOf, targetVersion, findings });
+  const adjacent_same_moment = checkAdjacentSameMoment({ mediaActive, isOwner, reader, project, helpers, ctx, clipOf, sceneNameOf, targetVersion, findings });
   const { weak_drop_pick, songMarkTimes } = checkWeakDropPick({ allAudio, allSongs, activeItems, isOwner, helpers, ctx, sceneNameOf, targetVersion, findings });
   const { song_fade_cut, musicTracks } = checkSongFadeCut({ allAudio, activeItems, isOwner, helpers, targetSceneId, sceneNameOf, targetVersion, findings });
   const camera_clash = checkCameraClash({ activeItems, allAudio, isOwner, helpers, exportTransitionAts, songMarkTimes, sceneNameOf, targetVersion, findings });
@@ -344,10 +343,14 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const outside_group_face = checkOutsideGroupFace({ store, project, preloaded, mediaActive, isOwner, ctx, pinAt, sceneNameOf, targetVersion, findings });
   const song_joins = buildSongJoins({ musicSegments, helpers, joinDialogueSpans, activeItems, allAudio, isOwner, pinAt, segLoudness, PHRASE_TOL_S });
 
+  // A shot of a part the film does not play yet has no film time: it is pinned to its part and its clip.
+  const offFilm = (x, sourceS) => ({ film_s: null, part: { id: x.scene, name: sceneNameOf(x.scene) ?? null, at_s: x.part_in_s }, clip: { asset: x.asset, item: null, in_s: x.source_in_s, out_s: x.source_out_s }, source_s: sourceS, song: null });
+
   // Ensure EVERY finding in findings[] and top-level check arrays carries a canonical whole-film pin.
   for (const f of findings) {
     if (f.pin) continue;
     const firstRange = Array.isArray(f.ranges) && f.ranges.length ? f.ranges[0] : null;
+    if (firstRange?.film_in_s === null) { f.pin = offFilm(firstRange, f.detail.overlap.in_s); continue; }
     const localS = typeof f.at_s === 'number' ? f.at_s
       : (typeof f.detail?.film_at_s === 'number' ? f.detail.film_at_s
         : (typeof firstRange?.film_in_s === 'number' ? firstRange.film_in_s : 0));
@@ -359,6 +362,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     f.pin = pinAt({ localS, sceneId: f.scene ?? firstRange?.scene ?? null, clip: clipObj, sourceS });
   }
   for (const d of duplicate_footage) {
+    if (d.occurrences[0].film_in_s === null) d.pin = offFilm(d.occurrences[0], d.overlap.in_s);
     if (!d.pin) d.pin = pinAt({ localS: d.occurrences?.[0]?.film_in_s ?? 0, sceneId: d.occurrences?.[0]?.scene ?? null, sourceS: d.overlap?.in_s ?? null });
   }
   for (const ff of flash_frames) {
@@ -400,10 +404,11 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
   const plainRaw = [];
-  for (const d of duplicate_footage) {
-    const t1 = fmtClock(d.occurrences?.[0]?.film_in_s ?? 0);
-    const t2 = fmtClock(d.occurrences?.[1]?.film_in_s ?? 0);
-    plainRaw.push({ kind: 'duplicate_footage', at_s: d.occurrences?.[0]?.film_in_s ?? 0, time: t1, sentence: `The same shot appears twice, at ${t1} and ${t2}.`, pin: d.pin });
+  const twice = duplicate_footage.filter((d) => !d.meant);
+  for (const d of twice) {
+    // By its time in its part, where the film does not play that part yet, or only one version was asked about.
+    const at = d.occurrences.slice(0, 4).map((o) => (o.film_in_s === null || (version && o.scene !== targetSceneId) ? `${fmtClock(o.part_in_s)} of ${o.scene_name || 'another part'}` : fmtClock(o.film_in_s)));
+    plainRaw.push({ kind: 'duplicate_footage', at_s: d.occurrences[0].film_in_s, time: at[0], sentence: `The same shot appears ${timesSaid(d.times)}, at ${at.slice(0, -1).join(', ')} and ${at.at(-1)}${d.times > at.length ? `, and ${d.times - at.length} more` : ''}.`, pin: d.pin });
   }
   for (const ff of flash_frames) {
     const t = fmtClock(ff.film_in_s);
@@ -420,7 +425,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   }
   for (const adj of adjacent_same_moment) {
     const t = fmtClock(adj.film_at_s);
-    plainRaw.push({ kind: 'adjacent_same_moment', at_s: adj.film_at_s, time: t, sentence: `At ${t}, two back-to-back shots show the same moment.`, pin: adj.pin });
+    plainRaw.push({ kind: 'adjacent_same_moment', at_s: adj.film_at_s, time: t, sentence: adj.between ? `At ${t}, ${adj.reason}.` : `At ${t}, two back-to-back shots show the same moment.`, pin: adj.pin });
   }
   for (const wd of weak_drop_pick) {
     const t = fmtClock(wd.film_at_s);
@@ -457,17 +462,17 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   plainRaw.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0) || a.kind.localeCompare(b.kind));
   const plain_findings = [];
   for (const pf of plainRaw) {
-    const dup = plain_findings.some((e) => e.kind === pf.kind && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
+    const dup = pf.at_s !== null && plain_findings.some((e) => e.kind === pf.kind && e.at_s !== null && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
     if (!dup) plain_findings.push(pf);
   }
 
-  const totalIssues = duplicate_footage.length + flash_frames.length + gaps.length + loudness_jumps.length
+  const totalIssues = twice.length + flash_frames.length + gaps.length + loudness_jumps.length
     + songJoinLevelJumps + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length
     + camera_clash.length + placeholder_done.length + mid_word_cut.length + unducked_music.length
     + song_mid_phrase_cut.length + clipped_before_payoff.length + outside_group_face.length;
   const counts = {
-    duplicate_footage: duplicate_footage.length,
-    clip_used_twice: duplicate_footage.length,
+    duplicate_footage: twice.length,
+    clip_used_twice: twice.length,
     flash_frames: flash_frames.length,
     gaps: gaps.length,
     loudness_jumps: loudness_jumps.length,
@@ -487,6 +492,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     plain_findings: plain_findings.length,
     off_beat_cuts: beat_sync.available ? beat_sync.off_beat : 0,
     total_issues: totalIssues,
+    ...(twice.length < duplicate_footage.length ? { meant_twice: duplicate_footage.length - twice.length } : {}),
+    ...(notKnown ? { pieces_not_known: notKnown } : {}),
   };
 
   const beatText = beat_sync.available
@@ -720,18 +727,8 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
     }
     if (faceDetections.length) faceClusters = clusterFaceDetections(faceDetections);
   }
-  const leafItemsByScene = new Map();
-  const leaves = playableLeaves(bulkFilm.root, scope ? scope.scenes : null);
-  const opsCounter = { count: 0 };
-  let cursor = ZERO;
-  for (const n of leaves) {
-    const startAt = n.film_in ?? cursor;
-    const exp = expandSegments(ctx, bulkFilm, n.segs, { startAt, scene: n.id, opsCounter });
-    const prev = leafItemsByScene.get(n.id);
-    leafItemsByScene.set(n.id, prev ? [...prev, ...exp.items] : exp.items);
-    cursor = startAt.add(exp.duration);
-  }
-  const preloaded = { ctx, film: bulkFilm, helpers, scope, leafItemsByScene, guidanceByAsset, visionFacesEnabled, faceClusters };
+  const parts = filmParts(ctx, bulkFilm, { scenes: scope ? scope.scenes : null });
+  const preloaded = { ctx, film: bulkFilm, helpers, scope, parts, guidanceByAsset, visionFacesEnabled, faceClusters };
   const memo = new Map();
   const checker = {
     forVersion(versionRef) {

@@ -10,10 +10,9 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
+import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from './compare.mjs';
 import { decodeFacePrint, clusterFaceDetections, sampleStillForRange, AURAFACE_THRESHOLD, AURAFACE_TRACK_THRESHOLD } from './faces.mjs';
 import { FILM } from './scenes.mjs';
-import { ZERO } from './scene-tree.mjs';
 import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -498,14 +497,6 @@ export function presenceOfProject(store, project, { version = null, scene = null
   const film = filmForReader(ctx);
   const { assets, signals, facesEnabled, visibleNames, visiblePlaceNames, cellStats } = buildAssetSignals(store, project, reader);
 
-  const opsCounter = { count: 0 };
-  const leaves = [];
-  const walk = (n) => {
-    if (n.plays === 'pick') { leaves.push(n); return; }
-    if (n.children.length) { for (const c of n.children) walk(c); return; }
-    if (n.segs.length) leaves.push(n);
-  };
-  walk(film.root);
 
   let requestedSceneId = null;
   if (scene) {
@@ -534,19 +525,16 @@ export function presenceOfProject(store, project, { version = null, scene = null
   let filmDurationS = 0;
   const parts = [];
   const flatVersions = [];
-  let cursor = ZERO;
 
-  for (const n of leaves) {
-    const startAt = n.film_in ?? cursor;
-    const exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-    const partDur = exp.duration.toNumber();
-    cursor = startAt.add(exp.duration);
-    filmDurationS = Math.max(filmDurationS, cursor.toNumber());
+  for (const { node: n, startAt, plays, uses } of filmParts(ctx, film)) {
+    if (!plays) continue;
+    const partDur = plays.duration.toNumber();
+    filmDurationS = Math.max(filmDurationS, startAt.add(plays.duration).toNumber());
 
     const allowedForReader = isOwner || !scope || scope.scenes.has(n.id);
     if (allowedForReader) {
-      const partAcc = expandToPresence(exp.items, signals, ctx, { isOwner, trackUsed: usedByAsset });
-      for (const item of exp.items) {
+      const partAcc = expandToPresence(uses, signals, ctx, { isOwner, trackUsed: usedByAsset });
+      for (const item of uses) {
         if (!item || item.enabled === false || item.kind === 'gap' || item.kind === 'transition') continue;
         if (item.held && !isOwner) continue;
         const can = ctx.canonicalAsset(item.asset ?? item.libAsset);
@@ -566,7 +554,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
           try {
             const res = resolveRef(ctx, film, br.id, 'version', { scope });
             const vDur = res.duration.toNumber();
-            const vAcc = expandToPresence(res.items, signals, ctx, { isOwner });
+            const vAcc = expandToPresence(seenIn(ctx, br, res).uses, signals, ctx, { isOwner });
             const vOut = {
               id: br.id,
               scene: n.id,
@@ -598,7 +586,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
       throw new Refusal({ field: 'version', fix: `${version} is outside your scene scope.` }, 403);
     }
     const vDur = res.duration.toNumber();
-    const vAcc = expandToPresence(res.items, signals, ctx, { isOwner });
+    const vAcc = expandToPresence(seenIn(ctx, res.kind === 'branch' ? store.getBranch(res.ref) : null, res).uses, signals, ctx, { isOwner });
     requestedVersion = {
       ref: version,
       label: res.label ?? version,

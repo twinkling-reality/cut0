@@ -31,13 +31,6 @@ const BLOCKING_CHECKS = new Set([
   'unducked_music',
 ]);
 
-const ADVISORY_CHECKS = new Set([
-  'flash_frame',
-  'unintended_gap',
-  'loudness_jump',
-  'beat_misaligned',
-]);
-
 function capReason(s, max = 500) {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 3)}...` : t;
@@ -58,7 +51,9 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
   const findings = [];
   for (const f of cont.findings ?? []) {
     const kind = f.check ?? f.kind ?? 'check';
-    const severity = BLOCKING_CHECKS.has(kind) ? 'blocking' : (ADVISORY_CHECKS.has(kind) ? 'advisory' : 'advisory');
+    // What comes back only in a version the film does not play yet holds nothing back, nor what is only said.
+    const yet = f.ranges?.some((r) => r.film_in_s === null);
+    const severity = BLOCKING_CHECKS.has(kind) && !yet && f.severity !== 'info' ? 'blocking' : 'advisory';
     findings.push({
       source: 'check',
       kind,

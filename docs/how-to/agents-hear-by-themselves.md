@@ -31,7 +31,7 @@ key ends, so paste the new line in its folder and restart it.
 | --- | --- | --- |
 | it starts, or its history was shortened | the brief: who it is here, your standing rules, what has to stay, what waits for you | 3 s |
 | you send a message | what you decided since it last heard, each thing once | 1.5 s |
-| it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, shots with no reason | 1.5 s |
+| it has written a file or run a command | what is wrong with the version it saved: the rule and the time it is broken at, a kept shot that is gone, a locked part that changed, what the film shows twice and what else the checks of a cut find, shots with no reason | 1.5 s |
 | its turn ends | the same, whether the preview movie is missing, and [the line for you](#what-the-chat-tells-you) | 1.5 s |
 | a helper of it starts or ends | the helper gets your rules and what has to stay, and hears of its own versions; the chat hears what the helper left | 3 s, 1.5 s |
 
@@ -42,6 +42,14 @@ Nothing new is no words at all. cut0 stopped is the same, at once. After a cut0 
 answer the chat does not ask again for a minute. The brief is at most 320 words, with 300 rules and
 2,000 kept shots too: what is nearest to the chat's work comes first, the rest is counted, and one
 address holds it.
+
+What the checks of a cut find is told in this order: a moment shown twice, in the version or in it and
+another part; a cut inside a spoken word; one clip again within a few shots; the sound that falls or
+rises at a cut. Each is one line with the two worst places and the address of the rest, and only what the
+version before did not have already. A moment shown twice is quiet when the file lists its stretch as
+[`meant`](work-folders.md), when you kept both as shots of their parts, or when you gave the version, or
+both, the verdict keep. It says what and where, never that it is wrong. With `share.speech`
+off the chat hears that something about the spoken words is left out, and no more.
 
 A version is checked when its file is in [a folder cut0 follows](work-folders.md), or when it was made
 with cut0's tools. What an agent or a file wrote is always said to be theirs, never yours.

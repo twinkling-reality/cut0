@@ -119,6 +119,10 @@ export function checkCameraClash({ activeItems, allAudio, isOwner, helpers, expo
   return camera_clash;
 }
 
+// Whether a clip goes on in the next shot where the one before left it.
+const runsOn = (a, b) => (a.audioAsset ?? a.asset) === (b.audioAsset ?? b.asset) && a.sourceOut !== null && b.sourceIn !== null
+  && Math.abs((b.audioIn ?? b.sourceIn).toNumber() - (a.audioOut ?? a.sourceOut).toNumber()) <= WORD_CUT_MARGIN_S;
+
 export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings }) {
   const mid_word_cut = [];
   if (canSeeSpeech) {
@@ -139,6 +143,8 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
       const checkEdge = (edge, srcT, filmT) => {
         if (edge === 'in' && srcT <= WORD_CUT_MARGIN_S) return;
         if (edge === 'out' && assetDur > 0 && srcT >= assetDur - WORD_CUT_MARGIN_S) return;
+        // One shot in two parts that runs on is not cut there.
+        if (mediaActive.some((x) => x !== it && (edge === 'in' ? x.end.eq(it.at) && runsOn(x, it) : x.at.eq(it.end) && runsOn(it, x)))) return;
         const hit = words.find(([w0, w1]) => srcT > w0 + WORD_CUT_MARGIN_S && srcT < w1 - WORD_CUT_MARGIN_S);
         if (!hit) return;
         const entry = {

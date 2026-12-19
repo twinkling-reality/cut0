@@ -131,7 +131,8 @@ test('cut0 check names a version or a file, says it whole, and says so when ther
   assert.equal(bad.code, 0);
   assert.match(bad.out, /broken at shot 1 \(0:00\.0\)/);
   assert.equal((await cut0(['check', f.branch('evening-v1'), ...keys])).out, bad.out, 'by its id, and as often as it is asked');
-  const id = await f.save('dawn-v1', f.cut(['lamp', 0, 3]));
+  // A stretch no other part shows.
+  const id = await f.save('dawn-v1', f.cut(['lamp', 15, 18]));
   fs.writeFileSync(path.join(f.work, 'dawn-v1-preview.mp4'), 'made up');
   assert.match((await cut0(['check', 'dawn-v1.json', ...keys], { cwd: f.work })).out, new RegExp(`^cut0 finds nothing wrong with ${id} `));
   assert.match((await cut0(['check', 'b9999', ...keys])).out, /has no version b9999 that this key may read/);
