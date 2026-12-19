@@ -31,6 +31,19 @@ deeper).
 | `GET /api/import/fcp/watch` | The library watches. Lead only. |
 | `POST /api/import/fcp/watch` | `{project, backups?, on?}`: read again after each new finished backup, or stop. Lead only. |
 
+## The question before the lead's token
+
+Any program can listen on a port and say it is cut0. So before the `cut0` command sends the token in
+`lead.token`, it asks:
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/proof?n=<32 random bytes, base64url>` | `{proof}`: the HMAC-SHA256, in base64url, of `cut0 lead`, `n`, the address and the port the request came in on (`127.0.0.1` or `::1`), each on its own line, keyed with the SHA-256 of the lead's token. 400 for another `n`. Needs no token and tells nothing else. |
+
+The command works out the same value from the token in its file and compares the two in constant time. Only
+then, and on the same connection, does it send the token. A program that passes the question on to the
+real cut0 gets an answer for that one's address and port, not for its own.
+
 ## The owner's session
 
 At its first start the daemon makes the owner's session secret (32 random bytes) and keeps it in the key

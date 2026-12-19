@@ -15,6 +15,10 @@ the lead's token from `<data>/lead.token` when no token is given. `--data` defau
 next to the repository, and `--keys` names its key folder when it is not the default one. `--json`
 prints the daemon's reply as JSON.
 
+The lead's token goes only to the cut0 it belongs to, on this Mac: before it is sent, what answers has to
+show that it knows that token already ([how](http-api.md#the-question-before-the-leads-token)). A cut0
+from before this version cannot, and the command says to stop it and start it again.
+
 ## Exit codes
 
 | Code | Meaning |

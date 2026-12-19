@@ -16,11 +16,20 @@
 //               nothing is left to revoke, and its refused calls are told no more (chats.mjs).
 import { Refusal, checkLane, isStr } from './refusal.mjs';
 import { requestMeta } from './store.mjs';
+import { isKey } from './own-keys.mjs';
 import { workFor, writeScopeOf } from './scene-work.mjs';
 import { checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
 
-export const claudeAdd = (api, token) => `claude mcp add --transport http --scope local cut0 ${String(api).replace(/\/+$/, '')}/mcp --header "Authorization: Bearer ${token}"`;
+const PLAIN_ADDRESS = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d{1,5})?(?:\/[a-z0-9._~/-]*)?$/i;
+// The line is pasted in a terminal, where a quote or a $ would be read: nothing goes into it but an
+// address and a key of the shape cut0 makes.
+export function claudeAdd(api, token) {
+  if (!PLAIN_ADDRESS.test(api)) throw new Error('that is no address to put in a line for a terminal');
+  if (!isKey(token)) throw new Error('that is no key of cut0\'s');
+  const url = `${api.replace(/\/+$/, '')}/mcp`;
+  return `claude mcp add --transport http --scope local cut0 ${url.includes('[') ? `"${url}"` : url} --header "Authorization: Bearer ${token}"`;
+}
 export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
 const CHAT = /^chat-(\d+)$/;
 

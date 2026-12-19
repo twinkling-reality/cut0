@@ -125,6 +125,20 @@ export function noAnswer(api, cause, { data = null } = {}) {
   return { line: `cannot reach cut0 at ${api}: ${cause === 'ECONNREFUSED' ? 'it is not running' : cause}. ${step}`, code: 1 };
 }
 
+// The line for a command that did not send the lead's key (lead-door.mjs askAsLead says why), as
+// { line, code }. data is the data folder, and named is it too when the person named it.
+export function notSent({ why, cause }, { api, data, named = null }) {
+  const file = path.join(data, 'lead.token');
+  const url = URL.parse(String(api));
+  const port = Number(url?.port) || null;
+  if (why === 'none' || !/^https?:$/.test(url?.protocol ?? '')) return noAnswer(api, cause, { data: named });
+  const code = 2;
+  if (why === 'elsewhere') return { code, line: `The key in ${file} goes only to a cut0 on this Mac, such as http://127.0.0.1:4756, and ${api} is not that. For a cut0 elsewhere, give a lane token of its own with --token.` };
+  if (why === 'older') return { code, line: `What answers at ${api} cannot show that it is the cut0 of ${data}, so the key was not sent. If it is a cut0 from before this version, stop it and start it again from here: ${port && port !== 4756 ? `CUT0_PORT=${port} ` : ''}zsh scripts/dev.zsh stop, then ${startStep({ port, data: named })}` };
+  if (why === 'other') return { code, line: `Another program, not cut0, answers at ${api}, so the key in ${file} was not sent. Name where your cut0 is with --api, or start it on another port: ${startStep({ port: port ? port + 1 : null, data: named })}` };
+  return { code, line: keyLine(401, { from: 'lead', data, api }) };
+}
+
 // The line for a key cut0 did not take (401) or whose scopes do not reach (403), by where the key
 // came from: 'given' (--token or CUT0_LANE_TOKEN), 'lead' (the data folder's lead.token) or null.
 // Agents read these too, so what only the owner does is said to the owner. null keeps cut0's own line.

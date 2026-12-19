@@ -233,9 +233,9 @@ test('a program that only says it is cut0 is never sent the lead key', async () 
   fs.writeFileSync(path.join(keys, 'board-link'), `http://localhost:${port}/#made-up\n`);
   const on = ['--data', data, '--keys', keys];
   try {
-    said(await cut0(['status', ...on]), 2, /does not know the key in .*lied-to\/lead\.token/);
-    said(await cut0(['status', ...on, '--api', `http://127.0.0.1:${port}`]), 2, /does not know the key in/);
-    said(await cut0(['connect', '--lane', 'x', ...on]), 2, /does not know the key in/);
+    for (const c of [['status', ...on], ['status', ...on, '--api', `http://127.0.0.1:${port}`], ['connect', '--lane', 'x', ...on]]) {
+      said(await cut0(c), 2, new RegExp(`cannot show that it is the cut0 of .*lied-to, so the key was not sent\\. If it is a cut0 from before this version, stop it .*: CUT0_PORT=${port} zsh scripts/dev\\.zsh stop, then CUT0_PORT=${port} CUT0_DATA=.*lied-to zsh scripts/dev\\.zsh start`));
+    }
     said(await cut0(['serve', '--port', String(port), ...on]), 2, /Port \d+ (has a cut0 on another data folder already|is taken by another program)/);
     const doc = await cut0(['doctor', '--port', String(port), '--claude-projects', path.join(dir, 'home'), '--agents', path.join(dir, 'agents'), ...on]);
     assert.match(doc.stdout, /Port/);

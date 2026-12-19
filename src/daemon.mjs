@@ -19,6 +19,7 @@ import { quoted } from './doctor-probes.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { sameText as same } from './own-keys.mjs';
+import { proofFor, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { createIngest } from './ingest.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
@@ -904,6 +905,13 @@ async function start(opts, hold) {
           return res.end(req.method === 'HEAD' ? undefined : data);
         }
         return sendJson(res, 404, { error: 'not found' });
+      }
+
+      // What the command line asks before it sends the lead's key: that this is the cut0 that knows it.
+      if (p === QUESTION) {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
+        const proof = proofFor(leadToken, url.searchParams.get('n'), req.socket);
+        return proof ? sendJson(res, 200, { proof }) : sendJson(res, 400, { error: 'bad number', line: 'Ask with n, a random number of 32 bytes in base64url.' });
       }
 
       if (p.startsWith('/api/')) {

@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, unknownOption, noAnswer, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
+import { Said, nodeLine, bareOption, unknownCommand, plainError, lastPort, startStep, unknownOption, noAnswer, notSent, keyLine, holderOf, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMMANDS = ['serve', 'demo', 'doctor', 'service', 'listen-check', 'backup', 'import-board', 'import-fcp', 'board-link', 'passkeys', 'lost-key', 'restore', 'token', 'connect', 'disconnect', 'ingest',
@@ -139,13 +139,6 @@ async function apiOf(a) {
   return process.env.CUT0_API || 'http://127.0.0.1:4756';
 }
 
-async function isOwn(a, api) {
-  let url;
-  try { url = new URL(api); } catch { return false; }
-  const port = await ownPort(a);
-  return port !== null && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && Number(url.port) === port;
-}
-
 // What the daemon is asked with: { token, from }, from 'given', 'lead' or null.
 function keyOf(a) {
   const given = a.token ?? process.env.CUT0_LANE_TOKEN;
@@ -157,44 +150,55 @@ function keyOf(a) {
   return { token: null, from: null };
 }
 
-// One request to the daemon. Returns { code } on failure (said on stderr), or { code: 0, out }.
-async function send(a, method, route, body) {
+// One request to the daemon: { status, out }, or { why, cause } when it was not made or not answered.
+// The lead's key goes only to the cut0 that shows it knows it (src/lead-door.mjs).
+async function ask(a, method, route, body) {
   const api = a.api = await apiOf(a);
   const { token, from } = keyOf(a);
-  const named = typeof a.data === 'string' ? dataOf(a) : null;
-  if (from === 'lead' && !(await isOwn(a, api))) {
-    const { probePort } = await import('../src/doctor-probes.mjs');
-    let port = null;
-    try { port = Number(new URL(api).port) || null; } catch { /* said below */ }
-    const none = !port || (await probePort(port)).state === 'free' ? noAnswer(api, 'ECONNREFUSED', { data: named }) : null;
-    console.error(none ? none.line : keyLine(401, { from, data: dataOf(a), api }));
-    return { code: none ? none.code : 2 };
-  }
+  if (from === 'lead') return (await import('../src/lead-door.mjs')).askAsLead(api, token, { method, route, body });
   let res;
   try {
     res = await fetch(api + route, {
       method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch (e) {
-    const { line, code } = noAnswer(api, e.cause?.code ?? e.message, { data: named });
+  } catch (e) { return { why: 'none', cause: e.cause?.code ?? e.message }; }
+  return { status: res.status, out: await res.json().catch(() => ({})) };
+}
+
+// One request to the daemon. Returns { code } on failure (said on stderr), or { code: 0, out }.
+async function send(a, method, route, body) {
+  const r = await ask(a, method, route, body);
+  const { from } = keyOf(a);
+  const data = dataOf(a);
+  if (r.why) {
+    const { line, code } = notSent(r, { api: a.api, data, named: typeof a.data === 'string' ? data : null });
     console.error(line);
     return { code };
   }
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const key = keyLine(res.status, { from, lead: a.lead === true, data: dataOf(a), api });
-    console.error([...(key && res.status === 401 ? [] : [out.line ?? JSON.stringify(out)]), ...(key ? [key] : [])].join(' '));
-    return { code: res.status >= 500 ? 1 : 2 };
+  if (r.status < 200 || r.status > 299) {
+    const key = keyLine(r.status, { from, lead: a.lead === true, data, api: a.api });
+    console.error([...(key && r.status === 401 ? [] : [r.out.line ?? JSON.stringify(r.out)]), ...(key ? [key] : [])].join(' '));
+    return { code: r.status >= 500 ? 1 : 2 };
   }
-  return { code: 0, out };
+  return { code: 0, out: r.out };
+}
+
+// Whether what came back for a new key is one, said when it is not: nothing else is printed as a key
+// or put in a line to paste.
+async function gotKey(a, out) {
+  if ((await import('../src/own-keys.mjs')).isKey(out.token)) return true;
+  console.error(`What answered at ${a.api} gave no key, so there is nothing to paste. Look at what runs there, or name your cut0 with --api.`);
+  return false;
 }
 
 async function call(a, method, route, body) {
   const { code, out } = await send(a, method, route, body);
   if (code) return code;
+  const mints = route === '/api/tokens';
+  if (mints && !(await gotKey(a, out))) return 1;
   console.log(a.json ? JSON.stringify(out) : out.line ?? JSON.stringify(out, null, 2));
-  if (a.json === undefined && out.token) console.log(out.token);
+  if (mints && a.json === undefined) console.log(out.token);
   return 0;
 }
 
@@ -212,6 +216,7 @@ async function connect(a) {
   const { claudeAdd } = await import('../src/connect.mjs');
   const { code, out } = await send(a, 'POST', '/api/tokens', mintBody(a));
   if (code) return code;
+  if (!(await gotKey(a, out))) return 1;
   const url = `${a.api.replace(/\/+$/, '')}/mcp`;
   if (a.json) {
     console.log(JSON.stringify({ mcpServers: { cut0: { type: 'http', url, headers: { Authorization: `Bearer ${out.token}` } } } }, null, 2));
@@ -411,7 +416,7 @@ async function lostKey(a, rest) {
 }
 
 // One address read with the key the command already used, or null when it cannot be read.
-const asLead = (a, uri) => fetch(`${a.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: { authorization: `Bearer ${keyOf(a).token}` } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const asLead = (a, uri) => ask(a, 'GET', `/api/read?uri=${encodeURIComponent(uri)}`).then((r) => (r.status === 200 ? r.out : null));
 
 // Add a folder of footage as the lead, and say what was found in it once the scan is through.
 async function ingest(a) {
