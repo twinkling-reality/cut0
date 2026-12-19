@@ -258,6 +258,59 @@ test('data of an earlier cut0 whose log was never set back: the chats go on, the
   assert.deepEqual(await w.heard(), ['dropped', 'hold the last frame', 'typed after the update']);
 });
 
+test('data of an earlier cut0 that was behind: what it had not read yet is taken in, also with an earlier time, and nothing it left out', async (t) => {
+  const w = await made(t, 'behind');
+  await since(w);
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: false });
+  await pause();
+  w.say(w.typed('typed while words were off', nowAt()));
+  await w.look();
+  await pause();
+  await w.owner('connector', { source: 'claude-code', folder: CHAT, heard: true });
+  await pause();
+  const dropped = (await w.ok(boardGet(w.d, '/api/board/heard?project=harbour'))).items.find((i) => i.text === 'open on the water').id;
+  await w.owner('heard', { id: dropped, drop: true });
+  await w.look();
+  await w.d.stop();
+  // Typed before that cut0 stopped, as its state file is later, and not read by it: at the end of one
+  // chat, and in two it never came to. And a word with a clock that is behind.
+  const late = path.join(path.dirname(w.chat), `${S2}.jsonl`);
+  w.say(w.typed('it was behind', nowAt()));
+  fs.writeFileSync(late, jsonl(w.typed('a chat it never came to', nowAt(), S2)));
+  await pause();
+  w.older();
+  w.say(w.typed('the clock an hour behind', { timestamp: new Date(Date.now() - 3600e3).toISOString() }));
+  // A chat taken up again in a new file repeats the old lines: what was off and dropped is in it.
+  const again = path.join(path.dirname(w.chat), 'cc33dd44-0000-4000-8000-000000000003.jsonl');
+  const copied = fs.readFileSync(w.chat, 'utf8');
+  fs.writeFileSync(again, copied);
+  const want = ['a chat it never came to', 'dropped', 'hold the last frame', 'it was behind', 'the clock an hour behind'];
+  const said = await w.logged(async () => {
+    for (let i = 0; i < 2; i++) {
+      await w.start({ quiet: false });
+      await w.look();
+      assert.deepEqual(await w.heard(), want);
+      assert.equal((await w.status()).left_out, undefined);
+      if (!i) {
+        // Behind again, over a stop of this cut0.
+        w.say(w.typed('the clock behind once more', { timestamp: new Date(Date.now() - 3600e3).toISOString() }));
+        want.push('the clock behind once more');
+        await w.look();
+        await w.d.stop();
+      }
+    }
+  });
+  assert.deepEqual(said, []);
+  // The file itself written anew: now nothing says what of it was read.
+  await w.d.stop();
+  fs.rmSync(w.chat);
+  fs.writeFileSync(w.chat, copied + jsonl(w.typed('nothing says whether this was dropped', { timestamp: new Date(Date.now() - 3600e3).toISOString() })));
+  await w.start();
+  await w.look();
+  assert.deepEqual(await w.heard(), want);
+  assert.equal((await w.status()).left_out.words, 1);
+});
+
 test('data of an earlier cut0 whose log that cut0 had set back: versions come back, and what stays out of the chats is said once', async (t) => {
   for (const off of [false, true]) {
     const w = await made(t, `set-back-${off}`);

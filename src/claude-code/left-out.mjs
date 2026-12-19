@@ -7,6 +7,7 @@
 // Where there is no such list, as with data of a cut0 from before it, nothing says which typed words
 // were off or dropped, and none is guessed at. Those a cut0 without the list was at, and those from a
 // time the log has lost, stay out, whatever file they are found in, unless the database holds them
+// (lost), or that cut0 had not read so far and its log was not set back (connector.mjs, past). Calls hold no typed words: they come back, without full text.
 //
 // Times and keys only, no words: { log, at, all, text, folders: [{ name, off, heard, lost }],
 // sessions: [{ id, off, lost }], dropped: [key] }. log is the hash of the log's first event, so that

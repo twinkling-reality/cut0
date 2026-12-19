@@ -203,6 +203,10 @@ export function createClaudeCode({
     });
     Object.assign(known.stats, { calls, heard: words });
     known.left = gone ? { words: gone, from: null, to: null, told: false } : null;
+    // With the log as that cut0 kept it, what stands in a chat past the place it had come to was never
+    // read, so it was never left out either, whatever time it says (hear).
+    known.ahead = !back;
+    known.heard = Object.fromEntries(Object.entries(object(s.heard)).map(([k, { past: _, ...f }]) => [k, { ...f, ...(back ? {} : { past: 'all' }) }]));
     return back ? { ...known, ...fromStart(s) } : known;
   }
   // The same transcripts, to be read from their start. What was counted of each stays its least count,
@@ -660,11 +664,16 @@ export function createClaudeCode({
       const fileKey = `${name}/${t.rel}`;
       const placed = Object.hasOwn(state.heard, fileKey);
       const had = state.heard[fileKey] ?? {};
+      // Which lines of this file a cut0 without the list (left-out.mjs) has not read: all that come now;
+      // of a file it never came to, those of its own session, since others are copied from elsewhere;
+      // none of one that is read from its start again.
+      let past = placed ? had.past : state.ahead ? 'own' : undefined;
       const most = Math.max(64 * 1024, Math.min(READ_MAX, budget - read));
       const r = readNew(path.join(folderDir, t.rel), had, { maxBytes: most });
       if (r.bytes >= most) wordsUp = false;
       if (r.gone) { if (state.heard[fileKey]) { delete state.heard[fileKey]; dirty = true; } continue; }
       read += r.bytes;
+      if (r.restarted) past = undefined;
       for (const line of r.lines) {
         const o = parseLine(line);
         learnPlace(name, folder, o);
@@ -676,11 +685,12 @@ export function createClaudeCode({
         const session = typeof o.sessionId === 'string' && SESSION.test(o.sessionId) ? o.sessionId : t.session;
         const key = lineKey(session, o, line);
         if (left.dropped(key)) continue;
-        if (left.lost(name, session, time) || left.lost(name, t.session, time)) { if (!hasHeard(store.db, key, time)) leave(time, placed); continue; }
+        const unread = past === 'all' || (past === 'own' && session === t.session);
+        if (!unread && (left.lost(name, session, time) || left.lost(name, t.session, time))) { if (!hasHeard(store.db, key, time)) leave(time, placed); continue; }
         if (keepHeard(store.db, { key, project: folder.project, folder: name, session, time, text, now: iso(now()) })) state.stats.heard++;
       }
       if (r.state.offset !== had.offset || r.state.ino !== had.ino || r.state.skipping !== had.skipping) dirty = true;
-      state.heard[fileKey] = { ino: r.state.ino, dev: r.state.dev, offset: r.state.offset, skipping: r.state.skipping };
+      state.heard[fileKey] = { ino: r.state.ino, dev: r.state.dev, offset: r.state.offset, skipping: r.state.skipping, ...(past ? { past } : {}) };
     }
     return read;
   }
