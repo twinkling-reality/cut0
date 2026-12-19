@@ -6,7 +6,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { madeFilm, claudeCode, cut0, ok, CLIPS, P } from './loop-made.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { startTestDaemon, tool } from './helpers.mjs';
+import { madeFilm, claudeCode, cut0, freePort, ok, CLIPS, P } from './loop-made.mjs';
 import { askFor } from '../src/claude-code/hooks.mjs';
 
 let f;
@@ -115,4 +117,20 @@ test('a chat with no hooks has the line in the answer of propose, all of its tur
   assert.equal(three.for_person.line, `A new version of Opening is ready to look at: ${url(three.records.branches[0])}`);
   // A chat whose hooks are on gets it from them alone.
   assert.equal((await propose(c.token, { branches: [branch('O11', 'Opening')] })).for_person, undefined);
+});
+
+test('a chat that worked for days before cut0 handed anything over gets a line for what it makes from then on', async () => {
+  const old = await f.chat({ name: 'Days of work' });
+  const made = await propose(old.token, { branches: [1, 2, 3].map((n) => branch(`Old ${n}`, 'Opening')), decisions: [question('old.end', f.S.Opening)] });
+  await propose(old.token, { version_states: [{ branch: made.records.branches[0], held: 'This one?' }] });
+  const { dataDir } = f.d;
+  await f.d.stop();
+  const db = new DatabaseSync(path.join(dataDir, 'cut0.db'));
+  db.exec('DROP TABLE loop_shown');
+  db.close();
+  f.d = await startTestDaemon('hand-over-after', { dataDir, keyDir: f.keyDir, port: await freePort(), workFolders: false, claudeCode: false, fcpWatch: false });
+  const ends = async (token) => ok(await tool(f.d, token, 'version_faults', { session: 'hand-old', at: 'end' })).text;
+  nothing(await ends(old.token), 'nor at the end of a turn that made nothing');
+  const one = ok(await tool(f.d, old.token, 'propose', { project: P, branches: [branch('New', 'Opening')] }));
+  assert.equal(one.for_person.line, `A new version of Opening is ready to look at: ${origin()}/#/see/${one.records.branches[0]}`);
 });

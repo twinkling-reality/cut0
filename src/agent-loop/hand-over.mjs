@@ -33,7 +33,8 @@ export function createHandOver({ store, told, origin, carries = () => false }) {
 
   // What there is to look at that this chat has not handed over: [{ ref, kind, scene, state, event }],
   // the oldest first. files: the versions its files made, [{ branch, state }], which are in nobody's name.
-  function fresh({ project, lane, since, files = [] }) {
+  function fresh({ project, lane, since: began, files = [] }) {
+    const since = Math.max(began, told.shownFrom());
     const states = new Map(files.map((v) => [v.branch, v.state]));
     const rows = q.branches.all(project, lane, since);
     for (const v of files) if (!rows.some((r) => r.id === v.branch)) rows.push({ id: v.branch, event: v.state });

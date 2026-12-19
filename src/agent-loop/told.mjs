@@ -16,6 +16,7 @@ const MOST_SAVES = 20000;
 const ready = new WeakSet();
 function ensure(db) {
   if (ready.has(db)) return;
+  const first = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'loop_shown'").get();
   db.exec(`
 CREATE TABLE IF NOT EXISTS loop_places (lane TEXT NOT NULL, agent TEXT NOT NULL, upto INTEGER NOT NULL, saves INTEGER NOT NULL, began INTEGER NOT NULL, briefed TEXT, time TEXT NOT NULL, PRIMARY KEY (lane, agent)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS loop_told (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, agent TEXT NOT NULL, ref TEXT NOT NULL, event INTEGER NOT NULL, how TEXT NOT NULL, time TEXT NOT NULL);
@@ -28,6 +29,8 @@ CREATE INDEX IF NOT EXISTS loop_wakes_lane ON loop_wakes (lane, time);
 CREATE TABLE IF NOT EXISTS loop_shown (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, hand TEXT NOT NULL, place INTEGER NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, state INTEGER NOT NULL, time TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS loop_shown_ref ON loop_shown (ref, lane);
 CREATE INDEX IF NOT EXISTS loop_shown_hand ON loop_shown (hand);`);
+  // Where the log stood when cut0 began to hand things over: what a chat made before that is no news of its.
+  if (first) db.prepare("INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) SELECT '', '', 0, '', 'from', coalesce(max(id), 0), ? FROM events").run(new Date().toISOString());
   ready.add(db);
 }
 
@@ -58,7 +61,8 @@ export function createTold({ db, now = () => Date.now() }) {
     trimSaves: db.prepare('DELETE FROM loop_saves WHERE n <= (SELECT max(n) FROM loop_saves) - ?'),
     show: db.prepare('INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     shown: db.prepare('SELECT 1 FROM loop_shown WHERE ref = ? AND lane = ? AND state >= ? LIMIT 1'),
-    trimShown: db.prepare('DELETE FROM loop_shown WHERE n <= (SELECT max(n) FROM loop_shown) - ?'),
+    shownFrom: db.prepare("SELECT state FROM loop_shown WHERE lane = '' AND kind = 'from'"),
+    trimShown: db.prepare("DELETE FROM loop_shown WHERE n <= (SELECT max(n) FROM loop_shown) - ? AND kind <> 'from'"),
   };
   const iso = () => new Date(now()).toISOString();
   let puts = 0;
@@ -105,6 +109,7 @@ export function createTold({ db, now = () => Date.now() }) {
       q.trimShown.run(MOST_SAVES);
     },
     shownOnce: (lane, ref, state) => !!q.shown.get(ref, lane, state),
+    shownFrom: () => q.shownFrom.get()?.state ?? 0,
     // A state of a version an agent was told of, with the faults it was told, by their names.
     looked(lane, agent, branch, state, keys) {
       q.save.run(lane, agent, branch, state, JSON.stringify(keys), iso());
