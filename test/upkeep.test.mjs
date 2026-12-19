@@ -240,3 +240,20 @@ test('the daemon holds what it keeps of the films beside a full read by itself, 
   assert.equal(keptSaid(dir), null, 'a file cut off says nothing');
   s.close();
 });
+
+test('a clock set far back does not put off the daily comparison', async () => {
+  const dir = tempDir('upkeep-clock');
+  const s = openStore(path.join(dir, 'cut0.db'), { key: crypto.randomBytes(32) });
+  const real = Date.now;
+  let times = 0;
+  const u = startUpkeep({ db: s.db, dataDir: dir, everyMs: 5, keptFirstMs: 20, kept: async () => { times += 1; } });
+  try {
+    await waitFor(() => times === 1, { timeoutMs: 5000 });
+    Date.now = () => real() - 400 * 24 * 3600 * 1000;
+    const until = performance.now() + 5000;
+    while (times < 2 && performance.now() < until) await new Promise((r) => { setTimeout(r, 10); });
+    assert.equal(times, 2, 'compared again, and then once a day by the new clock');
+    await new Promise((r) => { setTimeout(r, 60); });
+    assert.equal(times, 2);
+  } finally { Date.now = real; u.stop(); s.close(); }
+});

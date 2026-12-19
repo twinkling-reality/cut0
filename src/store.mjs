@@ -251,7 +251,8 @@ export function openStore(file, {
     if (others === othersAt) { tablesAt = tablesNow(); return; }
     making = true;
     try {
-      if (told !== tablesNow()) log('Something else made the tables of this data folder again while cut0 was running, perhaps an older cut0 started on it. They are built from the log again now, and nothing is lost. If another cut0 still runs on this folder, stop it.');
+      if (told !== tablesNow()) log('Something else made the tables of this data folder again while cut0 was running, perhaps an older cut0 started on it. They are built from the log again now'
+        + `${(q.head.get()?.id ?? 0) < head.id ? `, but the log itself ends earlier than it did: it had ${head.id} events and has ${q.head.get()?.id ?? 0}, as when an older copy is put in its place. What came after that is not in it; a backup may have it: cut0 restore` : ', and nothing is lost'}. If another cut0 still runs on this folder, stop it.`);
       told = tablesNow();
       viewsVerified = false;
       // All of the log, as at a start: what reached for the tables may have reached for the events too.

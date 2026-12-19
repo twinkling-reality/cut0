@@ -138,14 +138,15 @@ export function startUpkeep({ db, dataDir, look = null, kept = null, log = () =>
   const round = async () => {
     try { look?.(); } catch (e) { log(`the event log could not be looked at: ${e.message}`); }
     try { if (cutLog(dataDir, logFile)) log(`${LOG_FILE} was full: what was in it is in ${LOG_FILE}.1`); } catch (e) { log(`${LOG_FILE} could not be cut: ${e.message}`); }
-    if (Date.now() - jobsAt >= jobsEveryMs) {
+    // A clock set back does not put either of them off.
+    if (Date.now() - jobsAt >= jobsEveryMs || Date.now() < jobsAt) {
       jobsAt = Date.now();
       try {
         const n = await trimJobs(db, { stopped: () => stopped });
         if (n) log(`took away ${n} rows of finished jobs that were run again since, from more than 30 days ago`);
       } catch (e) { if (!stopped) log(`finished jobs could not be trimmed: ${e.message}`); }
     }
-    if (kept && !stopped && Date.now() >= keptAt) {
+    if (kept && !stopped && (Date.now() >= keptAt || Date.now() < keptAt - Math.max(keptEveryMs, keptFirstMs))) {
       keptAt = Date.now() + keptEveryMs;
       try { await kept(); } catch (e) { if (!stopped) log(`what is kept of the films could not be compared: ${e.message}`); }
     }

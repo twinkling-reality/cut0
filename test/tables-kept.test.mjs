@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, backup } from 'node:sqlite';
 import { startTestDaemon, ownerPost, request, bearer } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
@@ -119,5 +119,31 @@ test('events changed along with the tables are found then, and nothing more is w
     assert.match(lines.find((l) => /THE LOG IS BROKEN/.test(l)) ?? lines.join('\n'), /does not hold together at event \d+, so cut0 writes nothing more to it/);
     assert.throws(() => d.store.createProject(DAEMON, { id: 'pier', title: 'Made up' }), /does not hold together/);
     assert.equal(d.store.db.prepare("SELECT title FROM projects WHERE id = 'harbour'").get().title, 'Made up');
+  } finally { await d.stop(); }
+});
+
+test('an older copy put into the folder while it runs: what is gone is said, not that nothing is', async () => {
+  const at = folder('tables-older-copy');
+  const d = await start(at);
+  try {
+    d.store.createProject(DAEMON, { id: 'harbour', title: 'Made up' });
+    const old = path.join(at.dataDir, '..', 'old.db');
+    const file = path.join(at.dataDir, 'cut0.db');
+    const from = new DatabaseSync(file, { readOnly: true });
+    await backup(from, old);
+    from.close();
+    const then = d.store.db.prepare('SELECT max(id) AS n FROM events').get().n;
+    for (let i = 0; i < 3; i++) d.store.createProject(DAEMON, { id: `later-${i}`, title: 'Made up' });
+    const now = d.store.db.prepare('SELECT max(id) AS n FROM events').get().n;
+    assert.ok(now > then, `${then} to ${now}`);
+    lines = [];
+    const copy = new DatabaseSync(old, { readOnly: true });
+    await backup(copy, file);
+    copy.close();
+    await look(d);
+    const said = lines.filter((l) => NOTICE.test(l));
+    assert.equal(said.length, 1, lines.join('\n'));
+    assert.match(said[0], new RegExp(`it had ${now} events and has ${then}`));
+    assert.doesNotMatch(said[0], /nothing is lost/);
   } finally { await d.stop(); }
 });
