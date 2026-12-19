@@ -24,7 +24,9 @@ with `kind: "followed"` and its name.
 
 An option whose version the owner's kept shots or locked parts reach carries `keeps`: what it breaks
 of them, or that it holds them. Its fields are in
-[HTTP API](http-api.md#what-a-version-breaks-of-what-the-owner-keeps).
+[HTTP API](http-api.md#what-a-version-breaks-of-what-the-owner-keeps). An option the owner picked or
+turned down, and an option's `verdict`, carry `changed_since` when the version plays something else
+since ([what he said of a version that changed since](http-api.md#what-the-owner-said-of-a-version-that-changed-since)).
 
 ## The answer
 
@@ -55,7 +57,7 @@ of them, or that it holds them. Its fields are in
 | `depth` | 0 for the film, 1 to 4 below it. |
 | `planned_after`, `planned_position` | Intended slot for an unbuilt/unplaced part: `planned_after` is `"start"`, a live scene id, or null (explicitly set via `scene` `add`/`planned_after`, `propose` decisions/branches/claims, or `film`/`film_parts`); `planned_position` is the 0-based slot index among siblings for an unbuilt part with an explicit planned or placed slot, and null for built scenes or truly unplaced parts. |
 | `film_in_s`, `film_out_s`, `duration_s` | Where it sits in the film as it plays, in seconds. The film times are null for a scene inside one whose pick plays instead. |
-| `plays` | What it plays: `{"from": "pick", "version", "ruling"}` (`version` is `{"branch"}` or `{"decision", "option"}`), `{"from": "scenes"}` (the scenes inside it, in order), `{"from": "cut"}` or `{"from": "nothing"}`; with `covered_by`, the scene around it whose pick plays instead. |
+| `plays` | What it plays: `{"from": "pick", "version", "ruling"}` (`version` is `{"branch"}` or `{"decision", "option"}`), `{"from": "scenes"}` (the scenes inside it, in order), `{"from": "cut"}` or `{"from": "nothing"}`; with `covered_by`, the scene around it whose pick plays instead, and `changed_since` (`at`, `line`, `plays`: `as picked` or `as it is now`) when the picked version changed after the pick. |
 | `cut` | What it plays when nothing is picked: `{"pieces": [...], "duration_s", "made"}` (below). Null for a scene with scenes inside it, and for one with no cut. |
 | `preview` | A preview of what it plays (its first 60 seconds, to the last frame at or before 60 s at the frame rate of the first video or project in it): `{request, id, status, url, line}`, as an option's. The owner's read of one scene (`&scene=`) queues that scene's when it is not made yet and answers at once. A read of the whole film, and the scenes inside the one read, only look previews up. An agent's read queues nothing and gets no `url`. Unfinished preview and still requests persist across daemon restarts and resume on startup, re-checked against current holds, with owner-QoS renders running strictly ahead of agent renders. `status` is one of: `not made` (nothing has asked for it yet), `pending` (queued or being made), `waiting` (the owner's queue is full for now: it joins the queue by itself, with `line`), `ready` (with `url` for the owner), `failed`, or `none` (it cannot be shown, with `line`). Null when the scene plays nothing, and for an agent when it plays held media. |
 | `choices` | Its choices (below): decisions on it, `versions:<id>`, `order:<id>`. |

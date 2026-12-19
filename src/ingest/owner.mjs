@@ -21,7 +21,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Refusal, DAEMON, checkProjectId, unknownFields, singleLine, requestMeta } from '../refusal.mjs';
 import { checkShape } from '../door-filter.mjs';
-import { createFolderIngest, scanSaid, count } from './folder.mjs';
+import { realFolder } from '../work-folders/settings.mjs';
+import { createFolderIngest, scanSaid } from './folder.mjs';
+import { problemsOf } from './again.mjs';
+import { problemSaid } from './why.mjs';
 
 export const SOURCE = 'ingest';
 const MAX_PATH = 1024;
@@ -45,11 +48,6 @@ export const FIX = Object.freeze({
 export const BUSY = 'This Mac is busy now. Reading in goes on by itself when it is not.';
 
 const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
-
-function realFolder(folder) {
-  const abs = path.resolve(folder);
-  try { return fs.realpathSync.native(abs); } catch { return abs; }
-}
 
 function wholeDisk(real, stat) {
   if (real === path.parse(real).root) return true;
@@ -98,13 +96,22 @@ const percent = (done, total) => `${Math.min(99, Math.floor((done / total) * 100
 // How far the reading-in of one folder of a project is, from the jobs the engine keeps: its newest
 // scan, and the newest job of each kind on a clip of the project whose file is under the folder.
 // Null for a folder no scan was queued for. `wait` is what ingest waits on now (its load or memory
+// gate), or null; `needs` what is known of the tools on this Mac (needs.mjs); with `names` the files
+// that were left out are named, for the owner alone.
 //
 //   state     waiting (the scan is queued), finding (the scan runs), reading (jobs on its clips
+//             are not finished), done, partly (nothing runs, and something failed or was left
+//             out), or failed (the scan failed)
+//   line      the same in a few plain words, so that it fits beside a folder's name: how much of it
+//             is done, in percent, or what is wrong
 //   waiting   why nothing moves now, while the folder is not finished and ingest waits (BUSY)
+//   problems  what failed or was left out, by cause (why.mjs): why, how many, and what fixes it
+//   wrong     the same in whole sentences, without the files of a kind cut0 does not read
 //   files     while finding: how many files were looked at, of how many
+//   steps     the jobs on its clips: finished (done or skipped), total, failed
 //   unreadable  files the scan could not read, when there are any
 //   job       the scan's id
-export function folderProgress(store, project, folder, { wait = null } = {}) {
+export function folderProgress(store, project, folder, { wait = null, needs = null, names = false, shut } = {}) {
   const scan = store.jobFor('scan', folder, project);
   if (!scan) return null;
   const base = folder.endsWith(path.sep) ? folder : folder + path.sep;
@@ -115,22 +122,26 @@ export function folderProgress(store, project, folder, { wait = null } = {}) {
   const by = Object.fromEntries(rows.map((r) => [r.status, r.n]));
   const total = rows.reduce((s, r) => s + r.n, 0);
   const open = (by.queued ?? 0) + (by.running ?? 0);
-  const steps = { finished: total - open, total, failed: by.failed ?? 0 };
+  const steps = { finished: (by.done ?? 0) + (by.skipped ?? 0), total, failed: by.failed ?? 0 };
   const held = wait ? { waiting: BUSY } : {};
-  const out = (state, line, more = {}, wrong = []) => ({ state, line, ...more, ...(wrong.length ? { wrong: wrong.join(' ') } : {}), job: scan.id, steps });
+  const out = (state, line, more = {}) => ({ state, line, ...more, job: scan.id, steps });
   if (scan.status === 'queued') return out('waiting', 'Waiting to start', held);
   if (scan.status === 'running') {
     const p = scan.live_progress;
     const files = p && p.total > 0 ? { done: Math.min(p.done, p.total), total: p.total } : null;
     return out('finding', files ? `Finding clips, ${percent(files.done, files.total)}` : 'Finding clips', files ? { files } : {});
   }
-  if (scan.status !== 'done') return out('failed', 'Could not be read', {}, scanSaid(scan));
-  const found = Number(scan.data?.files) || 0;
+  const problems = problemsOf(store, project, { folder, needs, names, shut });
+  const wrong = problems.filter((p) => p.fault);
+  const said = problems.filter((p) => p.why !== 'kind');
   const unreadable = Number(scan.data?.failed) || 0;
-  const wrong = [...scanSaid(scan), ...(steps.failed ? [`${count(steps.failed, 'step')} failed.`] : [])];
-  const more = unreadable ? { unreadable } : {};
-  if (open) return out('reading', `Reading in, ${percent(steps.finished, total)}`, { ...held, ...more }, wrong);
-  return out('done', total || found > unreadable ? 'Read in' : 'Nothing read in', more, wrong);
+  const more = {
+    ...(unreadable ? { unreadable } : {}), ...(problems.length ? { problems } : {}), ...(said.length ? { wrong: said.map(problemSaid).join(' ') } : {}),
+  };
+  if (scan.status !== 'done') return out('failed', wrong[0]?.row ?? 'Could not be read', more);
+  if (open) return out('reading', `Reading in, ${percent(steps.finished, total)}`, { ...held, ...more });
+  if (wrong.length) return out('partly', wrong[0].row, more);
+  return out('done', total || Number(scan.data?.files) ? 'Read in' : 'Nothing read in', more);
 }
 
 // ingest: the daemon's ingest, which the shared function (ingest/folder.mjs) starts.
@@ -168,7 +179,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
-    progress: (project, folder) => folderProgress(store, project, folder, { wait: wait() }),
+    progress: (project, folder) => folderProgress(store, project, folder, { wait: wait(), needs: ingest.needs }),
 
     // After an owner action is written: start the ingest of each folder in it, as `cut0 ingest`
     // does, and say that it started. A start that is refused says why.
@@ -182,7 +193,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         if (p?.source !== SOURCE || typeof p.folder !== 'string') continue;
         try {
           const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}) }, { ownerEvent: w.id });
-          const progress = folderProgress(store, ev.project, p.folder, { wait: wait() });
+          const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({
             project: ev.project, created: !!r.created, job: r.job, progress,
             line: `${r.created ? 'Made the project, added the folder' : 'Added the folder'} and started reading it in.${progress?.waiting ? ` ${progress.waiting}` : ''}`,

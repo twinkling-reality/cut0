@@ -69,7 +69,8 @@ node bin/cut0.mjs status --project demo
 
 On the board, `/api/board/folders?project=demo` gives each added folder its own `ingest`: where
 its reading-in stands (`state`), the same in a few plain words with how much of it is done
-(`line`), and the counts behind them (`files`, `steps`, `unreadable`).
+(`line`), the counts behind them (`files`, `steps`, `unreadable`), and what is wrong by cause
+(`problems`).
 
 | `state` | What it means | `line` |
 | --- | --- | --- |
@@ -77,35 +78,71 @@ its reading-in stands (`state`), the same in a few plain words with how much of 
 | `finding` | The scan looks at each file in the folder. | "Finding clips, 25 percent" |
 | `reading` | The jobs on its clips (proxies, then the analysis) are not all finished. | "Reading in, 14 percent" |
 | `done` | Every job on its clips finished. | "Read in", or "Nothing read in" |
-| `failed` | The scan failed: the folder went, or cut0 may not read it. | "Could not be read" |
+| `partly` | Nothing runs any more, and some steps failed or some files were left out. | "ffmpeg is missing", "2 files damaged" |
+| `failed` | The scan failed: nothing in the folder was looked at. | "Folder not there", "ffprobe is missing" |
 
 Two more fields say what the line leaves out:
 
 - `waiting`: why nothing moves now, while the folder is not finished and ingest waits for the Mac:
   "This Mac is busy now. Reading in goes on by itself when it is not." The ingest line of `cut0
   status --project` names what it waits on (load or memory).
-- `wrong`: what went wrong, in whole sentences: "The folder is not there any more. Put it back, then
-  add it again.", "1 file could not be read. Add the folder again to try once more. 2 steps failed."
+- `wrong`: what went wrong, in whole sentences: "10 steps failed: ffmpeg is missing. Fix: brew install
+  ffmpeg.", "The folder is not there any more. Fix: Put it back."
 
 A scan that cannot read its folder fails and says why, however the folder was added; it is never
 taken for an empty one. A folder that holds no media is no failure: its scan is done, and says "No
-clips, stills or sound were found in the folder. Put them in it, then add it again." A file, or a
-folder inside, that the scan cannot read is counted, and the rest are read in. `cut0 status
---project` gives the same sentences in `ingest.scans`, one entry for each folder that has
-something to say. Failed jobs are queued again as below.
+clips, stills or sound were found in the folder. Fix: Put clips, stills or sound in it."
 
-## Queue failed jobs again
+## See what failed and why
+
+On the board, press E until Settings, then go to Footage. A folder where something is wrong stands
+first, with what is wrong in a few words. Choose it to read how much failed, why, the one step that
+fixes it, and the files it is about. `cut0 status --project demo` gives the same from the command
+line, without the files: `ingest.scans` has one entry for each folder that has something to say, and
+`ingest.failures` one for each cause: `{why, steps, clips, line, fix, ready}`. A failed job is
+counted in `failed`, never in `finished`.
+
+| `why` | What is wrong | What fixes it |
+| --- | --- | --- |
+| `ffmpeg`, `ffprobe` | The tool is missing, or is there and does not run. | `brew install ffmpeg`, or `brew reinstall ffmpeg` |
+| `macos`, `tools`, `extractor` | cut0 could not build its footage reader, its own tool for speech, pictures and sound: macOS or the developer tools are too old or missing, or the build itself failed. | What [`cut0 doctor`](check-your-mac.md) says for macOS, Developer tools or Footage reader |
+| `disk` | The disk is almost full. | Free some space on it |
+| `denied` | macOS did not let cut0 open the folder or file. | System Settings > Privacy & Security > Files and Folders |
+| `closed` | The permissions of the folder or file do not let cut0 read it. | Change them in Finder, Get Info |
+| `gone` | It is not where it was. | Put it back |
+| `link` | A link stands where the file was. cut0 does not follow it. | Put the file itself there |
+| `damaged` | The file is damaged, or is no clip at all. | Put a good copy in its place |
+| `kind` | The file is of a kind cut0 does not read. This is no failure. | Put a copy beside it as MP4, MOV, JPEG or WAV |
+| `other` | cut0 does not know the cause. It says what the tool said, without any path. | Read those words, then try again |
+
+The names of the files are for you alone: they stand in Settings and in the board's own reads, and
+never in the status command or in anything an agent reads.
+
+## Try again what failed
+
+Put right what is named, then:
+
+- On the board, in Settings, Footage, choose the folder and press Return. cut0 looks at the Mac and
+  the files first. While nothing has changed it says "Not tried." and starts nothing.
+- From the command line:
 
 ```sh
-node bin/cut0.mjs ingest --project demo --retry-failed        # those whose cause is handled
-node bin/cut0.mjs ingest --project demo --retry-failed all    # every failed job
+node bin/cut0.mjs ingest --project demo --retry-failed          # what is put right, in every folder
+node bin/cut0.mjs ingest --project demo --retry-failed ffmpeg   # only what failed for ffmpeg
+node bin/cut0.mjs ingest --project demo --retry-failed all      # every failed job
 ```
+
+Only what failed is queued, with the moments that are made from it. A step that finished is not run
+again, and a folder that is looked through again takes in only the files that are not in yet.
+
+When a tool that was missing is there at the next start, or at the next `cut0 doctor`, cut0 says that
+the steps can be tried again. It never starts them alone.
 
 ## Tune how ingest uses the Mac
 
 These are options of `cut0 serve`:
 
-- `--qos tier|background|utility|off` sets the QoS of ffmpeg and the extractor. With `tier`, the
+- `--qos tier|background|utility|off` sets the QoS of ffmpeg and the footage reader. With `tier`, the
   default, proxies run at utility QoS and the analysis at background QoS. One value sets one QoS
   for every job; `off` sets none. What the owner is looking at (first frames, and the previews the
   owner's board asks for) is never clamped or niced, whatever this says.

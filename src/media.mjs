@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream';
 import { pipeline as pipelineP } from 'node:stream/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
+import { needSaid } from './needs.mjs';
 import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
 import { round6 } from './records.mjs';
@@ -129,7 +130,8 @@ async function openToRead(file) {
     const check = reading.getStore();
     if (check) {
       const at = await check.pathOf(fh.fd, st);
-      if (!at || (at !== file && !(await openedInside(at, st, file, check.roots())))) throw new Error('the file opened is not inside the folders cut0 reads: it is not read');
+      if (!at) throw new Error('cut0 could not check where the file opened is: it is not read');
+      if (at !== file && !(await openedInside(at, st, file, check.roots()))) throw new Error('the file opened is not inside the folders cut0 reads: it is not read');
     }
     return fh;
   } catch (e) {
@@ -338,6 +340,26 @@ export function relocateDataPath(recorded, dataDir, subdir) {
   return inside(real, [realBase]) ? real : null;
 }
 
+// Whether a command failed because its tool is not on this Mac (`missing`) or is there and does not
+// start (`broken`), kept on the error as the tool's name. Under nice a tool that is not there ends as
+// nice's own error, not as one of spawn's.
+const PREFIX = new Set([TASKPOLICY, 'nice']);
+function toolOf(cmd, args) {
+  const all = [cmd, ...args.map(String)];
+  let i = 0;
+  while (PREFIX.has(all[i])) i += all[i] === 'nice' ? (all[i + 1] === '-n' ? 3 : 1) : (all[i + 1] === '-c' ? 3 : 1);
+  return path.basename(all[i] ?? cmd);
+}
+export function toolFault(e, cmd, args = []) {
+  const said = String(e.stderr ?? '');
+  if (e.code === 'ENOENT' && String(e.syscall ?? '').startsWith('spawn')) return Object.assign(e, { missing: toolOf(cmd, args) });
+  if (e.code === 127 && /^nice: .*: No such file or directory$/m.test(said)) return Object.assign(e, { missing: toolOf(cmd, args) });
+  if (e.code === 'EACCES' || (e.code === 126 && /^nice: /m.test(said)) || /^dyld(\[\d+\])?: /m.test(said)) return Object.assign(e, { broken: toolOf(cmd, args) });
+  return e;
+}
+
+// Run a command to its end: { stdout, stderr }, or an error with stderr (and, when it is the tool
+// that is at fault, which: toolFault). Inputs made by inputOf() are opened first and closed after.
 const OUT_MAX = 256 * 1024 * 1024;
 export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}) {
   const sig = signal ?? jobSignalNow();
@@ -353,12 +375,12 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal } = {}
       let err = '';
       child.stdout.on('data', (d) => { size += d.length; if (size > OUT_MAX) child.kill(); else out.push(d); });
       child.stderr.on('data', (d) => { err = (err + d).slice(-1024 * 1024); });
-      child.on('error', (e) => { doneAbort(); reject(Object.assign(e, { stderr: err })); });
+      child.on('error', (e) => { doneAbort(); reject(toolFault(Object.assign(e, { stderr: err }), cmd, args)); });
       child.on('close', (code, signalName) => {
         doneAbort();
         if (aborted) reject(Object.assign(new Error(`${path.basename(cmd)} aborted`), { name: 'AbortError', stderr: err }));
         else if (code === 0) resolve({ stdout: Buffer.concat(out).toString(), stderr: err });
-        else reject(Object.assign(new Error(`${path.basename(cmd)} ${signalName ? `was stopped (${signalName})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal: signalName, stderr: err }));
+        else reject(toolFault(Object.assign(new Error(`${path.basename(cmd)} ${signalName ? `was stopped (${signalName})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal: signalName, stderr: err }), cmd, args));
       });
     });
   } finally {
@@ -402,13 +424,13 @@ function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
       err += s;
       if (err.length > 40000) err = err.slice(-40000);
     });
-    child.on('error', (e) => { doneAbort(); reject(e); });
+    child.on('error', (e) => { doneAbort(); reject(toolFault(e, 'ffmpeg')); });
     child.on('close', (code) => {
       doneAbort();
       if (onLine && buf) onLine(buf);
       if (aborted) reject(Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError', stderr: err }));
       else if (code === 0) resolve({ stderr: err });
-      else reject(Object.assign(new Error(`ffmpeg exited ${code}`), { stderr: err.split('\n').filter((l) => l && !/^\w+=/.test(l)).slice(-6).join('\n') }));
+      else reject(toolFault(Object.assign(new Error(`ffmpeg exited ${code}`), { code, stderr: err.split('\n').filter((l) => l && !/^\w+=/.test(l)).slice(-6).join('\n') }), 'ffmpeg'));
     });
   });
 }
@@ -416,10 +438,11 @@ function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
 let ffmpegVersion = null;
 export async function toolVersion() {
   if (!ffmpegVersion) {
+    // One that does not answer is asked again the next time: it may be installed meanwhile.
     try {
       const { stdout } = await run('ffmpeg', ['-hide_banner', '-version'], { timeoutMs: 10000 });
       ffmpegVersion = /ffmpeg version (\S+)/.exec(stdout)?.[1] ?? 'unknown';
-    } catch { ffmpegVersion = 'unknown'; }
+    } catch { return 'unknown'; }
   }
   return ffmpegVersion;
 }
@@ -541,6 +564,10 @@ export async function selfContained(file) { return (await quicktimeReference(fil
 // Before a reader outside FFmpeg (AVFoundation for Vision, sips) opens a file: FFmpeg, held to the
 // same format and protocol allowlist as every other read, must see it as the kind expected, and a
 // QuickTime or MP4 file must not point at other files.
+// Why ffprobe did not read a file it could open: a kind cut0 does not read (its container is outside
+// the allowlist), or what is in it cannot be read. Undefined when it did not say.
+const unread = (e) => (/whitelist/.test(`${e?.stderr ?? ''}${e?.message ?? ''}`) ? 'kind'
+  : /Invalid data found|moov atom not found|could not find codec parameters|EBML header parsing failed/i.test(String(e?.stderr ?? '')) ? 'damaged' : undefined);
 const IMAGE_FORMATS = /^(jpeg_pipe|png_pipe|webp_pipe|tiff_pipe|gif|gif_pipe|mov)$/;
 const MOVIE_FORMATS = /^(mov|mp4|m4a|3gp|3g2|mj2)$/;
 export async function checkInput(file, kind) {
@@ -548,15 +575,17 @@ export async function checkInput(file, kind) {
   try {
     const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format'], { timeoutMs: 30000 });
     fmt = JSON.parse(stdout).format?.format_name ?? '';
-  } catch {
-    throw new Error('refused: FFmpeg cannot read this file within its format allowlist');
+  } catch (e) {
+    // A tool or a file that is at fault is said as that, never as a file of the wrong kind.
+    if (e.missing || e.broken || ['ENOENT', 'EACCES', 'EPERM'].includes(e.code)) throw e;
+    throw Object.assign(new Error('refused: FFmpeg cannot read this file within its format allowlist'), { why: unread(e) });
   }
   const names = fmt.split(',');
   const ok = kind === 'image' ? names.some((n) => IMAGE_FORMATS.test(n)) : names.some((n) => MOVIE_FORMATS.test(n));
-  if (!ok) throw new Error(`refused: its format (${fmt}) is not ${kind === 'image' ? 'an image' : 'a movie'} format this reader takes`);
+  if (!ok) throw Object.assign(new Error(`refused: its format (${fmt}) is not ${kind === 'image' ? 'an image' : 'a movie'} format this reader takes`), { why: 'kind' });
   if (names.some((n) => MOVIE_FORMATS.test(n))) {
     const why = await quicktimeReference(file);
-    if (why) throw new Error(`refused: it points at other files or cannot be checked (${why})`);
+    if (why) throw Object.assign(new Error(`refused: it points at other files or cannot be checked (${why})`), { why: why === 'a damaged index' ? 'damaged' : 'kind' });
   }
 }
 
@@ -676,14 +705,17 @@ export function iso6709(s) {
 
 export async function inspect(file, field = 'path', { id } = {}) {
   let st;
+  // `why` is the cause as ingest keeps it (ingest/why.mjs), `missing` or `broken` a tool at fault.
+  const no = (fix, more = {}) => Object.assign(new Refusal({ field, fix }), more);
   try {
     st = await fsp.stat(file);
-  } catch {
-    throw new Refusal({ field, fix: `${file} does not exist on this Mac: check the path, and give the absolute path of the file itself.` });
+  } catch (e) {
+    if (e.code === 'EACCES' || e.code === 'EPERM') throw no(`${file} cannot be read by the daemon (permissions).`, { why: e.code === 'EPERM' ? 'denied' : 'closed' });
+    throw no(`${file} does not exist on this Mac: check the path, and give the absolute path of the file itself.`, { why: 'gone' });
   }
   if (!st.isFile()) throw new Refusal({ field, fix: `${file} is a folder, not a file: give the path of one video, still or sound file.` });
-  try { await fsp.access(file, fs.constants.R_OK); } catch {
-    throw new Refusal({ field, fix: `${file} cannot be read by the daemon (permissions).` });
+  try { await fsp.access(file, fs.constants.R_OK); } catch (e) {
+    throw no(`${file} cannot be read by the daemon (permissions).`, { why: e.code === 'EPERM' ? 'denied' : 'closed' });
   }
   const ext = path.extname(file).toLowerCase();
   let probe;
@@ -691,8 +723,13 @@ export async function inspect(file, field = 'path', { id } = {}) {
     const { stdout } = await run('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format', '-show_streams'], { timeoutMs: 30000 });
     probe = JSON.parse(stdout);
   } catch (e) {
+    const tool = e.missing ?? e.broken;
+    if (tool) {
+      const s = needSaid('ffprobe', e.missing ? 'missing' : 'broken');
+      throw no(`${s.say} on this Mac, so cut0 cannot look at the file: ${s.fix}`, { missing: e.missing, broken: e.broken });
+    }
     const why = (e.stderr || e.message).split('\n').find((l) => /whitelist|Invalid data/.test(l)) ? 'not a plain video, still or sound file (playlists and lists of other files are refused)' : (e.stderr || e.message).split('\n')[0].trim();
-    throw new Refusal({ field, fix: `ffprobe cannot read ${path.basename(file)} (${why}): give a video, still or sound file.` });
+    throw no(`ffprobe cannot read ${path.basename(file)} (${why}): give a video, still or sound file.`, { why: e.code === 'EPERM' ? 'denied' : e.code === 'EACCES' ? 'closed' : unread(e) });
   }
   const fmt = probe.format || {};
   const streams = probe.streams || [];
@@ -765,8 +802,8 @@ export async function inspect(file, field = 'path', { id } = {}) {
       status: proxy ? 'pending' : 'ready', poster_status: 'none',
     };
   }
-  if (audios.length) throw new Refusal({ field, fix: `${path.basename(file)} has sound, but no sound stream with a codec ffmpeg can decode.` });
-  throw new Refusal({ field, fix: `${path.basename(file)} has no picture or sound that ffprobe can read.` });
+  if (audios.length) throw no(`${path.basename(file)} has sound, but no sound stream with a codec ffmpeg can decode.`, { why: 'kind' });
+  throw no(`${path.basename(file)} has no picture or sound that ffprobe can read.`, { why: 'kind' });
 }
 
 // The proxy's video bit rate: 8 Mb/s for 1080p30, scaled by pixels a second, between 1.5 and

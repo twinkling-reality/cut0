@@ -71,9 +71,10 @@ export function frameLine(el, fr, left, door = null) {
   return el;
 }
 
-export function only(root, line, action = null) {
+export function only(root, line, action = null, film = null) {
   const fr = frameOf();
-  const kids = [frameLine(h('div', {}), fr, []), h('p', { class: 'only', text: line })];
+  const top = film === null ? [[]] : [[h('p', { class: 'frame-title', text: film })], viewsRow('film')];
+  const kids = [frameLine(h('div', {}), fr, ...top), h('p', { class: 'only', text: line })];
   if (action) {
     const bar = frameBar(h('div', {}), fr, [{ id: 'only', keys: ['Return'], label: action.label }], () => action.onClick());
     bar.firstChild.classList.add('only-action');

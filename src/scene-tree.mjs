@@ -15,6 +15,7 @@ import { seconds } from './time.mjs';
 import { gridOf, snap, rangeUri } from './records.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { FILM } from './scenes.mjs';
+import { ruledWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 
 export const ZERO = seconds(0);
 const num = (id) => Number(String(id).replace(/^[a-z]+/, '').split('-')[0]);
@@ -391,6 +392,7 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
   for (const b of branches) if (b.option) answering.set(`${b.option.decision}/${b.option.option}`, b);
   const decisionsById = new Map(decisions.map((x) => [x.id, x]));
   const picks = new Map();
+  const shots = versionShotsOf(store);
   for (const p of precedents ?? store.listPrecedents({ project, status: 'standing', kind: 'pick' })) {
     const n = p.kind === 'pick' && p.pick?.id ? nodes.get(p.scene) : null;
     if (!n || n.row.carried.includes(p.id)) continue;
@@ -415,8 +417,14 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
         if (ex) [version, list] = [{ export: ex.id }, Array.isArray(ex.ranges) ? ex.ranges : (ex.clips ?? []).map((cl) => ({ asset: cl.asset, in: cl.in, out: cl.out }))];
       } else if (o?.media?.length) [version, list] = [{ decision: x.id, option: o.id }, o.media];
     }
+    // A version whose file changed since the pick plays as it was picked, never shots nobody picked;
+    // pinned is the state of the file the pick was on. One of a Final Cut project plays the project
+    // as it is now. Both say that it changed.
+    const since = version?.branch ? shots.changedSince(version.branch, ruledWhen(p)) : null;
+    const then = since ? shots.played(version.branch, ruledWhen(p)) : null;
+    if (then) list = then.ranges;
     const segs = version ? segsOf(store, fc, list) : [];
-    if (segs.length) picks.set(n.id, { ruling: p.id, version, segs });
+    if (segs.length) picks.set(n.id, { ruling: p.id, version, segs, ...(since ? { changed_since: { ...sinceSaid(since), plays: then ? 'as picked' : 'as it is now' } } : {}), ...(then ? { pinned: shots.pinOf(version.branch, ruledWhen(p)) } : {}) });
   }
 
   const taken = new Map();

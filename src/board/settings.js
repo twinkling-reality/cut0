@@ -8,6 +8,8 @@
 // jobs), /api/board/explain (the premise), /api/board/film (Final Cut projects), /api/board/folders
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
+// (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
+// in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
 import { h, modelName as modelOf } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -219,10 +221,14 @@ function follow() {
   const states = added.map((x) => `${x.path} ${x.ingest.state}`).join('\n');
   if (S.moved !== null && S.moved !== states) load(['state', 'analyzers', 'coverage']);
   S.moved = states;
+  // What was queued again is said until it has run; then the row says how it went.
+  for (const x of added) if (!MOVING.has(x.ingest.state) && !S.said.get(folderKey(x))?.refused) S.said.delete(folderKey(x));
   if (!added.some((x) => MOVING.has(x.ingest.state))) return;
   const again = () => { if (S.editing || S.busy) S.timer = setTimeout(again, FOLLOW_MS); else load(['folders']); };
   S.timer = setTimeout(again, FOLLOW_MS);
 }
+
+const folderKey = (x) => `folder:${x.id ?? x.path}`;
 
 let soon = 0;
 function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
@@ -246,11 +252,16 @@ function shareOf(c) {
   return `${clamp(Math.floor((n / all) * 100), 1, 99)} percent`;
 }
 
+// A row: { key, name, value, absent, fault, sentence, facts, change, layer, blocked, valueGives }.
 //   absent     the value is not there ("None yet"): drawn pale
+//   fault      the value says what is wrong: drawn in the fault colour
 //              { kind: 'switches', switches: [{ name, now, op, again, sentence }] } for a row with
 //              more than one On and Off (one without `op` is named with its sentence and cannot be
 //              switched here), or { kind: 'text' | 'number', text, hint, max, op, again } for a typed
 //              value (`hint` stands in an empty field), or { kind: 'act', label } for an act with
+//              nothing to choose; `op` makes the owner op (or `post` is the route that takes the act
+//              and its body), `again` names the reads it changes, `took` takes what the daemon
+//              answered, `refused` says a refusal in its own words
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
 function settingRow(name) {
@@ -266,6 +277,48 @@ function settingRow(name) {
         : { kind: 'number', text: String(v), max: 6, op: (t) => op(/^\d+$/.test(t) ? Number(t) : t), again };
   return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts: [], change };
 }
+
+// What the folders read gives about a folder of footage: while it is read in how far it is; then, for
+// step that fixes it, or what was put right since; the files left out, by name; anything else wrong
+// in a line each, or all in one when there is much; and its path.
+const LINE = 52;
+function listed(names, room = LINE) {
+  let n = 1;
+  while (n < names.length && names.slice(0, n + 1).join(', ').length <= room) n++;
+  return `${names.slice(0, n).join(', ')}${n < names.length ? ` and ${names.length - n} more` : ''}`;
+}
+const bare = (s) => s.replace(/\.$/, '');
+function folderFacts(x, moving) {
+  const { files, steps, state, problems = [] } = x.ingest ?? {};
+  const facts = [];
+  if (files) facts.push(['Files', `${files.done} of ${files.total}`]);
+  if (state === 'reading') facts.push(['Steps', `${steps.finished} of ${steps.total}`]);
+  // While it is read in only a step that failed is told with its fix; what was left out waits its turn.
+  const p = moving ? problems.find((o) => o.steps && o.fault) : problems[0];
+  const also = problems.filter((o) => o !== p);
+  if (p) {
+    if (p.steps) facts.push(['Failed', moving ? plural(p.steps, 'step') : `${p.steps} of ${plural(steps.total, 'step')}`]);
+    else if (p.files && !/^\d/.test(p.row)) facts.push(['Not read', plural(p.files, 'file')]);
+    const why = p.said ?? (!p.fault ? p.line : moving && !/ failed$/.test(p.row) ? p.say ?? p.row : null);
+    if (why) facts.push(['Reason', bare(why)]);
+    if (p.fix) facts.push(['Fix', bare(p.fix)]);
+    else if (p.now) facts.push(['Now', p.now]);
+    if (p.names?.length) facts.push([p.folders && !p.files ? 'Folders' : 'Files', listed(p.names)]);
+  }
+  if (also.length > 2) facts.push(['Also', listed(also.map((o) => o.row))]);
+  else for (const o of also) facts.push(['Also', o.names?.length ? `${o.row}: ${listed(o.names, LINE - o.row.length)}` : o.row]);
+  if (x.path) facts.push(['Path', x.path]);
+  return facts;
+}
+
+// Return on a folder where something failed: what failed and can work now is queued again, and
+// nothing that finished is. While what stops it is still so the daemon's reason says that, and not
+// twice, since it stands right over that line already.
+const tryAgain = (x) => ({
+  kind: 'act', label: 'Try again', again: ['folders'], post: ['/api/owner/try-again', { project: S.project, folder: x.path }],
+  took: (a, r) => S.said.set(r.key, { line: a?.line ?? '' }),
+  refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
+});
 
 const addRow = (key, name, op, again, how = { kind: 'text', text: '', hint: 'Full path of the folder', max: 1024 }) => ({ key, name, value: '', facts: [], change: { ...how, op, again } });
 
@@ -296,13 +349,18 @@ function groupsOf() {
   const clips = counts.video ?? 0;
   const also = [counts.image ? plural(counts.image, 'still') : null, counts.audio ? plural(counts.audio, 'sound') : null].filter(Boolean);
   const footage = [{ key: 'clips', name: 'Clips', value: st ? [String(clips), ...also].join(', ') : '' }, settingRow('vision.faces')];
+  // A folder is said by its clips. One that is not in stands first and says how far it is, or what is
+  // wrong, in the read's own words; on the right the numbers behind it, why, and what fixes it
+  // (folderFacts). Why nothing moves now is its sentence.
   const notIn = (x) => !!x.ingest && x.ingest.state !== 'done';
+  const moving = (x) => MOVING.has(x.ingest?.state);
+  const leftOut = (x) => (x.ingest?.problems ?? []).filter((p) => !p.fault).reduce((s, p) => s + (p.files ?? 0), 0);
+  const isIn = (x) => [plural(x.count ?? 0, 'clip'), leftOut(x) ? `${leftOut(x)} not read` : null].filter(Boolean).join(', ');
   const folders = (S.d.folders?.folders ?? []).slice().sort((a, b) => Number(notIn(b)) - Number(notIn(a))).map((x) => ({
-    key: `folder:${x.id ?? x.path}`, name: x.name || x.path,
-    value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : plural(x.count ?? 0, 'clip'), absent: !!x.ingest && !notIn(x) && !x.count,
-    sentence: [x.ingest?.waiting, x.ingest?.wrong].filter(Boolean).join(' ') || null,
-    facts: [x.path ? ['Path', x.path] : null, x.ingest?.files ? ['Files', `${x.ingest.files.done} of ${x.ingest.files.total}`] : null,
-      x.ingest?.state === 'reading' ? ['Steps', `${x.ingest.steps.finished} of ${x.ingest.steps.total}`] : null],
+    key: folderKey(x), name: x.name || x.path,
+    value: x.ingest && (notIn(x) || !x.count) ? x.ingest.line : isIn(x), absent: !!x.ingest && !notIn(x) && !x.count,
+    fault: notIn(x) && !moving(x) && x.ingest.problems?.[0]?.ready !== true,
+    sentence: x.ingest?.waiting ?? null, facts: folderFacts(x, moving(x)), change: x.ingest?.problems?.length && !moving(x) ? tryAgain(x) : null,
   }));
   const addFootage = addRow('folder-add', 'Add footage', (t) => ({ op: 'ingest', project: S.project, folder: t }), ['folders']);
   const inv = S.d.analyzers?.analyzers ?? [];
@@ -710,7 +768,7 @@ function change() {
   if (!r?.change || S.busy || S.editing || S.start !== null) return;
   S.said.delete(r.key);
   const c = r.change;
-  if (c.kind === 'act') return send(r, c.op(), c.again);
+  if (c.kind === 'act') return send(r, c.op?.(), c.again);
   S.editing = { key: r.key, kind: c.kind };
   if (c.kind !== 'choice' && c.kind !== 'switches') {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
@@ -750,20 +808,23 @@ function save() {
   return send(r, r.change.op(text), r.change.again, r.change.hint ? text : null);
 }
 
+// One owner op through begin and finish, as the Library sends asset_label, or an act with a route of
+// its own (`post`); then the reads it changed read again. A refusal shows the daemon's reason where
 async function send(r, op, again, typed = null) {
   const me = S;
   me.busy = r.key;
   me.said.delete(r.key);
   draw();
   try {
-    const a = await me.api.act([op]);
+    const a = await (op ? me.api.act([op]) : me.api.post(...r.change.post));
     // A folder of footage that was taken and then could not be started: the daemon says why here.
     if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
     if (S === me) r.change?.took?.(a, r);
   } catch (e) {
     if (S !== me) return;
     me.busy = null;
-    me.said.set(r.key, { line: `Not changed. ${plain(e?.line ?? e?.message ?? '', me.project)}`.trim(), refused: true });
+    const why = plain(e?.line ?? e?.message ?? '', me.project);
+    me.said.set(r.key, { line: r.change.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
     if (typed) me.typed.set(r.key, typed);
     draw();
     return;

@@ -27,7 +27,7 @@ const within = (a, b) => a === b || a.startsWith(b.endsWith(path.sep) ? b : b + 
 
 export function realFolder(folder) {
   const abs = path.resolve(folder);
-  try { return fs.realpathSync(abs); } catch { return abs; }
+  try { return fs.realpathSync.native(abs); } catch { return abs; }
 }
 
 // keep: the folders cut0 keeps its own files in (the data folder, the key folder): never followed.
@@ -79,8 +79,11 @@ export function readSwitches(db, into = { folders: new Map(), last: 0 }) {
     let p;
     try { p = JSON.parse(r.payload); } catch { continue; }
     if (p.source !== SOURCE || typeof p.folder !== 'string') continue;
-    const prev = into.folders.get(p.folder);
-    into.folders.set(p.folder, {
+    // A folder turned on in another letter case, before it was kept as the disk writes it, is the same
+    // switch: it can still be turned off.
+    const key = typeof p.given === 'string' && into.folders.has(p.given) ? p.given : p.folder;
+    const prev = into.folders.get(key);
+    into.folders.set(key, {
       on: p.on === true,
       project: typeof p.project === 'string' ? p.project : prev?.project ?? null,
       given: typeof p.given === 'string' ? p.given : prev?.given ?? null,

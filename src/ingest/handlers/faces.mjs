@@ -52,7 +52,7 @@ export function createFaceHandlers(ctx) {
     }
     const modelsDir = path.join(dataDir, 'models', 'auraface-v1');
     if (!fs.existsSync(path.join(modelsDir, 'glintr100.onnx'))) {
-      return { status: 'skipped', note: 'AuraFace-v1 ONNX models not installed in dataDir/models/auraface-v1' };
+      return { status: 'skipped', note: 'no AuraFace v1 models in the data folder: cut0 doctor says which files go where' };
     }
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);

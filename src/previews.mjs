@@ -32,6 +32,7 @@ import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath } from './media.mjs';
 import { underHold, mutedBy } from './holds.mjs';
+import { saidWhen, versionShotsOf } from './version-shots.mjs';
 import {
   PLAN_VERSION, MAX_RANGE_S, MAX_SIDE_S, LOOP_MIN_S, LOOP_MAX_S, LOOP_PAD_S, rangeOf, assetVersion, exportVersion, sequenceVersion, rangesVersion, cutWindow, windowOf, changeWindows, secondsText,
 } from './preview-plan.mjs';
@@ -204,6 +205,7 @@ export function createPreviews({
     if (!inProject.has(k)) inProject.set(k, store.inProject(project, id));
     return inProject.get(k);
   };
+  const shots = versionShotsOf(store);
   const viewStore = Object.assign(Object.create(store), { getAsset: assetOf, inProject: inProjectOf });
   const realDataDir = real(dataDir) ?? dataDir;
   function fileFor(id) {
@@ -275,7 +277,7 @@ export function createPreviews({
   // A version is laid out once, however many sides and previews show it.
   function versionOf(project, side) {
     const { versions } = now();
-    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision ?? side.ranges, side.run ?? side.option ?? null, side.runs ?? null]);
+    const key = JSON.stringify([project, side.kind, side.asset ?? side.export ?? side.branch ?? side.decision ?? side.ranges, side.run ?? side.option ?? side.state ?? null, side.runs ?? null]);
     if (!versions.has(key)) versions.set(key, layOut(project, side));
     return versions.get(key);
   }
@@ -286,7 +288,8 @@ export function createPreviews({
     const sequence = (asset) => (side.runs?.[asset] ? versionOf(project, { kind: 'sequence', asset, run: side.runs[asset] }) : null);
     if (side.kind === 'branch') {
       const b = store.getBranch(side.branch);
-      return rangesVersion(viewStore, b.ranges, { playable, song: b.song, sequence });
+      const then = side.state ? shots.played(side.branch, saidWhen(side.state)) : null;
+      return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence });
     }
     if (side.kind === 'option') {
       const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
@@ -306,6 +309,13 @@ export function createPreviews({
     }
     return Object.keys(runs).length ? { runs } : {};
   }
+  // A branch, pinned to what it plays: with the newest read of each sequence it holds (runs), and for
+  // a version followed from a work folder the state of its file (state), so a preview goes on showing
+  // the shots it was asked for when the file is saved again. at: the state that held at an event.
+  function branchSide(project, branch, at) {
+    const state = shots.pinOf(branch, Number.isInteger(at) ? saidWhen(at) : null);
+    return { kind: 'branch', branch, ...(state !== null ? { state } : readsOf(project, store.getBranch(branch)?.ranges)) };
+  }
   // A branch, or a decision's option, pinned: { kind: 'branch', branch } or { kind: 'option', decision,
   // option }, with the newest read of each sequence it holds (runs).
   function recordSide(project, o, field) {
@@ -313,13 +323,13 @@ export function createPreviews({
       if (o.decision !== undefined || o.option !== undefined) throw new Refusal({ field, fix: `give ${field} a branch, or decision and option, not both.` });
       const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? store.getBranch(o.branch) : null;
       if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${said(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
-      return { kind: 'branch', branch: b.id, ...readsOf(project, b.ranges) };
+      return branchSide(project, b.id, o.at);
     }
     const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? store.getDecision(o.decision) : null;
     if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${said(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
     const opt = dec.options.find((x) => x.id === o.option);
     if (!opt) throw new Refusal({ field: `${field}.option`, fix: `option is one of ${dec.options.map((x) => x.id).join(', ')}, the options of ${dec.id}.` });
-    if (opt.branch) return { kind: 'branch', branch: opt.branch, ...readsOf(project, store.getBranch(opt.branch)?.ranges) };
+    if (opt.branch) return branchSide(project, opt.branch);
     if (!opt.media?.length) throw new Refusal({ field: `${field}.option`, fix: `option ${opt.id} of ${dec.id} has no branch or media to show.` });
     return { kind: 'option', decision: dec.id, option: opt.id, ...readsOf(project, opt.media) };
   }

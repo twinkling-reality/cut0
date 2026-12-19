@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort } from './media.mjs';
 import { readRegularNoFollow } from './io-safe.mjs';
+import { whichOn, runProgram } from './doctor-probes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
@@ -43,6 +44,7 @@ const MUTE_FRAME = 128; // samples per frame of a decode with ranges muted (see 
 const RESAMPLE_PAD_S = 0.01;
 const RESAMPLE_TAPS = 20;
 export const MIN_SOURCE_RATE = 100;
+const REBUILD_MS = 10 * 60 * 1000;
 
 // The ranges to silence in the decode the music analysis reads, and the ranges then silent in it.
 // Held sound spreads past a range: through the resampler (RESAMPLE_PAD_S, RESAMPLE_TAPS at the
@@ -164,6 +166,10 @@ export function createExtractor({
   const resolvedDataDir = dataDir ?? (workDir ? path.dirname(workDir) : null);
   let building = null;
   let versions = null;
+  // The last build that failed, with the developer tools there: { at, error }. It is not tried again
+  // for REBUILD_MS, so a thousand clips do not start a thousand builds, unless forget() is called.
+  let failure = null;
+  let unavailable = null;
   const rawCache = cacheDir !== undefined ? cacheDir : process.env.CUT0_EXTRACT_CACHE;
   const resolvedCache = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : null;
 
@@ -544,7 +550,15 @@ export function createExtractor({
   // When cacheDir (or CUT0_EXTRACT_CACHE) is set, reuse a verified cached binary across fresh runs
   // and save newly compiled binaries back into the cache atomically.
   async function tool() {
-    if (building) return building;
+    if (building) {
+      const going = building;
+      const there = await going;
+      if (fs.existsSync(there)) return there;
+      // The tool was taken out of the data folder since: it is made again.
+      if (building === going) building = null;
+      return tool();
+    }
+    if (failure && Date.now() - failure.at < REBUILD_MS) throw failure.error;
     building = (async () => {
       const src = await fsp.readFile(SWIFT_SOURCE);
       const tag = crypto.createHash('sha256').update(src).digest('hex').slice(0, 12);
@@ -585,6 +599,12 @@ export function createExtractor({
           }
         }
       }
+      // The swiftc in /usr/bin is a stand-in that opens an install window when no developer tools are
+      // there: it is not run then.
+      const swiftc = await whichOn('swiftc');
+      if (!swiftc || (swiftc === '/usr/bin/swiftc' && (await runProgram('/usr/bin/xcode-select', ['-p'])).code !== 0)) {
+        throw Object.assign(new Error('cut0-extract cannot be built: no Swift compiler'), { need: 'extractor', missing: 'swiftc' });
+      }
       log(`building cut0-extract (${tag})`);
       // A build, never at the QoS of what the owner is looking at, whoever asked first.
       try {
@@ -593,8 +613,12 @@ export function createExtractor({
         await fsp.rename(tmp, bin);
       } catch (e) {
         await fsp.rm(tmp, { force: true }).catch(() => {});
-        throw e;
+        if (e?.name === 'AbortError') throw e;
+        const error = Object.assign(new Error(`cut0-extract could not be built: ${String(e.stderr || e.message).split('\n').find((l) => /error:/.test(l)) ?? e.message}`), { need: 'extractor', stderr: e.stderr, slow: e.signal === 'SIGTERM', cause: e });
+        failure = { at: Date.now(), error };
+        throw error;
       }
+      failure = null;
       if (resolvedCache && path.resolve(binDir) !== resolvedCache) {
         const cached = path.join(resolvedCache, name);
         const ctmp = `${cached}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -622,7 +646,8 @@ export function createExtractor({
     return building;
   }
 
-  // Tool names and versions, for every extractor run's registration.
+  // Tool names and versions, for every extractor run's registration. Kept once every tool answered:
+  // one that is not there is looked for again the next time.
   async function info() {
     if (versions) return versions;
     const ff = await toolVersion();
@@ -632,15 +657,17 @@ export function createExtractor({
       const { stdout } = await run(bin, ['version'], { timeoutMs: 20000 });
       sw = JSON.parse(stdout.trim().split('\n').pop());
     } catch (e) {
-      log(`cut0-extract unavailable: ${e.message}`);
+      if (unavailable !== e.message) log(`cut0-extract unavailable: ${e.message}`);
+      unavailable = e.message;
     }
-    versions = {
+    const found = {
       ffmpeg: ff,
       extract: sw ? `cut0-extract ${sw.version}` : null,
       os: sw?.os ?? null,
       speech_available: !!sw?.speech_available,
     };
-    return versions;
+    if (sw && ff !== 'unknown') versions = found;
+    return found;
   }
 
   // Decode a sound stream to mono WAV in the work folder: 16 kHz for SoundAnalysis and Speech. The
@@ -692,7 +719,9 @@ export function createExtractor({
       let out = '';
       const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
       child.stdout.on('data', (c) => { out += c; });
-      child.on('error', () => { clearTimeout(timer); resolve(null); });
+      // A tool that is gone from the data folder is made again by the next step that needs it; until
+      // then lsof tells.
+      child.on('error', () => { clearTimeout(timer); built = null; resolve(lsofPath(fd)); });
       child.on('close', () => {
         clearTimeout(timer);
         const line = out.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((l) => l?.fd === 3);
@@ -704,6 +733,10 @@ export function createExtractor({
   return {
     tool,
     info,
+    // Whether the last build of the Swift tool failed with the developer tools there, and why; and
+    // to build it again the next time it is needed, however soon that is.
+    failed: () => (failure ? { slow: failure.error.slow === true } : null),
+    forget() { failure = null; },
     wav,
     dropWav,
     fdPath,

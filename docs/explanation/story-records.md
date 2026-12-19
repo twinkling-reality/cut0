@@ -274,7 +274,9 @@ reads picked, the versions left out of it open, until a version is made after it
 fewer leaves the choice open. The pick is a precedent: on the decision, or on the versions
 compared. It is at the work level unless the owner names another, and every lane that made an
 option hears of it in its inbox. A pick is not a no to the
-other options: the owner gives reasons for any of them in `rejected`.
+other options: the owner gives reasons for any of them in `rejected`. A pick and a no are about what
+the version played when the owner gave them
+([What you said of an earlier save](../how-to/work-folders.md#what-you-said-of-an-earlier-save)).
 
 ## Pushed, not only searched
 

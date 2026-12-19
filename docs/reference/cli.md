@@ -41,13 +41,13 @@ word too many, stops it too. Exit code 2 when it did not start.
 | `--footage <dir>` | A folder whose media the board may post and serve. Repeat for more. |
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
-| `--cache <dir>` | Shared build cache folder for the compiled Swift extractor (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
+| `--cache <dir>` | Shared build cache folder for the built footage reader (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
 | `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found. |
 | `--new` | Start an empty log, for one start, where cut0 would ask about the one that was there before: the data folder was moved away, or the clone was moved and its data was not. |
 | `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
-| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the extractor. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
+| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the footage reader. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
 | `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |
 | `--claude-projects <dir>` | Where Claude Code keeps session transcripts, `~/.claude/projects` by default. |
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |
@@ -77,8 +77,8 @@ fresh data folder with ordered scenes, scene roles, Final Cut project versions a
 carrying one-line directions and craft steps, threads spanning scenes, one completed Agent run
 (with a sub-agent, craft concepts, exact film ranges and two versions to choose from), and one
 Agent run actively working. Prints the board link and serves until interrupted; `--no-serve` builds
-the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the compiled Swift
-extractor across repeated fresh demo runs without recompiling. Without `--port` it takes the first free
+the demo and stops cleanly. `--cache <dir>` (or `CUT0_EXTRACT_CACHE`) reuses the built
+footage reader across repeated fresh demo runs without building it again. Without `--port` it takes the first free
 port from 4810 on. Refuses a port that is taken, reserved ports (`4756`,
 `4777`, `4793`) and refuses existing non-empty `--data`, `<data>-keys` (or `--keys`) or
 `<data>-footage` folders with exit code 2.
@@ -94,7 +94,10 @@ changes nothing and fetches nothing. The options mean what they mean for `serve`
 you start cut0 with. `--agents` means what it means for `service`. Exit code 0 when nothing stops
 cut0 from starting, 1 when something does, 2 for an option it does not know or cannot use. See [Check what this Mac needs](../how-to/check-your-mac.md).
 
-`--json` prints `{ok, line, stops, counts, data, keys, port, checks}`:
+When steps of ingest failed for a tool that is there now, the list ends with "To try again": how many,
+in which project, and the command that queues them. It is only said; nothing is started.
+
+`--json` prints `{ok, line, stops, counts, data, keys, port, checks, again?}`:
 
 - `ok`: whether nothing stops the start; `stops`: the ids of the checks that do.
 - `counts`: how many checks are `ready`, `missing` and `not_needed`.
@@ -103,7 +106,9 @@ cut0 from starting, 1 when something does, 2 for an option it does not know or c
 - `checks`: each with `id`, `name`, `feature` (null for what cut0 needs to start), `required`,
   `state` (`ready`, `missing` or `not_needed`), `line`, and `fix` (null when ready). The port's
   check also has `found` (`free`, `cut0` or `other`). `timed_out` is true on a check that ran out of
-  time.
+  time. A need of ingest that is missing has `say`, the few words a failed step gives as its reason.
+- `again`: only when there is something to try again: `{project, need, steps, folders, line, fix}`
+  for each project and need.
 
 The signed-in owner reads the same list from a running daemon: `GET /api/board/doctor`
 ([HTTP API](http-api.md)).
@@ -285,14 +290,19 @@ each new finished backup. Lead only.
 
 ```sh
 cut0 ingest --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
-cut0 ingest --project <id> --retry-failed [all]
+cut0 ingest --project <id> --retry-failed [all | <cause>]
 ```
 
 Looks through the folder, adds it, waits up to a minute for its scan and says how many files the
 project holds. A folder with nothing cut0 reads in it, or one that cannot be opened, is refused before
 anything is made; exit code 2 too when none of its files could be read. `--json` prints the daemon's
 reply at once, without waiting. Lead only. The owner adds a folder from the board with the
-`ingest` owner action, which starts the same ingest. See [Ingest footage](../how-to/ingest-footage.md).
+`ingest` owner action, which starts the same ingest.
+
+`--retry-failed` queues what failed again: alone, the jobs whose cause is put right or that this
+version handles; with `all`, every failed job; with a cause (`ffmpeg`, `closed`, `damaged`: the `why`
+of `ingest.failures` in the status), only those. No finished job runs again. See
+[Ingest footage](../how-to/ingest-footage.md#see-what-failed-and-why).
 
 ## status
 

@@ -38,7 +38,7 @@ tools) says so and counts as not ready.
 | --- | --- |
 | To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read and write, not one a [newer cut0](update.md#go-back-to-the-earlier-version) wrote to; the key folder that goes with it; a free port, or the cut0 of this data folder already on it. |
 | Ingest | `ffmpeg` and `ffprobe`; 5 GB free where the data folder is, the space under which an unattended batch stops too. |
-| Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its extractor with them at the first ingest. |
+| Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its footage reader with them at the first ingest. |
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. |
 | Visual search | Python with those three, `sentencepiece` and `pillow`; the SigLIP 2 files in `models/siglip2-so400m` in the data folder. |
 | Local clip descriptions | `llama-mtmd-cli`; the two Qwen3-VL files in `models/qwen3-vl-8b` in the data folder. |
@@ -75,9 +75,9 @@ The programs it asks get your `PATH` and the like, and none of the keys or token
 environment.
 
 The database is opened read-only. `doctor` compares the log's newest event with the log head in the key
-folder, so it says when events are missing at the end or the key folder belongs to another log. It
-does not read the whole log against its key: cut0 does that itself when it starts, and says so when
-they do not match.
+folder, so it says when events are missing at the end or the key folder belongs to another log, and
+counts the steps of ingest that failed for a tool that is missing. It does not read the whole log
+against its key: cut0 does that itself when it starts, and says so when they do not match.
 
 ## When the database cannot be read
 

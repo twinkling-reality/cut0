@@ -3,6 +3,7 @@ import { Refusal, isStr, isBool, unknownFields } from '../refusal.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from '../levels.mjs';
 import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
+import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { checkHeardQuote } from '../claude-code/heard.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
@@ -268,6 +269,14 @@ export function createPrecedentStore(ctx, h) {
     const versions = branchLabels(db, p.branches);
     const label = (id) => d?.options.find((o) => o.id === id)?.label ?? versions?.get(id) ?? null;
     const named = d || versions;
+    // What he picked or turned down is the version as it was then: said when it plays something else now.
+    const shots = ctx.versionShots();
+    const when = saidWhen(row.event, row.author === 'relayed' ? p.said_at : null);
+    const since = (id) => {
+      const b = versions ? id : d ? shots.branchOfOption(row.project, p.decision, d.scene ?? row.scene, d.options.find((o) => o.id === id)) : null;
+      const x = b ? sinceSaid(shots.changedSince(b, when)) : null;
+      return x ? { changed_since: x } : {};
+    };
     const lv = 'l_level' in row
       ? (row.l_level ? { level: row.l_level, ...(row.l_identity ? { identity: row.l_identity } : {}), ...(row.l_outlet ? { outlet: row.l_outlet } : {}), ...(row.l_lock ? { lock: row.l_lock } : {}) } : { level: 'work' })
       : precedentLevelOf(db, row.id);
@@ -281,8 +290,8 @@ export function createPrecedentStore(ctx, h) {
       question: d?.question ?? p.question ?? null,
       options: d ? d.options.map((o) => ({ id: o.id, label: o.label })) : versions ? [...versions].map(([id, l]) => ({ id, label: l })) : (p.options ?? []).map((o) => ({ label: o })),
       ...(versions ? { branches: p.branches } : {}),
-      pick: p.pick ? (named ? { id: p.pick, label: label(p.pick) } : { label: p.pick }) : null,
-      rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null } : { label: r.option, reason: r.reason ?? null })),
+      pick: p.pick ? (named ? { id: p.pick, label: label(p.pick), ...since(p.pick) } : { label: p.pick }) : null,
+      rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null, ...since(r.option) } : { label: r.option, reason: r.reason ?? null })),
       scope: p.scope, kind_of: p.kind_of ?? null,
       words: p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null, feeling: p.feeling ?? [],
       source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,

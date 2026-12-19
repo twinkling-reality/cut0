@@ -23,6 +23,7 @@ import { createProjectContext, filmForReader, resolveRef, expandSegments, compar
 import { reviewVersion } from './critic.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { recordUnderHold } from './holds.mjs';
+import { sinceFor } from './version-shots.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -665,6 +666,8 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
     return null;
   };
 
+  // Beside his words on a version that changed since, as this reader is told it.
+  const since = (x) => (x?.changed_since ? { changed_since: sinceFor(x.changed_since, reader) } : {});
   const ownerVerdictForPart = (sceneId, activeBranchId) => {
     const partRulings = rulings.filter((p) => {
       if (p.scene === sceneId) return true;
@@ -680,7 +683,9 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       kind: best.kind,
       status: best.status,
       precedent_id: best.id,
-      ...(best.pick ? { pick: best.pick } : {}),
+      ...(best.pick ? { pick: { ...best.pick, ...since(best.pick) } } : {}),
+      // What he said it of is not what plays there now.
+      ...since(best.pick ?? best.rejected?.find((r) => r.id === activeBranchId)),
       by: byOf(best.voice, { voice: best.voice, relayedBy: best.relayed_by ?? null }),
       at: best.time,
     };
@@ -776,7 +781,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
           question: d.question,
           status: rulingVisible ? d.status : 'withheld',
           ...(matchedOpt ? { option: matchedOpt.id, label: matchedOpt.label } : {}),
-          ...(ruling && rulingVisible && ruling.pick ? { pick: ruling.pick } : {}),
+          ...(ruling && rulingVisible && ruling.pick ? { pick: { ...ruling.pick, ...since(ruling.pick) } } : {}),
           by: byOf(ruling && rulingVisible ? ruling.voice : d.author, { voice: ruling && rulingVisible ? ruling.voice : null, relayedBy: ruling?.relayed_by ?? null }),
           at: (ruling && rulingVisible ? ruling.time : null) ?? d.time,
         });
@@ -861,6 +866,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
           by: byOf(activeVisible.verdict.by),
           verified: activeVisible.verdict.verified === true,
           at: activeVisible.verdict.at ?? null,
+          ...since(activeVisible.verdict),
         } : null,
         export: activeVisible.export ? (() => {
           const ex = { ...activeVisible.export };
@@ -969,6 +975,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
           by: byOf(focusBranch.verdict.by),
           verified: focusBranch.verdict.verified === true,
           at: focusBranch.verdict.at ?? null,
+          ...since(focusBranch.verdict),
         } : null,
         export: focusBranch.export ? (() => {
           const ex = { ...focusBranch.export };

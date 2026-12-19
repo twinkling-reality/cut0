@@ -444,17 +444,47 @@ gives no shot for those times, and that is not a problem.
 
 - A changed file updates the same version: there is no second version. Each state of the file is
   kept as an event, so the version's history stays (`revisions` counts them).
-- A removed file leaves its version as it last was.
-- A restart reads nothing twice.
+- The version plays the shots its file has now, in every read: the story, its shots, a comparison,
+  the rules it is measured against, a preview made from now on. When a save names a clip cut0 does
+  not have, the version has nothing to play until that clip is there; it does not go on with the
+  shots of the save before.
+- A file saved with the same content writes nothing. A file put back to what it said before plays
+  that again, and is judged by the record already made of those shots.
+- A renamed file goes on being its version, when its content, its part and its version's name are
+  the same. Renamed and changed in one go, or under the name of another version, it is a new one.
+- A removed file leaves its version as it last was. Written again, it goes on with it.
+- A file saved empty, cut short while it was saved, or with no shots left leaves its version as it
+  was last read, and is listed under [Problems](#problems).
+- A restart reads nothing twice, and finds what changed while cut0 was off.
 - A save shows within five seconds.
+
+### What you said of an earlier save
+
+What you say of a version is about the shots it had when you said it. When the file plays other
+shots since, every read that shows what you said adds `changed_since`: `at`, the time of the save
+that changed it, and `line`, "changed since you said this" (an agent reads "changed since the owner
+said this"). It is on your verdict, on a pick and on the options you turned down, on a version in
+which you kept a shot and on a locked part. A change of words only, or a file put back to what you
+judged, is no change.
+
+- **A pick** goes on playing the shots you picked. Pick the version again to take the new ones.
+- **A no** holds for the shots you turned down, not for what the file plays after.
+- **A kept shot and a locked part** stay what they were, and the new save is checked against them
+  as a new version is.
+
+A version of a Final Cut project is told apart in the same way when the project was changed by hand
+and read again: another clip, range, place or title is a change; an effect or a volume is not
+counted. cut0 plays such a project as it is now, so a pick of it plays the new cut and says that it
+changed, and a no to it is no longer held against exports.
 
 ## Problems
 
 A file that looks like a version and cannot be used is listed under `problems` in
 `/api/board/work-folders`, with a plain reason and an `id`: it is not valid JSON, it has no
 shots, none of its shots can be used (with the first fault), its part matches no part of the
-film, or cut0 could not keep it as a version at all (with what it refused). A followed folder that
-is gone is listed too. Nothing is skipped in silence.
+film, or cut0 could not keep it as a version at all (with what it refused). A file that held a
+version and is empty now, or holds no version now, is listed too, and so is a followed folder that
+is gone. Nothing is skipped in silence.
 
 Lines with `warning: true` are about versions that were taken in: a liked shot that was lost,
 what [the two checks](#the-two-checks) found, and what

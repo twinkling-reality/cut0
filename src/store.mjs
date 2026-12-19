@@ -42,6 +42,7 @@ import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
 import { clipLabelStore, checkAssetLabelInput } from './clip-labels-store.mjs';
 import { workFor } from './scene-work.mjs';
+import { saidWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
   JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
@@ -1333,9 +1334,10 @@ export function openStore(file, {
         if (r.kind === 'version_state' || (r.kind === 'verdict' && /^b\d+$/.test(r.ref))) {
           const b = versionAt.get(r.ref);
           const said = r.kind === 'verdict' ? { status: v.verdict, text: v.note ?? null } : v.verdict;
+          const since = said ? sinceSaid(versionShotsOf(store).changedSince(r.ref, saidWhen(id))) : null;
           return {
             event: id, type: 'verdict', project: r.project, branch: r.ref, label: b?.label ?? null, scene: b?.scene ?? null, time: v.time, author: v.author,
-            verdict: said?.status ?? null, note: said?.text ?? null, class: r.class === 'P' || b?.class === 'P' ? 'P' : r.class, proof: v.proof, ...(v.unverified ? { unverified: true } : {}),
+            verdict: said?.status ?? null, note: said?.text ?? null, ...(since ? { changed_since: since } : {}), class: r.class === 'P' || b?.class === 'P' ? 'P' : r.class, proof: v.proof, ...(v.unverified ? { unverified: true } : {}),
           };
         }
         if (r.kind === 'lift') {
@@ -1553,7 +1555,8 @@ export function openStore(file, {
       let data = null;
       try { data = JSON.parse(row.data); } catch {}
       const [resource, tier] = planOf(row.kind, data);
-      return db.prepare(`UPDATE jobs SET status = 'queued', error = NULL, note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
+      // Why it failed goes with the error: what it ends as now is not held against the run before.
+      return db.prepare(`UPDATE jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
         WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, tier, id).changes === 1;
     },
     waitOn(job, dep) {
@@ -1666,12 +1669,17 @@ export function openStore(file, {
         }
       }
       const running = runningRows.map((r) => jobOut(r, runProgMap.get(String(r.id)) ?? null));
-      const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
       const done = byStatus.done ?? 0;
-      const failed = byStatus.failed ?? 0;
       const skipped = byStatus.skipped ?? 0;
-      const finished = done + failed + skipped;
-      const idle = total === finished;
+      // A failed job is never counted as finished. One whose step was queued again since is not
+      // counted at all: the newer run stands for it (by_status and by_kind still have both).
+      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? 'AND j.project = ?' : ''} AND EXISTS (SELECT 1 FROM jobs k
+        WHERE k.kind = j.kind AND k.ref IS j.ref AND k.project IS j.project AND k.id > j.id AND json_extract(k.data, '$.n') IS json_extract(j.data, '$.n'))`).get(...(project ? [project] : [])).n;
+      const failed = (byStatus.failed ?? 0) - past;
+      const total = Object.values(byStatus).reduce((a, b) => a + b, 0) - past;
+      const finished = done + skipped;
+      const ended = finished + failed;
+      const idle = total === ended;
       const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? 'AND project = ?' : ''}`).get(...(project ? [project] : []));
       const lastJobRow = project
         ? q.lastJob.get(project)
@@ -1682,7 +1690,7 @@ export function openStore(file, {
       const activeEtas = running.map((j) => j.live_progress?.eta_s).filter((x) => typeof x === 'number' && Number.isFinite(x));
       if (activeRates.length) {
         ratePerMin = Math.round(activeRates.reduce((a, b) => a + b, 0) * 100) / 100;
-      } else if (!idle && finished > 0) {
+      } else if (!idle && ended > 0) {
         const cutoff = new Date(now() - 300000).toISOString();
         const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? 'AND project = ?' : ''}`)
           .get(cutoff, ...(project ? [project] : []));
@@ -1692,10 +1700,10 @@ export function openStore(file, {
         }
       }
       if (!idle) {
-        if (activeEtas.length && total - finished <= running.length) {
+        if (activeEtas.length && total - ended <= running.length) {
           etaS = Math.round(Math.max(...activeEtas) * 10) / 10;
-        } else if (ratePerMin && ratePerMin > 0 && total > finished) {
-          etaS = Math.round((((total - finished) / ratePerMin) * 60) * 10) / 10;
+        } else if (ratePerMin && ratePerMin > 0 && total > ended) {
+          etaS = Math.round((((total - ended) / ratePerMin) * 60) * 10) / 10;
         } else if (activeEtas.length) {
           etaS = Math.round(Math.max(...activeEtas) * 10) / 10;
         }
@@ -1715,6 +1723,7 @@ export function openStore(file, {
       return {
         total,
         finished,
+        failed,
         by_status: byStatus,
         by_kind: byKind,
         progress,
@@ -1844,6 +1853,7 @@ export function openStore(file, {
   Object.assign(store, graphStore({
     db, tx, append, needProject,
     assetIn: (project, id) => (q.inProject.get(project, id) ? assetOut(q.asset.get(id)) : null),
+    versionShots: () => versionShotsOf(store),
     getPost: (id) => (typeof id === 'string' && q.postRow.get(id) ? getPost(id) : null),
     getClaim: (id) => claimOut(q.claim.get(id)),
     skills: () => store.skills(),

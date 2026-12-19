@@ -10,19 +10,21 @@ import { extractorActor } from '../../store.mjs';
 import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
+import { NAMES_MAX, codeWhy, folderSaid } from '../why.mjs';
 
+// Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
+// with no path in them. What a failed scan keeps.
 export function scanRefusal(e) {
-  const code = e?.code;
-  if (code === 'ENOENT' || code === 'ENOTDIR') return 'the folder is not there any more. Put it back, then add it again';
-  if (code === 'EPERM') return 'macOS did not let cut0 read the folder. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again';
-  if (code === 'EACCES') return 'the folder\'s permissions do not let cut0 read it. Change them, then add the folder again';
-  return `the folder could not be read${typeof code === 'string' ? ` (${code})` : ''}. Add it again to try once more`;
+  const why = codeWhy(e?.code);
+  const f = why ? folderSaid(why) : null;
+  if (f) return Object.assign(new Error(`${f.line} Fix: ${f.fix}`), { why, said: true });
+  return Object.assign(new Error(`The folder could not be read${typeof e?.code === 'string' ? ` (${e.code})` : ''}.`), { why: 'other', said: true });
 }
 
 export function createMediaHandlers(ctx) {
   const {
     store, extractor, dataDir, keyDir, dirs, log, remuxHevc,
-    actor, progress, sourceFile, localFile, canMeta,
+    actor, progress, explain, sourceFile, localFile, canMeta,
   } = ctx;
 
   function queueAsset(project, asset, after, { reference = false } = {}) {
@@ -59,13 +61,21 @@ export function createMediaHandlers(ctx) {
     const { folder, reference, skip: names = [], derived = false } = job.data;
     const skipped = [];
     const closed = [];
+    const unread = [];
     let files;
     // A folder that went since it was added, or one cut0 may not read, fails the scan with why: it is
-    try { files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed }); } catch (e) { throw new Error(scanRefusal(e)); }
+    // never read as an empty one. A folder inside it that cannot be read is counted and named.
+    try { files = await listMedia(folder, { skip: [dataDir, keyDir].filter(Boolean), names, derived, skipped, closed, unread }); } catch (e) { throw scanRefusal(e); }
     const report = progress(job);
     const probe = await actor('probe', 'ffprobe');
     let added = 0;
     let failed = 0;
+    // What was left out, with why, named for the owner (why.mjs): the first NAMES_MAX of them.
+    const left = closed.slice(0, NAMES_MAX).map((c) => ({ ...c, folder: true }));
+    const kept = () => ({
+      files: files.length, added, failed, skipped: skipped.length, closed: closed.length, kinds: unread.length,
+      left: left.slice(0, NAMES_MAX), kind_names: unread.slice(0, NAMES_MAX),
+    });
     for (const [i, file] of files.entries()) {
       // How many files were looked at, of how many: kept as the job's live progress too.
       report(i / Math.max(1, files.length), `probing ${i + 1} of ${files.length}`, { done: i, total: files.length });
@@ -81,14 +91,19 @@ export function createMediaHandlers(ctx) {
         if (full && !asset.full_hash && (!known || known === full)) store.assetHash(await actor('hash', 'sha256'), id, full);
         if (isNew) { added++; queueAsset(job.project, asset, job.id, { reference: !!reference }); }
       } catch (e) {
+        // With ffprobe missing no file can be looked at: the scan stops and says that, not that the
+        // files are at fault.
+        if (e.missing || e.broken) throw Object.assign(e, { data: { ...kept(), failed: files.length - i } });
         failed++;
+        const { why, error, saw } = await explain(e, { file });
+        if (left.length < NAMES_MAX) left.push({ name: path.relative(folder, file), why, ...(saw ? { saw } : {}), ...(why === 'other' ? { said: error } : {}) });
         log(`scan: ${path.basename(file)}: ${e.message.split('\n')[0]}`);
       }
     }
     if (files.length) report(1, undefined, { done: files.length, total: files.length });
     return {
-      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}`,
-      data: { files: files.length, added, failed, skipped: skipped.length, closed: closed.length },
+      note: `${files.length} media files, ${added} new${failed ? `, ${failed} unreadable` : ''}${skipped.length ? `; ${skipped.length} folders skipped` : ''}${closed.length ? `; ${closed.length} folder${closed.length === 1 ? '' : 's'} inside could not be read` : ''}${unread.length ? `; ${unread.length} of a kind cut0 does not read` : ''}`,
+      data: kept(),
     };
   }
 
@@ -153,6 +168,8 @@ export function createMediaHandlers(ctx) {
         Object.assign(update, { poster: p.out, poster_at: p.at, poster_status: 'ready' });
       } catch (e) {
         Object.assign(update, { poster_status: 'failed', poster_error: e.message.split('\n')[0] });
+        // With no ffmpeg there is no still of any clip: the step failed for that, and can be tried again.
+        if (e.missing || e.broken) { store.assetMedia(env, asset.id, update); throw e; }
       }
     }
     store.assetMedia(env, asset.id, update);
@@ -208,6 +225,9 @@ export function createMediaHandlers(ctx) {
   async function meta(job) {
     const asset = store.getAsset(job.ref);
     const file = asset && localFile(job.project, asset.id);
+    // A file that went, or that cut0 may not open, is a failure with its reason; an asset that never
+    // had a file here has none to read.
+    if (asset && !file && store.assetPaths(asset.id, job.project).some((p) => p.path.startsWith('/'))) sourceFile(job.project, asset.id);
     if (!file) return { status: 'skipped', note: 'no file on this Mac to read (an asset by reference to a board or library)' };
     if (store.holdOf(asset.id, file) === true) return HELD;
     const v = await extractor.info();

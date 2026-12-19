@@ -270,9 +270,9 @@ test('the doctor loads, and says Node is too old, on a Node that cannot load the
   assert.match(r.skipped, /need Node\.js 24: they were not run/);
   assert.match(doctorText(r), /missing +Node\.js: This is 18\.2\.0/);
   // What is imported before that check is Node's own, and not the modules an old Node lacks.
-  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs']) {
+  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs', 'src/needs.mjs']) {
     const from = [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
-    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', '../src/cli-said.mjs'].includes(m)), `${f}: ${from}`);
+    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', './needs.mjs', '../src/cli-said.mjs'].includes(m)), `${f}: ${from}`);
   }
 });
 
@@ -285,7 +285,9 @@ test('the list as JSON: the same keys for every check', async () => {
   assert.equal(r.counts.ready + r.counts.missing + r.counts.not_needed, r.checks.length);
   assert.equal(new Set(r.checks.map((c) => c.id)).size, r.checks.length, 'ids are unique');
   for (const c of r.checks) {
-    assert.deepEqual(Object.keys(c).filter((k) => !['found', 'timed_out'].includes(k)), ['id', 'name', 'feature', 'required', 'state', 'line', 'fix'], c.id);
+    assert.deepEqual(Object.keys(c).filter((k) => !['found', 'timed_out', 'say'].includes(k)), ['id', 'name', 'feature', 'required', 'state', 'line', 'fix'], c.id);
+    // The few words a step of ingest says, for a miss of a need ingest has, and for no other.
+    assert.equal(typeof c.say === 'string', c.id === 'ffmpeg', c.id);
     assert.ok(['ready', 'missing', 'not_needed'].includes(c.state));
     assert.equal(c.feature === null, c.required, c.id);
     assert.equal(c.fix === null, c.state === 'ready', c.id);

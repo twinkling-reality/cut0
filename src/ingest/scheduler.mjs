@@ -4,6 +4,7 @@ import { RESOURCES, defaultResourceSlots, FIRST_ANALYSIS_TIER } from '../store.m
 import { run, withQos, qosNow, withReadCheck, withJobSignal } from '../media.mjs';
 import { round6 } from '../records.mjs';
 import { HEARD_KINDS } from './common.mjs';
+import { scrub } from './why.mjs';
 
 const LOCAL_HEAVY = new Set(['encode', 'decode', 'cpu', 'gpu']);
 
@@ -38,6 +39,7 @@ export function createScheduler({
   resources = RESOURCES,
   pools = null,
   changedWhileMeasured = new Set(),
+  explain = async (e) => ({ why: 'other', error: scrub(e?.stderr || e?.message) }),
   queueSpeechWithSegment,
 }) {
   const poolSlots = resolvePoolSlots(resources, pools);
@@ -129,10 +131,10 @@ export function createScheduler({
   }
 
   function statusLine(jobs) {
-    if (jobs.idle) return `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished`;
-    const wait = waitNote();
-    if (wait) return `ingest ${wait}: ${jobs.finished} of ${jobs.total} jobs finished`;
-    return `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`;
+    // A failed job is told apart: it is not finished.
+    const far = `${jobs.finished} of ${jobs.total} jobs finished${jobs.failed ? `, ${jobs.failed} failed` : ''}`;
+    if (jobs.idle) return `ingest idle: ${far}`;
+    return `ingest ${waitNote() ?? 'running'}: ${far}`;
   }
 
   // per poll, so all worker coroutines share one reading. Under high load (>85% of loadLimit),
@@ -200,7 +202,9 @@ export function createScheduler({
         } else {
           status = 'failed';
           log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
-          store.finishJob(job.id, 'failed', { error: String(e.stderr || e.message).split('\n').slice(0, 3).join(' ').slice(0, 500), data: { wall_s: round6((Date.now() - t0) / 1000), qos } });
+          // The job keeps the plain reason; the tool's whole answer stays in the log above.
+          const { why, error, saw } = await explain(e, job).catch(() => ({ why: 'other', error: scrub(e.stderr || e.message) }));
+          store.finishJob(job.id, 'failed', { error, data: { ...(e.data ?? {}), why, ...(saw ? { saw } : {}), wall_s: round6((Date.now() - t0) / 1000), qos } });
         }
       }
       running.delete(job.id);

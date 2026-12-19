@@ -29,11 +29,13 @@ const TEXT_MAX = 4000;
 const WHY_MAX = 2000;
 const r2 = (x) => Math.round(x * 100) / 100;
 
+// keeps: what keeps.mjs knows of versions (shotsFor, shotsAt, holding, newestIn, lastWith, relation,
+// sceneOf, changedAfter, standingOne, versionIn, viewFor, followed()).
 export function createShotBack({ store, keeps }) {
   const no = (field, fix, status) => { throw new Refusal({ field, fix }, status); };
   const at = (name) => `shot_back.${name}`;
   // The shot an ask is for, in the shape keeps.mjs measures a kept shot in.
-  const rangeOf = (a) => ({ id: a.id, asset: a.shot_back.clip, in_s: a.shot_back.in_s, out_s: a.shot_back.out_s, from: { version: a.shot_back.from, shot: a.shot_back.shot } });
+  const rangeOf = (a) => ({ id: a.id, event: a.shot_back.at ?? Number(a.id.slice(1)), asset: a.shot_back.clip, in_s: a.shot_back.in_s, out_s: a.shot_back.out_s, from: { version: a.shot_back.from, shot: a.shot_back.shot } });
 
   function draft(input, request) {
     const project = input.project;
@@ -54,15 +56,19 @@ export function createShotBack({ store, keeps }) {
     if (!now) no(at('version'), `cut0 cannot read the shots of ${lost.id}, so it cannot tell what it lost: ask in words instead.`);
     let from;
     let shot;
+    let then = null;
     let range;
     if (want.check !== undefined) {
       if (want.from !== undefined || want.shot !== undefined) no(at('check'), 'give check, or from and shot, not both.');
       keeps.standingOne(project, want.check, at('check'));
       const c = keeps.standing(project).find((x) => x.id === want.check);
-      const stood = keeps.lastWith(project, c, lost);
+      // No other version holds it, and he kept it from this one: its file changed since.
+      const last = keeps.lastWith(project, c, lost);
+      const stood = last ?? (c.from?.version === lost.id ? lost : null);
       if (!stood) no(at('check'), `no version cut0 can read holds ${want.check}, so cut0 cannot say where the shot stood: give from and shot.`);
       from = stood;
-      shot = keeps.holding(project, c, stood.id).shot;
+      shot = last ? keeps.holding(project, c, stood.id).shot : c.from.shot;
+      if (!last) then = c.event;
       range = { asset: c.asset, in_s: c.in_s, out_s: c.out_s };
     } else {
       const before = want.from ?? keeps.followed()?.beforeOf(project, lost.id) ?? lost.parent;
@@ -100,7 +106,7 @@ export function createShotBack({ store, keeps }) {
       payload: {
         text: input.text?.trim() ?? `Put back shot ${shot} of ${from.id}, which ${lost.id} ${state === 'gone' ? 'lost' : 'cut short'}.`,
         ...(lane ?? maker ? { lane: lane ?? maker } : {}), ...(role ? { role } : {}), ...(scene === FILM ? {} : { scene }), branch: lost.id,
-        shot_back: { clip: range.asset, in_s: range.in_s, out_s: range.out_s, from: from.id, shot, state, ...(want.check ? { check: want.check } : {}), ...(want.why ? { why: want.why.trim() } : {}) },
+        shot_back: { clip: range.asset, in_s: range.in_s, out_s: range.out_s, from: from.id, shot, ...(then ? { at: then } : {}), state, ...(want.check ? { check: want.check } : {}), ...(want.why ? { why: want.why.trim() } : {}) },
         request: requestMeta(request),
       },
     };
@@ -116,7 +122,8 @@ export function createShotBack({ store, keeps }) {
     const c = rangeOf(ask);
     const lostId = ask.branch;
     if (!told(c)) return { ...HELD, state: s.state, line: 'The owner asks for a shot back whose clip they now hold back from agents: say so, and ask them.' };
-    const was = keeps.shotsFor(project, s.from);
+    // The shot is numbered in the version it was in as that stood when he asked.
+    const was = keeps.shotsAt(project, s.from, s.at ?? Number(ask.id.slice(1)));
     const now = keeps.shotsFor(project, lostId);
     const is = now ? keeps.holding(project, c, lostId) : null;
     // Where it goes in the version that lost it: after the nearest shot before it that is still there.
@@ -129,7 +136,7 @@ export function createShotBack({ store, keeps }) {
       for (let j = i - 1; j >= 0; j--) if (still.has(j)) { after = now.shots[still.get(j)].index; break; }
     }
     const what = whatIs(c);
-    const why = whyOf(project, reader, s);
+    const why = whyOf(project, reader, s, was?.shots.find((x) => x.index === s.shot) ?? null);
     const place = after === null ? null : after ? `after shot ${after} of ${named(lostId)}` : `at the start of ${named(lostId)}`;
     return {
       clip: s.clip, in_s: s.in_s, out_s: s.out_s, what, state: s.state, ...(s.check ? { check: s.check } : {}),
@@ -139,9 +146,10 @@ export function createShotBack({ store, keeps }) {
     };
   }
   // Why the shot was there: { why, why_of: 'shot' | 'version' | 'owner', why_at? }.
-  function whyOf(project, reader, s) {
+  // shot: the shot as it stood when he asked, where the version is followed from a file.
+  function whyOf(project, reader, s, shot) {
     if (s.why) return { why: s.why, why_of: 'owner' };
-    const filed = keeps.followed()?.whyOf(project, s.from, s.shot);
+    const filed = keeps.followed()?.whyOf(project, s.from, s.shot, shot);
     if (filed !== undefined && filed !== null) {
       if (reader.owner) return { why: filed.text, why_of: 'shot' };
       return { why: null, why_of: 'shot', ...(filed.text ? { why_at: `The version file of ${s.from} says why, at shot ${s.shot}.` } : {}) };
@@ -160,7 +168,7 @@ export function createShotBack({ store, keeps }) {
     if (!b || b.project !== project) return [];
     const closed = [];
     for (const a of open) {
-      if (!keeps.relation(project, a.scene ?? FILM, keeps.sceneOf(b)) || keeps.changedAt(project, b) <= a.event) continue;
+      if (!keeps.relation(project, a.scene ?? FILM, keeps.sceneOf(b)) || !keeps.changedAfter(b, a.event)) continue;
       const h = keeps.holding(project, rangeOf(a), id);
       if (h?.state !== 'kept') continue;
       const by = keeps.followed()?.versionOf(project, id) ? null : b.author === 'owner' ? 'owner' : laneOf(b);

@@ -11,7 +11,10 @@ import {
   probeOf, resolveAsset, holdTag,
 } from './ingest/common.mjs';
 import { memoryPressure, createScheduler } from './ingest/scheduler.mjs';
-import { HANDLED, createBackfills } from './ingest/backfill.mjs';
+import { HANDLED, handledBy, createBackfills } from './ingest/backfill.mjs';
+import { explain, problemSaid } from './ingest/why.mjs';
+import { createNeeds } from './ingest/needs.mjs';
+import { createTryAgain, problemsOf, waitsOnTool } from './ingest/again.mjs';
 import { createMediaHandlers } from './ingest/handlers/media.mjs';
 import { createAudioHandlers } from './ingest/handlers/audio.mjs';
 import { createVisionHandlers } from './ingest/handlers/vision.mjs';
@@ -28,12 +31,17 @@ export {
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
+  doctor = {},
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
   };
   const check = reads ? { pathOf: reads.pathOf, roots: () => [...Object.values(dirs), path.join(dataDir, 'store'), ...reads.roots()] } : null;
+  // Whether the tools ingest needs are here, as `cut0 doctor` finds them for the way cut0 was started.
+  const needs = createNeeds({ options: doctor.options ?? (() => ({ dataDir, ...(keyDir ? { keyDir } : {}) })), deps: doctor.deps, extractor, log });
   const ctx = createIngestContext({ store, extractor, dataDir, keyDir, dirs, log, remuxHevc, fcpWait, reads });
+  // Why a step failed, with the file it read looked at.
+  ctx.explain = (e, job) => explain(e, { needs, file: job?.file ?? ctx.fileOf(job) });
   const frames = createFrameLookup({ store, extractor, dataDir, sourceOf: ctx.sourceOf, log, check });
   const changedWhileMeasured = new Set();
 
@@ -81,6 +89,7 @@ export function createIngest({
     resources,
     pools,
     changedWhileMeasured,
+    explain: ctx.explain,
     queueSpeechWithSegment: ctx.queueSpeechWithSegment,
   });
 
@@ -88,6 +97,24 @@ export function createIngest({
     wakeAll,
     trackLayerRun: scheduler.trackLayerRun,
   });
+
+  const folder = (project, at, { reference = false, skip = [], derived = false } = {}) => {
+    const job = store.enqueueJob({ project, ref: at, kind: 'scan', data: { folder: at, reference, skip, derived } });
+    wakeAll();
+    return job;
+  };
+  const tryAgain = createTryAgain({ store, needs, extractor, retryFailed: backfills.retryFailed, handledBy, rescan: (project, scan) => folder(project, scan.ref, scan.data) });
+  // Looks at the tools when something failed for one, so that what is said of it is true now.
+  const look = async (project = null) => { if (waitsOnTool(store, project)) await needs.look(); };
+  // At a start: what failed for a tool that is here now is said, not started.
+  const sayReady = async () => {
+    if (!waitsOnTool(store)) return;
+    await needs.look();
+    for (const p of store.listProjects()) {
+      const ready = problemsOf(store, p.id, { needs }).filter((x) => x.ready);
+      if (ready.length) log(`${p.id}: ${ready.map(problemSaid).join(' ')} Nothing was started: in Settings, Footage, press Return on the folder, or run: node bin/cut0.mjs ingest --project ${p.id} --retry-failed`);
+    }
+  };
 
   return {
     dirs,
@@ -109,16 +136,13 @@ export function createIngest({
       const mh = backfills.remeasureHeard();
       if (mh) log(`queued the music analysis of ${mh} songs measured with other ranges silent than are held now`);
       scheduler.startLoops();
+      sayReady().catch((e) => log(`what can be tried again could not be looked up: ${e.message}`));
     },
     kick() { wakeAll(); },
     running: scheduler.running,
     idle: scheduler.idle,
     stop: scheduler.stop,
-    folder(project, folder, { reference = false, skip = [], derived = false } = {}) {
-      const job = store.enqueueJob({ project, ref: folder, kind: 'scan', data: { folder, reference, skip, derived } });
-      wakeAll();
-      return job;
-    },
+    folder,
     queuePostMedia(post) {
       for (const m of post.media) {
         if (m.status === 'pending' || m.poster_status === 'pending') store.enqueueJob({ project: post.project, ref: post.id, kind: 'post-media', data: { n: m.n } });
@@ -126,6 +150,12 @@ export function createIngest({
       wakeAll();
     },
     retryFailed: backfills.retryFailed,
+    // What failed, why and what puts it right (again.mjs): look() first, then problems().
+    needs,
+    look,
+    waitsOnTool: (project) => waitsOnTool(store, project),
+    problems: (project, opts = {}) => problemsOf(store, project, { needs, ...opts }),
+    tryAgain,
     remake(kind, project, ref, data = {}) {
       if (kind === 'meta' && !ctx.canMeta(project, store.getAsset(ref))) return;
       const job = kind === 'speech' ? ctx.queueSpeechWithSegment(project, ref) : store.enqueueJob({ project, ref, kind, data });

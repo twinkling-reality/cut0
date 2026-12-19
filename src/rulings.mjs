@@ -8,6 +8,7 @@
 //     standing no the owner gives again on the same subject (subjectOf);
 //   - a version the no turned down: versions of a scene compared (branches), or an option of a
 //     decision that is a version (the option's branch, or a branch that answers the option). The
+//     export breaks the no when it plays what that version played when he said it (samePlay).
 // A no in words alone, a kind of item in words, or an option's media alone names nothing an export
 // can be tested against: it stays with the agent as text (brief, the plan prompt).
 //
@@ -16,6 +17,7 @@
 import { readTime, gridOf, snap } from './records.mjs';
 import { layout, mediaGrid } from './fcpxml.mjs';
 import { Q, readTv, isOnGrid, seconds, frameAtOrBefore, onGrid } from './time.mjs';
+import { ruledWhen, versionShotsOf } from './version-shots.mjs';
 
 const RULING_ID = /\bt[1-9]\d{0,11}\b/g;
 const ASSET_IN_TEXT = /\ba[0-9a-f]{16}\b/g;
@@ -134,6 +136,7 @@ const RULING_KINDS = new Set(['pick', 'rejection', 'delegation']);
 
 export function createRulings({ store, checks }) {
   const db = store.db;
+  const shots = versionShotsOf(store);
   const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
   const q = {
     eventHash: db.prepare('SELECT hash FROM events WHERE id = ?'),
@@ -163,9 +166,16 @@ export function createRulings({ store, checks }) {
     }
   }
 
-  function versionOfIn(id, S) {
-    const raw = S.versions.ranges.get(id);
+  // A version the owner turned down, as it played when he did: one whose file was saved again since is
+  // no longer that cut, and neither is one whose Final Cut project was changed since, which is left out.
+  function versionOfIn(id, S, n) {
+    const when = ruledWhen({ id: n.id, voice: n.author, said_at: n.data?.said_at ?? null });
+    const raw = shots.played(id, when)?.ranges ?? S.versions.ranges.get(id);
     if (!raw?.length) return null;
+    if (raw.some((r) => S.asset(r.asset)?.type === 'sequence')) {
+      S.library = true;
+      if (shots.changedSince(id, when)) return null;
+    }
     const ranges = [];
     for (const r of raw) {
       const out = r.out ?? S.asset(r.asset)?.duration ?? null;
@@ -238,7 +248,7 @@ export function createRulings({ store, checks }) {
       set.add(r.id);
     }
     for (const vid of turnedDownIn(data, S)) {
-      const v = versionOfIn(vid, S);
+      const v = versionOfIn(vid, S, n);
       if (v) attachVersion(S, n, v);
     }
     return n;
@@ -298,6 +308,8 @@ export function createRulings({ store, checks }) {
       byDecision: new Map(),
       byBranchScene: new Map(),
       versions: { ranges, answers },
+      // Whether a version he turned down plays a Final Cut project: a new read of the library then counts.
+      library: false,
       decisions,
       asset,
       held,
@@ -371,7 +383,7 @@ export function createRulings({ store, checks }) {
     const delta = q.eventsAfter.all(S.headId);
     let needRebuild = false;
     for (const ev of delta) {
-      if (REBUILD_KINDS.has(ev.kind)) { needRebuild = true; break; }
+      if (REBUILD_KINDS.has(ev.kind) || (S.library && ev.kind === 'observation' && ev.project === project && ev.payload.includes('"fcp.sequence"'))) { needRebuild = true; break; }
       if (ev.kind === 'branch' && ev.project === project) {
         const p = json(ev.payload);
         S.versions.ranges.set(ev.ref, p.ranges ?? []);
@@ -385,7 +397,7 @@ export function createRulings({ store, checks }) {
             for (const nid of affected) {
               const n = S.noes.get(nid);
               if (n && (n.data.rejected ?? []).some((r) => r.option === p.option.option) && !n.versions.some((v) => v.id === ev.ref)) {
-                const v = versionOfIn(ev.ref, S);
+                const v = versionOfIn(ev.ref, S, n);
                 if (v) attachVersion(S, n, v);
               }
             }

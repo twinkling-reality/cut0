@@ -1,0 +1,504 @@
+// What a version plays: the one answer every read asks, so no two reads of one version differ.
+//
+// Most versions hold their ranges in their own record and play them for good. Two kinds go on
+// changing after the record is written, and it is never written again:
+//   - a version followed from a work folder plays what its file gives now. The log already holds
+//     each state of the file that changed, as an observation (work-folders/follower.mjs), and
+//     nothing for a save that changed nothing. No record is added here: the newest of those states
+//     is what the version plays, and the one that held at an earlier event is what it played then.
+//   - a version of a Final Cut project plays the newest read of that project, from start to end.
+//
+// What the owner said about a version belongs to what it played when he said it. changedSince says
+// whether it plays something else now, by what is played alone: clips, ranges, places, how a shot
+// is shown, titles and rendered pieces. Other words in the file (a reason, a line) change nothing
+// here, and a file put back to the shots he judged is no longer changed.
+//
+// Everything is read from the log, and kept in memory until the log moves on.
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { Refusal } from './refusal.mjs';
+import { parseSubject, rangeUri, readTime, round6 } from './records.mjs';
+import { finalCut } from './scene-tree.mjs';
+import { copyIndexOf } from './copies.mjs';
+import { stemOf } from './work-folders/version-file.mjs';
+import { SHOWN } from './work-folders/changes.mjs';
+
+// The observation that holds a state of a version file.
+export const FILE_STATE = 'work_folder.version';
+// A shot may name its clip by the start of the clip's id: its first 8 characters, or more of it.
+const ID_LEAD = 8;
+const ID_START = /^a[0-9a-f]{7,16}$/i;
+const LENGTHS_LINE = 'the places of its shots (rec) and their source ranges (in and out) differ in length, and the file does not say which part of a source range plays';
+const BRANCH = /^b\d+$/;
+const ASSET_KINDS = new Set(['asset', 'asset-path', 'asset-media', 'asset-hash']);
+// How deep a project inside a project is looked into, how many heads are remembered to go back to
+// after a write that was undone, and how many earlier states and timelines are kept in memory.
+const MOST_NESTED = 4;
+const HEADS = 32;
+const MOST_KEPT = 400;
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 24);
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+// Whether a shot has a length: an unusable one may carry no in and out.
+const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
+
+// What a state of a file plays, in one text: the same text, the same cut. A shot that names no
+const playKey = (v) => sha(JSON.stringify([
+  v.fps ?? null, v.titles ?? null, v.pieces ?? null,
+  (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => s[k] ?? null)]),
+]));
+
+// When something was said: the event that holds it, and the time it was said when a relay wrote it
+// down later than that.
+export const saidWhen = (event, saidAt = null) => ({ event: Number(event), time: typeof saidAt === 'string' ? saidAt : null });
+// The same for a ruling, as the store gives it.
+export const ruledWhen = (p) => saidWhen(p.id.slice(1), p.voice === 'relayed' ? p.said_at : null);
+// The words beside a verdict, a pick or a no on a version that plays something else now: { at, line },
+// or null. sinceFor says them to the owner as his own.
+const HIS = 'changed since the owner said this';
+export const sinceSaid = (since, by = 'owner') => (since ? { at: since.at, line: by === 'owner' ? HIS : 'changed since this was said' } : null);
+export const sinceFor = (x, reader) => (x && reader?.owner && x.line === HIS ? { ...x, line: 'changed since you said this' } : x ?? null);
+
+const memo = new WeakMap();
+// One for each store: the store's own reads, the work folders and the keeps share it. A read may hand
+// in a store made from another one, with its own assets kept in hand: it asks the store under it.
+export function versionShotsOf(given) {
+  let store = given;
+  for (let p = Object.getPrototypeOf(store); p?.db; p = Object.getPrototypeOf(p)) store = p;
+  let v = memo.get(store);
+  if (!v) { v = createVersionShots(store); memo.set(store, v); }
+  return v;
+}
+
+function createVersionShots(store) {
+  const db = store.db;
+  const q = {
+    hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
+    projects: db.prepare('SELECT id FROM projects'),
+    states: db.prepare('SELECT event, rowid AS at FROM observations WHERE project = ? AND name = ? AND asset IS NULL AND in_s IS NULL AND event > ?'),
+    state: db.prepare('SELECT event, time, project, value FROM observations WHERE rowid = ?'),
+    since: db.prepare(`SELECT id, kind, CASE WHEN kind = 'observation' THEN json_extract(payload, '$.name') END AS name FROM events WHERE id > ? ORDER BY id`),
+    event: db.prepare('SELECT time, project, payload FROM events WHERE id = ?'),
+    payload: db.prepare('SELECT project, data FROM branches WHERE id = ?'),
+    answers: db.prepare("SELECT id, scene, label, data FROM branches WHERE project = ? ORDER BY event"),
+    paths: db.prepare("SELECT p.path AS path, p.asset AS asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type IN ('video', 'image', 'audio')"),
+    type: db.prepare('SELECT type FROM assets WHERE id = ?'),
+    newestProject: db.prepare("SELECT max(event) AS e FROM observations WHERE project = ? AND name = 'fcp.sequence'"),
+    runAt: db.prepare(`SELECT o.run AS run, o.event AS event, o.time AS time, json_extract(o.value, '$.saved') AS saved, e.actor_version AS actor_version FROM observations o JOIN events e ON e.id = o.event
+      WHERE o.project = ? AND o.asset = ? AND o.name = 'fcp.sequence' AND o.event <= ? ORDER BY o.event DESC LIMIT 1`),
+    runs: db.prepare("SELECT run, event, time, value FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence' AND event <= ? AND event > ? ORDER BY event DESC"),
+    // A run's own rows come after the event that started it, which is its number.
+    ends: db.prepare("SELECT t_out, value FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.placement' AND event > ? AND run = ? AND t_out IS NOT NULL ORDER BY out_s DESC"),
+    placed: db.prepare("SELECT name, t_in, t_out, in_s, out_s, value FROM observations WHERE project = ? AND asset = ? AND name IN ('fcp.placement', 'fcp.title') AND event > ? AND run = ? ORDER BY event"),
+  };
+
+  // ---------- the states of every followed file ----------
+
+  // The newest state of each version, by its id: { ...what the file says, project, time, first, born,
+  // event, turned, revisions }. born: the event that first held the version, which says which of two
+  // was read first. event: the one that holds its state now; turned: the one that last changed what
+  // the file says.
+  const versions = new Map();
+  // By the version's id: rows ({ event, time, cut }), one for each time it came to play something
+  // else, and the number (cut) of each thing it has played.
+  const pasts = new Map();
+  const byBranch = new Map();
+  let revision = 0;
+  // What the log held when it was last read here, newest last.
+  let heads = [];
+  // Moves when a clip or a path was written (assets), when that or anything read from a clip was
+  // (clips: which clip is a copy of which hangs on it), when a library was read, and when a version
+  const marks = { assets: 0, clips: 0, library: 0, branches: 0 };
+
+  const moveAll = () => { for (const k of Object.keys(marks)) marks[k]++; };
+
+  function take(row) {
+    const v = parse(row.value);
+    if (!v || typeof v.id !== 'string') return;
+    const prev = versions.get(v.id);
+    const past = pasts.get(v.id) ?? { rows: [], cuts: new Map(), next: 0 };
+    pasts.set(v.id, past);
+    // A file read again by a newer reader says more than it did and plays what it played.
+    const key = playKey(v);
+    const same = prev && prev.hash === v.hash;
+    const cut = same ? past.rows.at(-1).cut : past.cuts.get(key) ?? past.next++;
+    if (!past.cuts.has(key)) past.cuts.set(key, cut);
+    if (past.rows.at(-1)?.cut !== cut) past.rows.push({ event: row.event, time: row.time, cut });
+    versions.set(v.id, { ...v, project: row.project, time: row.time, first: prev?.first ?? row.time, born: prev?.born ?? row.event, event: row.event, turned: same ? prev.turned : row.event, revisions: (prev?.revisions ?? 0) + 1 });
+    if (v.branch) byBranch.set(v.branch, v.id);
+    revision++;
+  }
+  function takeSince(event) {
+    const rows = q.projects.all().flatMap((p) => q.states.all(p.id, FILE_STATE, event)).sort((a, b) => a.event - b.event);
+    for (const r of rows) take(q.state.get(r.at));
+    return rows.at(-1)?.event ?? event;
+  }
+  // Reads what the log has gained. A write that was undone leaves heads that are no longer in it:
+  // they are dropped, and with a state taken after the last good one everything is read again.
+  let taken = 0;
+  function sync() {
+    const head = store.head();
+    if (heads.length && heads.at(-1).hash === head.hash) return;
+    while (heads.length && q.hash.get(heads.at(-1).id)?.hash !== heads.at(-1).hash) { heads.pop(); moveAll(); }
+    const from = heads.at(-1)?.id ?? 0;
+    if (taken > from) { versions.clear(); pasts.clear(); byBranch.clear(); revision++; taken = 0; }
+    if (!from) { moveAll(); taken = takeSince(taken); } else {
+      let states = taken === 0;
+      for (const e of q.since.all(from)) {
+        if (e.kind === 'observation') {
+          if (e.name === FILE_STATE) states = true;
+          else if (String(e.name).startsWith('fcp.')) marks.library++;
+          else marks.clips++;
+        } else if (ASSET_KINDS.has(e.kind)) { marks.assets++; marks.clips++; }
+        else if (e.kind === 'branch') marks.branches++;
+      }
+      if (states) taken = takeSince(taken);
+    }
+    heads = [...heads.slice(1 - HEADS), head];
+  }
+
+  // ---------- the clip a file's shot names, and where rec places it ----------
+
+  // The clips of a project by file name, read once for each state of its clips.
+  let names = { mark: -1, projects: new Map() };
+  function clipsOf(project) {
+    sync();
+    if (names.mark !== marks.clips) names = { mark: marks.clips, projects: new Map() };
+    if (!names.projects.has(project)) {
+      const canon = copyIndexOf(store, project).canonicalOf;
+      const byPath = new Map();
+      const byBase = new Map();
+      const byStem = new Map();
+      const byId = new Map();
+      const add = (map, key, asset) => map.set(key, (map.get(key) ?? new Set()).add(asset));
+      for (const r of q.paths.all(project)) {
+        const asset = canon.get(r.asset) ?? r.asset;
+        byPath.set(r.path, asset);
+        const base = path.basename(r.path).toLowerCase();
+        add(byBase, base, asset);
+        add(byStem, stemOf(base), asset);
+        const id = String(r.asset).toLowerCase();
+        const list = byId.get(id.slice(0, ID_LEAD)) ?? [];
+        if (!list.some((x) => x.id === id)) byId.set(id.slice(0, ID_LEAD), [...list, { id, asset }]);
+      }
+      names.projects.set(project, { byPath, byBase, byStem, byId, starts: new Map() });
+    }
+    return names.projects.get(project);
+  }
+  // The clip a shot names: { asset }, or { more: true } when more than one clip answers to it, or
+  // {} when none does. First by the start of a clip's id (its first 8 characters or more): exactly
+  // one clip must start so, and with two or more none is picked. Then by its path, else its file
+  // name, else (when it gives no extension) its name without one; a name two different clips carry
+  function clipMatch(project, media) {
+    const { byPath, byBase, byStem, byId, starts } = clipsOf(project);
+    if (ID_START.test(media)) {
+      const start = media.toLowerCase();
+      const hits = new Set((byId.get(start.slice(0, ID_LEAD)) ?? []).filter((x) => x.id.startsWith(start)).map((x) => x.asset));
+      if (hits.size === 1) return { asset: [...hits][0] };
+      if (hits.size > 1) return { more: true };
+    }
+    if (byPath.has(media)) return { asset: byPath.get(media) };
+    const base = path.basename(media).toLowerCase();
+    const sets = [byBase.get(base), ...(path.extname(base) ? [] : [byStem.get(base)])].filter((s) => s?.size);
+    for (const set of sets) if (set.size === 1) return { asset: [...set][0] };
+    if (sets.length) return { more: true };
+    if (base.length < ID_LEAD) return {};
+    if (!starts.has(base)) {
+      const hits = new Set();
+      for (const [name, set] of byBase) if (name.startsWith(base)) for (const a of set) hits.add(a);
+      starts.set(base, hits.size === 1 ? { asset: [...hits][0] } : hits.size ? { more: true } : {});
+    }
+    return starts.get(base);
+  }
+  const clipOf = (project, media) => clipMatch(project, media).asset ?? null;
+  const matched = (v) => v.shots.map((s) => (s.asset || !s.media ? s : { ...s, asset: clipOf(v.project, s.media) }));
+
+  // The Final Cut projects of a project, listed once for each library read (listing them reads
+  // every one of them).
+  const ties = new Map();
+  function projectsOf(project) {
+    const at = q.newestProject.get(project)?.e ?? 0;
+    if (ties.get(project)?.at !== at) {
+      let read = [];
+      try { read = at ? finalCut(store, project).projects() : []; } catch (e) { if (!(e instanceof Refusal)) throw e; }
+      ties.set(project, { at, read });
+    }
+    return ties.get(project).read;
+  }
+  // The frame rate a version's rec frames count in: the file's own fps; else the project's own
+  // from its Final Cut read (the rate of the Final Cut project the version is tied to, else the
+  // one rate every project of the library has); else none. Never a number of cut0's own.
+  function rateFor(project, fileFps, sequence) {
+    if (fileFps) return { fps: fileFps, from: 'file' };
+    const list = projectsOf(project);
+    const numOf = (r) => { const n = readTime(r)?.toNumber() ?? null; return n && n > 0 ? n : null; };
+    const tied = sequence ? numOf(list.find((x) => x.sequence === sequence)?.rate) : null;
+    if (tied) return { fps: tied, from: 'final cut' };
+    const rates = new Set(list.map((x) => x.rate).filter(Boolean));
+    const one = rates.size === 1 ? numOf([...rates][0]) : null;
+    return one ? { fps: one, from: 'final cut' } : null;
+  }
+  // Where a version's shots lie in its part, from their rec frames: { placed: true, fps, from,
+  // first, last (frames from the part's start), line } or { placed: false, line }, where line says
+  // in plain words why rec was not used, or what is odd in it; null when there is nothing to say.
+  function placeOf(project, shots, fileFps, sequence) {
+    const lacking = shots.findIndex((s) => !s.rec);
+    if (shots.every((s) => !s.rec)) return { placed: false, line: null };
+    if (lacking >= 0) return { placed: false, line: `shot ${lacking + 1} gives no rec that can be read, so the shots are placed by their in and out` };
+    const rate = rateFor(project, fileFps, sequence);
+    if (!rate) {
+      const several = new Set(projectsOf(project).map((x) => x.rate).filter(Boolean)).size > 1;
+      return { placed: false, line: `the file gives no fps and ${several ? "this project's Final Cut projects do not share one frame rate" : 'this project has no frame rate of its own from Final Cut'}, so the shots are placed by their in and out` };
+    }
+    const odd = shots.findIndex((s, i) => i > 0 && s.rec[0] !== shots[i - 1].rec[1]);
+    return {
+      placed: true, fps: rate.fps, from: rate.from, first: shots[0].rec[0], last: shots.reduce((m, s) => Math.max(m, s.rec[1]), 0),
+      line: odd < 0 ? null : `shots ${odd} and ${odd + 1} ${shots[odd].rec[0] > shots[odd - 1].rec[1] ? 'leave a gap' : 'overlap'} in the file's rec frames`,
+    };
+  }
+
+  // A state of a file as a cut of cut0's own clips: { ranges, duration_s, refused }. The ranges are
+  // what plays when cut0 has every clip and each source range is as long as the shot's place; else
+  // there are none, duration_s is the length the file gives, and refused says in plain words what
+  function cutOf(state) {
+    const shots = matched(state);
+    const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
+    const total = place.placed ? round6((place.last - place.first) / place.fps)
+      : shots.length && shots.every(timed) ? round6(shots.reduce((n, s) => n + (s.out - s.in), 0)) : null;
+    const none = (refused = null) => ({ ranges: [], duration_s: total, refused });
+    if (!shots.length || !shots.every((s) => s.asset && !s.unusable)) return none();
+    // A source range longer or shorter than the shot's place is not a cut cut0 can play: which
+    // part of it plays is not said.
+    if (place.placed && !shots.every((s) => !timed(s) || Math.abs((s.rec[1] - s.rec[0]) / place.fps - (s.out - s.in)) <= 1 / place.fps + 1e-6)) return none(LENGTHS_LINE);
+    try {
+      const getAsset = (id) => (store.inProject(state.project, id) ? store.getAsset(id) : null);
+      const ranges = shots.map((s, i) => {
+        const r = parseSubject({ asset: s.asset, in: s.in, out: s.out }, { project: state.project, getAsset }, `ranges[${i}]`);
+        return { uri: r.subject, asset: r.about.asset, in: r.about.in, out: r.about.out };
+      });
+      return { ranges, duration_s: round6(ranges.reduce((n, r) => n + (r.in !== null && r.out !== null ? readTime(r.out).toNumber() - readTime(r.in).toNumber() : 0), 0)), refused: null };
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      return none(e.problems.map((p) => p.fix).join(' ').slice(0, 600));
+    }
+  }
+
+  // ---------- what a version plays now, and what it played then ----------
+
+  const keepIn = (map, key, value) => { if (map.size >= MOST_KEPT) map.clear(); map.set(key, value); return value; };
+  // By the event that holds the state. A clip read while the version stands still names the same
+  // clips: the cut is worked out again only when they, a clip itself or a library changed.
+  const cuts = new Map();
+  function cutAt(state) {
+    const hit = cuts.get(state.event);
+    if (hit && hit.clips === marks.clips && hit.library === marks.library) return hit.cut;
+    const shots = matched(state);
+    const ids = shots.map((s) => s.asset ?? '').join();
+    if (hit && hit.assets === marks.assets && hit.library === marks.library && hit.ids === ids) { hit.clips = marks.clips; return hit.cut; }
+    if (cuts.size > versions.size + MOST_KEPT) cuts.clear();
+    const cut = cutOf({ ...state, shots });
+    cuts.set(state.event, { ...marks, ids, cut });
+    return cut;
+  }
+  const filed = (branch) => { sync(); const id = byBranch.get(branch); return id ? { now: versions.get(id), past: pasts.get(id) } : null; };
+  // The row that held at a moment ({ event, time }): the newest one not after it.
+  function rowAt(past, when) {
+    for (let i = past.rows.length - 1; i >= 0; i--) {
+      const r = past.rows[i];
+      if (r.event <= when.event && (!when.time || r.time <= when.time)) return r;
+    }
+    return past.rows[0];
+  }
+  const earlier = new Map();
+  function stateAt(row) {
+    const hit = earlier.get(row.event);
+    if (hit) return hit;
+    const ev = q.event.get(row.event);
+    return keepIn(earlier, row.event, { ...parse(ev.payload).value, project: ev.project, time: ev.time, event: row.event });
+  }
+
+  const numRun = (run) => Number(String(run).slice(1)) || 0;
+  // Where the last item of a project's own line ends in one read, as an exact time, or null.
+  const ends = new Map();
+  function endOf(project, sequence, run) {
+    const k = `${project}\0${sequence}\0${run}`;
+    if (ends.has(k)) return ends.get(k);
+    let end = null;
+    for (const r of q.ends.iterate(project, sequence, numRun(run), run)) {
+      const v = parse(r.value) ?? {};
+      if ((v.connected_to ?? null) === null && v.kind !== 'transition') { end = r.t_out; break; }
+    }
+    return keepIn(ends, k, end);
+  }
+  // A Final Cut project from start to end, as it was last read; null when no read has it.
+  const lengths = new Map();
+  function wholeProject(project, sequence) {
+    sync();
+    const k = `${project}\0${sequence}`;
+    if (lengths.get(k)?.mark !== marks.library) {
+      const at = q.runAt.get(project, sequence, Number.MAX_SAFE_INTEGER);
+      const out = at ? endOf(project, sequence, at.run) : null;
+      const uri = out ? rangeUri(sequence, '0', readTime(out).toString()) : `cut0://asset/${sequence}`;
+      keepIn(lengths, k, { mark: marks.library, cut: !at ? null : {
+        ranges: [{ uri, asset: sequence, in: out ? '0' : null, out: out ? readTime(out).toString() : null }], duration_s: out ? round6(readTime(out).toNumber()) : 0,
+      } });
+    }
+    return lengths.get(k).cut;
+  }
+
+  // What a version plays now: { ranges, duration_s }, or null when its own record says it for good.
+  // record: what the record of the version holds (its ranges, and its Final Cut project).
+  function playing(branch, project, record) {
+    if (record.sequence) return wholeProject(project, record.sequence);
+    const f = filed(branch);
+    return f ? cutAt(f.now) : null;
+  }
+  // What it played at a moment ({ event, time }), the same way. A version of a Final Cut project
+  // plays the project as the owner keeps it, so it is followed there too; changedSince says it moved.
+  function played(branch, when) {
+    const row = q.payload.get(branch);
+    if (!row) return null;
+    const f = JSON.parse(row.data).sequence ? null : filed(branch);
+    if (!f) return null;
+    const r = rowAt(f.past, when);
+    return r.cut === f.past.rows.at(-1).cut ? cutAt(f.now) : cutAt(stateAt(r));
+  }
+  // The event by which what a version plays at a moment is pinned (now, with no moment given): the
+  // first that held it, so one cut has one pin however often its file came back to it. Null for a
+  // version that is not followed.
+  function pinOf(branch, when = null) {
+    const f = filed(branch);
+    if (!f) return null;
+    const { cut } = when ? rowAt(f.past, when) : f.past.rows.at(-1);
+    return f.past.rows.find((r) => r.cut === cut).event;
+  }
+
+  // The version that answers an option of a decision: the one the option names, else the newest one
+  // that names the option, else the version whose id or (one alone, on the same scene) name it has.
+  let answers = { mark: -1, projects: new Map() };
+  function branchOfOption(project, decision, scene, option) {
+    if (!option) return null;
+    if (option.branch) return option.branch;
+    sync();
+    if (answers.mark !== marks.branches) answers = { mark: marks.branches, projects: new Map() };
+    if (!answers.projects.has(project)) {
+      const list = { ids: new Set(), options: new Map(), names: new Map() };
+      for (const r of q.answers.all(project)) {
+        list.ids.add(r.id);
+        const o = parse(r.data)?.option;
+        if (o) list.options.set(`${o.decision}/${o.option}`, r.id);
+        const k = `${r.scene}\0${String(r.label).trim().toLowerCase()}`;
+        list.names.set(k, [...(list.names.get(k) ?? []), r.id]);
+      }
+      answers.projects.set(project, list);
+    }
+    const { ids, options, names } = answers.projects.get(project);
+    const hit = options.get(`${decision}/${option.id}`);
+    if (hit || option.version || option.media?.length) return hit ?? null;
+    if (BRANCH.test(option.id)) return ids.has(option.id) ? option.id : null;
+    const named = scene && typeof option.label === 'string' ? names.get(`${scene}\0${option.label.trim().toLowerCase()}`) ?? [] : [];
+    return named.length === 1 ? named[0] : null;
+  }
+
+  // The shots a followed version's file gave at a moment, matched to cut0's clips, or null.
+  function filedAt(branch, when) {
+    const f = filed(branch);
+    if (!f) return null;
+    const r = rowAt(f.past, when);
+    return matched(r.cut === f.past.rows.at(-1).cut ? f.now : stateAt(r));
+  }
+
+  // What the file of a followed version gave at an event and each time it came to play something else
+  // since, newest first and no more than most of them; nothing for any other version.
+  function pastShots(branch, event, most) {
+    const f = filed(branch);
+    if (!f) return [];
+    const first = rowAt(f.past, { event });
+    const rows = [first, ...f.past.rows.filter((r) => r.event > first.event).slice(-(most - 1))];
+    return rows.map((r) => matched(stateAt(r))).reverse();
+  }
+
+  // One timeline in one read, in what it plays, whole or a range of it: { mark, refs }, a mark of each
+  // item's place, its pieces and their ranges, its own sound where that is cut apart and the words of
+  // a title, and the projects inside it. A read is never written again, so neither is its mark.
+  const timelines = new Map();
+  function timeline(project, sequence, run, [from, to]) {
+    const k = `${project}\0${sequence}\0${run}\0${from}\0${to}`;
+    const hit = timelines.get(k);
+    if (hit) return hit;
+    const refs = new Set();
+    const says = [];
+    for (const r of q.placed.all(project, sequence, numRun(run), run)) {
+      if (from !== null && r.in_s !== null && !(r.in_s < to - 1e-6 && r.out_s > from + 1e-6)) continue;
+      const v = parse(r.value) ?? {};
+      if (typeof v.ref_sequence === 'string') refs.add(v.ref_sequence);
+      says.push(r.name === 'fcp.title' ? ['title', r.t_in, r.t_out, v.text_values ?? null]
+        : [r.t_in, r.t_out, v.kind ?? null, v.lane ?? 0, v.enabled ?? true, v.sources ?? [], v.ref_sequence ?? null, v.source_start ?? null, v.video_angle ?? null, v.audio ? [v.audio.in, v.audio.out, v.audio.sources ?? []] : null]);
+    }
+    return keepIn(timelines, k, { mark: sha(JSON.stringify(says)), refs: [...refs] });
+  }
+  function timelineMark(project, sequence, event, span = [null, null], depth = 0) {
+    const at = q.runAt.get(project, sequence, event);
+    if (!at) return null;
+    const { mark, refs } = timeline(project, sequence, at.run, span);
+    return refs.length && depth < MOST_NESTED ? sha([mark, ...refs.map((s) => timelineMark(project, s, event, undefined, depth + 1))].join('\n')) : mark;
+  }
+  // Whether two reads are of one saved state of a project, by two versions of the reader: the newer one
+  // may say more of it, and nothing in it changed.
+  const readAgain = (a, b) => a.actor_version !== b.actor_version && a.saved !== null && a.saved === b.saved;
+  // The time of the read that last changed a project after an event: the newest read whose saved
+  // time or length is not the one before it; the newest read of all when none says so.
+  function projectMoved(project, sequence, after) {
+    const rows = q.runs.all(project, sequence, Number.MAX_SAFE_INTEGER, after);
+    const before = q.runAt.get(project, sequence, after);
+    const says = (r) => { const v = parse(r.value) ?? {}; return JSON.stringify([v.saved ?? null, v.duration ?? null, endOf(project, sequence, r.run)]); };
+    const list = [...rows, ...(before ? q.runs.all(project, sequence, before.event, before.event - 1) : [])];
+    for (let i = 0; i + 1 < list.length && i < 50; i++) if (says(list[i]) !== says(list[i + 1])) return list[i];
+    return rows[0] ?? null;
+  }
+  const typeOf = new Map();
+  const isSequence = (asset) => { if (!typeOf.has(asset)) { const t = q.type.get(asset)?.type; if (!t) return false; typeOf.set(asset, t); } return typeOf.get(asset) === 'sequence'; };
+  // The Final Cut projects a version plays, whole or a range of each: [{ sequence, span }].
+  const projectsIn = (record) => (record.sequence ? [{ sequence: record.sequence }]
+    : (record.ranges ?? []).filter((r) => r?.asset && isSequence(r.asset)).map((r) => ({ sequence: r.asset, span: r.in !== null && r.out !== null && r.in !== undefined && r.out !== undefined ? [readTime(r.in).toNumber(), readTime(r.out).toNumber()] : undefined })));
+
+  // Whether a version plays something else now than at a moment ({ event, time }): { at, event } of
+  // the newest change, or null. Asked for what the owner said, so answers are kept by event.
+  let since = { key: null, at: new Map() };
+  function changedSince(branch, when) {
+    if (!when || !Number.isFinite(when.event)) return null;
+    sync();
+    const key = `${revision}\0${marks.library}`;
+    if (since.key !== key) since = { key, at: new Map() };
+    const k = `${branch}\0${when.event}\0${when.time ?? ''}`;
+    if (!since.at.has(k)) since.at.set(k, sinceOf(branch, when));
+    return since.at.get(k);
+  }
+  function sinceOf(branch, when) {
+    const row = q.payload.get(branch);
+    if (!row) return null;
+    const record = JSON.parse(row.data);
+    const found = [];
+    const f = filed(branch);
+    if (f) {
+      const last = f.past.rows.at(-1);
+      if (rowAt(f.past, when).cut !== last.cut) found.push({ at: last.time, event: last.event });
+    }
+    for (const { sequence, span } of projectsIn(record)) {
+      const was = q.runAt.get(row.project, sequence, when.event);
+      const is = q.runAt.get(row.project, sequence, Number.MAX_SAFE_INTEGER);
+      if (!was || was.run === is.run || readAgain(was, is)) continue;
+      if (timelineMark(row.project, sequence, when.event, span) === timelineMark(row.project, sequence, Number.MAX_SAFE_INTEGER, span)) continue;
+      const at = projectMoved(row.project, sequence, when.event);
+      if (at) found.push({ at: at.time, event: at.event });
+    }
+    return found.sort((a, b) => b.event - a.event)[0] ?? null;
+  }
+
+  return {
+    sync, versions, revision: () => revision,
+    clipMatch, clipOf, matched, projectsOf, rateFor, placeOf, cutOf,
+    refusedOf: (state) => cutAt(state).refused,
+    playing, played, pinOf, filedAt, pastShots, changedSince, branchOfOption,
+  };
+}

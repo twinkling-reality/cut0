@@ -13,6 +13,7 @@ import { Refusal } from './refusal.mjs';
 import { holdFolder, LOCK_FILE, NOTE } from './folder-lock.mjs';
 import { startDaemon } from './daemon.mjs';
 import { probePort, whichOn } from './doctor-probes.mjs';
+import { needSaid } from './needs.mjs';
 import { extractorActor } from './store.mjs';
 import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from './fcp/connector.mjs';
 
@@ -161,7 +162,7 @@ export async function createDemo(opts = {}) {
   // Looked for before any folder is made, so a demo that cannot be made leaves nothing behind.
   const which = opts.which ?? whichOn;
   if (!(await which('ffmpeg')) || !(await which('ffprobe'))) {
-    throw new Refusal({ field: 'ffmpeg', fix: 'ffmpeg and ffprobe make the example film, and they are not on your PATH: brew install ffmpeg, then run this again.' }, 409);
+    throw new Refusal({ field: 'ffmpeg', fix: `ffmpeg and ffprobe make the example film, and they are not on your PATH: ${needSaid('ffmpeg').fix}, then run this again.` }, 409);
   }
 
   let dataDir;

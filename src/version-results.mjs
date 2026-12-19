@@ -6,6 +6,15 @@
 // and the other measures over the version's shots as ranges (learning.mjs run, as propose does).
 // The result is one event version_result (by the daemon, version-results-store.mjs) for that state
 // of the version: for each rule its check id, measure, level, how many breaks and at which shots.
+// The state is a fingerprint of what the version plays now (version-shots.mjs): its ranges, the
+// length of each asset they name, for a Final Cut project its newest timeline, and for a version
+// followed from a work folder the shots its file gives. A file saved again with other shots is
+// another state of its version and is measured again, by every rule. The shots the owner keeps and
+// the parts he locked are measured the same way (keeps.mjs): one rule entry each, with what the
+// version breaks of it. The same state measured again writes nothing. A version no rule reaches gets
+// a record with zero rules, so "not measured" (no record) and "nothing to measure" (rule_count 0)
+// differ. A rule accepted later does not rewrite old results: the next state of a version is
+// measured against it.
 //
 // Findings are advisory: they ride back as warnings on the call that made the version, never as
 // a refusal.
@@ -19,6 +28,7 @@ import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
 import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs';
 import { keepsOf } from './keeps.mjs';
+import { sinceFor, versionShotsOf } from './version-shots.mjs';
 import { reaches } from './levels.mjs';
 import { FILM } from './scenes.mjs';
 
@@ -52,13 +62,14 @@ export function createVersionResults({ store }) {
     timelineRun: db.prepare("SELECT run FROM observations WHERE project = ? AND asset = ? AND name = 'fcp.sequence' ORDER BY event DESC LIMIT 1"),
     timeline: db.prepare("SELECT t_in, t_out, value FROM observations WHERE project = ? AND asset = ? AND run = ? AND name = 'fcp.placement' ORDER BY event"),
   };
+  const plays = versionShotsOf(store);
   const outOf = (row) => ({ id: row.id, measured_at: row.time, ...parse(row.data) });
 
   // The fingerprint of what a version plays, read from records alone (no layout): its ranges, each
   // named asset's length, and each Final Cut project's newest timeline.
   function stateOf(project, branch) {
-    const row = q.branch.get(branch);
-    const ranges = parse(row?.data)?.ranges ?? [];
+    const record = parse(q.branch.get(branch)?.data) ?? {};
+    const ranges = plays.playing(branch, project, record)?.ranges ?? record.ranges ?? [];
     const parts = [JSON.stringify(ranges)];
     for (const a of [...new Set(ranges.map((r) => r?.asset).filter((x) => typeof x === 'string'))].sort()) {
       const d = store.getAsset(a);
@@ -82,15 +93,13 @@ export function createVersionResults({ store }) {
     const other = standing.filter((c) => !MEASURES[c.measure]?.taste);
     const rules = keeps.rulesFor(project, branch);
     let shots = null;
-    const again = standing.length ? keeps.savedAgain(project, branch) : null;
-    if (again) shots = again.map((s, i) => ({ index: i + 1, clip: typeof s.in === 'number' && typeof s.out === 'number' ? s.asset : null, source_in_s: s.in, source_out_s: s.out }));
-    else if (standing.length) {
+    if (standing.length) {
       // A version cut0 has no clips to lay out for (a followed file that names a piece cut0 does not
       // have) is still measured against what the owner keeps, which its file alone answers.
       try { shots = shotsOfVersion(store, project, branch, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld); } catch (e) { if (!(e instanceof Refusal)) throw e; if (!rules.length) return null; }
     }
-    const unread = again ? taste.length : standing.length && !shots ? standing.length : 0;
-    if (taste.length && shots && !again) {
+    const unread = standing.length && !shots ? standing.length : 0;
+    if (taste.length && shots) {
       const t = evaluateTasteRules(store, project, branch, OWNER_READER);
       for (const r of t.rules.filter((x) => x.standing)) {
         const found = t.warnings.filter((w) => w.check === r.check);
@@ -112,7 +121,7 @@ export function createVersionResults({ store }) {
     }
     const breaks = rules.reduce((n, r) => n + r.breaks, 0);
     const broke = rules.filter((r) => r.breaks);
-    const left = unread ? ` ${plural(unread, 'rule')} could not be measured: ${again ? 'the file was saved again, and cut0 reads these in a version as it was first saved' : 'cut0 could not read its shots'}.` : '';
+    const left = unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : '';
     return {
       branch, scene: b.scene ?? FILM, state, shots: shots ? shots.length : null, version_time: b.time,
       rule_count: rules.length, breaks, rules,
@@ -146,7 +155,15 @@ export function createVersionResults({ store }) {
   const measure = (project, branch) => measureMany([{ project, branch }])[0] ?? null;
 
   function results(project, branch) { return q.ofBranch.all(project, branch).map(outOf); }
-  function latest(project, branch) { const all = results(project, branch); return all.length ? all[all.length - 1] : null; }
+  // The record of what the version plays now, or null when that was not measured yet: a file put back
+  // to what it was is judged by the record of that state, not by the newest one.
+  function latest(project, branch, all = results(project, branch)) {
+    if (!all.length) return null;
+    const record = parse(q.branch.get(branch)?.data) ?? {};
+    if (!plays.playing(branch, project, record)) return all[all.length - 1];
+    const state = stateOf(project, branch);
+    return all.findLast((r) => r.state === state) ?? null;
+  }
 
   // The warnings a reply carries for the versions it made: one for each rule a version breaks. What
   // it breaks of what the owner keeps is said as this reader may see it.
@@ -192,7 +209,15 @@ export function createVersionResults({ store }) {
   let queue = [];
   let timer = null;
   let stopped = false;
+  // The versions whose shots can change under their record and that were measured before: looked at
+  // once when the measurer starts, so a record of another state is not the last word on them.
+  let first = () => {
+    for (const r of db.prepare(`SELECT DISTINCT b.project AS project, b.id AS branch FROM branches b JOIN version_results v ON v.project = b.project AND v.branch = b.id
+      WHERE json_extract(b.data, '$.sequence') IS NOT NULL OR json_extract(b.data, '$.source.system') = 'work-folder'`).all()) queue.push(r);
+    first = null;
+  };
   function pull() {
+    first?.();
     for (;;) {
       const rows = q.since.all(cursor);
       if (!rows.length) return;
@@ -264,12 +289,15 @@ export function createVersionResults({ store }) {
         } catch (e) { if (!(e instanceof Refusal)) throw e; changed = { against: b.parent, line: e.problems?.[0]?.fix ?? 'not comparable' }; }
       }
       const all = results(project, b.id);
-      const r = all[all.length - 1] ?? null;
+      const r = latest(project, b.id, all);
       const { file: _f, ...exportShown } = b.export && typeof b.export === 'object' ? b.export : {};
       return {
         id: b.id, label: b.label, line: b.rationale ?? b.direction ?? b.label ?? null, time: b.time, date: b.date ?? null, author: b.author, parent: b.parent ?? null, state: b.state,
         changed,
-        verdict: b.verdict ? (owner ? b.verdict : { status: b.verdict.status, verified: b.verdict.verified }) : null,
+        verdict: !b.verdict ? null : {
+          ...(owner ? b.verdict : { status: b.verdict.status, verified: b.verdict.verified }),
+          ...(b.verdict.changed_since ? { changed_since: sinceFor(b.verdict.changed_since, reader) } : {}),
+        },
         export: b.export ? (owner || typeof b.export !== 'object' ? b.export : exportShown) : null,
         result: resultView(r, owner), states_measured: all.length,
       };

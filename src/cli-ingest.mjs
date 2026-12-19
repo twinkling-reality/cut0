@@ -4,7 +4,6 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { mediaType } from './ingest/common.mjs';
 import { dirRule, namesOf } from './scan-rules.mjs';
-import { whichOn } from './doctor-probes.mjs';
 
 const KINDS = { video: ['video', 'videos'], image: ['still', 'stills'], audio: ['sound file', 'sound files'] };
 const DOCTOR = 'node bin/cut0.mjs doctor lists what cut0 needs to read footage.';
@@ -53,7 +52,7 @@ export const holds = (assets) => {
 
 // Wait for the folder's scan and say what came of it: { out, err, code }. read() gives the project as
 // cut0://project/<id> does, or null when cut0 stopped answering; say gets a line when it takes long.
-export async function scanLines({ read, project, job, created = false, waitMs = 60000, sayMs = 2000, everyMs = 250, which = whichOn, say = () => {} }) {
+export async function scanLines({ read, project, job, created = false, waitMs = 60000, sayMs = 2000, everyMs = 250, say = () => {} }) {
   const until = Date.now() + waitMs;
   let sayAt = Date.now() + sayMs;
   let r;
@@ -69,15 +68,15 @@ export async function scanLines({ read, project, job, created = false, waitMs = 
     await new Promise((done) => setTimeout(done, everyMs));
   }
   const has = holds(r.project?.assets);
+  // What this folder's scan left out, why, and what fixes it, as the daemon says it (ingest/why.mjs).
   const left = r.ingest?.scans?.find((s) => s.job === job)?.line ?? null;
-  const tool = has && !left ? null : (await which('ffprobe')) ? null : 'ffprobe is not on your PATH, and cut0 reads every file with it. brew install ffmpeg, then run this again.';
-  if (!has) return { out: [], err: [`${left ?? 'None of the files in that folder could be read.'} ${tool ?? DOCTOR}`], code: 2 };
+  if (!has) return { out: [], err: [left ? `${left}${/ Fix: /.test(left) ? ' Then run this again.' : ''}` : `None of the files in that folder could be read. ${DOCTOR}`], code: 2 };
   return {
     out: [
       `${project} now holds ${has}. cut0 goes on reading them in by itself.`,
       ...(created ? [`Next, connect the chat that will cut: node bin/cut0.mjs connect --lane editor --project ${project}`] : []),
     ],
-    err: left ? [`${left}${tool ? ` ${tool}` : ''}`] : [],
+    err: left ? [left] : [],
     code: 0,
   };
 }

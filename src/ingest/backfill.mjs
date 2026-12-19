@@ -12,7 +12,7 @@ export const HANDLED = [
   { re: /not on whitelist/, kinds: ['meta'], why: 'file details skip assets with no file on this Mac' },
 ];
 
-const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
+export const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
 
 // What each kind's result feeds. After a retry these run again when they did not finish well;
 // segment always runs again, as its inputs changed.
@@ -45,10 +45,12 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   const { store, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
+  // whose reading failed for a reason cut0 kept: the owner tries those again, cut0 does not alone.
   function backfillMeta() {
     const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset
       WHERE p.path LIKE '/%' AND a.type IN ('video', 'image', 'audio')
-      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'meta' AND j.ref = p.asset AND j.project = p.project AND j.status IN ('queued', 'running'))
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'meta' AND j.ref = p.asset AND j.project = p.project AND (j.status IN ('queued', 'running')
+        OR (j.status = 'failed' AND json_extract(j.data, '$.why') IS NOT NULL)))
       AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
         AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
     if (!rows.length) return 0;
@@ -145,17 +147,19 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return n;
   }
 
-  function retryFailed(project, { all = false } = {}) {
+  // Queue a project's failed jobs again: those whose cause is now handled, all of them, or those
+  // `pick` gives a reason for (again.mjs: what was put right since). Only the newest run of a step is
+  // queued: one that has finished since is never run again.
+  function retryFailed(project, { all = false, pick = null } = {}) {
     const failed = store.listJobs({ project, status: 'failed', limit: 1e6 });
     const out = { project, all, requeued: 0, by_kind: {}, then: 0, left: {}, causes: {} };
     const picked = [];
     const metaSeen = new Map();
     for (const j of failed) {
-      const h = all ? null : handledBy(j);
-      const newest = store.jobFor(j.kind, j.ref, j.project);
-      if ((!all && !h) || newest?.id !== j.id) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
+      const why = all ? 'retried with every failed job' : pick ? pick(j) : handledBy(j)?.why;
+      if (!why || store.jobFor(j.kind, j.ref, j.project)?.id !== j.id) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
       if (j.kind === 'meta' && !canMeta(j.project, store.getAsset(j.ref), metaSeen)) { out.left[j.kind] = (out.left[j.kind] ?? 0) + 1; continue; }
-      picked.push({ job: j, why: h?.why ?? 'retried with every failed job' });
+      picked.push({ job: j, why });
     }
     store.atomic(() => {
       const queued = new Set();

@@ -13,7 +13,7 @@ import {
 
 export function createAudioHandlers(ctx) {
   const {
-    store, extractor, dirs, actor, progress, sourceOf, sourceFile, soundFor, markNoDecoder, clip,
+    store, extractor, dirs, actor, progress, failedBefore, sourceFile, soundFor, markNoDecoder, clip,
   } = ctx;
 
   async function loudness(job) {
@@ -81,11 +81,15 @@ export function createAudioHandlers(ctx) {
     const asset = store.getAsset(job.ref);
     const [gate] = store.listObservations({ project: job.project, asset: asset.id, name: 'sound.speech', full: true });
     const spans = gate?.value?.spans ?? [];
+    if (!gate) failedBefore('sound', job);
     if (!gate) return { status: 'skipped', note: 'no sound analysis to gate on' };
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     if (!spans.length) return { status: 'skipped', note: 'no speech heard by SoundAnalysis: not transcribed' };
     const v = await extractor.info();
+    // The extractor is what knows whether this Mac has SpeechTranscriber. When it could not be built
+    // or does not answer, that is the reason, not that speech is unavailable.
+    if (!v.extract) { await extractor.tool?.(); throw new Error('cut0\'s footage reader is built and does not answer'); }
     if (!v.speech_available) return { status: 'skipped', note: 'SpeechTranscriber is not available on this Mac' };
     const file = sourceFile(job.project, asset.id);
     const { index: stream, undecodable } = await soundFor(asset, file);
@@ -182,7 +186,7 @@ export function createAudioHandlers(ctx) {
     const why = (asset.duration ?? 0) > MUSIC_MAX_S ? `longer than ${MUSIC_MAX_S / 60} minutes: not analysed as a song`
       : heard.speech >= SONG_GATE && heard.music < SONG_GATE ? `SoundAnalysis heard speech in ${pct(heard.speech)} of the windows and music in ${pct(heard.music)}: not analysed as a song`
         : windows.length && heard.music < MUSIC_GATE ? `SoundAnalysis heard music in ${pct(heard.music)} of the windows: not analysed as a song` : null;
-    const file = sourceOf(job.project, asset.id);
+    const file = sourceFile(job.project, asset.id);
     let stream = null;
     if (!why) {
       const probed = await soundFor(asset, file);

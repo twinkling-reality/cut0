@@ -191,7 +191,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
 
   // ---------- the ingest job ----------
 
-  async function printsJob(job, { actor, progress }) {
+  async function printsJob(job, { actor, progress, failedBefore = null }) {
     const asset = store.getAsset(job.ref);
     if (!asset || !['video', 'image'].includes(asset.type)) return { status: 'skipped', note: 'only video and stills are printed' };
     const hold = store.heldOf(asset.id);
@@ -201,6 +201,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
       return { status: 'skipped', note: 'held by the owner: not printed' };
     }
     const input = printInput(job.project, asset, sourceOf);
+    if (!input) failedBefore?.('proxy', job);
     if (!input) return { status: 'skipped', note: 'no file on this Mac that AVFoundation or ImageIO reads, and no proxy' };
     // AVFoundation and ImageIO read the file: it passes the same format check first.
     if (input.read === 'source') await checkInput(input.file, asset.type === 'image' ? 'image' : 'video');

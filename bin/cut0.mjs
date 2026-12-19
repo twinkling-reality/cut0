@@ -65,7 +65,10 @@ const USAGE = `usage: cut0 <command> [options]
                                              connects an agent chat; --json prints the .mcp.json entry instead)
   disconnect --lane <name>                  (revokes the lane's token and prints the claude mcp remove line)
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
-             --project <id> --retry-failed [all]   (queue failed jobs again: those whose cause is now handled, or all)
+             --project <id> --retry-failed [all | <cause>]
+                                            (queue failed jobs again, finished work never: those whose cause is put
+                                             right, such as a tool that is here now; all of them; or those of one
+                                             cause, such as ffprobe, as status names it)
   status     [--project <id>]
   find       <words> [--project <id>] [--type asset|claim|observation|post|owner_words|decision|precedent|...]
              [--phrasing <text>]... [--scene <scene>] [--topics song,pace]
@@ -418,7 +421,12 @@ async function ingest(a) {
     throw new Said(`"${a.project}" cannot be a project's id: use lowercase letters, digits and dashes, for example --project my-film --title "My film".`);
   }
   const route = '/api/tools/ingest';
-  if (a['retry-failed'] !== undefined) return call(a, 'POST', route, { project: a.project, retry_failed: a['retry-failed'] === 'all' ? 'all' : true });
+  const retry = a['retry-failed'];
+  if (retry !== undefined) {
+    const { WHYS } = await import('../src/ingest/why.mjs');
+    if (retry !== true && ![...WHYS, 'all'].includes(retry)) throw new Said(`--retry-failed takes nothing after it, all, or one cause: ${WHYS.join(', ')}.`);
+    return call(a, 'POST', route, { project: a.project, retry_failed: retry });
+  }
   const { folderLine, scanLines } = await import('../src/cli-ingest.mjs');
   const names = typeof a.skip === 'string' ? a.skip.split(',').filter(Boolean) : [];
   const own = [dataOf(a), await keysOf(a)].flatMap((p) => { try { return p ? [fs.realpathSync(p)] : []; } catch { return []; } });

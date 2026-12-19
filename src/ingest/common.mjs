@@ -9,6 +9,7 @@ import { underHold } from '../holds.mjs';
 import { extractorActor, VERSION } from '../store.mjs';
 import { dirRule, namesOf } from '../scan-rules.mjs';
 import { round6 } from '../records.mjs';
+import { codeWhy, shutWhy } from './why.mjs';
 
 export const VISION_TOLERANCE = 0.5; // seconds: each sample is the nearest frame that decodes cheaply
 export const VISION_PROXY_ABOVE = 2560; // a source wider or taller than this is read from its proxy
@@ -39,17 +40,23 @@ export const mediaType = (file) => {
   return null;
 };
 
+// Camera, video, still and sound files cut0 has no reader for. A scan counts and names them, so they
+// are not taken for read in; any other file in a folder (a sidecar, a note) is no media and is not told.
+const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .vob .wmv .flv .f4v .rm .rmvb .ogv .mod .tod .dv .m2v .mka .wma .amr .ac3 .wv .ape .mp2 .au '
+  + '.cr2 .cr3 .nef .arw .raf .rw2 .orf .pef .srw .3fr .gpr .x3f .psd .exr .dpx .bmp .jxl .jp2').split(' '));
+
 // Media files under a folder: not hidden, not inside app or library bundles or the folders in skip
 // (cut0's own data and keys), never through a link. Derived folders are skipped unless derived is
 // folder that cannot be read throws, so it is never taken for an empty one; one inside it goes into
-export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [] } = {}) {
+// closed with why ({ name, why }) and is left out. Media of a kind cut0 does not read goes into unread.
+export async function listMedia(folder, { skip = [], names = [], derived = false, skipped = [], closed = [], unread = [] } = {}) {
   const out = [];
   const named = namesOf(names);
   const walk = async (dir) => {
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) {
       if (dir === folder) throw e;
-      closed.push(path.relative(folder, dir));
+      closed.push({ name: path.relative(folder, dir), why: codeWhy(e?.code) ?? 'closed' });
       return;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -61,6 +68,7 @@ export async function listMedia(folder, { skip = [], names = [], derived = false
         if (why === 'named') skipped.push(path.relative(folder, p).toLowerCase());
         if (!why) await walk(p);
       } else if (e.isFile() && mediaType(p)) out.push(p);
+      else if (e.isFile() && UNREAD_EXT.has(path.extname(p).toLowerCase())) unread.push(path.relative(folder, p));
     }
   };
   await walk(folder);
@@ -222,6 +230,18 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
     if (!file) throw new Error('its file is gone, or is a link or inside a link now: it is not read');
     return file;
   };
+  // The file of a step that failed, so that what stands in its way can be looked at: the one in this
+  // project that opens, else the first; null for a step that reads no file of its own.
+  const fileOf = (job) => {
+    if (!/^a[0-9a-f]{16}$/.test(job?.ref ?? '')) return null;
+    const local = store.assetPaths(job.ref, job.project).map((p) => p.path).filter((p) => p.startsWith('/'));
+    return local.find((p) => !shutWhy(p)) ?? local[0] ?? null;
+  };
+  // A step that cannot do its work because the one before it failed fails for the same reason.
+  const failedBefore = (kind, job) => {
+    const before = store.jobFor(kind, job.ref, job.project);
+    if (before?.status === 'failed') throw Object.assign(new Error(`the ${kind} step before it failed`), { after: before });
+  };
   const localFile = (project, id, seen) => {
     const f = sourceOf(project, id, seen);
     return f && f.startsWith('/') && fs.existsSync(f) ? f : null;
@@ -248,7 +268,7 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
 
   return {
     store, extractor, dataDir, keyDir, dirs, log, remuxHevc, fcpWait, reads,
-    actor, progress, servedRoots, ownFile, sourceOf, sourceFile, localFile, canMeta,
+    actor, progress, servedRoots, ownFile, sourceOf, sourceFile, fileOf, failedBefore, localFile, canMeta,
     soundFor, markNoDecoder, clip, queueSpeechWithSegment,
   };
 }

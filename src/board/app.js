@@ -68,7 +68,7 @@ function draw() {
       },
     });
   }
-  if (!st.film.root.children.length) return only(root, st.said || 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.');
+  if (!st.film.root.children.length) return only(root, st.said || 'No film yet. Once cut0 reads your Final Cut library, its projects appear here.', null, st.project ? st.title ?? '' : null);
   renderChapters(root, st, on);
   askStillsSoon();
   askShots();

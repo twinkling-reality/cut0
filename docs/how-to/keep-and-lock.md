@@ -42,6 +42,10 @@ agent that made the version is told in its inbox, and `brief` names the newest v
 kept shot. Nothing is refused: you decide. The fields are in
 [HTTP API](../reference/http-api.md#what-a-version-breaks-of-what-the-owner-keeps).
 
+A version can change after you kept a shot of it or locked it: its file is saved again, or its Final
+Cut project is changed and read again. What you kept stays as it was, the version is checked against
+it like any other, and the keep and the lock say that their version "changed since you said this".
+
 ## Ask for a shot back
 
 A version lost a shot, or cut it short, and you want it again as it was. Say which version lost it and

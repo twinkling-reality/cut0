@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { startHeld } from './folder-lock.mjs';
 import { quoted } from './doctor-probes.mjs';
-import { Refusal, checkProjectId, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
+import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
 import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { sameText as same } from './own-keys.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
@@ -232,6 +232,7 @@ async function start(opts, hold) {
   fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(keyDir, 0o700);
   const realKeys = fs.realpathSync(keyDir);
+  const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   if (inside(realKeys, [realData]) || inside(realData, [realKeys])) throw new Error('cut0 will not start: the key folder must be outside the data folder, and the data folder outside it.');
   await hold(realKeys, { keys: true });
   const boardDir = opts.boardDir ? boardFolder(opts.boardDir, [realData, realKeys, ...footage, ...notes]) : null;
@@ -307,9 +308,9 @@ async function start(opts, hold) {
   const ingest = createIngest({
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
-    reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() },
+    reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
   });
-  const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project), ingestWait: () => ingest.waitNote?.() ?? null });
+  const ownerViews = createOwnerViews({ store, card: (a, project) => assetCard(a, project), ingestWait: () => ingest.waitNote?.() ?? null, ingest: () => ingest });
   const guideViews = createGuideViews({ store, again: (project, version) => runner.guideAgain(project, version) });
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
@@ -431,15 +432,13 @@ async function start(opts, hold) {
   const notesViews = createNotesViews({ store });
   const presenceViews = createPresenceViews({ store });
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
-  const doctorViews = createDoctorViews({
-    options: () => ({
-      dataDir: realData, keyDir: realKeys, backupDir, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
-      ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
-      ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
-      ...(opts.doctor?.options ?? {}),
-    }),
-    deps: opts.doctor?.deps ?? {},
+  const doctorOptions = () => ({
+    dataDir: realData, keyDir: realKeys, backupDir, port, running: true, binDir: opts.binDir ?? path.join(realData, 'bin'),
+    ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
+    ...(opts.agent?.command?.[0] ? { agent: opts.agent.command[0] } : {}), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
+    ...(opts.doctor?.options ?? {}),
   });
+  const doctorViews = createDoctorViews({ options: doctorOptions, deps: opts.doctor?.deps ?? {} });
 
   // ---------- the owner's session ----------
   // A secret persisted (mode 600) in the key folder so reloads, extra tabs, and daemon restarts
@@ -734,6 +733,16 @@ async function start(opts, hold) {
         const what = p.slice('/api/owner/'.length);
         const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req));
         if (ran) return sendJson(res, ran.status, ran.body);
+        // What failed in a folder tried again, once what stopped it is put right (ingest/again.mjs).
+        // It writes nothing of the owner's: only jobs that failed are queued.
+        if (what === 'try-again') {
+          const bad = unknownFields(body ?? {}, ['project', 'folder', 'why'], { what: 'trying again' });
+          if (bad.length) throw new Refusal(bad);
+          checkProjectId(body?.project, 'project');
+          if (!isStr(body.folder)) throw new Refusal({ field: 'folder', fix: 'folder is the path of one folder of footage of this project, as the folders read gives it.' });
+          const { said, ...r } = await ingest.tryAgain(body.project, { folder: body.folder, why: body.why ?? null });
+          return sendJson(res, 201, { ...r, line: said, progress: ownerIngest.progress(body.project, body.folder) });
+        }
         if (what === 'reanalyse') {
           checkProjectId(body?.project, 'project');
           store.needProject(body.project);
@@ -1004,7 +1013,6 @@ async function start(opts, hold) {
 
   let backups = null;
   let upkeep = null;
-  const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   const cleanup = async () => {
     stream.stop();
     versionResults.stop();

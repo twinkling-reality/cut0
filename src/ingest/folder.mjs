@@ -12,23 +12,16 @@ import path from 'node:path';
 import { Refusal, isStr } from '../refusal.mjs';
 import { inside } from '../media.mjs';
 import { checkShape } from '../door-filter.mjs';
-
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-export const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const sentence = (s) => { const t = cap(String(s).trim()); return /[.!?]$/.test(t) ? t : `${t}.`; };
+import { createTally, tallyScan, problemSaid } from './why.mjs';
 
 // What a folder's scan left out, in whole sentences with what to do about it: why it failed, a
 // folder with nothing in it, what in it could not be read. None while it is not finished, and none
+// when it took in everything. It says what the scan found then, without looking again, and no
+// sentence names a path or a file.
 export function scanSaid(scan) {
-  if (scan?.status === 'failed') return [sentence(scan.error || 'the reason was not kept. Add the folder again to try once more')];
-  if (scan?.status !== 'done') return [];
-  const n = (k) => Number(scan.data?.[k]) || 0;
-  const out = [
-    n('closed') ? `${count(n('closed'), 'folder')} inside it could not be read.` : null,
-    n('failed') ? `${count(n('failed'), 'file')} could not be read.` : null,
-  ].filter(Boolean);
-  if (out.length) return [...out, 'Add the folder again to try once more.'];
-  return scan.data?.files === 0 ? ['No clips, stills or sound were found in the folder. Put them in it, then add it again.'] : [];
+  const tally = createTally();
+  tallyScan(tally, scan);
+  return tally.list().map(problemSaid);
 }
 
 export function createFolderIngest({ store, ingest, dataDir, keyDir = null }) {

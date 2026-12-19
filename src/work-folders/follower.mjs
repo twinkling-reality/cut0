@@ -34,10 +34,8 @@ import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
 import { inspect, remuxable, makeRemux, makeProxy, serveFile } from '../media.mjs';
 import { pathField } from '../redact.mjs';
 import { FILM } from '../scenes.mjs';
-import { finalCut } from '../scene-tree.mjs';
-import { copyIndexOf } from '../copies.mjs';
+import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
 import { shownIn, HIDDEN } from '../reasons.mjs';
-import { readTime } from '../records.mjs';
 import { createProjectContext } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop } from '../shots.mjs';
 import { folderNameOf } from '../claude-code/places.mjs';
@@ -48,18 +46,14 @@ import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
 import { askOf, runCompare, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
 
-export const OBSERVATION = 'work_folder.version';
+export const OBSERVATION = FILE_STATE;
 const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
 const TOOL = { tool: 'work-folder', version: '1' };
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const NO_LINE = 'The file gives no line for this version.';
-// A shot may name its clip by the start of the clip's id: its first 8 characters, or more of it.
-const ID_LEAD = 8;
-const ID_START = /^a[0-9a-f]{7,16}$/i;
 const NONE_LINE = 'cut0 does not have this piece';
 // How many versions and problems the live stream names; the rest are in the board read.
 const STREAM_LIST = 20;
-const LENGTHS_LINE = 'the places of its shots (rec) and their source ranges (in and out) differ in length, and the file does not say which part of a source range plays';
 // Whether a shot has a length: an unusable one may carry no in and out.
 const timed = (s) => typeof s.in === 'number' && typeof s.out === 'number';
 const MORE_LINE = 'more than one clip in cut0 answers to this name, so none was picked';
@@ -96,8 +90,11 @@ export function createWorkFolders({
   let timer = null;
   let stopping = false;
   let busy = false;
-  const versions = new Map();
-  let versionsLast = 0;
+  // What each version plays, from the log (version-shots.mjs), and the newest state of each file
+  // there: id -> { ...value, time, revisions }.
+  const states = versionShotsOf(store);
+  const { versions, clipMatch, clipOf, matched, projectsOf, rateFor, placeOf } = states;
+  let revision = 0;
   const folderProblems = new Map();
   const jobs = new Map();
   const checks = createChecks({ store });
@@ -144,16 +141,8 @@ export function createWorkFolders({
   // ---------- the log ----------
 
   function sync() {
-    const rows = db.prepare('SELECT id, event, time, project, value FROM observations WHERE name = ? AND event > ? ORDER BY event').all(OBSERVATION, versionsLast);
-    for (const r of rows) {
-      versionsLast = r.event;
-      let v;
-      try { v = JSON.parse(r.value); } catch { continue; }
-      if (!v || typeof v.id !== 'string') continue;
-      const prev = versions.get(v.id);
-      versions.set(v.id, { ...v, project: r.project, time: r.time, first: prev?.first ?? r.time, born: prev?.born ?? r.event, event: r.event, turned: prev && prev.hash === v.hash ? prev.turned : r.event, revisions: (prev?.revisions ?? 0) + 1 });
-    }
-    if (rows.length) ver++;
+    states.sync();
+    if (states.revision() !== revision) { revision = states.revision(); ver++; }
   }
 
   function revise(project, value) {
@@ -164,58 +153,6 @@ export function createWorkFolders({
 
   // ---------- matching, on the owner's side ----------
 
-  let names = { head: null, projects: new Map() };
-  function clipsOf(project) {
-    const head = store.head().hash;
-    if (names.head !== head) names = { head, projects: new Map() };
-    if (!names.projects.has(project)) {
-      const canon = copyIndexOf(store, project).canonicalOf;
-      const byPath = new Map();
-      const byBase = new Map();
-      const byStem = new Map();
-      const byId = new Map();
-      const add = (map, key, asset) => map.set(key, (map.get(key) ?? new Set()).add(asset));
-      for (const r of db.prepare("SELECT p.path AS path, p.asset AS asset FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type IN ('video', 'image', 'audio')").all(project)) {
-        const asset = canon.get(r.asset) ?? r.asset;
-        byPath.set(r.path, asset);
-        const base = path.basename(r.path).toLowerCase();
-        add(byBase, base, asset);
-        add(byStem, stemOf(base), asset);
-        const id = String(r.asset).toLowerCase();
-        const list = byId.get(id.slice(0, ID_LEAD)) ?? [];
-        if (!list.some((x) => x.id === id)) byId.set(id.slice(0, ID_LEAD), [...list, { id, asset }]);
-      }
-      names.projects.set(project, { byPath, byBase, byStem, byId, starts: new Map() });
-    }
-    return names.projects.get(project);
-  }
-  // The clip a shot names: { asset }, or { more: true } when more than one clip answers to it, or
-  // {} when none does. First by the start of a clip's id (its first 8 characters or more): exactly
-  // one clip must start so, and with two or more none is picked. Then by its path, else its file
-  // name, else (when it gives no extension) its name without one; a name two different clips carry
-  function clipMatch(project, media) {
-    const { byPath, byBase, byStem, byId, starts } = clipsOf(project);
-    if (ID_START.test(media)) {
-      const start = media.toLowerCase();
-      const hits = new Set((byId.get(start.slice(0, ID_LEAD)) ?? []).filter((x) => x.id.startsWith(start)).map((x) => x.asset));
-      if (hits.size === 1) return { asset: [...hits][0] };
-      if (hits.size > 1) return { more: true };
-    }
-    if (byPath.has(media)) return { asset: byPath.get(media) };
-    const base = path.basename(media).toLowerCase();
-    const sets = [byBase.get(base), ...(path.extname(base) ? [] : [byStem.get(base)])].filter((s) => s?.size);
-    for (const set of sets) if (set.size === 1) return { asset: [...set][0] };
-    if (sets.length) return { more: true };
-    if (base.length < ID_LEAD) return {};
-    if (!starts.has(base)) {
-      const hits = new Set();
-      for (const [name, set] of byBase) if (name.startsWith(base)) for (const a of set) hits.add(a);
-      starts.set(base, hits.size === 1 ? { asset: [...hits][0] } : hits.size ? { more: true } : {});
-    }
-    return starts.get(base);
-  }
-  const clipOf = (project, media) => clipMatch(project, media).asset ?? null;
-
   function partOf(project, part) {
     const k = nameKey(part);
     const hits = store.sceneRows(project).filter((r) => r.status === 'live' && r.id !== FILM && (nameKey(r.name) === k || nameKey(r.key) === k));
@@ -224,48 +161,6 @@ export function createWorkFolders({
   }
 
   // The Final Cut project a version is: the one the file names (fcp), else one named as the version.
-  const ties = new Map();
-  const newestRead = db.prepare("SELECT max(event) AS e FROM observations WHERE project = ? AND name = 'fcp.sequence'");
-  function projectsOf(project) {
-    const at = newestRead.get(project)?.e ?? 0;
-    if (ties.get(project)?.at !== at) {
-      let read = [];
-      try { read = at ? finalCut(store, project).projects() : []; } catch (e) { if (!(e instanceof Refusal)) log(`work folders: library read not listed: ${String(e?.message ?? e).slice(0, 200)}`); }
-      ties.set(project, { at, read });
-    }
-    return ties.get(project).read;
-  }
-  // The frame rate a version's rec frames count in: the file's own fps; else the project's own
-  // from its Final Cut read (the rate of the Final Cut project the version is tied to, else the
-  // one rate every project of the library has); else none. Never a number of cut0's own.
-  function rateFor(project, fileFps, sequence) {
-    if (fileFps) return { fps: fileFps, from: 'file' };
-    const list = projectsOf(project);
-    const numOf = (r) => { const n = readTime(r)?.toNumber() ?? null; return n && n > 0 ? n : null; };
-    const tied = sequence ? numOf(list.find((x) => x.sequence === sequence)?.rate) : null;
-    if (tied) return { fps: tied, from: 'final cut' };
-    const rates = new Set(list.map((x) => x.rate).filter(Boolean));
-    const one = rates.size === 1 ? numOf([...rates][0]) : null;
-    return one ? { fps: one, from: 'final cut' } : null;
-  }
-  // Where a version's shots lie in its part, from their rec frames: { placed: true, fps, from,
-  // first, last (frames from the part's start), line } or { placed: false, line }, where line says
-  // in plain words why rec was not used, or what is odd in it; null when there is nothing to say.
-  function placeOf(project, shots, fileFps, sequence) {
-    const lacking = shots.findIndex((s) => !s.rec);
-    if (shots.every((s) => !s.rec)) return { placed: false, line: null };
-    if (lacking >= 0) return { placed: false, line: `shot ${lacking + 1} gives no rec that can be read, so the shots are placed by their in and out` };
-    const rate = rateFor(project, fileFps, sequence);
-    if (!rate) {
-      const several = new Set(projectsOf(project).map((x) => x.rate).filter(Boolean)).size > 1;
-      return { placed: false, line: `the file gives no fps and ${several ? "this project's Final Cut projects do not share one frame rate" : 'this project has no frame rate of its own from Final Cut'}, so the shots are placed by their in and out` };
-    }
-    const odd = shots.findIndex((s, i) => i > 0 && s.rec[0] !== shots[i - 1].rec[1]);
-    return {
-      placed: true, fps: rate.fps, from: rate.from, first: shots[0].rec[0], last: shots.reduce((m, s) => Math.max(m, s.rec[1]), 0),
-      line: odd < 0 ? null : `shots ${odd} and ${odd + 1} ${shots[odd].rec[0] > shots[odd - 1].rec[1] ? 'leave a gap' : 'overlap'} in the file's rec frames`,
-    };
-  }
   function tieOf(project, v) {
     const list = projectsOf(project);
     const named = list.filter((x) => typeof x.name === 'string' && x.name);
@@ -299,33 +194,26 @@ export function createWorkFolders({
     const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${id}`);
     if (seen) return { id: seen.id };
     const env = { actor: by, type: 'agent', ...TOOL };
-    const all = shots.every((s) => s.asset && !s.unusable);
-    const place = placeOf(project, shots, v.fps ?? null, tie?.sequence ?? null);
-    const total = place.placed ? round6((place.last - place.first) / place.fps)
-      : shots.every(timed) ? round6(shots.reduce((n, s) => n + (s.out - s.in), 0)) : null;
-    // A source range longer or shorter than the shot's place is not a cut cut0 can play: which
-    // part of it plays is not said.
-    const fits = !place.placed || shots.every((s) => !timed(s) || Math.abs((s.rec[1] - s.rec[0]) / place.fps - (s.out - s.in)) <= 1 / place.fps + 1e-6);
     // Tied to a Final Cut project, the version plays as that project (as a part made from the
     // library read does); else as its shots when cut0 has every clip; else it has nothing to play
+    // from cut0's own clips, and the length its file gives.
+    const now = states.cutOf({ ...v, project, shots, fcp: tie });
     const tries = tie
       ? [...(tie.length && tie.length.toNumber() > 0 ? [[{ asset: tie.sequence, in: '0', out: tie.length.toString() }]] : []), [`cut0://asset/${tie.sequence}`]]
-      : [...(all && fits ? [shots.map((s) => ({ asset: s.asset, in: s.in, out: s.out }))] : []), []];
+      : [...(now.ranges.length ? [now.ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out }))] : []), []];
     const after = v.after ? [...versions.values()].find((x) => x.project === project && x.branch && nameKey(x.part) === nameKey(v.part) && nameKey(x.version) === nameKey(v.after)) : null;
     let d;
-    let refused = !tie && all && !fits ? LENGTHS_LINE : null;
     for (let i = 0; i < tries.length; i++) {
       const ranges = tries[i];
       try {
         d = store.branchDraft(env, project, {
           scene: scene.id, label: safeText(`${scene.name} ${v.version}`).slice(0, 300), rationale: safeText(v.line ?? NO_LINE),
-          state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || total === null ? {} : { duration_s: total }),
+          state: ranges.length ? 'done' : 'not built', ranges, ...(ranges.length || now.duration_s === null ? {} : { duration_s: now.duration_s }),
           ...(after ? { parent: after.branch } : {}), source: { system: SOURCE, id },
         });
         break;
       } catch (e) {
         if (!(e instanceof Refusal) || i === tries.length - 1) throw e;
-        if (!tie) refused = e.problems.map((p) => p.fix).join(' ').slice(0, 600);
       }
     }
     const payload = { ...d.payload, ...(tie ? { sequence: tie.sequence, current: false } : {}) };
@@ -333,7 +221,7 @@ export function createWorkFolders({
       env: { ...env, project, ref: (n) => `b${n}`, class: d.class, about: d.about ?? undefined, derived: d.derived ?? [] },
       kind: 'branch', payload,
     }]);
-    return { id: ev.ref, refused };
+    return { id: ev.ref };
   }
 
   // One state of a version file, written to the log: the version (once) and this state of it.
@@ -346,10 +234,9 @@ export function createWorkFolders({
     let branch = prev?.branch ?? null;
     let by = prev?.by ?? null;
     let problem = null;
-    let refused = prev?.refused ?? null;
     if (!branch && scene.id) {
       by = writerOf([file, ...(sw.given ? [path.join(sw.given, rel)] : [])]) ?? `${SOURCE}-${sw.first}`;
-      try { const made = branchFor(project, id, v, shots, scene, tie, by); branch = made.id; refused = made.refused ?? refused; } catch (e) {
+      try { branch = branchFor(project, id, v, shots, scene, tie, by).id; } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         problem = `cut0 could not keep it as a version: ${e.problems.map((p) => p.fix).join(' ')}`;
         by = null;
@@ -361,26 +248,48 @@ export function createWorkFolders({
       by, fcp: tie ? { sequence: tie.sequence, name: tie.name } : prev?.fcp ?? null, fcp_named: v.fcp, preview_named: v.preview,
       ...(v.fps ? { fps: v.fps } : {}), ...(typeof v.preview_from_s === 'number' ? { preview_from_s: v.preview_from_s } : {}),
       ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table ? { edit_table_named: v.edit_table } : {}),
-      shots, left_out: v.left_out, ...(refused ? { refused } : {}),
+      shots, left_out: v.left_out,
     };
     // The same file placed, tied, matched and read as before says nothing new: no event.
     const read = (x) => JSON.stringify([x.shots, x.left_out ?? [], x.fps ?? null, x.preview_from_s ?? null, ...LISTS.map((k) => x[k] ?? null), x.edit_table_named ?? null]);
-    const same = prev && ['hash', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
+    const same = prev && ['hash', 'file', 'branch', 'unplaced', 'by'].every((k) => (prev[k] ?? null) === (value[k] ?? null))
       && (prev.fcp?.sequence ?? null) === (value.fcp?.sequence ?? null) && read(prev) === read(value);
     if (!same) revise(project, value);
     if (branch) markBuilt(id);
     return problem;
   }
 
-  function readFile(sw, root, f, st) {
+  // The version a file holds, by the file it was last read from: one whose file was renamed keeps
+  // its id, so a later file of the old name is another version and gets an id of its own.
+  let byFile = { ver: -1, map: new Map() };
+  function idOf(project, root, rel) {
+    if (byFile.ver !== ver) byFile = { ver, map: new Map([...versions.values()].sort((a, b) => a.event - b.event).map((v) => [`${v.project}\0${v.folder}\0${v.file}`, v.id])) };
+    const known = byFile.map.get(`${project}\0${root}\0${rel}`);
+    if (known) return known;
+    let id = versionId(root, rel);
+    for (let n = 2; versions.has(id) && versions.get(id).file !== rel; n++) id = versionId(root, `${rel}\0${n}`);
+    return id;
+  }
+  // A file that was renamed is the version it was: its own file is gone, and the new one says the
+  // same thing to the letter, its part and its version with it. Anything less is another version.
+  // here: every file found in this look, or null when not all of them were looked at.
+  function renamed(project, root, v, hash, here) {
+    if (!here) return null;
+    return [...versions.values()].filter((x) => x.project === project && x.folder === root && x.hash === hash && x.part === v.part && x.version === v.version
+      && !here.has(path.join(root, x.file))).sort((a, b) => b.event - a.event)[0]?.id ?? null;
+  }
+
+  function readFile(sw, root, f, st, here) {
     let raw;
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
     const hash = sha(raw);
     const known = state.files[f.file];
     if (known?.hash === hash && known.r === READER) { state.files[f.file] = { ...known, ...st }; dirty = true; return; }
     const r = readVersion(raw, f.file);
-    const id = versionId(root, f.rel);
-    if (!r) state.files[f.file] = { ...st, hash, r: READER };
+    let id = idOf(sw.project, root, f.rel);
+    if (r?.version && !versions.has(id)) id = renamed(sw.project, root, r.version, hash, here) ?? id;
+    // A file that held a version and holds none now is said, and its version stays as last read.
+    if (!r) state.files[f.file] = { ...st, hash, r: READER, ...(versions.has(id) ? { id, problem: raw.trim() ? 'the file holds no version now: the version stays as it was last read' : 'the file is empty: the version stays as it was last read' } : {}) };
     else if (r.problem) state.files[f.file] = { ...st, hash, r: READER, id, problem: r.problem };
     else {
       const problem = record(sw, root, f.file, f.rel, id, r.version, hash);
@@ -416,7 +325,8 @@ export function createWorkFolders({
     // Files found in one look are read oldest first: the version read just before another is then
     // the one saved before it.
     unread.sort((a, b) => a.st.mtime - b.st.mtime || (a.f.file < b.f.file ? -1 : a.f.file > b.f.file ? 1 : 0));
-    for (const { f, st } of unread) readFile(sw, root, f, st);
+    const all = found.truncated ? null : new Set(found.json.map((f) => f.file));
+    for (const { f, st } of unread) readFile(sw, root, f, st, all);
     // A file that is gone leaves its version as it last was; only what was said about the file goes.
     for (const file of Object.keys(state.files)) {
       if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
@@ -563,13 +473,19 @@ export function createWorkFolders({
     };
     changed();
   }
+  // A version cut0 cannot build from its own clips is done once its movie plays. One it could build
+  // when it was first read, and cannot since its file was saved again, is not built until then; what
+  // anybody said of its state since stands.
+  const stateSaid = (branch) => !!db.prepare("SELECT 1 FROM events WHERE kind = 'version_state' AND id > ? AND json_extract(payload, '$.branch') = ? AND json_extract(payload, '$.state') IS NOT NULL LIMIT 1").get(Number(branch.slice(1)), branch);
   function markBuilt(id) {
     const v = versions.get(id);
-    const p = state.previews[id];
-    if (!v?.branch || p?.status !== 'ready') return;
+    if (!v?.branch) return;
+    const p = state.previews[id]?.status ?? null;
     try {
       const b = store.getBranch(v.branch);
-      if (b && b.state === 'not built') store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, state: 'done' });
+      const is = b?.state === 'not built' && p === 'ready' ? 'done'
+        : b?.state === 'done' && !b.ranges.length && !['ready', 'pending'].includes(p) && !stateSaid(b.id) ? 'not built' : null;
+      if (is) store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, state: is });
     } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version state not set: ${String(e?.message ?? e).slice(0, 200)}`); }
   }
 
@@ -625,10 +541,11 @@ export function createWorkFolders({
   // ---------- reads, for the owner's board ----------
 
   const shownTo = (v) => !v.branch || shownIn(store, v.project).branch(v.branch);
-  const matched = (v) => v.shots.map((s) => (s.asset || !s.media ? s : { ...s, asset: clipOf(v.project, s.media) }));
   // Shots marked missing: a piece cut0 does not have, or a shot the file does not say enough about.
   const missingOf = (v) => matched(v).filter((s) => !s.asset || s.unusable).length;
   const unusableOf = (v) => v.shots.filter((s) => s.unusable).length;
+  // Why cut0 plays a version from its movie only, as its file is now, when it has every clip.
+  const refusedOf = (v) => (v.branch && !v.fcp ? states.refusedOf(v) : null);
   const placeFor = (v) => placeOf(v.project, v.shots, v.fps ?? null, v.fcp?.sequence ?? null);
   // For the board read: where the version starts inside its part and how long it is, when its rec
   // frames place it, and what there is to say about them.
@@ -999,7 +916,7 @@ export function createWorkFolders({
       branch: v.branch ?? null, scene: v.scene ?? null, scene_name: v.scene_name ?? null,
       ...(v.branch ? {} : { unplaced: v.unplaced ?? 'it is not placed yet' }),
       by: v.by ?? null, shots: v.shots.length, missing: missingOf(v), unusable: unusableOf(v), ...sinceOut(v), ...moreOut(v), line: shownTo(v) ? v.line ?? null : HIDDEN,
-      ...(v.refused ? { refused: `cut0 plays this version from its movie only, not from its own clips: ${v.refused}` } : {}),
+      ...(refusedOf(v) ? { refused: `cut0 plays this version from its movie only, not from its own clips: ${refusedOf(v)}` } : {}),
       ...recOut(v),
       fcp: v.fcp ?? null, first: v.first, changed: v.time, revisions: v.revisions, followed: on?.on === true && on.project === v.project,
       preview: playOf(v), ...(v.left_out?.length ? { left_out: v.left_out } : {}),
@@ -1284,9 +1201,14 @@ export function createWorkFolders({
     },
     // Why a shot of a followed version is there, as the owner may read it: { text }, text null when no
     // file says; undefined for any other version. The words are the owner's side alone.
-    whyOf(project, branch, shot) {
+    whyOf(project, branch, shot, was = null) {
       const v = ofBranch(branch);
-      return v && v.project === project && v.shots[shot - 1] ? { text: reasonOut(saidBy(v, shot - 1, 'why'), v) } : undefined;
+      if (!v || v.project !== project) return undefined;
+      // was: that shot as the file gave it earlier. When it says another thing now, only what it
+      // said then is given.
+      const is = v.shots[shot - 1];
+      if (was && ['media', 'in', 'out', 'what', 'why'].some((k) => (was[k] ?? null) !== (is?.[k] ?? null))) return { text: was.why ? reasonOut({ text: was.why, from: null }, v) : null };
+      return is ? { text: reasonOut(saidBy(v, shot - 1, 'why'), v) } : undefined;
     },
     status: () => view(null),
     idle: async () => { while (jobs.size) await Promise.all([...jobs.values()]); },

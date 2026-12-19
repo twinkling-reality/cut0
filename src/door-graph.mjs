@@ -251,8 +251,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (!b.verdict) return null;
     if (b.verdict.withheld) return store.branchStateRow(b.id)?.verdict_owner_event ? b.verdict : null;
     if (b.verdict.verified !== true) return null;
-    const { status, text, at } = b.verdict;
-    return { status, text, at, ...(TURNED_DOWN.has(status) ? { turned_down: true } : {}) };
+    const { status, text, at, changed_since: since } = b.verdict;
+    return { status, text, at, ...(TURNED_DOWN.has(status) ? { turned_down: true } : {}), ...(since ? { changed_since: since } : {}) };
   }
   const linkShown = (l) => (l.project ? seen(l.project, l.class) : l.class === 'D') && shown(aboutOf(l.from));
   function conceptView(c) {
@@ -264,9 +264,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // One line that says what the owner said and how far it reaches.
   function precedentLine(p) {
-    const labels = (rs) => rs.map((r) => `"${short(r.label ?? r.id, 60)}"`).join(', ');
+    // What he said it of changed since: said beside it.
+    const since = (x) => (x?.changed_since ? ` (${x.changed_since.line})` : '');
+    const labels = (rs) => rs.map((r) => `"${short(r.label ?? r.id, 60)}"${since(r)}`).join(', ');
     const what = {
-      pick: () => `picked "${short(p.pick?.label ?? p.pick?.id, 80)}"`,
+      pick: () => `picked "${short(p.pick?.label ?? p.pick?.id, 80)}"${since(p.pick)}`,
       rejection: () => (p.scope === 'kind' ? `no to a kind of item: ${short(p.kind_of, 80)}`
         : p.scope === 'rule' ? 'no, as a standing rule' : `no to this one item${p.rejected.length ? ` (${labels(p.rejected)})` : ''}, not to others like it`),
       rule: () => 'standing rule',
@@ -777,7 +779,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     return out.join('\n');
   }
   const verdictLine = (v) => (!v ? '' : v.withheld ? '. The owner gave a verdict, withheld here'
-    : `. Owner: ${[v.turned_down ? `turned down (${v.status})` : v.status, v.text ? `"${one(short(v.text, 300))}"` : null].filter(Boolean).join(', ')}`);
+    : `. Owner: ${[v.turned_down ? `turned down (${v.status})` : v.status, v.text ? `"${one(short(v.text, 300))}"` : null, v.changed_since?.line].filter(Boolean).join(', ')}`);
   const markdown = {
     brief(project) {
       const b = guard(brief({ project }));

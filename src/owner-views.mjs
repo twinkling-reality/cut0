@@ -46,6 +46,7 @@ import { keepsOf } from './keeps.mjs';
 import { attachJsonBuf } from './media.mjs';
 import { projectClipProfiles, measureConceptLinks } from './footage-analysis.mjs';
 import { folderProgress } from './ingest/owner.mjs';
+import { createStepLook, jobReason } from './ingest/why.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 
@@ -99,7 +100,9 @@ const inFolder = (filePath, dir) => {
   return parent === dir || parent.startsWith(dir === '/' ? '/' : `${dir}/`);
 };
 
-export function createOwnerViews({ store, card = (a) => a, ingestWait = () => null }) {
+// ingestWait(): why ingest waits now (its load or memory gate), or null. ingest: the daemon's, for what
+// failed and whether the tools it needs are here now (ingest/needs.mjs); none without one.
+export function createOwnerViews({ store, card = (a) => a, ingestWait = () => null, ingest = () => null }) {
   const db = store.db;
   const search = createMomentSearch({ store, card });
   const mediaCache = new Map();
@@ -173,6 +176,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   }
 
   // Each folder that was added to the project (by the owner's ingest or the lead's) also says how
+  // far its reading-in is (ingest/owner.mjs folderProgress), and what failed or was left out in it,
+  const looked = (project, read) => { const look = ingest()?.look; return look ? look(project).then(read) : read(); };
   function folders(q) {
     const project = q.get('project');
     checkProjectId(project, 'project');
@@ -180,11 +185,12 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const { list } = foldersFor(project);
     const added = new Map(store.folders(project).map((f) => [normDir(f.path), f.path]));
     const wait = ingestWait() ?? null;
+    const needs = ingest()?.needs ?? null;
     return {
       project,
       folders: list.map((f) => {
-        const ingest = added.has(f.path) ? folderProgress(store, project, added.get(f.path), { wait }) : null;
-        return ingest ? { ...f, ingest } : f;
+        const far = added.has(f.path) ? folderProgress(store, project, added.get(f.path), { wait, needs, names: true }) : null;
+        return far ? { ...f, ingest: far } : f;
       }),
     };
   }
@@ -428,9 +434,11 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   // One asset with everything found in it and every note on it.
   function record(id, q) {
     const asset = store.getAsset(id);
+    const needs = ingest()?.needs ?? null;
     const project = q.get('project') ?? store.assetPaths(id)[0]?.project ?? null;
     if (!asset || !project || !store.inProject(project, id)) throw new Refusal({ field: 'asset', fix: `no asset ${id}${q.get('project') ? ` in project ${q.get('project')}` : ''}.` }, 404);
     const paths = store.assetPaths(id, project);
+    const stepLook = createStepLook(store, project, { needs });
     const at = `cut0://asset/${id}`;
     const inRange = `cut0://range/${id}/`;
     const observations = store.listObservations({ project, asset: id, full: true, limit: 5000 });
@@ -494,7 +502,10 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       posts,
       uses: usesOf(store, project, id),
       library,
-      jobs: store.listJobs({ project, ref: id, limit: 100 }).map((j) => ({ id: j.id, kind: j.kind, status: j.status, note: j.note, ended: j.ended })),
+      // A job that failed says why, as things stand now, and what fixes it (ingest/why.mjs).
+      jobs: store.listJobs({ project, ref: id, limit: 100 }).map((j) => ({
+        id: j.id, kind: j.kind, status: j.status, note: j.note, ended: j.ended, ...(j.status === 'failed' ? { reason: jobReason(j, { look: stepLook, needs }) } : {}),
+      })),
     };
   }
 
@@ -565,7 +576,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         });
         return { project, asks };
       }
-      if (p === '/api/board/folders') return folders(q);
+      // What failed for a tool is told with the tools looked at, so that no tool that is here now is
+      // said to be missing.
+      if (p === '/api/board/folders') return looked(q.get('project'), () => folders(q));
       if (p === '/api/board/media') return media(q);
       if (p === '/api/board/search') return search(q);
       if (p === '/api/board/find') return boardFind(store, q);
@@ -621,7 +634,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         return { project, suggestions: suggestionsOf(db, project) };
       }
       m = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(p);
-      if (m) return record(m[1], q);
+      if (m) return looked(null, () => record(m[1], q));
       m = /^\/api\/board\/lanes\/([^/]+)$/.exec(p);
       if (m) {
         let laneName;

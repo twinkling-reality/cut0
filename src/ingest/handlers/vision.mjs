@@ -6,7 +6,7 @@ import {
 } from '../common.mjs';
 
 export function createVisionHandlers(ctx, frames) {
-  const { store, extractor, actor, progress, sourceFile, clip } = ctx;
+  const { store, extractor, actor, progress, sourceFile, failedBefore, clip } = ctx;
 
   async function motion(job) {
     const asset = store.getAsset(job.ref);
@@ -38,6 +38,9 @@ export function createVisionHandlers(ctx, frames) {
     const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
     const big = asset.type === 'video' && Math.max(asset.width ?? 0, asset.height ?? 0) > VISION_PROXY_ABOVE;
     const file = asset.type === 'image' ? src : big && proxied ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    // A container AVFoundation does not open is read from its proxy: with none made, the proxy's
+    // failure is this one's.
+    if (file === src && asset.type === 'video' && !AV_READS.has(path.extname(src).toLowerCase())) failedBefore('proxy', job);
     // Vision reads through AVFoundation or ImageIO, not FFmpeg: the file passes the same format check first.
     if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
     const livePhoto = isLivePhotoClip(asset, src);
@@ -73,7 +76,7 @@ export function createVisionHandlers(ctx, frames) {
     return { note: `${visFrames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame` };
   }
 
-  const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job) });
+  const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job), failedBefore });
 
   return { motion, vision, prints };
 }

@@ -16,7 +16,7 @@ export function createEmbedHandlers(ctx) {
   async function visualEmbed(job) {
     const modelsDir = defaultSiglipModelsDir(dataDir);
     if (!siglipAvailable(modelsDir)) {
-      return { status: 'skipped', note: 'SigLIP 2 ONNX models not installed in dataDir/models/siglip2-so400m' };
+      return { status: 'skipped', note: 'no SigLIP 2 models in the data folder: cut0 doctor says which files go where' };
     }
     const asset = store.getAsset(job.ref);
     if (!asset || (asset.type !== 'video' && asset.type !== 'image')) return { status: 'skipped', note: 'not a video or image' };

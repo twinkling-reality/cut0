@@ -13,6 +13,7 @@
 // Which versions a keep or a lock reaches:
 //   - a version of its part, or of a part around it, has to hold it;
 //   - a version of a part inside it (every part, for a shot kept anywhere in the film) has to hold it
+//   - of those, the versions that appeared or play something else since, and the newest version of
 //
 // Nothing here refuses a version. What one breaks is said in its record (version-results.mjs), in its
 // own read, in the film read and to the lane that made it.
@@ -31,7 +32,8 @@ import { copyIndexOf } from './copies.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
-import { matchShots, changesOf, removedOf } from './work-folders/changes.mjs';
+import { SHOWN, matchShots, changesOf, removedOf } from './work-folders/changes.mjs';
+import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import { createShotBack } from './shot-back.mjs';
 import { KEPT, LOCKED, KEEP_MEASURES } from './learning.mjs';
 
@@ -42,6 +44,8 @@ const TEXT_MAX = 2000;
 const MOST_SHOTS = 5000;
 // The most changed shots a lock lists one by one; the counts hold them all.
 const MOST_LISTED = 50;
+// How many of the states a version's file had since a keep are looked at for the kept shot, newest first.
+const MOST_STATES = 20;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -101,12 +105,13 @@ export function createKeeps({ store }) {
   };
   // The work folders (work-folders/follower.mjs), whose versions are read from files; or null.
   let followed = null;
+  const plays = versionShotsOf(store);
 
   const recordOf = (row) => {
     const p = parse(row.data) ?? {};
     return {
       id: row.id, event: row.event, time: row.time, project: row.project, measure: row.measure, ...(p.condition ?? {}), asset: p.asset ?? null,
-      text: p.text ?? null, private: p.words_class === 'P', from: p.from ?? null, stood: p.stood ?? null,
+      text: p.text ?? null, private: p.words_class === 'P', from: p.from ?? null, held_by: p.held_by ?? [], stood: p.stood ?? null,
     };
   };
   const standing = (project) => q.standing.all(project, KEPT, LOCKED).map(recordOf);
@@ -132,6 +137,7 @@ export function createKeeps({ store }) {
     return p.canon;
   };
   // The shots of a version, in order, as { index, asset, in, out, media?, what? }, with one frame in
+  // seconds (0 when no rate is known); or null when cut0 cannot read them.
   function shotsFor(project, id) {
     const p = now(project);
     if (!p.shots.has(id)) p.shots.set(id, readShots(project, id));
@@ -139,10 +145,9 @@ export function createKeeps({ store }) {
   }
   function readShots(project, id) {
     const f = followed?.versionOf(project, id);
-    if (f) return f.shots.length ? { shots: f.shots.map((s, i) => piece(s, i)), frame: f.frame, event: f.event, read: f.read } : null;
+    if (f) return f.shots.length ? { shots: f.shots.map((s, i) => piece(s, i)), frame: f.frame, read: f.read } : null;
     const b = store.getBranch(id);
     if (!b || b.project !== project || !b.ranges?.length) return null;
-    const event = Number(String(id).slice(1));
     const direct = b.ranges.map((r, i) => {
       const a = store.getAsset(r.asset);
       const out = secs(r.out) ?? (a?.type === 'sequence' ? null : a?.duration ?? null);
@@ -151,13 +156,20 @@ export function createKeeps({ store }) {
     const p = now(project);
     p.fps ??= rateFor(store, project).fps ?? 0;
     const fps = p.fps;
-    if (direct.every(Boolean)) return { shots: direct, frame: fps ? 1 / fps : 0, event };
+    if (direct.every(Boolean)) return { shots: direct, frame: fps ? 1 / fps : 0 };
     try {
       const v = shotsOfVersion(store, project, id, { limit: MOST_SHOTS }, OWNER_READER);
       const shots = v.shots.filter((s) => s.clip).map((s) => ({ index: s.index, asset: s.clip, in: s.source_in_s, out: s.source_out_s }));
-      return shots.length ? { shots, frame: v.fps ? 1 / v.fps : 0, event } : null;
+      return shots.length ? { shots, frame: v.fps ? 1 / v.fps : 0 } : null;
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
   }
+  // The same as a followed version's file gave them when an event was written; of any other version,
+  // its shots as they are.
+  function shotsAt(project, id, event) {
+    const was = plays.filedAt(id, saidWhen(event));
+    return was ? { shots: was.map((s, i) => piece(s, i)), frame: shotsFor(project, id)?.frame ?? 0 } : shotsFor(project, id);
+  }
+  const heldIn = (project, c, v) => (v ? holdingOf(c, v.shots, { canon: canonOf(project), within: v.frame > 0 ? v.frame : LOOSE_S }) : null);
   // A followed file's shot. One that names no piece (black, a title) is known by what it says.
   const piece = (s, i) => ({ ...s, index: i + 1, ...(s.asset || (typeof s.media === 'string' && s.media.trim()) ? {} : { media: `nothing named ${s.what ?? ''}` }) });
 
@@ -185,19 +197,17 @@ export function createKeeps({ store }) {
     if (under(project, on).has(scene) || before(project, scene).has(on)) return 'inside';
     return null;
   }
-  const changedAt = (project, b) => shotsFor(project, b.id)?.event ?? Number(b.id.slice(1));
+  // Whether a version appeared after an event, or plays something else now than it did then.
+  const changedAfter = (b, event) => Number(b.id.slice(1)) > event || plays.changedSince(b.id, saidWhen(event)) !== null;
   const newestIn = (project, scene) => versionsIn(project, scene).at(-1) ?? null;
-  const reached = (project, c, b) => changedAt(project, b) > c.event || newestIn(project, sceneOf(b))?.id === b.id;
+  const reached = (project, c, b) => changedAfter(b, c.event) || newestIn(project, sceneOf(b))?.id === b.id;
 
   // ---------- a kept shot against a version ----------
 
   function holding(project, c, id) {
     const p = now(project);
     const k = `${c.id}\0${id}`;
-    if (!p.holding.has(k)) {
-      const v = shotsFor(project, id);
-      p.holding.set(k, v ? holdingOf(c, v.shots, { canon: canonOf(project), within: v.frame > 0 ? v.frame : LOOSE_S }) : null);
-    }
+    if (!p.holding.has(k)) p.holding.set(k, heldIn(project, c, shotsFor(project, id)));
     return p.holding.get(k);
   }
   const keeps = (project, c, id) => holding(project, c, id)?.state === 'kept';
@@ -214,9 +224,12 @@ export function createKeeps({ store }) {
     return own.find((x) => keeps(project, c, x.id)) ?? (c.from?.version && c.from.version !== b.id && keeps(project, c, c.from.version) ? store.getBranch(c.from.version) : null);
   }
   function partHeld(project, c, b) {
-    if (c.from?.version === b.id) return true;
+    if (c.from?.version === b.id || c.held_by.includes(b.id)) return true;
     const scenes = [sceneOf(b), ...before(project, sceneOf(b))];
-    if (c.from?.version && scenes.includes(store.getBranch(c.from.version)?.scene ?? FILM)) return true;
+    if ([c.from?.version, ...c.held_by].some((id) => id && scenes.includes(store.getBranch(id)?.scene ?? FILM))) return true;
+    // The version itself, before its file was saved again.
+    const frame = shotsFor(project, b.id)?.frame ?? 0;
+    if (plays.pastShots(b.id, c.event, MOST_STATES).some((was) => heldIn(project, c, { shots: was, frame })?.state === 'kept')) return true;
     const list = scenes.flatMap((s) => versionsIn(project, s)).filter((x) => Number(x.id.slice(1)) < Number(b.id.slice(1)));
     const then = list.filter((x) => Number(x.id.slice(1)) < c.event).at(-1);
     return list.some((x) => (x === then || Number(x.id.slice(1)) > c.event) && keeps(project, c, x.id));
@@ -248,12 +261,14 @@ export function createKeeps({ store }) {
       if (parts.some((s) => { const n = newestIn(project, s); return n && keeps(project, c, n.id); })) return null;
     }
     const last = lastWith(project, c, b);
+    // With no other version that holds it: the version he kept it from, as it stood then.
+    const own = last || c.from?.version !== b.id ? null : { version: b.id, shot: c.from.shot, changed: true };
     const there = h.state === 'gone' ? standsThere(project, c, b, last) : null;
     return {
       check: c, state: h.state, shot: h.shot, held: h.held ?? null,
       lost_s: h.state === 'gone' ? round6(c.out_s - c.in_s) : h.lost_s, lost_start_s: h.lost_start_s ?? null, lost_end_s: h.lost_end_s ?? null,
       other_shots: h.other.map((i) => v.shots[i].index), replaced_by: there,
-      stood: last ? { version: last.id, shot: holding(project, c, last.id).shot } : null,
+      stood: last ? { version: last.id, shot: holding(project, c, last.id).shot } : own,
       unread: v.shots.filter((s) => !s.asset).length,
     };
   }
@@ -328,15 +343,9 @@ export function createKeeps({ store }) {
   }
 
   // What a followed file says a version plays, for the fingerprint of its state; null for any other.
-  const filedShots = (project, id) => followed?.versionOf(project, id)?.shots.map((s) => [s.asset ?? null, s.media ?? null, s.in ?? null, s.out ?? null, s.what ?? null]) ?? null;
-
-  function savedAgain(project, id) {
-    const f = followed?.versionOf(project, id);
-    const ranges = f ? store.getBranch(id)?.ranges ?? [] : [];
-    if (!ranges.length || ranges.some((r) => store.getAsset(r.asset)?.type === 'sequence')) return null;
-    const same = ranges.length === f.shots.length && ranges.every((r, i) => r.asset === f.shots[i].asset && Math.abs(secs(r.in) - f.shots[i].in) < 1e-6 && Math.abs(secs(r.out) - f.shots[i].out) < 1e-6);
-    return same ? null : f.shots;
-  }
+  const filedShots = (project, id) => followed?.versionOf(project, id)?.shots.map((s) => [
+    s.asset ?? null, s.media ?? null, s.in ?? null, s.out ?? null, s.what ?? null, ...(SHOWN.some((k) => s[k] !== undefined) ? [SHOWN.map((k) => s[k] ?? null)] : []),
+  ]) ?? null;
 
   // ---------- in words ----------
 
@@ -347,7 +356,7 @@ export function createKeeps({ store }) {
   const spanOf = (c) => `${r2(c.in_s)} to ${r2(c.out_s)} s of ${c.asset}`;
   function brokenLine(r, { name, stood }) {
     const what = `${name ? `${name}, ` : ''}${spanOf(r.check)}`;
-    const was = r.stood ? ` It stood as shot ${r.stood.shot} of ${stood ?? r.stood.version}.` : '';
+    const was = !r.stood ? '' : r.stood.changed ? ` It stood as shot ${r.stood.shot} of this version, which changed since the shot was kept.` : ` It stood as shot ${r.stood.shot} of ${stood ?? r.stood.version}.`;
     if (r.state === 'shortened') {
       const lost = [r.lost_start_s ? `${r2(r.lost_start_s)} s at its start` : null, r.lost_end_s ? `${r2(r.lost_end_s)} s at its end` : null].filter(Boolean);
       return `A kept shot is cut too short: ${what}. Shot ${r.shot} loses ${lost.join(' and ')}.`;
@@ -373,6 +382,8 @@ export function createKeeps({ store }) {
   // and nothing about a clip the owner holds.
   function viewFor(project, reader = OWNER_READER) {
     let labels = null;
+    // Beside a version he named: that it changed since.
+    const since = (id, c) => { const x = sinceFor(sinceSaid(plays.changedSince(id, saidWhen(c.event))), reader); return x ? { changed_since: x } : {}; };
     const told = (c) => reader.owner || !c.asset || reader.shown({ asset: c.asset, in_s: c.in_s ?? null, out_s: c.out_s ?? null });
     const words = (c) => (c.text === null ? null : reader.owner || !c.private || reader.seen(project, 'P') ? c.text : PRIVATE);
     const sceneName = (id) => {
@@ -389,8 +400,9 @@ export function createKeeps({ store }) {
     function whatIs(c) {
       if (!told(c)) return null;
       if (reader.owner) {
-        const v = c.from ? shotsFor(project, c.from.version) : null;
-        const at = v ? holding(project, c, c.from.version)?.at : undefined;
+        // As that version's file called the shot when he kept it.
+        const v = c.from ? shotsAt(project, c.from.version, c.event) : null;
+        const at = heldIn(project, c, v)?.at;
         const said = at !== undefined ? v.shots[at]?.what : null;
         if (typeof said === 'string' && said.trim()) return said.trim();
       } else if (!reader.shown({ asset: c.asset, in_s: null, out_s: null })) return null;
@@ -411,12 +423,12 @@ export function createKeeps({ store }) {
       if (!told(c)) return { ...head, ...HELD, text: words(c), line: 'The owner keeps a shot of a clip he holds back from agents: say so, and ask him before you cut around it.' };
       const what = whatIs(c);
       return {
-        ...head, clip: c.asset, in_s: c.in_s, out_s: c.out_s, what, text: words(c), from: c.from ? { version: c.from.version, label: labelOf(c.from.version), shot: c.from.shot } : null,
+        ...head, clip: c.asset, in_s: c.in_s, out_s: c.out_s, what, text: words(c), from: c.from ? { version: c.from.version, label: labelOf(c.from.version), shot: c.from.shot, ...since(c.from.version, c) } : null,
         line: `${reader.owner ? 'Kept' : 'Keep'}: ${what ? `${what}, ` : ''}${spanOf(c)}, ${reader.owner ? '' : 'whole, '}${c.scene ? `in ${sceneName(c.scene)}` : 'anywhere in the film'}.${quote(c)}`,
       };
     }
     const lockedOut = (l) => ({
-      id: l.id, scene: l.scene, scene_name: sceneName(l.scene), version: l.version, version_label: labelOf(l.version), shots: l.shots, time: l.time, text: words(l),
+      id: l.id, scene: l.scene, scene_name: sceneName(l.scene), version: l.version, version_label: labelOf(l.version), ...since(l.version, l), shots: l.shots, time: l.time, text: words(l),
       line: `${sceneName(l.scene)} is locked as it stands in ${named(l.version)}: ${plural(l.shots, 'shot')}.${reader.owner ? '' : ' You may propose a new version of it; that version will say the part is locked and what it changes.'}${quote(l)}`,
     });
 
@@ -538,8 +550,10 @@ export function createKeeps({ store }) {
     const canon = canonOf(project);
     const twin = standing(project).find((c) => c.measure === KEPT && canon(c.asset) === canon(asset) && (c.scene ?? null) === scene && Math.abs(c.in_s - from) < 0.005 && Math.abs(c.out_s - to) < 0.005);
     if (twin) no(input.version !== undefined ? 'shot' : 'asset', `this shot is kept already (${twin.id}).`, 409);
+    const range = { asset, in_s: from, out_s: to };
+    const heldBy = [...new Set([...branches(project).map((b) => newestIn(project, sceneOf(b))), ...branches(project).filter((b) => b.sequence)])].filter((b) => b && b.id !== kept?.version && heldIn(project, range, shotsFor(project, b.id))?.state === 'kept').map((b) => b.id);
     return draft(project, {
-      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...wordsOf(input),
+      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(heldBy.length ? { held_by: heldBy } : {}), ...wordsOf(input),
     }, request);
   }
 
@@ -584,13 +598,13 @@ export function createKeeps({ store }) {
 
   // Asking for a shot back (shot-back.mjs), which reads versions as the keeps do.
   const back = createShotBack({
-    store, keeps: { shotsFor, holding, newestIn, lastWith, relation, sceneOf, changedAt, standing, versionIn, viewFor, followed: () => followed, standingOne: (project, id, field) => standingOne(project, id, KEPT, field) },
+    store, keeps: { shotsFor, shotsAt, holding, newestIn, lastWith, relation, sceneOf, changedAfter, standing, versionIn, viewFor, followed: () => followed, standingOne: (project, id, field) => standingOne(project, id, KEPT, field) },
   });
   store.shotBackDraft = back.draft;
 
   return {
     // The work folders, so versions read from files are read here too.
     follow(workFolders) { followed = workFolders; held = { key: null }; },
-    standing, viewFor, countsFor, rulesFor, filedShots, savedAgain, route, shotBack: back.shown, shotsFound: back.found,
+    standing, viewFor, countsFor, rulesFor, filedShots, shotsFor, route, shotBack: back.shown, shotsFound: back.found,
   };
 }

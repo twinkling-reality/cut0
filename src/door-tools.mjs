@@ -8,6 +8,7 @@ import { validatePost } from './posts.mjs';
 import { contentId, inspect, withHold, inside, attachPushedIds } from './media.mjs';
 import { mediaType, resolveAsset } from './ingest.mjs';
 import { createFolderIngest, scanSaid } from './ingest/folder.mjs';
+import { WHYS } from './ingest/why.mjs';
 import { agentMayRead } from './scan-rules.mjs';
 import { heardNew } from './claude-code/heard.mjs';
 import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from './holds.mjs';
@@ -212,6 +213,30 @@ export function createDoorTools({
 
   // ---------- read ----------
 
+  function projectView(uri, p) {
+    const all = store.jobSummary(p.id);
+    const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') ? { ref: j.ref } : {}) })) };
+    // A folder whose scan failed, found nothing or could not read something, with why.
+    const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
+    // The steps that failed, by cause: how many, why, and what fixes it. Files are not named here, and
+    // neither is a tool's own answer: the owner reads both on the clip's record.
+    const failed = (ingest?.problems?.(p.id, { scans: false }) ?? []).map(({ why, ready, steps, files: clips, line: l, fix }) => ({
+      why, steps, ...(clips ? { clips } : {}), line: l, ...(fix ? { fix } : {}), ...(ready ? { ready } : {}),
+    }));
+    const line = ingest?.statusLine ? ingest.statusLine(jobs) : (jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`);
+    return {
+      uri, project: p,
+      ingest: {
+        ...jobs, ...(ingest?.paused ? { paused: ingest.paused } : {}), line, ...(scans.length ? { scans } : {}), ...(failed.length ? { failures: failed } : {}),
+        // What tries them again, once they are put right.
+        ...(scans.length || failed.length ? { again: `node bin/cut0.mjs ingest --project ${p.id} --retry-failed` } : {}),
+      },
+      folders: store.folders(p.id).length, assets: store.listAssets(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
+      exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
+      open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
+    };
+  }
+
   // The film a lane's last call was about.
   const lastFilm = store.db.prepare('SELECT project FROM calls WHERE lane = ? AND project IS NOT NULL AND status < 400 ORDER BY id DESC LIMIT 1');
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
@@ -225,17 +250,10 @@ export function createDoorTools({
     if (bound && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => x.id === placementOf(store.db, bound)?.identity) };
     if ((m = /^cut0:\/\/project\/([^/]+)$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
-      const all = store.jobSummary(p.id);
-      const jobs = { ...all, running: all.running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(/^(a[0-9a-f]{16}|p\d+)$/.test(j.ref ?? '') ? { ref: j.ref } : {}) })) };
-      // A folder whose scan failed, found nothing or could not read something, with why.
-      const scans = store.folders(p.id).map((f) => store.jobFor('scan', f.path, p.id)).map((s) => ({ job: s?.id, status: s?.status, line: scanSaid(s).join(' ') })).filter((s) => s.line);
-      const line = ingest?.statusLine ? ingest.statusLine(jobs) : (jobs.idle ? `ingest idle: ${jobs.finished} of ${jobs.total} jobs finished` : `ingest running: ${jobs.finished} of ${jobs.total} jobs finished`);
-      return {
-        uri, project: p, ingest: { ...jobs, ...(ingest?.paused ? { paused: ingest.paused } : {}), line, ...(scans.length ? { scans } : {}) },
-        folders: store.folders(p.id).length, assets: store.listAssets(p.id).map((a) => ({ id: a.id, type: a.type, duration: a.duration ?? null, uri: `cut0://asset/${a.id}` })),
-        exports: store.listExports(p.id).map((x) => ({ id: x.id, name: x.name, time: x.time, clips: x.clips?.length ?? null })),
-        open_decisions: store.queue(p.id).map((x) => ({ id: x.id, title: x.title })),
-      };
+      // Something failed for a tool: the tools are looked at first, so that no tool that is here now
+      // is said to be missing.
+      if (ingest?.waitsOnTool?.(p.id)) return ingest.look(p.id).then(() => projectView(uri, p));
+      return projectView(uri, p);
     }
     if ((m = /^cut0:\/\/asset\/([^/]+)$/.exec(uri))) {
       const a = ASSET_ID.test(m[1]) ? store.getAsset(m[1]) : null;
@@ -1036,12 +1054,15 @@ export function createDoorTools({
         };
       }
       if (a.retry_failed !== undefined) {
-        if (a.retry_failed !== true && a.retry_failed !== 'all') throw new Refusal({ field: 'retry_failed', fix: 'retry_failed is true for the failed jobs whose cause cut0 now handles, or "all" for every failed job.' });
+        const cause = WHYS.includes(a.retry_failed) ? a.retry_failed : null;
+        if (a.retry_failed !== true && a.retry_failed !== 'all' && !cause) {
+          throw new Refusal({ field: 'retry_failed', fix: `retry_failed is true for the failed jobs whose cause is put right or that cut0 now handles, "all" for every failed job, or one cause: ${WHYS.join(', ')}.` });
+        }
         if (a.folder !== undefined) throw new Refusal({ field: 'folder', fix: 'give a folder or retry_failed, not both.' });
         store.needProject(a.project);
-        const r = ingest.retryFailed(a.project, { all: a.retry_failed === 'all' });
+        const { said, ...r } = await ingest.tryAgain(a.project, { all: a.retry_failed === 'all', why: cause });
         const left = Object.values(r.left).reduce((x, y) => x + y, 0);
-        return { ...r, line: `Queued ${r.requeued} failed jobs of ${a.project} again${r.then ? ` and ${r.then} that use their results` : ''}; ${left} failed jobs left as they are.` };
+        return { ...r, line: `Queued ${r.requeued} failed jobs of ${a.project} again${r.then ? ` and ${r.then} that use their results` : ''}; ${left} failed jobs left as they are.${r.scans ? ` Looking through ${r.scans} folder${r.scans === 1 ? '' : 's'} again.` : ''}${said ? ` ${said}` : ''}` };
       }
       return addFolder(env(ctx), a);
     },

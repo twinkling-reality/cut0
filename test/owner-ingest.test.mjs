@@ -57,7 +57,7 @@ async function follow(project, folder) {
   await waitFor(async () => {
     const p = (await rowOf(project, folder))?.ingest;
     if (p && (seen.at(-1)?.state !== p.state || seen.at(-1)?.line !== p.line)) seen.push(p);
-    return p && (p.state === 'done' || p.state === 'failed');
+    return p && ['done', 'partly', 'failed'].includes(p.state);
   }, { timeoutMs: 240000, everyMs: 25 });
   return seen;
 }
@@ -337,10 +337,10 @@ test('a failure in the middle is said plainly: a folder that went, a file that i
   fs.renameSync(folders.gone, `${folders.gone}-away`);
   level = 1;
   const went = await follow('made-film', folders.gone);
-  assert.deepEqual([went.at(-1).state, went.at(-1).line, went.at(-1).wrong], ['failed', 'Could not be read', 'The folder is not there any more. Put it back, then add it again.']);
+  assert.deepEqual([went.at(-1).state, went.at(-1).line, went.at(-1).wrong], ['failed', 'Folder not there', 'The folder is not there any more. Fix: Put it back.']);
   assert.equal(scanOf('made-film', folders.gone).status, 'failed');
   // The command line's status says the same.
-  assert.deepEqual((await statusOf('made-film')).ingest.scans, [{ job: scanOf('made-film', folders.gone).id, status: 'failed', line: 'The folder is not there any more. Put it back, then add it again.' }]);
+  assert.deepEqual((await statusOf('made-film')).ingest.scans, [{ job: scanOf('made-film', folders.gone).id, status: 'failed', line: 'The folder is not there any more. Fix: Put it back.' }]);
   assert.ok(!JSON.stringify(went).includes(dir), 'what went wrong carries no path');
   // Back in its place, it is added again and read in: a folder whose reading-in failed is not refused.
   fs.renameSync(`${folders.gone}-away`, folders.gone);
@@ -356,7 +356,7 @@ test('a failure in the middle is said plainly: a folder that went, a file that i
   ok(await add({ project: 'made-film', folder: broken }));
   await follow('made-film', broken);
   const mixed = await rowOf('made-film', broken);
-  assert.deepEqual([mixed.ingest.state, mixed.ingest.line, mixed.ingest.unreadable, mixed.ingest.wrong, mixed.count], ['done', 'Read in', 1, '1 file could not be read. Add the folder again to try once more.', 1]);
+  assert.deepEqual([mixed.ingest.state, mixed.ingest.line, mixed.ingest.unreadable, mixed.ingest.wrong, mixed.count], ['partly', '1 file damaged', 1, '1 file is damaged, or no clip at all. Fix: Put a good copy in its place.', 1]);
   // Added again it is looked at again, and the clip that is in is not read a second time.
   const steps = mixed.ingest.steps.total;
   fs.rmSync(path.join(broken, 'not-a-clip.mp4'));
@@ -375,17 +375,18 @@ test('a failure in the middle is said plainly: a folder that went, a file that i
   holdAfter = null;
   await follow('made-film', folders.cut);
   const cut = (await rowOf('made-film', folders.cut)).ingest;
-  assert.equal(cut.state, 'done');
-  assert.ok(cut.steps.failed >= 1 && cut.steps.finished === cut.steps.total, JSON.stringify(cut));
-  assert.deepEqual([cut.line, cut.wrong], ['Read in', `${cut.steps.failed} step${cut.steps.failed === 1 ? '' : 's'} failed.`]);
+  assert.equal(cut.state, 'partly');
+  assert.ok(cut.steps.failed >= 1 && cut.steps.finished === cut.steps.total - cut.steps.failed, JSON.stringify(cut));
+  assert.deepEqual([cut.line, cut.wrong], ['1 file not there', '1 file is not where it was. Fix: Put it back.']);
 
   // What a scan that cannot read its folder keeps as its reason.
   const err = (code) => Object.assign(new Error(`${code}: made up`), { code });
-  assert.equal(scanRefusal(err('ENOENT')), 'the folder is not there any more. Put it back, then add it again');
-  assert.match(scanRefusal(err('EPERM')), /^macOS did not let cut0 read the folder\. In System Settings, Privacy & Security, Files and Folders, allow the program cut0 runs in, then add the folder again$/);
-  assert.match(scanRefusal(err('EACCES')), /^the folder's permissions do not let cut0 read it\. Change them, then add the folder again$/);
-  assert.equal(scanRefusal(err('EIO')), 'the folder could not be read (EIO). Add it again to try once more');
-  assert.equal(scanRefusal(new Error('made up, in /made-up/footage')), 'the folder could not be read. Add it again to try once more', 'no reason carries a path');
+  const kept = (e) => { const { why, message } = scanRefusal(e); return [why, message]; };
+  assert.deepEqual(kept(err('ENOENT')), ['gone', 'The folder is not there any more. Fix: Put it back.']);
+  assert.deepEqual(kept(err('EPERM')), ['denied', 'macOS did not let cut0 read the folder. Fix: System Settings > Privacy & Security > Files and Folders: allow the program cut0 runs in.']);
+  assert.deepEqual(kept(err('EACCES')), ['closed', 'The folder\'s permissions do not let cut0 read it. Fix: Change the permissions in Finder, Get Info.']);
+  assert.deepEqual(kept(err('EIO')), ['other', 'The folder could not be read (EIO).']);
+  assert.deepEqual(kept(new Error('made up, in /made-up/footage')), ['other', 'The folder could not be read.'], 'no reason carries a path');
 });
 
 test('a folder that cannot be read fails on the command line too, and one that holds no media says so as a result', async () => {
@@ -395,9 +396,9 @@ test('a folder that cannot be read fails on the command line too, and one that h
   fs.mkdirSync(empty);
   fs.mkdirSync(closed);
   fs.mkdirSync(path.join(partly, 'shut'), { recursive: true });
-  const NOTHING = 'No clips, stills or sound were found in the folder. Put them in it, then add it again.';
-  const SHUT = 'The folder\'s permissions do not let cut0 read it. Change them, then add the folder again.';
-  const PARTLY = '1 folder inside it could not be read. Add the folder again to try once more.';
+  const NOTHING = 'No clips, stills or sound were found in the folder. Fix: Put clips, stills or sound in it.';
+  const SHUT = 'The folder\'s permissions do not let cut0 read it. Fix: Change the permissions in Finder, Get Info.';
+  const PARTLY = '1 folder cannot be opened: the permissions do not let cut0 read. Fix: Change the permissions in Finder, Get Info.';
   fs.chmodSync(closed, 0o000);
   fs.chmodSync(path.join(partly, 'shut'), 0o000);
   try {
@@ -406,7 +407,7 @@ test('a folder that cannot be read fails on the command line too, and one that h
     await quiet('scan-film');
     const of = (folder) => { const s = scanOf('scan-film', folder); return [s.status, s.error, s.note]; };
     assert.deepEqual(of(empty), ['done', null, '0 media files, 0 new']);
-    assert.deepEqual(of(closed).slice(0, 2), ['failed', SHUT.slice(0, -1).replace('The', 'the')]);
+    assert.deepEqual(of(closed).slice(0, 2), ['failed', SHUT]);
     assert.ok(!/media files/.test(of(closed)[2] ?? ''), 'a folder that cannot be read never ends as 0 media files');
     assert.deepEqual(of(partly), ['done', null, '0 media files, 0 new; 1 folder inside could not be read']);
     const status = await statusOf('scan-film');
@@ -414,7 +415,7 @@ test('a folder that cannot be read fails on the command line too, and one that h
       [scanOf('scan-film', empty).id, 'done', NOTHING], [scanOf('scan-film', closed).id, 'failed', SHUT], [scanOf('scan-film', partly).id, 'done', PARTLY]]);
     assert.ok(!JSON.stringify(status).includes('made-up-'), 'the status names no folder');
     // The owner reads the same of each folder.
-    for (const [folder, state, line, wrong] of [[empty, 'done', 'Nothing read in', NOTHING], [closed, 'failed', 'Could not be read', SHUT], [partly, 'done', 'Nothing read in', PARTLY]]) {
+    for (const [folder, state, line, wrong] of [[empty, 'done', 'Nothing read in', NOTHING], [closed, 'failed', 'Folder closed', SHUT], [partly, 'partly', '1 folder closed', PARTLY]]) {
       const p = (await rowOf('scan-film', folder)).ingest;
       assert.deepEqual([p.state, p.line, p.wrong], [state, line, wrong]);
     }
@@ -436,7 +437,7 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     const probe = extractorActor('probe', 'ffprobe', 'test');
     // Never opened: only the jobs are read.
     const folder = '/made-up/footage';
-    const far = (f = folder, wait = null) => folderProgress(store, 'made-film', f, { wait });
+    const far = (f = folder, wait = null) => { const p = folderProgress(store, 'made-film', f, { wait, shut: null }); delete p?.problems; return p; };
     assert.equal(far(), null, 'a folder no scan was queued for');
     const scan = store.enqueueJob({ project: 'made-film', ref: folder, kind: 'scan', data: { folder } });
     assert.deepEqual(far(), { state: 'waiting', line: 'Waiting to start', job: scan.id, steps: { finished: 0, total: 0, failed: 0 } });
@@ -456,7 +457,7 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     const steps = [job(ids[0], 'proxy'), job(ids[0], 'vision'), job(ids[1], 'proxy')];
     job(ids[2], 'proxy');
     store.finishJob(scan.id, 'done', { note: '3 media files, 2 new, 1 unreadable', data: { files: 3, added: 2, failed: 1 } });
-    assert.deepEqual(far(), { state: 'reading', line: 'Reading in, 0 percent', unreadable: 1, wrong: '1 file could not be read. Add the folder again to try once more.', job: scan.id, steps: { finished: 0, total: 3, failed: 0 } });
+    assert.deepEqual(far(), { state: 'reading', line: 'Reading in, 0 percent', unreadable: 1, wrong: '1 file could not be read.', job: scan.id, steps: { finished: 0, total: 3, failed: 0 } });
     store.startJob(steps[0]);
     store.finishJob(steps[0], 'done');
     assert.deepEqual([far(folder, 'waiting on memory pressure').line, far(folder, 'waiting on memory pressure').waiting], ['Reading in, 33 percent', BUSY]);
@@ -464,23 +465,24 @@ test('how far a folder is comes from its scan and the jobs on the clips under it
     store.finishJob(steps[1], 'failed', { error: 'made-up reason' });
     store.finishJob(steps[2], 'skipped');
     // The clip beside the folder still waits: it is not this folder's. A folder read in waits for nothing.
-    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'done', line: 'Read in', unreadable: 1, wrong: '1 file could not be read. Add the folder again to try once more. 1 step failed.', job: scan.id, steps: { finished: 3, total: 3, failed: 1 } });
+    // A step that failed is not one that finished, and the folder is not told as read in.
+    assert.deepEqual(far(folder, 'waiting on memory pressure'), { state: 'partly', line: '1 step failed', unreadable: 1, wrong: '1 step failed and 1 file could not be read. Made-up reason.', job: scan.id, steps: { finished: 2, total: 3, failed: 1 } });
     // A step that is run again counts once, as its newest run: the one that failed is not held against it.
     const rerun = job(ids[0], 'vision');
     assert.deepEqual([far().line, far().steps], ['Reading in, 66 percent', { finished: 2, total: 3, failed: 0 }]);
     store.startJob(rerun);
     store.finishJob(rerun, 'done');
-    assert.deepEqual([far().line, far().steps, far().wrong], ['Read in', { finished: 3, total: 3, failed: 0 }, '1 file could not be read. Add the folder again to try once more.']);
+    assert.deepEqual([far().line, far().steps, far().wrong], ['1 file not read', { finished: 3, total: 3, failed: 0 }, '1 file could not be read.']);
     // A folder with nothing in it, one whose every file could not be read, and a scan that failed.
     const end = (ref, status, extra) => { const j = store.enqueueJob({ project: 'made-film', ref, kind: 'scan', data: {} }); store.startJob(j.id); store.finishJob(j.id, status, extra); return far(ref); };
     const empty = end('/made-up/empty', 'done', { data: { files: 0, added: 0, failed: 0 } });
-    assert.deepEqual([empty.state, empty.line, empty.wrong], ['done', 'Nothing read in', 'No clips, stills or sound were found in the folder. Put them in it, then add it again.']);
+    assert.deepEqual([empty.state, empty.line, empty.wrong], ['done', 'Nothing read in', 'No clips, stills or sound were found in the folder. Fix: Put clips, stills or sound in it.']);
     const none = end('/made-up/none', 'done', { data: { files: 2, added: 0, failed: 2 } });
-    assert.deepEqual([none.state, none.line, none.wrong], ['done', 'Nothing read in', '2 files could not be read. Add the folder again to try once more.']);
+    assert.deepEqual([none.state, none.line, none.wrong], ['partly', '2 files not read', '2 files could not be read.']);
     const lost = end('/made-up/lost', 'failed', { error: 'the folder is not there any more' });
-    assert.deepEqual([lost.state, lost.line, lost.wrong], ['failed', 'Could not be read', 'The folder is not there any more.']);
+    assert.deepEqual([lost.state, lost.line, lost.wrong], ['failed', 'Could not be read', 'The folder could not be read. The folder is not there any more.']);
     const unsaid = end('/made-up/unsaid', 'failed', {});
-    assert.deepEqual([unsaid.line, unsaid.wrong], ['Could not be read', 'The reason was not kept. Add the folder again to try once more.']);
+    assert.deepEqual([unsaid.line, unsaid.wrong], ['Could not be read', 'The folder could not be read. The reason was not kept.']);
     // Who made a project and added a folder is read from the log alone, so a rebuild says the same.
     const begun = store.ownerBegin({ op: 'project_title', project: 'made-film', title: 'A made-up film' });
     const [{ id: own }] = store.ownerFinish(begun);

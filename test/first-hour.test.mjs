@@ -71,6 +71,17 @@ test('ingest finds cut0 and the key from the data folder alone, and says what it
   assert.ok(c.stdout.includes(`http://127.0.0.1:${d.port}/mcp`));
 });
 
+test('what failed is queued again the same way: cut0 and the key are found, and one line says what was done', async () => {
+  for (const how of [[], ['all'], ['ffprobe']]) {
+    const r = await cut0(['ingest', '--project', 'my-film', ...mine(), '--retry-failed', ...how]);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.stdout, /^Queued 0 failed jobs of my-film again[^\n]*\n$/);
+    assert.equal(r.stderr, '');
+  }
+  said(await cut0(['ingest', '--project', 'my-film', ...mine(), '--retry-failed', 'ffprob']), 2, /^--retry-failed takes nothing after it, all, or one cause: ffmpeg, ffprobe, /);
+  said(await cut0(['ingest', '--project', 'no-film', ...mine(), '--retry-failed']), 2, /no-film/);
+});
+
 test('a folder with nothing in it, or one that cannot be opened, makes no project', async () => {
   const empty = path.join(dir, 'empty');
   const shut = path.join(dir, 'shut');
@@ -319,9 +330,9 @@ test('the words on their own', async () => {
   await assert.rejects(() => pickNewestBackup({ root: path.join(dir, 'nowhere') }), (e) => e.name === 'Refusal' && e.status === 404);
 });
 
-test('what is said of a scan: slow, failed, in part, with no ffprobe, and gone quiet', async () => {
+test('what is said of a scan: slow, failed, in part, with a fix, and gone quiet', async () => {
   const project = (scan, assets, scans) => ({ project: { assets }, ingest: { by_kind: { scan }, ...(scans ? { scans } : {}) } });
-  const look = (r, more = {}) => scanLines({ read: async () => r, project: 'p', job: 7, waitMs: 0, everyMs: 1, which: async () => '/made/ffprobe', ...more });
+  const look = (r, more = {}) => scanLines({ read: async () => r, project: 'p', job: 7, waitMs: 0, everyMs: 1, ...more });
   assert.match((await look(project({ running: 1 }, {}))).out[0], /still looking through the folder\. It goes on by itself/);
   assert.match((await look(project({ queued: 1 }, {}))).out[0], /waits for this Mac to be less busy/);
   const told = [];
@@ -330,8 +341,8 @@ test('what is said of a scan: slow, failed, in part, with no ffprobe, and gone q
   const none = await look(project({ done: 1 }, {}));
   assert.equal(none.code, 2);
   assert.match(none.err[0], /None of the files in that folder could be read\. .*doctor/);
-  assert.match((await look(project({ done: 1 }, {}), { which: async () => null })).err[0], /ffprobe is not on your PATH.*brew install ffmpeg/);
   // Where the daemon says what a scan left out, its words are the ones said, of this scan alone.
+  assert.deepEqual((await look(project({ failed: 1 }, {}, [{ job: 7, line: '2 files were not read: ffprobe is missing. Fix: brew install ffmpeg.' }]))).err, ['2 files were not read: ffprobe is missing. Fix: brew install ffmpeg. Then run this again.']);
   const part = await look(project({ done: 2 }, { video: 2 }, [{ job: 6, line: 'Another folder.' }, { job: 7, line: '1 file could not be read.' }]));
   assert.deepEqual([part.code, part.err], [0, ['1 file could not be read.']]);
   assert.match(part.out[0], /^p now holds 2 videos\./);

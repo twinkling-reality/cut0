@@ -19,7 +19,12 @@
 //   state     'ready', 'missing', or 'not_needed' (not needed until you use the feature)
 //   line      one plain sentence
 //   fix       for a miss, the exact command or step that fixes it: printed, never run
+//   say       for a miss of a need ingest has (needs.mjs), the same in a few words with no path in
+//             them: what a step it stopped says
+//   found     what was there, for the port (free, cut0, other) and the footage reader (built, not built)
 //   timed_out true when the check ran out of time (it then counts as not ready)
+// What failed at ingest for a need that is there now is listed apart (again): the project, how many
+// steps, and the command that tries them again. The doctor starts nothing.
 // A need of a feature cut0 uses on its main path (ingest, footage analysis) is 'missing' when
 // absent; a need of a feature the owner turns on is 'not_needed'. Neither stops the start.
 //
@@ -35,8 +40,9 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { whichOn, runProgram, probePort, quoted } from './doctor-probes.mjs';
+import { NEEDS, STEP_NEEDS, needSaid } from './needs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -130,9 +136,34 @@ async function engineParts() {
   };
 }
 
+async function openLog(file) {
+  const { DatabaseSync } = await import('node:sqlite');
+  let location = file;
+  if (!((await isFile(`${file}-wal`)) && (await isFile(`${file}-shm`)))) {
+    location = pathToFileURL(file);
+    location.searchParams.set('immutable', '1');
+  }
+  return new DatabaseSync(location, { readOnly: true });
+}
+
+// The steps of ingest that failed for a need, by project and need, the newest run of each step and
+// read without changing anything. A log that cannot be read, or that keeps no reasons, has none to tell.
+async function failedFor(file) {
+  let db;
+  try {
+    db = await openLog(file);
+    return db.prepare(`SELECT project, json_extract(data, '$.why') AS why, count(*) AS n, sum(kind = 'scan') AS scans FROM jobs
+      WHERE status = 'failed' AND project IS NOT NULL AND json_extract(data, '$.why') IN (${STEP_NEEDS.map(() => '?').join(', ')})
+      AND id IN (SELECT max(id) FROM jobs GROUP BY project, ref, kind) GROUP BY project, why ORDER BY project, why`).all(...STEP_NEEDS);
+  } catch { return []; } finally {
+    try { db?.close(); } catch { /* never opened */ }
+  }
+}
+
 const sayState = (def, r) => (r.state ?? (r.ok ? 'ready' : def.required || def.main ? 'missing' : 'not_needed'));
 const row = (def, r) => ({
   id: def.id, name: def.name, feature: def.feature, required: def.required, state: sayState(def, r), line: r.line, fix: r.ok ? null : r.fix ?? null,
+  ...(!r.ok && r.say ? { say: r.say } : {}),
   ...(r.found !== undefined ? { found: r.found } : {}), ...(r.timed_out ? { timed_out: true } : {}),
 });
 
@@ -415,16 +446,16 @@ export async function runDoctor(opts = {}, deps = {}) {
     // ---------- ingest ----------
     const media = (name, without) => add(name, name, 'ingest', 'main', async () => {
       const file = await which(name);
-      if (!file) return { ok: false, line: `Not on your PATH, so ${without}.`, fix: 'brew install ffmpeg' };
+      if (!file) return { ok: false, line: `Not on your PATH, so ${without}.`, ...needSaid(name) };
       const r = await ask(file, ['-hide_banner', '-version']);
       const version = r.code === 0 ? new RegExp(`^${name} version (\\S+)`, 'm').exec(String(r.stdout))?.[1] ?? null : null;
-      if (!version) return { ok: false, line: `${file} did not answer with its version${r.code ? ` (it ended with code ${r.code})` : ''}.`, fix: 'brew reinstall ffmpeg' };
+      if (!version) return { ok: false, line: `${file} did not answer with its version${r.code ? ` (it ended with code ${r.code})` : ''}.`, ...needSaid(name, 'broken') };
       return { ok: true, line: `${version} at ${file}.` };
     });
     media('ffmpeg', 'cut0 cannot make proxies, previews or stills, or measure loudness and motion');
     media('ffprobe', 'cut0 cannot read a media file at ingest');
 
-    add('disk', 'Free space', 'ingest', 'main', async () => {
+    add('disk', NEEDS.disk.name, 'ingest', 'main', async () => {
       const st = await d.statfs(await nearestExisting(at(dataDir)));
       const free = Number(BigInt(st.bavail) * BigInt(st.bsize));
       const floor = parts.FREE_FLOOR_GB;
@@ -432,37 +463,38 @@ export async function runDoctor(opts = {}, deps = {}) {
       return {
         ok: false,
         line: `Only ${gb(free)} GB free where the data folder is. Under ${floor} GB an unattended batch stops, and proxies, previews and the nightly backups may not fit.`,
-        fix: 'Free some space on that disk, or keep the data on a bigger one: --data <folder>.',
+        ...needSaid('disk'),
       };
     });
 
-    add('macos', 'macOS', 'footage analysis', 'main', async () => {
+    // ---------- footage analysis: the footage reader, a Swift program (extract.mjs) ----------
+    add('macos', NEEDS.macos.name, 'footage analysis', 'main', async () => {
       const m = await macos();
-      if (d.platform !== 'darwin') return { ok: false, line: 'This is not a Mac; cut0 measures sound, speech and pictures with macOS.', fix: 'Run cut0 on a Mac.' };
-      if (!m.version) return { ok: false, line: 'The macOS version could not be read (sw_vers gave none).', fix: 'Run sw_vers -productVersion by hand to see why.' };
-      if (m.major >= EXTRACT_MACOS) return { ok: true, line: `${m.version}; the extractor needs ${EXTRACT_MACOS} or later.` };
-      return { ok: false, line: `This Mac runs ${m.version}; the extractor that measures sound, speech and pictures needs ${EXTRACT_MACOS} or later.`, fix: 'Update macOS: System Settings > General > Software Update.' };
+      if (d.platform !== 'darwin') return { ok: false, line: 'This is not a Mac; cut0 measures sound, speech and pictures with macOS.', ...needSaid('macos', 'other') };
+      if (!m.version) return { ok: false, line: 'The macOS version could not be read (sw_vers gave none).', ...needSaid('macos', 'unread') };
+      if (m.major >= EXTRACT_MACOS) return { ok: true, line: `${m.version}; cut0's footage reader needs ${EXTRACT_MACOS} or later.` };
+      return { ok: false, line: `This Mac runs ${m.version}; cut0's footage reader, which measures sound, speech and pictures, needs ${EXTRACT_MACOS} or later.`, ...needSaid('macos') };
     });
 
-    add('tools', 'Developer tools', 'footage analysis', 'main', async () => {
+    add('tools', NEEDS.tools.name, 'footage analysis', 'main', async () => {
       const t = await tools();
-      if (d.platform !== 'darwin') return { ok: false, line: 'The extractor is built with Apple\'s Swift compiler, which this system does not have.', fix: 'Run cut0 on a Mac.' };
-      if (!t.dir) return { ok: false, line: 'Neither Xcode nor the Command Line Tools are installed, so cut0 cannot build its extractor.', fix: 'xcode-select --install' };
-      if (!t.swift) return { ok: false, line: `The developer tools in ${t.dir} have no Swift compiler that answers.`, fix: 'xcode-select --install' };
+      if (d.platform !== 'darwin') return { ok: false, line: 'cut0\'s footage reader is built with Apple\'s Swift compiler, which this system does not have.', ...needSaid('tools', 'other') };
+      if (!t.dir) return { ok: false, line: 'Neither Xcode nor the Command Line Tools are installed, so cut0 cannot build its footage reader.', ...needSaid('tools') };
+      if (!t.swift) return { ok: false, line: `The developer tools in ${t.dir} have no Swift compiler that answers.`, ...needSaid('tools') };
       if (t.sdkMajor !== null && t.sdkMajor !== undefined && t.sdkMajor < EXTRACT_MACOS) {
-        return { ok: false, line: `Swift ${t.swift} is here, with the macOS ${t.sdk} SDK; the extractor needs the macOS ${EXTRACT_MACOS} SDK.`, fix: 'Update Xcode or the Command Line Tools: System Settings > General > Software Update.' };
+        return { ok: false, line: `Swift ${t.swift} is here, with the macOS ${t.sdk} SDK; cut0's footage reader needs the macOS ${EXTRACT_MACOS} SDK.`, ...needSaid('tools', 'old') };
       }
       return { ok: true, line: `Swift ${t.swift}${t.sdk ? ` with the macOS ${t.sdk} SDK` : ''}, in ${t.dir}.` };
     }, d.toolsLimitMs);
 
-    add('extractor', 'Extractor', 'footage analysis', 'main', async () => {
+    add('extractor', NEEDS.extractor.name, 'footage analysis', 'main', async () => {
       const name = `cut0-extract-${await sourceTag(parts.SWIFT_SOURCE)}`;
-      if (await isFile(at(path.join(binDir, name)))) return { ok: true, line: `Built (${name} in the data folder).` };
-      if (cacheDir && await isFile(path.join(cacheDir, name))) return { ok: true, line: `A built copy is in ${cacheDir}; cut0 takes it at the first ingest.` };
+      if (await isFile(at(path.join(binDir, name)))) return { ok: true, found: 'built', line: `Built (${name} in the data folder).` };
+      if (cacheDir && await isFile(path.join(cacheDir, name))) return { ok: true, found: 'built', line: `A built copy is in ${cacheDir}; cut0 takes it at the first ingest.` };
       const [m, t] = [await macos(), await tools()];
       const can = m.major >= EXTRACT_MACOS && !!t.swift && !(t.sdkMajor !== null && t.sdkMajor !== undefined && t.sdkMajor < EXTRACT_MACOS);
-      if (can) return { ok: true, line: 'Not built yet; cut0 builds it from native/cut0-extract.swift at the first ingest.' };
-      return { ok: false, line: 'Not built, and it cannot be built here until macOS and the developer tools above are ready.', fix: 'Fix macOS and Developer tools above, then run cut0 doctor again.' };
+      if (can) return { ok: true, found: 'not built', line: 'Not built yet; cut0 builds it from native/cut0-extract.swift at the first ingest.' };
+      return { ok: false, line: 'cut0\'s footage reader is not built, and cannot be built here until macOS and the developer tools above are ready.', ...needSaid('extractor') };
     }, d.toolsLimitMs);
 
     // ---------- the Python helpers: face matching and visual search ----------
@@ -530,7 +562,7 @@ export async function runDoctor(opts = {}, deps = {}) {
       if (await isFile(at(path.join(binDir, name)))) return { ok: true, line: `Built (${name} in the data folder).` };
       const t = await tools();
       if (t.swift) return { ok: true, line: 'Not built yet; cut0 builds it from tools/listen/cut0-listen.swift at the first listen.' };
-      return { ok: false, line: 'Not built, and there are no developer tools to build it with.', fix: 'xcode-select --install' };
+      return { ok: false, line: 'Not built, and there are no developer tools to build it with.', fix: needSaid('tools').fix };
     }, d.toolsLimitMs);
     const separate = typeof opts.separate === 'string' && opts.separate ? parts.separateCommand(opts.separate, opts.separateDevice ?? 'mps') : Array.isArray(opts.separate) ? opts.separate : null;
     if (separate && separate.length < 5) {
@@ -654,11 +686,25 @@ export async function runDoctor(opts = {}, deps = {}) {
 
   let checks;
   try {
-    checks = await Promise.all(defs.map((def) => limited(def, def.ms)));
+    const run = opts.only === 'steps' ? defs.filter((def) => STEP_NEEDS.includes(def.id)) : defs;
+    checks = await Promise.all(run.map((def) => limited(def, def.ms)));
   } finally {
     stop.abort();
   }
-  return finish(checks, { keys: keyDir, port });
+  // What failed for a need that is there now can be tried again: said, never started from here.
+  const again = [];
+  if (!opts.only) {
+    const row = (id) => checks.find((c) => c.id === id);
+    const there = (id) => row(id)?.state === 'ready' && !row(id).timed_out;
+    const failed = await within(log().then((l) => (l && !l.why ? failedFor(dbFile) : [])).catch(() => []), d.limitMs);
+    for (const f of failed === SILENT ? [] : failed) {
+      if (!there(f.why)) continue;
+      const what = [f.n - f.scans ? plural(f.n - f.scans, 'step', 'steps') : null, f.scans ? plural(f.scans, 'folder', 'folders') : null].filter(Boolean).join(' and ');
+      const now = f.why === 'extractor' && row('extractor').found !== 'built' ? 'what it is built with is here' : NEEDS[f.why].now;
+      again.push({ project: f.project, need: f.why, steps: f.n - f.scans, folders: f.scans, line: `${f.project}: ${what} failed, and ${now}.`, fix: `node bin/cut0.mjs ingest --project ${f.project} --retry-failed` });
+    }
+  }
+  return finish(checks, { keys: keyDir, port, ...(again.length ? { again } : {}) });
 }
 
 const FEATURE_TITLE = (f) => f.charAt(0).toUpperCase() + f.slice(1);
@@ -687,6 +733,10 @@ export function doctorText(r) {
       out.push(`  ${LABEL[c.state].padEnd(10)}  ${c.name}: ${c.line}${c.state === 'not_needed' ? ` Not needed until you use ${c.feature}.` : ''}`);
       if (c.fix) out.push(`${pad}Fix: ${c.fix}`);
     }
+  }
+  if (r.again?.length) {
+    out.push('', 'To try again');
+    for (const x of r.again) out.push(`  ${x.line}`, `${pad}Try again: ${x.fix}`);
   }
   return `${out.join('\n')}\n`;
 }

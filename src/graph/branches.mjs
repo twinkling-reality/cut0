@@ -5,6 +5,7 @@ import {
   checkVersionExport, checkDurationSeconds, checkMethodRefs, checkAnswersNotes, checkReferenceLink, checkClipRole,
 } from '../records.mjs';
 import { FILM } from '../scenes.mjs';
+import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { json, OPTION_ID, check } from './schema.mjs';
 
 export function createBranchStore(ctx, h) {
@@ -358,11 +359,14 @@ export function createBranchStore(ctx, h) {
       ? json(stateRow.verdict)
       : (b.verdict ? { status: b.verdict.status ?? null, text: b.verdict.text ?? null, by: row.author, verified: row.author === 'owner', at: row.time, event: row.event } : null);
     const exportRef = stateRow ? json(stateRow.export_ref) : (b.export ?? null);
+    const plays = ctx.versionShots().playing(row.id, row.project, b);
+    const since = verdict && Number.isInteger(verdict.event) ? sinceSaid(ctx.versionShots().changedSince(row.id, saidWhen(verdict.event)), verdict.by) : null;
     return {
       id: row.id, uri: `cut0://branch/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class, scene: row.scene,
-      ...b, state, built_s, row: rowText, held,
+      ...b, ...(plays ? { ranges: plays.ranges, duration_s: plays.duration_s } : {}),
+      state: state === 'not built' && plays?.ranges.length ? 'done' : state, built_s, row: rowText, held,
       date,
-      verdict,
+      verdict: since ? { ...verdict, changed_since: since } : verdict,
       export: exportRef,
       ...(held_options ? { held_options } : {}),
       ...(held_by ? { held_by, held_time } : {}),

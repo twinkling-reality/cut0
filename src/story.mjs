@@ -46,6 +46,7 @@ import { CELLS, LABEL, WAITING_LINE } from './previews.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { round6, rangeUri } from './records.mjs';
 import { FILM, MAX_DEPTH, PROPOSAL_ID } from './scenes.mjs';
+import { sinceFor } from './version-shots.mjs';
 import { ZERO, filmOf, snapInto, splitAt } from './scene-tree.mjs';
 import { fieldsOf, MAX_SCENES } from './scene-plan.mjs';
 import { scopeOf, writeScopeOf } from './scene-work.mjs';
@@ -256,6 +257,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
           by: rawVerdict.by === OWNER.actor ? { owner: true } : byOf(rawVerdict.by),
           verified: rawVerdict.verified === true,
           at: rawVerdict.at ?? null,
+          ...(rawVerdict.changed_since ? { changed_since: sinceFor(rawVerdict.changed_since, reader) } : {}),
         };
     const exportOut = (() => {
       const rawExp = o.branch?.export ?? null;
@@ -323,7 +325,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       const out = optionOut(o, !hidden && o.shown);
       const declined = !hidden && o.branch && branchStates.get(o.branch.id)?.declined_event != null;
       const st = hidden ? 'withheld' : ruling?.pick?.id === o.id ? 'picked' : (ruling?.rejected.some((x) => x.id === o.id) || declined) ? 'rejected' : ruling?.kind === 'pick' && compared(o) ? 'not picked' : 'open';
-      return { ...out, status: st };
+      // What he picked or turned down was this version as it stood then.
+      const since = st === 'picked' ? ruling.pick.changed_since : st === 'rejected' ? ruling?.rejected.find((x) => x.id === o.id)?.changed_since : null;
+      return { ...out, status: st, ...(since ? { changed_since: sinceFor(since, reader) } : {}) };
     });
     const cells = options.filter((o) => o.side && !o.side.withheld);
     let compare = null;
@@ -544,7 +548,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const limit = rate ? onGrid(frameAtOrBefore(seconds(MAX_RANGE_S), rate), rate) : seconds(MAX_RANGE_S);
     const [first] = splitAt(film.fc, n.segs, limit);
     if (!reader.owner && first.some((s) => !reader.shown({ asset: s.asset, in_s: s.in.toNumber(), out_s: s.out.toNumber() }))) return null;
-    const side = n.pick ? n.pick.version : first.length === 1 ? { asset: first[0].asset, in: first[0].in.toString(), out: first[0].out.toString() }
+    const side = n.pick ? { ...n.pick.version, ...(n.pick.pinned ? { at: n.pick.pinned } : {}) } : first.length === 1 ? { asset: first[0].asset, in: first[0].in.toString(), out: first[0].out.toString() }
       : { ranges: first.map((s) => rangeUri(s.asset, s.in, s.out)) };
     return previewOf({ project, recipe: 'range', of: side }, { make });
   }
@@ -708,7 +712,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       planned_position,
       film_in_s: secs(n.film_in), film_out_s: n.film_in === null ? null : secs(n.film_in.add(n.length)), duration_s: secs(n.length),
       plays: {
-        from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE } : {}),
+        from: n.plays, ...(n.pick ? { version: n.pick.version, ruling: reader.seen(project, ruling.class) ? ruling.id : PRIVATE, ...(n.pick.changed_since ? { changed_since: sinceFor(n.pick.changed_since, reader) } : {}) } : {}),
         ...(n.covered_by ? { covered_by: n.covered_by } : {}),
       },
       cut: cutOut(n),
@@ -806,8 +810,11 @@ export function createStory({ store, previews, runner = null, followed = null })
       const over = store.listPrecedents({ project, status: 'standing', kind: 'pick' }).filter((p) => p.scene === scene.plays.covered_by).at(-1);
       throw new Refusal({ field: 'choice', fix: `${scene.id} plays inside ${scene.plays.covered_by}, whose pick (${over?.id}) plays instead: reverse that pick first: {"op": "precedent", "project": "${project}", "kind": "reversal", "supersedes": ["${over?.id}"]}.` }, 409);
     }
+    // Picked already: when the pick is asked for, and again as it is written. A pick of a version that
+    const stale = (x) => (x?.status === 'picked' && x.options.some((o) => o.status === 'picked' && o.changed_since) ? x.ruling : null);
+    const before = stale(c);
     const once = (x) => {
-      if (x?.status !== 'picked') return;
+      if (x?.status !== 'picked' || (before && stale(x) === before)) return;
       // A reversal is at the level of what it reverses (levels.mjs).
       const { level } = store.getPrecedent(x.ruling);
       const at = level === 'work' ? '' : `, "level": "${level}"`;
@@ -821,7 +828,8 @@ export function createStory({ store, previews, runner = null, followed = null })
     }
     const d = store.precedentDraft(OWNER, project, {
       kind: 'pick', ...(c.kind === 'decision' ? { decision: c.id } : { branches: c.options.map((o) => o.id) }), pick: option,
-      ...(text !== undefined ? { text } : {}), ...(rejected !== undefined ? { rejected } : {}), ...(level !== undefined ? { level } : {}), ...(lock !== undefined ? { lock } : {}),
+      ...(text !== undefined ? { text } : {}), ...(rejected !== undefined ? { rejected } : {}), ...(lock !== undefined ? { lock } : {}), ...(before ? { supersedes: [before] } : {}),
+      ...(level !== undefined ? { level } : before && store.getPrecedent(before).level !== 'work' ? { level: store.getPrecedent(before).level } : {}),
       ...(input.class !== undefined ? { class: input.class } : {}),
     });
     // A pick after a look at the reasons names the look, for the learning record.
