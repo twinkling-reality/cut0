@@ -560,9 +560,11 @@ export async function startDaemon(opts = {}) {
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
-    const url = new URL(req.url, boardOrigin);
-    const p = url.pathname;
+    let p = null;
     try {
+      const url = URL.parse(req.url, boardOrigin);
+      if (!url) return sendJson(res, 400, { error: 'bad address', line: `That address cannot be read. The board is at ${boardOrigin}.` });
+      p = url.pathname;
       // DNS rebinding: only our own loopback names.
       if (!hosts.has(String(req.headers.host || ''))) return sendJson(res, 403, { error: 'wrong host', line: `This server answers only on ${boardOrigin}.` });
       const origin = req.headers.origin;
@@ -1005,7 +1007,13 @@ export async function startDaemon(opts = {}) {
     store.close();
   };
   try {
-    for (const s of servers) s.on('request', (req, res) => { handler(req, res); });
+    // Nothing a request holds may end cut0: what handler could not answer is answered here, and the
+    // line names the kind of fault alone, never the request's words.
+    const answer = (req, res) => handler(req, res).catch((e) => {
+      try { log(`cut0 could not answer a request: ${e?.name} ${e?.code ?? ''}`.trim()); } catch { /* the answer comes first */ }
+      try { if (res.headersSent) res.destroy(); else sendJson(res, 500, { error: 'server error' }); } catch { res.destroy(); }
+    });
+    for (const s of servers) s.on('request', answer);
     ingest.start();
     try { await previews.recover(); } catch (e) { log('preview queue recovery error:', e?.message || e); }
     batches.start();
