@@ -444,7 +444,7 @@ export function createDoor({
   const { tools, readUri, loop } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, loopTiming,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, loopTiming, log,
   });
 
   // ---------- lane tokens ----------

@@ -52,7 +52,7 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
+export function createAgentLoop({ store, graph, need, filmOf, follows = null, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
   const { plain, quoted, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
@@ -60,7 +60,7 @@ export function createAgentLoop({ store, graph, need, filmOf, follows = null, ke
   const news = createNews({ store, graph, carries });
   const faults = createFaults({ store, graph, follows, news, carries });
   const brief = createBrief({ store, graph, follows, news, carries });
-  const wakes = createWakes({ store, now, ...waits });
+  const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
   const newest = store.db.prepare("SELECT time FROM events WHERE actor_type = 'owner' ORDER BY id DESC LIMIT 1");

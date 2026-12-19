@@ -7,16 +7,20 @@ import { tool } from './helpers.mjs';
 import { madeFilm, claudeCode, ok, P } from './loop-made.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const OTHER = 'lighthouse';
 const LAMP = 'a0000000000009910';
 let f;
+const logged = [];
+const say = console.log;
 before(async () => {
-  f = await madeFilm('busy', { parts: ['Opening'], port: 5310, loopTiming: { stepMs: 0, settleMs: 200, settleMostMs: 1500, holdMs: 6000, handedMs: 1500 } });
+  console.log = (...a) => { logged.push(a.join(' ')); };
+  f = await madeFilm('busy', { parts: ['Opening'], port: 5310, quiet: false, loopTiming: { stepMs: 0, settleMs: 200, settleMostMs: 1500, holdMs: 6000, handedMs: 1500 } });
   f.d.store.createProject(DAEMON, { id: OTHER, title: 'Lighthouse' });
   f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), OTHER, { id: LAMP, path: '/made/lighthouse/lamp.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
 });
-after(async () => { await f?.d.stop(); });
+after(async () => { await f?.d.stop(); console.log = say; });
 
 const rule = async (text) => (await f.owned('rule', { text, level: 'work' })).ref;
 const told = () => f.board(`/api/board/told?project=${P}`);
@@ -143,6 +147,29 @@ test('what did not fit in an answer wakes nobody: it comes with the next turn', 
   assert.equal(woken, false);
   await rule('Now wake');
   assert.match((await wait).text, /Now wake/);
+});
+
+test('a wake that cannot be written down wakes nobody and stops nothing: it is tried again', async () => {
+  const c = await f.chat();
+  await f.hear(c.token, 'session_brief', { session: 'one' });
+  await f.owned('chat_wakes', { lane: c.lane, on: true });
+  const wait = waits(c, 'one');
+  await until(async () => (await of(c)).waiting);
+  await rule('Never a mast cut off');
+  // Nothing can be written now, as on a full disk.
+  const { db } = f.d.store;
+  const { timeout } = db.prepare('PRAGMA busy_timeout').get();
+  db.exec('PRAGMA busy_timeout = 10');
+  const other = new DatabaseSync(db.prepare('PRAGMA database_list').get().file);
+  other.exec('BEGIN IMMEDIATE');
+  try { assert.deepEqual(await Promise.race([wait, sleep(3000).then(() => 'never answered')]), { text: '', again: true }); } finally {
+    other.exec('ROLLBACK');
+    other.close();
+    db.exec(`PRAGMA busy_timeout = ${timeout}`);
+  }
+  assert.equal((await of(c)).woken_today, 0);
+  assert.equal(logged.filter((line) => line.includes(`${c.lane} was not woken`)).length, 1, logged.join('\n'));
+  assert.match((await waits(c, 'one')).text, /Never a mast cut off/);
 });
 
 test('a chat whose key ends while it waits is neither told nor woken, at once', async () => {

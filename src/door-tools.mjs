@@ -90,7 +90,7 @@ function measuredReply(store, project, reader, records = {}) {
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf,
-  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {},
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {}, log = () => {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
   // What may go out is said once, in door-graph.mjs: what is said in the footage, and every other
@@ -254,7 +254,7 @@ export function createDoorTools({
   const filmOf = (ctx) => boundOf(ctx) ?? scopeOf(store, ctx.lane)?.project ?? store.workOfLane(ctx.lane)?.project ?? lastFilm.get(ctx.lane)?.project
     ?? store.lastCheckpoint(ctx.lane)?.project ?? lastPost.get(ctx.lane)?.project ?? (() => { const ps = store.listProjects(); return ps.length === 1 ? ps[0].id : null; })();
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
-  const loop = createAgentLoop({ store, graph, need, filmOf, follows: workFolders, keyDir, carries, timing: loopTiming });
+  const loop = createAgentLoop({ store, graph, need, filmOf, follows: workFolders, keyDir, carries, log, timing: loopTiming });
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
   // may not read it (a run's, or one capped to class D).
   const heardOf = (ctx, project) => (boundOf(ctx) || !graph.allows('P') || !graph.ofFilm(ctx.lane, project) ? null : heardNew(store.db, project, ctx.lane));

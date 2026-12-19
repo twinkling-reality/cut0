@@ -20,7 +20,7 @@ export const DAILY = 5;
 const MOST_DAILY = 50;
 const WAKING = new Set(['pick', 'no', 'rule', 'ask']);
 
-export function createWakes({ store, now = () => Date.now(), settleMs = 20000, settleMostMs = 120000, holdMs = 50000 }) {
+export function createWakes({ store, log = () => {}, now = () => Date.now(), settleMs = 20000, settleMostMs = 120000, holdMs = 50000 }) {
   const db = store.db;
   const changes = db.prepare("SELECT id, kind, payload FROM events WHERE actor_type = 'owner' AND kind IN ('connector', 'connect', 'disconnect') AND id > ? ORDER BY id");
   const newest = db.prepare("SELECT id FROM events WHERE actor_type = 'owner' ORDER BY id DESC LIMIT 1");
@@ -79,12 +79,20 @@ export function createWakes({ store, now = () => Date.now(), settleMs = 20000, s
     // news.mjs gives them, and after: the newest event it was told of. What is older did not fit in an
     // answer, and wakes nobody. alive(): whether the key it asks with still holds. spent(): the turns
     // started today; take(most): one more, or false. Resolves { news } to wake it with, what look() gave,
+    // or { off }, { spent }, { done } or { again }. A turn that cannot be written down, as on a full disk,
+    // is not started: the chat waits again.
     async wait(lane, session, { look, alive, spent, take }) {
       const s = switchOf(lane);
       if (!s.on || stopped || !alive()) return { off: true };
       if (spent() >= s.most) return { spent: true };
       const key = keyOf(lane, session);
       waiting.get(key)?.end({ done: true });
+      const start = (news) => {
+        try { return take(switchOf(lane).most) ? { news } : { spent: true }; } catch (e) {
+          log(`${lane} was not woken, as that could not be written down (${e.message}): it is tried again, and it hears at its next turn`);
+          return { again: true };
+        }
+      };
       return new Promise((resolve) => {
         const began = now();
         let heard = null;
@@ -103,7 +111,7 @@ export function createWakes({ store, now = () => Date.now(), settleMs = 20000, s
           const t = now();
           if (worth && last !== heard) { heard = last; quiet = t; first ||= t; }
           // Several presses in a row are one thing to hear.
-          if (worth && (t - quiet >= settleMs || t - first >= settleMostMs)) { me.end(take(switchOf(lane).most) ? { news } : { spent: true }); return; }
+          if (worth && (t - quiet >= settleMs || t - first >= settleMostMs)) { me.end(start(news)); return; }
           const left = began + holdMs - t;
           if (left <= 0) { me.end({ again: true }); return; }
           timer = setTimeout(me.look, Math.max(10, worth ? Math.min(left, settleMs - (t - quiet)) : left));
