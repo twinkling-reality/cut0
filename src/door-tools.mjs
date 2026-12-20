@@ -37,7 +37,7 @@ import { outstanding } from './presence.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './read-budget.mjs';
-import { CEILING, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
+import { CEILING, asItGoes, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
 import { BEST, BESIDE, pageOf } from './footage/short.mjs';
 import { NOTHING } from './footage/looked.mjs';
 import { plainLabels } from './footage/common.mjs';
@@ -747,7 +747,7 @@ export function createDoorTools({
             throw e;
           }
         }
-        const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8');
+        const entryBytes = Buffer.byteLength(asItGoes(entry), 'utf8');
         if (usedBytes + entryBytes > maxBytes) {
           truncated = true;
           break;

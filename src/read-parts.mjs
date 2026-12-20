@@ -10,10 +10,14 @@
 // (code.claude.com/docs/en/mcp); claude.ai and Claude Desktop take about 150,000
 // (claude.com/docs/connectors/building). Read on 19 December 2026. The smallest of them holds everywhere.
 import { Refusal } from './refusal.mjs';
+import { asTyped } from './own-film.mjs';
 
 export const CEILING = 30000;
 
-const lengthOf = (x) => (JSON.stringify(x) ?? '').length;
+// An answer as it goes out, for measuring it: an id of a film the reader does not hear of is another, longer
+// one until then (own-film.mjs), and where the answer is cut would tell that there is such a film.
+export const asItGoes = (x) => asTyped(JSON.stringify(x) ?? '');
+const lengthOf = (x) => asItGoes(x).length;
 // A key of a path as it stands in an address: the dot and the colon part a path, so none is in a key.
 const written = (key) => encodeURIComponent(String(key)).replace(/\./g, '%2E').replace(/:/g, '%3A');
 export const restAt = (uri, path, n) => `${uri}${uri.includes('?') ? '&' : '?'}more=${[].concat(path).map(written).join('.')}:${n}`;

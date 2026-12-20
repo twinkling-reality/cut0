@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, before, after } from 'node:test';
 import { everyRead, given } from './every-read.mjs';
-import { bearer, ownerPost, request, startTestDaemon, tool } from './helpers.mjs';
+import { bearer, ownerPost, request, startTestDaemon, tool, waitFor } from './helpers.mjs';
 import { makePrivateFilm } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { LANE_SCOPES, ROUTE_KINDS } from '../src/door.mjs';
@@ -144,6 +144,7 @@ const writes = (f) => {
     decisions: { choice: 'opening.light', scene: f.opening, question: 'Which light?', options: [{ id: 'A', label: 'warm' }, { id: 'B', label: 'cold' }] },
     branches: { scene: f.opening, label: 'Again', rationale: why, ranges: [range], parent: f.v1 },
     version_states: { branch: f.own, row: 'ready' },
+    withdraw: { question: f.asked, why },
     concepts: { id: 'kite-cut', prefLabel: 'Kite cut', definition: 'A cut on a kite.', broader: ['j-cut'] },
     links: { from: `cut0://branch/${f.v1}`, to: 'j-cut', relation: 'uses' },
     steps: { do: 'Hold it', why, check: 'it lands', branch: f.v1 },
@@ -194,16 +195,17 @@ const withAt = (v, where, x) => { const out = structuredClone(v); at(out, where.
 const objects = (v, where = []) => (!v || typeof v !== 'object' ? [] : [...(Array.isArray(v) ? [] : [where]), ...Object.entries(v).flatMap(([k, x]) => objects(x, [...where, Array.isArray(v) ? Number(k) : k]))]);
 
 test('what a chat writes, and what it asks a picture of, is answered as if there were no other film', { timeout: 900000 }, async () => {
+  // Its first call makes a version of its own, which it may change, and a question it may take back. What else the calls name is of the film.
   const first = await Promise.all([alone, both].map(({ on }) => on.store.db.prepare("SELECT ref FROM events WHERE project = ? AND ref GLOB '[a-z]*[0-9]' ORDER BY id").all(MINE).map((r) => r.ref)));
   assert.deepEqual(first[0], first[1]);
   // The numbers of what is written from here on are the same in both, past all that the other films hold.
   evenUp();
-  const made = await Promise.all([alone, both].map(({ on }, i) => tool(on, chat[i], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }] })));
+  const made = await Promise.all([alone, both].map(({ on }, i) => tool(on, chat[i], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }], decisions: [{ choice: 'opening.sound', scene: mine.opening, question: 'Which sound?', options: [{ id: 'A', label: 'waves' }, { id: 'B', label: 'wind' }] }] })));
   for (const r of made) assert.ok(r.status < 300, r.text);
   const of = {};
   for (const ref of first[0]) of[/^[a-z]+/.exec(ref)[0]] ??= ref;
   const rules = alone.on.store.db.prepare("SELECT id FROM precedents WHERE project = ? ORDER BY event LIMIT 2").all(MINE).map((r) => r.id);
-  const { calls, left } = writes({ ...mine, of, rules, own: made[0].json.records.branches[0] });
+  const { calls, left } = writes({ ...mine, of, rules, own: made[0].json.records.branches[0], asked: made[0].json.records.decisions[0] });
   assert.deepEqual(left, [], 'give a first call of it, so that what it takes is tried too');
   // One record of each kind of the other film, its names, and the addresses of both.
   const kinds = new Map();
@@ -259,6 +261,8 @@ test('what a chat writes, and what it asks a picture of, is answered as if there
   for (const h of held) console.log(`# not written: ${h}`);
   assert.deepEqual({ broken: broken.slice(0, 20), words: words.slice(0, 40), told: told.slice(0, 60) }, { broken: [], words: [], told: [] });
   // What it wrote that names a record of the other film is of nothing when it is read again too.
+  // What it wrote may have set a tool to work, a song it named as a reference: read when both are through with it.
+  for (const { on } of [alone, both]) await waitFor(() => !on.store.db.prepare("SELECT 1 FROM jobs WHERE status = 'running' OR (status = 'queued' AND waiting = 0) LIMIT 1").get());
   const uris = every.addresses(), asks = every.calls();
   const one = await given(alone.on, chat[0], uris, asks), two = await given(both.on, chat[1], uris, asks);
   const later = wrongIn(one.answers, two.answers).told;

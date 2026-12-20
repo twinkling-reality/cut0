@@ -1,4 +1,4 @@
-import { cutTo, restAt } from './read-parts.mjs';
+import { asItGoes, cutTo, restAt } from './read-parts.mjs';
 
 // How much an agent is handed for one question. A read an agent is sent to answers within a budget:
 // what is needed to act, with counts for the rest and the address that has it. Nothing is lost, it is
@@ -35,7 +35,7 @@ export const BUDGET = Object.freeze({
   acts: 5000, learning: 5000, project: 4000, places: 4000, presence: 7400, people: 5000,
 });
 
-const bytesOf = (x) => Buffer.byteLength(JSON.stringify(x) ?? '', 'utf8');
+const bytesOf = (x) => Buffer.byteLength(asItGoes(x), 'utf8');
 export const tokensOf = (x) => Math.ceil(bytesOf(x) / 4);
 // Kept free for the address and the line about what is left out, and for what the door adds.
 const SPARE = 150;
