@@ -225,9 +225,10 @@ seen: one on a higher lane covers the one under it.
 
 Which version is in the film is worked out from that, and is never a pick: the one you picked; else the
 one in the newest whole film, or one saved later, or your cut in Final Cut where that is the latest. Each
-part of the story read says it as `in_film` (`version`, `by`: `pick`, `film` or `newest`, and the `film`),
-and each version the `films` it stood in. Whatever says that a moment is in the film goes by the same answer:
-the footage search, the repeats, your kept shots and your rules. What plays, and what goes to Final Cut, does
+part of the story read says it as `in_film` (`version`, `by`: `pick`, `film` or `newest`, the `film`, and `later`
+when it was made after what plays there), and each version the `films` it stood in. Whatever says that a moment
+is in the film goes by the same answer: the footage search, the repeats, your kept shots and your rules, how
+much of each person, place and thing is in the film, and how long the film is said to be. What plays, and what goes to Final Cut, does
 not: that is your cut there until you pick.
 
 A version is held against the film it was made for. One that stands in a whole film is held against the other

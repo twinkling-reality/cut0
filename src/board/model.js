@@ -210,7 +210,7 @@ function sceneOf(raw, parent, depth, ctx) {
   // Which version cut0 says is in the film here: the one he picked, else the one in the newest whole film an
   // agent saved ('film'), else the newest made ('newest'), which nobody has said is in the film. Where the film
   const told = obj(raw.in_film);
-  const inIt = told && (told.by !== 'newest' || plays === 'nothing') ? versions.find((v) => !v.run && (v.id === told.version || v.branch === told.version)) ?? null : null;
+  const inIt = told && (told.by !== 'newest' || plays === 'nothing' || told.later === true) ? versions.find((v) => !v.run && (v.id === told.version || v.branch === told.version)) ?? null : null;
   const alone = !!inIt && plays === 'nothing' && inIt.state !== 'not built';
   if (alone) { plays = 'film'; preview = inIt.preview; }
   const node = {
@@ -228,6 +228,9 @@ function sceneOf(raw, parent, depth, ctx) {
     const kid = sceneOf(obj(c), id, depth + 1, ctx);
     if (kid) { kid.index = node.children.length; node.children.push(kid); }
   }
+  // How long it is in the film as it is now: in and out are its places in what plays.
+  node.length = alone || (inIt && told.later === true) ? inIt.duration
+    : node.children.length && plays !== 'pick' ? node.children.reduce((sum, kid) => sum + kid.length, 0) : node.out - node.in;
   return node;
 }
 
@@ -374,7 +377,8 @@ export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatM
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
 export const currentOf = (n) => ((n?.told || n?.plays === 'pick') && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
 
-export const filmLength = (film, parts) => film.root.out - film.root.in || parts.reduce((sum, p) => sum + p.length, 0);
+// How long the film is as it is now: its parts together, each by the version that is in it; 0 while nothing is.
+export const filmLength = (film) => r6(film.root.length);
 // What the whole film looks like, in one picture: the newest version anywhere in it that has one to show, by
 // the id and the request its still is asked for with.
 export function newestPicture(film) {
@@ -436,7 +440,7 @@ export function storyParts(film, beats, pic = () => false, waiting = new Set()) 
   for (const it of beats) {
     const node = top(it.node);
     let p = parts.at(-1);
-    if (p?.id !== node.id) { p = { id: node.id, node, built: false, pic: null, length: Math.max(0, node.out - node.in) }; parts.push(p); }
+    if (p?.id !== node.id) { p = { id: node.id, node, built: false, pic: null, length: node.length }; parts.push(p); }
     if (!unbuiltBeat(it.node, node)) p.built = true;
     if (!p.pic && pic(it)) p.pic = it;
   }
@@ -490,6 +494,7 @@ export function pickRead(read, choiceId, optionId) {
   for (const o of choice.options) o.status = o === option ? 'picked' : 'not picked';
   if (isVersions) {
     owner.plays = { from: 'pick', version: { branch: str(option.branch) ?? optionId } };
+    if (obj(owner.in_film)) owner.in_film = { version: option.id, by: 'pick', film: null };
     if (num(option.duration_s) > 0) owner.duration_s = option.duration_s;
   }
   if (obj(copy.film)) retime(copy.film, num(copy.film.film_in_s));

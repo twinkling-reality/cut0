@@ -64,11 +64,14 @@ export function changeLines(now, was, changes, { footage = [] } = {}) {
   return out;
 }
 
+// ---------- the film as it is now ----------
 
 // How much of everybody, of the things and of the places is in it, in one line: the ways to say it, the
 // longest first, for whoever has only so much room. None when nobody and nothing is known to be in it.
 const MOST_SAID = [[4, 3, 3], [3, 2, 2], [2, 1, 1]];
-export function filmLines(now, project, safe = (x) => x, newest = null) {
+// newest: the versions it was counted in because they were made last, with nothing picked or cut there since;
+// all: that they are the whole film.
+export function filmLines(now, project, safe = (x) => x, { newest = [], all = false } = {}) {
   const kinds = [['people', 'person', 'people'], ['objects', 'thing', 'things'], ['places', 'place', 'places']].map(([kind, one, many]) => ({ kind, one, many, rows: now[kind].filter(news) }));
   if (!(now.duration_s > 0) || kinds.every((k) => !k.rows.length)) return [];
   const unknown = now.not_known_s >= Math.max(1, now.duration_s / 20) ? `, of which cut0 cannot say it for ${lasting(now.not_known_s)}` : '';
@@ -78,7 +81,7 @@ export function filmLines(now, project, safe = (x) => x, newest = null) {
       const left = rows.length - shown.length;
       return [...shown, ...(left ? [`${left} more ${left === 1 ? one : many}`] : [])].join(', ');
     }).filter(Boolean);
-    const where = !newest ? 'the film as it is cut' : `${newest.length === 1 ? `${newest[0]}, the newest version` : 'the newest version of each part'}, since nothing is picked for the film yet`;
+    const where = !newest.length ? 'the film as it is cut' : !all ? 'the film as it is now, the newest version of a part where none is picked' : `${newest.length === 1 ? `${newest[0]}, the newest version` : 'the newest version of each part'}, since nothing is picked for the film yet`;
     return `Counted in ${where} (${lasting(now.duration_s)}${unknown}): ${said.join('; ')}. All of it: cut0://presence/${project}, and of one version with its id behind that.`;
   });
 }

@@ -50,7 +50,7 @@ export function createFilms({ store, reads, runs = () => [], listens = () => [],
       plansMade(film, r.asks);
       const parts = storyParts(film, beatsOf(film), (it) => !!it.preview?.id, waitingParts(film));
       const all = waitingOf({ film, parts, runs: [], posts: r.posts.map(postOf).filter(Boolean), keeps: r.keeps, read: r.story, asks: r.asks });
-      Object.assign(card, { length_s: filmLength(film, parts), picture: newestPicture(film), waits: all.some((x) => !x.stale) });
+      Object.assign(card, { length_s: filmLength(film), picture: newestPicture(film), waits: all.some((x) => !x.stale) });
       card.picture ??= clipOf(project);
     }
     kept.set(project, { key, card });

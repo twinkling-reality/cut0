@@ -530,7 +530,7 @@ export function renderChapters(root, st, on) {
   // What cut0 has to say with no card open to say it in: at the left of the commands.
   saysAt.textContent = facts ? '' : st.said ?? '';
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
-  const length = st.film ? filmLength(st.film, row.parts) : 0;
+  const length = st.film ? filmLength(st.film) : 0;
   const about = aboutRows(st, placedIn(st), on);
   frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
   st.agentsToday = st.agents?.view()?.today ?? 0;

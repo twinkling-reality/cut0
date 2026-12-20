@@ -37,6 +37,7 @@ export const BASES = ['measured', 'judged'];
 // agents still pictures of unheld footage (frames.mjs; off unless the owner turns it on, and turned
 // on by nothing else); share.frames_call and share.frames_day: the most in one call and in one day.
 // presence.say: whether agents are told by themselves who and what is seen (presence.mjs): how much of
+// everybody is in the film as it is now when they start, and what stands out in a version they save, in
 // two lines at most. On unless the owner turns it off.
 export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean', 'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean' };
 const SHARING = ['share.speech', 'share.private'];

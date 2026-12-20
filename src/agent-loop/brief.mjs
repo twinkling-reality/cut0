@@ -149,6 +149,7 @@ export function createBrief({ store, graph, follows, news, carries, aside }) {
     const last = store.lastCheckpoint(lane);
     if (last?.next) out.push(`This chat's own last note, ${clock(last.time)}: next, ${quoted(typeof last.next === 'string' ? last.next : JSON.stringify(last.next), 120)}`);
     const where = `${follows?.follows?.(project) ? 'A version file saved in a folder cut0 follows is measured against all this as it is saved. ' : 'cut0 follows no folder of this film: a version reaches it through the propose tool. '}The film's parts and versions: cut0://story/${project}. Everything above in full: ${everything}.`;
+    // How much of everybody and everything is in the film as it is now, in what room is left: as long as
     // fits, or not at all.
     const room = MOST_BRIEF - wordsIn([...out, where, ...heavy].join('\n'));
     const seen = counted(project, reader, scope?.scenes ?? null).find((l) => wordsIn(l) <= room);

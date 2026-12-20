@@ -768,6 +768,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   }
   // Which version of a part is in the film: the one the owner picked; else the one in the newest whole film an
   // agent saved in a followed folder, or the one that plays in Final Cut now, whichever came last; else the
+  // newest that was made. { version (the option's id), by: 'pick', 'film' or 'newest', film, later? } or null for
+  // a part with no version. film: the whole film it was read from; null for one of Final Cut's. later: it was made
+  // after what plays there, if anything does. For the owner alone.
   function inFilmOf(n) {
     const options = (choicesOf.get(n.id) ?? []).flatMap((c) => c.options ?? []).filter((o) => o.branch);
     const of = (branch) => options.find((o) => o.branch === branch)?.id ?? branch;
@@ -775,7 +778,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const picked = n.chosen?.branch ?? (n.plays === 'pick' ? n.pick.version.branch ?? null : null);
     if (picked) return { version: of(picked), by: 'pick', film: n.last?.branch === picked ? filmOut(n.last.film) : null };
     // What was made last, where no cut of Final Cut is later: the film's own answer (scene-tree.mjs filmOf).
-    if (n.made) return { version: of(n.made.branch), by: n.made.film ? 'film' : 'newest', film: filmOut(n.made.film) };
+    if (n.made) return { version: of(n.made.branch), by: n.made.film ? 'film' : 'newest', film: filmOut(n.made.film), later: true };
     const current = options.find((o) => o.current === true && o.state !== 'superseded') ?? null;
     if (current) return { version: current.id, by: 'film', film: null };
     const last = options.findLast((o) => !['superseded', 'not built'].includes(o.state)) ?? options.findLast((o) => o.state !== 'superseded') ?? null;

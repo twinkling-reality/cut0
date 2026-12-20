@@ -811,6 +811,14 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
 }
 
 // The film as it stands (scene-tree.mjs standingOf), part by part: [{ node, branch, startAt, plays, uses,
+// not_known, played, made, under }]. branch: the version that stands for it, or null (pinned the state of its
+// file the owner picked, when it changed since); plays: what plays in the film there, as expandSegments gives
+// it, or null when nothing does yet; startAt: where in the film, null with it; uses and not_known as seenIn
+// gives them, of the version that stands for it, with its sound_tracks. Each use has part_at, its time in its
+// part; off says that the film does not play it, so that its other times count from the start of its part too.
+// made: the version that stands was made after what plays there; played are then the uses of what plays, and
+// where nothing else was made the same as uses. under: a version of the part it lies in stands for it, so that
+// it has no uses of its own.
 export function filmParts(ctx, film, { top = film.root, scenes = null, opsCounter = { count: 0 } } = {}) {
   // A version held back, or replaced by another, stands for nothing.
   const newest = new Map([...(film.branchesById?.values() ?? [])].filter((b) => !b.held && b.state !== 'superseded').map((b) => [b.scene ?? FILM, b.id]));
@@ -827,7 +835,7 @@ export function filmParts(ctx, film, { top = film.root, scenes = null, opsCounte
     const shown = plays ?? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch?.ranges), { scene: node.id, opsCounter });
     const { uses: seen, not_known } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
     const uses = seen.map((it) => (on ? part(it) : { ...part(it), off: true }));
-    return { node, branch, startAt, plays, uses, not_known, sound_tracks: plays?.audioTracks ?? [], played: on ? uses : [] };
+    return { node, branch, pinned, startAt, plays, uses, not_known, sound_tracks: plays?.audioTracks ?? [], played: on ? uses : [] };
   });
 }
 // The uses of a version by itself, in no place of the film: { uses, not_known, sound_tracks }, read once for a

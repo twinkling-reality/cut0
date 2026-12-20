@@ -85,7 +85,8 @@ test('who and what is spoken of is counted where it plays; an agent is told only
   f.say(ab, [[3, 'Dogs!'], [4, 'ann'], [5, 'annual']]);
   const id = f.version('One', [[a, 0, 10], [ab, 0, 10]]);
   assert.deepEqual(of(f, id).spoken, [{ id: 'person-1', kind: 'person', label: 'Ann Lee', times: 2, first_s: 1.5 }, { id: 'dog', kind: 'thing', label: 'dog', times: 2, first_s: 2 }]);
-  assert.deepEqual(presenceOfProject(f.store, 'film').film.spoken, []);
+  // All that is said in the film's own answer is the film's: that of its newest version, while none is picked.
+  assert.deepEqual(presenceOfProject(f.store, 'film').film.spoken, of(f, id).spoken);
   const closed = of(f, id, agent());
   assert.deepEqual([closed.spoken, closed.spoken_left_out], [undefined, 'How often somebody or something is spoken of is left out: the owner has not shared what people say for this film.']);
   // Shared speech does not share the name.

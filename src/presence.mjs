@@ -9,14 +9,13 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { overlaps, underHold } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
+import { createProjectContext, filmForReader, filmParts, resolveRef } from './compare.mjs';
 import { sampleOf } from './faces.mjs';
 import { onScreen, onScreenOfList, seenIn, withPieces } from './on-screen.mjs';
 import { namesFor, openNames, peopleOf, shownFace } from './people.mjs';
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
 import { SUBJECT_LABELS, cleanLabel, labelKey } from './footage/common.mjs';
-import { ZERO } from './scene-tree.mjs';
 import { changeLines, changesOf, filmLines, standsOut } from './presence-words.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
 import { maySpeech, spokenOf, SPOKEN_LEFT_OUT } from './spoken-of.mjs';
@@ -485,7 +484,9 @@ function nobodyIn(acc, durationS) {
 
 // What a version plays, stretch by stretch: { stretches, duration, open, res, listed }. One followed from a file is
 // read shot by shot as the file gives it, so that a list of shots not cut yet counts too, and one shot
-function playedBy(ctx, film, ref, scope) {
+// cut0 has no clip for does not hide the rest. pinned: the state of its file the owner picked, when it
+// changed since.
+function playedBy(ctx, film, ref, scope, pinned = null) {
   const isOwner = !!ctx.reader.owner;
   const plays = versionShotsOf(ctx.store);
   plays.sync();
@@ -493,9 +494,10 @@ function playedBy(ctx, film, ref, scope) {
   const id = /^b\d+$/.test(res.ref ?? '') ? res.ref : /^b\d+$/.test(ref) ? ref : null;
   const file = id ? [...plays.versions.values()].find((v) => v.branch === id && v.project === ctx.project) : null;
   if (file?.shots?.length) {
-    const shots = plays.matched(file);
+    const when = pinned ? { event: pinned } : null;
+    const shots = (when && plays.filedAt(id, when)) ?? plays.matched(file);
     const list = onScreenOfList(ctx, shots, plays.placeOf(file.project, shots, file.fps ?? null, file.fcp?.sequence ?? null));
-    const stretches = withPieces(ctx, list.stretches, plays.shownBy(id)?.pieces ?? []);
+    const stretches = withPieces(ctx, list.stretches, plays.shownBy(id, when)?.pieces ?? []);
     return { res, ...list, stretches, listed: true, under: stretches };
   }
   return { res, stretches: onScreen(ctx, res, { isOwner }), get under() { return onScreen(ctx, res, { isOwner, under: true }); }, duration: res.duration.toNumber(), open: 0 };
@@ -505,49 +507,39 @@ const versionPresence = (played, signals) => {
   return { ...finalizePresence(acc, played.duration), ...nobodyIn(acc, played.duration), ...(played.open ? { shots_without_length: played.open } : {}) };
 };
 
-function filmPlays(ctx, film, { newest = false, opsCounter = { count: 0 } } = {}) {
+// The film as it is now, part by part and in its order, as everywhere else (timeline-expand.mjs filmParts): of
+// each part the version the owner picked, else the one in the newest whole film, else the newest, or what
+// plays there where none came after it. { parts: [{ n, at, seconds, branch, newest, stretches, under }],
+// seconds }: the stretches by their place in the film, the parts one after the other; branch the version, or
+// null; newest when it is there because it was made last, and not picked or what plays.
+function filmPlays(ctx, film, { opsCounter = { count: 0 } } = {}) {
   const isOwner = !!ctx.reader.owner;
-  const listed = (branch) => {
-    try { const p = playedBy(ctx, film, branch, null); return p.duration > 0 ? p : null; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+  const versionOf = (branch, pinned) => {
+    try { const p = playedBy(ctx, film, branch, null, pinned); return p.duration > 0 ? p : null; } catch (e) { if (e instanceof Refusal) return null; throw e; }
   };
-  const leavesOf = (n) => {
-    if (n.plays === 'pick' || (!n.children.length && n.segs.length)) return [{ n }];
-    const below = n.children.flatMap(leavesOf);
-    if (below.length) return below;
-    const picked = pickOf(ctx, n);
-    const branch = picked ?? (newest ? newestIn(ctx, n.id) : null);
-    const list = branch ? listed(branch) : null;
-    return list ? [{ n, list, branch }] : [];
-  };
-  let cursor = ZERO;
-  let more = 0;
-  let filmEnd = 0;
-  const parts = leavesOf(film.root).map(({ n, list, branch }) => {
-    const startAt = n.film_in ?? cursor;
-    const at = startAt.toNumber() + more;
-    let file = list ?? null;
-    let exp = null;
-    if (!file) {
-      exp = expandSegments(ctx, film, n.segs, { startAt, scene: n.id, opsCounter });
-      cursor = startAt.add(exp.duration);
-      // A version followed from a file plays as its list says, where that is what the film plays of it: the
-      // list also knows a shot that was slowed, and one laid over another.
-      const own = n.pick?.version?.branch && !n.pick.pinned ? listed(n.pick.version.branch) : null;
-      if (own?.listed && !own.open && Math.abs(own.duration - exp.duration.toNumber()) <= 0.1) file = own;
-    } else more += list.duration;
-    const moved = (list_) => list_.map((x) => ({ ...x, at: x.at + at, end: x.end + at }));
-    const seconds = exp ? exp.duration.toNumber() : list.duration;
-    filmEnd = Math.max(filmEnd, at + seconds);
-    return { n, at, seconds, ...(branch ? { branch } : {}), stretches: file ? moved(file.stretches) : onScreen(ctx, exp, { isOwner }), under: file ? moved(file.under) : onScreen(ctx, exp, { isOwner, under: true }) };
+  const current = new Map([...film.branchesById.values()].filter((b) => b.current === true && b.state !== 'superseded').map((b) => [b.scene, b.id]));
+  let at = 0;
+  const parts = filmParts(ctx, film, { opsCounter }).flatMap(({ node: n, branch, pinned, startAt, plays, made, under }) => {
+    // A version of the part it lies in has it.
+    if (under) return [];
+    const own = branch ? versionOf(branch.id, pinned) : null;
+    const played = made ? null : plays;
+    if (!played && !own) return [];
+    // A version followed from a file plays as its list says, where that is what the film plays of it: the
+    // list also knows a shot that was slowed, and one laid over another.
+    const file = played && !(own?.listed && !own.open && Math.abs(own.duration - played.duration.toNumber()) <= 0.1) ? null : own;
+    const seconds = played ? played.duration.toNumber() : own.duration;
+    const by = (list, from) => list.map((x) => ({ ...x, at: x.at - from + at, end: x.end - from + at }));
+    const part = {
+      n, at, seconds, branch: branch?.id ?? (n.plays === 'cut' ? current.get(n.id) : null) ?? null, newest: !played && !n.chosen,
+      stretches: file ? by(file.stretches, 0) : by(onScreen(ctx, played, { isOwner }), startAt.toNumber()),
+      under: file ? by(file.under, 0) : by(onScreen(ctx, played, { isOwner, under: true }), startAt.toNumber()),
+    };
+    at += seconds;
+    return [part];
   });
-  return { parts, seconds: filmEnd };
+  return { parts, seconds: at };
 }
-const readable = (ctx, r) => ctx.reader.owner || ctx.reader.seen(ctx.project, r.class);
-function pickOf(ctx, n) {
-  const p = ctx.store.listPrecedents({ project: ctx.project, status: 'standing', kind: 'pick' }).filter((x) => x.scene === n.id && readable(ctx, x) && !n.row.carried.includes(x.id)).at(-1);
-  return /^b\d+$/.test(p?.pick?.id ?? '') ? p.pick.id : null;
-}
-const newestIn = (ctx, scene) => ctx.store.listBranches({ project: ctx.project, scene }).filter((b) => readable(ctx, b)).at(-1)?.id ?? null;
 
 // Who and what is said in what plays: for the owner always, for an agent where he shares what people say.
 function spokenIn(ctx, stretches, called) {
@@ -596,6 +588,7 @@ export function outstanding(store, project, branch, reader = OWNER_READER, { saf
   return standsOut(now, footage, inFilm, safe);
 }
 
+// How much of everybody, of the things and of the places is in the film as it is now, for an agent that
 // starts: the ways to say it in one line, the longest first. Nothing when the owner turned it off, or for
 // an agent that was given some parts of the film alone.
 export function filmSaid(store, project, reader = OWNER_READER, { safe = (x) => x, scenes = null } = {}) {
@@ -603,13 +596,13 @@ export function filmSaid(store, project, reader = OWNER_READER, { safe = (x) => 
   const ctx = createProjectContext(store, project, reader);
   const { signals } = assetSignals(ctx);
   const film = filmForReader(ctx);
-  let plays = filmPlays(ctx, film);
-  const none = !(plays.seconds > 0);
-  if (none) plays = filmPlays(ctx, film, { newest: true });
+  const plays = filmPlays(ctx, film);
+  const newest = plays.parts.filter((p) => p.newest).map((p) => p.branch);
   const acc = recordAll(plays.parts.flatMap((p) => p.stretches), signals);
-  return filmLines({ ...finalizePresence(acc, plays.seconds), ...nobodyIn(acc, plays.seconds) }, project, safe, none ? plays.parts.map((p) => p.branch) : null);
+  return filmLines({ ...finalizePresence(acc, plays.seconds), ...nobodyIn(acc, plays.seconds) }, project, safe, { newest, all: newest.length === plays.parts.length });
 }
 
+// What of each clip is in the film as it is now, as a reader may know it: a clip -> [stretches].
 export function playedInFilm(store, project, reader = OWNER_READER) {
   const ctx = createProjectContext(store, project, reader);
   const out = new Map();
@@ -632,9 +625,12 @@ export function presenceOfProject(store, project, { version = null, scene = null
   }
 
   let cache = presenceMemo.get(store);
-  if (!cache) { cache = { head: null, byKey: new Map() }; presenceMemo.set(store, cache); }
+  if (!cache) { cache = { head: null, made: new Map(), byKey: new Map() }; presenceMemo.set(store, cache); }
   const headHash = store.head().hash;
-  if (cache.head !== headHash) { cache.head = headHash; cache.byKey.clear(); }
+  // Which version was made last moves with the time of its file too, which the log does not have.
+  const made = [...versionShotsOf(store).filmsOf(project).now.values()].map((x) => x.id).join();
+  if (cache.head !== headHash || (cache.made.get(project) ?? made) !== made) { cache.head = headHash; cache.byKey.clear(); cache.made.clear(); }
+  cache.made.set(project, made);
   const key = `${project}\0${version ?? ''}\0${scene ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${reader.seen(project, 'P') ? '1' : '0'}\0${maySpeech(reader, project) ? '1' : '0'}\0${versions ? '1' : '0'}`;
   if (cache.byKey.has(key)) return cache.byKey.get(key);
 
@@ -693,7 +689,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
               scene: n.id,
               label: isOwner || reader.seen(project, br.class) ? (br.label ?? br.id) : null,
               state: br.state ?? null,
-              in_film: (branch ?? n.pick?.version?.branch) === br.id,
+              in_film: branch === br.id,
               ...versionPresence(played, signals),
             };
             partVersions.push(vOut);
