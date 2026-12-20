@@ -191,7 +191,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     asset_label: (p) => pick(p, ['asset', 'label']),
     version_result: (p) => ({
       ...pick(p, ['branch', 'scene', 'state', 'rule_count', 'breaks', 'line']),
-      rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'unmeasured', 'shots', 'kept', 'locked', 'line'])),
+      rules: (p.rules ?? []).map((r) => pick(r, ['check', 'measure', 'level', 'says', 'breaks', 'of', 'cuts', 'unmeasured', 'shots', 'kept', 'locked', 'line'])),
     }),
   };
   const eventOut = (ev) => ({

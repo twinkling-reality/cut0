@@ -8,6 +8,8 @@
 // version broke when it was first measured against the rule, so a file put right in place still shows
 // what it was. For a rule taken while a version was there, that is the version he was looking at
 // (owner-rules.mjs measures it as he takes the rule). A rule put at another reach with the same
+// numbers is the same rule, measured since the first of them. A version nothing of could be measured
+// in is no point; one that broke nothing in the part of it that was read has how much that was (`read`).
 //
 // Two notes are the same when a detector here reads the same thing from them (the same measure, held
 // from the same side, whatever the number), or they are rulings of one kind filed under one topic, or
@@ -20,7 +22,7 @@
 //   read("cut0://learning/<project>?rule=")      an agent's read; with rule, each version of that one
 //   GET /api/board/learning?project=&rule=       the owner's, the same with all in it
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { MEASURES, RULES_ONLY, measurableIn } from './learning.mjs';
+import { MEASURES, RULES_ONLY, inPart, leastRead, measurableIn, notMeasured, readTogether } from './learning.mjs';
 import { reaches } from './levels.mjs';
 import { asTyped, hears } from './own-film.mjs';
 import { PRIVATE } from './graph/schema.mjs';
@@ -97,13 +99,14 @@ function createRuleHistory({ store }) {
       if (!mine.length) continue;
       if (!seen(r.at.class)) { left(); continue; }
       const breaks = mine.reduce((n, x) => n + x.breaks, 0);
-      if (!breaks && mine.some((x) => x.unmeasured)) continue;
+      if (!breaks && mine.some(notMeasured)) continue;
+      const left = breaks ? null : leastRead(mine);
       if (!parts.has(r.at.part)) parts.set(r.at.part, { part: r.at.part, part_name: r.at.part_name !== null && !seen(r.at.name_class) ? PRIVATE : r.at.part_name, by: new Map() });
       const { by } = parts.get(r.at.part);
       if (!by.has(r.version)) by.set(r.version, []);
       // A state written again when another rule was taken broke this one no differently.
       if (by.get(r.version).some((s) => s.state === r.state)) continue;
-      by.get(r.version).push({ version: r.version, label: r.at.label, measured_at: r.time, breaks, shots: new Set(mine.flatMap((x) => x.shots ?? [])).size, of: r.data.shots ?? null, state: r.state });
+      by.get(r.version).push({ version: r.version, label: r.at.label, measured_at: r.time, breaks, shots: new Set(mine.flatMap((x) => x.shots ?? [])).size, of: r.data.shots ?? null, ...(left && inPart(left) ? { read: { of: left.of, unmeasured: left.unmeasured, ...(left.cuts ? { cuts: true } : {}) } } : {}), state: r.state });
     }
     return [...parts.values()].map(({ part, part_name, by }) => {
       const list = [...by].map(([version, states]) => asItPlays(project, version, states));
@@ -128,11 +131,18 @@ function createRuleHistory({ store }) {
     const where = enough.length > 1 ? plural(enough.length, 'part') : called(enough[0]);
     return {
       of: of === 'shots' ? 'shots' : 'times', then: sum(0), now: sum(1), parts: enough.length, ...(enough.length === 1 && enough[0].part_name ? { part_name: enough[0].part_name } : {}), versions: enough.reduce((n, p) => n + p.versions, 0),
-      line: endsLine(where, sum(0), sum(1), of === 'shots' ? 'shot' : 'time', enough.length > 1),
+      line: endsLine(where, sum(0), sum(1), of === 'shots' ? 'shot' : 'time', enough.length > 1, notRead(ends.map((e) => e[1]))),
     };
   }
   // The part first, then what is compared: "Opening: 2 shots in the first version, 1 in the newest".
-  const endsLine = (where, then, now, what, many = false) => `${where}: ${then ? plural(then, what) : 'none'} in the first version${many ? 's' : ''}, ${!now ? 'none' : then ? now : plural(now, what)} in the newest`;
+  const endsLine = (where, then, now, what, many = false, left = '') => `${where}: ${then ? plural(then, what) : 'none'} in the first version${many ? 's' : ''}, ${!now ? 'none' : then ? now : plural(now, what)} in the newest${left}`;
+  // How much of these versions was not read, where they broke nothing in the rest: ", 1 of 10 shots not read".
+  const notRead = (points) => {
+    const kept = points.filter((p) => !p.breaks);
+    const cuts = kept.some((p) => p.read?.cuts);
+    const x = readTogether(kept.map((p) => p.read ?? { of: Math.max(0, (p.of ?? 0) - (cuts ? 1 : 0)) }));
+    return x.unmeasured ? `, ${x.unmeasured} of ${x.of} ${cuts ? 'cuts' : 'shots'} not read` : '';
+  };
 
   // A check and the ones before it with the same numbers.
   function chainOf(c, byNext) {
@@ -140,7 +150,7 @@ function createRuleHistory({ store }) {
     for (let x = byNext.get(c.id); x && same(parse(x.data)?.condition, parse(c.data)?.condition) && ids.length < 50; x = byNext.get(x.id)) ids.push(x);
     return ids;
   }
-  const count = (p) => (p.shots ? plural(p.shots, 'shot') : p.breaks ? plural(p.breaks, 'break') : 'none');
+  const count = (p) => (p.shots ? plural(p.shots, 'shot') : p.breaks ? plural(p.breaks, 'break') : `none${notRead([p])}`);
   function partLine({ part, part_name, versions, points }) {
     const where = called({ part, part_name });
     const first = `${count(points[0])} in ${points[0].version}`;
@@ -149,7 +159,7 @@ function createRuleHistory({ store }) {
     if (versions < 2) return `${where}: ${first} at first, ${count(last)} as it is now: one version, too few to say more.`;
     if (versions < FEWEST_VERSIONS) return `${where}: ${first}, ${count(last)} in ${last.version}: ${plural(versions, 'version')}, too few to say more.`;
     const what = points[0].shots || last.shots ? 'shots' : 'breaks';
-    return endsLine(where, points[0][what], last[what], what === 'shots' ? 'shot' : 'time');
+    return endsLine(where, points[0][what], last[what], what === 'shots' ? 'shot' : 'time', false, notRead([last]));
   }
 
   // ---------- a note given more than once ----------

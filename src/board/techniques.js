@@ -833,7 +833,7 @@ function drawNoShots(box) {
   const { would, shots, read } = T.rules.evidence(T.open);
   const r = !would && x?.kind === 'rule' ? x.item : null;
   const line = !shots || !read ? null
-    : r?.checked.length && !r.broken.length && r.kept ? 'No shot breaks it.' : null;
+    : r?.checked.length && !r.broken.length && r.kept ? (r.film_read ?? r.read ? `Kept in ${r.film_read ?? r.read}.` : 'No shot breaks it.') : null;
   box.replaceChildren(...(line ? [h('p', { class: 'tq-plain', 'data-none': 'rule', text: line })] : []));
 }
 

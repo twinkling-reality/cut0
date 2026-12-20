@@ -349,7 +349,9 @@ export function createRules({ api, project, changed, went }) {
     // That there are too few to say is the last of the facts, where there is room for it.
     const over = r.over_versions;
     put('Then and now', over?.then || over?.now ? over.line : null, 'then');
-    put('Not broken in', r.kept ? count(r.kept, 'version') : null, 'kept');
+    // How much of them was read, where that is not all; and of the film by itself, where it breaks it nowhere.
+    put('Not broken in', r.kept ? `${count(r.kept, 'version')}${r.read ? `: ${r.read}` : ''}` : null, 'kept');
+    put('In the film', r.film_read ? `Kept in ${r.film_read}` : null, 'film');
     put('Not read in', r.unread ? count(r.unread, 'version') : null, 'unread');
     put('Set aside', r.aside, 'aside');
     r.before.slice(0, 2).forEach((b, i) => put(i ? 'Earlier' : 'Before', `${b.text ?? reachName({ level: b.level })}, until ${day(b.until)}`, `before${i || ''}`));

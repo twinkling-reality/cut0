@@ -30,10 +30,10 @@
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
-import { rangesOf, shotsOfVersion, unreadOf } from './shots.mjs';
+import { judgedOn, shotsOfVersion } from './shots.mjs';
 import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
-import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs';
+import { MEASURES, RULES_ONLY, createChecks, inPart, keptWords, measurableIn, notMeasured } from './learning.mjs';
 import { keepsOf } from './keeps.mjs';
 import { marksOf } from './marks.mjs';
 import { sinceFor, sincePicked, versionShotsOf } from './version-shots.mjs';
@@ -57,23 +57,34 @@ const PER_TICK = 10;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
+// Of a rule no break was found of, where not all of the version was read: "q3 shots 5 s or shorter: kept in 9 of 10
+// shots, 1 not read", or that it could not be measured.
+const partSaid = (r) => `${r.check} ${r.says}: ${keptWords(r)}`;
 // What a measured version is told as. rules: as its record holds them; shots: its shots, or null when they could not
+// be read; left: how many rules are not among them for that. One that was measured on some of its shots is told with
+// how many, and one that was measured on none is never told as kept.
 export function resultLine(branch, rules, { shots = null, left = 0 } = {}) {
   const broke = rules.filter((r) => r.breaks);
-  const untold = rules.filter((r) => !r.breaks && r.unmeasured);
+  const untold = rules.filter(notMeasured);
+  const part = rules.filter(inPart);
   const of = rules.length - untold.length;
   const unread = left + (shots?.length ? 0 : untold.length);
-  const why = shots?.some((s) => s.missing) ? `cut0 cannot read ${unreadOf(shots)} of its shots`
-    : untold.every((r) => MEASURES[r.measure]?.words) ? 'cut0 does not know where the sound of every shot is cut, or what is said there' : 'not everything in its clips is measured yet';
-  const rest = unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : untold.length ? ` Not measured: ${untold.map((r) => `${r.check} ${r.says}`).join('; ')} (${why}).` : '';
+  const why = untold.every((r) => MEASURES[r.measure]?.words) ? 'cut0 does not know where the sound of every shot is cut, or what is said there'
+    : shots?.some((s) => s.missing) ? `cut0 cannot read ${shots.filter((s) => s.missing).length} of its shots` : 'not everything in its clips is measured yet';
+  const rest = (part.length ? ` ${part.map(partSaid).join('; ')}.` : '') + (unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : untold.length ? ` Not measured: ${untold.map((r) => `${r.check} ${r.says}`).join('; ')} (${why}).` : '');
   if (!rules.length && !left) return `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`;
   if (broke.length) return `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${of} measured.${rest} Advisory: nothing is refused.`;
   if (!of) return `${branch}:${rest}`;
   if (untold.length || left) return `${branch} breaks none of the owner's rules that could be measured (${of} of ${rules.length + left}).${rest}`;
+  if (part.length) return `${branch} breaks none of the ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${rest}`;
   return `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${rest}`;
 }
 // A record as it may be told: one written while cut0 had read no shot of the version says of no rule that it was kept.
 export function asMeasured(data) {
+  if (data?.shots && data.rules?.some((r) => MEASURES[r.measure] && r.of === undefined && !r.unmeasured)) {
+    const of = (r) => (MEASURES[r.measure].cuts && data.shots > 1 ? { of: data.shots - 1, cuts: true } : { of: data.shots });
+    return { ...data, rules: data.rules.map((r) => (MEASURES[r.measure] && r.of === undefined && !r.unmeasured ? { ...r, ...of(r) } : r)) };
+  }
   if (data?.shots !== 0 || !data.rules?.some((r) => MEASURES[r.measure] && !r.breaks && !r.unmeasured)) return data;
   const rules = data.rules.map((r) => (MEASURES[r.measure] && !r.breaks ? { ...r, unmeasured: r.unmeasured || 1 } : r));
   return { ...data, rules, line: resultLine(data.branch, rules) };
@@ -92,7 +103,7 @@ export function createVersionResults({ store }) {
   const checks = createChecks({ store });
   const keeps = keepsOf(store);
   const q = {
-    any: db.prepare('SELECT 1 FROM version_results WHERE project = ? AND branch = ? AND state = ? LIMIT 1'),
+    was: db.prepare('SELECT data FROM version_results WHERE project = ? AND branch = ? AND state = ? ORDER BY event DESC LIMIT 1'),
     // The newest record of each state. A rule the owner takes late is measured on the newest version
     // of each part at once (owner-rules.mjs): a newer record of the same state, with that rule in it.
     ofBranch: db.prepare('SELECT id, max(event) AS event, time, data FROM version_results WHERE project = ? AND branch = ? GROUP BY state ORDER BY event'),
@@ -154,30 +165,32 @@ export function createVersionResults({ store }) {
       for (const r of t.rules.filter((x) => x.standing)) {
         const found = t.warnings.filter((w) => w.check === r.check);
         const at = [...new Set(found.map((w) => w.shot_index).filter((n) => n !== null))];
-        rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS), ...(r.unmeasured ? { unmeasured: r.unmeasured } : {}) });
+        rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS), of: r.of, ...(r.cuts ? { cuts: true } : {}), ...(r.unmeasured ? { unmeasured: r.unmeasured } : {}) });
       }
     }
     if (other.length) {
-      const run = checks.run(project, rangesOf(shots), { only: other });
+      const got = judgedOn(checks, project, shots, other);
       for (const c of other) {
-        const failed = run.failed.filter((f) => f.check === c.id);
-        const at = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter((n) => Number.isInteger(n)))];
-        rules.push({
-          check: c.id, measure: c.measure, level: c.level ?? 'work', says: c.says, breaks: failed.length, shots: at.slice(0, MAX_SHOTS),
-          unmeasured: run.unmeasured.filter((u) => u.check === c.id).length + unreadOf(shots),
-        });
+        const { at, breaks, ...more } = got.get(c.id);
+        rules.push({ check: c.id, measure: c.measure, level: c.level ?? 'work', says: c.says, breaks, shots: at.slice(0, MAX_SHOTS), ...more });
       }
     }
     return rules;
   }
 
+  // Whether a state was measured before: not where its record calls a rule not measured without saying how much of
+  // the version that goes for (notMeasured). It is measured again, and the newer record is the one that is told.
+  const measuredAt = (project, branch, state) => {
+    const was = parse(q.was.get(project, branch, state)?.data);
+    return !!was && !was.rules?.some((r) => MEASURES[r.measure] && r.unmeasured && r.of === undefined);
+  };
   // One version measured now: the record it would get, or null when its state was measured before
   // (or it cannot be read as a version).
   function evaluate(project, branch) {
     const b = store.getBranch(branch);
     if (!b || b.project !== project) return null;
     const state = stateOf(project, branch);
-    if (q.any.get(project, branch, state)) return null;
+    if (measuredAt(project, branch, state)) return null;
     const standing = checks.standing(project);
     const rules = keeps.rulesFor(project, branch);
     let shots = null;
@@ -248,7 +261,13 @@ export function createVersionResults({ store }) {
     }
     return out;
   }
-  const untoldIn = ({ rules }) => { const n = rules.filter((x) => !x.breaks && x.unmeasured).length; return n ? { unmeasured: n } : {}; };
+  // How many rules could not be told of a version, neither broken nor kept, and what is said of those that were kept
+  // in the part of it that was read; each only where there are any.
+  const untoldIn = ({ rules }) => {
+    const n = rules.filter(notMeasured).length;
+    const part = rules.filter(inPart).map(partSaid);
+    return { ...(n ? { unmeasured: n } : {}), ...(part.length ? { in_part: part } : {}) };
+  };
   // What a reply adds: { warnings, measured } for the versions it made, or {}.
   // A version no rule reaches adds nothing to the reply.
   function replyFor(records, reader = OWNER_READER) {
@@ -321,7 +340,7 @@ export function createVersionResults({ store }) {
   // ---------- reads ----------
 
   const agentRules = (r) => r.rules.map((x) => ({
-    check: x.check, measure: x.measure, says: x.says, breaks: x.breaks, ...(x.unmeasured ? { unmeasured: x.unmeasured } : {}),
+    check: x.check, measure: x.measure, says: x.says, breaks: x.breaks, ...(x.unmeasured ? { unmeasured: x.unmeasured, ...(x.of ? { of: x.of } : {}), ...(x.cuts ? { cuts: true } : {}), ...(x.breaks ? {} : { in_part: keptWords(x) }) } : {}),
     ...(x.kept ? { kept: { state: x.kept.state, shot: x.kept.shot, lost_s: x.kept.lost_s } } : {}), ...(x.locked ? { locked: x.locked } : {}),
   }));
   function resultView(full, reader, project) {
@@ -343,12 +362,12 @@ export function createVersionResults({ store }) {
     try { ({ rules } = toldTo(asHeard({ rules: rulesOn(project, scene) }), reader, project)); } catch (e) { if (e instanceof Refusal) return null; throw e; }
     if (!rules.length) return null;
     const breaks = rules.reduce((sum, x) => sum + x.breaks, 0);
-    const unread = rules.filter((x) => !x.breaks && x.unmeasured).length;
+    const { unmeasured: unread, in_part: part } = untoldIn({ rules });
     return {
       version,
       as_picked: {
         changed_since: sincePicked(pick.changed_since, reader), rule_count: rules.length, breaks, broke: agentRules({ rules }).filter((x) => x.breaks),
-        line: `The film plays the shots of ${version} as the owner picked them, not its file as it is now. Those shots ${breaks ? `break the owner's rules ${plural(breaks, 'time')}` : "break none of the owner's rules"}${unread ? `, and ${plural(unread, 'rule')} could not be measured on them` : ''}.`,
+        line: `The film plays the shots of ${version} as the owner picked them, not its file as it is now. Those shots ${breaks ? `break the owner's rules ${plural(breaks, 'time')}` : "break none of the owner's rules"}${unread ? `, and ${plural(unread, 'rule')} could not be measured on them` : ''}.${part ? ` ${part.join('; ')}.` : ''}`,
       },
     };
   }
@@ -457,8 +476,8 @@ export function createVersionResults({ store }) {
     for (const a of again) byDay.set(a.time.slice(0, 10), (byDay.get(a.time.slice(0, 10)) ?? 0) + 1);
 
     const rules = all.filter((c) => c.status === 'standing').map((c) => {
-      const series = records.filter((r) => r.rules.some((x) => x.check === c.id && (x.breaks || !x.unmeasured)))
-        .map((r) => ({ version: r.branch, state: r.state, measured_at: r.measured_at, breaks: r.rules.find((x) => x.check === c.id).breaks }));
+      const series = records.map((r) => ({ r, x: r.rules.find((y) => y.check === c.id) })).filter(({ x }) => x && !notMeasured(x))
+        .map(({ r, x }) => ({ version: r.branch, state: r.state, measured_at: r.measured_at, breaks: x.breaks, ...(inPart(x) ? { in_part: keptWords(x) } : {}) }));
       return {
         check: c.id, measure: c.measure, says: says(c), level: c.level, since: c.time,
         versions_measured: new Set(series.map((x) => x.version)).size, versions_broke: new Set(series.filter((x) => x.breaks).map((x) => x.version)).size,
@@ -488,9 +507,10 @@ export function createVersionResults({ store }) {
     const r = toldTo(latest(project, branch), reader, project);
     return r ? warningsOf([r], reader).map((w) => ({ ...w, ...(MEASURES[w.measure]?.taste ? { taste: true } : {}) })) : null;
   }
-  function unmeasuredIn(project, branch, reader) {
+  // What is said of the owner's rules that nothing breaks in it and that were not measured on all of it, as it plays now.
+  function inPartOf(project, branch, reader) {
     const r = toldTo(latest(project, branch), reader, project);
-    return (r && untoldIn(r).unmeasured) ?? 0;
+    return (r?.rules ?? []).filter((x) => inPart(x) || notMeasured(x)).map(partSaid);
   }
-  return { stateOf, toldTo, warnings, unmeasuredIn, measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
+  return { stateOf, toldTo, warnings, inPartOf, measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
 }

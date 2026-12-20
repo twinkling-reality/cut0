@@ -220,7 +220,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         if (before.size > MOST_HELD) before.delete(before.keys().next().value);
       });
       if (!list.length) {
-        if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.${r.unmeasured ? ` ${plural(r.unmeasured, 'rule')} of the owner's could not be measured on every shot of it.` : ''}`);
+        if (asked) blocks.push(`cut0 finds nothing wrong with ${r.head}${r.rules ? `, against ${plural(r.rules, 'rule')} of the owner's` : ''}.${r.in_part.length ? ` ${r.in_part.join('; ')}.` : ''}${r.unmeasured ? ` ${plural(r.unmeasured, 'rule')} of the owner's could not be measured on it.` : ''}`);
         else if (right) blocks.push(put);
         continue;
       }

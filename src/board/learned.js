@@ -514,9 +514,18 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
           // Before it is a rule nothing is broken or kept: it is where cut0 found it.
           broke.length ? row(e.found ? 'Found in' : 'Broken in', h('span', { text: and(broke.map(versionWords)) })) : null,
           a.held_since && !e.found ? row('Kept since', h('span', { text: versionWords(a.held_since) })) : null,
+          ...partRows(a.versions),
           a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: 'Not by cut0: it cannot measure this one' }))),
         e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make it a rule')) : null,
         hereLine(e, a, past)) : null);
+  }
+  // Those that kept it in what was read of them, where that is not all: each with how much, the newest first, and
+  // how many there are besides. On the line they stand among the kept.
+  const PARTS = 3;
+  function partRows(versions) {
+    const all = list(versions).filter((v) => v.read).reverse();
+    const shown = all.length > PARTS ? all.slice(0, PARTS - 1) : all;
+    return [...shown.map((v) => row(versionWords(v), h('span', { text: `Kept in ${v.read}` }))), all.length > shown.length ? row(`${all.length - shown.length} more`, h('span', { text: 'Kept, not read in full' })) : null];
   }
   // A rule of an earlier film: what this film's versions did with it, under that film's.
   function hereLine(e, a, past) {
@@ -525,7 +534,9 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     const broke = all.filter((v) => v.broke);
     const n = a.here.kept ?? 0;
     const words = broke.length ? `Broken in ${and(broke.map(versionWords))}` : !n ? null : n === all.length ? (n === 1 ? `Kept in ${versionWords(all[0])}` : `Kept in all ${n} versions`) : `Kept in ${n} ${n === 1 ? 'version' : 'versions'}`;
-    return h('div', { class: 'ln-here' }, h('p', { class: 'ln-film', text: title ?? 'This film' }), words ? h('p', { text: words }) : null, versionLine(all.map((v) => ({ ...v, when: 'after' })), null, LESSONS - 32, { goes_on: true }));
+    // Of those that kept it together.
+    const read = words && !broke.length && a.here.read ? `: ${a.here.read}` : '';
+    return h('div', { class: 'ln-here' }, h('p', { class: 'ln-film', text: title ?? 'This film' }), words ? h('p', { text: `${words}${read}` }) : null, versionLine(all.map((v) => ({ ...v, when: 'after' })), null, LESSONS - 32, { goes_on: true }));
   }
   // The versions his agents made, one line through them in the order they were made: pale until his note, then
   // the film's colour; broken where the version broke the rule.
@@ -558,6 +569,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
       const was = all[i - 1];
       if (was || goes_on) el.append(svg('path', { d: `M${was ? at(i - 1) + (was.broke ? GAP : 0) : 0} 12H${at(i) - (v.broke ? GAP : 0)}`, class: v.unsaid ? 'before' : `${v.when === 'after' ? 'since' : 'before'}${v.broke == null ? ' unknown' : ''}` }));
       if (v.broke) el.append(svg('path', { d: `M${at(i) - 3} 18L${at(i) + 3} 6`, class: 'broke' }));
+      if (v.read) { const spot = svg('rect', { x: at(i) - 6, y: 2, width: 12, height: 20, fill: 'none', 'pointer-events': 'all' }); spot.append(svg('title', {}, `${versionWords(v)}: kept in ${v.read}`)); el.append(spot); }
     });
     for (const { v, x } of namesOf(all, held?.id, at, w)) el.append(svg('text', { x, y: 34, class: v.broke ? 'broke' : '' }, lineWords(v)));
     return el;

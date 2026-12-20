@@ -69,14 +69,14 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     const list = versionResultsOf(store).warnings(project, version, reader);
     if (!list) return 'not checked yet';
     for (const w of list.filter((x) => !x.taste)) add({ blocking: true, source: w.kept ? 'kept shot' : w.locked ? 'locked part' : 'owner rule', check: w.measure ?? w.check, says: w.line, id: w.check });
-    const left = versionResultsOf(store).unmeasuredIn(project, version, reader);
-    return left ? `in part: ${left} of them could not be measured on every shot` : null;
+    const left = versionResultsOf(store).inPartOf(project, version, reader);
+    return left.length ? `in part: ${left.join('; ')}` : null;
   });
   ask('taste', () => {
     const t = evaluateTasteRules(store, project, version, reader);
     for (const w of t.warnings) add({ blocking: false, source: w.standing ? 'taste' : 'taste suggestion', check: w.measure, at_s: w.at_s, says: w.sentence });
-    const left = t.rules.filter((r) => r.unmeasured).length;
-    return left ? `in part: ${left} of them could not be measured on every shot` : null;
+    const left = t.rules.filter((r) => r.in_part);
+    return left.length ? `in part: ${left.map((r) => `${r.check ?? r.proposal} ${r.says}: ${r.in_part}`).join('; ')}` : null;
   });
 
   found.sort((a, b) => Number(b.blocking) - Number(a.blocking) || (a.at_s ?? Infinity) - (b.at_s ?? Infinity));

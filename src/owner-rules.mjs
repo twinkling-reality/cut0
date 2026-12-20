@@ -45,13 +45,13 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
-import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, suggestionsOf, unreadIn } from './learning.mjs';
+import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, inPart, leastRead, notMeasured, readIn, readTogether, readWords, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
 import { keepsOf } from './keeps.mjs';
 import { RESULT, resultLine, versionResultsOf } from './version-results.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
-import { rangesOf, shotsOfVersion, unreadOf } from './shots.mjs';
+import { judgedOn, shotsOfVersion } from './shots.mjs';
 import { sincePicked, versionShotsOf } from './version-shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
@@ -320,21 +320,28 @@ export function createOwnerRules({ store }) {
     });
   });
   // Of the versions measured against a rule: those that broke it, the film's first and then newest
+  // first, and how many kept it, with how much of those was read where that is not all (`read`); `film`, the
+  // same of what the film is made of now, where it breaks it nowhere. One nothing of could be read in is in
+  // neither. A version he picked counts once, by the shots the film plays; its file as it is now is here only
+  // for what it breaks.
   function outcome(project, r) {
     const ids = new Set(r.qs.filter((c) => c.measure !== 'export.duration').flatMap((c) => [...idsOf(c)]));
     const broken = [];
-    let kept = 0;
+    const kept = [];
+    const film = [];
     let unread = 0;
     for (const { rules, ...v } of ids.size ? measuredIn(project) : []) {
       const mine = rules.filter((x) => ids.has(x.check));
       if (!mine.length) continue;
       const breaks = mine.reduce((n, x) => n + x.breaks, 0);
+      if (v.film) film.push(leastRead(mine));
       if (breaks) broken.push({ ...v, breaks, shots: [...new Set(mine.flatMap((x) => x.shots ?? []))].sort((a, b) => a - b) });
       else if (!v.film && v.since) continue;
-      else if (mine.some((x) => x.unmeasured)) unread++;
-      else kept++;
+      else if (mine.some(notMeasured)) unread++;
+      else kept.push(leastRead(mine));
     }
-    return { broken, kept, unread };
+    const [now, all] = [film, kept].map(readTogether).map((x) => (inPart(x) ? readWords(x) : null));
+    return { broken, kept: kept.length, unread, film: broken.some((x) => x.film) ? null : now, read: all };
   }
   // What broke it in the first versions measured after he gave it and in the newest, part by part
   // (rule-history.mjs thenAndNow).
@@ -390,19 +397,13 @@ export function createOwnerRules({ store }) {
           const at = [];
           let breaks = 0;
           MEASURES[c.measure].find(film, c.condition, (shot) => { breaks++; if (shot) at.push(shot.index); });
-          const unread = unreadIn(c.measure, film);
-          out.set(c.id, { breaks, shots: [...new Set(at)].slice(0, MAX_SHOTS), ...(unread ? { unmeasured: unread } : {}) });
+          out.set(c.id, { breaks, shots: [...new Set(at)].slice(0, MAX_SHOTS), ...readIn(c.measure, film, c.condition) });
         }
       }
       const other = list.filter((c) => !MEASURES[c.measure].taste);
       if (other.length) {
         const { shots } = shotsOfVersion(store, project, ref, { limit: 2000 }, READER);
-        const run = checks.run(project, rangesOf(shots), { only: other });
-        for (const c of other) {
-          const failed = run.failed.filter((f) => f.check === c.id);
-          const at = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter(Number.isInteger))];
-          out.set(c.id, { breaks: failed.length, shots: at.slice(0, MAX_SHOTS), unmeasured: run.unmeasured.filter((u) => u.check === c.id).length + unreadOf(shots) });
-        }
+        for (const [id, { at, ...x }] of judgedOn(checks, project, shots, other)) out.set(id, { ...x, shots: at.slice(0, MAX_SHOTS) });
       }
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
     return out;
@@ -799,7 +800,7 @@ export function createOwnerRules({ store }) {
     const row = rowOf(r);
     const words = r.t ? wordsOf(r.t) : null;
     const p = r.t ? parse(r.t.data) : null;
-    const { broken, kept, unread } = outcome(project, r);
+    const { broken, kept, unread, film, read: part } = outcome(project, r);
     // The words behind it, when they are not the rule itself: a precedent it rests on, or a quote.
     const cited = (p?.cites ?? []).map((id) => q.precedent.get(id)).filter(Boolean).map(wordsOf).filter((w) => w?.exact && plainWords(w.text) !== plainWords(words.text)).at(-1)?.text ?? null;
     const quoted = () => {
@@ -826,7 +827,7 @@ export function createOwnerRules({ store }) {
       ...(suggestion?.acts && homeOf(r) === project ? { acts: suggestion.acts, ...(suggestion.lengths ? { lengths: suggestion.lengths } : {}) } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread, over_versions: overVersions(project, r),
+      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread, ...(part ? { read: part } : {}), ...(film ? { film_read: film } : {}), over_versions: overVersions(project, r),
       ...(aside ? { aside: aside.reason } : {}),
     };
   }

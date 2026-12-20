@@ -38,11 +38,11 @@
 // resting between two, so that whatever else cut0 does goes first.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { MEASURES, createChecks, measurableIn, unreadIn } from './learning.mjs';
+import { MEASURES, createChecks, inPart, leastRead, measurableIn, notMeasured, readIn, readTogether, readWords } from './learning.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
 import { versionResultsOf } from './version-results.mjs';
-import { rangesOf, shotsOfVersion, unreadOf } from './shots.mjs';
+import { judgedOn, shotsOfVersion } from './shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { techniquesNamed } from './technique-names.mjs';
 import { didOf } from './learned-did.mjs';
@@ -131,6 +131,8 @@ function createOverTime({ store }) {
   // ---------- a version measured against a rule ----------
 
   // Each rule given as { id, measure, condition, asset? }: how often the version breaks it, at which places,
+  // how much of it was read (learning.mjs readIn) and how many places could have broken it. Null when the version is
+  // unreadable.
   function measureOn(project, ref, list) {
     const out = new Map();
     try {
@@ -146,17 +148,12 @@ function createOverTime({ store }) {
           const places = [];
           let breaks = 0;
           m.find(film, c.condition, (shot, _line, more) => { breaks++; const s = shot ? at.get(shot.index) : null; if (s && places.length < MOST_PLACES) places.push(place(s, m.words ? more : {})); });
-          out.set(c.id, { breaks, places, unread: unreadIn(c.measure, film), unsaid: m.words ? film.words?.unsaid?.length ?? 0 : 0, looked: m.looked?.(film) ?? shots.length });
+          out.set(c.id, { breaks, places, ...readIn(c.measure, film, c.condition), unsaid: m.words ? film.words?.unsaid?.length ?? 0 : 0, looked: m.looked?.(film) ?? shots.length });
         }
       }
       const other = list.filter((c) => !MEASURES[c.measure].taste);
       if (other.length) {
-        const run = checks.run(project, rangesOf(shots), { only: other });
-        for (const c of other) {
-          const failed = run.failed.filter((f) => f.check === c.id);
-          const places = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])))].map((n) => at.get(n)).filter(Boolean).slice(0, MOST_PLACES).map((s) => place(s));
-          out.set(c.id, { breaks: failed.length, places, unread: run.unmeasured.filter((u) => u.check === c.id).length + unreadOf(all), looked: c.asset ? shots.filter((s) => s.clip === c.asset).length : shots.length });
-        }
+        for (const [id, { at: shot, ...x }] of judgedOn(checks, project, all, other)) out.set(id, { ...x, places: shot.map((n) => at.get(n)).filter(Boolean).slice(0, MOST_PLACES).map((s) => place(s)), looked: x.of });
       }
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
     return out;
@@ -187,7 +184,7 @@ function createOverTime({ store }) {
   function onRecord(project, v, r) {
     const ids = new Set(r.qs.flatMap((c) => [...rules.idsOf(c)]));
     const mine = results.latest(project, v.id)?.rules.filter((x) => ids.has(x.check)) ?? [];
-    return !mine.length ? null : mine.some((x) => x.breaks) ? true : mine.some((x) => x.unmeasured) ? null : false;
+    return !mine.length ? { broke: null } : mine.some((x) => x.breaks) ? { broke: true } : mine.some(notMeasured) ? { broke: null } : { broke: false, read: leastRead(mine) };
   }
 
   // ---------- measuring what is missing, behind the answer ----------
@@ -365,20 +362,27 @@ function createOverTime({ store }) {
     return x;
   }
   const measuresOf = (r) => r.qs.filter((c) => c.measure !== 'export.duration').map((c) => ({ id: c.row.id, measure: c.measure, condition: c.condition, ...(c.data.asset ? { asset: c.data.asset } : {}) }));
+  // How versions do against a rule: { v, got, pending, broke, read } each, read how much of
+  // one that kept it was. What is missing is measured behind it.
   function howOf(project, r, measured, list) {
     return list.map((v) => {
       const got = measured.map((c) => measuredOf(project, v, c));
       const pending = got.some((x) => x === undefined);
       if (pending) for (const c of measured) if (measuredOf(project, v, c) === undefined) want(project, v, c);
-      if (pending) return { v, got, pending, broke: onRecord(project, v, r) };
+      if (pending) return { v, got, pending, ...onRecord(project, v, r) };
       const unsaid = got.some((x) => x?.unsaid);
       // A word that is cut where nobody hears it breaks nothing.
       const loud = got.map((x, i) => (!x?.breaks ? 0 : !MEASURES[measured[i].measure].words || !x.places.length ? x.breaks : firstHeard(project, v, x.places)));
       if (loud.some((x) => x === undefined)) return { v, got, pending: true, broke: null };
-      return { v, got, pending: false, unsaid, broke: loud.some(Boolean) ? true : got.some((x) => !x || x.unread || !x.looked || x.breaks) ? null : false };
+      const broke = loud.some(Boolean) ? true : got.some((x) => !x || notMeasured(x) || !x.looked || x.breaks) ? null : false;
+      return { v, got, pending: false, unsaid, broke, ...(broke === false ? { read: leastRead(got) } : {}) };
     });
   }
 
+  // What stands at a version besides: that it is still to be measured, that its file does not say where the sound is
+  // cut, or, of one that kept it, how much of it was read where that is not all; and that of all that kept it.
+  const more = (x) => ({ ...(x.pending ? { pending: true } : {}), ...(x.unsaid && x.broke === null ? { unsaid: true } : {}), ...(x.read && inPart(x.read) ? { read: readWords(x.read) } : {}) });
+  const keptPart = (list) => { const x = readTogether(list.flatMap((y) => y.read ?? [])); return inPart(x) ? { read: readWords(x) } : {}; };
   const told = (...lists) => lists.some((l) => l?.some((x) => x.unsaid && x.broke === null));
   // `film`: the film whose page asks.
   function entryOf(project, rule, film = project) {
@@ -425,8 +429,8 @@ function createOverTime({ store }) {
       agents: {
         rule: { id: rule.id, text, level: rule.level ?? 'work' }, since: rules.rowOf(rule).time, check: own.length ? { id: rule.qs[0].row.id, says: rules.says(rule.qs[0]), measure: rule.qs[0].measure } : null, said,
         broke: broken.map((x) => x.v.id), held_since: named(since),
-        versions: rows.map((x) => ({ ...named(x.v), broke: x.broke, when: mark(x.v), at: x.v.time, ...(x.pending ? { pending: true } : {}), ...(x.unsaid && x.broke === null ? { unsaid: true } : {}) })),
-        ...(here ? { here: { versions: here.map((x) => ({ ...named(x.v), broke: x.broke, at: x.v.time, ...(x.pending ? { pending: true } : {}), ...(x.unsaid && x.broke === null ? { unsaid: true } : {}) })), broke: here.filter((x) => x.broke).map((x) => x.v.id), kept: here.filter((x) => x.broke === false).length } } : {}),
+        versions: rows.map((x) => ({ ...named(x.v), broke: x.broke, when: mark(x.v), at: x.v.time, ...more(x) })),
+        ...(here ? { here: { versions: here.map((x) => ({ ...named(x.v), broke: x.broke, at: x.v.time, ...more(x) })), broke: here.filter((x) => x.broke).map((x) => x.v.id), kept: here.filter((x) => x.broke === false).length, ...keptPart(here) } } : {}),
         ...(told(rows, here) ? { unsaid: UNSAID } : {}),
         ...(pending ? { measuring: pending } : {}),
       },
@@ -508,7 +512,7 @@ function createOverTime({ store }) {
       agents: {
         rule: null, since: null, check: { id: null, says: says[0].toUpperCase() + says.slice(1), measure: 'word.cut' }, said: 0,
         broke: rows.filter((x) => x.broke).map((x) => x.v.id), held_since: named(since),
-        versions: rows.map((x) => ({ ...named(x.v), broke: x.broke, when: 'before', at: x.v.time, ...(x.pending ? { pending: true } : {}), ...(x.unsaid && x.broke === null ? { unsaid: true } : {}) })),
+        versions: rows.map((x) => ({ ...named(x.v), broke: x.broke, when: 'before', at: x.v.time, ...more(x) })),
         ...(told(rows) ? { unsaid: UNSAID } : {}),
         ...(pending ? { measuring: pending } : {}),
       },

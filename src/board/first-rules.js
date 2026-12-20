@@ -55,7 +55,8 @@ export function becameOf(a) {
   const out = [];
   if (a.said > 1) out.push(`You said it at least ${a.said} times.`);
   if (a.broke?.length) out.push(`${count(a.broke.length, 'version')} broke it.`);
-  if (a.held_since) out.push(`It holds since ${versionOf(a.held_since)}.`);
+  const read = a.versions?.find((v) => v.id === a.held_since?.id)?.read;
+  if (a.held_since) out.push(`It holds since ${versionOf(a.held_since)}${read ? `, in ${read}` : ''}.`);
   if (!a.check) out.push('Agents are told it. Nothing checks it.');
   return out.join(' ') || null;
 }

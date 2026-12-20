@@ -10,7 +10,7 @@
 // ever refused for it.
 import { Refusal } from '../refusal.mjs';
 import { FILM } from '../scenes.mjs';
-import { checkWordsClass } from '../learning.mjs';
+import { checkWordsClass, inPart, keptWords, notMeasured } from '../learning.mjs';
 import { shotsOfVersion } from '../shots.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
@@ -170,7 +170,10 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       branch, scene: b.scene, state: file?.state ?? record?.state ?? null, time: file?.time ?? b.time, faults: out,
       // The version named once, above what is wrong with it.
       head: `${branch}${b.label ? ` (${b.author === 'owner' ? '' : "an agent's title: "}${quoted(b.label, MOST_TITLE)}${b.scene && b.scene !== FILM ? `, part ${b.scene}` : ''})` : ''}, saved ${clock(file?.time ?? b.time)}`,
-      rules: (record?.rules ?? []).filter((r) => r.breaks || !r.unmeasured).length, unmeasured: (record?.rules ?? []).filter((r) => !r.breaks && r.unmeasured).length,
+      // How many of the owner's rules it was measured against, how many could not be told of it, and what is said of
+      // those that were kept in the part of it that was read.
+      rules: (record?.rules ?? []).filter((r) => !notMeasured(r)).length, unmeasured: (record?.rules ?? []).filter(notMeasured).length,
+      in_part: (record?.rules ?? []).filter(inPart).map((r) => `${r.check} (${plain(r.says)}): ${keptWords(r)}`),
     };
   }
 

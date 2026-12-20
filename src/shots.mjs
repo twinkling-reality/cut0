@@ -226,9 +226,24 @@ function againstBefore(store, project, entry, reader) {
 }
 // A change as it stands with the shots of the newer version.
 export const changeSaid = ({ shot_a: was, shot_b: shot, in_a: before, in_b: now, a: _a, b: _b, ...x }) => ({ ...x, shot, was, before, now });
-export const rangesOf = (shots) => shots.filter((s) => s.clip && !s.withheld)
-  .map((s) => ({ asset: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, ...(Math.abs(s.source_out_s - s.source_in_s - s.duration_s) > 1e-4 ? { length_s: s.duration_s } : {}), ref: `shot:${s.index}` }));
-export const unreadOf = (shots) => (shots.length ? shots.filter((s) => s.missing).length : 1);
+// The owner's rules that go by lengths and clips (learning.mjs run, `checks`) on the shots of a version, each as long
+// as it is in the film, one cut0 has no clip for among them. By the id of each rule: how often they break it, at which
+// shots (`at`), how many there are it goes for (`of`) and how many of those could not be measured.
+export function judgedOn(checks, project, shots, list) {
+  const own = shots.filter((s) => !s.withheld && (s.clip || s.missing));
+  const run = checks.run(project, own.map((s) => ({
+    ...(s.missing ? { missing: true, length_s: s.duration_s } : { asset: s.clip, ...(Math.abs(s.source_out_s - s.source_in_s - s.duration_s) > 1e-4 ? { length_s: s.duration_s } : {}) }),
+    in_s: s.source_in_s, out_s: s.source_out_s, ref: `shot:${s.index}`,
+  })), { only: list });
+  return new Map(list.map((c) => {
+    const failed = run.failed.filter((f) => f.check === c.id);
+    const of = c.asset ? own.filter((s) => s.clip === c.asset).length : own.length;
+    return [c.id, {
+      breaks: failed.length, at: [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter(Number.isInteger))],
+      of, unmeasured: own.length ? run.unmeasured.filter((u) => u.check === c.id).length : 1,
+    }];
+  }));
+}
 export function withTechniques(full, read) {
   const on = byShot(read);
   return { ...full, techniques: { counts: countsOf(read), whole: ofWhole(read) }, shots: full.shots.map((s) => (on.has(s.index) && !s.withheld ? { ...s, techniques: on.get(s.index) } : s)) };

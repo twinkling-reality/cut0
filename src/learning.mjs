@@ -62,7 +62,7 @@ export const MEASURES = {
   },
   // One person (a face group, by its key, never a name) in more than max shots in a row.
   'person.run': {
-    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'person_streak',
+    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'person_streak', cuts: true,
     says: (c) => `no one person in more than ${c.max} shot${c.max === 1 ? '' : 's'} in a row`,
     find(film, c, add) {
       const runs = new Map();
@@ -110,6 +110,8 @@ export const MEASURES = {
         if (!paid) add(s, `At ${film.clock(s.film_in_s)}, a shot holds for ${r2(s.duration_s)} seconds without a payoff or a spoken line.`, { duration_s: s.duration_s });
       }
     },
+    // One within max is fine whatever is in it.
+    unread: (film, c) => missingIn(film).filter((s) => !num(s.duration_s) || s.duration_s > c.max).map((s) => s.index),
   },
   // An action (a moment scoring min_score or more) cut out less than payoff_margin_s before its
   // peak, or a shot that starts less than setup_margin_s before the peak when the clip has set-up
@@ -149,28 +151,59 @@ export const MEASURES = {
     params: { min_shots: [1, 10000] }, need: ['min_shots'], dflt: {}, whole: ['min_shots'], taste: 'missing_group_introduction',
     says: (c) => `every recurring person is in the film, once it has ${c.min_shots} shots`,
     find(film, c, add) {
-      if (film.shots.length < c.min_shots || film.missing?.length) return;
-      const met = new Set(film.shots.flatMap((s) => [...s.people]));
-      const missing = film.recurring.filter((k) => !met.has(k));
-      if (!missing.length) return;
+      const missing = notMet(film, c);
+      if (!missing.length || missingIn(film).length) return;
       add(film.shots[0], `${missing.length} recurring ${missing.length === 1 ? 'person is' : 'people are'} not in this cut yet.`, {
         missing_person_keys: missing, introduced_count: film.recurring.length - missing.length, total_group: film.recurring.length,
       });
     },
+    unread: (film, c) => (missingIn(film).length && notMet(film, c).length ? [...film.shots, ...missingIn(film)].map((s) => s.index) : []),
   },
   // A cut inside a spoken word (word-cuts.mjs): where a shot begins or ends while a word is being said.
   // `words`: it rests on what people say, so a reader that is not shared with is told nothing of it.
   'word.cut': {
-    params: {}, need: [], dflt: {}, taste: 'cut_in_word', words: true,
+    params: {}, need: [], dflt: {}, taste: 'cut_in_word', words: true, cuts: true,
     says: () => 'no cut inside a spoken word',
     find(film, c, add) {
       for (const x of film.words?.cuts ?? []) add(x.shot, `At ${film.clock(x.at_s)}, a shot ${x.edge === 'in' ? 'begins' : 'ends'} in the middle of a spoken word.`, { edge: x.edge, at_s: x.at_s, source_at_s: x.source_at_s, clip: x.clip, word_in_s: x.word_in_s, word_out_s: x.word_out_s });
     },
-    unread: (film) => film.words?.unread ?? [],
+    unread: (film) => [...(film.words?.unread ?? []), ...missingIn(film).map((s) => s.index)],
     looked: (film) => film.words?.looked ?? 0,
   },
 };
-export const unreadIn = (measure, film) => (film.missing?.length ?? 0) + (MEASURES[measure].unread?.(film).length ?? 0) || (film.shots.length ? 0 : 1);
+const missingIn = (film) => film.missing ?? [];
+const notMet = (film, c) => {
+  if (film.shots.length + missingIn(film).length < c.min_shots) return [];
+  const met = new Set(film.shots.flatMap((s) => [...s.people]));
+  return film.recurring.filter((k) => !met.has(k));
+};
+
+// How much of a version a taste measure had to go by: { of, unmeasured }, its shots and how many of them could not be
+// read (`unread`, where a measure says which it needs), or with `cuts` the same of its cuts, for a measure that looks
+// at the meeting of two shots: a cut with a side that was not read is not read. A version with no shot is not read.
+export function readIn(measure, film, condition) {
+  const m = MEASURES[measure];
+  const all = [...film.shots, ...missingIn(film)].map((s) => s.index).sort((a, b) => a - b);
+  const not = new Set(m.unread ? m.unread(film, condition) : missingIn(film).map((s) => s.index));
+  if (!m.cuts || all.length < 2) return { of: all.length, unmeasured: all.length ? not.size : 1 };
+  const cuts = all.slice(1).map((n, i) => [all[i], n]).filter(([a, b]) => b === a + 1);
+  return { of: cuts.length, unmeasured: cuts.filter(([a, b]) => not.has(a) || not.has(b)).length, cuts: true };
+}
+// How a rule of his stands in a version, by those numbers and its `breaks`. A break is a break however much was read;
+// with none it is kept in what was read, and it is not measured only where nothing was. One with no `of` was written
+// down while a single shot that could not be read left all of it unmeasured.
+export const notMeasured = (r) => !r.breaks && !!r.unmeasured && !(r.of > r.unmeasured);
+export const inPart = (r) => !r.breaks && !!r.unmeasured && r.of > r.unmeasured;
+// "9 of 10 shots, 1 not read", and a rule nothing breaks told with it, the same to him and to an agent.
+export const readWords = (r) => `${r.of - r.unmeasured} of ${r.of} ${r.cuts ? 'cuts' : 'shots'}, ${r.unmeasured} not read`;
+export const keptWords = (r) => (notMeasured(r) ? 'could not be measured' : inPart(r) ? `kept in ${readWords(r)}` : 'kept');
+// Of the checks of one rule the one the least of was read of; and the numbers of many versions together.
+export const leastRead = (list) => list.reduce((a, b) => ((b.unmeasured ?? 0) / (b.of || 1) > (a.unmeasured ?? 0) / (a.of || 1) ? b : a));
+export function readTogether(list) {
+  const out = { breaks: 0, of: 0, unmeasured: 0, ...(list.some((r) => r.cuts) ? { cuts: true } : {}) };
+  for (const { unmeasured = 0, of = unmeasured } of list) { out.of += of; out.unmeasured += Math.min(of, unmeasured); }
+  return out;
+}
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
 // What the owner keeps, in the same records as his checks: a shot (the owner action keep) and a part
@@ -522,6 +555,8 @@ export function createChecks({ store }) {
   }
 
   // Run a project's standing checks over ranges ({ asset, in_s, out_s, ref }), or only the one
+  // given, or the list given. A range with `missing` has no clip cut0 could read: its length_s counts, and
+  // nothing else of it is measured. whole: the ranges are one programme (an export), so loudness is
   // measured over all of them together. Ranges in held media are left out and not named. A check
   // about one asset measures that asset's ranges alone. For an export over the owner's timeline,
   // which plays more than ranges: length (seconds, all it plays) and shots ({ where, length_s }, every
@@ -533,6 +568,7 @@ export function createChecks({ store }) {
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
     const shown = ranges.filter((r) => {
+      if (r.missing) return true;
       const h = store.heldOf(r.asset);
       return h !== true && !(Array.isArray(h) && overlaps(r.in_s, r.out_s, h));
     });
@@ -546,7 +582,7 @@ export function createChecks({ store }) {
     const obsMemo = new Map();
     const totalDur = whole && (ranges.length || length !== null) ? r2(length ?? ranges.reduce((s, r) => s + (r.out_s - r.in_s), 0)) : null;
     const at = (r) => ({ asset: r.asset, in_s: r2(r.in_s), out_s: r2(r.out_s), ...(r.ref ? { ref: r.ref } : {}) });
-    const where = (r) => `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`;
+    const where = (r) => (r.missing ? r.ref : `${r.asset} ${r2(r.in_s)}-${r2(r.out_s)} s`);
     for (const c of checks) {
       const mine = c.asset ? (shownByAsset.get(c.asset) ?? []) : shown;
       const from = () => (c.fact ? `it breaks the platform fact ${c.id}: "${c.fact.text}", ${c.fact.source.url ?? c.fact.source.title}, as of ${c.fact.as_of}`
@@ -566,7 +602,8 @@ export function createChecks({ store }) {
       }
       if (c.measure === 'shot.length' && (!shots || c.asset)) {
         for (const r of mine) {
-          const d = r.length_s ?? r.out_s - r.in_s;
+          const d = r.missing ? r.length_s : r.length_s ?? r.out_s - r.in_s;
+          if (!num(d)) { unmeasured(r, `nothing says how long ${where(r)} is`); continue; }
           if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the shortest allowed is ${c.condition.min} s`);
           else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the longest allowed is ${c.condition.max} s`);
           else out.passed++;
@@ -574,6 +611,7 @@ export function createChecks({ store }) {
       }
       if (c.measure === 'motion.held') {
         for (const r of mine) {
+          if (r.missing) { unmeasured(r, `cut0 does not have the clip of ${where(r)}`); continue; }
           const o = latest(project, r.asset, 'motion.held', obsMemo);
           if (!o) { unmeasured(r, `held frames are not measured yet for ${r.asset}`); continue; }
           const inside = (o.value.frames ?? []).filter((f) => num(f.t) && f.t >= r.in_s && f.t < r.out_s);
@@ -592,6 +630,7 @@ export function createChecks({ store }) {
         const groups = whole ? [mine] : mine.map((r) => [r]);
         for (const g of groups) {
           if (!g.length) continue;
+          if (g.some((r) => r.missing)) { unmeasured(whole ? null : g[0], `cut0 does not have the clip of ${g.filter((r) => r.missing).map(where).join(', ')}`); continue; }
           const pieces = g.map((r) => ({ r, m: latest(project, r.asset, 'loudness.momentary', obsMemo)?.value })).filter((x) => x.m?.values);
           if (pieces.length < g.length) { unmeasured(whole ? null : g[0], `loudness is not measured yet for ${g.filter((r) => !pieces.some((x) => x.r === r)).map((r) => r.asset).join(', ')}`); continue; }
           const value = integrated(pieces.map(({ r, m }) => ({ m, a: r.in_s, b: r.out_s })));

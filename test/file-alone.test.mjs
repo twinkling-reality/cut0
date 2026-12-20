@@ -1,4 +1,6 @@
 // A version of which cut0 lacks a clip has its shots in its file alone. What cut0 reads and judges of it is the same as
+// of the same cut in the log, and where a rule was kept it is said in how many of its shots that could be read. Every
+// clip, version and word is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -10,6 +12,7 @@ import { shotsOfVersion } from '../src/shots.mjs';
 import { askPoints } from '../src/ask-techniques.mjs';
 import { versionResultsOf } from '../src/version-results.mjs';
 import { keepsOf } from '../src/keeps.mjs';
+import { readIn } from '../src/learning.mjs';
 
 const P = 'pier';
 const ok = (r, status = [200, 201]) => { assert.ok([].concat(status).includes(r.status), `${r.status} ${r.text}`); return r.json; };
@@ -39,7 +42,7 @@ async function film(name, { rules = [['shot.length', { max: 5 }, 'No shot longer
   };
   const save = async (file, cut, places = null) => {
     let at = 0;
-    const shots = cut.map(([k, a, b], i) => { const rec = places?.[i] ?? [at, at + (b - a) * 25]; at = rec[1]; return { num: String(i + 1), rec, media: `${k}.mov`, in: a, out: b, what: `${k} what` }; });
+    const shots = cut.map(([k, a, b, more], i) => { const rec = places?.[i] ?? [at, at + (b - a) * 25]; at = rec[1]; return { num: String(i + 1), rec, media: `${k}.mov`, in: a, out: b, what: `${k} what`, ...more }; });
     fs.writeFileSync(path.join(work, `${file}.json`), JSON.stringify({ fps: 25, shots }));
     d.workFolders.tick(); await d.workFolders.idle(); d.workFolders.tick();
     return d.workFolders.status().versions.find((v) => v.file === `${file}.json`).branch;
@@ -107,8 +110,8 @@ test('a version read from its file, whole or with a clip cut0 lacks, is read and
   } finally { await d.stop(); }
 });
 
-test('where a shot could not be read no rule is kept, and what was said of it before is measured again', async () => {
-  const { d, checks, save, results, asked, board } = await film('file-alone-kept');
+test('a rule that needs the clip is kept in the shots that were read, and what was said of it before is measured again', async () => {
+  const { d, checks, save, results, asked, board } = await film('file-alone-kept', { rules: [['shot.length', { max: 5 }, 'No shot longer than 5 s'], ['scenery.reveal', { max: 2 }, 'one empty view of a place']] });
   try {
     const log = () => d.store.db.prepare("SELECT count(*) AS n FROM events").get().n;
     const lines = (v) => d.store.db.prepare('SELECT data FROM version_results WHERE branch = ? ORDER BY event').all(v).map((r) => JSON.parse(r.data));
@@ -117,34 +120,44 @@ test('where a shot could not be read no rule is kept, and what was said of it be
     const said = results.measure(P, lacking);
     assert.equal(said.shots, 3);
     assert.equal(said.breaks, 0);
-    assert.ok(said.rules.every((r) => r.unmeasured === 1), JSON.stringify(said.rules));
+    const numbers = (r) => Object.fromEntries(r.rules.map((x) => [x.measure, [x.of, x.unmeasured ?? 0]]));
+    assert.deepEqual(numbers(said), { 'shot.length': [3, 0], 'scenery.reveal': [3, 1] });
     assert.doesNotMatch(said.line, KEEPS);
-    assert.match(said.line, /2 rules|Not measured/);
+    assert.match(said.line, /breaks none of the 2 standing rules .*: kept in 2 of 3 shots, 1 not read\.$/);
     assert.match(results.measure(P, whole).line, KEEPS);
 
     // The page of his rules, what he learned over time, an agent's brief, and an agent that asks what is wrong.
     const { rules } = await board(`/api/board/rules?project=${P}`);
-    for (const r of rules.filter((x) => Object.values(checks).some((c) => x.id === c.precedent))) assert.deepEqual([r.kept, r.unread, r.broken], [1, 1, []], JSON.stringify(r));
-    const broke = async () => (await board(`/api/board/learned?project=${P}`)).entries.flatMap((e) => e.agents.versions.map((v) => [v.id, v.broke, !!v.pending]));
+    for (const r of rules.filter((x) => Object.values(checks).some((c) => x.id === c.precedent))) assert.deepEqual([r.kept, r.unread, r.broken, r.read, r.film_read], [2, 0, [], ...(r.id === checks['shot.length'].precedent ? [undefined, undefined] : ['5 of 6 shots, 1 not read', '5 of 6 shots, 1 not read'])], JSON.stringify(r));
+    const broke = async () => (await board(`/api/board/learned?project=${P}`)).entries.flatMap((e) => e.agents.versions.map((v) => [v.id, v.broke, !!v.pending, v.read, e.agents.check.measure]));
     await until(async () => (await broke()).every(([, , pending]) => !pending), 'every version measured');
-    for (const [id, was] of await broke()) assert.equal(was, id === lacking ? null : false, id);
-    const history = await asked(`cut0://history/${P}/Harbour`);
-    assert.equal(history.versions.at(-1).result.unmeasured, 2);
-    assert.match((await asked(`cut0://problems/${P}/${lacking}`)).checked['owner rules'], /^in part/);
+    for (const [id, was, , read, measure] of await broke()) assert.deepEqual([was, read], [false, id === lacking && measure === 'scenery.reveal' ? '2 of 3 shots, 1 not read' : undefined], `${id} ${measure}`);
+    const { result } = (await asked(`cut0://history/${P}/Harbour`)).versions.at(-1);
+    assert.deepEqual([result.unmeasured, result.in_part.length], [undefined, 1]);
+    assert.match(result.in_part[0], /: kept in 2 of 3 shots, 1 not read$/);
+    assert.equal((await asked(`cut0://problems/${P}/${lacking}`)).checked['owner rules'], `in part: ${result.in_part[0]}`);
 
     // A record written while cut0 read no shot of it, under what it was then known by: it stays in the log, is told as
     // what it is, and the version is measured anew.
     const was = crypto.createHash('sha256').update([JSON.stringify([]), JSON.stringify(keepsOf(d.store).filedShots(P, lacking))].join('\n')).digest('hex').slice(0, 16);
     assert.notEqual(results.stateOf(P, lacking), was, 'it is known by another mark since it is read from its file');
     const before = lines(lacking).length;
-    const old = { ...lines(lacking)[0], state: was, shots: 0, rules: said.rules.map(({ unmeasured: _u, ...r }) => ({ ...r, shots: [] })), line: `${lacking} keeps all 2 standing rules of the owner's that reach this work.` };
+    const old = { ...lines(lacking)[0], state: was, shots: 0, rules: said.rules.map(({ unmeasured: _u, of: _o, ...r }) => ({ ...r, shots: [] })), line: `${lacking} keeps all 2 standing rules of the owner's that reach this work.` };
     d.store.appendEvents([{ env: { ...DAEMON, project: P, ref: (id) => `vr${id}`, class: 'D' }, kind: 'version_result', payload: old }]);
     const events = log();
     assert.equal(results.measure(P, lacking).shots, 3, 'what it is now is said, not what was written last');
     assert.ok(log() >= events, 'the log only grows');
     assert.equal(lines(lacking).length, before + 1);
-    assert.ok(results.results(P, lacking).every((r) => !KEEPS.test(r.line) && r.rules.every((x) => x.unmeasured)), 'the old record too');
-    for (const r of results.learning(P).rules) assert.deepEqual(r.series.map((x) => x.version), [whole]);
+    assert.ok(results.results(P, lacking).every((r) => !KEEPS.test(r.line)), 'the old record too');
+    for (const r of results.learning(P).rules) assert.deepEqual(r.series.map((x) => [x.version, x.in_part]), [[lacking, r.measure === 'shot.length' ? undefined : 'kept in 2 of 3 shots, 1 not read'], [whole, undefined]]);
+
+    // One written of the shots it has while a single one that could not be read left every rule unmeasured: once more.
+    const one = { ...lines(lacking)[0], rules: said.rules.map(({ of: _o, ...r }) => ({ ...r, unmeasured: 1 })) };
+    d.store.appendEvents([{ env: { ...DAEMON, project: P, ref: (id) => `vr${id}`, class: 'D' }, kind: 'version_result', payload: one }]);
+    assert.deepEqual(numbers(results.measure(P, lacking)), numbers(said));
+    const all = lines(lacking).length;
+    results.measure(P, lacking);
+    assert.equal(lines(lacking).length, all, 'and not again');
 
     // With the clip there at last, it is measured and kept.
     d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: 'a0000000000009609', path: '/made/drawn.mov', type: 'video', probe: { duration: 60, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
@@ -192,4 +205,84 @@ test('a version picked while cut0 lacked a clip of it, whose file went on, is re
       assert.deepEqual([r.kept, r.broken.map((x) => x.version)], [1, [picked]], 'only the one beside it keeps it');
     }
   } finally { await d.stop(); }
+});
+
+test('ten shots, one of them not in cut0: of a rule of each kind it is said in how many it was kept', async () => {
+  const PART = { 'shot.length': null, 'hold.payoff': null, 'person.introduced': null, 'person.run': '7 of 9 cuts, 2 not read', 'word.cut': '7 of 9 cuts, 2 not read' };
+  const rules = [['shot.length', { max: 5 }], ['hold.payoff', { max: 5, payoff_score: 100 }], ['person.introduced', { min_shots: 3 }], ['person.run', { max: 3 }], ['word.cut', {}],
+    ['motion.held', { max: 0 }], ['loudness.integrated', { target: -20, tolerance: 3 }], ['look.posed', { window_s: 4, words: ['posing'] }], ['action.cut', { payoff_margin_s: 1, setup_margin_s: 1, min_score: 100 }], ['scenery.reveal', { max: 2 }]];
+  const { d, checks, save, results, asked, board } = await film('file-alone-ten', { rules: rules.map(([m, c]) => [m, c, `his rule about ${m}`]) });
+  try {
+    const run = (by, clip, list) => d.store.observe(d.store.startRun(extractorActor(by, 'made', 'test'), P, { asset: C[clip] }), list);
+    for (const k of Object.keys(C)) {
+      run('motion', k, [{ name: 'motion.held', value: { frames: [] } }]);
+      run('sound', k, [{ name: 'loudness.momentary', value: { t0: 0.4, step: 0.1, values: Array.from({ length: 590 }, () => -20) } }]);
+      run('speech', k, k === 'boat' ? [{ name: 'speech.text', class: 'P', about: { asset: C.boat, in: '0', out: '2' }, value: { text: 'the harbour', words: [[0.5, 0.9, 'the'], [1, 1.5, 'harbour']] } }] : []);
+    }
+    const cut = (over = {}) => ['boat', 'gull', 'net', 'boat', 'drawn', 'gull', 'net', 'boat', 'gull', 'net'].map((k, i) => over[i + 1] ?? [k, i * 2, i * 2 + 2]).map(([k, a, b]) => [k, a, b, { sound_in: a, sound_out: b }]);
+    const lacking = await save('harbour-v1', cut());
+    const whole = await save('market-v1', cut({ 5: ['net', 30, 32] }));
+    const measureOf = new Map(Object.entries(checks).map(([m, c]) => [c.id, m]));
+    const partOf = (m) => (m in PART ? PART[m] : '9 of 10 shots, 1 not read');
+    const told = (x) => (x === null ? undefined : `kept in ${x}`);
+
+    // What is written down, its one line, and what an agent is told of it: the numbers, and the same words.
+    const [got, all] = [results.measure(P, lacking), results.measure(P, whole)];
+    assert.equal(got.rules.length, rules.length);
+    assert.match(all.line, KEEPS);
+    assert.ok(all.rules.every((r) => !r.unmeasured && r.of === (r.cuts ? 9 : 10)), JSON.stringify(all.rules));
+    assert.equal(got.breaks, 0);
+    for (const r of got.rules) assert.deepEqual([r.of, r.unmeasured ?? 0], partOf(r.measure) === null ? [10, 0] : r.cuts ? [9, 2] : [10, 1], r.measure);
+    assert.doesNotMatch(got.line, /keeps all|could not be measured|Not measured/);
+    const { result } = (await asked(`cut0://history/${P}/Harbour`)).versions.at(-1);
+    const heard = (list) => Object.fromEntries(list.map((x) => { const [, id, words] = /^(\S+) .*: (kept in .*)$/.exec(x); return [measureOf.get(id), words]; }).sort());
+    const want = Object.fromEntries(rules.map(([m]) => m).filter((m) => partOf(m)).map((m) => [m, told(partOf(m))]).sort());
+    // What people say is his alone here, so of that rule an agent hears nothing.
+    const { 'word.cut': _w, ...shared } = want;
+    assert.deepEqual(heard(result.in_part), shared);
+    for (const r of got.rules) if (partOf(r.measure)) assert.ok(got.line.includes(`${r.check} ${r.says}: ${told(partOf(r.measure))}`), r.measure);
+    const { checked } = await asked(`cut0://problems/${P}/${lacking}`);
+    assert.deepEqual(heard(checked['owner rules'].replace('in part: ', '').split('; ')), shared);
+    const spoken = (await asked(`cut0://taste/${P}/${lacking}`)).rules.find((r) => r.measure === 'word.cut');
+    assert.deepEqual([!!spoken.left_out, spoken.of, spoken.unmeasured, spoken.in_part], [true, undefined, undefined, undefined]);
+
+    // His rules: of the two versions, and of the film, whose parts they are, together.
+    const page = (await board(`/api/board/rules?project=${P}`)).rules;
+    for (const [m, c] of Object.entries(checks)) {
+      const r = page.find((x) => x.id === c.precedent);
+      const both = partOf(m) === null ? undefined : partOf(m).includes('cuts') ? '16 of 18 cuts, 2 not read' : '19 of 20 shots, 1 not read';
+      assert.deepEqual([r.kept, r.unread, r.broken, r.read, r.film_read], [2, 0, [], both, both], m);
+    }
+    // What he learned, over time: it stands among those that kept it, with the numbers at it.
+    const entries = async () => (await board(`/api/board/learned?project=${P}`)).entries.filter((e) => e.agents?.check);
+    await until(async () => (await entries()).every((e) => !e.agents.measuring), 'every version measured');
+    const seen = Object.fromEntries((await entries()).map((e) => [e.agents.check.measure, e.agents.versions.map((v) => [v.id, v.broke, v.read])]));
+    for (const [m] of rules) for (const [id, broke, read] of seen[m]) assert.deepEqual([broke, read], [false, id === lacking ? partOf(m) ?? undefined : undefined], `${m} ${id}`);
+    const history = (await board(`/api/board/learning?project=${P}`)).rules;
+    assert.equal(history.length, rules.length);
+
+    // A break in a shot that was read is one; a long shot cut0 has no clip for breaks the rule on lengths, and whether it
+    // pays off is not known.
+    const long = results.measure(P, await save('harbour-v2', cut({ 2: ['gull', 2, 11], 5: ['drawn', 0, 9] })));
+    const at = Object.fromEntries(long.rules.map((r) => [r.measure, [r.breaks, r.shots, r.unmeasured ?? 0]]));
+    assert.deepEqual([at['shot.length'], at['hold.payoff'], at['scenery.reveal']], [[2, [2, 5], 0], [1, [2], 1], [0, [], 1]]);
+    // A word that is cut in a shot that was read is cut, beside one that was not read too.
+    const word = results.measure(P, await save('harbour-v3', cut({ 4: ['boat', 0, 1.2] })));
+    assert.deepEqual(word.rules.filter((r) => r.breaks).map((r) => [r.measure, r.breaks, r.shots]), [['word.cut', 1, [4]]]);
+    // Only where nothing was read is a rule not measured.
+    const none = results.measure(P, await save('harbour-v4', cut(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + 1, ['drawn', i * 2, i * 2 + 2]])))));
+    assert.deepEqual(none.rules.filter((r) => r.unmeasured !== (r.cuts ? 9 : 10)).map((r) => r.measure).sort(), ['hold.payoff', 'person.introduced', 'shot.length']);
+    assert.match(none.line, /could be measured \(3 of 10\)\. Not measured: /);
+    assert.doesNotMatch(none.line, /\d not read/);
+  } finally { await d.stop(); }
+});
+
+test('two in a row, and who is in none of the shots that were read', () => {
+  const shot = (index, ...people) => ({ index, duration_s: 2, people: new Set(people) });
+  const made = (missing) => ({ shots: [1, 2, 3, 4, 5, 6].filter((n) => !missing.includes(n)).map((n) => shot(n, n < 4 ? 'a' : 'b')), missing: missing.map((index) => ({ index, duration_s: 2 })), recurring: ['a', 'b'] });
+  assert.deepEqual(readIn('person.run', made([]), { max: 3 }), { of: 5, unmeasured: 0, cuts: true });
+  assert.deepEqual(readIn('person.run', made([1]), { max: 3 }), { of: 5, unmeasured: 1, cuts: true });
+  assert.deepEqual(readIn('person.run', made([2, 3]), { max: 3 }), { of: 5, unmeasured: 3, cuts: true });
+  assert.deepEqual(readIn('person.introduced', made([2]), { min_shots: 3 }), { of: 6, unmeasured: 0 }, 'both were seen');
+  assert.deepEqual(readIn('person.introduced', made([4, 5, 6]), { min_shots: 3 }), { of: 6, unmeasured: 6 }, 'one may be in those that were not read');
 });

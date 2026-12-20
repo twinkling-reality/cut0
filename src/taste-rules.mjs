@@ -17,7 +17,7 @@ import { rankMoments } from './moments.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
-import { MEASURES, unreadIn } from './learning.mjs';
+import { MEASURES, inPart, keptWords, notMeasured, readIn } from './learning.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
 import { hearsWords, wordCutsOf } from './word-cuts.mjs';
@@ -43,6 +43,7 @@ function rulesFor(store, project) {
 
 // The version as the measures read it: each shot with its people (face group keys), what the shot
 // is described as, whether a line is spoken, its moments, whether it is empty of people and its
+// place; the song's full sections and drops; the recurring people; missing: the shots that could not be read, their
 export function filmOf(store, project, versionRef, reader) {
   const shotData = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
   const shots = shotData.shots.filter((s) => !s.withheld && s.clip);
@@ -99,11 +100,12 @@ export function filmOf(store, project, versionRef, reader) {
   });
   // Where it cuts inside a spoken word, worked out only when a rule asks; null when what is said is not
   let words;
-  const wordsIn = () => (shotData.from_file && hearsWords(reader, project) ? { cuts: [], unread: shots.map((s) => s.index), unsaid: [], looked: 0 } : wordCutsOf(store, project, shotData.version, shots, reader));
+  const nowhere = shotData.from_file && !/^b\d+$/.test(shotData.version);
+  const wordsIn = () => (nowhere && hearsWords(reader, project) ? { cuts: [], unread: shots.map((s) => s.index), unsaid: [], looked: 0 } : wordCutsOf(store, project, shotData.version, shots, reader));
   return {
     version: shotData.version,
     film: {
-      shots: read, missing: shotData.shots.filter((s) => s.missing).map((s) => s.index), song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
+      shots: read, missing: shotData.shots.filter((s) => s.missing).map((s) => ({ index: s.index, duration_s: s.duration_s })), song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
       get words() { return words === undefined ? (words = wordsIn()) : words; },
     },
   };
@@ -140,16 +142,19 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
       sentence, detail, ...(r.standing ? { check: r.check } : { proposal: r.proposal }), measure: r.measure, level: r.level, standing: r.standing, condition: r.condition,
     });
     m.find(film, r.condition, add);
-    const unread = unreadIn(r.measure, film);
-    if (unread) r.unmeasured = unread;
-    if (m.words && film.words === null) r.left_out = 'what people say is not shared with agents, so nothing is said of this one';
+    if (m.words && film.words === null) { r.left_out = 'what people say is not shared with agents, so nothing is said of this one'; continue; }
+    const { unmeasured, ...of } = readIn(r.measure, film, r.condition);
+    Object.assign(r, of, unmeasured ? { unmeasured } : {});
   }
   warnings.sort((a, b) => a.at_s - b.at_s || (a.shot_index ?? 0) - (b.shot_index ?? 0));
 
   const counts = {};
   for (const w of warnings) counts[w.rule] = (counts[w.rule] ?? 0) + 1;
   const standing = rules.filter((r) => r.standing).length;
-  const untold = rules.filter((r) => r.unmeasured).length;
+  // Of those with no warning: how much of the version they were measured on, where that is not all of it.
+  const breaks = (r) => warnings.filter((w) => (r.standing ? w.check === r.check : w.proposal === r.proposal)).length;
+  for (const r of rules) { const x = { ...r, breaks: breaks(r) }; if (inPart(x) || notMeasured(x)) r.in_part = keptWords(x); }
+  const part = rules.filter((r) => r.in_part);
   const out = {
     project,
     version,
@@ -162,7 +167,7 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
     // and where he said them go to the owner's board only.
     rules: rules.map(({ quote, said, ...r }) => ({ ...r, says: MEASURES[r.measure].says(r.condition), ...(isOwner && !r.standing ? { quote, said } : {}) })),
     line: rules.length
-      ? `Taste for ${version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking) from ${standing} rule${standing === 1 ? '' : 's'} of the owner's and ${rules.length - standing} suggestion${rules.length - standing === 1 ? '' : 's'}.${untold ? ` ${untold} of them could not be measured on every shot.` : ''}`
+      ? `Taste for ${version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking) from ${standing} rule${standing === 1 ? '' : 's'} of the owner's and ${rules.length - standing} suggestion${rules.length - standing === 1 ? '' : 's'}.${part.length ? ` Not read in all of it: ${part.map((r) => `${r.check ?? r.proposal} ${r.in_part}`).join('; ')}.` : ''}`
       : `Taste for ${version}: no rule of the owner's and no suggestion reaches this work yet.`,
   };
   if (head) tasteCache.get(store)?.byKey.set(cacheKey, out);
