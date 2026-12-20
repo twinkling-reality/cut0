@@ -20,7 +20,11 @@ import { cardsFilm, painted } from './film-cards-made.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 
 const MATCH = { concept: 'match-cut', label: 'Match cut', line: 'The rail lines up with the horizon of the shot before.' };
-function film({ question = false, rules = false } = {}) {
+// Made-up words, exactly `n` letters long, ending in a whole word.
+const WORDS = 'the ferry turns slowly past the harbour wall while gulls follow the wake and the light goes from grey to gold'.split(' ');
+const long = (n) => { let s = ''; for (let i = 0; s.length < n; i++) s += `${s ? ' ' : ''}${WORDS[i % WORDS.length]}`; s = s.slice(0, n); return s.replace(/.$/, 'x'); };
+const LONG = { what: long(929), why: long(1829), line: long(84) };
+function film({ question = false, rules = false, wordy = false } = {}) {
   const f = cardsFilm({ n: 6, counts: [1, 1, 1, 1, 1, 1], plays: true });
   const parts = f.story.film.children;
   for (const p of parts) p.preview.url = `/media/fixture/clip.mp4?part=${p.id}`;
@@ -30,7 +34,7 @@ function film({ question = false, rules = false } = {}) {
   const at = parts[1].film_in_s;
   const shot = (index, a, b, more) => ({ index, row: String(index), clip: `a00000000000000c${index}`, source_in_s: 0, source_out_s: b - a, duration_s: b - a, film_in_s: at + a, film_out_s: at + b, fps: 24, ...more });
   const ferry = { project: 'film', version: 'sc2', fps: 24, duration_s: 4, total_shots: 3, shots: [
-    shot(1, 0, 1.5, { what: 'The ferry leaves the pier', why: 'It opens on the move.', techniques: [MATCH] }),
+    shot(1, 0, 1.5, wordy ? { what: LONG.what, why: LONG.why, techniques: [{ ...MATCH, line: LONG.line }] } : { what: 'The ferry leaves the pier', why: 'It opens on the move.', techniques: [MATCH] }),
     shot(2, 1.5, 2.8, { what: 'Gulls over the wake' }),
     shot(3, 2.8, 4, { method: 'Hold' }),
   ] };
@@ -166,6 +170,37 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         assert.deepEqual(p.errors, []);
       } finally { await p.close(); await d.close(); }
     });
+
+    for (const [w, h] of [[1440, 900], [1024, 768]]) {
+      await t.test(`long words at ${w}: cut after a whole word by lines, whole on the Shots page, never past the commands`, async () => {
+        const f = film({ wordy: true });
+        const d = await serveReal(f.story, { answers: f.answers, clip: movie });
+        const p = await page(d, f, { width: w, height: h });
+        try {
+          await p.press('.card[data-key="part:p2"] .picture-play', 200);
+          await p.wait("return document.querySelector('.film-now [data-row=why]') && document.querySelector('.film-player video').currentTime > 0.3");
+          await p.ev("document.querySelector('.film-player [data-command=play]').click();");
+          await pause(300);
+          const s = await p.ev(`const now = document.querySelector('.film-now'); const lines = (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+            const of = (e) => ({ text: e.textContent, lines: lines(e) });
+            return { head: of(now.querySelector('.facts-name')), why: of(now.querySelector('[data-row=why] dd')), line: of(now.querySelector('[data-row=technique] dd')),
+              bottom: now.getBoundingClientRect().bottom, keys: document.querySelector('.chapter-fixed .frame-commands').getBoundingClientRect().top };`);
+          // Cut after a whole word of the whole: what stands is how the whole begins, and a space or a stop came next.
+          const cutOf = (shown, whole) => { const kept = shown.replace(/\u2026$/, ''); return shown.endsWith('\u2026') && whole.startsWith(kept) && /[\s,;:.]/.test(whole[kept.length]); };
+          assert.ok(s.head.lines <= 3 && cutOf(s.head.text, LONG.what), `the heading at three lines, cut after a word: ${JSON.stringify(s.head)}`);
+          assert.ok(s.why.lines <= 4 && cutOf(s.why.text, LONG.why), `why at four lines: ${JSON.stringify(s.why)}`);
+          assert.ok(s.line.lines <= 2, `the technique's line at two: ${JSON.stringify(s.line)}`);
+          assert.ok(s.line.text === `Match cut ${LONG.line}` || cutOf(s.line.text, `Match cut ${LONG.line}`), 'whole where it fits, else cut after a word');
+          assert.ok(s.head.lines === 3 && s.why.lines === 4, 'each uses the lines it has');
+          assert.ok(s.bottom <= s.keys - 15.5, `the place stays above the commands: ${s.bottom} ${s.keys}`);
+          t.diagnostic(`${w}: the heading ${s.head.text.length} of ${LONG.what.length} letters, why ${s.why.text.length} of ${LONG.why.length}, the technique's line ${s.line.text.length - 10} of ${LONG.line.length} in ${s.line.lines} lines`);
+          await p.press('.film-player [data-command="shots"]', 300);
+          const whole = await p.wait("const e = document.querySelector('.shots-view .sv-words .sv-what'); return e && [e.textContent, document.querySelector('.shots-view .sv-words [data-why=said]')?.textContent ?? null];", 8000);
+          assert.deepEqual(whole, [LONG.what, LONG.why], 'the whole words on the Shots page');
+          assert.deepEqual(p.errors, []);
+        } finally { await p.close(); await d.close(); }
+      });
+    }
 
     await t.test('a question in hand keeps its place beside the player', async () => {
       const f = film({ question: true });

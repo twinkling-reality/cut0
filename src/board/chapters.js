@@ -561,6 +561,7 @@ export function renderChapters(root, st, on) {
     now ??= top.appendChild(h('section', { class: 'film-facts beside film-now', 'aria-live': 'polite' }));
     const n = shotNow(st);
     fill(now, n ? nowOf(st, n) : [], n ? `${st.chap.play.shots.ask} ${n.i}` : 'none');
+    for (const el of now.querySelectorAll('[data-lines]')) toLines(el, Number(el.dataset.lines));
     Object.assign(now.style, { left: `${f2(band.right - nowWide())}px`, top: `${f2(band.top)}px`, width: `${nowWide()}px`, maxHeight: `${f2(band.keysTop - 16 - band.top)}px` });
   } else { now?.remove(); now = null; }
 
@@ -643,6 +644,8 @@ function olderBox(layer, { box, high }, cards) {
   for (const c of cards) { c.style.translate = `${MARK_OUT}px ${MARK_OUT}px`; }
   return el;
 }
+// How many lines each of the shot's words may take beside the player before it is cut (toLines): the heading three.
+const LINES = { why: '4', technique: '2', also: '2', 'agent-technique': '2' };
 // The shot on screen as the Shots page reads it (shots.js wordsOf): what it is as the heading, else its clip's name,
 // else its number; which of how many and where it starts in what plays; then its rows, each only where the shot has
 // it: its techniques, why it is there, each standing rule of his it breaks, in the rule's own words (app.js playsRules).
@@ -657,9 +660,21 @@ function nowOf(st, { read, i, s, at }) {
   const when = (t) => stamp(read.fine ? t : Math.floor(t + 1e-6), read.fine);
   const piece = (x) => (typeof x === 'string' ? x : h(x.name ? 'b' : 'span', { class: x.name ? 'named' : x.fault ? 'fault' : 'pale', text: x.text }));
   return [
-    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? when(from + at[0]) : null].filter(Boolean).join(', ') })),
-    rows.length ? h('dl', { class: 'facts-rows whole' }, ...rows.map(([k, v, id]) => h('div', { 'data-row': id }, h('dt', { text: k }), h('dd', {}, ...[v].flat().map(piece))))) : null,
+    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', 'data-lines': '3', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? when(from + at[0]) : null].filter(Boolean).join(', ') })),
+    rows.length ? h('dl', { class: 'facts-rows whole' }, ...rows.map(([k, v, id]) => h('div', { 'data-row': id }, h('dt', { text: k }), h('dd', { 'data-lines': LINES[id] ?? null }, ...[v].flat().map(piece))))) : null,
   ].filter(Boolean);
+}
+// Words longer than `lines` lines, cut after the last whole word that leaves room for the three dots. The words it
+// holds are the last of `el`; its whole words stand on the Shots page.
+function toLines(el, lines) {
+  const words = [...el.childNodes].findLast((x) => x.nodeType === 3 && x.data.trim());
+  const most = lines * parseFloat(getComputedStyle(el).lineHeight) + 1;
+  if (!words || el.scrollHeight <= most) return;
+  const all = words.data.split(/(?<=\s)/);
+  let [lo, hi] = [0, all.length - 1];
+  const at = (k) => { words.data = `${all.slice(0, k).join('').replace(/[\s,;:.]+$/, '')}\u2026`; return el.scrollHeight <= most; };
+  while (lo < hi) { const k = Math.ceil((lo + hi) / 2); if (at(k)) lo = k; else hi = k - 1; }
+  at(lo);
 }
 // What plays, over the film. `r`: the card it grows out of; `aside`: the place beside it is taken.
 function playerOf(top, st, ch, on, r, aside = false) {

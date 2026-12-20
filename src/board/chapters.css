@@ -109,9 +109,11 @@
 .chapters .facts-rows dt { color: var(--ink-3); }
 .chapters .facts-rows dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .chapters .film-facts.scrolls { overflow-y: auto; scrollbar-width: none; }
-/* The shot on screen beside the player (chapters.js nowOf): its words whole, as the Shots page has them; the
-   technique's name strong, a rule he keeps that it breaks in the fault colour, words kept back pale. */
+/* The shot on screen beside the player (chapters.js nowOf): long words cut after a whole word, by lines (toLines),
+   the whole of them on the Shots page; the technique's name strong, a rule he keeps that it breaks in the fault
+   colour, words kept back pale. */
 .chapters .film-now:empty { display: none; }
+.chapters .film-now .facts-name { display: block; }
 .chapters .film-now .facts-rows dd { overflow-wrap: anywhere; }
 .chapters .film-now .named { margin-right: 4px; font-weight: 600; }
 .chapters .film-now .fault { color: var(--fault); }
