@@ -164,11 +164,13 @@ test('a single board_post merges repeated media holds against existing holds bef
   assert.equal(ok.status, 201, ok.text);
   const clipAsset = d.store.getPost(ok.json.id).media[0].asset;
   assert.deepEqual(d.store.heldOf(clipAsset), [[0.5, 1]], 'nested ranges across items must not collapse to whole-file hold');
+  // held.mp4 shows the same picture, so it carries that hold too; outside it, two items adding 40 + 40 disjoint ranges
+  // exceed 64 and are refused cleanly.
   const over = await tool(d, tok, 'board_post', {
     project: 'demo', kind: 'comparison', title: 'over cap same post', made: honest, key: 'over-cap-same-post',
     media: [
-      { path: media['held.mp4'], label: 'A', hold: ranges(0.1, 40) },
-      { path: media['held.mp4'], label: 'B', hold: ranges(0.5, 40) },
+      { path: media['held.mp4'], label: 'A', hold: ranges(2, 40) },
+      { path: media['held.mp4'], label: 'B', hold: ranges(2.5, 40) },
     ],
   });
   assert.equal(over.status, 422, over.text);
