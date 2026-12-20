@@ -9,11 +9,15 @@ import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, filmParts } from './compare.mjs';
+import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } from './compare.mjs';
+import { resolvePartOrVersionRef } from './shots.mjs';
+import { FILM } from './scenes.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { forgettable } from './newest.mjs';
 import { cleanLabel } from './footage/common.mjs';
+import { day } from './local-time.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const EXCITE_RE = /laugh|giggl|chuckl|snicker|cackle|cheer|applau|crowd|scream|whoop|singing|shout|yell|yay/i;
@@ -105,27 +109,43 @@ const shownFnKey = (fn) => {
   return String(id);
 };
 
-// Map each canonical asset id (and its fcp.file aliases) to the uses played by the current film:
-// Map<assetId, { uses: Array<{ scene, version, in_s, out_s, at_s }>, ranges: [[in_s, out_s]], s: number }>
-export function filmUsesByAsset(store, project, reader = OWNER_READER) {
-  const head = store.head?.()?.hash ?? null;
-  const visKey = reader?.owner
-    ? `${project}\0owner`
-    : `${project}\0agent\0${reader?.seen?.(project, 'P') ? '1' : '0'}\0${shownFnKey(reader?.shown)}`;
-  if (head) {
-    let entry = filmUsesCache.get(store);
-    if (!entry || entry.head !== head) {
-      entry = { head, byKey: new Map() };
-      filmUsesCache.set(store, entry);
-    }
-    const cached = entry.byKey.get(visKey);
-    if (cached) return cached;
-  }
-  const ctx = createProjectContext(store, project, reader);
-  const film = filmForReader(ctx);
-  const byAsset = new Map();
-  const isOwner = !!reader.owner;
+// What the film is made of that its uses were read from, for filmStands and playedIn: kept with them.
+const standsWith = new WeakMap();
+const MOST_NAMED = 12; // versions named in a sentence
+const count = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
+// Which state of the film a clip is in or not in, for an answer that says so: the versions its parts play now
+// and when the newest of them came, and the versions that came later and that nobody picked, as a clip only
+// they use is not in the film. { parts, versions, newest, not_picked, line }, newest being { version, at } and
+// not_picked.ask what holds a read of the footage against the newest version of every part instead.
+export function filmStands(store, project, reader = OWNER_READER) {
+  const uses = filmUsesByAsset(store, project, reader);
+  const was = standsWith.get(uses);
+  if (was.said) return was.said;
+  const { parts, branches, order } = was;
+  const playing = new Set(parts.map((p) => p.version).filter(Boolean));
+  const newest = [...parts].filter((p) => p.at).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+  const stand = branches.filter((b) => !b.held && !b.declined && b.state !== 'superseded' && b.time).sort((a, b) => b.time.localeCompare(a.time));
+  const other = stand.filter((b) => !playing.has(b.id) && (!newest || b.time > newest.at));
+  const each = other.length ? order.map((scene) => stand.find((b) => b.scene === scene)?.id).filter(Boolean) : [];
+  const ask = each.length ? `version=${each.join(',')}` : null;
+  const line = [
+    parts.length
+      ? `In the film means in what its ${count(parts.length, 'part')} ${parts.length === 1 ? 'plays' : 'play'} now${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}.`
+      : 'The film plays nothing yet, so no clip is in it.',
+    other.length ? `${count(other.length, 'version')} ${other.length === 1 ? 'is' : 'are'} ${newest ? 'newer and ' : ''}not picked (${other.length === 1 ? '' : 'the newest '}${other[0].id} from ${day(other[0].time)}): a clip only ${other.length === 1 ? 'that one uses' : 'those use'} is not counted as in the film.${ask ? ` With ${each.length > MOST_NAMED ? 'not_picked.ask' : ask} the newest version of every part counts instead.` : ''}` : null,
+  ].filter(Boolean).join(' ');
+  return (was.said = {
+    parts: parts.length, versions: [...playing], ...(newest ? { newest: { ...(newest.version ? { version: newest.version } : {}), at: newest.at } } : {}),
+    ...(other.length ? { not_picked: { versions: other.length, newest: { version: other[0].id, at: other[0].time }, ...(ask ? { ask } : {}) } } : {}), line,
+  });
+}
 
+// What each clip is used for in some parts ([{ scene, version, uses, tracks }], uses as timeline-expand.mjs
+// seenIn gives them, off where they have no time in the film): Map<assetId, { uses, ranges, s }>, with every
+// other file of a clip beside it.
+function usesByAsset(ctx, parts) {
+  const byAsset = new Map();
+  const isOwner = !!ctx.reader.owner;
   const pushUse = (assetId, use) => {
     if (!assetId) return;
     let entry = byAsset.get(assetId);
@@ -134,7 +154,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     if (use.in_s !== null && use.out_s !== null && use.out_s > use.in_s) entry.rawRanges.push([use.in_s, use.out_s]);
   };
 
-  const copyIdx = copyIndexOf(store, project);
+  const copyIdx = copyIndexOf(ctx.store, ctx.project);
   const pushUseWithCopies = (assetId, use) => {
     pushUse(assetId, use);
     const sibs = copyIdx.siblingsOf.get(assetId);
@@ -144,28 +164,24 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
       }
     }
   };
-
-  for (const { node: n, plays, uses } of filmParts(ctx, film)) {
-    if (!plays) continue;
-    const version = n.pick?.version?.branch ?? null;
+  for (const { scene, version, uses, tracks, off } of parts) {
     for (const it of uses) {
       if (it.enabled === false || it.kind === 'gap' || it.kind === 'transition') continue;
       if (!isOwner && it.held) continue;
       const inS = it.sourceIn !== null ? round6(it.sourceIn.toNumber()) : 0;
       const outS = it.sourceOut !== null ? round6(it.sourceOut.toNumber()) : round6(it.duration.toNumber());
-      const atS = round6(it.at.toNumber());
-      const use = { scene: n.id, version, in_s: inS, out_s: outS, at_s: atS };
+      const use = { scene, version, in_s: inS, out_s: outS, at_s: off ? null : round6(it.at.toNumber()) };
       const targets = new Set([it.asset, it.libAsset].filter(Boolean));
       for (const t of targets) {
         for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
       }
     }
-    for (const tr of plays.audioTracks) {
+    // Also record audio tracks (songs/connected audio) played there.
+    for (const tr of tracks) {
       if (!isOwner && tr.held) continue;
       const inS = tr.sourceIn !== null ? round6(tr.sourceIn.toNumber()) : 0;
       const outS = tr.sourceOut !== null ? round6(tr.sourceOut.toNumber()) : round6(tr.end.sub(tr.at).toNumber());
-      const atS = round6(tr.at.toNumber());
-      const use = { scene: n.id, version, in_s: inS, out_s: outS, at_s: atS };
+      const use = { scene, version, in_s: inS, out_s: outS, at_s: off ? null : round6(tr.at.toNumber()) };
       const targets = new Set([tr.asset, tr.libAsset].filter(Boolean));
       for (const t of targets) {
         for (const alias of ctx.aliasesOf(t)) pushUseWithCopies(alias, use);
@@ -189,8 +205,114 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     const s = round6(uses.reduce((acc, u) => acc + Math.max(0, (u.out_s ?? 0) - (u.in_s ?? 0)), 0));
     out.set(assetId, { s, ranges, uses });
   }
-  if (head) filmUsesCache.get(store)?.byKey.set(visKey, out);
   return out;
+}
+
+// How many shots of a followed version are of a clip cut0 does not have, so that nothing can be said of them.
+const lacking = (store, branch, pinned = null) => (versionShotsOf(store).filedAt(branch, { event: pinned ?? Number.MAX_SAFE_INTEGER, time: null }) ?? []).filter((s) => s.media && !s.asset).length;
+
+const inFilm = (ctx, film, top = film.root) => filmParts(ctx, film, { top })
+  .filter(({ node, plays, branch }) => plays || (branch && node.chosen?.branch === branch.id))
+  .map(({ node, plays, branch, uses, not_known }) => {
+    const version = plays ? node.pick?.version?.branch ?? null : branch.id;
+    return { node, not_known, scene: node.id, version, uses, tracks: plays?.audioTracks ?? [], lacks: version ? lacking(ctx.store, version, (node.pick ?? node.chosen)?.pinned) : 0, ...(plays ? {} : { off: true }) };
+  });
+
+// An answer kept until the next event, for one reader: the store, a name for it, and how it is made.
+function keptFor(store, project, reader, key, make) {
+  const head = store.head?.()?.hash ?? null;
+  const visKey = reader?.owner
+    ? `${project}\0owner\0${key}`
+    : `${project}\0agent\0${reader?.seen?.(project, 'P') ? '1' : '0'}\0${shownFnKey(reader?.shown)}\0${key}`;
+  if (!head) return make();
+  let entry = filmUsesCache.get(store);
+  if (!entry || entry.head !== head) {
+    entry = { head, byKey: new Map() };
+    filmUsesCache.set(store, entry);
+  }
+  if (!entry.byKey.has(visKey)) entry.byKey.set(visKey, make());
+  return entry.byKey.get(visKey);
+}
+
+// Map each canonical asset id (and its fcp.file aliases) to the uses played by the current film:
+// Map<assetId, { uses: Array<{ scene, version, in_s, out_s, at_s }>, ranges: [[in_s, out_s]], s: number }>
+export function filmUsesByAsset(store, project, reader = OWNER_READER) {
+  return keptFor(store, project, reader, '', () => {
+    const ctx = createProjectContext(store, project, reader);
+    const film = filmForReader(ctx);
+    const parts = inFilm(ctx, film);
+    const out = usesByAsset(ctx, parts);
+    const order = []; const walk = (n) => { if (!n.beside) order.push(n.id); n.children.forEach(walk); };
+    walk(film.root);
+    standsWith.set(out, { plays: parts, order, parts: parts.map((p) => ({ version: p.version, at: cameAt(store, film, p) })), branches: [...film.branchesById.values()] });
+    return out;
+  });
+}
+
+// What a read of the footage holds "in the film" against: the film as it stands, or the versions and parts it
+// names, in their order. Their shots are read by the one function every read of what is used goes by
+// (timeline-expand.mjs seenIn), so a version followed from a folder has those its file gives, also where cut0
+// lacks a clip of it, and those inside its rendered pieces. Gives
+//   uses      as filmUsesByAsset does
+//   shots     [{ asset, in_s, out_s, at_s, shot, scene, version, inside }], shot its number in its version
+//   versions  the versions and parts named, or null for the film
+//   not_known how many of their rendered pieces do not say what is inside
+//   lacks     how many of their shots are of a clip cut0 does not have
+//   means     what to say of it whole, and said the same in a few words
+// scope: the parts a key may read, or null for all.
+export function playedIn(store, project, named, reader = OWNER_READER, { scope = null } = {}) {
+  const shotsOf = (parts) => {
+    const out = [];
+    for (const { scene, version, uses, off } of parts) {
+      let n = 0;
+      for (const it of uses.filter((x) => x.enabled !== false && x.kind !== 'gap' && x.kind !== 'transition')) {
+        n += 1;
+        if ((!reader.owner && it.held) || !it.asset || it.sourceIn === null || it.sourceOut === null) continue;
+        out.push({ asset: it.asset, in_s: round6(it.sourceIn.toNumber()), out_s: round6(it.sourceOut.toNumber()), at_s: off ? null : round6(it.at.toNumber()), shot: it.shot ?? n, scene, version, ...(it.inside ? { inside: true } : {}) });
+      }
+    }
+    return out;
+  };
+  const left = (parts) => ({ not_known: parts.reduce((x, p) => x + p.not_known, 0), lacks: parts.reduce((x, p) => x + p.lacks, 0) });
+  if (!named?.length) {
+    const uses = filmUsesByAsset(store, project, reader);
+    const was = standsWith.get(uses);
+    const means = filmStands(store, project, reader);
+    const { newest, not_picked: not } = means;
+    const said = `the film as it plays${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}${not ? ` (${count(not.versions, newest ? 'newer version' : 'version')} nobody picked)` : ''}`;
+    return { uses, versions: null, ...left(was.plays), means, said, get shots() { return (was.shots ??= shotsOf(was.plays)); } };
+  }
+  return keptFor(store, project, reader, `${scope?.scene ?? ''}\0${named.join('\0')}`, () => {
+    const ctx = createProjectContext(store, project, reader);
+    const film = filmForReader(ctx);
+    const ids = [...new Set(named.map((ref) => resolvePartOrVersionRef(store, project, ref)))];
+    const parts = ids.flatMap((ref) => {
+      if (ref !== FILM && !/^sc\d+(?:-\d+)?$/.test(ref)) {
+        const res = resolveRef(ctx, film, ref, 'version', { scope });
+        const { uses, not_known } = seenIn(ctx, res.kind === 'branch' ? store.getBranch(ref) : null, res);
+        return [{ scene: res.scene ?? null, version: ref, uses, not_known, lacks: res.kind === 'branch' ? lacking(store, ref) : 0, tracks: res.audioTracks }];
+      }
+      const top = film.nodes.get(store.sceneFor(project, ref, 'version')?.id);
+      if (!top) throw new Refusal({ field: 'version', fix: `no scene ${JSON.stringify(ref)} in project ${project}.` }, 404);
+      if (scope && top.id !== FILM && !scope.scenes.has(top.id)) throw new Refusal({ field: 'version', fix: `${top.id} is outside your scene scope.` }, 403);
+      return inFilm(ctx, film, top);
+    });
+    const shots = shotsOf(parts);
+    const list = `${ids.slice(0, MOST_NAMED).join(', ')}${ids.length > MOST_NAMED ? ` and ${ids.length - MOST_NAMED} more` : ''}`.replace(/, ([^,]*)$/, ids.length > MOST_NAMED ? ', $1' : ' and $1');
+    const said = `${ids.every((x) => /^b\d+$/.test(x)) ? (ids.length === 1 ? 'version ' : 'versions ') : ''}${list}`;
+    return { uses: usesByAsset(ctx, parts), shots, versions: ids, ...left(parts), said, means: { versions: ids, shots: shots.length, line: `In the film means in ${said} here, as ${ids.length === 1 ? 'it is' : 'they are'} now: version= names ${ids.length === 1 ? 'it' : 'them'}.` } };
+  });
+}
+// Since when a part of the film plays what it plays: since its version came, or its file changed where the
+// part follows it; a part of a Final Cut project since that was last read.
+function cameAt(store, film, { node: { pick, row }, version, off }) {
+  if (off) return film.branchesById.get(version)?.time ?? null;
+  if (pick) {
+    const since = pick.changed_since?.plays === 'as it is now' ? pick.changed_since.at : null;
+    return [film.branchesById.get(pick.version.branch)?.time, since].filter(Boolean).sort().at(-1) ?? null;
+  }
+  const runs = (row.cut?.pieces ?? []).map((p) => (p.sequence ? film.fc.read(p.sequence)?.run : null)).filter(Boolean);
+  return runs.map((r) => store.getRun(r)?.time).filter(Boolean).sort().at(-1) ?? null;
 }
 
 // Compute latest observations of selected names for all assets in a project in one SQL pass.

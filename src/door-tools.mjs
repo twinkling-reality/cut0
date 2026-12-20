@@ -592,13 +592,16 @@ export function createDoorTools({
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
       const asked = isStr(a.text) ? a.text.trim() : '';
+      const ofFootage = !types || types.some((t) => FOOTAGE_TYPES.has(t));
+      // Who looks for laughing is told which lines end in a laugh, which no words find.
+      const laughs = a.project && ofFootage ? graph.laughsFor(a.project, [asked, ...phrasings], { asset: a.asset ?? null }) : null;
       const out = (found, past = 0, left = null) => {
         // Where the footage was searched too: how much of it there was to look through, and where to look next.
-        const there = a.project && asked && (!types || types.some((t) => FOOTAGE_TYPES.has(t))) ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
+        const there = a.project && asked && ofFootage ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
         const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : {};
-        const { items, items_left_out: cut } = fitList({ items: found, ...rulesIn(standing) }, 'items', BUDGET.find, null);
+        const { items, items_left_out: cut } = fitList({ items: found, ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
-        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, items, ...rulesIn(standing) };
+        return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...rulesIn(standing) };
       };
       if (phrasings.length) {
         // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
@@ -614,7 +617,7 @@ export function createDoorTools({
         const shots = graph.shotsFor(a.project, asked ? [asked, ...phrasings] : phrasings, { asset: a.asset ?? null, within: within.length && within.every(Number.isFinite) ? within : null });
         const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
         if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, Math.min(shots.close, BESIDE.shots)) };
-        const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), records: records.slice(0, BESIDE.records), ...rulesIn(standing) }, 'items', BUDGET.find, null);
+        const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const { close, total_clips: all } = shots;
         const some = `${plural(all - close, close ? 'more clip' : 'clip')} ${all - close === 1 ? 'has' : 'have'} a word or two of yours`;
         const fit = !all ? NOTHING : !close ? `Nothing fits closely, which does not say that there is none: ${some}, best first.` : `${plural(close, 'clip')} ${close === 1 ? 'fits' : 'fit'}${all > close ? `, ${some}` : ''}, best first.`;

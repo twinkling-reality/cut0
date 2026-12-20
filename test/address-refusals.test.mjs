@@ -78,6 +78,8 @@ test('an address that is none: the nearest, and what there is', async () => {
 });
 
 test('a name every object has is no address, no name of one and no tool', async () => {
+  // A key of its own: the names there are to try above use up the calls of a minute.
+  token = await mint(d, 'third', ['read', 'propose', 'post', 'export']);
   for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
     for (const uri of [`cut0://${name}/film`, `cut0://footage/film?${name}=1`]) {
       const r = await tool(d, token, 'read', { uri });

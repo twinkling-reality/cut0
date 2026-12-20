@@ -19,7 +19,10 @@ export const ASK = Object.freeze([
     ['cut0://branch/<v>', 'one version whole'],
   ] },
   { want: 'find footage', ask: [
-    ['cut0://footage/<p>?q=&people=none&time_of_day=&place=', 'shots by the words they are described with, how many people are in them (none, one, two, more; faces=true), when and where; also seen=, sound=, camera_motion=, no_speech=true; view=takes, beats or people'],
+    ['cut0://footage/<p>?q=&people=none&time_of_day=&place=', 'shots by the words they are described with, how many people are in them (none, one, two, more; faces=true), when and where; also seen=, sound=, camera_motion=, no_speech=true; view=beats or people; folder=<name> or since=<time>: only clips of that folder, or read in since'],
+    ['cut0://footage/<p>?view=laughs', 'the lines that end in a laugh, the cleanest first, with the seconds of both'],
+    ['cut0://footage/<p>?view=angles', 'what shows a shot of the film from another side: clips of other cameras at the same moment; version=<v>,<v> for versions, asset=<id> for one clip'],
+    ['cut0://footage/<p>?view=takes', 'what two cameras filmed together, and how far each camera\'s clock was off; view=retakes: what one camera filmed again, and what differs'],
     ['cut0://moments/<p>?limit=10', 'the best moments not yet in the film, with setup, peak and payoff; in_film=true for those in it'],
     ['find', 'the shots that fit what you say in 3 to 5 ways (phrasings), with the owner\'s rules beside them'],
     ['cut0://speech/<p>?q=', 'what is said, where the owner shares it'],
@@ -109,7 +112,7 @@ export function kindsAsked() {
 const short = (call) => call.replace('cut0://', '').replace(/\?.*$/, '');
 export const ASK_LINE = ASK.map(({ want, ask }) => {
   const named = ask.filter(([c]) => c.startsWith('cut0://'));
-  return named.length ? `${want}: ${named.map(([c, what]) => (c === 'cut0://<kind>/<id>' ? `<kind>/<id> (${what})` : short(c))).join(', ')}` : null;
+  return named.length ? `${want}: ${[...new Set(named.map(([c, what]) => (c === 'cut0://<kind>/<id>' ? `<kind>/<id> (${what})` : short(c))))].join(', ')}` : null;
 }).filter(Boolean).join('. ');
 
 export const askMap = () => ({

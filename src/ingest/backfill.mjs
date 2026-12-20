@@ -48,6 +48,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
   const { store, dataDir, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
+  // read what they say about themselves (again), behind all other work. Only local, unheld media files are queued, and none
   // whose reading failed for a reason cut0 kept: the owner tries those again, cut0 does not alone.
   function backfillMeta() {
     const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset
@@ -76,7 +77,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     }
     if (!toQueue.length) return 0;
     store.atomic(() => {
-      for (const r of toQueue) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta' });
+      for (const r of toQueue) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'meta', later: true });
     });
     return toQueue.length;
   }

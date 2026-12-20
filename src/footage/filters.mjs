@@ -3,6 +3,9 @@ import { Refusal, checkProjectId } from '../refusal.mjs';
 import { TIMES_OF_DAY } from '../local-time.mjs';
 import { PEOPLE_COUNTS } from './described.mjs';
 import { onlyTakes } from '../addresses.mjs';
+import { onlyFor, parseSince } from './among.mjs';
+import { LAUGHS_TAKE } from './laughs.mjs';
+import { ANGLES_TAKE, RETAKES_TAKE, TAKES_TAKE } from './together.mjs';
 import { ASSET_ID, round6, rangeUri } from '../records.mjs';
 import { underHold, mutedBy } from '../holds.mjs';
 import { scopeOf } from '../scene-work.mjs';
@@ -388,8 +391,14 @@ export function analyzersOfProject(store, project, opts = {}, reader = OWNER_REA
 
 // ---------- Single-query compound footage search (cut0://footage/<project>?...) ----------
 
-export const FOOTAGE_VIEWS = new Set(['ranges', 'clips', 'takes', 'beats', 'concepts', 'people']);
+export const FOOTAGE_VIEWS = new Set(['ranges', 'clips', 'laughs', 'takes', 'angles', 'retakes', 'beats', 'concepts', 'people']);
 export const FOOTAGE_SORTS = new Set(['relevance', 'opening', 'aesthetics', 'motion', 'loudness', 'duration', 'time', 'visual']);
+
+// What the views that look at one thing take: any other name would be left out without a word.
+const ONLY = { laughs: LAUGHS_TAKE, takes: TAKES_TAKE, angles: ANGLES_TAKE, retakes: RETAKES_TAKE };
+// The views of one moment beside another, each told against the film or the versions the question names.
+export const MOMENT_VIEWS = new Set(Object.keys(ONLY));
+const WHOLE_FILM = new Set(['beats', 'concepts', 'people']);
 
 function parseBoolOpt(raw, field) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -423,6 +432,14 @@ function parseTimeOfDay(q) {
   return asked;
 }
 
+// The versions and parts a read is held against, as they are typed, or null for the film as it plays.
+const MOST_VERSIONS = 200;
+function parseVersions(q) {
+  const named = [...new Set(q.getAll('version').flatMap((v) => String(v).split(',')).map((s) => s.trim().slice(0, 64)).filter(Boolean))];
+  if (named.length > MOST_VERSIONS) throw new Refusal({ field: 'version', fix: `version takes at most ${MOST_VERSIONS} versions, with commas between them.` });
+  return named.length ? named : null;
+}
+
 function parseListOpt(q, key) {
   return q.getAll(key).flatMap((v) => String(v).split(',')).map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
@@ -431,6 +448,10 @@ export function parseFootageQuery(q) {
   onlyTakes(q, 'footage');
   const view = (q.get('view') || 'ranges').trim().toLowerCase();
   if (!FOOTAGE_VIEWS.has(view)) throw new Refusal({ field: 'view', fix: `view is one of ${[...FOOTAGE_VIEWS].join(', ')}.` });
+  if (ONLY[view]) onlyFor(view, q, ONLY[view]);
+  const some = WHOLE_FILM.has(view) ? ['folder', 'since', 'version'].filter((k) => q.get(k)) : [];
+  if (some.length) throw new Refusal(some.map((field) => ({ field, fix: `view=${view} is of the whole film: ${field} goes with ${[...FOOTAGE_VIEWS].filter((v) => !WHOLE_FILM.has(v)).join(', ')}.` })));
+  if (q.get('version') && !MOMENT_VIEWS.has(view) && !q.get('in_film')) throw new Refusal({ field: 'version', fix: `version goes with in_film here: in_film=false&version=<b>,<b> gives what those versions do not use, in_film=true what they do. It also goes with view=${[...MOMENT_VIEWS].join(', ')}. The shots of a version are at cut0://shots/<project>/<version>.` });
   const asset = q.get('asset') ? String(q.get('asset')).trim() : null;
   if (asset && !ASSET_ID.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
   const sort = (q.get('sort') || 'relevance').trim().toLowerCase();
@@ -478,6 +499,8 @@ export function parseFootageQuery(q) {
     from: q.get('from') ? String(q.get('from')).trim() : null,
     to: q.get('to') ? String(q.get('to')).trim() : null,
     place: q.get('place') ? String(q.get('place')).trim().toLowerCase() : null,
+    folder: q.get('folder') ? String(q.get('folder')).trim().slice(0, 400) || null : null,
+    since: parseSince(q.get('since')),
     in_film: parseBoolOpt(q.get('in_film'), 'in_film'),
     concept: q.get('concept') ? String(q.get('concept')).trim().toLowerCase() : null,
     analyzer: q.get('analyzer') ? String(q.get('analyzer')).trim().toLowerCase() : null,
@@ -487,6 +510,7 @@ export function parseFootageQuery(q) {
     window_s: parseNumOpt(q.get('window_s'), 'window_s', { min: 0, max: 3600 }) ?? 60,
     diff_camera: parseBoolOpt(q.get('diff_camera'), 'diff_camera') ?? true,
     include_inferred: parseBoolOpt(q.get('include_inferred'), 'include_inferred') ?? true,
+    version: parseVersions(q),
     sort,
     limit,
   };

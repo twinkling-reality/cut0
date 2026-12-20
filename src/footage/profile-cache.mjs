@@ -1,5 +1,7 @@
 // Incremental per-asset footage profile cache with fine-grained SQLite event watermarks.
 import { round6, rangeUri } from '../records.mjs';
+import { laughWindows } from './laughs.mjs';
+import { facesSeen } from './retakes.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
 import { facesOfProject } from '../faces.mjs';
 import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
@@ -35,7 +37,7 @@ const WANT_OBS_BASE = [
   'sound.windows', 'sound.speech',
   'speech.text', 'speech.turn',
   'segment.moment',
-  'meta.camera', 'meta.taken',
+  'meta.camera', 'meta.taken', 'meta.file',
   'music.beats', 'music.tempo', 'music.section', 'music.mark', 'music.phrase', 'music.entry', 'music.ending',
 ];
 
@@ -887,6 +889,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       taken_time: takenTime,
       taken_source: takenObs?.value?.time ? 'meta.taken' : (a.taken ? 'asset.taken' : (a.created ? 'container.created' : null)),
       day: takenDay,
+      ...(takenTime ? {} : { file_written: readOne('meta.file')?.value?.written ?? null }),
       ...(isOwner ? { place_cell: placeCell, place_name: placeNamed } : {}),
       in_film: !!filmUse,
       film_seconds: filmUse ? round2(filmUse.s) : 0,
@@ -916,6 +919,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       holdSig: JSON.stringify(hold ?? null),
       peopleSig: JSON.stringify(clipPeople),
       audioEnv: lmom && (isOwner || !Array.isArray(hold)) ? buildAudioEnvelope(lmom.value, lmom.runMeta) : null,
+      laughs: laughWindows(swin?.value?.windows),
+      faces: facesSeen(vf?.value?.frames),
       // How many people its pictures hold, stretch by stretch; a sound has none to look in.
       counted: a.type === 'audio' || a.type === 'sequence' ? null : countedPeople(vf?.value?.frames, vfaces?.value?.frames, dur),
       clip: clipObj,
@@ -926,6 +931,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   const clips = new Map();
   const audioEnvs = new Map();
   const counted = new Map();
+  const laughs = new Map();
+  const faces = new Map();
   const allMeasuredFacts = [];
   for (const a of assets) {
     const entry = pc.perAsset.get(a.id);
@@ -933,6 +940,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     clips.set(a.id, entry.clip);
     if (entry.audioEnv) audioEnvs.set(a.id, entry.audioEnv);
     if (entry.counted) counted.set(a.id, entry.counted);
+    if (entry.laughs) laughs.set(a.id, entry.laughs);
+    if (entry.faces) faces.set(a.id, entry.faces);
     for (const f of entry.facts) allMeasuredFacts.push(f);
   }
 
@@ -945,6 +954,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     clips,
     audioEnvs,
     counted,
+    laughs,
+    faces,
     people: peopleIndex,
     measuredFacts: allMeasuredFacts,
     runsIdx,

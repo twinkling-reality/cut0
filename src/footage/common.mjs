@@ -39,6 +39,7 @@ export const OPENING_ENV_LABELS = new Set(['outdoor', 'landscape', 'mountain', '
 export const NAT_SOUND_LABELS = new Set(['water', 'ocean', 'ocean_waves', 'waves_surf', 'river', 'stream', 'waterfall', 'wind', 'bird', 'bird_vocalization', 'chirp_tweet', 'rain', 'thunder', 'insect', 'crickets', 'animal', 'dog', 'cat', 'rustling_leaves', 'fire']);
 
 export const round2 = (x) => Math.round(x * 100) / 100;
+export const n = (x, one, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
 export const round3 = (x) => Math.round(x * 1000) / 1000;
 export { plainLabel as cleanLabel, plainLabels, labelKey } from '../board/label-words.js';
 // A measured fact by every word it can be asked for: what cut0 says, and macOS's own name, or names where

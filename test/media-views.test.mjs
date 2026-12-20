@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { tmpDir, makeMedia, startTestDaemon, request, bearer, boardGet, ownerPost, tool, mint, withExif, setMp4Encoder } from './helpers.mjs';
 import { contentId, metaOfTags, iso6709, cameraOfStreams } from '../src/media.mjs';
 import { mediaAssetId, sequenceAssetId } from '../src/fcp/connector.mjs';
-import { extractorActor, DAEMON } from '../src/store.mjs';
+import { extractorActor, DAEMON, LATER_TIER } from '../src/store.mjs';
 import { makeLibrary, IDS } from './fcp-library.mjs';
 
 const ff = promisify(execFile);
@@ -187,9 +187,10 @@ test('a camera that names itself only in its encoder tag or stream handlers, as 
   assert.match(tags, /DJI OsmoPocket3/, 'the file reads back with the encoder tag');
   const id = (await contentId(file)).id;
   d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'views', { id, path: fs.realpathSync(file), type: 'video', probe: { width: 320, height: 180 } });
-  // Read before by the first reader, which found no camera in it: it is read again at start.
-  d.store.observe(d.store.startRun(extractorActor('meta', 'ffprobe format tags', 'test'), 'views', { asset: id }), [{ name: 'meta.camera', value: { make: null, model: null, software: null } }]);
+  // Read before by an older reader, which found no camera in it: it is read again at start, behind all other work.
+  d.store.observe(d.store.startRun(extractorActor('meta', 'ffprobe format tags', 'test'), 'views', { asset: id, params: { reader: 2 } }), [{ name: 'meta.camera', value: { make: null, model: null, software: null } }]);
   d.ingest.start();
+  assert.deepEqual(d.store.db.prepare("SELECT status, tier FROM jobs WHERE kind = 'meta' AND ref = ?").all(id).map((j) => ({ ...j })), [{ status: 'queued', tier: LATER_TIER }]);
   await d.ingest.idle();
   const [cam] = d.store.listObservations({ project: 'views', asset: id, name: 'meta.camera', full: true });
   assert.deepEqual([cam?.value.make, cam?.value.model], ['DJI', 'Osmo Pocket 3']);

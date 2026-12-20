@@ -50,7 +50,9 @@ versions, and what ends a turn.
   `faces=true` for faces), `time_of_day` and `place`. Clips nobody described or counted people in are
   counted apart. `cut0://moments/<project>?limit=10` gives the best moments no version uses yet, and
   `find` searches the records with the footage. A search gives the 12 best shots in a line each; `limit=<n>`
-  gives that many with every measure.
+  gives that many with every measure. `?view=laughs` gives the lines that end in a laugh,
+  `?view=angles` what shows a shot of the film from another side, `?view=retakes` what was filmed again. New clips alone:
+  `folder=<name of their folder>`, or `since=6h` for what was read in since.
 - **Check a version**: `cut0://problems/<project>/<version>` is everything wrong with it in one list,
   what blocks first.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`

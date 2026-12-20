@@ -20,8 +20,9 @@ export const SONG_GATE = 0.5; // a sound file with speech in this share of its S
 export const MUSIC_GATE = 0.25; // nor one with music in less than this share of them
 export const AV_READS = new Set(['.mov', '.mp4', '.m4v']); // containers AVFoundation opens directly
 // The version of the file details reader. Files read by an older one that found no camera are read
-// again at start (2: cameras named only in their encoder tag or stream handlers).
-export const META_READER = 2;
+// again at start (2: cameras named only in their encoder tag or stream handlers; 3: when the file was last
+// written, for a movie or a sound that says no time itself).
+export const META_READER = 3;
 // The stills cut0-extract meta reads with ImageIO (its stillTypes); other files go to ffprobe.
 export const IMAGEIO_STILLS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.png', '.tif', '.tiff', '.dng', '.webp']);
 export const META_TYPES = new Set(['video', 'image', 'audio']);

@@ -14,14 +14,18 @@ import {
   round2, round3, canSeeSpeech, canSeeClass, mergeSpans, intersectSpanLists, subtractSpanList, hasLabel,
 } from './common.mjs';
 import { projectClipProfiles } from './profile-cache.mjs';
+import { among } from './among.mjs';
+import { playedIn } from '../moments.mjs';
+import { laughsView } from './laughs.mjs';
 import { peopleOf } from '../people.mjs';
-import { detectTakeGroups, measureConceptLinks } from './multicam-sync.mjs';
+import { measureConceptLinks } from './concept-links.mjs';
+import { anglesView, detectTakeGroups, retakesView } from './together.mjs';
 import { askedWords, describedIn, findWords, isAsked, namesPeople, PEOPLE_COUNTS } from './described.mjs';
 import { projectPlaces } from '../places-infer.mjs';
 import { timeOfDay } from '../local-time.mjs';
 import { SHORT, shortMatch } from './short.mjs';
 import { LITTLE, NOTHING, coverageOf, heardLine, lookedLine, nextStep, picturesLine, seenLine } from './looked.mjs';
-import { parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
+import { MOMENT_VIEWS, parseAnalyzersQuery, analyzersOfProject, parseFootageQuery, matchCameraMotionFilter } from './filters.mjs';
 import { forgettable } from '../newest.mjs';
 import { openGate } from '../heavy/gate.mjs';
 
@@ -109,14 +113,6 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   }
 
   const view = opts.view ?? 'ranges';
-  if (view === 'takes') {
-    return detectTakeGroups(store, project, {
-      windowS: opts.window_s ?? 60,
-      diffCameraOnly: opts.diff_camera ?? true,
-      includeInferred: opts.include_inferred ?? true,
-      limit: opts.limit ?? DEFAULT_LIMIT,
-    }, reader);
-  }
   if (view === 'concepts') {
     return measureConceptLinks(store, project, { concept: opts.concept ?? null, limitPerConcept: Math.min(25, opts.limit ?? 8) }, reader);
   }
@@ -153,6 +149,16 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   }
 
   const prof = projectClipProfiles(store, project, reader);
+  // In the film: as it plays, or in the versions the question names.
+  const against = opts.version || MOMENT_VIEWS.has(view) ? playedIn(store, project, opts.version ?? null, reader, { scope }) : null;
+  const inFilm = against?.versions ? (c) => against.uses.has(c.asset.id) : (c) => c.in_film === true;
+  // What shows a moment from another side is asked of the clips on that side; a clip asked for may be on either.
+  const chosen = { ...among(store, project, prof.clips, view === 'angles' ? { ...opts, asset: null } : opts, inFilm), has: inFilm, against };
+  const together = { windowS: opts.window_s ?? 60, diffCameraOnly: opts.diff_camera ?? true, includeInferred: opts.include_inferred ?? true, asset: opts.asset ?? null, limit: opts.limit ?? DEFAULT_LIMIT };
+  if (view === 'takes') return detectTakeGroups(store, project, together, reader, chosen);
+  if (view === 'angles') return anglesView(store, project, together, reader, chosen);
+  if (view === 'retakes') return retakesView(store, project, together, reader, chosen);
+  if (view === 'laughs') return laughsView(store, project, prof, reader, chosen, { limit: opts.limit ?? DEFAULT_LIMIT, sort: opts.sort });
   if (view === 'people') {
     const qPerson = personWanted(store, project, opts.person);
     const filtered = prof.people.filter((p) => !qPerson || p.id.toLowerCase() === qPerson || (p.name && p.name.toLowerCase().includes(qPerson)));
@@ -242,15 +248,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
 
   for (const c of candidateClips) {
     const aid = c.asset.id;
-    if (opts.asset && aid !== opts.asset) continue;
-    if (opts.in_film !== null && opts.in_film !== undefined && c.in_film !== opts.in_film) continue;
-    if (opts.device) {
-      const devStr = `${c.device ?? ''} ${c.inferred_device ?? ''}`.toLowerCase();
-      if (!devStr.includes(opts.device)) continue;
-    }
-    if (opts.day && c.day !== opts.day) continue;
-    if (opts.from && (!c.day || c.day < opts.from.slice(0, 10))) continue;
-    if (opts.to && (!c.day || c.day > opts.to.slice(0, 10))) continue;
+    if (!chosen.fits(c)) continue;
     if (opts.no_clipping === true && c.loudness?.clipping) continue;
     if (opts.has_stutter === true && !(c.motion?.held_frames > 0)) continue;
     if (opts.has_stutter === false && (c.motion?.held_frames > 0)) continue;
@@ -541,7 +539,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
           duration_s: c.duration_s,
           device: c.device ?? c.inferred_device,
           day: c.day,
-          in_film: c.in_film,
+          in_film: inFilm(c),
           ...(isOwner && c.place_name ? { place_name: c.place_name } : {}),
         },
         seen: ovSeen,
@@ -640,7 +638,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
     ...(finalList.length || ways ? {} : { next: `${NOTHING} ${nextStep(project, { ways: wordy ? 1 : 0, conditions, coverage, pictures: !opts.visual_q && !!pictures?.size, speech: off.includes('speech') && !because })}` }),
     ...(opts.short ? { short: SHORT } : {}),
     matches: outMatches,
-    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${asked?.nobody && !people ? ' Words do not count people: for shots with nobody in them add people=none.' : ''}${asked && !asked.words.length ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
+    line: `${outMatches.length} of ${finalList.length} matching footage ${view === 'clips' ? 'clips' : 'ranges'} across ${new Set(matches.map((m) => m.asset)).size} clips in ${project}.${against ? ` Held against ${against.said}.` : ''}${asked?.nobody && !people ? ' Words do not count people: for shots with nobody in them add people=none.' : ''}${asked && !asked.words.length ? ' q held no word to look for.' : ''}${apartLine(apart)}`,
   };
   if (head && qfKey) {
     const slot = queryFootageCache.get(store);
@@ -652,7 +650,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
   return out;
 }
 
-const CONDITIONS = ['asset', 'in_film', 'device', 'day', 'from', 'to', 'no_clipping', 'has_stutter', 'analyzer', 'analyzer_version', 'place', 'person', 'not_seen', 'no_speech', 'has_speech', 'camera_motion', 'framing', 'exclude_utility',
+const CONDITIONS = ['asset', 'in_film', 'device', 'day', 'from', 'to', 'folder', 'since', 'no_clipping', 'has_stutter', 'analyzer', 'analyzer_version', 'place', 'person', 'not_seen', 'no_speech', 'has_speech', 'camera_motion', 'framing', 'exclude_utility',
   'min_aesthetics', 'max_aesthetics', 'min_motion', 'max_motion', 'min_lufs', 'max_lufs', 'concept', 'vlm_backend', 'time_of_day', 'people', 'faces', 'min_duration_s', 'max_duration_s'];
 
 // What could not be looked through, in words: each with what to ask for it.

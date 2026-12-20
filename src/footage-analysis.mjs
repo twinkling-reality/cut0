@@ -3,6 +3,8 @@
 //   - src/footage/derived-vision.mjs (vision labels, camera motion, quality, shot changes, framing, VLM facts)
 //   - src/footage/derived-audio.mjs (motion YDIF, loudness, speech/silence, sound events, audio-sync DSP)
 //   - src/footage/profile-cache.mjs (incremental per-asset clip profile cache)
+//   - src/footage/clocks.mjs, together.mjs, retakes.mjs (the cameras' clocks, what two cameras filmed at the same moment, what one filmed again)
+//   - src/footage/concept-links.mjs (measured examples of the editing concepts)
 //   - src/footage/filters.mjs (analyzer inventory/run diff and query parser/filter helpers)
 //   - src/footage/query.mjs (compound multi-layer footage search and board views)
 export {
@@ -35,10 +37,9 @@ export {
   projectClipProfiles,
 } from './footage/profile-cache.mjs';
 
-export {
-  detectTakeGroups,
-  measureConceptLinks,
-} from './footage/multicam-sync.mjs';
+export { detectTakeGroups } from './footage/together.mjs';
+
+export { measureConceptLinks } from './footage/concept-links.mjs';
 
 export {
   parseAnalyzersQuery,

@@ -44,7 +44,7 @@ import { editTableOfVersion, parseEditTableQuery } from './edit-table.mjs';
 import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { firstOf } from './read-parts.mjs';
-import { BEST } from './footage/short.mjs';
+import { BEST, BESIDE, IN_LINES } from './footage/short.mjs';
 import { NOTHING } from './footage/looked.mjs';
 import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
 import { askMap } from './ask-map.mjs';
@@ -624,6 +624,13 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const footageReader = () => ({ owner: false, seen, speechSeen, shown, unread });
   function shotsFor(project, ways, { asset = null, within = null } = {}) {
     return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
+  }
+  // The lines that end in a laugh, for a question with laughing in it: the first few, and where they all are.
+  function laughsFor(project, asked, { asset = null } = {}) {
+    if (!asked.some((x) => /\b(?:laugh|giggl|chuckl|jok(?:e|es|ing)\b|funny|punch ?line)/i.test(x))) return null;
+    const uri = `cut0://footage/${project}?${asset ? `asset=${asset}&` : ''}view=laughs`;
+    const { total, clean, laughs, words } = queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), view: 'laughs', asset, limit: BESIDE.shots }, footageReader(), { dataDir });
+    return total ? { line: `${total} ${total === 1 ? 'line ends' : 'lines end'} in a laugh, ${clean} of them clean.`, ...(words ? { words } : {}), best: laughs, read: uri } : null;
   }
   const lookedFor = (project, opts) => footageLooked(store, project, footageReader(), { ...opts, dataDir });
   const saysLooked = ({ uri, ...res }, found, { looked, next }) => ({ uri, looked, ...(found ? {} : { next: `${NOTHING} ${next}` }), ...res });
@@ -1547,21 +1554,21 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const fm = /^cut0:\/\/footage\/([^/]+)$/.exec(baseUri);
-      if (!fm) throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>[?view=ranges|clips|takes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=true&...].' });
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>[?view=ranges|clips|laughs|takes|angles|retakes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=true&...].' });
       let proj;
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'footage address is cut0://footage/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://footage/<project>, not in the query string.' });
       const parsed = parseFootageQuery(query);
       const rdr = { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread };
       // An agent that says how many it wants gets that many whole, any other the best in a line each.
-      const key = { ranges: 'matches', clips: 'matches', people: 'people', takes: 'pairs' }[parsed.view];
+      const key = { ranges: 'matches', clips: 'matches', people: 'people', takes: 'pairs', laughs: 'laughs', angles: 'angles', retakes: 'retakes' }[parsed.view];
       const short = key === 'matches' && !query.has('limit') && !(rest && rest.limit);
       const best = (res) => (rest ? { uri, ...res } : firstOf({ uri, ...res }, 'matches', BEST));
       if (parsed.visual_q) {
         return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir, ...(heavy ? { heavy } : {}) }).then((res) => (short ? best(res) : { uri, ...res }));
       }
       if (short) return best(queryFootage(store, proj, { ...parsed, short }, rdr, { bound, dataDir }));
-      return key ? listed(key, query, parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound, dataDir })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound, dataDir }) };
+      return key ? listed(key, query, IN_LINES.has(key) && !query.has('limit') ? { ...parsed, limit: BEST } : parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound, dataDir })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound, dataDir }) };
     }
     if (uri.startsWith('cut0://analyzers/')) {
       const qIdx = uri.indexOf('?');
@@ -1684,5 +1691,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, laughsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

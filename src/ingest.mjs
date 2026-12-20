@@ -171,7 +171,7 @@ export function createIngest({
       const late = backfills.takeUpLate();
       if (late) log(`queued ${late} files again that a busy Mac had no time to look at`);
       const m = backfills.backfillMeta();
-      if (m) log(`queued the file details of ${m} files ingested before`);
+      if (m) log(`queued the file details of ${m} files ingested before, behind all other work`);
       const fp = backfills.backfillPrints();
       if (fp) log(`queued the frame prints of ${fp} files ingested before`);
       const co = backfills.backfillCopies();

@@ -9,8 +9,11 @@ export const BEST = 12;
 export const BESIDE = Object.freeze({ shots: 3, records: 5 });
 const MOST = 150;
 
+// The lists of the footage read that give an entry a line.
+export const IN_LINES = new Set(['matches', 'laughs', 'pairs', 'angles', 'retakes']);
+
 // How many entries the rest of a list goes on with, where the read itself gives so many.
-export const pageOf = (uri, path) => (/^cut0:\/\/footage\//.test(uri) && path.length === 1 && path[0] === 'matches' ? BEST : null);
+export const pageOf = (uri, path) => (/^cut0:\/\/footage\//.test(uri) && path.length === 1 && IN_LINES.has(path[0]) ? BEST : null);
 
 // The part of a text that has the words asked for, at most 150 characters: the sentence with most of them,
 // from just before the first one when the sentence is longer.

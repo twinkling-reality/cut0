@@ -1,4 +1,5 @@
 // Media scan, proxy/poster/remux, post-media, metadata, full hash, and asset job queuing.
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -238,9 +239,17 @@ export function createMediaHandlers(ctx) {
     return { note: item.proxy ? 'proxy made' : 'plays as it is' };
   }
 
+  // When a file was last written: for a camera's own file, or a copy that kept its time, when the recording
+  // ended. Of the same file in several places the earliest, as a copy may have the time it was made.
+  function writtenAt(files) {
+    const at = files.flatMap((f) => { try { return [fs.statSync(f).mtimeMs]; } catch { return []; } }).filter((ms) => ms > 0);
+    return at.length ? new Date(Math.floor(Math.min(...at) / 1000) * 1000).toISOString() : null;
+  }
+
   // What the file says about itself: the camera and software and when it was taken (class D), and
   // where (class N: never through the door; the owner's own views show it). A still is read with
-  // ImageIO, a movie or sound file from ffprobe's format tags.
+  // ImageIO, a movie or sound file from ffprobe's format tags. One that says no time at all has only the one
+  // it was written at, which is kept apart: it is no day anybody filmed on until something else says so.
   async function meta(job) {
     const asset = store.getAsset(job.ref);
     const file = asset && localFile(job.project, asset.id);
@@ -252,6 +261,7 @@ export function createMediaHandlers(ctx) {
     const v = await extractor.info();
     let m;
     let env;
+    let written = null;
     if (IMAGEIO_STILLS.has(path.extname(file).toLowerCase())) {
       const s = await extractor.meta(file);
       m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
@@ -261,6 +271,7 @@ export function createMediaHandlers(ctx) {
       const probed = JSON.parse(stdout);
       m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
       env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
+      if (!m.taken && !asset.taken && !asset.created) written = writtenAt([...new Set([file, ...store.assetPaths(asset.id, job.project).map((p) => p.path).filter((p) => p.startsWith('/'))])]);
     }
     const run1 = store.startRun(env, job.project, { asset: asset.id, params: { reader: META_READER } });
     const day = typeof m.taken === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.taken) ? m.taken.slice(0, 10) : null;
@@ -268,6 +279,7 @@ export function createMediaHandlers(ctx) {
       { name: 'meta.camera', value: m.camera },
       ...(m.taken ? [{ name: 'meta.taken', value: { time: m.taken, day } }] : []),
       ...(m.place ? [{ name: 'meta.place', value: m.place, class: 'N' }] : []),
+      ...(written ? [{ name: 'meta.file', value: { written } }] : []),
     ]);
     const device = [m.camera.make, m.camera.model].filter(Boolean).join(' ');
     return { note: `${device || 'no camera named'}${m.taken ? `, taken ${day ?? m.taken}` : ''}${m.place ? ', with a place' : ''}` };

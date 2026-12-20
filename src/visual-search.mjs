@@ -180,6 +180,19 @@ function loadVisualIndex(store, project, model = SIGLIP2_MODEL) {
   return entry;
 }
 
+// The same by clip: { dim, of }, of being a map of a clip to its pictures in the order of time, each { t, at }
+// with at where its numbers begin in matrix.
+const byClip = new WeakMap();
+export function picturesByClip(store, project, { model = SIGLIP2_MODEL } = {}) {
+  const idx = loadVisualIndex(store, project, model);
+  if (!byClip.has(idx)) {
+    const of = new Map();
+    for (let i = 0; i < idx.count; i++) { let l = of.get(idx.assets[i]); if (!l) { l = []; of.set(idx.assets[i], l); } l.push({ t: idx.times[i], at: i * idx.dim }); }
+    byClip.set(idx, { dim: idx.dim, matrix: idx.matrix, of });
+  }
+  return byClip.get(idx);
+}
+
 // Fast brute-force dot product over the project's normalized visual embeddings, with strict hold filtering.
 export function searchVisualEmbeddings(store, project, queryVec, {
   reader = { owner: true },

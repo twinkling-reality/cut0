@@ -431,11 +431,14 @@ export const AUDIO_SYNC_ANALYZER = Object.freeze({
   source_layer: 'cut0.loudness',
 });
 
-const AUDIO_ENV_MAX_SAMPLES = 2400;
+const AUDIO_ENV_MAX_SAMPLES = 36000; // half an hour at 20 Hz (50 ms step)
+const AUDIO_SYNC_MAX_SAMPLES = 2400; // of which two clips alone are held against each other
 const AUDIO_SYNC_MIN_CORR = 0.42;
-const AUDIO_SYNC_MIN_PSR = 4.5;
+// Over a minute of places two clips of different moments stood out by 5.3 at most, those of one moment by 9 or
+// so (docs/reference/mcp.md, "Several cameras"). The fewer places there are, the less far chance gets.
+const AUDIO_SYNC_MIN_PSR = 6;
+const minPsr = (places) => AUDIO_SYNC_MIN_PSR - Math.max(0, Math.log10(1200 / places));
 const AUDIO_SYNC_MIN_OVERLAP_S = 2.0;
-const AUDIO_SYNC_MAX_PAIRS = 250;
 
 export function buildAudioEnvelope(lmomValue, runMeta = null) {
   if (!lmomValue || !Array.isArray(lmomValue.values)) return null;
@@ -467,6 +470,20 @@ export function buildAudioEnvelope(lmomValue, runMeta = null) {
     run: runMeta?.id ?? null,
     source_version: runMeta?.version ?? null,
   };
+}
+
+// How the loudness moves from one value to the next, each clip on its own scale, with no jump counting for more
+// than three times the usual: otherwise one slammed door in each of two clips would make any two alike.
+const units = new WeakMap();
+export function envelopeUnit(env) {
+  if (units.has(env)) return units.get(env);
+  const { diff } = env;
+  let m = 0; for (const v of diff) m += v; m /= diff.length;
+  let sq = 0; for (const v of diff) sq += (v - m) ** 2;
+  const g = 1 / (Math.sqrt(sq / diff.length) || 1);
+  const out = Float32Array.from(diff, (v) => Math.max(-3, Math.min(3, (v - m) * g)));
+  units.set(env, out);
+  return out;
 }
 
 function nccAtLag(sigA, sigB, lag, minOverlap) {
@@ -501,16 +518,17 @@ export function correlateAudioEnvelopes(envA, envB, { clockOffsetS = 0, maxDrift
   if (!envA || !envB) return null;
   if (Math.abs(envA.step - envB.step) > 1e-4) return null;
   const step = envA.step;
+  const [sigA, sigB] = [envA, envB].map((e) => envelopeUnit(e).subarray(0, AUDIO_SYNC_MAX_SAMPLES));
   const minOv = Math.max(
     Math.ceil(AUDIO_SYNC_MIN_OVERLAP_S / step),
-    Math.min(Math.ceil(4.0 / step), Math.floor(Math.min(envA.len, envB.len) * 0.45)),
+    Math.min(Math.ceil(4.0 / step), Math.floor(Math.min(sigA.length, sigB.length) * 0.45)),
   );
-  if (Math.min(envA.len, envB.len) < minOv) return null;
+  if (Math.min(sigA.length, sigB.length) < minOv) return null;
 
   const nominalLag = Math.round(clockOffsetS / step);
   const driftLag = Math.round(Math.max(10, maxDriftS) / step);
-  const minLag = Math.max(-(envB.len - minOv), nominalLag - driftLag);
-  const maxLag = Math.min(envA.len - minOv, nominalLag + driftLag);
+  const minLag = Math.max(-(sigB.length - minOv), nominalLag - driftLag);
+  const maxLag = Math.min(sigA.length - minOv, nominalLag + driftLag);
   if (minLag > maxLag) return null;
 
   // Evaluate every sample lag (stride 1) so sharp 50 ms onset peaks at odd lags are never missed.
@@ -520,7 +538,7 @@ export function correlateAudioEnvelopes(envA, envB, { clockOffsetS = 0, maxDrift
   let bestCount = 0;
 
   for (let lag = minLag; lag <= maxLag; lag++) {
-    const r = nccAtLag(envA.diff, envB.diff, lag, minOv);
+    const r = nccAtLag(sigA, sigB, lag, minOv);
     if (!r) continue;
     scores.set(lag, r.corr);
     if (r.corr > bestCorr) {
@@ -562,7 +580,7 @@ export function correlateAudioEnvelopes(envA, envB, { clockOffsetS = 0, maxDrift
   const envCorr = envCheck ? round3(envCheck.corr) : null;
   const offsetS = round3(subLag * step);
   const overlapS = round2(bestCount * step);
-  const verified = bestCorr >= AUDIO_SYNC_MIN_CORR && psr >= AUDIO_SYNC_MIN_PSR && overlapS >= AUDIO_SYNC_MIN_OVERLAP_S;
+  const verified = bestCorr >= AUDIO_SYNC_MIN_CORR && psr >= minPsr(scores.size) && overlapS >= AUDIO_SYNC_MIN_OVERLAP_S;
 
   return {
     verified,

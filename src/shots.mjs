@@ -43,7 +43,8 @@ function displayDims(asset) {
   return { w, h };
 }
 
-function resolvePartOrVersionRef(store, project, rawRef) {
+// A version, a part or the film by its id, or a part by its key or its name: its id.
+export function resolvePartOrVersionRef(store, project, rawRef) {
   const ref = String(rawRef ?? FILM).trim() || FILM;
   if (ref === FILM || /^sc\d+(?:-\d+)?$/.test(ref) || /^b\d+$/.test(ref) || /^x\d+$/.test(ref) || /^a[0-9a-f]{16}$/.test(ref)) {
     return ref;
