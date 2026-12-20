@@ -196,29 +196,32 @@ function sceneOf(raw, parent, depth, ctx) {
   const own = choices.find((c) => c.kind === 'versions')?.versions ?? [];
   const since = own.find((v) => v.current || v.status === 'picked')?.time ?? '';
   const versions = [...own, ...choices.filter((c) => c.kind === 'run').flatMap((c) => (c.status === 'open' ? c.versions : c.versions.filter((v) => v.status === 'picked' && !(since > (v.time ?? '')))))];
+  // Which version cut0 says is in the film here: the one he picked, else the one in the newest whole film an
+  // agent saved ('film'), else the newest made ('newest'), which nobody has said is in the film. Where the film
+  // itself has nothing here, or plays an older cut than it (later), the part is that version: its picture, what
+  // plays, its shots and its length. `cut`: the older one, which still has its place in what the film plays.
+  const told = obj(raw.in_film);
+  const inIt = told && (told.by !== 'newest' || plays === 'nothing' || told.later === true) ? versions.find((v) => !v.run && (v.id === told.version || v.branch === told.version)) ?? null : null;
+  const alone = !!inIt && plays === 'nothing' && inIt.state !== 'not built';
+  const cut = !!inIt && told.later === true && plays !== 'nothing' ? { preview } : null;
   // What the scene plays now, its cut or the scenes inside it, is the owner's own version beside
   // the agents' when no option is the owner's: it plays until one is chosen, and is never chosen.
   // Who made a version comes from the read's `by` alone.
   if (versions.length && (plays === 'cut' || plays === 'scenes') && !versions.some((v) => v.owner)) {
-    versions.unshift({ id: `${id}:now`, label: 'As it plays', branch: `${id}:now`, owner: true, duration: Math.max(0, num(raw.film_out_s) - inS), status: 'playing', held: false, preview, now: true });
+    versions.unshift({ id: `${id}:now`, label: cut ? 'In Final Cut Pro' : 'As it plays', branch: `${id}:now`, owner: true, duration: Math.max(0, num(raw.film_out_s) - inS), status: 'playing', held: false, preview, now: true });
   }
   // What a pick plays, as the daemon names it: {branch} or {decision, option} (a bare id, from an
   // older read, as it is).
   const pick = plays === 'pick' ? raw.plays.version : null;
   const picked = pick == null ? null : typeof pick === 'string' ? pick
     : versions.find((v) => (str(pick.branch) && v.branch === pick.branch) || (str(pick.option) && v.id === pick.option))?.id ?? null;
-  // Which version cut0 says is in the film here: the one he picked, else the one in the newest whole film an
-  // agent saved ('film'), else the newest made ('newest'), which nobody has said is in the film. Where the film
-  const told = obj(raw.in_film);
-  const inIt = told && (told.by !== 'newest' || plays === 'nothing' || told.later === true) ? versions.find((v) => !v.run && (v.id === told.version || v.branch === told.version)) ?? null : null;
-  const alone = !!inIt && plays === 'nothing' && inIt.state !== 'not built';
-  if (alone) { plays = 'film'; preview = inIt.preview; }
+  if (alone || cut) { plays = 'film'; preview = inIt.preview; }
   const node = {
     id, name: depth === 0 ? (str(raw.name) ?? 'Film') : nameOf(raw), parent, depth, index: 0,
     in: inS, out: Math.max(inS, alone ? inS + inIt.duration : num(raw.film_out_s)), plays, told: inIt ? str(told.by) : null,
     playing: inIt?.id ?? picked ?? versions.find((v) => v.current)?.id ?? versions.find((v) => v.owner)?.id ?? null,
-    choices, versions, preview,
-    suggested: list(raw.suggested).map(obj).filter(Boolean).map((s) => ({ at: num(s.at_s) })),
+    choices, versions, preview, cut,
+    suggested: cut ? [] : list(raw.suggested).map(obj).filter(Boolean).map((s) => ({ at: num(s.at_s) })),
     children: [],
     // The threads this scene is in, as the read lists them.
     threads: list(raw.threads).map(str).filter(Boolean),
@@ -291,13 +294,16 @@ function proposalOf(p) {
 // The frame of the film at a time in it, in seconds: the ask for the smallest scene that plays there,
 // from as far into what it plays as the time is into the scene. FRAME_S long, two or three frames, so
 // the first picture of a wider stretch never stands in for a moment where the film shows none. Null
+// where nothing plays, or before the parts are read. These are times in what the film itself plays: where a part
+// is a version made after its cut there, they are that cut's.
 const FRAME_S = 0.1;
+const laid = (n) => (n.cut ? n.cut.preview : n.preview);
 export function frameAsk(film, t) {
   if (!film || typeof t !== 'number' || !Number.isFinite(t)) return null;
   let at = null;
-  for (let n = film.root; n; n = n.children.find((c) => t >= c.in && t < c.out)) if (n.preview?.ask?.of && t >= n.in && t < n.out) at = n;
+  for (let n = film.root; n; n = n.children.find((c) => t >= c.in && t < c.out)) if (laid(n)?.ask?.of && t >= n.in && t < n.out) at = n;
   if (!at) return null;
-  const { ask } = at.preview;
+  const { ask } = laid(at);
   const from = r6(seconds(ask.of.in) + t - at.in);
   return { ...ask, of: { ...ask.of, in: from, out: r6(from + FRAME_S) } };
 }
@@ -308,9 +314,9 @@ export function stretchAsk(film, from, to) {
   if (!film || !(to > from)) return null;
   const mid = (from + to) / 2;
   let at = null;
-  for (let n = film.root; n; n = n.children.find((c) => mid >= c.in && mid < c.out)) if (n.preview?.ask?.of && mid >= n.in && mid < n.out) at = n;
+  for (let n = film.root; n; n = n.children.find((c) => mid >= c.in && mid < c.out)) if (laid(n)?.ask?.of && mid >= n.in && mid < n.out) at = n;
   if (!at) return null;
-  const { ask } = at.preview;
+  const { ask } = laid(at);
   const a = r6(seconds(ask.of.in) + Math.max(from, at.in) - at.in);
   return { ...ask, of: { ...ask.of, in: a, out: r6(a + Math.min(to, at.out) - Math.max(from, at.in)) } };
 }
@@ -393,7 +399,7 @@ export function newestPicture(film) {
 export function beatsOf(film) {
   const beats = [];
   const empty = [];
-  const order = film.root.children.flatMap((sec) => (sec.children.length ? sec.children : [sec]));
+  const order = film.root.children.flatMap((sec) => (sec.children.length && !sec.cut ? sec.children : [sec]));
   const lastPlaying = order.findLastIndex((n) => !(n.plays === 'nothing' && n.out - n.in <= 0));
   for (const n of order) {
     if (n.plays === 'nothing' && n.out - n.in <= 0 && !n.threads.length && order.indexOf(n) > lastPlaying) { empty.push({ key: `scene:${n.id}`, id: n.id, node: n }); continue; }

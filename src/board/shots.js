@@ -211,10 +211,12 @@ function extrasOf(read) {
 // with none, in the read's order backwards (the read lists them oldest first).
 const whenOf = (t) => { const at = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isFinite(at) ? at : -Infinity; };
 const newestFirst = (list, time) => list.map((v, i) => ({ v, i, at: whenOf(time(v)) })).sort((a, b) => (b.at > a.at) - (b.at < a.at) || b.i - a.i).map((x) => x.v);
+// A part's versions, newest first, what plays now first; an older cut the film itself still plays there, last. A
+// part that plays and has no versions has one: what plays.
 function versionsOf(node) {
   const now = node.versions.filter((v) => v.now);
   const rest = newestFirst(node.versions.filter((v) => !v.now), (v) => (R.extras.get(v.id) ?? R.extras.get(v.branch))?.time);
-  const list = [...now, ...rest];
+  const list = node.cut ? [...rest, ...now] : [...now, ...rest];
   if (!list.length && inFilm(node)) list.push({ id: `${node.id}:now`, label: 'As it plays', branch: `${node.id}:now`, owner: true, now: true, preview: node.preview, state: null, plays: true });
   return list;
 }
@@ -1004,7 +1006,7 @@ function draw() {
   // last one back, the count of shots (it stands under the version's name too) and how many are not in
   // cut0; then the fault is said in fewer letters. The version's name and its length always stay: where
   // even they have no room, the name ends in dots.
-  const name = !row ? '' : row.node.unplaced ? row.name : `${row.node.name} ${row.v.now ? row.name.toLowerCase() : row.name}`;
+  const name = !row ? '' : row.node.unplaced ? row.name : `${row.node.name} ${row.v.now ? row.name[0].toLowerCase() + row.name.slice(1) : row.name}`;
   const lost = read ? read.list.filter((s) => gapOf(s) === NOT_IN).length : 0;
   const shots = read && read.list.length ? [plural(read.total, 'shot')] : [];
   const missing = lost ? [`${lost} ${NOT_IN}`] : [];

@@ -1,3 +1,4 @@
+// The versions of one part against what the film has there: for each version the shot its
 // picture is of, how many shots and seconds it has more or fewer, and where its music comes in. The
 // Film screen says these under a version whose maker left no words of its own, and shows that shot.
 //
@@ -72,9 +73,13 @@ export function versionsAgainst(store, project, part, { followed = null } = {}) 
     return ofRead(resolveRef(ctx, film, b.id, 'part'), !!b.sequence);
   };
 
+  // What the film has there: the version the owner picked, as it is now; the version made after the cut the film
+  // itself plays (scene-tree.mjs filmOf: made); else the film itself.
   const branches = [...film.branchesById.values()].filter((b) => b.scene === node.id);
   const picked = node.pick?.version?.branch ? film.branchesById.get(node.pick.version.branch) ?? null : null;
-  const plays = node.plays === 'nothing' ? null : picked && !node.pick.changed_since ? ofBranch(picked) : ofRead(resolveRef(ctx, film, node.id, 'part'), true);
+  const made = !picked && node.made && node.plays !== 'nothing' ? film.branchesById.get(node.made.branch) ?? null : null;
+  const inFilm = (picked ?? made)?.id ?? null;
+  const plays = node.plays === 'nothing' ? null : made ? ofBranch(made) : picked && !node.pick.changed_since ? ofBranch(picked) : ofRead(resolveRef(ctx, film, node.id, 'part'), true);
   const base = plays?.shots.length ? plays : null;
 
   const rows = branches.map((b) => {
@@ -108,7 +113,7 @@ export function versionsAgainst(store, project, part, { followed = null } = {}) 
   const holds = (s) => !!s?.clip && !s.unusable && !!store.getAsset(s.clip);
   if (base) { const first = base.shots.find(holds); if (first) shown.add(lookOf(first)); }
   const pictures = rows.map(({ b, now, order }) => {
-    const mine = base && b.id === picked?.id ? [] : order.filter((i) => holds(now.shots[i]));
+    const mine = base && b.id === inFilm ? [] : order.filter((i) => holds(now.shots[i]));
     const i = mine.find((x) => !shown.has(lookOf(now.shots[x]))) ?? mine[0] ?? now.shots.findIndex(holds);
     if (i < 0) return null;
     shown.add(lookOf(now.shots[i]));
@@ -122,11 +127,11 @@ export function versionsAgainst(store, project, part, { followed = null } = {}) 
     return { shot: p.i + 1, clip, at_s: typeof peak === 'number' ? round6(peak) : computeActionFrame(a, b, signals.get(clip) ?? null, ctx.mergedHoldOf(clip)), out_s: round6(b) };
   };
   return {
-    project, part: node.id, in_film: picked?.id ?? null,
+    project, part: node.id, in_film: inFilm,
     film: base ? { shots: base.shots.length, duration_s: base.duration_s } : null,
     versions: rows.map((r, k) => ({
       version: r.b.id, label: r.b.label, shots: r.now.shots.length, duration_s: r.now.duration_s, picture: pictureOf(pictures[k]),
-      against: r.b.id === picked?.id ? null : r.against,
+      against: r.b.id === inFilm ? null : r.against,
     })),
   };
 }

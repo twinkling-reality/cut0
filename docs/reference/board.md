@@ -34,7 +34,7 @@ A part is a stretch of the film, and its versions are the ways agents have cut i
 what it plays now. A press on it, `Return` or `Down` opens it; a press beside the cards or `Esc` closes it.
 The other rows of the film then fold to a small picture and the name, so the whole film stays in view.
 
-With a part open, `Return` or "Shots" opens the shots of the version in hand, or of what the part plays. This is a place inside Film:
+With a part open, `Return` or "Shots" opens the shots of the version in hand, or of the one in the film. This is a place inside Film:
 every shot as a picture, the film's parts with their versions at the left, and the shots a version lost
 beside those it has. `Esc` goes back to the film.
 
@@ -148,7 +148,9 @@ card is the version in the film, and says so at its end ("In the film now, v3").
   keeps its first shot. A version with a finished movie beside its file has the first picture of that movie.
 
 Which version is in the film is the story's `in_film` ([The story](story.md)): the one the owner picked, else the
-one in the newest whole film, else the newest, and then the page says "Newest" and draws no blue line.
+one in the newest whole film, else the newest, and then the page says "Newest" and draws no blue line. That version
+is what the part shows, plays, opens under Shots and is as long as, also where Final Cut still plays an older cut
+there; under Shots that cut stands last, "In Final Cut Pro", where it is no version of its own.
 
 The card beside them is about the version in hand, the one in the film until another is pressed: what it does,
 whether it is in the film, its number, day and shots, then why it was made, what the owner said of it, what it
