@@ -42,7 +42,7 @@ const MAKING = `(() => { const f = window.fetch; window.__asked = []; window.__l
 const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null; const v = document.querySelector('.film-player video');
   return { plays: [...document.querySelectorAll('.card.part')].map((e) => [e.dataset.key.slice(5), e.querySelector('.picture-play')?.textContent ?? null]),
     film: [...document.querySelectorAll('.chapter-fixed .frame-line .play-button')].map((e) => e.textContent), open: document.querySelector('.card.part.open')?.dataset.key ?? null,
-    cardPlays: document.querySelectorAll('.film-cards .picture-play').length,
+    cardPlays: document.querySelectorAll('.film-cards .picture-play').length, playerPlay: document.querySelector('.film-player .picture-play')?.textContent ?? null,
     marksOut: (() => { const pl = document.querySelector('.film-player')?.getBoundingClientRect(); if (!pl) return null; return [...document.querySelectorAll('.chapter-mark')].filter((m) => { const s = getComputedStyle(m); const r = m.getBoundingClientRect();
       return s.display !== 'none' && s.visibility !== 'hidden' && (r.left < pl.left || r.top < pl.top || r.right > pl.right || r.bottom > pl.bottom); }).length; })(),
     marked: [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none')?.dataset.key ?? null,
@@ -80,6 +80,16 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player?.t > 0.3 && s;`);
       assert.deepEqual([s.player.part, s.player.plays, s.player.paused, s.open], ['Ferry', 'pv-p2', false, null], 'it plays, and nothing opened');
       assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'while it plays no card shows its Play, and no corner mark stands past the player');
+      assert.equal(s.playerPlay, 'Pause', 'the player carries its own Pause');
+      await p.tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 790 });
+      const [askNow, inPlayer] = await p.ev(LOOK('.place-button', '.film-player .picture-play'));
+      assert.deepEqual(inPlayer, askNow, 'and it looks as the Ask button does');
+      await p.press('.film-player .picture-play', 300);
+      s = await seen();
+      assert.deepEqual([s.player.paused, s.playerPlay], [true, 'Play'], 'its Pause stands it still');
+      await p.press('.film-player .picture-play', 300);
+      s = await seen();
+      assert.deepEqual([s.player.paused, s.playerPlay], [false, 'Pause'], 'its Play goes on');
       await p.key('Esc', 400);
       s = await seen();
       assert.deepEqual([s.player, s.open, s.marked], [null, null, 'part:p2'], 'Esc: the card it played is in hand');
@@ -109,7 +119,7 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       s = await until('s.player?.plays === "pv-p1" && s.player.t > 0.1', 8000);
       assert.ok(s.asked.some(([m, id]) => m === 'POST' && id === P4), `the one to be made is asked for at once: ${JSON.stringify(s.asked)}`);
       assert.deepEqual([s.player.part, s.player.end, s.player.long, s.open], ['Dawn', '1 of 6', '5:01', null]);
-      assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'while the film plays no card shows its Play, and no corner mark stands past the player');
+      assert.deepEqual([s.cardPlays, s.marksOut, s.playerPlay], [0, 0, 'Pause'], 'while the film plays no card shows its Play, no corner mark stands past the player, and the player has its Pause');
       s = await until('s.player?.plays === "pv-p2" && s.player.t > 0.2');
       assert.deepEqual([s.player.part, s.player.end, s.marked], ['Ferry', '2 of 6', 'part:p2']);
       assert.match(s.player.now, /^0:2[4-9]$/, 'the time in the whole film');
@@ -121,7 +131,7 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       // Valley has nothing: named, passed over; the long drive is not made yet: the film waits there.
       s = await until('s.player?.end === "Plays once it is made"');
       assert.deepEqual([s.player.part, s.player.plays, s.said, s.marked], ['The long drive north', null, 'Valley, nothing to play', 'part:p4']);
-      assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'nor while it waits');
+      assert.deepEqual([s.cardPlays, s.marksOut, s.playerPlay], [0, 0, null], 'nor while it waits, when there is nothing to stand still');
       assert.ok(s.cmds.includes('Parts'), JSON.stringify(s.cmds));
       await p.key('Right', 300);
       s = await until('s.player?.plays === "pv-p5" && s.player.t > 0.1', 8000);
