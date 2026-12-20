@@ -54,6 +54,7 @@ const SEEN = `const now = document.querySelector('.film-now'); const pl = docume
   return { now: now && getComputedStyle(now).display !== 'none' ? { head: now.querySelector('.facts-name')?.textContent ?? null, small: now.querySelector('.facts-small')?.textContent ?? null,
       rows: [...now.querySelectorAll('.facts-rows > div')].map((d) => [d.dataset.row, d.querySelector('dt').textContent, d.querySelector('dd').textContent, d.querySelector('dd .named')?.textContent ?? null]), left: r(now).left, right: r(now).right } : null,
     player: pl ? { t: v?.currentTime ?? null, paused: v?.paused ?? null, right: r(pl).right, w: r(pl).width, buttons: [...pl.querySelectorAll('.picture-play')].filter((b) => b.getClientRects().length).map((b) => b.textContent) } : null,
+    picture: (() => { const b = r(pl?.querySelector('.player-picture')); return b ? Math.round(b.width) + ' by ' + Math.round(b.height) : null; })(),
     question: !!document.querySelector('.film-known.beside'), shots: document.querySelector('.shots-view') ? { what: document.querySelector('.shots-view .sv-words .sv-what')?.textContent ?? null, sub: document.querySelector('.shots-view .sv-words .sv-sub')?.textContent ?? null } : null };`;
 const LOOK = (...of) => `const keys = ['backgroundColor', 'height', 'borderTopLeftRadius', 'boxShadow', 'fontSize', 'fontWeight', 'paddingLeft', 'paddingRight', 'color', 'letterSpacing'];
   return ${JSON.stringify(of)}.map((s) => { const e = document.querySelector(s); return e && Object.fromEntries(keys.map((k) => [k, getComputedStyle(e)[k]])); });`;
@@ -163,7 +164,7 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
     await t.test('a question in hand keeps its place beside the player', async () => {
       const f = film({ question: true });
       const d = await serveReal(f.story, { answers: f.answers, clip: movie });
-      const p = await page(d, f);
+      const p = await page(d, f, { width: 1024, height: 768 });
       try {
         await p.press('.card[data-key="part:p2"] .card-name, .card[data-key="part:p2"]', 400);
         await p.wait("return !!document.querySelector('.film-known')");
@@ -171,10 +172,11 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         const s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player?.t > 0.2 && s;`);
         assert.deepEqual([s.question, s.now], [true, null], 'the question beside it, not the shot');
         assert.deepEqual(s.player.buttons, ['Pause'], 'and no Shots on the picture');
+        assert.equal(await p.ev("return document.querySelector('.film-known.beside').getBoundingClientRect().width;"), 400, 'at 1024 the question keeps its 400');
       } finally { await p.close(); await d.close(); }
     });
 
-    for (const [w, h] of [[1024, 768], [1440, 900]]) {
+    for (const [w, h] of [[1024, 768], [1100, 700], [1280, 800], [1440, 900]]) {
       await t.test(`the player and the place at ${w}`, async () => {
         const f = film();
         const d = await serveReal(f.story, { answers: f.answers, clip: movie });
@@ -183,7 +185,8 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
           await p.press('.card[data-key="part:p2"] .picture-play', 200);
           const s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.head && s.player.t > 0.7 && s;`);
           assert.ok(s.player.right <= s.now.left - 23.5 && s.now.right <= w, JSON.stringify([s.player, s.now.left, s.now.right]));
-          t.diagnostic(`${w}: player ${Math.round(s.player.w)} wide, the place ${Math.round(s.now.right - s.now.left)}`);
+          assert.equal(s.now.right - s.now.left, w >= 1200 ? 400 : 320, 'the place is 400 wide in a window of 1200 or more, 320 under it');
+          t.diagnostic(`${w}: player ${Math.round(s.player.w)} wide, its picture ${s.picture}, the place ${Math.round(s.now.right - s.now.left)}`);
         } finally { await p.close(); await d.close(); }
       });
     }

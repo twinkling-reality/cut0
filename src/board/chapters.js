@@ -37,6 +37,8 @@ import { lengthWords, calledOf, numberOf, isNumber, measuredWords } from './vers
 const SHOWN = 4;
 // How wide what is asked stands beside what plays of it.
 const ASIDE = 400;
+// How wide the shot on screen stands beside what plays: narrower in a window under 1200, so the player keeps its size.
+const nowWide = () => (innerWidth >= 1200 ? ASIDE : 320);
 const PAD = 10;
 // One line of a version's words under its picture, with the room over and under it.
 const WORDS = 32;
@@ -559,7 +561,7 @@ export function renderChapters(root, st, on) {
     now ??= top.appendChild(h('section', { class: 'film-facts beside film-now', 'aria-live': 'polite' }));
     const n = shotNow(st);
     fill(now, n ? nowOf(st, n) : [], n ? `${st.chap.play.shots.ask} ${n.i}` : 'none');
-    Object.assign(now.style, { left: `${f2(band.right - ASIDE)}px`, top: `${f2(band.top)}px`, width: `${ASIDE}px`, maxHeight: `${f2(band.keysTop - 16 - band.top)}px` });
+    Object.assign(now.style, { left: `${f2(band.right - nowWide())}px`, top: `${f2(band.top)}px`, width: `${nowWide()}px`, maxHeight: `${f2(band.keysTop - 16 - band.top)}px` });
   } else { now?.remove(); now = null; }
 
   const layer = top.querySelector(':scope > .film-cards') ?? top.insertBefore(h('div', { class: 'film-cards' }), top.firstChild);
@@ -665,7 +667,7 @@ function playerOf(top, st, ch, on, r, aside = false) {
   const k = film ? film.findIndex((x) => x.id === ch.part.id) : -1;
   const end = k < 0 ? [own && inFilm(ch.part.node) ? 'In the film now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ')
     : st.chap.play?.waits ? 'Plays once it is made' : `${k + 1} of ${film.length}`;
-  return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done || aside ? ASIDE + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
+  return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : aside ? nowWide() + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
     words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
     film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length, go: (s) => on.filmAt?.(s) },
     from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id) });
