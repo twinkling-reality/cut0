@@ -7,6 +7,14 @@ Reads a video or still image locally (or NDJSON batch on stdin), detects faces a
 embedding with AuraFace-v1 (glintr100.onnx). Emits strictly unnamed detections with
 base64-encoded float32 embeddings (print_b64), normalized boxes, and capture_quality.
 """
+# Parts of this file follow InsightFace (https://github.com/deepinsight/insightface), changed:
+#   the five face points       python-package/insightface/utils/face_align.py
+#   the overlap filter, the anchors and reading boxes and points back from the detector's output
+#                              python-package/insightface/model_zoo/retinaface.py and scrfd.py
+# Copyright (c) 2022 Jiankang Deng and Jia Guo. MIT License.
+# InsightFace's overlap filter is in turn the one of Fast R-CNN, lib/nms/py_cpu_nms.py
+# (https://github.com/rbgirshick/py-faster-rcnn): Copyright (c) 2015 Microsoft Corporation. MIT License.
+# Both license texts are in THIRD_PARTY_NOTICES.md.
 import argparse
 import base64
 import json

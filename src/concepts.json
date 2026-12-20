@@ -102,9 +102,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Edit > Append to Storyline (or press E).",
-      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Blade (or press B), then move the skimmer to the frame where you want to cut and click.",
-      "Choose Trim > Blade All (or press Shift-Command-B) to cut all clips at the skimmer."
+      "Choose Edit > Append to Storyline (E).",
+      "Pick Blade in the Tools menu at the timeline's top left (B), then click the clip at the frame to cut.",
+      "To cut all clips at the skimmer, choose Trim > Blade All (Shift-Command-B)."
      ]
     }
    ],
@@ -135,10 +135,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clip in the timeline, then choose Clip > Expand Audio (or press Control-S).",
-      "Drag the start point (left edge) of the video portion of the clip to the right, effectively trimming it with a roll edit.",
-      "Show separate audio for the preceding clip, then drag the preceding clip's end point to the left so that the two audio clips no longer overlap.",
-      "Choose Clip > Collapse Audio (or press Control-S)."
+      "With the clip selected, choose Clip > Expand Audio (Control-S).",
+      "Drag the left edge of the clip's picture to the right, which rolls the edit.",
+      "Expand the audio of the clip before it too, and drag the end of that audio left until the two no longer overlap.",
+      "Choose Clip > Collapse Audio (Control-S)."
      ]
     }
    ],
@@ -169,10 +169,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "In the timeline, select the clips whose audio you want to expand, then choose Clip > Expand Audio (or press Control-S).",
+      "Select the clips whose sound should come apart from the picture, then choose Clip > Expand Audio (Control-S).",
       "Move the playhead to the edit point (Semicolon or Up Arrow for previous, Apostrophe or Down Arrow for next).",
-      "Select both sides of the video edit point: Press Backslash (\\).",
-      "Nudge the edit point left or right: Press Comma (,) or Period (.), respectively. Then choose Clip > Collapse Audio (or press Control-S)."
+      "Press Backslash (\\) to select both sides of the video edit.",
+      "Move it left with Comma (,) or right with Period (.). Then choose Clip > Collapse Audio (Control-S)."
      ]
     }
    ],
@@ -202,9 +202,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clip in the timeline, then choose Clip > Expand Audio (or press Control-S).",
-      "Drag the start point (left edge) of the video portion of the clip to the right, effectively trimming it with a roll edit.",
-      "Select two or more adjacent audio clips or video clips with audio, then choose Modify > Adjust Audio Fades > Crossfade (or press Option-T)."
+      "With the clip selected, choose Clip > Expand Audio (Control-S).",
+      "Drag the left edge of the clip's picture to the right, which rolls the edit.",
+      "Select neighbouring clips that have sound, then choose Modify > Adjust Audio Fades > Crossfade (Option-T)."
      ]
     }
    ],
@@ -235,9 +235,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Trim (or press T).",
-      "In the timeline, click the center of the edit point you want to roll, so that both sides of the edit point are selected.",
-      "Click the View pop-up menu in the upper-right corner of the viewer, then, in the Display section, choose \"Show 2-Up When Trimming\" (or press Option-U).",
+      "Pick Trim in the Tools menu at the timeline's top left (T).",
+      "Click the middle of the edit point to roll, so that both its sides are selected.",
+      "To see both frames, choose \"Show 2-Up When Trimming\" (Option-U) under Display in the viewer's View menu.",
       "Drag the edit point left or right."
      ]
     }
@@ -268,10 +268,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Trim from the Tools pop-up menu (or press T), then click the center of the edit point you want to roll.",
+      "Pick Trim in the Tools menu (T), then click the middle of the edit point to roll.",
       "Press Option-U to show the two-up display.",
       "Move the edit point left or right by one frame: Comma (,) or Period (.). By 10 frames: Shift-Comma or Shift-Period.",
-      "Or move the playhead to the target frame, then choose Trim > Extend Edit (or press Shift-X)."
+      "Or move the playhead to the target frame, then choose Trim > Extend Edit (Shift-X)."
      ]
     }
    ],
@@ -300,10 +300,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "To compress time, select the clip, add a marker at each frame where you want a jump cut to occur.",
-      "Click the Retime pop-up menu below the viewer and choose Jump Cut at Markers, then choose a number of frames from the submenu.",
-      "To smooth a jump cut, open the Transitions browser, select the Dissolves category, then drag the Flow transition to the edit point of a jump cut."
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "To compress time, select the clip and put a marker on each frame that should jump.",
+      "In the Retime menu under the viewer, choose Jump Cut at Markers, then a number of frames.",
+      "To smooth a jump cut, put the Flow transition on its edit point (Transitions browser, Dissolves)."
      ]
     }
    ],
@@ -333,8 +333,8 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the Tools pop-up menu in the top-left corner of the timeline and choose Blade (or press B), then move the skimmer to the frame where you want to cut and click.",
-      "In the timeline, select one or more clips, then drag the clips to a new location in the project."
+      "Pick Blade in the Tools menu at the timeline's top left (B), then click the clip at the frame to cut.",
+      "Select the clips in the timeline and drag them to their new place in the project."
      ]
     }
    ],
@@ -365,9 +365,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
-      "Click a transition thumbnail to select it, then drag the transition to the edit point (or select the edit point first, then double-click a transition)."
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "Open the Transitions browser: its button is at the timeline's top right (Control-Command-5).",
+      "Drag a transition's thumbnail to the edit point, or select the edit point and double-click the transition."
      ]
     }
    ],
@@ -399,10 +399,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "Click the pop-up menu in the lower-left corner of the viewer and choose Transform (or press Shift-T).",
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "In the menu at the viewer's lower left, choose Transform (Shift-T).",
       "Use the Scale and Position X and Y controls in the Video inspector, or drag the blue corner handles in the viewer.",
-      "Or choose Crop (or press Shift-C), click the Crop button at the bottom of the viewer, then click Done to have the cropped image fill the screen."
+      "Or choose Crop (Shift-C), then the Crop button at the viewer's bottom, and click Done: what is left fills the screen."
      ]
     }
    ],
@@ -433,9 +433,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Position the playhead over a frame of the clip in the primary storyline, or select a range in the primary storyline.",
-      "Choose Edit > Connect to Primary Storyline (or press Q).",
-      "Or drag the clips to the gray area above or below the primary storyline."
+      "Put the playhead where the clip should sit over the primary storyline, or select a range there.",
+      "Choose Edit > Connect to Primary Storyline (Q).",
+      "Or drop the clips in the gray space over or under the primary storyline."
      ]
     }
    ],
@@ -464,9 +464,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "In the timeline, select one or more clips, then drag the clips to a new location in the project.",
-      "Or select clips in the browser, move the playhead, then choose Edit > Insert (or press W)."
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "Select the clips in the timeline and drag them to their new place in the project.",
+      "Or select clips in the browser, move the playhead, then choose Edit > Insert (W)."
      ]
     }
    ],
@@ -496,9 +496,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select one or more clips or a range in the browser.",
-      "Position the playhead over a frame of the clip in the primary storyline.",
-      "Choose Edit > Connect to Primary Storyline (or press Q), or choose Edit > Insert (or press W)."
+      "In the browser, select clips, or a range of one.",
+      "Put the playhead where the clip should sit over the primary storyline.",
+      "Choose Edit > Connect to Primary Storyline (Q), or Edit > Insert (W)."
      ]
     }
    ],
@@ -530,8 +530,8 @@
      "version": "13.0",
      "steps": [
       "Select the edit point in the timeline.",
-      "Choose Edit > Add Cross Dissolve (or press Command-T) to add the default Cross Dissolve transition to the selection.",
-      "Or click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser, then drag the transition to the edit point."
+      "Choose Edit > Add Cross Dissolve (Command-T) to put the default dissolve on what you selected.",
+      "Or open the Transitions browser (Control-Command-5, or its button at the timeline's top right) and drag the transition to the edit point."
      ]
     }
    ],
@@ -560,10 +560,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the start point of the first clip in the timeline (fade-in), or the end point of the last clip (fade-out).",
-      "Choose Edit > Add Cross Dissolve (or press Command-T) to add the default Cross Dissolve transition to the selection.",
+      "To fade in, select the first clip's start point; to fade out, the last one's end point.",
+      "Choose Edit > Add Cross Dissolve (Command-T) to put the default dissolve on what you selected.",
       "For audio: choose Modify > Adjust Audio Fades > Apply Fades (or Fade In, or Fade Out).",
-      "To adjust the duration of a fade, drag the fade handle to the point where you want the fade to begin or end."
+      "To make a fade longer or shorter, drag its handle to where it should begin or end."
      ]
     }
    ],
@@ -596,9 +596,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
-      "Click a transition category (such as Blurs or Dissolves) in the list on the left to view transitions in that category.",
-      "Type text in the search field at the bottom of the Transitions browser to search for a transition by name.",
+      "Open the Transitions browser: its button is at the timeline's top right (Control-Command-5).",
+      "Choose a category on the left, such as Blurs or Dissolves, to see only its transitions.",
+      "Or find a transition by name in the search field at the browser's bottom.",
       "Drag the transition to the edit point."
      ]
     }
@@ -628,8 +628,8 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the Transitions button in the top-right corner of the timeline (or press Control-Command-5) to open the Transitions browser.",
-      "Click a transition category (such as Blurs or Dissolves) in the list on the left, or type in the search field at the bottom of the Transitions browser.",
+      "Open the Transitions browser: its button is at the timeline's top right (Control-Command-5).",
+      "Choose a category on the left, such as Blurs or Dissolves, or type in the search field at the browser's bottom.",
       "Drag the transition to the edit point."
      ]
     }
@@ -660,10 +660,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select one or more music clips in the timeline, then choose Clip > Enable Beat Detection (or press Option-B).",
-      "Choose View > Beat Detection Grid (or press 0) to show or hide the beat grid.",
-      "Choose View > Snapping, or click the Snapping button in the top-right corner of the timeline.",
-      "Make edits by aligning edit points with lines and markers in the grid."
+      "Select the music, then choose Clip > Enable Beat Detection (Option-B).",
+      "Show or hide the beat grid with View > Beat Detection Grid (0).",
+      "Turn snapping on: View > Snapping, or the button at the timeline's top right.",
+      "Put your edit points on the lines and markers of the grid."
      ]
     }
    ],
@@ -692,9 +692,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Skim to the location, then choose Mark > Markers > Add Marker (or press M). To add markers on the fly, just press M while playing a clip.",
-      "Choose View > Snapping, or click the Snapping button in the top-right corner of the timeline.",
-      "Make edits by aligning edit points with lines and markers in the grid."
+      "Skim to the place, then choose Mark > Markers > Add Marker (M). M also works while a clip plays.",
+      "Turn snapping on: View > Snapping, or the button at the timeline's top right.",
+      "Put your edit points on the lines and markers of the grid."
      ]
     }
    ],
@@ -726,9 +726,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Drag the start point or the end point in the direction you want to trim the clip.",
-      "Or select the clips, then choose Modify > Change Duration (or press Control-D) and type a new duration.",
-      "Or select the edit point, move the playhead, then choose Trim > Extend Edit (or press Shift-X)."
+      "Drag the clip's start or end point the way you want to trim.",
+      "Or select the clips, choose Modify > Change Duration (Control-D) and type a new duration.",
+      "Or select the edit point, move the playhead, then choose Trim > Extend Edit (Shift-X)."
      ]
     }
    ],
@@ -758,9 +758,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Trim > Trim Start, or press Option-Left Bracket ([). Choose Trim > Trim End, or press Option-Right Bracket (]).",
-      "Choose Modify > Change Duration (or press Control-D).",
-      "Choose Trim (or press T) from the Tools pop-up menu, then click the center of an edit point to roll it."
+      "Choose Trim > Trim Start (Option-[) or Trim > Trim End (Option-]).",
+      "Choose Modify > Change Duration (Control-D).",
+      "Pick Trim in the Tools menu (T), then click the middle of an edit point to roll it."
      ]
     }
    ],
@@ -789,9 +789,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select one or more clips in the browser, then choose Edit > Append to Storyline (or press E).",
-      "Select the music clip, then choose Clip > Enable Beat Detection (or press Option-B).",
-      "Make edits by aligning edit points with lines and markers in the grid."
+      "Select the clips in the browser, then choose Edit > Append to Storyline (E).",
+      "Select the music clip, then choose Clip > Enable Beat Detection (Option-B).",
+      "Put your edit points on the lines and markers of the grid."
      ]
     }
    ],
@@ -821,9 +821,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "Select the part of a clip that you want to keep, then choose Trim > Trim Selection.",
-      "To compress time in one long clip, add markers, then click the Retime pop-up menu and choose Jump Cut at Markers."
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "In a clip, select the part to keep, then choose Trim > Trim Selection.",
+      "To compress time in one long clip, add markers, then choose Jump Cut at Markers in the Retime menu."
      ]
     }
    ],
@@ -854,10 +854,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select a range or a whole clip, click the Retime pop-up menu below the viewer and choose Speed Ramp > to 0% (or Speed Ramp > from 0%).",
-      "For a custom ramp, place the playhead, then click the Retime pop-up menu and choose Blade Speed (or press Shift-B).",
-      "Double-click the retime editor above a speed segment, or drag the right edge of a speed segment in the retime editor.",
-      "Click the Retime pop-up menu and choose Speed Transitions, so that there's a checkmark next to the menu item."
+      "Select a range or a whole clip, then choose Speed Ramp > to 0% (or from 0%) in the Retime menu under the viewer.",
+      "For a custom ramp, place the playhead, then choose Blade Speed in the Retime menu (Shift-B).",
+      "Double-click the retime editor over a speed segment, or drag that segment's right edge.",
+      "Choose Speed Transitions in the Retime menu, so that it has a checkmark."
      ]
     }
    ],
@@ -887,10 +887,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select a range, a whole clip, or a group of clips, then click the Retime pop-up menu below the viewer and choose Slow.",
-      "Or choose Modify > Retime > Smooth Slo-Mo, or click the Retime pop-up menu and choose Smooth Slo-Mo, then choose a preset speed from the submenu.",
-      "Click the Retime pop-up menu below the viewer and choose Video Quality, then choose a setting from the submenu.",
-      "For a custom speed, choose Show Retime Editor (or press Command-R), or choose Custom."
+      "Select a range, a clip or several clips, then choose Slow in the Retime menu under the viewer.",
+      "Or choose Smooth Slo-Mo, in the same menu or under Modify > Retime, then a preset speed.",
+      "In the Retime menu under the viewer, choose Video Quality, then a setting.",
+      "For a custom speed, choose Show Retime Editor (Command-R) or Custom."
      ]
     }
    ],
@@ -919,10 +919,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Move the skimmer or playhead to the frame you want to freeze (or begin playback of the clip).",
-      "Choose Edit > Add Freeze Frame (or press Option-F).",
-      "Or, inside a timeline clip: click the Retime pop-up menu below the viewer and choose Hold (or press Shift-H).",
-      "To change the default duration, choose Final Cut Pro > Settings (or press Command-Comma), click Editing, and adjust the Still Images value slider."
+      "Put the skimmer or playhead on the frame to freeze (or play the clip).",
+      "Choose Edit > Add Freeze Frame (Option-F).",
+      "Or, inside a timeline clip: choose Hold in the Retime menu under the viewer (Shift-H).",
+      "The default length is in Final Cut Pro > Settings (Command-Comma), under Editing: move the Still Images slider."
      ]
     }
    ],
@@ -951,9 +951,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select a range, a whole clip, or a group of clips, then click the Retime pop-up menu below the viewer and choose Fast.",
-      "For a custom rate, click the Retime pop-up menu and choose Custom, then type a percentage in the Rate field and press Return.",
-      "Or choose Show Retime Editor (or press Command-R)."
+      "Select a range, a clip or several clips, then choose Fast in the Retime menu under the viewer.",
+      "For a custom rate, choose Custom in the Retime menu, type a percentage under Rate and press Return.",
+      "Or choose Show Retime Editor (Command-R)."
      ]
     }
    ],
@@ -984,10 +984,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the pop-up menu in the lower-left corner of the viewer and choose Crop (or press Shift-C).",
-      "Click the Crop button at the bottom of the viewer, then drag a corner handle to adjust the crop of that corner.",
-      "To apply the crop and have the cropped image fill the screen, click Done.",
-      "Or choose Transform (or press Shift-T) and use the Scale control in the Video inspector."
+      "In the menu at the viewer's lower left, choose Crop (Shift-C).",
+      "Click the Crop button at the viewer's bottom, then drag a corner to move that corner of the crop.",
+      "Click Done: the picture is cropped and fills the screen.",
+      "Or choose Transform (Shift-T) and use the Scale control in the Video inspector."
      ]
     }
    ],
@@ -1017,9 +1017,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select one or more clips in the browser.",
-      "Move the playhead to the point in the primary storyline where you want the clip.",
-      "Choose Edit > Insert (or press W), or click the Insert button in the top-left corner of the timeline."
+      "In the browser, select the clips to add.",
+      "Move the playhead to where the clip should go in the primary storyline.",
+      "Choose Edit > Insert (W), or click the Insert button at the timeline's top left."
      ]
     }
    ],
@@ -1050,9 +1050,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the pop-up menu in the lower-left corner of the viewer and choose Crop (or press Shift-C), then click the Ken Burns button at the bottom of the viewer.",
-      "Drag the green handles to change the crop size of the image at the start, then drag the window to set its position.",
-      "Drag the red handles to change the crop size of the image at the end, then drag the window to set its position.",
+      "In the menu at the viewer's lower left, choose Crop (Shift-C), then click Ken Burns at the viewer's bottom.",
+      "Size the start of the move with the green handles, then drag the window to place it.",
+      "Size the end of the move with the red handles, then drag the window to place it.",
       "Click Done."
      ]
     }
@@ -1084,9 +1084,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Crop (or press Shift-C) from the viewer pop-up menu, then click the Ken Burns button at the bottom of the viewer.",
-      "Drag the green handles to change the crop size of the image at the start, and the red handles for the end; drag each window to set its position.",
-      "To exchange the start and end positions, click the Swap button.",
+      "Choose Crop (Shift-C) in the viewer's menu, then click Ken Burns at the viewer's bottom.",
+      "Size the start of the move with the green handles and its end with the red ones; drag each window to place it.",
+      "The Swap button exchanges the start and the end.",
       "Click Done."
      ]
     }
@@ -1116,10 +1116,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Crop (or press Shift-C) from the viewer pop-up menu, then click the Ken Burns button at the bottom of the viewer.",
-      "Drag the green handles and the red handles to change the crop size, then drag each window to set its position.",
+      "Choose Crop (Shift-C) in the viewer's menu, then click Ken Burns at the viewer's bottom.",
+      "Size the start with the green handles and the end with the red ones, then drag each window to place it.",
       "Click Done.",
-      "Or keyframe Position: in the Video inspector, click the Keyframe button (or press Option-K) at each point."
+      "Or keyframe Position: in the Video inspector, click the Keyframe button (Option-K) at each point."
      ]
     }
    ],
@@ -1148,10 +1148,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clip, then click the Video button at the top of the inspector (Command-4 shows the inspector).",
-      "Reduce the shake: Select the Stabilization checkbox.",
-      "To change the stabilization method, click the Method pop-up menu and choose an option (Automatic, InertiaCam, SmoothCam).",
-      "Reduce rolling shutter distortion: Select the Rolling Shutter checkbox."
+      "Select the clip and open the Video inspector (Command-4 shows the inspector).",
+      "To calm the shake, select Stabilization.",
+      "Its Method menu offers Automatic, InertiaCam and SmoothCam.",
+      "To lessen rolling shutter distortion, select Rolling Shutter."
      ]
     }
    ],
@@ -1180,10 +1180,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Edit > Connect to Primary Storyline (or press Q) to place the inner shot above the main shot.",
-      "Click the pop-up menu in the lower-left corner of the viewer and choose Transform (or press Shift-T).",
+      "Choose Edit > Connect to Primary Storyline (Q) to place the inner shot above the main shot.",
+      "In the menu at the viewer's lower left, choose Transform (Shift-T).",
       "Use Position X and Y and Scale in the Video inspector, then click Done.",
-      "To trim the edges, choose Crop (or press Shift-C) and click the Trim button at the bottom of the viewer."
+      "To trim the edges, choose Crop (Shift-C), then click Trim at the viewer's bottom."
      ]
     }
    ],
@@ -1215,9 +1215,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clip, then click the Video button at the top of the inspector (Command-4 shows the inspector).",
-      "Click the Type pop-up menu in the Spatial Conform section of the Video inspector, then choose Fit.",
-      "Or choose Crop (or press Shift-C), click the Trim button at the bottom of the viewer, adjust the handles, then click Done."
+      "Select the clip and open the Video inspector (Command-4 shows the inspector).",
+      "In the Video inspector, under Spatial Conform, set Type to Fit.",
+      "Or choose Crop (Shift-C), click Trim at the viewer's bottom, move the handles, then click Done."
      ]
     }
    ],
@@ -1247,9 +1247,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select a clip containing audio, then click the Audio button at the top of the inspector.",
-      "Scroll down to the Audio Configuration section, click a component's Roles pop-up menu and choose a different subrole.",
-      "Or choose Modify > Assign Audio Roles, then choose a subrole from the submenu."
+      "Select a clip that has sound, then open the Audio inspector.",
+      "Under Audio Configuration, choose another subrole in the component's Roles menu.",
+      "Or choose Modify > Assign Audio Roles, then a subrole."
      ]
     }
    ],
@@ -1279,10 +1279,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Click the Tools pop-up menu above the timeline and choose Range Selection (or press R).",
-      "Drag across the area where you want to adjust the volume.",
-      "Choose Modify > Adjust Volume > Silence (-∞) to silence the range.",
-      "Drag the fade handle to the point where you want the fade to begin or end, or choose Modify > Adjust Audio Fades > Apply Fades."
+      "Pick Range Selection in the Tools menu above the timeline (R).",
+      "Drag over the part whose volume should change.",
+      "To silence it, choose Modify > Adjust Volume > Silence (-∞).",
+      "Drag the fade handle to where the fade should begin or end, or choose Modify > Adjust Audio Fades > Apply Fades."
      ]
     }
    ],
@@ -1312,9 +1312,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Range Selection from the Tools pop-up menu (or press R), then drag across the area where you want to adjust the volume.",
-      "Drag the horizontal control in the timeline up or down.",
-      "Or choose Modify > Adjust Volume, then choose Up or Down, or press Control-Plus Sign (+) or Control-Minus Sign (-)."
+      "Pick Range Selection in the Tools menu (R), then drag over the part whose volume should change.",
+      "Drag the clip's volume line up or down.",
+      "Or choose Modify > Adjust Volume > Up (Control-Plus Sign) or Down (Control-Minus Sign)."
      ]
     }
    ],
@@ -1343,10 +1343,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Position the playhead where you want to start recording in the timeline.",
+      "Put the playhead where the recording should start.",
       "Choose Window > Record Voiceover.",
-      "To start recording, click the Record button (or press Option-Shift-A).",
-      "To stop recording, click the Record button (or press the Space bar or Option-Shift-A)."
+      "Click the Record button to start (Option-Shift-A).",
+      "Click it again to stop (the Space bar or Option-Shift-A does too)."
      ]
     }
    ],
@@ -1376,10 +1376,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the music clip in the timeline, then choose Clip > Enable Beat Detection (or press Option-B).",
-      "Remove unwanted sections of the music clip by cutting on song parts, bars, or beats.",
-      "To close the gap left by the deleted segment, drag the end segment of the song so that it snaps to the first segment.",
-      "Fine-tune your edit by trimming clips so that they align with lines and markers in the grid."
+      "Select the music, then choose Clip > Enable Beat Detection (Option-B).",
+      "Cut out what you do not need, on song parts, bars or beats.",
+      "Drag the last part of the song against the first, so that the gap closes.",
+      "Then trim clips until they sit on the lines and markers of the grid."
      ]
     }
    ],
@@ -1410,9 +1410,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clips, move the skimmer to the frame where you want to cut, then choose Trim > Blade (or press Command-B).",
-      "In the timeline, select one or more clips, then drag the clips to a new location in the project.",
-      "Or select clips and press the Plus Sign (+) or Minus Sign (-) key, type a timecode duration for the move, then press Return."
+      "Select the clips, put the skimmer on the frame to cut at, then choose Trim > Blade (Command-B).",
+      "Select the clips in the timeline and drag them to their new place in the project.",
+      "Or select clips, press Plus Sign (+) or Minus Sign (-), type the distance as timecode, and press Return."
      ]
     }
    ],
@@ -1443,9 +1443,9 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select one or more clips in the browser, then choose Edit > Append to Storyline (or press E).",
-      "Move the playhead to the point in the primary storyline, then choose Edit > Insert (or press W).",
-      "In the timeline, select one or more clips, then drag the clips to a new location in the project."
+      "Select the clips in the browser, then choose Edit > Append to Storyline (E).",
+      "Move the playhead to the place in the primary storyline, then choose Edit > Insert (W).",
+      "Select the clips in the timeline and drag them to their new place in the project."
      ]
     }
    ],
@@ -1477,8 +1477,8 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Mark > Markers > Add Marker and Modify (or press Option-M) to mark and name the first instance.",
-      "Later, select the clip in the browser, position the playhead, then choose Edit > Connect to Primary Storyline (or press Q) or Edit > Insert (or press W)."
+      "Choose Mark > Markers > Add Marker and Modify (Option-M) to mark and name the first instance.",
+      "Later, select the clip in the browser, position the playhead, then choose Edit > Connect to Primary Storyline (Q) or Edit > Insert (W)."
      ]
     }
    ],
@@ -1511,10 +1511,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Choose Window > Go To > Titles and Generators (or press Option-Command-1).",
-      "Add a basic title: Choose Edit > Connect Title > Basic Title (or press Control-T).",
-      "Add a lower-third title: Choose Edit > Connect Title > Basic Lower Third (or press Control-Shift-T).",
-      "For a full-screen card, drag the title from the browser to the edit point between the clips; to type, double-click the title text in the viewer."
+      "Choose Window > Go To > Titles and Generators (Option-Command-1).",
+      "A basic title: Edit > Connect Title > Basic Title (Control-T).",
+      "A lower third: Edit > Connect Title > Basic Lower Third (Control-Shift-T).",
+      "For a full-screen card, drag the title between the two clips; to type, double-click its text in the viewer."
      ]
     }
    ],
@@ -1544,10 +1544,10 @@
      "app": "Final Cut Pro",
      "version": "13.0",
      "steps": [
-      "Select the clip, open the Color inspector, click the pop-up menu at the top and choose Color Wheels from the Add Correction section.",
+      "Select the clip, then in the Color inspector choose Color Wheels under Add Correction in the top menu.",
       "Adjust the Global, Shadows, Midtones, and Highlights wheels, then Temperature, Tint, Hue, and Mix at the bottom.",
-      "For a LUT: open the Effects browser, select the Color category on the left, then double-click Custom LUT.",
-      "In the Custom LUT section of the Video inspector, click the LUT pop-up menu and choose \"Choose Custom LUT.\", then set Input and Output."
+      "For a LUT: in the Effects browser, under Color, double-click Custom LUT.",
+      "In the Video inspector, under Custom LUT, choose \"Choose Custom LUT\" in the LUT menu, then set Input and Output."
      ]
     }
    ],

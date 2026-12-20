@@ -1,6 +1,11 @@
 // Numbers and values as Python has them, in which the reader of Final Cut libraries gives its output.
 // Fractions are exact (BigInt), float rounding is Python's round() (half to even on the exact
 // binary value), and truthiness follows Python's rules. Node 24 built-ins only.
+//
+// limitDenominator and PyDate.fromAppleSeconds follow CPython's Lib/fractions.py and
+// Modules/_datetimemodule.c, written anew in JavaScript with BigInt.
+// Copyright (c) 2001 Python Software Foundation; All Rights Reserved. PSF License Version 2, in
+// THIRD_PARTY_NOTICES.md.
 
 const ZERO = 0n;
 const ONE = 1n;

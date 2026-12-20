@@ -9,7 +9,10 @@
 //   ints are signed.
 //   https://github.com/apple-oss-distributions/CF/blob/main/CFBinaryPList.c
 // Behaviour follows CPython's plistlib reader, so the port decodes exactly what the Python
-// reader decodes: any malformed input throws.
+// reader decodes: any malformed input throws. The binary reader and the date pattern follow its
+// Lib/plistlib.py, written anew in JavaScript, with limits on size, count and depth, and no cycles.
+// Copyright (c) 2001 Python Software Foundation; All Rights Reserved. PSF License Version 2, in
+// THIRD_PARTY_NOTICES.md.
 
 import { PyDate, pyInt, pyFloat } from './py.mjs';
 import { parseXml } from './xml.mjs';

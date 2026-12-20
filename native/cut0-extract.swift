@@ -1838,6 +1838,8 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
 }
 
 // Ellis 2007's dynamic programming with a period for every frame; librosa's local score, first beat,
+// last beat and trim. Returns beat frames. Follows librosa/beat.py (https://github.com/librosa/librosa),
+// changed: Copyright (c) 2013--2026, librosa development team. ISC License, in THIRD_PARTY_NOTICES.md.
 func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA) -> [Int] {
     let F = env.count
     let mean = env.reduce(0, +) / Float(F)
@@ -2255,6 +2257,9 @@ func musicCommand(_ path: String) throws {
     }
     out["marks"] = marks.sorted { ($0["t"] as! Double) < ($1["t"] as! Double) }
 
+    // Sections: Foote novelty on blocks of z-scored log Mel. The kernel (its taper, signs and norm)
+    // follows libfmp/c4/c4s4_novelty_kernel.py (https://github.com/meinardmueller/libfmp), changed:
+    // Copyright (c) 2020 Meinard Müller and Frank Zalkow. MIT License, in THIRD_PARTY_NOTICES.md.
     let sb = max(1, Int((M_SECTION_BLOCK_S * fps).rounded()))
     let NS = F / sb
     let half = Int(M_SECTION_HALF_S / M_SECTION_BLOCK_S), edge = Int(M_SECTION_EDGE_S / M_SECTION_BLOCK_S)

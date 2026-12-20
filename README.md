@@ -121,5 +121,7 @@ port. See [Testing](docs/reference/testing.md) for the opt-in tests.
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
+Parts that follow the work of others, with their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 The board's typeface is Inter 4.1 by The Inter Project Authors (https://github.com/rsms/inter),
 under the SIL Open Font License 1.1: see [src/board/fonts/OFL.txt](src/board/fonts/OFL.txt).
