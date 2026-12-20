@@ -134,6 +134,27 @@ test('one button in one place on every page, opened by it or by A, closed by Esc
   } finally { await closeAll(chrome); }
 });
 
+test('a narrow window and a long name of the film: the row of views closes up, and the one button stands whole in the window', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  try {
+    const names = { short: 'Summer up the coast and back', long: 'Summer up the coast and back over the hills with the whole family' };
+    for (const [size, long] of [[[1024, 768], 'short'], [[1024, 768], 'long'], [[1280, 720], 'long'], [[1440, 900], 'short']]) {
+      const at = `${size[0]} wide, a ${long} name`;
+      const { p, says, close } = await film(chrome, 3, 4, { title: names[long] }, size);
+      await says('3 need you');
+      const s = await p.ev(`const r = (q) => document.querySelector(q).getBoundingClientRect(); const line = r('.frame-line'); const name = document.querySelector('.frame-title'); const views = [...document.querySelectorAll('.frame-view')].map((v) => v.getBoundingClientRect());
+        return { past: Math.round(r('.place-button').right - line.right), apart: views[0].left - name.getBoundingClientRect().right, between: Math.min(...views.slice(1).map((v, i) => v.left - views[i].right)), cut: [name, ...name.children].some((e) => e.scrollWidth > e.clientWidth + 1) };`);
+      assert.equal(s.past, 0, `${at}: the button ends where the line ends`);
+      assert.ok(s.apart >= 12, `${at}: the name stands clear of the first view, ${s.apart}`);
+      assert.ok(s.between >= 18, `${at}: the mark of the open page stands off the next word, ${s.between}`);
+      // The name is the last thing to give way, and says so with its three dots.
+      assert.equal(s.cut, long === 'long', at);
+      await p.shot(`place-${size[0]}-${long}`);
+      await close();
+    }
+  } finally { await closeAll(chrome); }
+});
+
 test('what needs him: the first in full, answered there in one act, the next one in its place, and a refusal says why', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   try {

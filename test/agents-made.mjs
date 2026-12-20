@@ -48,7 +48,7 @@ export const offerOf = (how = {}) => ({ id: 's4', state: 'waiting', seen: 'seen-
 
 // The film with `waits` things waiting and `chats` chats at work on it, served. `offers`, what waits to be
 // connected; `keys`, as keysOf takes it.
-export async function serveChats(waits, chats, { refuse = null, change = null, offers = [], keys = {}, ...how } = {}) {
+export async function serveChats(waits, chats, { refuse = null, change = null, offers = [], keys = {}, title, ...how } = {}) {
   const f = waitingFilm(waits);
   change?.(f);
   const work = chats ? chatsOf(f, chats, how) : () => ({ project: 'film', time: new Date().toISOString(), since: agoIso(14), chats: [], asked: {} });
@@ -62,6 +62,6 @@ export async function serveChats(waits, chats, { refuse = null, change = null, o
     const is = ids.filter((id) => asked.has(id));
     return { project: is.length ? 'film' : null, things: is.map((id) => ({ id, kind: 'setup' })), gone: ids.filter((id) => !asked.has(id)), newer: [], line: is.length ? null : 'That question is not in cut0 any more. This is the film as it is now.' };
   };
-  const d = await serveReal(f.story, { answers: f.answers, refuse: refuse ?? f.take });
+  const d = await serveReal(f.story, { title, answers: f.answers, refuse: refuse ?? f.take });
   return { f, d, offers: asked };
 }

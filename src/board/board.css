@@ -83,9 +83,13 @@ p { margin: 0; }
    right) and the command row bottom right, each a key cap in the house light grey and a capitals
    word; each is a button. */
 .frame-line { position: absolute; display: flex; align-items: center; justify-content: space-between; gap: var(--block); pointer-events: none; }
-
-.frame-line-left { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); height: 22px; min-width: min-content; overflow: hidden; }
-.frame-line-left > * { flex: none; line-height: 22px; }
+/* The left of the top line: the film's name, and a view's count beside it, which gives way whole
+   (wraps out of sight) when the row of views needs the room. The name is cut, with its three dots,
+   only where nothing else is left to give: the one button is never pushed out of the window. */
+.frame-line-left { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); height: 22px; min-width: 0; overflow: hidden; }
+.frame-line-left > * { flex: none; line-height: 22px; max-width: 100%; }
+.frame-line-left :is(.frame-title, .film-name > span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.film-name > i { flex: none; }
 .frame-title { margin: 0; font-size: var(--text-size); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }
 /* cut0's own name, as it is written, and what it is (first.js), until there is a film to name. */
 .frame-title.own { letter-spacing: normal; text-transform: none; }
@@ -97,9 +101,6 @@ p { margin: 0; }
 .frame-line-left.says > :not(.frame-title, .frame-said) { display: none; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
-
-@media (max-width: 1180px) { .frame-line-left.says + .frame-views { gap: 19px; } }
-@media (max-width: 1080px) { .frame-line-left.says + .frame-views { gap: 22px; } .frame-line-left.says + .frame-views > .frame-view-key { display: none; } }
 .frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
@@ -138,6 +139,10 @@ button img, .item img { pointer-events: none; }
    children, placed on the word by its anchor. Under the pointer another word goes to the second
    ink. */
 .frame-views { position: relative; isolation: isolate; anchor-scope: --frame-here; display: flex; align-items: center; gap: 28px; height: 22px; pointer-events: auto; }
+/* In a narrow window they stand closer, and at 1024 without the caps of their two keys, which go on working:
+   so a name of 28 letters, or the longest that is said beside it (271 px), stands whole beside the one button. */
+@media (max-width: 1180px) { .frame-views { gap: 19px; } }
+@media (max-width: 1080px) { .frame-views > .frame-view-key { display: none; } }
 .frame-view { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
 .frame-view::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .frame-view:hover { color: var(--ink-2); }
