@@ -54,7 +54,7 @@ import { formatOf, noteFormat } from './log-format.mjs';
 import { saidWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
-  JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
+  JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER, LATER_LENGTH_SQL, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
   PROGRESS_TABLE,
 } from './store-schema.mjs';
 import {
@@ -466,8 +466,12 @@ export function openStore(file, {
       try { fn(entry); } catch { /* listener error never breaks store */ }
     }
   }
-  const laterMay = () => !db.prepare(`SELECT 1 FROM jobs WHERE (status IN ('queued', 'running') AND tier < ${LATER_TIER}) OR (status = 'running' AND tier >= ${LATER_TIER}) LIMIT 1`).get()
-    && !db.prepare("SELECT 1 FROM preview_queue WHERE qos = 'owner' LIMIT 1").get();
+  // The work for clips from before (LATER_TIER, store-schema.mjs): whether anything that goes before it is
+  // there, and the one of it that may start now. Null for none.
+  const beforeLater = () => !!db.prepare(`SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ${LATER_TIER} LIMIT 1`).get()
+    || !!db.prepare("SELECT 1 FROM preview_queue WHERE qos = 'owner' LIMIT 1").get();
+  const laterNow = () => (beforeLater() || db.prepare(`SELECT 1 FROM jobs WHERE status = 'running' AND tier >= ${LATER_TIER} LIMIT 1`).get() ? null
+    : db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier >= ${LATER_TIER} ORDER BY ${LATER_LENGTH_SQL}, id LIMIT 1`).get() ?? null);
   function setProgress(scope, key, patch = {}) {
     if (!PROGRESS_SCOPES.has(scope)) throw new Error(`unknown progress scope ${JSON.stringify(scope)}`);
     const k = String(key);
@@ -1773,17 +1777,26 @@ export function openStore(file, {
         return jobOut(q.job.get(id));
       });
     },
-    nextJob(resources = RESOURCES) {
+    // What waits or runs of one kind for new footage of a film: how many, since when, and how many of them wait
+    // for no step before them.
+    waitedFor: (kind, project) => db.prepare(`SELECT count(*) AS clips, count(CASE WHEN status = 'running' OR waiting = 0 THEN 1 END) AS ready, min(coalesce(started, created)) AS since
+      FROM jobs WHERE kind = ? AND project = ? AND status IN ('queued', 'running') AND tier < ${LATER_TIER}`).get(kind, project),
+    nextJob(resources = RESOURCES, { only = null, not = null } = {}) {
+      if (only) {
+        if (db.prepare("SELECT 1 FROM jobs WHERE status = 'running' AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER)) return null;
+        return jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND kind = ? AND waiting = 0 AND tier < ${LATER_TIER} AND resource IN (SELECT value FROM json_each(?)) ORDER BY tier, id LIMIT 1`).get(only, JSON.stringify(resources)));
+      }
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
-      const most = laterMay() ? LATER_TIER : LATER_TIER - 1;
+      const most = LATER_TIER - 1;
       const top = media ? FIRST_ANALYSIS_TIER - 1 : most;
-      const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? ORDER BY tier, id LIMIT 1");
+      const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? AND kind IS NOT ? ORDER BY tier, id LIMIT 1");
       let best = null;
       for (const r of resources) {
-        const row = pick.get(r, UNGATED.has(r) ? most : top);
+        const row = pick.get(r, UNGATED.has(r) ? most : top, not);
         if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
       }
-      return jobOut(best);
+      best ??= laterNow();
+      return best && resources.includes(best.resource) ? jobOut(best) : null;
     },
     startJob(id) {
       db.prepare("UPDATE main.jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
@@ -1862,6 +1875,16 @@ export function openStore(file, {
       return db.prepare(`UPDATE main.jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
         WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, later ? LATER_TIER : tier, id).changes === 1;
     },
+    // A job that stepped back (ingest/scheduler.mjs): it waits again in its place, and that was no attempt at it.
+    // late: it ran out of time instead, which is counted.
+    putBack(id, note, { late = null } = {}) {
+      const n = db.prepare("UPDATE main.jobs SET status = 'queued', note = ?1, attempts = attempts - ?2, data = CASE WHEN ?3 IS NULL THEN data ELSE json_set(data, '$.late', ?3) END WHERE id = ?4 AND status = 'running'")
+        .run(note ?? null, late === null ? 1 : 0, late, id).changes;
+      if (n) q.progStopJob.run(new Date().toISOString(), String(id));
+      return n === 1;
+    },
+    // Whether work goes before what is queued for clips from before.
+    beforeLater,
     waitOn(job, dep) {
       if (job === dep || FINISHED.has(q.job.get(dep)?.status ?? 'done') || q.job.get(job)?.status !== 'queued') return false;
       if (!db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)').run(job, dep).changes) return false;

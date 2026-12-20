@@ -294,6 +294,9 @@ export const FIRST_ANALYSIS_TIER = 2;
 // Work for clips that came in before cut0 did it: one at a time, and only while nothing else is queued or
 // running and no preview the owner asked for waits.
 export const LATER_TIER = 9;
+const QUICK_KINDS = ['twin', 'meta', 'hash'];
+export const LATER_LENGTH_SQL = `CASE WHEN jobs.kind IN (${QUICK_KINDS.map((k) => `'${k}'`).join(', ')}) THEN 0
+  ELSE coalesce((SELECT CASE a.type WHEN 'image' THEN 0 ELSE CAST(coalesce(json_extract(a.data, '$.duration'), 0) / 20 AS INTEGER) END FROM assets a WHERE a.id = jobs.ref), 0) END`;
 export const planOf = (kind, data = null) => {
   if ((kind === 'vlm' || kind === 'vlm-batch') && data?.backend === 'cloud') return ['cloud', 2];
   return JOB_PLAN[kind] ?? ['cpu', 2];

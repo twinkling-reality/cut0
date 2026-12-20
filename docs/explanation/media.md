@@ -37,13 +37,26 @@ Each then asks the gate that all heavy work on this Mac goes through: previews, 
 what agents run with `cut0 run` ask it too, so together they keep to the jobs at once, the memory and the
 time [you allow](../how-to/limit-heavy-work.md). Nothing new starts while the load is high or less memory is
 free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis. Proxies run at
-utility QoS and the analysis at background QoS. The job picker reads an index, not the whole
-queue.
+utility QoS and the analysis at background QoS; the look at the pictures of new footage, the longest step, is
+only niced, as a busy Mac gives either QoS few cores even while others are free. The job picker reads an
+index, not the whole queue.
+
+Over the load limit one thing still starts: that look at the pictures of new footage, one clip at a time,
+while under 90 percent of the cores' time was in use over the last seconds. The load counts every thread
+that waits for something, and can stand far over the number of cores while many of them are free. The
+memory is looked at first and can always say no. A limit given with `--load-limit` holds this back too.
 
 Where the SigLIP 2 files are in the data folder, each clip and photo is made searchable by what is in
 the picture (`visual-embed`) once its frames have been looked at. The ones that came in before are
-queued at the next start, the newest first, in a last tier: one at a time, and only while no other job
-is queued or running and no preview you asked for waits. A folder counts as read in without it.
+queued at the next start, behind everything else: one at a time, and only while no other job is queued or
+running and no preview you asked for waits. Of all that waits there, whatever it is, the quick ones go
+first, then the shorter clips, and of two that are alike the newer one. A folder counts as read in
+without it.
+
+A clip is looked at in lots of 4 to 32 frames, each of about half a minute at the pace of the one
+before, and each lot is kept. Between two lots the job stops, and goes on from there later, when the Mac
+is short of memory or, for clips from before, when newer work waits. A step that ran out of time, as on
+a Mac that is very busy, is tried again by itself up to three times before it counts as failed.
 
 ## Search
 

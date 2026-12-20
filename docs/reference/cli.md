@@ -80,12 +80,12 @@ has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). Exit code 2 
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
 | `--cache <dir>` | Shared build cache folder for the built footage reader (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
-| `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait. What the owner is looking at never waits. |
+| `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait: by default the number of cores, at most 20. What the owner is looking at never waits. Without this option, the look at the pictures of new footage goes by how busy the cores are instead. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found, and never begins an empty log. |
 | `--new` | Start an empty log, for one start, where cut0 would ask about the one that was there before: the data folder was moved away, or the clone was moved and its data was not. |
 | `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
-| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the footage reader. `tier`, the default, runs proxies at utility and analysis at background. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
+| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the footage reader. `tier`, the default, runs proxies at utility and analysis at background, with the look at the pictures of new footage only niced. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
 | `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |
 | `--claude-projects <dir>` | Where Claude Code keeps session transcripts, `~/.claude/projects` by default. |
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |

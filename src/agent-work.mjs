@@ -5,6 +5,8 @@
 //     chats      each chat with a step, or with something it made, in the film since the day began,
 //                and each that asked one of `asks`; working ones first, then by their last step:
 //                  (versions read from a folder whose writer cut0 does not know stand under one
+//                  entry of their own, FOLDER, that never works; and cut0 itself stands among them
+//                  while it looks at the pictures of new clips, or waits to: OWN)
 //       id         the same for the chat from one read to the next; it is no name
 //       since      when the stretch of work it is in began, no pause in it longer than ten minutes;
 //                  null when it does not work now
@@ -15,6 +17,7 @@
 //       made       newest first, at most MADE_MOST ({ counts } says how many of each kind in all):
 //                  { kind, id, time, scene, place, text }, kind version, question, change, rule, post
 //                  or file; text the name, the question, the rule or the title
+//       waits      true for cut0 itself while it waits; not there else
 //       read       how many different clips it and its helpers read today
 //       notes      how many notes on clips they wrote today
 //     asked      { <id>: <chat's id> } for each record in `asks` (ids with commas, at most ASKS_MOST)
@@ -44,6 +47,20 @@ const NOTES = ['claim', 'range_fact'];
 // The lane of versions read from a followed folder when no chat is known to have saved them.
 const FOLLOWED = /^work-folder-\d+$/;
 export const FOLDER = 'Versions from a folder';
+// cut0's own work that takes long and that somebody waits for (ingest/scheduler.mjs pictures()): `clips` how many
+// are left, `waits` why it does not go on now.
+export const OWN = 'cut0';
+const WAITS = {
+  memory: (n) => `${n} to be looked at: this Mac is short of memory now`,
+  cores: (n) => `${n} to be looked at: other programs use nearly all of this Mac now`,
+  limit: (n) => `${n} to be looked at: this Mac is busier than the limit you gave cut0`,
+  before: (n) => `${n} to be read in first: this Mac is too busy for that now`,
+};
+export function ownWork(p) {
+  if (!p) return null;
+  const clips = `${p.clips} new ${p.clips === 1 ? 'clip' : 'clips'}`;
+  return p.waits ? `${WAITS[p.waits](`${clips} ${p.clips === 1 ? 'waits' : 'wait'}`)}. It goes on by itself.` : `Looks at the pictures of ${clips}, so that they can be searched.`;
+}
 const ASK = /^(?:(?:sp|[a-z])(\d{1,15})(?:-\d+)?|run-[a-z0-9-]{1,80})$/;
 const json = (s) => { try { return s == null ? null : JSON.parse(s); } catch { return null; } };
 const words = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -64,7 +81,9 @@ export const dayBegan = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0)
 
 // titleOf(lane): the own title of the Claude Code session with this lane, or null. began(ms): when the
 // day of a time began. called(project): what the chats are called by their program ({ lane: name },
-export function createAgentWork({ store, titleOf = () => null, called = () => ({}), now = () => Date.now(), began = dayBegan }) {
+// setup/offers.mjs), as the story read gives it to the screen. pictures(project): cut0's own work on the
+// pictures of new clips (ingest/scheduler.mjs), or null.
+export function createAgentWork({ store, titleOf = () => null, called = () => ({}), pictures = () => null, now = () => Date.now(), began = dayBegan }) {
   const { db } = store;
   // `+`: the day's calls are gone through by their time, not every call the film ever had.
   const q = {
@@ -268,6 +287,14 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
       });
     }
     out.sort((a, b) => b.working - a.working || String(b.last ?? '').localeCompare(String(a.last ?? '')) || a.id.localeCompare(b.id));
+    const own = pictures(project);
+    if (own) {
+      const at = new Date(t).toISOString();
+      out.push({
+        id: OWN, name: OWN, working: true, ...(own.waits ? { waits: true } : {}), since: own.since, last: at, helpers: { today: 0, working: 0 },
+        doing: { text: ownWork(own), time: at }, made: [], counts: {}, read: 0, notes: 0,
+      });
+    }
     return { project, time: new Date(t).toISOString(), since, chats: out, asked };
   }
 

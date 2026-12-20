@@ -4,14 +4,21 @@ import { checkInput } from '../../media.mjs';
 import { overlaps } from '../../holds.mjs';
 import { round6 } from '../../records.mjs';
 import {
-  embedMediaKeyframes, upsertVisualEmbeddings, defaultSiglipModelsDir, siglipAvailable, SIGLIP2_MODEL,
+  embedMediaKeyframes, upsertVisualEmbeddings, letGoOfPictures, defaultSiglipModelsDir, siglipAvailable, SIGLIP2_MODEL,
 } from '../../visual-search.mjs';
 import { HELD, NO_PICTURE_MODEL } from '../common.mjs';
 
-const FRAMES_AT_ONCE = 32;
+// Frames are looked at in lots, and each lot is kept before the next: a long clip is stopped without losing
+// what was done, goes on where it was, and between two lots makes room for what goes before it. A lot is what
+// takes about LOT_S at the pace of the last one, so it stays short when the Mac is busy.
+const LOT_S = 30;
+const FIRST_LOT = 8;
+const lotOf = (pace) => (pace ? Math.max(4, Math.min(32, Math.floor(LOT_S / pace / 4) * 4)) : FIRST_LOT);
+const STEPPED_BACK = { late: 'stepped back: the Mac was too busy to get on', memory: 'stepped back until the Mac has more memory free', first: 'stepped back for newer work' };
 const milli = (t) => Math.round(Number(t) * 1000);
 
-export function createEmbedHandlers(ctx) {
+// stepBack(job): why a job should make room now, or null (ingest/scheduler.mjs).
+export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutMs } = {}) {
   const { store, dataDir, sourceFile, progress } = ctx;
 
   // Local SigLIP 2 keyframe visual embedding job: embeds unheld keyframes aligned to vision.frames
@@ -57,20 +64,34 @@ export function createEmbedHandlers(ctx) {
     const wanted = timestamps && !force ? timestamps.filter((t) => !there.has(milli(t))) : timestamps;
     if (!force && there.size && !wanted?.length) return { status: 'skipped', note: `already embedded (${there.size} keyframes)` };
 
-    const lots = [];
-    for (let i = 0; i < (wanted?.length ?? 1); i += FRAMES_AT_ONCE) lots.push(wanted ? wanted.slice(i, i + FRAMES_AT_ONCE) : null);
+    const total = wanted?.length ?? 1;
     const report = progress(job);
     let written = 0;
     let ms = 0;
     let model = SIGLIP2_MODEL;
-    for (const [i, lot] of lots.entries()) {
-      const out = await embedMediaKeyframes(file, {
-        modelsDir,
-        timestamps: lot,
-        isImage: asset.type === 'image',
-        batchSize: Number(job.data?.batch_size) || 8,
-        ...(Number(job.data?.threads) ? { threads: Number(job.data.threads) } : {}),
-      });
+    for (let at = 0, pace = null; at < total;) {
+      const why = at ? await stepBack(job) : null;
+      if (why === 'memory') await letGoOfPictures();
+      if (why) return { steppedBack: STEPPED_BACK[why] };
+      const lot = wanted?.slice(at, at + lotOf(pace)) ?? null;
+      let out;
+      try {
+        out = await embedMediaKeyframes(file, {
+          modelsDir,
+          timestamps: lot,
+          isImage: asset.type === 'image',
+          batchSize: Number(job.data?.batch_size) || 8,
+          timeoutMs,
+          ...(Number(job.data?.threads) ? { threads: Number(job.data.threads) } : {}),
+        });
+      } catch (e) {
+        // It got on before: it goes on from there, as often as it takes.
+        if (e?.timedOut && at) return { steppedBack: STEPPED_BACK.late };
+        throw e;
+      }
+      const many = lot?.length ?? 1;
+      pace = (Number(out.ms) || 0) / 1000 / many;
+      at += many;
       // As it is held now: a hold may have come while these frames were looked at.
       const held = store.heldOf(asset.id);
       if (held === true || store.holdOf(asset.id, src) === true) return HELD;
@@ -81,7 +102,7 @@ export function createEmbedHandlers(ctx) {
       model = out.model ?? model;
       written += upsertVisualEmbeddings(store, job.project, asset.id, free, { model, dim: out.dim ?? 1152 });
       ms += Number(out.ms) || 0;
-      report((i + 1) / lots.length, undefined, { done: Math.min((i + 1) * FRAMES_AT_ONCE, wanted?.length ?? 1), total: wanted?.length ?? 1 });
+      report(at / total, undefined, { done: at, total });
     }
     return { note: `embedded ${written} keyframes with ${model} (${round6(ms)} ms)`, data: { frames: written, ms } };
   }

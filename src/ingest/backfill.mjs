@@ -1,6 +1,7 @@
 // Startup backfills, failed-job retries, and non-destructive layer re-analysis queuing.
 import { NO_DECODER_RE } from '../media.mjs';
 import { heardHeld } from '../holds.mjs';
+import { LATER_TIER } from '../store-schema.mjs';
 import { stillsLimits } from '../stills-sent.mjs';
 import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
@@ -147,6 +148,16 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return n;
   }
 
+  // A look at the pictures that an older cut0 left as failed because a busy Mac took longer than it waited
+  // (the program was closed on it): taken up again, once, in the place it had.
+  function takeUpLate() {
+    const rows = store.db.prepare("SELECT id, project, ref, kind, tier FROM jobs WHERE kind = 'visual-embed' AND status = 'failed' AND error = 'siglip2 worker closed' ORDER BY id").all();
+    let n = 0;
+    store.atomic(() => {
+      for (const r of rows) if (store.jobFor(r.kind, r.ref, r.project)?.id === r.id && store.retryJob(r.id, 'queued again: the Mac was too busy for it', { later: r.tier >= LATER_TIER })) n++;
+    });
+    return n;
+  }
   // Steps that failed only because an older cut0 ran on this data for a while and has no such step: taken up
   // again by the cut0 that has it, behind all other work (LATER_TIER).
   function takeUpUnknown(has) {
@@ -379,6 +390,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     remeasureHeard,
     backfillCopies,
     takeUpUnknown,
+    takeUpLate,
     backfillFaces,
     retryFailed,
     reanalyseLayer,

@@ -30,7 +30,9 @@ export const MIME = {
 };
 // The media tools run niced and, on macOS, under a QoS clamp. Work the owner waits to see (proxies,
 // board media) runs at utility; analysis runs at background, which keeps it on the efficiency
-// cores and throttles its disk reads when the owner's apps need the Mac. Each job sets its level
+// cores and throttles its disk reads when the owner's apps need the Mac. On a Mac that is busy both
+// get few of the cores, even of those that are free: long work somebody waits for runs at "nice", on
+// every core that is free and behind the apps in front. Each job sets its level
 // with withQos; setQos sets one level for every job ("background", "utility" or null for none),
 // or "tier" (the default) to leave it to each job. niced() is the command prefix now.
 const TASKPOLICY = '/usr/sbin/taskpolicy';
@@ -38,6 +40,7 @@ const HAS_TASKPOLICY = fs.existsSync(TASKPOLICY);
 // Work the owner is looking at now (a scene's first frame, the preview of the scene in focus) runs
 // at "owner": no clamp and no nice, whatever setQos set, since the owner waits on it.
 const QOS = ['background', 'utility'];
+const JOB_LEVELS = [...QOS, 'nice', 'owner'];
 const jobQos = new AsyncLocalStorage();
 let qosAll;
 export function setQos(level = 'tier') {
@@ -46,7 +49,7 @@ export function setQos(level = 'tier') {
   return niced();
 }
 export function withQos(level, fn) {
-  if (!QOS.includes(level) && level !== 'owner') throw new Error(`QoS is "background", "utility" or "owner", not ${level}`);
+  if (!JOB_LEVELS.includes(level)) throw new Error(`QoS is one of ${JOB_LEVELS.join(', ')}, not ${level}`);
   return jobQos.run(level, fn);
 }
 export const qosNow = () => {
@@ -56,7 +59,7 @@ export const qosNow = () => {
 export function niced() {
   const level = qosNow();
   if (level === 'owner') return [];
-  return [...(level && HAS_TASKPOLICY ? [TASKPOLICY, '-c', level] : []), 'nice', '-n', '10'];
+  return [...(QOS.includes(level) && HAS_TASKPOLICY ? [TASKPOLICY, '-c', level] : []), 'nice', '-n', '10'];
 }
 // Spawn a media tool under niced(): [command, args].
 export const nicedCmd = (cmd, args) => {
@@ -386,6 +389,9 @@ export function toolFault(e, cmd, args = []) {
 // Run a command to its end: { stdout, stderr }, or an error with stderr (and, when it is the tool
 // that is at fault, which: toolFault). Inputs made by inputOf() are opened first and closed after.
 const OUT_MAX = 256 * 1024 * 1024;
+// A program that was stopped because it took longer than it may: on a Mac that is busy that says nothing of the
+// work, so a job takes it up again (ingest/scheduler.mjs).
+export const tookTooLong = (message) => Object.assign(new Error(message), { timedOut: true });
 // With onErr, what the tool says is handed over as it comes, for more of it than is kept.
 export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr } = {}) {
   const sig = signal ?? jobSignalNow();
@@ -394,6 +400,7 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr
   try {
     return await new Promise((resolve, reject) => {
       const child = spawn(cmd, io.args, { stdio: ['ignore', 'pipe', 'pipe', ...io.fds], timeout: timeoutMs });
+      const t0 = performance.now();
       adopt(child);
       let aborted = false;
       const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
@@ -407,7 +414,7 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr
         doneAbort();
         if (aborted) reject(Object.assign(new Error(`${path.basename(cmd)} aborted`), { name: 'AbortError', stderr: err }));
         else if (code === 0) resolve({ stdout: Buffer.concat(out).toString(), stderr: err });
-        else reject(toolFault(Object.assign(new Error(`${path.basename(cmd)} ${signalName ? `was stopped (${signalName})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal: signalName, stderr: err }), cmd, args));
+        else reject(toolFault(Object.assign(new Error(`${path.basename(cmd)} ${signalName ? `was stopped (${signalName})` : `exited ${code}`}${size > OUT_MAX ? ': its output was over the limit' : ''}`), { code, signal: signalName, stderr: err, ...(signalName && performance.now() - t0 >= timeoutMs ? { timedOut: true } : {}) }), cmd, args));
       });
     });
   } finally {

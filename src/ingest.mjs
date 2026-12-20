@@ -32,7 +32,7 @@ export {
 };
 
 export function createIngest({
-  store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit = Math.min(20, os.availableParallelism()), pollMs = 5000,
+  store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit, pollMs = 5000, cores, loadOf,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
   doctor = {}, agent = null, heavy = openGate, sideBySide,
 } = {}) {
@@ -60,7 +60,7 @@ export function createIngest({
   const visionH = createVisionHandlers(ctx, frames);
   const faceH = createFaceHandlers(ctx);
   const vlmH = createVlmHandlers(ctx, { isStopping: () => scheduler?.isStopping() ?? false });
-  const embedH = createEmbedHandlers(ctx);
+  const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
   const handlers = {
@@ -92,6 +92,8 @@ export function createIngest({
     check,
     log,
     loadLimit,
+    cores,
+    loadOf,
     pollMs,
     pressure,
     heavy,
@@ -152,6 +154,7 @@ export function createIngest({
     pools: scheduler.pools,
     statusLine: scheduler.statusLine,
     waitNote: scheduler.waitNote,
+    pictures: scheduler.pictures,
     frames,
     // Work of another kind in the same queue, such as a film file (deliver.mjs): named before start().
     handle(kind, handler) { handlers[kind] = handler; },
@@ -165,6 +168,8 @@ export function createIngest({
       if (hc.length) log(`held ${hc.length} more ${hc.length === 1 ? 'file' : 'files'} of clips that are held back`);
       const u = backfills.takeUpUnknown((kind) => Boolean(handlers[kind]));
       if (u) log(`queued ${u} steps again that an older cut0 did not know, behind all other work`);
+      const late = backfills.takeUpLate();
+      if (late) log(`queued ${late} files again that a busy Mac had no time to look at`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before`);
       const fp = backfills.backfillPrints();

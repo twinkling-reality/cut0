@@ -128,10 +128,14 @@ test('proxy bit rate never above the source; HEVC remux only for what a remux ca
   assert.deepEqual(niced(), clamp('background'));
   assert.deepEqual(withQos('utility', niced), clamp('utility'));
   assert.deepEqual(await withQos('utility', async () => { await new Promise((r) => setTimeout(r, 5)); return niced(); }), clamp('utility'), 'the level follows the job across awaits');
+  // Long work somebody waits for: behind the apps in front, and on every core that is free.
+  assert.deepEqual(withQos('nice', niced), ['nice', '-n', '10']);
+  assert.throws(() => withQos('fast', niced), /QoS is one of/);
   try {
     // One level for every job.
     assert.deepEqual(setQos('background'), clamp('background'));
     assert.deepEqual(withQos('utility', niced), clamp('background'));
+    assert.deepEqual(withQos('nice', niced), clamp('background'));
     assert.deepEqual(setQos(null), ['nice', '-n', '10']);
     assert.deepEqual(withQos('utility', niced), ['nice', '-n', '10']);
     assert.throws(() => setQos('fast'), /QoS is/);

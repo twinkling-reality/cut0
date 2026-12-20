@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Refusal } from './refusal.mjs';
 import { extractorActor } from './store.mjs';
-import { ffmpeg, inputOf, nicedCmd } from './media.mjs';
+import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
@@ -613,7 +613,7 @@ export async function callLocalQwenVlm({
     adopt(child);
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} reject(new Error('llama-mtmd-cli timed out')); }, timeoutMs);
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} reject(tookTooLong('llama-mtmd-cli timed out')); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d.toString('utf8'); });
     child.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-2000); });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });

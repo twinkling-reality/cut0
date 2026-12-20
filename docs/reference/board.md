@@ -214,6 +214,8 @@ and what it made.
 `GET /api/board/agent-work` (see [HTTP API](http-api.md)) gives the chats, and whose question each thing
 that waits is. A chat's sentence is the step it marked in its own list or wrote down with
 `lane_checkpoint`; without one, the title of the newest agent it started. No line of the log stands for it.
+While cut0 itself looks at the pictures of new clips it stands among those who work, as `cut0`, with how many
+are left; when it waits it says why: this Mac is short of memory, or other programs use nearly all of it.
 
 ## Who answers an ask
 

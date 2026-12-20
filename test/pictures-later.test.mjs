@@ -8,6 +8,10 @@ import test, { after } from 'node:test';
 import { makeMedia, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
 import { putPictureModel } from './asked-made.mjs';
 import { createIngest } from '../src/ingest.mjs';
+import { createEmbedHandlers } from '../src/ingest/handlers/embed.mjs';
+import { run } from '../src/media.mjs';
+import { createAgentWork } from '../src/agent-work.mjs';
+import { createCores } from '../src/heavy/cores.mjs';
 import { folderProgress } from '../src/ingest/owner.mjs';
 import { DAEMON, LATER_TIER, extractorActor, openStore } from '../src/store.mjs';
 import { SIGLIP2_DIM, closeVisualWorkers, encodeFloat32ToFloat16Buf, upsertVisualEmbeddings, visualAssets } from '../src/visual-search.mjs';
@@ -30,7 +34,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const q = JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(q) + '\\n');
   while (fs.existsSync(${JSON.stringify(path.join(dir, 'slow'))})) await new Promise((r) => { setTimeout(r, 20); });
-  console.log(JSON.stringify({ ok: true, dim: ${SIGLIP2_DIM}, ms: 1, frames: (q.timestamps ?? [0]).map((t) => ({ t, vec_f16_b64: ${JSON.stringify(VEC.toString('base64'))} })) }));
+  console.log(JSON.stringify({ ok: true, dim: ${SIGLIP2_DIM}, ms: fs.existsSync(${JSON.stringify(path.join(dir, 'pace'))}) ? 5000 * q.timestamps.length : 1, frames: (q.timestamps ?? [0]).map((t) => ({ t, vec_f16_b64: ${JSON.stringify(VEC.toString('base64'))} })) }));
 }
 `, { mode: 0o755 });
 process.env.CUT0_PYTHON = program;
@@ -144,7 +148,7 @@ test('the frames are looked at in lots, a hold that comes meanwhile is kept, and
   ingest.start();
   await ingest.idle();
   const of = (n) => questions().filter((q) => q.file?.endsWith(`clip_${n}.mov`)).map((q) => q.timestamps.length);
-  assert.deepEqual([of(1), of(2)], [[32, 32, 6], [30]]);
+  assert.deepEqual([of(1), of(2)], [[8, 32, 30], [8, 22]], 'the first lot is small: how fast it goes is not known yet');
   const kept = (n) => store.db.prepare('SELECT t FROM visual_embeddings WHERE asset = ? ORDER BY t').all(id(n)).map((r) => r.t);
   assert.equal(kept(1).length, 70);
   assert.equal(Math.min(...kept(2)), 10.5, 'nothing of what is held is looked at');
@@ -153,7 +157,7 @@ test('the frames are looked at in lots, a hold that comes meanwhile is kept, and
   store.db.prepare('DELETE FROM visual_embeddings WHERE asset = ? AND t > 60').run(id(1));
   ingest.reanalyseLayer('film', 'visual-embed');
   await ingest.idle();
-  assert.deepEqual([of(1), of(2)], [[32, 32, 6, 10], [30]]);
+  assert.deepEqual([of(1), of(2)], [[8, 32, 30, 8, 2], [8, 22]]);
   assert.match(store.jobFor('visual-embed', id(2), 'film').note, /^already embedded \(30 keyframes\)$/);
   // A hold that comes while the frames are looked at.
   const slow = path.join(dir, 'slow');
@@ -163,13 +167,13 @@ test('the frames are looked at in lots, a hold that comes meanwhile is kept, and
     ingest.reanalyseLayer('film', 'visual-embed', { assets: [id(1)] });
     await waitFor(() => of(1).length === many);
   };
-  await anew(5);
+  await anew(6);
   hold(store, 1, [[0, 20]]);
   fs.rmSync(slow);
   await ingest.idle();
   assert.deepEqual([Math.min(...kept(1)), kept(1).length], [20.5, 50]);
   // cut0 stops while a clip is looked at: it is queued again, and the program is gone.
-  await anew(8);
+  await anew(9);
   await ingest.stop();
   assert.equal(store.jobFor('visual-embed', id(1), 'film').status, 'queued');
   fs.rmSync(slow);
@@ -183,6 +187,173 @@ test('the frames are looked at in lots, a hold that comes meanwhile is kept, and
   await next.stop();
   fs.rmSync(path.join(dir, 'lacks'));
   store.close();
+});
+
+test('of what is caught up on, the quick ones go first, whatever they are and whenever they were queued', () => {
+  const f = film('later-quick', [[1, { long: 900 }], [2, { long: 45 }], [3, { type: 'image' }], [4, { long: 900 }]]);
+  const { store } = f;
+  const later = (n, kind = 'visual-embed') => store.enqueueJob({ project: 'film', ref: id(n), kind, later: true }).id;
+  const [long, short, still, look] = [later(1), later(2), later(3), later(4, 'twin')];
+  // Each is asked for by its own slots: a long one does not start while a quick one of another kind is ready.
+  const next = () => {
+    const of = ['gpu', 'decode', 'cpu', 'light', 'encode'].map((r) => store.nextJob([r])).filter(Boolean);
+    store.startJob(of[0].id);
+    assert.ok(['gpu', 'decode', 'cpu', 'light', 'encode'].every((r) => !store.nextJob([r])), 'one at a time');
+    store.finishJob(of[0].id, 'done');
+    return of[0].id;
+  };
+  const [first, second, ...rest] = [next(), next(), next(), next()];
+  assert.deepEqual([[first, second].sort((a, b) => a - b), rest], [[still, look], [short, long]]);
+  // All stand in the one tier an older cut0 knows too, so it takes them up as well.
+  const again = [later(1), later(2), later(3)];
+  assert.ok(again.every((j) => store.getJob(j).tier === LATER_TIER));
+  assert.deepEqual([next(), next(), next()], [...again].reverse());
+  store.close();
+});
+
+test('new footage is looked at at a level that gets on, and what is caught up on steps back for it', async () => {
+  const file = (await makeMedia(tmpDir('later-levels-small'), ['late.mp4']))['late.mp4'];
+  const f = film('later-levels', [[1, { file }], [2, { file, long: 9 }]]);
+  const { store } = f;
+  putPictureModel(f.dataDir);
+  const see = (n, count) => store.atomic(() => store.observe(store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(n), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: count }, (_, t) => ({ t: t + 0.5, labels: [], people: 0, faces: 0 })) } }]));
+  see(1, 20);
+  see(2, 40);
+  const slow = path.join(dir, 'slow');
+  fs.writeFileSync(slow, '');
+  const from = questions().length;
+  const told = () => questions().slice(from).map((q) => (q.started ? 'a program' : `${path.basename(q.file, '.mov')} ${q.timestamps?.length ?? 1}`));
+  let pressure = 1;
+  const ingest = f.begin({ pressure: async () => pressure });
+  const old = store.enqueueJob({ project: 'film', ref: id(1), kind: 'visual-embed', later: true });
+  ingest.start();
+  await waitFor(() => told().length === 2);
+  const fresh = store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed' });
+  ingest.wake();
+  fs.rmSync(slow);
+  await ingest.idle();
+  // The old one stopped after its first lot and went on when the new one was done; one program at a time.
+  assert.deepEqual(told(), ['a program', 'clip_1 8', 'a program', 'clip_2 8', 'clip_2 32', 'a program', 'clip_1 8', 'clip_1 4']);
+  const ended = (j) => store.getJob(j.id);
+  assert.deepEqual([ended(old), ended(fresh)].map((j) => [j.status, j.data.qos, j.attempts]), [['done', 'background', 1], ['done', 'nice', 1]]);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n, 60);
+  // Short of memory, it lets go of its program too, and goes on when there is more.
+  store.db.prepare('DELETE FROM visual_embeddings').run();
+  fs.writeFileSync(slow, '');
+  const n = told().length;
+  const held = store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed' });
+  ingest.wake();
+  await waitFor(() => told().length === n + 2);
+  pressure = 2;
+  fs.rmSync(slow);
+  await waitFor(() => ended(held).status === 'queued');
+  assert.match(ended(held).note, /^stepped back until the Mac has more memory free$/);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n, 8, 'what was done is kept');
+  pressure = 1;
+  await ingest.idle();
+  assert.deepEqual(told().slice(n), ['a program', 'clip_2 8', 'a program', 'clip_2 8', 'clip_2 24']);
+  await ingest.stop();
+  store.close();
+});
+
+test('on a busy Mac the lots get smaller, and what ran out of time goes on by itself', async () => {
+  const file = (await makeMedia(tmpDir('later-busy-small'), ['late.mp4']))['late.mp4'];
+  const f = film('later-busy', [[1, { file }], [2], [3, { file, long: 9 }]]);
+  const { store } = f;
+  putPictureModel(f.dataDir);
+  store.atomic(() => store.observe(store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(1), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: 20 }, (_, t) => ({ t: t + 0.5, labels: [], people: 0, faces: 0 })) } }]));
+  const [slow, pace] = [path.join(dir, 'slow'), path.join(dir, 'pace')];
+  const from = questions().length;
+  const lots = () => questions().slice(from).filter((q) => q.file).map((q) => q.timestamps?.length ?? 1);
+  const job = () => ({ id: 1, project: 'film', ref: id(1), tier: 3, data: {} });
+  const ctx = { store, dataDir: f.dataDir, sourceFile: () => path.join(f.dataDir, 'clip_1.mov'), progress: () => () => {} };
+  // Five seconds a frame: after the first lot, as many as take half a minute. The second one never ends.
+  fs.writeFileSync(pace, '');
+  const { visualEmbed } = createEmbedHandlers(ctx, { timeoutMs: 1500, stepBack: async () => { fs.writeFileSync(slow, ''); return null; } });
+  assert.deepEqual(await visualEmbed(job()), { steppedBack: 'stepped back: the Mac was too busy to get on' });
+  assert.deepEqual([lots(), store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n], [[8, 4], 8], 'what was done is kept');
+  fs.rmSync(slow);
+  fs.rmSync(pace);
+  assert.equal((await createEmbedHandlers(ctx).visualEmbed(job())).data.frames, 12);
+  // Any step: tried again a few times, each when the Mac lets it, then it has failed.
+  const ingest = f.begin();
+  let runs = 0;
+  ingest.handle('speech', async () => { runs++; throw Object.assign(new Error('it took too long'), { timedOut: true }); });
+  const late = store.enqueueJob({ project: 'film', ref: id(2), kind: 'speech' });
+  // What an older cut0 left as failed for this is taken up at a start, and nothing else that failed.
+  store.finishJob(store.enqueueJob({ project: 'film', ref: id(3), kind: 'visual-embed' }).id, 'failed', { error: 'siglip2 worker closed' });
+  store.finishJob(store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed' }).id, 'failed', { error: 'another fault' });
+  ingest.start();
+  await ingest.idle();
+  assert.deepEqual([runs, store.getJob(late.id).status, store.getJob(late.id).attempts], [4, 'failed', 4]);
+  assert.deepEqual([2, 3].map((n) => store.jobFor('visual-embed', id(n), 'film').status), ['failed', 'done']);
+  await ingest.stop();
+  store.close();
+});
+
+test('new footage goes by how busy the cores are, not by the load, and says why it waits', async () => {
+  const file = (await makeMedia(tmpDir('later-load-small'), ['late.mp4']))['late.mp4'];
+  const f = film('later-load', [[1, { file }], [2, { file, long: 9 }], [3, { file, long: 10 }]]);
+  const { store } = f;
+  putPictureModel(f.dataDir);
+  const agents = (ingest) => createAgentWork({ store, pictures: ingest.pictures }).view('film', []).chats.map((c) => [c.name, c.doing.text, c.waits === true]);
+  const of = (n, kind = 'visual-embed') => store.jobFor(kind, id(n), 'film').status;
+  let [share, pressure] = [0.95, 1];
+  let asked = 0;
+  const busy = { loadLimit: undefined, loadOf: () => 100, cores: { busy: () => { asked++; return share; }, anew() {} }, pressure: async () => pressure };
+  const seen = (n) => waitFor(() => asked >= n);
+  store.enqueueJob({ project: 'film', ref: id(1), kind: 'visual-embed' });
+  for (const kind of ['proxy', 'speech']) store.enqueueJob({ project: 'film', ref: id(2), kind });
+  store.enqueueJob({ project: 'film', ref: id(3), kind: 'visual-embed', later: true });
+  let ingest = f.begin(busy);
+  ingest.start();
+  await seen(4);
+  assert.deepEqual([of(1), agents(ingest)], ['queued', [['cut0', '1 new clip waits to be looked at: other programs use nearly all of this Mac now. It goes on by itself.', true]]]);
+  // Short of memory: that is looked at first, and says no with every core free.
+  [share, pressure] = [0.1, 2];
+  asked = 0;
+  await seen(4);
+  assert.deepEqual([of(1), agents(ingest)[0][1]], ['queued', '1 new clip waits to be looked at: this Mac is short of memory now. It goes on by itself.']);
+  // With cores free it starts, alone: what else waits for the load still does, and so does what is caught up on.
+  [share, pressure] = [0.89, 1];
+  await waitFor(() => of(1) === 'done');
+  asked = 0;
+  await seen(4);
+  assert.deepEqual([of(2, 'proxy'), of(2, 'speech'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
+  store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [store.jobFor('speech', id(2), 'film').id] });
+  asked = 0;
+  await seen(4);
+  assert.equal(agents(ingest)[0][1], '1 new clip waits to be read in first: this Mac is too busy for that now. It goes on by itself.');
+  await ingest.stop();
+  // A limit of his own holds back all there is.
+  store.db.prepare("UPDATE jobs SET waiting = 0 WHERE kind = 'visual-embed'").run();
+  ingest = f.begin({ ...busy, loadLimit: 18 });
+  ingest.start();
+  asked = 0;
+  await seen(4);
+  assert.deepEqual([of(2), agents(ingest)[0][1]], ['queued', '1 new clip waits to be looked at: this Mac is busier than the limit you gave cut0. It goes on by itself.']);
+  await ingest.stop();
+  store.close();
+});
+
+test('how busy the cores are is read over some seconds, not at one moment', () => {
+  let [at, idle, all] = [0, 0, 0];
+  const cores = createCores({ clock: () => at, read: () => ({ idle, all }) });
+  const after = (s, free) => { at += s * 1000; all += s * 100; idle += s * 100 * free; return cores.busy(); };
+  assert.equal(cores.busy(), null);
+  assert.equal(after(1, 1), null, 'one second says nothing');
+  assert.equal(after(1, 0), null);
+  assert.equal(after(2, 0), 0.75);
+  assert.equal(after(30, 1), null, 'what was read long ago is not taken for now');
+  assert.equal(after(5, 0.5), 0.5);
+  cores.anew();
+  assert.equal(cores.busy(), null);
+  assert.ok(Number.isFinite(createCores().busy() ?? 0));
+});
+
+test('a program that is stopped at its time says so', async () => {
+  await assert.rejects(run('/bin/sleep', ['5'], { timeoutMs: 200 }), (e) => e.timedOut === true && e.signal === 'SIGTERM');
+  await assert.rejects(run('/usr/bin/false', []), (e) => !e.timedOut);
 });
 
 test('a folder that was read in stays read in while its clips wait for this', async () => {

@@ -15,7 +15,7 @@ import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
 import { findOnnxPython } from './extract.mjs';
 import { keptTurn } from './newest.mjs';
-import { jobSignalNow, nicedCmd } from './media.mjs';
+import { jobSignalNow, nicedCmd, qosNow, tookTooLong } from './media.mjs';
 
 export const SIGLIP2_MODEL = 'siglip2-so400m-patch14-384';
 export const SIGLIP2_DIM = 1152;
@@ -23,8 +23,10 @@ const SIGLIP2_SCRIPT = fileURLToPath(new URL('../native/siglip2.py', import.meta
 const QUERY_CACHE_MAX = 128;
 // The program that looks at pictures holds its model in memory: it is closed when it had no work this long.
 const VISION_IDLE_MS = 60000;
+// So long may one lot of frames take. A lot is sized to take a small part of it (ingest/handlers/embed.mjs).
+const LOOK_TIMEOUT_MS = 600000;
 // One number for every clip: the program is kept for each number of threads, and two would hold the model twice.
-const VISION_THREADS = Math.max(2, Math.min(12, Math.floor(os.availableParallelism() / 2)));
+const VISION_THREADS = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 2)));
 
 // Precomputed IEEE-754 float16 -> float32 lookup table (65,536 entries) for ultra-fast matrix load.
 const F16_LUT = new Float32Array(65536);
@@ -305,8 +307,8 @@ function createLineWorker(scriptArgs, { niced = false, idleMs = null } = {}) {
       const leave = adopt(p);
       const timer = setTimeout(() => {
         leave();
+        reject(tookTooLong(`siglip2 worker timed out after ${timeoutMs} ms`));
         close();
-        reject(new Error(`siglip2 worker timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       waiters.push({
         resolve: (v) => { clearTimeout(timer); leave(); resolve(v); },
@@ -368,12 +370,15 @@ export async function encodeVisualQuery(query, { modelsDir } = {}) {
   return copy;
 }
 
-export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = VISION_THREADS } = {}) {
+export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = VISION_THREADS, timeoutMs = LOOK_TIMEOUT_MS } = {}) {
   if (!modelsDir) throw new Error('modelsDir is required');
   const sig = jobSignalNow();
   const stopped = () => Object.assign(new Error('siglip2 aborted'), { name: 'AbortError' });
   if (sig?.aborted) throw stopped();
-  const key = `${modelsDir}\0${threads}`;
+  // The program keeps the level it was started at (withQos), and holds the whole model: one for work nobody
+  // waits for is closed before another starts for new footage, so the model is never in memory twice.
+  const key = `${modelsDir}\0${threads}\0${qosNow()}`;
+  while (visionWorkers.size && !visionWorkers.has(key)) await letGoOfPictures();
   let w = visionWorkers.get(key);
   if (!w) {
     w = createLineWorker(['--models-dir', modelsDir, '--embed-batch', '--threads', String(threads), '--batch-size', String(batchSize)], { niced: true, idleMs: VISION_IDLE_MS });
@@ -384,7 +389,7 @@ export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, 
   sig?.addEventListener('abort', stop, { once: true });
   const turn = (w.turn ?? Promise.resolve()).then(() => {
     if (sig?.aborted) throw stopped();
-    return w.send({ file, timestamps, is_image: isImage, batch_size: batchSize }, 600000);
+    return w.send({ file, timestamps, is_image: isImage, batch_size: batchSize }, timeoutMs);
   });
   w.turn = turn.catch(() => {});
   let resp;
@@ -401,4 +406,10 @@ export function closeVisualWorkers() {
   textWorkers.clear();
   for (const w of visionWorkers.values()) w.close();
   visionWorkers.clear();
+}
+// The program that looks at pictures is closed, with the memory it holds, once what it was given is done.
+export async function letGoOfPictures() {
+  const all = [...visionWorkers.values()];
+  visionWorkers.clear();
+  await Promise.all(all.map(async (w) => { await w.turn; w.close(); }));
 }

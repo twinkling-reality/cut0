@@ -282,7 +282,7 @@ function chatWords(c) {
   const t = doingOf(c);
   const helpers = c.helpers.today ? (c.helpers.working ? `${c.helpers.working} now, ${c.helpers.today} today` : `${c.helpers.today} today`) : null;
   return [h('p', { class: 'agv-name', text: c.name }), ...(t ? [h('p', { class: 'agv-sentence', text: t })] : []),
-    ...facts([c.working ? ['Working', forOf(c.since ?? c.last)] : ['Stopped', c.last ? agoOf(c.last) : null], ['Helpers', helpers], ['Made', madeCounts(c)]])];
+    ...facts([c.working ? [c.waits ? 'Waiting' : 'Working', forOf(c.since ?? c.last)] : ['Stopped', c.last ? agoOf(c.last) : null], ['Helpers', helpers], ['Made', madeCounts(c)]])];
 }
 const severalOf = (t) => t.w?.pictures?.length > 1;
 function thingWords(t) {

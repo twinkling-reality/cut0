@@ -477,7 +477,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const passkeys = createPasskeys({ store, origin: boardOrigin });
   // The chats connected to a film, when each was last heard from, and the calls refused since its key ended (chats.mjs).
   const chats = createChats({ store, dataDir: realData, log });
-  const agentWork = createAgentWork({ store, titleOf: claudeCode.titleOfLane, called: (project) => offers.called(project) });
+  const agentWork = createAgentWork({ store, titleOf: claudeCode.titleOfLane, called: (project) => offers.called(project), pictures: (project) => ingest.pictures(project) });
   // A chat's key is kept for its hooks alone, once the owner turns them on (agent-loop/chat-keys.mjs).
   const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log });
   chatKeys.ended();

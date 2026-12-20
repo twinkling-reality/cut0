@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { adopt, jobNow } from './heavy/job.mjs';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort, tookTooLong } from './media.mjs';
 import { readRegularNoFollow } from './io-safe.mjs';
 import { whichOn, runProgram } from './doctor-probes.mjs';
 
@@ -88,7 +88,8 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = 
   return new Promise((resolve, reject) => {
     const child = spawn(...nicedCmd(bin, args), { stdio: ['pipe', 'pipe', 'pipe'] });
     adopt(child);
-    const timer = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null;
+    let late = false;
+    const timer = timeoutMs ? setTimeout(() => { late = true; child.kill('SIGKILL'); }, timeoutMs) : null;
     let aborted = false;
     const doneAbort = killOnAbort(child, sig, () => { aborted = true; });
     child.on('close', () => { if (timer) clearTimeout(timer); doneAbort(); });
@@ -119,6 +120,7 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = 
       if (buf) line(buf);
       if (aborted) reject(Object.assign(new Error('cut0-extract aborted'), { name: 'AbortError' }));
       else if (code === 0 && done) resolve({ done, items, head });
+      else if (late) reject(tookTooLong(`cut0-extract ${args[0]} timed out after ${timeoutMs} ms`));
       else reject(Object.assign(new Error(error ?? `cut0-extract exited ${code}: ${err.split('\n').filter(Boolean).slice(-2).join(' ')}`), { code, head }));
     });
     if (input !== undefined) child.stdin.end(input);
@@ -418,8 +420,7 @@ export function createExtractor({
               if (settled) return;
               settled = true;
               cleanup();
-              const err = new Error(`cut0-extract ${cmd} timed out after ${timeoutMs} ms`);
-              err.timedOut = true;
+              const err = tookTooLong(`cut0-extract ${cmd} timed out after ${timeoutMs} ms`);
               killSwiftWorker(w, err);
               reject(err);
             }, timeoutMs);

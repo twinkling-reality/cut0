@@ -1,14 +1,22 @@
 // Multi-worker resource pool scheduler, dynamic load/memory gate, and live multi-clip progress tracking.
 import os from 'node:os';
-import { RESOURCES, defaultResourceSlots, FIRST_ANALYSIS_TIER } from '../store.mjs';
+import { RESOURCES, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER } from '../store.mjs';
 import { run, withQos, qosNow, withReadCheck, withJobSignal } from '../media.mjs';
 import { round6 } from '../records.mjs';
 import { HEARD_KINDS } from './common.mjs';
 import { diskFull, waitsForRoom } from '../sqlite-safe.mjs';
 import { scrub } from './why.mjs';
 import { openGate } from '../heavy/gate.mjs';
+import { createCores } from '../heavy/cores.mjs';
 
 const LOCAL_HEAVY = new Set(['encode', 'decode', 'cpu', 'gpu']);
+
+// A step that ran out of time is tried so many times more before it counts as failed.
+const LATE_TRIES = 3;
+const BUSY_MOST = 0.9;
+
+const WAITED_FOR = 'visual-embed';
+export const levelOf = (job) => (job.tier < FIRST_ANALYSIS_TIER ? 'utility' : job.kind === WAITED_FOR && job.tier < LATER_TIER ? 'nice' : 'background');
 
 // The kernel's memory pressure: 1 normal, 2 warning, 4 critical. Null where it cannot be read.
 export async function memoryPressure() {
@@ -35,7 +43,9 @@ export function createScheduler({
   handlers,
   check = null,
   log = () => {},
-  loadLimit = Math.min(20, os.availableParallelism()),
+  loadLimit: askedLimit,
+  cores = createCores(),
+  loadOf = () => os.loadavg()[0],
   pollMs = 5000,
   pressure = memoryPressure,
   heavy = openGate,
@@ -45,6 +55,9 @@ export function createScheduler({
   explain = async (e) => ({ why: 'other', error: scrub(e?.stderr || e?.message) }),
   queueSpeechWithSegment,
 }) {
+  // The load over which nothing new starts. Where the owner set it himself, nothing at all.
+  const loadLimit = askedLimit ?? Math.min(20, os.availableParallelism());
+  const ownLimit = askedLimit !== undefined;
   const poolSlots = resolvePoolSlots(resources, pools);
   let loops = 0;
   let stopping = false;
@@ -53,7 +66,7 @@ export function createScheduler({
   const stops = new Map();
   const activeByResource = new Map(resources.map((r) => [r, 0]));
   const waiters = [];
-  const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false };
+  const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false, pictures: null };
   let stopController = null;
   // The slots that have work and wait in the line of this Mac (heavy/gate.mjs): { why: 'place' while
   // other heavy work has them all, 'memory' while the Mac is short of it }.
@@ -130,10 +143,10 @@ export function createScheduler({
   }
 
   function waitNote() {
-    const loadNow = os.loadavg()[0];
+    const loadNow = loadOf();
     if ((paused.now && paused.why === 'load') || (Number.isFinite(loadLimit) && loadNow > loadLimit)) {
       const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
-      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})`;
+      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${looking() ? ', all but the look at the pictures of new footage' : ''}`;
     }
     const lined = [...inLine].map((x) => x.why);
     if ((paused.now && paused.why === 'memory') || lined.includes('memory')) return 'waiting on memory pressure';
@@ -152,20 +165,32 @@ export function createScheduler({
   // the owner keeps (heavy/gate.mjs, which every other kind of heavy work asks too). Read at most once
   // per poll, so all worker coroutines share one reading. Under high load (>85% of loadLimit),
   // local heavy pools gracefully throttle down to 1 active slot instead of oversubscribing.
+  //
   let reading = null;
   let readAt = 0;
   async function gate(resource) {
     if (!reading || Date.now() - readAt >= pollMs) {
       readAt = Date.now();
-      reading = (async () => ({ load: os.loadavg()[0], pressure: await pressure(), short: await heavy.short() }))();
+      reading = (async () => ({ load: loadOf(), busy: cores.busy(), pressure: await pressure(), short: await heavy.short() }))();
     }
-    const { load, pressure: level, short } = await reading;
-    const why = load > loadLimit ? 'load' : short || (level !== null && level >= 2) ? 'memory' : null;
+    const { load, busy, pressure: level, short } = await reading;
+    const why = short || (level !== null && level >= 2) ? 'memory' : load > loadLimit ? 'load' : null;
     const throttled = !why && Number.isFinite(loadLimit) && load > loadLimit * 0.85;
-    Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled });
-    if (why) return false;
+    const pictures = why !== 'load' || ownLimit || busy === null ? null : busy < BUSY_MOST ? 'on' : 'cores';
+    Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled, pictures });
+    if (why && pictures !== 'on') return null;
     const cap = throttled && LOCAL_HEAVY.has(resource) ? 1 : (poolSlots[resource] ?? 1);
-    return (activeByResource.get(resource) ?? 0) < cap;
+    if ((activeByResource.get(resource) ?? 0) >= cap) return null;
+    if (!why) return () => store.nextJob([resource], looking() ? { not: WAITED_FOR } : {});
+    return () => (looking() ? null : store.nextJob([resource], { only: WAITED_FOR }));
+  }
+  const looking = () => [...running.values()].some((j) => j.kind === WAITED_FOR);
+  // How far the look at the pictures of new footage of a film is, or null where there is nothing of it to do:
+  function pictures(project) {
+    const row = store.waitedFor(WAITED_FOR, project);
+    if (!row.clips) return null;
+    const waits = looking() || !paused.now ? null : paused.why === 'memory' ? 'memory' : ownLimit ? 'limit' : !row.ready ? 'before' : paused.pictures === 'cores' ? 'cores' : null;
+    return { clips: row.clips, since: row.since, waits };
   }
 
   const nap = (ms) => new Promise((r) => {
@@ -191,17 +216,18 @@ export function createScheduler({
   }
   async function slot(resource) {
     while (!stopping) {
-      if (!(await gate(resource))) { await nap(pollMs); continue; }
+      const pick = await gate(resource);
+      if (!pick) { await nap(pollMs); continue; }
       if (stopping) break;
       const cap = paused.throttled && LOCAL_HEAVY.has(resource) ? 1 : (poolSlots[resource] ?? 1);
       if ((activeByResource.get(resource) ?? 0) >= cap) { await nap(pollMs); continue; }
-      const next = store.nextJob([resource]);
+      const next = pick();
       if (!next) { settle(); await nap(pollMs); continue; }
       // Its place among all heavy work on this Mac, then the job: while it waited, another slot may
       // have taken that one.
       const turn = await placeFor(next, resource);
       if (!turn) continue;
-      try { await work(resource, turn, cap); } finally { turn.release(); }
+      try { await work(resource, turn, cap, pick); } finally { turn.release(); }
     }
   }
   // Work that only talks to a service or reads a few bytes fills no place.
@@ -218,9 +244,9 @@ export function createScheduler({
       throw e;
     } finally { inLine.delete(me); }
   }
-  async function work(resource, turn, cap) {
+  async function work(resource, turn, cap, pick) {
     if (stopping || (activeByResource.get(resource) ?? 0) >= cap) return;
-    const job = store.nextJob([resource]);
+    const job = pick();
     if (!job) return;
     // Taken in one go: between a job that is no longer queued and one that is running nobody looks.
     const started = await room(() => {
@@ -233,8 +259,7 @@ export function createScheduler({
     if (!started) return;
     onJobStarted(started);
     const t0 = Date.now();
-    // The media the owner waits to see runs at utility QoS, the analysis at background.
-    const level = job.tier < FIRST_ANALYSIS_TIER ? 'utility' : 'background';
+    const level = levelOf(job);
     const qos = withQos(level, qosNow);
     // Stopped with cut0, or by itself when its clip left the film (stopHidden).
     const own = new AbortController();
@@ -250,13 +275,21 @@ export function createScheduler({
       const runWork = () => (check ? withReadCheck(check, step) : step());
       const held = () => turn.run(runWork);
       const out = (await withQos(level, () => (sig ? withJobSignal(sig, held) : held()))) ?? {};
+      if (out.steppedBack) aborted = true;
       status = out.status ?? 'done';
       outData = out.data ?? null;
-      await room(() => store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
+      if (aborted) await room(() => store.putBack(job.id, out.steppedBack));
+      else await room(() => store.finishJob(job.id, status, { note: out.note, data: { ...(out.data ?? {}), wall_s: round6((Date.now() - t0) / 1000), qos } }));
     } catch (e) {
       if (stopping || sig?.aborted || e?.name === 'AbortError') {
         aborted = true;
         await room(() => store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
+      } else if (e?.timedOut && (Number(started.data?.late) || 0) < LATE_TRIES) {
+        // A Mac that is busy makes everything slow: that is not held against the clip. The gate lets it go on
+        // when the Mac has room again.
+        aborted = true;
+        log(`job ${job.id} ${job.kind} ${job.ref ?? ''} took too long and is tried again: ${e.message}`);
+        await room(() => store.putBack(job.id, 'took too long while the Mac was busy: it is tried again', { late: (Number(started.data?.late) || 0) + 1 }));
       } else {
         status = 'failed';
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
@@ -273,9 +306,19 @@ export function createScheduler({
     if (!aborted && HEARD_KINDS.has(job.kind) && changedWhileMeasured.delete(`${job.kind}\u0000${job.project}\u0000${job.ref}`)) {
       await room(() => (job.kind === 'speech' ? queueSpeechWithSegment(job.project, job.ref) : store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind })));
     }
+    // What it took of the cores is not what others take.
+    if (job.kind === WAITED_FOR) { cores.anew(); readAt = 0; }
     // A finished job can free jobs on this or other pools.
     wakeAll();
     settle();
+  }
+
+  // Asked by a long job between two parts of its work: why it should stop here and wait for its next turn, or
+  // null. What it has done is kept, and what it holds is free for what goes before it.
+  async function stepBack(job) {
+    const level = await pressure();
+    if ((level !== null && level >= 2) || await heavy.short()) return 'memory';
+    return (store.getJob(job.id)?.tier ?? job.tier) >= LATER_TIER && store.beforeLater() ? 'first' : null;
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -286,6 +329,8 @@ export function createScheduler({
     isStopping: () => stopping,
     waitNote,
     statusLine,
+    stepBack,
+    pictures,
     wakeAll,
     trackLayerRun,
     startLoops() {
