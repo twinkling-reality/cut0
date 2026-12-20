@@ -19,6 +19,8 @@ let tried = process.pid % PORTS;
 export async function freePort() {
   for (const last = tried + PORTS; tried < last;) {
     const port = 4951 + tried++ % PORTS;
+    // Chrome opens no page on these two.
+    if (port === 5060 || port === 5061) continue;
     const free = await new Promise((resolve) => {
       const s = net.createServer();
       s.once('error', () => resolve(false));
