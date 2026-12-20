@@ -69,7 +69,9 @@
 .chapters .older-high { position: relative; }
 /* What plays (film-player.js): one card over the film, and all behind it a step back. */
 .chapters .film-cards, .chapters .film-lines, .chapters .film-facts, .chapters .chapter-mark { transition: opacity 200ms ease-out; }
-.chapters[data-playing] .film-cards, .chapters[data-playing] .film-lines, .chapters[data-playing] .film-facts:not(.beside), .chapters[data-playing] .chapter-mark { opacity: 0.22; pointer-events: none; }
+.chapters[data-playing] .film-cards, .chapters[data-playing] .film-lines, .chapters[data-playing] .film-facts:not(.beside) { opacity: 0.22; pointer-events: none; }
+/* The brackets would stand past its edge. */
+.chapters[data-playing] .chapter-mark { visibility: hidden; }
 .chapters[data-playing] .film-cards * { pointer-events: none; }
 .chapters .film-player { position: absolute; z-index: 2; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); transform-origin: 0 0; }
 @supports (corner-shape: squircle) { .chapters .film-player { corner-shape: squircle; border-radius: 26px; } .chapters .player-picture { corner-shape: squircle; border-radius: 18px; } }
