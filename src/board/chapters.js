@@ -13,6 +13,7 @@
 //   the brackets              four corner marks round the card he is on
 //   the commands              bottom right, two at most; the corner names the next thing that waits for him
 import { h, fill, modelName } from './view.js';
+import { inMovie, techniquesOf, told as toldOf, keptBack, KEPT_BACK, stamp, plain, said } from './shot-at.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { still, stillUrl, previewOf } from './canvas.js';
 import { currentOf, filmLength, inFilm, makersOf } from './model.js';
@@ -234,6 +235,21 @@ export function filmPlays(st) {
   return (st.row.parts ?? []).filter((p) => inFilm(p.node) || p.node.told).map((p) => { const at = t; t += p.length; return { id: p.id, name: p.node.name, preview: partPlays(p.node), at, length: p.length }; });
 }
 export const ready = (p) => p?.status === 'ready' && !!p.url;
+// The shots read of what a part's card plays (shotsAsk), as the Shots page asks it: the version in the film, else its newest.
+export const playsAsk = (st, part) => { const { row, list } = versionsOf(part.node); return shotsAsk(st, { version: row ?? list[0] ?? null, part }); };
+// While something plays: its shots read (app.js st.chap.play.shots, shot-at.js shotsRead), null while it is read,
+// false where it could not be, undefined where nothing of it is asked.
+const playRead = (st) => (st.chap.play?.shots ? st.chap.reads.get(st.chap.play.shots.ask) : undefined);
+// Whether the place beside the player is the shot on screen's: while its read is on its way, and where it has shots.
+const nowBeside = (st, ch) => !!st.chap.play && !(ch?.thing || ch?.done) && (playRead(st) === null || playRead(st)?.list.length > 0);
+// The shot on screen in what plays, by its number in the read (app.js keeps it as the movie goes), with its place in
+// the movie; null where none is.
+export function shotNow(st) {
+  const read = playRead(st);
+  const i = st.chap.play?.shot ?? -1;
+  const s = read && i >= 0 ? read.list[i] : null;
+  return s ? { read, i, s, at: inMovie(s, { read, ...st.chap.play.shots }) } : null;
+}
 // Whether a thing in hand is of one version (next.js), by its key.
 export const ofVersion = (key) => /^(hold|kept|lock):/.test(key ?? '');
 // What waits at a version he is on: what it is held on, as it waits or as the version itself says; else
@@ -536,6 +552,15 @@ export function renderChapters(root, st, on) {
     openRow(row, row.open, { under: none, need: st.deep.px });
     carried(facts, [{ opacity: 0 }, { opacity: 1 }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
   } else { facts?.remove(); facts = null; st.deep = null; }
+  // While a part plays and no question is in hand: the shot on screen, in the place beside the player.
+  let now = top.querySelector(':scope > .film-now');
+  const side = nowBeside(st, ch);
+  if (side) {
+    now ??= top.appendChild(h('section', { class: 'film-facts beside film-now', 'aria-live': 'polite' }));
+    const n = shotNow(st);
+    fill(now, n ? nowOf(st, n) : [], n ? `${st.chap.play.shots.ask} ${n.i}` : 'none');
+    Object.assign(now.style, { left: `${f2(band.right - ASIDE)}px`, top: `${f2(band.top)}px`, width: `${ASIDE}px`, maxHeight: `${f2(band.keysTop - 16 - band.top)}px` });
+  } else { now?.remove(); now = null; }
 
   const layer = top.querySelector(':scope > .film-cards') ?? top.insertBefore(h('div', { class: 'film-cards' }), top.firstChild);
   const cards = drawFilm(st, on, ch, layer, linesIn(top, 'film-joins', layer));
@@ -596,8 +621,8 @@ export function renderChapters(root, st, on) {
   const ask = renderAskPanel(top, st, on, wordsFor(st, ch) ?? askTarget(st, ch), askPlace(st, ch, spot, calmNow()));
   if (facts) facts.style.visibility = st.ask.on && !answers ? 'hidden' : '';
   const behind = drawBehind(top, st, about, on, band);
-  const player = playerOf(top, st, ch, on, box && inHand ? { ...inHand, x: inHand.x + under.grid.box.x, y: inHand.y + under.grid.box.y - box.scrollTop } : at);
-  const stay = new Set([layer, fixed, facts, ask, ...behind, player, mark, ...top.querySelectorAll(':scope > svg')]);
+  const player = playerOf(top, st, ch, on, box && inHand ? { ...inHand, x: inHand.x + under.grid.box.x, y: inHand.y + under.grid.box.y - box.scrollTop } : at, side);
+  const stay = new Set([layer, fixed, facts, now, ask, ...behind, player, mark, ...top.querySelectorAll(':scope > svg')]);
   for (const el of [...top.children]) if (!stay.has(el)) el.remove();
 }
 // Beside what is asked, on the side with more room.
@@ -616,8 +641,21 @@ function olderBox(layer, { box, high }, cards) {
   for (const c of cards) { c.style.translate = `${MARK_OUT}px ${MARK_OUT}px`; }
   return el;
 }
-// What plays, over the film. `r`: the card it grows out of.
-function playerOf(top, st, ch, on, r) {
+// The shot on screen as the Shots page reads it (shots.js wordsOf): what it is as the heading, else its clip's name,
+// else its number; which of how many and where it starts in what plays; then its rows, each only where the shot has
+// it: its techniques, why it is there, the rules of his it breaks.
+function nowOf(st, { read, i, s, at }) {
+  const name = said(s.what) ?? (typeof s.clip === 'string' ? plain(st.labels?.get(s.clip)) : null) ?? `Shot ${i + 1}`;
+  const why = toldOf(s.why) ?? (keptBack(s.why) ? [{ text: KEPT_BACK, pale: true }] : null);
+  const rows = [...techniquesOf(read, s), ['Why', why, 'why'], ...(st.chap.breaks?.(s) ?? [])].filter(([, v]) => v?.length);
+  const piece = (x) => (typeof x === 'string' ? x : h(x.name ? 'b' : 'span', { class: x.name ? 'named' : x.fault ? 'fault' : 'pale', text: x.text }));
+  return [
+    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? stamp(at[0], read.fine) : null].filter(Boolean).join(', ') })),
+    rows.length ? h('dl', { class: 'facts-rows whole' }, ...rows.map(([k, v, id]) => h('div', { 'data-row': id }, h('dt', { text: k }), h('dd', {}, ...[v].flat().map(piece))))) : null,
+  ].filter(Boolean);
+}
+// What plays, over the film. `r`: the card it grows out of; `aside`: the place beside it is taken.
+function playerOf(top, st, ch, on, r, aside = false) {
   const { band, card } = st.row;
   const v = ch?.version;
   const own = !!ch?.part && (ch.inRow || v === ch.row);
@@ -626,7 +664,7 @@ function playerOf(top, st, ch, on, r) {
   const k = film ? film.findIndex((x) => x.id === ch.part.id) : -1;
   const end = k < 0 ? [own && inFilm(ch.part.node) ? 'In the film now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ')
     : st.chap.play?.waits ? 'Plays once it is made' : `${k + 1} of ${film.length}`;
-  return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
+  return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done || aside ? ASIDE + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
     words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
     film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length, go: (s) => on.filmAt?.(s) },
     from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id) });

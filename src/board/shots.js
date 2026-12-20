@@ -94,32 +94,16 @@ import { renderAskPanel, ASK_WIDE } from './chapters-ask.js';
 import { branchOf, clockOf, byYou, goneOf, shorterOf, lostWords, lockBroken, worstWords, hisCount, askFor, hearerOf, waitsWords, fieldWords, backWords, refusalLine } from './kept.js';
 import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 import { clipLabels } from './clips.js';
-import { HIDDEN, shortName } from './version-words.js';
+import { shortName } from './version-words.js';
 import { calledBy } from './chat-words.js';
 import { SAID_MOST, saidCell, saidOfShot } from './said.js';
+import { num, plain, said, told, keptBack, KEPT_BACK, stamp, timedShot, shotsRead, inMovie as placeIn, shotAt as shotIn, TECHNIQUES, techniquesOf } from './shot-at.js';
 
 let R = null;
 export const shotsOpen = () => !!R;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const plural = (n, a, many = `${a}s`) => `${n} ${n === 1 ? a : many}`;
-// Words from the read on one line, or null for none.
-const plain = (s) => (typeof s === 'string' && s.replace(/\s+/g, ' ').trim() ? s.replace(/\s+/g, ' ').trim() : null);
-// A short value the read may give as words or as a thing with a label.
-const said = (v) => plain(v) ?? plain(v?.label) ?? plain(v?.name) ?? null;
-// A place in the film: 2:14, or 1:02:14 past an hour; to a tenth (0:01.5) where a version's shots
-// are too short to tell apart by the second.
-const stamp = (t, fine) => {
-  if (!fine) return time(t);
-  const d = Math.floor(Math.max(0, Number(t) || 0) * 10 + 1e-6);
-  return `${time(Math.floor(d / 10))}.${d % 10}`;
-};
-const time = (t) => {
-  const s = Math.max(0, Math.round(Number(t) || 0));
-  const m = Math.floor(s / 60);
-  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
-};
 // An amount of time: 0.4 s, 25 s, 1 min 10 s.
 const span = (t) => {
   const s = Math.max(0, Number(t) || 0);
@@ -136,15 +120,6 @@ const TWO_LINES = new Set(['gone', 'changed', 'lost', 'kept', 'asked', 'waits', 
 // Where a tile says its time, for a shot the read gives no time for.
 const NO_TIME = 'No time';
 const ASKED_BACK = 'Gone, asked back';
-// A shot the read places in the film: both of its times, the end not before the start.
-const timedShot = (x) => num(x?.film_in_s) != null && num(x?.film_out_s) != null && x.film_out_s >= x.film_in_s;
-// What the engine gives in place of a line or a reason it keeps back until the owner picks
-// (src/reasons.mjs HIDDEN): not the version's or the shot's words. Where one is kept back the
-// page says so, pale, in the film screen's words for it (chapters.js); "No reason recorded" is
-// said only where there truly is none.
-const KEPT_BACK = 'Hidden until picked';
-const told = (s) => { const t = plain(s); return t === HIDDEN ? null : t; };
-const keptBack = (s) => plain(s) === HIDDEN;
 // The daemon's words for a still it cannot give because cut0 does not hold the clip (the top line
 // counts such shots in those words), and what the page says of one such shot: in its picture's
 // name and where its reason stands, or as its Clip fact.
@@ -263,11 +238,12 @@ const canPlay = (row) => !!ready(row) || (!!row?.v?.preview?.id && !!row.v.previ
 // Opens the storyboard of a version over the board: `version` names it by its branch or its id;
 // `part` by its part, what the part plays (none: the version in the film of the first part that
 // has one). `story` is the film screen's read
-// when it has one; else the story is read here. `titleOf`: a lane's task name, as the film knows it.
-export async function openShots({ api, project, title, version = null, part = null, story = null, titleOf = () => null, closed = () => {} } = {}) {
+// when it has one; else the story is read here. `titleOf`: a lane's task name, as the film knows it. `shot`: the
+// number the shots read gives the shot to have in hand once they are read (the one on screen on the Film page).
+export async function openShots({ api, project, title, version = null, part = null, shot = null, story = null, titleOf = () => null, closed = () => {} } = {}) {
   if (R || !api || !project) return;
   R = {
-    api, project, title, titleOf, closed, film: null, extras: new Map(), parts: [], open: null, unfolded: null, key: null,
+    api, project, title, titleOf, closed, film: null, extras: new Map(), parts: [], open: null, unfolded: null, key: null, atShot: shot,
     // Whether the gone shots of the version in hand all stand in the grid, more than one row of them.
     goneOpen: false,
     // Each version's shots by its ask: null while asked, false when the read refuses, else the list.
@@ -406,25 +382,14 @@ function readShots(ask) {
   const n = (me.asked.get(ask) ?? 0) + 1;
   me.asked.set(ask, n);
   return me.api.read(`/api/board/shots?${ask}`).then((s) => {
-    const all = (Array.isArray(s?.shots) ? s.shots : []).filter((x) => x && typeof x === 'object');
-    const timed = all.filter(timedShot).sort((a, b) => a.film_in_s - b.film_in_s || (num(a.index) ?? 0) - (num(b.index) ?? 0));
-    const list = [...timed, ...all.filter((x) => !timedShot(x))];
-    const total = num(s?.total_shots) ?? list.length;
-    const dur = num(s?.duration_s) ?? (timed.length < list.length ? null : timed.length ? timed.at(-1).film_out_s - timed[0].film_in_s : 0);
-    const fine = timed.some((x, i) => i && time(x.film_in_s) === time(timed[i - 1].film_in_s));
-    // One frame of the version in seconds, when the read gives its rate: two lengths no further
-    // apart are the same length, as the engine reads two ranges (changes.mjs).
-    const frame = num(s?.fps) > 0 ? 1 / s.fps : 0;
-    // Where the version's first shot stands in its part and how far into the part its movie
-    // begins, when the read says (a version picked up from a work folder, placed by its frames).
-    const start = num(s?.start_s);
+    const read = shotsRead(s);
     // What it breaks of what he keeps, on a version cut0 keeps under an id of its own: the gone
     // shots with the kept ones first, the kept ones it cuts short, the locked part it changes.
     const since = sinceOf(s);
     const gone = goneOf(since?.removed ?? [], s?.keeps?.broken, since?.before.keys ?? [], likedOf);
     const more = gone.length - (since?.removed.length ?? 0);
     const counts = since ? { ...since.counts, gone: since.counts.gone + more } : { gone: more, new: 0, changed: 0 };
-    return { list, total: Math.max(total, list.length), dur, fine, frame, start, from: num(s?.preview_from_s) ?? 0, since, gone, counts, techniques: s?.techniques_changed ?? null, shorter: shorterOf(s?.keeps?.broken), lock: lockBroken(s?.keeps) };
+    return { ...read, since, gone, counts, shorter: shorterOf(s?.keeps?.broken), lock: lockBroken(s?.keeps) };
   }, () => me.reads.get(ask) || false).then((x) => {
     if (R !== me || me.asked.get(ask) !== n) return;
     const mine = here()?.ask === ask;
@@ -435,6 +400,10 @@ function readShots(ask) {
       me.chosen = Math.min(me.chosen, x.list.length - 1);
       if (g) me.goneAt = x.gone.findIndex((y) => y.clip === g.clip && y.shot === g.shot && y.source_in_s === g.source_in_s);
     }
+    // The shot it was opened at, the first time the version's shots are there.
+    const at = mine && x && me.atShot != null ? x.list.findIndex((s) => s.index === me.atShot) : -1;
+    if (mine && x) me.atShot = null;
+    if (at >= 0) { draw(); choose(at); return; }
     draw();
   });
 }
@@ -586,46 +555,10 @@ function stopMovie() {
   cancelAnimationFrame(R.raf);
   R.movie = null;
 }
-// Where the movie starts in the film, as the page guesses it where the read does not say: the
-// start of its part. A version's shots may begin some seconds into it and end some seconds before
-// it does.
-// A version picked up from a work folder times its shots from its own start, not the film's: when
-// the first shot starts before the part does, the movie starts at 0.
-const base = () => {
-  const at = here()?.node.in ?? 0;
-  const first = shotsHere().find(timedShot)?.film_in_s;
-  return first != null && first < at - 0.05 ? 0 : at;
-};
-// Where a shot is in the version's movie, from the movie's start: its start and its end in
-// seconds, or null where that is not known (a shot with no time).
-// For a version picked up from a work folder the engine says it (follower.mjs shots): on each shot
-// movie_in_s and movie_out_s, when its file's frames place the shots; and on the read start_s,
-// where the version's first shot stands in its part, and preview_from_s, how far into the part its
-// movie begins, from which a shot's place follows where the shot itself does not carry it. The
-// page's own guess (base) only where the read gives none of these.
-function inMovie(s) {
-  const [a, b] = [num(s?.movie_in_s), num(s?.movie_out_s)];
-  // A movie cut0 made of a version from a folder (it has a request) is its shots end to end, those cut0 has
-  // no clip of left out: the file's movie times are of another movie, the one saved beside it.
-  if (here()?.v.preview?.ask && (a != null || readOf(here())?.start != null)) {
-    const held = (x) => timedShot(x) && !x.missing && !x.unusable;
-    if (!held(s)) return null;
-    const list = shotsHere();
-    const from = list.slice(0, list.indexOf(s)).filter(held).reduce((n, x) => n + x.film_out_s - x.film_in_s, 0);
-    return [from, from + s.film_out_s - s.film_in_s];
-  }
-  if (a != null && b != null && b >= a) return [a, b];
-  if (!timedShot(s)) return null;
-  const read = readOf(here());
-  const by = read?.start != null ? read.start - read.from : -base();
-  return [s.film_in_s + by, s.film_out_s + by];
-}
-// The shot on screen at a time in the movie; -1 where no shot is listed (before the first, after
-// the last, between two). A shot with no time is never the one on screen: where it is in the
-// movie is not known.
-function shotAt(t) {
-  return shotsHere().findIndex((s) => { const m = inMovie(s); return !!m && t >= m[0] - 1e-6 && t < m[1] - 1e-6; });
-}
+// Where a shot is in the version's movie, and the shot on screen at a time of it (shot-at.js).
+const movieOf = () => ({ read: readOf(here()), made: !!here()?.v.preview?.ask, at: here()?.node.in ?? 0 });
+const inMovie = (s) => placeIn(s, movieOf());
+const shotAt = (t) => shotIn(t, movieOf());
 function seek(el, i, from = startOf(i)) {
   if (Math.abs(el.currentTime - from) > 0.0005) el.currentTime = from;
 }
@@ -748,24 +681,6 @@ const nameOfBranch = (b) => {
   const at = b && readOf(here())?.since?.before;
   return rowOfBranch(b)?.name ?? (at && at.keys.includes(b) ? at.name : null);
 };
-// The techniques of a shot, as rows: those cut0 found first, the most telling before the others, two at
-// most, each by its name and then what it does there in one line, with how the version before had it where
-// that differs; one the version before had and this one has not says so. Then the one its agent names, as
-// the agent's word, unless cut0 found that very one.
-const TECHNIQUES = 2;
-function techniquesOf(read, s) {
-  const { changes = [] } = read.techniques ?? {};
-  const words = (label, line) => [{ text: label, name: true }, ` ${plain(line)}`];
-  const here = changes.filter((x) => x.shot === s.index);
-  const found = Array.isArray(s.techniques) ? s.techniques : [];
-  const rows = [
-    ...found.map((t) => words(t.label, here.find((x) => x.concept === t.concept)?.line ?? t.line)),
-    ...here.filter((x) => !x.now).map((x) => words(`No ${x.label} now`, x.line)),
-  ].slice(0, TECHNIQUES).map((t, i) => [i ? 'Also' : 'Technique', t, i ? 'also' : 'technique']);
-  const word = said(s.method)?.replace(/\.$/, '');
-  if (word && !found.some((t) => t.label.toLowerCase() === word.toLowerCase())) rows.push([rows.length ? 'Also' : 'Technique', `${word}, its agent says`, 'agent-technique']);
-  return rows;
-}
 const keptRecord = (id) => R.keeps.kept.find((c) => c.id === id) ?? null;
 // When he kept a shot this version lost or cut short; and that the version changed since, when it is
 // the one he kept the shot from.

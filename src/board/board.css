@@ -126,6 +126,10 @@ p { margin: 0; }
 :is(.place-button, .play-button):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* On a picture, at its lower left inside it. */
 .picture-play { position: absolute; left: var(--gap); bottom: var(--gap); display: inline-flex; align-items: center; justify-content: center; margin: 0; }
+/* Two on one picture (film-player.js): side by side from its lower left, a row apart. */
+.picture-acts { position: absolute; left: var(--gap); bottom: var(--gap); display: flex; gap: var(--row); pointer-events: none; }
+.picture-acts > .picture-play { position: static; }
+.picture-acts > [hidden] { display: none; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
 .frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }

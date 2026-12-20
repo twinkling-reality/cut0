@@ -11,7 +11,9 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf, still } from './canvas.js';
-import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready, playsAsk, shotNow } from './chapters.js';
+import { shotsRead, shotAt } from './shot-at.js';
+import { clipLabels } from './clips.js';
 import { canChange } from './asking.js';
 import { answersOf } from './question.js';
 import { shortName } from './version-words.js';
@@ -75,7 +77,7 @@ const nothingYet = () => ({
   against: new Map(),
   // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
   // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
-  chap: { chosen: 0, open: false, keys: false, about: false, older: false, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
+  chap: { chosen: 0, open: false, keys: false, about: false, older: false, pick: 0, answer: 0, focus: 'film', why: false, play: null, reads: new Map(), want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
   // The board's posts in this project by id, the pages cut0 may listen to once he says yes (the
   // stream's waiting state), all that waits in its one order, and what he has answered that the reads
   // do not say yet.
@@ -789,10 +791,53 @@ function stopChapterPlay() {
   const p = st.chap.play;
   drop(st.chap.film?.next);
   st.chap.film = null;
+  st.chap.reads = new Map();
+  cancelAnimationFrame(following);
   if (!p) return;
   p.el?.pause();
   p.el?.remove();
   st.chap.play = null;
+}
+// What plays is read as the Shots page reads it (shot-at.js shotsRead), once when it starts and kept while anything
+// plays: its shots, and where each is in its movie (`at`, where its part starts in the film; `made`, a movie cut0
+// makes on request). The names of their clips are asked for with it.
+function playsShots(ask, node, pv) {
+  if (!ask || !node) return null;
+  if (!st.chap.reads.has(ask)) {
+    const reads = st.chap.reads;
+    reads.set(ask, null);
+    api.read(`/api/board/shots?${ask}`).then(shotsRead, () => false).then((r) => {
+      if (reads !== st.chap.reads) return;
+      reads.set(ask, r);
+      if (r) labelsOf().want(r.list.map((s) => s.clip));
+      draw();
+    });
+  }
+  return { ask, at: node.in ?? 0, made: !!pv?.ask };
+}
+function labelsOf() {
+  if (st.labels?.project !== st.project) st.labels = Object.assign(clipLabels({ api, project: st.project, changed: () => { if (st.chap.play) draw(); } }), { project: st.project });
+  return st.labels;
+}
+// The shot on screen, as the movie goes: the place beside the player is drawn again when it changes.
+let following = 0;
+function follow() {
+  cancelAnimationFrame(following);
+  const step = () => {
+    const p = st.chap.play;
+    if (!p) return;
+    const read = p.shots ? st.chap.reads.get(p.shots.ask) : null;
+    const i = read && p.el ? shotAt(p.el.currentTime, { read, ...p.shots }) : -1;
+    if (i !== (p.shot ?? -1)) { p.shot = i; draw(); }
+    following = requestAnimationFrame(step);
+  };
+  following = requestAnimationFrame(step);
+}
+// Shots on the player, and Return while it plays: the Shots page, at the shot on screen of what plays.
+function shotsNow() {
+  const q = new URLSearchParams(st.chap.play.shots.ask);
+  const n = shotNow(st);
+  goView('shots', { ...(q.get('version') ? { version: q.get('version') } : { part: q.get('part') }), shot: n ? n.s.index ?? null : null });
 }
 function movieOf(pv) {
   const el = document.createElement('video');
@@ -816,16 +861,17 @@ function playChapter() {
   const ch = chosenOf(st);
   if (!ch?.playable) return;
   if (st.chap.play) return pauseOrGo();
-  playPreview(ch.preview, ch.key);
+  playPreview(ch.preview, ch.key, ch.thing || ch.done || ch.ofHeld ? null : { ask: shotsAsk(st, ch), node: ch.part?.node });
 }
-// What plays, large; one still to be made is asked for, and plays once it is.
-function playPreview(pv, key) {
+// What plays, large; one still to be made is asked for, and plays once it is. `of`: its shots read and its part.
+function playPreview(pv, key, of = null) {
   if (pv.status !== 'ready' || !pv.url) { st.chap.want = pv.id; later.delete(pv.id); askPreviews(); draw(); return; }
   st.chap.want = null;
   const el = movieOf(pv);
   el.addEventListener('ended', () => { if (st.chap.play?.el === el) { stopChapterPlay(); draw(); } });
-  st.chap.play = { key, el, preview: pv.id, paused: false };
+  st.chap.play = { key, el, preview: pv.id, paused: false, shots: playsShots(of?.ask, of?.node, pv) };
   go(el);
+  follow();
   draw();
 }
 // The Play on a part's card: what the part plays, with nothing opened, the card in hand once it ends.
@@ -834,7 +880,7 @@ on.playPart = (i) => {
   const pv = p && partPlays(p.node);
   if (!pv) return;
   goTo({ chosen: i, open: false, keys: true });
-  playPreview(pv, `part:${p.id}`);
+  playPreview(pv, `part:${p.id}`, { ask: playsAsk(st, p), node: p.node });
 };
 // Play film: the parts in the film's order, each as its card plays it, one after the other in the one player. The next
 // is loaded while one plays. One with nothing to play is passed over and named; those still to be made are asked for at
@@ -874,8 +920,10 @@ function filmTo(k, d, from = 0) {
   f.next = null;
   el.addEventListener('ended', () => { if (st.chap.play?.el === el) filmTo(filmPlays(st).findIndex((y) => y.id === x.id) + 1, 1); });
   if (from > 0) el.currentTime = from;
-  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false };
+  const part = st.row.parts.find((p) => p.id === x.id);
+  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false, shots: part ? playsShots(playsAsk(st, part), part.node, x.preview) : null };
   go(el);
+  follow();
   draw();
   filmNext();
 }
@@ -917,6 +965,8 @@ function chapterDo(id) {
   if (st.chap.about && (id === 'undo' || films.key(id))) return;
   if (id === 'undo') return takeOut();
   if (firstMinute() && id === 'escape') { if (st.chosen) return leaveChosen(); if (st.from) return leaveNew(); goTo({}); draw(); return; }
+  // Return while a part plays, its shot on screen beside it: the Shots page at that shot.
+  if (id === 'shots' && st.chap.play?.shots && !chosenOf(st)?.thing && !chosenOf(st)?.done) return shotsNow();
   if (st.chap.film) return filmDo(id);
   const ch = chosenOf(st);
   if (!ch) return;

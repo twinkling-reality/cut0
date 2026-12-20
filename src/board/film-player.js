@@ -35,10 +35,15 @@ export function drawPlayer(top, play, { box, shape, words, film = null, from, st
   Object.assign(picture.style, { left: `${PLAYER.inset}px`, top: `${PLAYER.strip}px`, width: `${at.pw}px`, height: `${at.ph}px`, backgroundImage: still ? `url("${still}")` : '' });
   fill(strip, [h('span', { class: 'player-part', text: words.part }), h('span', { class: 'player-does', text: words.does ?? '' }), h('span', { class: 'card-end', text: words.end ?? '' })]);
   // The next part's movie, while the film plays, stands under this one with its first picture ready. Over it the page's
-  // Play, which stands it still and goes on as Space does.
-  el._play ??= h('button', { class: 'play-button picture-play', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); press('play'); } });
-  el._play.textContent = play.paused ? 'Play' : 'Pause';
-  const kids = [video, play.next, video && el._play].filter(Boolean);
+  // Play, which stands it still and goes on as Space does; beside it, where what plays has its shots read, Shots, which
+  // opens the Shots page at the shot on screen as Return does.
+  const button = (id) => h('button', { class: 'play-button picture-play', type: 'button', 'data-command': id, onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); press(id); } });
+  el._acts ??= h('span', { class: 'picture-acts' }, button('play'), button('shots'));
+  const [pause, shots] = el._acts.children;
+  pause.textContent = play.paused ? 'Play' : 'Pause';
+  shots.textContent = 'Shots';
+  shots.hidden = !play.shots;
+  const kids = [video, play.next, video && el._acts].filter(Boolean);
   if (kids.length !== picture.children.length || kids.some((k, i) => picture.children[i] !== k)) {
     const put = !!video && video.parentNode !== picture;
     picture.replaceChildren(...kids);
