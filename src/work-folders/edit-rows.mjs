@@ -80,6 +80,7 @@ function rowsOf(table, cols) {
       ...cells, kind, names, lane: track ? Number(track[2]) : numberOf(at(r, o.lane)) ?? 0,
       from: time(cols.src.in), to: time(cols.src.out), lasts: time(cols.src.len), at: time(cols.rec.in), till: time(cols.rec.out), runs: time(cols.rec.len),
       speed: percent(at(r, o.speed)), scale: percent(at(r, o.scale)), opacity: percent(at(r, o.opacity)), trans: at(r, o.trans_out) || null, peak: time(o.peak === undefined ? null : { i: o.peak, unit: null }),
+      fades: [o.fade_in, o.fade_out].map((i) => timeOf(at(r, i), ['f', 'frames'].includes(table.header[i]?.toLowerCase().split(/[^a-z]+/).at(-1)) ? 'f' : null)),
       moved: [o.pos_x, o.pos_y].some((i) => Math.abs(numberOf(at(r, i)) ?? 0) > 0), cropped: (o.crop ?? []).some((i) => Math.abs(numberOf(at(r, i)) ?? 0) > 0),
     };
   });
@@ -180,23 +181,28 @@ function seen(pics, near) {
     corner,
   };
 }
+// A fade in seconds: a whole number that does not say what it counts is taken as seconds, so that no soft end
+// passes for a hard one.
+const lasting = (t, fps) => (t?.n > 0 ? round6(t.unit === 'f' ? t.n / fps : t.n) : 0);
 // Where each shot's own sound starts and ends in its clip: from the sound rows of the same clip that run with
+// its picture. Of a shot that is split, the pieces share it. With the seconds it fades there, where the list says so.
 function soundsOf(shots, sounds, fps, near) {
   if (!sounds.length || !fps) return;
   const at = (r) => r.in - r.a / fps;
   for (const [i, s] of shots.entries()) {
     if (s.a === null || s.in === null || (s.speed ?? 100) !== 100) continue;
     let [from, to] = [null, null];
+    let [up, down] = [0, 0];
     for (const x of sounds) {
       if (x.name !== s.name || x.a === null || x.in === null || (x.speed ?? 100) !== 100 || x.b < s.a - near || x.a > s.b + near || Math.abs(at(x) - at(s)) > 1.5 / fps) continue;
-      from = from === null ? x.in : Math.min(from, x.in);
-      to = to === null ? x.out : Math.max(to, x.out);
+      if (from === null || x.in < from) { from = x.in; up = lasting(x.fades?.[0], fps); }
+      if (to === null || x.out > to) { to = x.out; down = lasting(x.fades?.[1], fps); }
     }
     if (from === null) continue;
     const next = shots.slice(i + 1).find((x) => x.of && x.of === s.of);
     if (s.of && shots.slice(0, i).some((x) => x.of === s.of)) from = Math.max(from, s.in);
     if (next) to = Math.min(to, next.in);
-    if (to > from && from < s.out && to > s.in) Object.assign(s, { sound_in: round6(from), sound_out: round6(to) });
+    if (to > from && from < s.out && to > s.in) Object.assign(s, { sound_in: round6(from), sound_out: round6(to), ...(up ? { sound_fade_in: up } : {}), ...(down ? { sound_fade_out: down } : {}) });
   }
 }
 
@@ -282,7 +288,7 @@ export function readRows(rows, { named = {}, ctx = {}, fps = null, proof = false
       ...(times && peak >= r.in && peak <= r.out ? { peak } : {}), ...(whole ? { rec: [Math.round(r.a), Math.round(r.b)] } : {}),
       ...(r.row ? { row: r.row } : {}), ...Object.fromEntries(['what', 'why', 'method', 'join'].filter((k) => r[k] && !(k === 'why' && isForm(r[k]))).map((k) => [k, r[k]])),
       ...(trans ? { transition_out: trans } : {}), ...(r.scale > 0 ? { scale: r.scale } : {}), ...(r.speed !== null ? { speed: r.speed } : {}),
-      ...(times && r.sound_in !== undefined ? { sound_in: r.sound_in, sound_out: r.sound_out } : {}),
+      ...(times && r.sound_in !== undefined ? Object.fromEntries(['sound_in', 'sound_out', 'sound_fade_in', 'sound_fade_out'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) : {}),
     };
   });
   const secs = (t) => round6(set.inFrames ? t / rate : t);

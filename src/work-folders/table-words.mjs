@@ -66,6 +66,8 @@ const OTHERS = {
   speed: [['speed'], ['retime'], ['speed', 'percent'], ['speed', 'pct']],
   scale: [['scale'], ['zoom'], ['scale', 'percent'], ['scale', 'pct']],
   opacity: [['opacity']],
+  fade_in: [['fade', 'in'], ['fade', 'in', 's'], ['fade', 'in', 'f'], ['fade', 'in', 'frames']],
+  fade_out: [['fade', 'out'], ['fade', 'out', 's'], ['fade', 'out', 'f'], ['fade', 'out', 'frames']],
   pos_x: [['pos', 'x'], ['position', 'x'], ['x']], pos_y: [['pos', 'y'], ['position', 'y'], ['y']],
   crop: [['crop'], ['crop', 'l'], ['crop', 'r'], ['crop', 't'], ['crop', 'b'], ['crop', 'left'], ['crop', 'right'], ['crop', 'top'], ['crop', 'bottom']],
   peak: [['peak'], ['peak', 's']],

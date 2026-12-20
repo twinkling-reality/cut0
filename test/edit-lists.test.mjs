@@ -35,6 +35,19 @@ test('a table of pictures, sounds and titles gives its shots, its titles and its
   assert.deepEqual(edit.titles.map((t) => [t.from_s, t.to_s, t.what]), [[0.5, 2.5, 'By the sea']]);
 });
 
+test('a sound row says where the sound of a shot is cut, and how long it fades there', () => {
+  const faded = wide(SEA).split('\n');
+  const head = faded[0].split('\t');
+  const first = faded.findIndex((l) => l.startsWith('snd'));
+  const cells = faded[first].split('\t');
+  cells[head.indexOf('fade_in')] = '0.020';
+  cells[head.indexOf('fade_out')] = '0.250';
+  faded[first] = cells.join('\t');
+  const [one, two] = read(faded.join('\n')).edit.shots;
+  assert.deepEqual([one.sound_in, one.sound_out, one.sound_fade_in, one.sound_fade_out], [one.in, one.out, 0.02, 0.25]);
+  assert.deepEqual([two.sound_in, two.sound_fade_in, two.sound_fade_out], [two.in, undefined, undefined]);
+});
+
 test('a table with other words (clip, in, out, start, duration) is read the same', () => {
   const { edit } = read(short(SEA));
   assert.deepEqual(tell(edit.shots), cutOf(SEA));
