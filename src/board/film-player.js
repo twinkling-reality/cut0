@@ -16,17 +16,18 @@ export function playerAt(box, a) {
 
 // `play`: app.js st.chap.play ({ key, el, paused, next }), null when nothing does; `el` null while what plays is being
 // made, `next` the movie of the part after it in the film.
-// `words`: { part, does, end }. `film`: while the whole film plays, where this part begins in it, its length, and `go`
-// to a place in it; the foot is then the film's. `from`: the card it grows out of, in the window; `still`: the picture
-// that stands until the film does. `shots`: what plays has shots read for it, which Shots opens at.
-export function drawPlayer(top, play, { box, shape, words, film = null, from, still, press, shots: withShots = false }) {
+// `words`: { part, does, end }. `film`: while the whole film plays, where this part begins in it and its length; the foot
+// is then the film's. `from`: the card it grows out of, in the window; `still`: the picture that stands until the film
+// does. `scrub`: begin, to and end of a press or a drag on the line (app.js on.scrub). `shots`: what plays has shots read
+// for it, which Shots opens at.
+export function drawPlayer(top, play, { box, shape, words, film = null, from, still, press, scrub = null, shots: withShots = false }) {
   let el = top.querySelector(':scope > .film-player');
   if (!play) { el?.remove(); return null; }
   const { el: video } = play;
   const fresh = !el;
   if (fresh) {
     el = h('section', { class: 'film-player' }, h('header', { class: 'player-strip' }), h('div', { class: 'player-picture' }),
-      h('footer', { class: 'player-foot' }, h('span', { class: 'player-now' }), h('button', { class: 'player-line', type: 'button', 'aria-label': 'Go to a place in it' }, h('i', {})), h('span', { class: 'player-long' })));
+      h('footer', { class: 'player-foot' }, h('span', { class: 'player-now' }), h('button', { class: 'player-line', type: 'button', 'aria-label': 'Go to a place in it' }, h('i', {}), h('b', {})), h('span', { class: 'player-long' })));
     top.append(el);
   }
   const [strip, picture, foot] = el.children;
@@ -48,24 +49,41 @@ export function drawPlayer(top, play, { box, shape, words, film = null, from, st
     const put = !!video && video.parentNode !== picture;
     picture.replaceChildren(...kids);
     // Put into the page it stops of itself; it goes on unless he stopped it.
-    if (put && !play.paused) video.play().catch(() => {});
+    if (put && !play.paused && !play.held) video.play().catch(() => {});
   }
   picture.onclick = () => press('play');
   const [now, line, long] = foot.children;
-  const tick = () => {
-    const d = film ? film.long : video?.duration;
-    const known = Number.isFinite(d) && d > 0;
-    const t = (film?.at ?? 0) + (video?.currentTime ?? 0);
+  const length = () => { const d = film ? film.long : video?.duration; return Number.isFinite(d) && d > 0 ? d : null; };
+  // The place on the line, its handle there, and the clock: what plays, or while a drag lasts where the pointer is.
+  const show = (t) => {
+    const d = length();
+    const share = d ? Math.min(1, Math.max(0, t / d)) : 0;
     now.textContent = clock(t);
-    long.textContent = known ? clock(d) : '';
-    line.firstChild.style.transform = `scaleX(${known ? Math.min(1, t / d) : 0})`;
+    long.textContent = d ? clock(d) : '';
+    line.firstChild.style.transform = `scaleX(${share})`;
+    line.lastChild.style.left = `${share * 100}%`;
   };
+  const tick = () => { if (!line.classList.contains('dragging')) show((film?.at ?? 0) + (video?.currentTime ?? 0)); };
   if (video) video.ontimeupdate = tick;
-  line.onclick = (ev) => {
-    const r = line.getBoundingClientRect();
-    const share = r.width ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : NaN;
-    if (film && Number.isFinite(share)) film.go(share * film.long);
-    else if (video && Number.isFinite(video.duration) && r.width) { video.currentTime = share * video.duration; tick(); }
+  // A press goes to its place, and a drag goes on following the pointer wherever it goes until it is let go (`scrub`,
+  // app.js), never standing the movie still or going on as a press on the picture does.
+  line.onpointerdown = (ev) => {
+    const d = length();
+    if (ev.button !== 0 || !d || !scrub) return;
+    ev.preventDefault();
+    line.setPointerCapture(ev.pointerId);
+    const at = (e) => { const r = line.getBoundingClientRect(); return r.width ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * d : 0; };
+    let t = at(ev);
+    line.classList.add('dragging');
+    scrub.begin();
+    scrub.to(t);
+    show(t);
+    line.onpointermove = (e) => { t = at(e); show(t); scrub.to(t); };
+    line.onpointerup = line.onpointercancel = () => {
+      line.onpointermove = line.onpointerup = line.onpointercancel = null;
+      line.classList.remove('dragging');
+      scrub.end(t);
+    };
   };
   tick();
   if (fresh && from && !calmNow()) el.animate([{ transform: `translate(${from.x - at.x}px, ${from.y - at.y}px) scale(${from.w / at.w})`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: MOVE.open, easing: OUT });

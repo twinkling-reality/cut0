@@ -690,8 +690,8 @@ function playerOf(top, st, ch, on, r, aside = false) {
     : st.chap.play?.waits ? 'Plays once it is made' : `${k + 1} of ${film.length}`;
   return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : aside ? nowWide() + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
     words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
-    film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length, go: (s) => on.filmAt?.(s) },
-    from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id), shots: hasShots(st) });
+    film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length },
+    from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id), scrub: on.scrub, shots: hasShots(st) });
 }
 // The part a saying falls in: 'film' for the whole of it.
 const placedIn = (st) => (x) => (x.part === 'film' ? 'film' : x.post ? (st.posts?.has(x.post) ? partOf(st.film, st.row.parts ?? [], st.posts.get(x.post).at) ?? 'film' : null) : partOf(st.film, st.row.parts ?? [], x.part));

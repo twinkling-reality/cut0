@@ -892,7 +892,7 @@ function playPreview(pv, key, of = null) {
   if (pv.status !== 'ready' || !pv.url) { st.chap.want = pv.id; later.delete(pv.id); askPreviews(); draw(); return; }
   st.chap.want = null;
   const el = movieOf(pv);
-  el.addEventListener('ended', () => { if (st.chap.play?.el === el) { stopChapterPlay(); draw(); } });
+  el.addEventListener('ended', () => { if (st.chap.play?.el === el && !st.chap.play.held) { stopChapterPlay(); draw(); } });
   st.chap.play = { key, el, preview: pv.id, paused: false, shots: playsShots(of?.ask, of?.node, pv, of?.version) };
   go(el);
   follow();
@@ -918,8 +918,9 @@ on.playFilm = () => {
   askPreviews();
   filmTo(0, 1);
 };
-// To the part at `k` of the film, or the next in the way `d` that has something to play, `from` seconds into it.
-function filmTo(k, d, from = 0) {
+// To the part at `k` of the film, or the next in the way `d` that has something to play, `from` seconds into it; `held`:
+// standing still there while a drag on the line lasts.
+function filmTo(k, d, from = 0, held = false) {
   const f = st.chap.film;
   const list = filmPlays(st);
   const passed = [];
@@ -934,7 +935,7 @@ function filmTo(k, d, from = 0) {
   was?.remove();
   if (!ready(x.preview)) {
     st.chap.want = x.preview.id;
-    st.chap.play = { key: `part:${x.id}`, el: null, preview: x.preview.id, paused: false, waits: true };
+    st.chap.play = { key: `part:${x.id}`, el: null, preview: x.preview.id, paused: false, waits: true, held };
     askPreviews();
     draw();
     return;
@@ -942,11 +943,11 @@ function filmTo(k, d, from = 0) {
   st.chap.want = null;
   const el = f.next?.id === x.id ? f.next.el : (drop(f.next), movieOf(x.preview));
   f.next = null;
-  el.addEventListener('ended', () => { if (st.chap.play?.el === el) filmTo(filmPlays(st).findIndex((y) => y.id === x.id) + 1, 1); });
+  el.addEventListener('ended', () => { if (st.chap.play?.el === el && !st.chap.play.held) filmTo(filmPlays(st).findIndex((y) => y.id === x.id) + 1, 1); });
   if (from > 0) el.currentTime = from;
   const part = st.row.parts.find((p) => p.id === x.id);
-  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false, shots: part ? playsShots(playsOf(st, part).ask, part.node, x.preview, playsOf(st, part).version) : null };
-  go(el);
+  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false, shots: part ? playsShots(playsOf(st, part).ask, part.node, x.preview, playsOf(st, part).version) : null, held };
+  if (!held) go(el);
   follow();
   draw();
   filmNext();
@@ -961,15 +962,54 @@ function filmNext() {
   st.chap.play.next = f.next.el;
   draw();
 }
-// A place in the whole film, as a press on the player's line gives it.
-on.filmAt = (s) => {
-  if (!st.chap.film) return;
-  const list = filmPlays(st);
-  const k = list.findLastIndex((x) => x.preview && x.at <= s);
-  if (k < 0) return;
-  if (list[k].id === st.chap.film.id && st.chap.play?.el) { st.chap.play.el.currentTime = s - list[k].at; return; }
-  filmTo(k, 1, s - list[k].at);
+// A press or a drag on the player's line (film-player.js), at `s` seconds of the line: of the whole film while it plays,
+// else of what plays. While it lasts what plays is held still; the picture goes to the place at most once a frame, by
+// fastSeek where there is one; let go, it goes there exactly and plays on if it played before the press. During Play
+// film a place in another part puts that part's movie in once, as the pointer comes into it, held at that place.
+let scrubbing = null;
+on.scrub = {
+  begin() {
+    const p = st.chap.play;
+    if (!p) return;
+    scrubbing = { was: !p.paused, want: null, raf: 0 };
+    p.held = true;
+    p.el?.pause();
+  },
+  to(s) {
+    if (!scrubbing) return;
+    scrubbing.want = s;
+    scrubbing.raf ||= requestAnimationFrame(() => { if (scrubbing) { scrubbing.raf = 0; scrubTo(scrubbing.want, false); } });
+  },
+  end(s) {
+    if (!scrubbing) return;
+    cancelAnimationFrame(scrubbing.raf);
+    scrubTo(s, true);
+    const { was } = scrubbing;
+    scrubbing = null;
+    const p = st.chap.play;
+    if (!p) return;
+    p.held = false;
+    p.paused = !was;
+    if (was && p.el) go(p.el);
+    draw();
+  },
 };
+function scrubTo(s, exact) {
+  const p = st.chap.play;
+  if (!p) return;
+  if (st.chap.film) {
+    const list = filmPlays(st);
+    const k = list.findLastIndex((x) => x.preview && x.at <= s);
+    if (k < 0) return;
+    if (list[k].id !== st.chap.film.id) { filmTo(k, 1, s - list[k].at, true); return; }
+    s -= list[k].at;
+  }
+  const el = p.el;
+  if (!el) return;
+  const t = Math.max(0, Number.isFinite(el.duration) ? Math.min(s, el.duration - 0.04) : s);
+  if (!exact && el.fastSeek) el.fastSeek(t);
+  else if (Math.abs(el.currentTime - t) > 0.001) el.currentTime = t;
+}
 // The keys while the film plays: Space stands still and goes on, Left and Right go to the part before and after, Esc ends
 // it on the part that played.
 function filmDo(id) {
