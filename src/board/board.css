@@ -86,8 +86,11 @@ p { margin: 0; }
 /* The left of the top line: the film's name, and a view's count beside it, which gives way whole
    (wraps out of sight) when the row of views needs the room. The name is cut, with its three dots,
    only where nothing else is left to give: the one button is never pushed out of the window. */
-.frame-line-left { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); height: 22px; min-width: 0; overflow: hidden; }
+.frame-line-left { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; column-gap: var(--gap); row-gap: 48px; height: 22px; min-width: 0; overflow: clip; overflow-clip-margin: 24px; }
 .frame-line-left > * { flex: none; line-height: 22px; max-width: 100%; }
+/* A button taller than the line keeps the line's height, and draws whole with its shadow over the 24 px the line
+   shows past its edges; what wraps lands farther down than that, out of sight. */
+.frame-line-left > .play-button { margin: -3px 0; }
 .frame-line-left :is(.frame-title, .film-name > span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .film-name > i { flex: none; }
 .frame-title { margin: 0; font-size: var(--text-size); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }

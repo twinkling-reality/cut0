@@ -77,11 +77,11 @@ let named = (title) => h('span', { class: 'frame-title', text: title });
 export function setName(f) { named = f; }
 export const filmTitle = (title) => named(title ?? '');
 
-// The top line on `el`: on the left what is shown, the film's name first, and `act`, a button after it that never
-// gives way; on the right the row of views (none on the page without a session) and the one button.
-export function frameLine(el, fr, left, door = null, act = null) {
+// The top line on `el`: on the left what is shown, the film's name first; on the right the row of
+// views (none on the page without a session) and the one button.
+export function frameLine(el, fr, left, door = null) {
   el.classList.add('frame-line');
-  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), act, door, corner()]);
+  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), door, corner()]);
   Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
   return el;
 }
