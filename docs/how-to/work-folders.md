@@ -55,7 +55,7 @@ switched from the board.
 
 Under a followed folder, to a depth of 6 folders, skipping names that start with a dot,
 `node_modules`, links, and files over 2 MB. Only what a version is made of counts: up to 20,000 `.json`
-files, 20,000 preview movies and 20,000 folders. Frames, sheets and other files are passed over, however
+files, 20,000 edit lists, 20,000 preview movies and 20,000 folders. Frames, sheets and other files are passed over, however
 many there are. Past one of these numbers the newest files are looked at, and `problems` says so. A
 folder is listed again when something in it came, went or was renamed, and every five minutes; a file
 written in the last day is looked at on every look, the others in turns. cut0 looks for:
@@ -65,6 +65,9 @@ written in the last day is looked at on every look, the others in turns. cut0 lo
 - **Its preview** is a movie with the same name plus `-preview` anywhere under the folder
   (`opening-v2.json` and `renders/opening-v2-preview.mp4`), or the movie the file names in
   `"preview"`, when that is a file inside the folder.
+
+- **An edit list** is a table (`.tsv` or `.csv`) with one row to a shot, in whatever words the agent
+  gives its columns ([Edit lists and whole films](#edit-lists-and-whole-films)).
 
 Every other file is ignored.
 
@@ -185,6 +188,44 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
 `left_out` on the board read, as is any value named above that cannot be read (`fps`,
 `shots.rec`, `shots.scale`, `titles` and so on). They are never given a meaning.
 
+## Edit lists and whole films
+
+An agent does not need to know the version file. A table is read as a version when its columns name a
+clip, a start and an end or a length, by the words of its header: `clip,in,out,reason` is as good as
+`media src_in src_out rec_in rec_out note`. Times may be seconds, frames or timecode; the frame rate is
+worked out from the table itself where it gives both. A column that says why (`why`, `reason`, `note`)
+is the shot's why. With sound, titles and gaps in the same table, the pictures are the shots, as they are
+seen: one on a higher lane covers the one under it.
+
+- **What it must show.** That it is an edit: places in the film that run on from one another, columns
+  only an edit has, or a name that is a part of the film or a version (`opening-v3.csv`). A list of
+  songs, of shots found in footage, of laughs or of prints is passed over.
+- **What is not sure is not guessed.** The agent that saved it hears once, by the table's name, what is
+  missing, and nothing is shown of it. When the newest lists in a folder cannot be read for a day,
+  `problems` says so in one line (`kind: "unread"`).
+- **Its part and its version** come from the file, its folder and its name: `film-v7/DAY-A.tsv` is v7 of
+  Day A, and so is `day-a/v7.tsv`. Words behind a part's name are a try beside that version
+  (`DAY-A-without.tsv`: "v7 without"), never a part of their own. A table of no part the film has is
+  shown nowhere, and the agent hears so once; only a folder that holds a whole film makes parts.
+- **A version is what plays in it, not a file.** A table that plays what a version of its part plays
+  already is that version, under the name it has: saved again for the next film, copied to where it was
+  sent from, or built from a version file, whose reasons stay. A folder called `sent` or `rejected` is
+  kept as a fact of the version (`sent`, `rejected`). One that has a version's name and plays something
+  else is a version of its own, named by all its file says (`DAY-A-v3-rejected.tsv`: "v3 rejected"), or
+  by a number where that is no more than the name.
+- **The table an agent works in**, with no version in its name or its folder, is one version
+  (`working: true`), changed in place at every save. It takes the name of the first one that plays the same.
+- **A folder with one table to a part is one version of the whole film.** `films` in
+  `/api/board/work-folders` lists them, the one made last first: `name`, `made`, `parts` (each with its
+  version, and whether it `changed` since the film before), `sent`, `working`. A film saved twice is
+  listed once.
+
+Which version is in the film is worked out from that, and is never a pick: the one you picked; else the
+one in the newest whole film; else the one saved last. Each part of the story read says it as `in_film`
+(`version`, `by`: `pick`, `film` or `newest`, and the `film`), and each version the `films` it stood in.
+
+Versions that were in a folder long before cut0 looked at it are shown, and no agent is told of them as new.
+
 ## What a file becomes
 
 - **A version of its part.** The part is matched by name to a part of the film, ignoring case,
@@ -200,6 +241,10 @@ Fields cut0 does not know the meaning of (`cols`, among others) are left out and
   yours: it stays, its versions with it, and the agent is told so. Add a part of that name, or name one like
   that, and a new part you said nothing on gives its versions to it. Put it together with another, and they
   go along.
+- **Several parts of one name.** The version goes to the one that has versions, the first of them in the
+  film's order. One that was put into a new part ("Ending 2") because of that moves to it by itself.
+- **Work files.** `ending-v5-without-music.json` beside `ending-v5.json` is no version of its own, unless
+  it names a part and a version itself.
 - **Old files.** In a film that has parts, a file last saved more than a day before cut0 first read it
   makes none: the version is listed in the story's `unplaced` list with its name, until a part of that
   name exists or the file is saved again. The same holds once a film has 40 parts made like this. A
@@ -474,7 +519,7 @@ becomes the one before.
   `whys`, the number of its shots that say why in its file, what changed since the version
   before, its `titles`, `pieces`, `meant`, `titles_changed`, `pieces_changed`, and the two
   checks, `edit_table` and `movie_checks`, and `movie_compare`), `no_why` (how many versions have no why on any shot, written or carried, a plain
-  number), and `problems`.
+  number), `films` ([the whole films](#edit-lists-and-whole-films)), and `problems`.
 - The live stream (`GET /api/owner/stream`) sends the state `work_folders` when you connect and
   whenever a version appears or changes, its movie becomes ready, or a file that cannot be used
   appears or goes, a version loses a shot with a liked, or a check ends or finds something else: `on`, `versions`, `problems` and `no_why` (counts), `newest` (the 20 versions
@@ -544,7 +589,7 @@ A file that looks like a version and cannot be used is listed under `problems` i
 shots, none of its shots can be used (with the first fault), it waits for a part of its
 name, or cut0 could not keep it as a version at all (with what it refused). A file that held a
 version and is empty now, or holds no version now, is listed too, and so is a followed folder that
-is gone. Nothing is skipped in silence.
+is gone, or whose newest edit lists cannot be read for a day. Nothing is skipped in silence.
 
 Lines with `warning: true` are about versions that were taken in: a liked shot that was lost,
 what [the two checks](#the-two-checks) found, and what

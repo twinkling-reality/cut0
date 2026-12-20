@@ -1,6 +1,8 @@
 // Where in the film a version from a file stands. A file names its part in an agent's words, and the
 // film has names of its own, so the two do not always meet:
 //
+//   - one part of the film has that name: there; of several, in the one that has versions, the first of
+//     them in the film's order, so that the next version stands beside the others;
 //   - none has, but versions of that name stand somewhere already (the owner named their part anew, or
 //     put it together with another): with them;
 //   - else in a part made for it, under the name the file gives, by the version's own record, as any
@@ -10,6 +12,8 @@
 // A file that names another part later takes its version there, as an agent does that puts the file's
 // version into one itself, and a part made for it that is left empty goes. Not once the owner has said
 // anything on that part: then it is the owner's, and stays.
+//
+// So does a version that was put into a part made for it while the film had several of its name ("Ending 2").
 //
 // Old files make no parts in a film that has its own: they wait, as the story read lists them, until
 // their part is there or they are saved again.
@@ -26,12 +30,23 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
   const made = (project, id) => store.sceneForFiles(project, id);
   const holds = (rows, r) => rows.some((x) => x.parent === r.id);
 
+  // The parts something stands in: a version nobody replaced.
+  const hasVersions = store.db.prepare("SELECT DISTINCT b.scene FROM branches b LEFT JOIN branch_states s ON s.branch = b.id WHERE b.project = ? AND COALESCE(s.state, '') <> 'superseded'");
+  // The film's order: by the places its parts have, then as they were made.
+  const inOrder = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || 0;
+
+  // The part of the film a file names: { id, name }, or { why } when none does (none).
   function partOf(project, part) {
     const rows = live(project);
     const said = nameKey(part);
     const key = asKey(part);
-    const hits = rows.filter((r) => r.id === part.trim() || nameKey(r.name) === said || nameKey(r.key) === said || (key && asKey(r.name) === key));
-    if (hits.length > 1) return { why: `more than one part of this film is named "${part}"` };
+    let hits = rows.filter((r) => r.id === part.trim() || nameKey(r.name) === said || nameKey(r.key) === said || (key && asKey(r.name) === key));
+    if (hits.length > 1) {
+      const full = new Set(hasVersions.all(project).map((r) => r.scene));
+      const last = hits.filter((r) => !holds(rows, r));
+      const of = last.length ? last : hits;
+      hits = (of.some((r) => full.has(r.id)) ? of.filter((r) => full.has(r.id)) : of).sort(inOrder).slice(0, 1);
+    }
     if (!hits.length) return { none: true, why: `no part of this film is named "${part}"` };
     if (holds(rows, hits[0])) return { why: `the part of this film named "${part}" is made of other parts` };
     return { id: hits[0].id, name: hits[0].name };
@@ -79,7 +94,16 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     return row.status !== 'live' || !store.ownerSpokeOn(project, v.scene);
   }
 
-  const leaves = (project, v, part) => free(project, v) && (store.sceneRow(project, v.scene).status !== 'live' || nameKey(v.part) !== nameKey(part));
+  // Whether it stands in a part made for it with a number behind the name ("Ending 2"), while the film has a
+  // part of the name itself: it was put there when the film had several.
+  function strayed(project, v, part = v.part) {
+    const name = v.scene && store.scenesForFiles(project).has(v.scene) ? store.sceneRow(project, v.scene).name : null;
+    if (!name || nameKey(name) === nameKey(part) || nameKey(name.replace(/ \d+$/, '')) !== nameKey(part)) return false;
+    const home = partOf(project, part);
+    return !!home.id && home.id !== v.scene;
+  }
+  // Whether it leaves that part, because its file names another one now, its part went or it is not its own.
+  const leaves = (project, v, part) => free(project, v) && (store.sceneRow(project, v.scene).status !== 'live' || nameKey(v.part) !== nameKey(part) || strayed(project, v, part));
 
   // Where what was in its part is now, once the owner put that part together with another, or one of its
   // name took it over: { id, name }, or null.
@@ -107,5 +131,5 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     return asks.id && asks.id !== v.scene && !free(project, v) ? { at: v.scene, asks: asks.id } : null;
   }
 
-  return { partOf, besideOf, may, freeName, free, leaves, wentTo, replaced, kept };
+  return { names: (project) => live(project).map((r) => r.name), partOf, besideOf, may, freeName, free, leaves, strayed, wentTo, replaced, kept };
 }

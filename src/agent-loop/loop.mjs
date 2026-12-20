@@ -280,7 +280,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // The versions a chat's steps named in a folder cut0 does not follow: by their names alone, since nothing
   // there is read before the person says so. Asked about once for a folder (setup/offers.mjs).
   const foldersApart = new Map(); // a session: the folders, each with the names seen
-  const VERSION_NAME = /-v\d+[a-z]?\.json$/i;
+  const VERSION_NAME = /-v\d+[a-z]?\.(?:json|tsv|csv)$/i;
   function saveApart(w, files, looked, cwd) {
     if (!offers || !cwd) return;
     files.forEach((f, i) => {
@@ -401,11 +401,14 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const looked = (a.files ?? []).map((f) => outside(() => follows?.look?.(w.project, f) ?? null));
       if (a.at) saveApart(w, a.files ?? [], looked, a.cwd);
       const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
-      if (looked.some((x) => x && !x.problem && !x.version)) wrong.push(faults.unplaced(w.project));
+      if (looked.some((x) => x && !x.problem && !x.version && !x.unread)) wrong.push(faults.unplaced(w.project));
+      // An edit list cut0 is not sure of is said once: at its save, else as the turn ends.
+      const unread = looked.map((x) => x?.unread).filter((x) => x && (!a.at || !told.toldOf(w.lane, w.agent, x.id, 1).anyone));
+      if (unread.length) wrong.push(faults.unread(w.project, unread));
       const named = [...new Set(looked.map((x) => x?.version).filter(Boolean))];
       // A file that names no part of the film is said once: at its save, else as the turn ends.
       const toldOfThem = (list) => { for (const x of list) told.looked(w.lane, w.agent, x.id, x.state, []); };
-      const partless = looked.map((x) => x?.waits).filter(Boolean);
+      const partless = [...looked.map((x) => x?.waits).filter(Boolean), ...unread.map((x) => ({ id: x.id, state: 1 }))];
       const join = (...texts) => texts.filter(Boolean).join('\n');
 
       if (!a.at) {
@@ -431,13 +434,14 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const files = saved(w, a.cwd);
         const own = apart(w, files.map((v) => v.branch));
         const lost = (follows?.waitingSince?.(w.project, w.began, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, x.state).anyone);
-        const waits = lost.length ? faults.unplaced(w.project, lost.length) : '';
+        const lists = w.helper ? [] : (follows?.unreadLists?.(w.project, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, 1).anyone);
+        const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '');
         const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
         const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!(c.text || waits) }) : null;
         const text = join(own.text, c.text, waits, given?.text);
         // Nobody is signed in: the one thing to do is added on the chat's side (ask.mjs), where cut0 is known.
-        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem(lost); given?.heard(); }) : QUIET;
+        const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 }))]); given?.heard(); }) : QUIET;
         return given && offers?.signedIn() === false ? { ...out, sign_in: true } : out;
       }
       works(w, a.cwd, named);

@@ -18,7 +18,8 @@ reasons it may not see yet as `"hidden until you pick"`. Preview URLs are the ow
 On the owner's board reasons show before the pick unless the project's setting
 `reasons.before_pick` is off. A version followed from a work folder
 ([Follow a work folder](../how-to/work-folders.md)) carries `followed` on its option and plays the
-movie saved beside its file (an agent's read of the same option carries `followed` with counts,
+movie saved beside its file (`films` on the owner's read says in which whole films it stood, the newest first: `[{"id", "name", "at"}]`;
+an agent's read of the same option carries `followed` with counts,
 the `change` of each shot, when a liked was said, how much its checks found and which stretches of its movie are flagged against the movie before, and no movie). That preview has no `request`; its `still`, for the owner,
 is the request of its first picture (`POST /api/board/stills`): the first one of that movie that is not black, or, when the movie cannot be
 played, of the first shot cut0 holds the clip of. One that waits for a part of its name is listed in `unplaced`
@@ -65,6 +66,7 @@ since ([what he said of a version that changed since](http-api.md#what-the-owner
 | `cut` | What it plays when nothing is picked: `{"pieces": [...], "duration_s", "made"}` (below). Null for a scene with scenes inside it, and for one with no cut. |
 | `preview` | A preview of what it plays (its first 60 seconds, to the last frame at or before 60 s at the frame rate the version counts in, else the film's, else the one most of its clips have): `{request, id, status, url, line}`, as an option's. The owner's read of one scene (`&scene=`) queues that scene's when it is not made yet and answers at once. A read of the whole film, and the scenes inside the one read, only look previews up. An agent's read queues nothing and gets no `url`. Unfinished preview and still requests persist across daemon restarts and resume on startup, re-checked against current holds, with owner-QoS renders running strictly ahead of agent renders. `status` is one of: `not made` (nothing has asked for it yet), `pending` (queued or being made), `waiting` (the owner's queue is full for now: it joins the queue by itself, with `line`), `ready` (with `url` for the owner), `failed`, or `none` (it cannot be shown, with `line`). Null when the scene plays nothing, and for an agent when it plays held media. |
 | `choices` | Its choices (below): decisions on it, `versions:<id>`, `order:<id>`. |
+| `in_film` | Which version of it is in the film: `{"version", "by", "film"}`, or null for a scene with no version. `version` is the id of an option of its `choices`. `by` is `pick` (the owner's own), `film` (it stands in the newest whole film an agent saved in a followed folder, or is the one that plays in Final Cut now) or `newest` (nothing says so: the one saved last). `film` is that whole film, `{"id", "name", "at"}`, or null. Owner's read only; nothing is picked by it. |
 | `notes` | Its standing notes (below), with those on the scenes a change ended whose material it now holds. The film's are the notes on neither a scene nor a thread. |
 | `threads` | The ids of the live threads that span it or a scene around it. |
 | `working` | The lanes whose work holds it (as in `working`). |

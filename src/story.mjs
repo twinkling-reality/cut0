@@ -60,6 +60,7 @@ import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
 import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
+import { day } from './local-time.mjs';
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -123,6 +124,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const branches = store.listBranches({ project });
   const branchStates = new Map(store.branchStateRows(project).map((r) => [r.branch, r]));
   const branchById = new Map(branches.map((b) => [b.id, b]));
+  const wholeFilms = reader.owner ? followed?.films?.(project) ?? null : null;
   const picks = store.listPrecedents({ project, status: 'standing', kind: 'pick' });
   const picksById = new Map(picks.map((p) => [p.id, p]));
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
@@ -313,7 +315,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
-      date: o.branch?.date ?? null,
+      date: o.branch?.date ?? (fol?.followed?.saved ? day(fol.followed.saved) : null),
       verdict: verdictOut,
       export: exportOut,
       row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),
@@ -327,6 +329,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       steps: steps.map((s) => ({ id: s.id, do: s.do, concept: s.technique ?? null })),
       preview: fol?.preview ?? (held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide })),
       ...(fol ? { followed: fol.followed } : {}),
+      ...(refBranch && wholeFilms ? { films: wholeFilms.films.get(refBranch.id) ?? [] } : {}),
       ...(checks ? { checks } : {}),
       // What it breaks of what the owner keeps, or that it holds it (keeps.mjs); left out when nothing
       // he keeps reaches it.
@@ -752,6 +755,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       cut: cutOut(n),
       preview: scenePreview(n, scene !== null && n === top),
       choices: choicesOf.get(n.id) ?? [],
+      ...(n.id === FILM || !reader.owner ? {} : { in_film: inFilmOf(n) }),
       notes: [...notesOn(n.id), ...(carried.get(n.id) ?? [])],
       threads: threadsOf.get(n.id) ?? [],
       working: working.filter((w) => w.scenes.has(n.id)).map(workOut),
@@ -761,6 +765,20 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         : null,
       children: n.children.map((c, i) => sceneOut(c, i, n.children)),
     };
+  }
+  // Which version of a part is in the film: the one the owner picked; else the one in the newest whole film an
+  // agent saved in a followed folder, or the one that plays in Final Cut now, whichever came last; else the
+  function inFilmOf(n) {
+    const options = (choicesOf.get(n.id) ?? []).flatMap((c) => c.options ?? []).filter((o) => o.branch);
+    const of = (branch) => options.find((o) => o.branch === branch)?.id ?? branch;
+    const f = wholeFilms?.parts.get(n.id) ?? null;
+    const picked = n.chosen?.branch ?? (n.plays === 'pick' ? n.pick.version.branch ?? null : null);
+    if (picked) return { version: of(picked), by: 'pick', film: f?.branch === picked ? f.film : null };
+    const current = options.find((o) => o.current === true && o.state !== 'superseded') ?? null;
+    if (current && !(f && f.at > Date.parse(current.time))) return { version: current.id, by: 'film', film: null };
+    if (f) return { version: of(f.branch), by: f.film ? 'film' : 'newest', film: f.film };
+    const last = options.findLast((o) => !['superseded', 'not built'].includes(o.state)) ?? options.findLast((o) => o.state !== 'superseded') ?? null;
+    return last ? { version: last.id, by: 'newest', film: null } : null;
   }
   const tree = sceneOut(top);
   const whole = scene === null;

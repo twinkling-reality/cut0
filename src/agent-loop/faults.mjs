@@ -202,5 +202,18 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     } : null;
   }
 
-  return { of, seen, unplaced, apart };
+  // Edit lists cut0 found in a followed folder and shows nowhere, [{ name, why, loose }]: what each lacks, and
+  // how it is seen. loose: it is an edit, and of no part the film has.
+  function unread(project, lists) {
+    const called = (of) => listed(of.length > 3 ? [...of.slice(0, 2).map((x) => quoted(x.name, 40)), `${of.length - 2} more`] : of.map((x) => quoted(x.name, 40)));
+    const out = [];
+    const unsure = lists.filter((x) => !x.loose);
+    if (unsure.length) out.push(`cut0 does not show the edit list${unsure.length === 1 ? '' : 's'} ${called(unsure)} as a version: ${unsure.at(-1).why}. It reads a table with one row to a shot that names the clip, its start and its end in the clip in seconds, its place in the film and the reason (columns clip, in, out, rec_in, rec_out, why), or a version file. Saved so, it is in cut0 at once.`);
+    const loose = lists.filter((x) => x.loose);
+    const names = loose.length ? ownNames(project) : '';
+    if (loose.length) out.push(`cut0 can read the edit list${loose.length === 1 ? '' : 's'} ${called(loose)}, but the film has no part of that name, so ${loose.length === 1 ? 'it is' : 'they are'} not shown. If ${loose.length === 1 ? 'it is' : 'one is'} for the person to see, name it for a part and a version, such as "ending-v2"${names ? `; the parts are ${names}` : ''}.`);
+    return out.join('\n');
+  }
+
+  return { of, seen, unplaced, apart, unread };
 }

@@ -11,6 +11,7 @@
 //                      owner lets a decision of theirs do that (agent-loop/wakes.mjs)
 //
 // What Claude Code gives and takes is in its own documentation (code.claude.com/docs/en/hooks). Nothing
+// here reads the transcript; of a tool's input and output only the names of .json, .tsv and .csv files are kept, and of
 // the agent's last words only the ids of an address of cut0's.
 import path from 'node:path';
 
@@ -51,10 +52,14 @@ function* textsIn(v, deep = 0) {
   if (typeof v === 'string') yield v;
   else if (v && typeof v === 'object' && deep < 4) for (const x of Object.values(v)) yield* textsIn(x, deep + 1);
 }
+// The files a version may be saved in that a command or its output names, as paths: .json and edit lists.
+const KINDS = 'json|tsv|csv';
+const NAMED = new RegExp(`(?:"([^"\\n]+\\.(?:${KINDS}))"|'([^'\\n]+\\.(?:${KINDS}))'|((?:\\\\.|[^\\s"'\`<>|;&()=:,])+\\.(?:${KINDS})))(?![\\w.])`, 'gi');
+const IS_ONE = new RegExp(`\\.(?:${KINDS})$`, 'i');
 function filesNamed(texts, cwd) {
   const out = new Set();
   for (const t of texts) {
-    for (const m of String(t ?? '').slice(0, MOST_READ).matchAll(/(?:"([^"\n]+\.json)"|'([^'\n]+\.json)'|((?:\\.|[^\s"'`<>|;&()=:,])+\.json))(?![\w.])/gi)) {
+    for (const m of String(t ?? '').slice(0, MOST_READ).matchAll(NAMED)) {
       const name = m[1] ?? m[2] ?? m[3].replace(/\\(.)/g, '$1');
       if (name.length <= 1024 && cwd) out.add(path.resolve(cwd, name));
     }
@@ -87,7 +92,7 @@ export function askFor(h, { wait = false, again = false } = {}) {
       if (HELPERS.split('|').includes(name)) return { tool: 'version_faults', args: { ...here, at: 'helper' }, limit: 'step' };
       if (!WRITERS.split('|').includes(name)) return null;
       const own = h.tool_input?.file_path;
-      const files = typeof own === 'string' ? (/\.json$/i.test(own) && own.length <= 4096 && (cwd || path.isAbsolute(own)) ? [path.resolve(cwd ?? '/', own)] : [])
+      const files = typeof own === 'string' ? (IS_ONE.test(own) && own.length <= 4096 && (cwd || path.isAbsolute(own)) ? [path.resolve(cwd ?? '/', own)] : [])
         : filesNamed([...textsIn(h.tool_input), ...textsIn(h.tool_response)], cwd);
       return { tool: 'version_faults', args: { ...here, ...(files.length ? { files } : {}), at: 'step' }, limit: 'step' };
     }

@@ -15,6 +15,8 @@ import { STILL_EXT, AUDIO_EXT, VIDEO_EXT, inputOf, metaOfTags, run } from '../me
 import { listMedia, mediaType } from '../ingest/common.mjs';
 import { MOST_SKIPPED } from '../scan-rules.mjs';
 import { MAX_FILE_BYTES, namedPreview, readVersion, stemOf, walk } from '../work-folders/version-file.mjs';
+import { nameOfList, placesOf } from '../work-folders/edit-names.mjs';
+import { readEditTable } from '../work-folders/edit-rows.mjs';
 import { madeFile, madeFolder, runOf, runsIn, spread } from './made.mjs';
 import { pictureSays } from './picture.mjs';
 
@@ -41,7 +43,23 @@ const holds = (files) => files.some((f) => f.state === 'kept');
 // pieces they name), uses (the clips their shots name, by name), at (folder -> the names of the version files in it) }.
 function versionsIn(folder) {
   const out = { count: 0, made: new Set(), uses: new Map(), at: new Map() };
-  for (const { file } of walk(folder).json) {
+  const found = walk(folder);
+  // The edit lists among them (work-folders/edit-lists.mjs), each cut once, however often it was saved.
+  const rels = found.lists.map((f) => f.rel);
+  const places = placesOf(rels);
+  const cuts = new Set();
+  for (const { file, rel } of found.lists) {
+    if (bytesOf(file) > MAX_FILE_BYTES) continue;
+    let raw = '';
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    const { edit } = readEditTable(raw, nameOfList({ rel, root: path.basename(folder), places }).named);
+    const cut = edit && JSON.stringify(edit.shots.map((s) => [s.media, s.in, s.out]));
+    if (!cut || cuts.has(cut)) continue;
+    cuts.add(cut);
+    out.count++;
+    for (const s of edit.shots) if (s.media && !out.uses.has(nameKey(s.media))) out.uses.set(nameKey(s.media), s.media);
+  }
+  for (const { file } of found.json) {
     if (bytesOf(file) > MAX_FILE_BYTES) continue;
     let raw = '';
     try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }

@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tool } from './helpers.mjs';
-import { P, madeFilm, ok } from './loop-made.mjs';
+import { CLIPS, P, madeFilm, ok } from './loop-made.mjs';
 import { filmOf, madeOf } from '../src/scene-tree.mjs';
 
 let f;
@@ -110,6 +110,57 @@ test('a name the film cannot take as it is: the film itself, an id, a part made 
   assert.equal(await go('f-v1', 'Coast at night'), 'Coast at night');
   assert.equal(await go('c-v2', 'Coast'), 'Coast');
   assert.deepEqual(parts(x).filter((r) => r.parent !== 'film').map((r) => r.name), ['Morning']);
+});
+
+test('a name that several parts of the film have goes to the one that has versions, never to a new one', async () => {
+  // The owner keeps the name of one to himself, so an agent that names its part makes another of that name.
+  const x = await made('own-two', { parts: ['Opening'] });
+  await x.owned('scene', { action: 'add', name: 'Ending', class: 'P' });
+  const c = await x.chat();
+  await x.ask(c.token, 'propose', { project: P, branches: [{ scene: 'Ending', label: 'The boats come in', rationale: 'it closes the day', ranges: [{ asset: CLIPS.boat, in: 0, out: 2 }] }] });
+  const of = () => parts(x).filter((r) => r.name === 'Ending').map((r) => r.id);
+  assert.equal(of().length, 2);
+  const where = (n) => x.d.store.getBranch(x.branch(n)).scene;
+  const full = of().find((id) => x.d.store.listBranches({ project: P, scene: id }).length);
+  await x.save('ending-v1', x.cut(['boat', 0, 4]), { part: 'Ending' });
+  assert.equal(where('ending-v1'), full, 'the one with a version');
+  await x.save('ending-v2', x.cut(['net', 0, 4]), { part: 'ending' });
+  assert.equal(where('ending-v2'), full);
+  assert.deepEqual(names(x).sort(), ['Ending', 'Ending', 'Opening']);
+});
+
+test('a version that was put into a part made for it, "Ending 2", comes home once the film has one part for it', async () => {
+  const x = await made('own-home', { parts: ['Opening', 'Ending', 'Credits'] });
+  await x.owned('scene', { action: 'add', name: 'Slow end', parent: x.S.Ending });
+  await x.save('ending-v1', x.cut(['boat', 0, 4]), { part: 'Ending' });
+  await x.save('ending-v2', x.cut(['net', 0, 4]), { part: 'Ending' });
+  assert.equal(at('ending-v1', x), 'Ending 2');
+  const was = x.branch('ending-v2');
+  await x.owned('scene', { action: 'remove', scene: parts(x).find((r) => r.name === 'Slow end').id });
+  await x.look();
+  assert.deepEqual([at('ending-v1', x), at('ending-v2', x)], ['Ending', 'Ending'], 'without a press');
+  assert.ok(!names(x).includes('Ending 2'), 'the part made for them goes');
+  assert.equal(x.d.store.getBranch(was).state, 'superseded');
+  const n = x.head();
+  await x.look();
+  assert.equal(x.head(), n, 'once');
+});
+
+test('a file an agent worked with on the way to a version is no version and makes no part', async () => {
+  const x = await made('own-work', { parts: ['Opening', 'Ending'] });
+  const bare = { part: undefined, version: undefined };
+  const v5 = await x.save('ending-v5', x.cut(['boat', 0, 4]), bare);
+  for (const n of ['ending-v5-without-music', 'ending-v5-timing-notes']) { x.write(n, x.cut(['net', 0, 4]), bare); await x.look(); }
+  assert.deepEqual(names(x), ['Opening', 'Ending']);
+  const read = await x.board(`/api/board/work-folders?project=${P}`);
+  assert.deepEqual([read.versions.map((v) => v.branch), read.problems], [[v5], []]);
+  // Saved before the version it is of: it goes as soon as that one is there.
+  x.write('ending-v6-try', x.cut(['rope', 0, 4]), bare);
+  await x.look();
+  assert.deepEqual(names(x), ['Opening', 'Ending', 'ending-v6']);
+  await x.save('ending-v6', x.cut(['gull', 0, 4]), bare);
+  await x.look();
+  assert.deepEqual(names(x), ['Opening', 'Ending']);
 });
 
 test('a film with no parts: the same link, and not a word of parts', async () => {

@@ -258,9 +258,15 @@ export function readVersion(raw, file) {
   };
 }
 
+// The kinds of file an edit list is saved as (edit-lists.mjs).
+export const LIST_EXT = new Set(['.tsv', '.csv']);
+
+// The .json files, the edit lists and the preview movies under a root, to a bounded depth, kept from one look
+// to the next: { json: [{ file, rel, st }], lists: the same, movies: Map(stem key -> [{ file, rel, ext }]), truncated, partial }.
 // Symbolic links are never followed, and names that start with a dot are skipped.
 //
 // A folder agents work in grows by thousands of frames and sheets a day, so only what a version can be
+// made of is counted and kept: .json files, lists, preview movies and folders, up to maxEntries of each. Past
 // that the newest files are kept and truncated says so: a version just saved is always among them. A
 // folder is listed again only when its own time says that something came, went or was renamed in it, and
 // now and then in case its disk keeps no such time. What was written lately is looked at on every look,
@@ -295,7 +301,7 @@ export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atA
       const ext = path.extname(e.name).toLowerCase();
       const movie = VIDEO_EXT.has(ext);
       const stem = movie ? stemOf(e.name).toLowerCase() : '';
-      if (ext !== '.json' && !(movie && stem.endsWith(PREVIEW_TAIL))) continue;
+      if (ext !== '.json' && !LIST_EXT.has(ext) && !(movie && stem.endsWith(PREVIEW_TAIL))) continue;
       const known = was?.get(e.name);
       files.set(e.name, known ?? { file, rel: path.relative(root, file), st: plainFile(file), ext, ...(movie ? { key: stem.slice(0, -PREVIEW_TAIL.length) } : {}) });
     }
@@ -309,6 +315,7 @@ export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atA
     const at = now();
     const here = new Set();
     const json = [];
+    const lists = [];
     const previews = [];
     let partial = false;
     let truncated = false;
@@ -336,7 +343,7 @@ export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atA
       here.add(dir);
       for (const x of f.files.values()) {
         if (!x.key && due(x.st?.mtime ?? at)) x.st = plainFile(x.file);
-        (x.key === undefined ? json : previews).push(x);
+        (x.key !== undefined ? previews : x.ext === '.json' ? json : lists).push(x);
       }
       if (depth < maxDepth) for (const d of f.below) { if (queue.length > maxEntries) { truncated = true; break; } queue.push({ dir: d, depth: depth + 1 }); }
     }
@@ -349,7 +356,8 @@ export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atA
     };
     const movies = new Map();
     for (const { key, file, rel, ext } of newest(previews)) movies.set(key, [...(movies.get(key) ?? []), { file, rel, ext }]);
-    return { json: newest(json).map(({ file, rel, st }) => ({ file, rel, st })), movies, truncated, partial };
+    const plain = (files) => newest(files).map(({ file, rel, st }) => ({ file, rel, st }));
+    return { json: plain(json), lists: plain(lists), movies, truncated, partial };
   };
 }
 // The same, once.
