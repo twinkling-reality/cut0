@@ -10,7 +10,7 @@
 // Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
 // /api/board/preview (the picture of each, and a small copy of the one in hand).
 import { h, fill } from './view.js';
-import { frameLine, frameBar, viewsRow, message } from './frame.js';
+import { filmTitle, frameLine, frameBar, viewsRow, message } from './frame.js';
 import { PAGES } from './page-words.js';
 import { setPicture } from './picture.js';
 import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
@@ -133,7 +133,7 @@ function draw() {
   if (!S?.el) return;
   const lay = layoutOf(innerWidth, innerHeight);
   lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
-  frameLine(S.parts.top, lay.fr, [h('span', { class: 'frame-title', text: S.title ?? '' }), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film'));
+  frameLine(S.parts.top, lay.fr, [filmTitle(S.title), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film'));
   if (S.gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.shownGone));
   S.k.wants.clear();
   want(here());

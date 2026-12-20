@@ -84,7 +84,7 @@
 // the page comes back into view.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameBar, frameLine, viewsRow } from './frame.js';
+import { frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { normalize, inFilm, currentOf, makersOf } from './model.js';
@@ -1013,7 +1013,7 @@ function draw() {
   const since = read ? read.since : null;
   const worst = (row && worstOf(row, read) || []).map((t) => [{ text: t[0].toLowerCase() + t.slice(1), fault: true }]);
   const changes = read ? CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w]) => `${read.counts[k]} ${w.toLowerCase()}`) : [];
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'sv-count' })], viewsRow('film'));
+  frameLine(P.top, lay.fr, [filmTitle(R.title), h('span', { class: 'sv-count' })], viewsRow('film'));
   const [title, count] = ['.frame-title', '.sv-count'].map((k) => P.top.querySelector(k));
   const fits = (t) => {
     count.replaceChildren(...t.flatMap((x, i) => [i ? ', ' : '', ...pieces(x)]));

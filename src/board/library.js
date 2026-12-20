@@ -16,7 +16,7 @@
 // this daemon.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
@@ -601,7 +601,7 @@ function draw() {
   const n = L.list.length;
   const count = !L.clips.length ? '' : n === L.clips.length ? plural(n, 'clip') : `${n} of ${plural(L.clips.length, 'clip')}`;
   // The film's name as on the film, then the Library's count; the row of views says where he is.
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: L.title ?? '' }), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
+  frameLine(P.top, lay.fr, [filmTitle(L.title), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
   Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
   drawGroups(lay);
   const showResults = !!L.results;

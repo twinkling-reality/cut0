@@ -78,13 +78,8 @@
 .chapters .player-line { flex: 1; height: 20px; padding: 8.5px 0; border: 0; background: var(--hair) content-box; cursor: pointer; }
 .chapters .player-line:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .chapters .player-line > i { display: block; height: 3px; background: var(--film-line); transform-origin: 0 50%; transform: scaleX(0); }
-
-.chapters .film-name { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
-.chapters .film-name > i { width: 5px; height: 5px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: translateY(-1.5px) rotate(45deg); }
-.chapters .film-name.on > i { transform: translateY(1.5px) rotate(225deg); }
-.chapters .film-name:hover > i { border-color: var(--ink); }
+/* Behind the film's name (board.css), what is known of the whole of it. */
 .chapters .film-says { position: absolute; margin: 0; max-width: 60ch; font-size: var(--text-size); line-height: 22px; color: var(--ink); }
-.chapters .film-name:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
 .chapters .film-about { z-index: 2; box-shadow: var(--lift-over); }
 .chapters .film-about > dl > div:first-child { border-top: 0; }
 .chapters .film-about dd { display: block; }

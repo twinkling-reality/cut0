@@ -6,7 +6,7 @@ import { createApi, Refused } from './api.js';
 import { opens, SIGNED_OUT, back, away, reloads, sheet, look, wayIn, signsIn, whyNot } from './live.js';
 import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf, inFilm } from './model.js';
 import { waitingOf, nextOf, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
-import { only, setViews } from './frame.js';
+import { only, setViews, setName } from './frame.js';
 import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
@@ -25,7 +25,7 @@ import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } from './techniques.js';
-import { startPlace, placeChanged, openPlace, placeTyped } from './one-place.js';
+import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
@@ -37,6 +37,7 @@ import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { createFilms, NEW } from './films.js';
+import { filmName } from './film-about.js';
 import { cornersOf, travel, calmNow } from './motion.js';
 
 const root = document.getElementById('board');
@@ -150,6 +151,7 @@ const backIn = createSignIn({
 signsIn((s) => { backIn.knows(s); backIn.press(); });
 whyNot(() => { keepTyped(); closeSettings(); goView('settings', 'this-mac'); });
 function draw() {
+  pageBehind();
   if (st.gone && !opens()) { onceGone(); waitForHim(); return st.away ? page(st.away.page, st.away) : signIn.draw(); }
   if (!st.film.root.children.length) {
     if (st.first && !st.project && !st.from && !st.chosen && !st.ask.on && onceFirst(root)) return null;
@@ -638,7 +640,7 @@ async function act(make) {
 }
 
 // All his films, behind the name of this one (films.js).
-const films = createFilms({ api: mac, draw: () => draw(), open: (id) => { if (id === NEW) { if (st.from) on.about(); else newFilm(); } else goFilm(id); }, here: () => ({ id: st.project, title: st.title }) });
+const films = createFilms({ api: mac, draw: () => draw(), open: (id) => { if (id === NEW) { if (st.from) on.about(); else newFilm(); } else if (id === st.project) goView('film'); else goFilm(id); }, here: () => ({ id: st.project, title: st.title }) });
 const on = {
   // The rules his earlier films taught, in the room the first screen has for them.
   firstRules: (box) => firstRules.node(box),
@@ -692,6 +694,35 @@ on.about = () => {
   draw();
 };
 on.films = films;
+setName((title) => filmName({ title, chap: {} }, [], on));
+// Behind the name on another page than Film's: that page steps away whole, and Film's, which lies under it, shows
+// his films as it does its own. Closed, the page is there again as he left it, with what played and the keys where
+// they stood.
+let behind = null;
+on.over = () => (ROW.includes(behind?.id) ? behind.id : 'film');
+function pageBehind() {
+  const id = (st.chap.about && Object.keys(VIEWS).find((k) => VIEWS[k].isOpen())) || null;
+  root.toggleAttribute('data-over', !!id);
+  if (!!id === !!behind) return;
+  if (id) {
+    const el = [...document.body.children].filter((x) => x !== root && x.querySelector('.frame-views') && !x.classList.contains('leaving')).at(-1);
+    const keys = document.activeElement;
+    behind = { id, el, keys: el.contains(keys) ? keys : null, plays: [...el.querySelectorAll('video')].filter((v) => !v.paused) };
+    for (const v of behind.plays) v.pause();
+    el.dataset.behind = '';
+    root.removeAttribute('aria-hidden');
+    if (behind.keys?.matches('.film-name')) queueMicrotask(() => root.querySelector('.film-name')?.focus({ preventScroll: true }));
+    return;
+  }
+  const { el, keys, plays, id: was } = behind;
+  behind = null;
+  // Closed meanwhile, it stays away while it goes.
+  if (!VIEWS[was].isOpen()) return;
+  delete el.dataset.behind;
+  root.setAttribute('aria-hidden', 'true');
+  for (const v of plays) if (v.isConnected) v.play().catch(() => {});
+  keys?.focus({ preventScroll: true });
+}
 // What he learned from a note, opened where it stands among all he learned (techniques.js).
 on.learned = (id) => goView('techniques', `learned:${id}`);
 function openPart(open) {
@@ -706,7 +737,8 @@ function pointerDraw(opened = false) {
   try { draw(); } finally { Object.assign(st.motion, { pointer: false, opened: false }); }
   travel(root, from);
 }
-addEventListener('keydown', (ev) => {
+addEventListener('keydown', keyOnFilm);
+function keyOnFilm(ev) {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
@@ -721,7 +753,7 @@ addEventListener('keydown', (ev) => {
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
-});
+}
 // The chapters are laid out at the window's size, the same part chosen.
 addEventListener('resize', () => { if (!st.read) return; rowOut(); draw(); });
 // One place of the row he is in: a version, or what a held version's question plays.
@@ -780,9 +812,10 @@ function chapterDo(id) {
   if (id === 'escape' && st.ask.on) { on.askCancel(); return; }
   if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
   // Esc from a question of a film with nothing in it, back to its footage.
+  if (st.chap.about && id === 'escape') return on.about();
+  if (st.chap.about && (id === 'undo' || films.key(id))) return;
   if (id === 'undo') return takeOut();
-  if (st.chap.about && films.key(id)) return;
-  if (firstMinute() && id === 'escape') { if (st.chosen) return leaveChosen(); if (st.from && !st.chap.about) return leaveNew(); goTo({}); draw(); return; }
+  if (firstMinute() && id === 'escape') { if (st.chosen) return leaveChosen(); if (st.from) return leaveNew(); goTo({}); draw(); return; }
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
@@ -798,7 +831,6 @@ function chapterDo(id) {
   }
   if (id === 'escape') {
     if (st.chap.play) stopChapterPlay();
-    else if (st.chap.about) st.chap.about = false;
     else if (st.chap.older) st.chap.older = false;
     else if (st.chap.why) st.chap.why = false;
     else if (st.chap.said) st.chap.said = null;
@@ -1061,7 +1093,9 @@ function reviewGoto({ part, film_s }) {
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id, ref = null) {
   if (st.gone || !st.read || !st.project) return;
-  for (const [k, v] of Object.entries(VIEWS)) if (k !== id && v.isOpen()) v.close();
+  // From his films over a page: that page, or one thing in it, is gone to as from any other.
+  for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen() && (k !== id || (st.chap.about && ref != null))) v.close();
+  if (st.chap.about) on.about();
   const v = VIEWS[id];
   if (!v || v.isOpen()) return;
   stopChapterPlay();
@@ -1077,9 +1111,22 @@ startPlace({
   receiver: () => agentFor(st, chosenOf(st)), modelOf: (lane) => modelName(st.agents?.lanes()?.find((l) => l.lane === lane)?.model), own: () => st.cost?.can_start === true,
   about: aboutNow, asked: askedNow, ask: askFromPlace, opened: () => readCost().then(placeChanged), changed: () => { reread(); }, film: openFilm, settings: (lane) => goView('settings', `chat:${lane}`),
 });
+// Before any page hears a key: Return and Space on the film's name open what is behind it, and while his films are
+// open over another page the keys are theirs.
+addEventListener('keydown', (ev) => {
+  if (st.gone || !st.read || ev.metaKey || ev.ctrlKey || ev.altKey || placeOpen()) return;
+  if (!st.chap.about && ['Enter', ' '].includes(ev.key) && ev.target.closest?.('.film-name')) {
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    on.about();
+  } else if (behind) {
+    ev.stopImmediatePropagation();
+    keyOnFilm(ev);
+  }
+}, true);
 // What an ask is about when it is asked from the panel: the version or the part he has open on the film.
 function aboutNow() {
-  const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.open ? chosenOf(st) : null;
+  const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.open && !st.chap.about ? chosenOf(st) : null;
   const at = ch?.part && askTarget(st, ch);
   if (!at) return null;
   const { part, ...where } = at;
@@ -1101,7 +1148,8 @@ async function askFromPlace(text, to) {
   await reread();
   return null;
 }
-setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
+const ROW = ['library', 'breakdown', 'review', 'techniques', 'settings'];
+setViews([{ id: 'film', label: 'Film' }, ...ROW.map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');
@@ -1112,7 +1160,7 @@ startOnce({ api: mac, project: () => (st.gone ? null : st.project), draw: () => 
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
 // On a post or a held version in hand it is his own words on that. With no part in hand the panel of the one
 // button opens, its field ready.
-on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } if (!st.chap.open && !st.chap.loose) { openPlace('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
+on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } if (st.chap.about || (!st.chap.open && !st.chap.loose)) { openPlace('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
 // What a run of cut0's own agent may cost, read as the panel opens, so that it stands there before he
 // sends one.
 async function readCost() {

@@ -171,7 +171,7 @@ export function renderFirst(root, st, on, waiting = null) {
   const count = f.total || f.count;
   kids.push(h('div', { class: 'chapter-fixed' },
     frameLine(h('div', {}), band.fr, f.project ? [filmName(st, [], on), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])]
-      : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow('film') : null),
+      : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow(on.over?.() ?? 'film') : null),
     frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id), about)));
   // The one panel: for a folder under the empty place, where his eyes are; with his clips there, where
   // it always is, right of the words over the commands. Its foot stays, a refusal grows it up.

@@ -44,7 +44,7 @@ import { h, fill, modelName as modelOf, wordsWhole } from './view.js';
 import { Refused } from './api.js';
 import { notSaving, sheet } from './live.js';
 import { forgetSince, signedSince } from './sign-in.js';
-import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { chatsPart, deafChat, followChats, READS as READS_CHAT, TYPED as TYPED_CHAT, VERSIONS as VERSIONS_CHAT } from './chats.js';
@@ -785,7 +785,7 @@ function draw() {
   S.lay = lay;
   const P = S.parts;
   // The film's name as on the film; SETTINGS is said once, in the row of views.
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: projectOf()?.title ?? S.title ?? '' })], viewsRow('settings'));
+  frameLine(P.top, lay.fr, [filmTitle(projectOf()?.title ?? S.title)], viewsRow('settings'));
   S.groups = groupsOf();
   startAt(S.groups);
   const parts = S.groups.flatMap((g) => g.parts);

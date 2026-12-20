@@ -34,7 +34,7 @@
 // FINE AS IT IS, from where he can bring it back.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameBar, frameLine, viewsRow } from './frame.js';
+import { frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { normalize, frameAsk, stretchAsk } from './model.js';
@@ -830,7 +830,7 @@ function draw() {
   const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.n.get(k), 0) : null;
   // The film's name as on the film, then one count as in every view: what the checks found (the
   // notes are counted in their rows on the left). REVIEW is said once, in the row of views.
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'rv-count', text: n == null ? '' : plural(n, 'finding') })], viewsRow('review'));
+  frameLine(P.top, lay.fr, [filmTitle(R.title), h('span', { class: 'rv-count', text: n == null ? '' : plural(n, 'finding') })], viewsRow('review'));
   // The stills this drawing wants: the chosen one's large picture first, then the rows in view.
   R.k.wants.clear();
   drawGroups(lay);

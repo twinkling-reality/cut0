@@ -1,5 +1,8 @@
 /* His films behind the film's name (films.js): the film itself steps away, the cards stand where it stood. */
 :where(.chapters .plane > *) { transition: opacity 200ms ease-out; }
+/* Over another page that page steps away whole, and the film under it was never seen. */
+[data-behind] { visibility: hidden; }
+.chapters[data-over] .plane > * { transition: none; }
 .chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) { opacity: 0; pointer-events: none; }
 .chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) * { pointer-events: none; }
 /* What cut0 took in for this film (claude-once.js) steps away with it. */

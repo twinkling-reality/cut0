@@ -35,7 +35,7 @@
 // `ask_agent`.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
@@ -541,7 +541,7 @@ function draw() {
   // the row of views.
   const all = T.lists.reduce((sum, l) => sum + l.items.length, 0);
   const count = all ? `${num(all)} ${all === 1 ? 'technique' : 'techniques'}` : '';
-  frameLine(T.parts.top, lay.fr, [h('span', { class: 'frame-title', text: T.title ?? '' }), h('span', { class: 'tq-count', text: count })], viewsRow('techniques'));
+  frameLine(T.parts.top, lay.fr, [filmTitle(T.title), h('span', { class: 'tq-count', text: count })], viewsRow('techniques'));
   Object.assign(T.parts.box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
   drawGroups(lay);
   if (onLearned()) T.learned.draw(T.parts.learned, lay.grid.x, lay.grid.y, lay.right.r - lay.grid.x, lay.end - lay.grid.y); else T.learned.hide();

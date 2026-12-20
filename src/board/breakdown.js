@@ -30,7 +30,7 @@
 // names from the media read's sound files).
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
+import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
@@ -405,7 +405,7 @@ function draw() {
   const P = B.parts;
   // The film's name as on the film, then its length; BREAKDOWN is said once, in the row of views.
   const long = B.sum?.duration_s;
-  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: B.title ?? '' }), h('span', { class: 'bd-count', text: long == null ? '' : span(long) })], viewsRow('breakdown'));
+  frameLine(P.top, lay.fr, [filmTitle(B.title), h('span', { class: 'bd-count', text: long == null ? '' : span(long) })], viewsRow('breakdown'));
   drawLists(lay);
   Object.assign(P.grid.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px` });
   drawGrid();

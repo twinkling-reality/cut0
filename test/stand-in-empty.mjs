@@ -19,6 +19,7 @@
 //   deliver                     the film's Movie row (no movie file made yet)
 //   agent-work                  the chats in the panel of the one button (none has worked on the film)
 //   setup                       what an agent asked to turn on and waits there (nothing)
+//   claude                      whether one press connects every chat (no Claude on this Mac)
 //   learned                     what he learned from his notes (nothing)
 //   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
@@ -26,6 +27,7 @@ import { paidBy } from '../src/run-cost.mjs';
 
 export const EMPTY_READS = Object.freeze({
   '/api/board/setup': { offers: [] },
+  '/api/board/claude': { program: 'Claude', there: false, can: false, on: false, folders: 0 },
   '/api/board/said': { said: [] },
   '/api/board/learned': { entries: [] },
   '/api/board/rules/waiting': { waiting: 0, since: null, next: null },

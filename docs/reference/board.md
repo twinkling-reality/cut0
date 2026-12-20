@@ -9,11 +9,12 @@ The film's name stands top left, the names of the views beside it, with the one 
 bar, and at the far right one button: [what your chats need and do](#the-button-at-the-top-right). `Q` and `E` step to the view before and after it, and a press on a name opens it. The keys that
 apply now stand bottom right, each with what it does, and each can be pressed there too.
 
-On the Film view a press on the film's name shows what is known of the whole film, and under that all
+On every page a press on the film's name shows what is known of the whole film, and under that all
 films as cards, the one worked on last first: what its newest version looks like, its length or how
 many chats work on it now, and a blue dot where something waits for the owner. The arrows go from card
 to card, and `Return` or a press opens that film in place of this one. "New film" after them begins one:
-nothing is made until footage is added, and `Esc` goes back. A film with no footage and no version has
+nothing is made until footage is added, and `Esc` goes back. From the films `Esc` goes back to the page
+they were opened on, and a film chosen there opens on Film. A film with no footage and no version has
 no card.
 
 ## The six views

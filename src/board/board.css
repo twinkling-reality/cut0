@@ -93,6 +93,12 @@ p { margin: 0; }
 .frame-title { margin: 0; font-size: var(--text-size); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }
 /* cut0's own name, as it is written, and what it is (first.js), until there is a film to name. */
 .frame-title.own { letter-spacing: normal; text-transform: none; }
+/* On every page a button: behind it his films (films.css). */
+.film-name { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+.film-name > i { width: 5px; height: 5px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: translateY(-1.5px) rotate(45deg); }
+.film-name.on > i { transform: translateY(1.5px) rotate(225deg); }
+.film-name:hover > i { border-color: var(--ink); }
+.film-name:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
 .frame-about { margin: 0; color: var(--ink-2); font-size: var(--text-size); white-space: nowrap; }
 .frame-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* What is wrong with cut0 itself stands in the count's place (live.js); where the name and it have no

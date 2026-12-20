@@ -71,6 +71,12 @@ addEventListener('keydown', (ev) => {
 let corner = () => null;
 export function setCorner(f) { corner = f; }
 
+// The film's name, the first thing on every top line: the same button everywhere, with his films behind it
+// (film-about.js), once the page has said so (app.js).
+let named = (title) => h('span', { class: 'frame-title', text: title });
+export function setName(f) { named = f; }
+export const filmTitle = (title) => named(title ?? '');
+
 // The top line on `el`: on the left what is shown, the film's name first; on the right the row of
 // views (none on the page without a session) and the one button.
 export function frameLine(el, fr, left, door = null) {
