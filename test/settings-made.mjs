@@ -195,7 +195,7 @@ import { createApi } from '/api.js';
 import { openSettings, settingsOpen } from '/settings.js';
 import { setViews } from '/frame.js';
 // The row of views as the app sets it (app.js), so the top line is whole; here it goes nowhere.
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
 window.__closed = 0;
 window.__settingsOpen = settingsOpen;

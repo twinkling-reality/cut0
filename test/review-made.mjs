@@ -384,11 +384,13 @@ const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>cut0</
 <link rel="stylesheet" href="/board.css"><main id="board"></main>
 <script type="module">
 import { createApi } from '/api.js';
-import { setViews } from '/frame.js';
+import { setCorner, setViews } from '/frame.js';
+// The one button at the end of every top line (one-place.js), so that the row of views stands where it does in cut0.
+setCorner(() => { const b = document.createElement('button'); b.className = 'place-button'; b.textContent = 'Ask'; return b; });
 import { openReview } from '/review.js';
 window.gotos = [];
 window.views = [];
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
+setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
 openReview({ api: createApi(), project: 'film', title: 'A made-up trip', onGoto: (x) => window.gotos.push(x), closed: () => { window.reviewClosed = true; } });
 </script></html>`;
 

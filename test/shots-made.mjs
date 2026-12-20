@@ -728,7 +728,7 @@ import { setViews } from '/frame.js';
 import { openShots, storyShots } from '/shots.js';
 window.storyAgain = async () => storyShots(await createApi().read('/api/board/story?project=film'));
 window.views = [];
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
+setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
 const version = decodeURIComponent(location.hash.slice(1)) || null;
 openShots({ api: createApi(), project: 'film', title: ${JSON.stringify(TITLE)}, version, closed: () => { window.shotsClosed = true; } });
 </script></html>`;

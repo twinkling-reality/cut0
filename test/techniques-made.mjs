@@ -175,7 +175,7 @@ const PAGE = `<!doctype html>
 <script type="module">
 import { createApi } from '/api.js';
 import { setViews } from '/frame.js';
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
 const title = 'A made-up trip';
 const closed = () => { window.closedView = true; };

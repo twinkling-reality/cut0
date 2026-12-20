@@ -370,7 +370,7 @@ import { createApi } from '/api.js';
 import { openBreakdown, breakdownOpen } from '/breakdown.js';
 import { openLibrary } from '/library.js';
 import { setViews } from '/frame.js';
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
 window.made = { closed: 0, breakdownOpen };
 const deps = { api, project: '${PROJECT}', title: '${TITLE}', closed: () => { window.made.closed++; } };

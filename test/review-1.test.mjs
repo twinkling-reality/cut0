@@ -375,7 +375,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       const mine = await p.ev(`${rectJs} return { top: rect('.rv-top'), bar: rect('.review .frame-commands'), name: rect('.rv-top .frame-title'), views: rect('.rv-top .frame-views'), groups: rect('.rv-groups'), list: rect('.rv-list'), line: rect('.rv-line') };`);
       assert.deepEqual(mine.top, libBox.top, `${size}: the top line where the Library's is`);
       assert.deepEqual(mine.views, libBox.views, `${size}: the row of views where the Library's is`);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.rv-top .frame-view')].map((e) => e.textContent + (e.classList.contains('here') ? ' (here)' : ''));"), ['Film', 'Library', 'Breakdown', 'Review (here)', 'Techniques', 'Agents', 'Settings'], `${size}: the row of views, REVIEW the one he is in`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.rv-top .frame-view')].map((e) => e.textContent + (e.classList.contains('here') ? ' (here)' : ''));"), ['Film', 'Library', 'Breakdown', 'Review (here)', 'Techniques', 'Settings'], `${size}: the row of views, REVIEW the one he is in`);
       assert.equal(mine.bar.x + mine.bar.w, libBox.bar.x + libBox.bar.w, `${size}: the command row ends where the Library's does`);
       assert.equal(mine.bar.y, libBox.bar.y, `${size}: the command row at the Library's height`);
       assert.equal(mine.bar.h, libBox.bar.h);
