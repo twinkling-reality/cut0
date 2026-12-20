@@ -202,6 +202,26 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
       });
     }
 
+    for (const how of ['fail', 'empty']) {
+      await t.test(`a shots read that ${how === 'fail' ? 'is refused' : 'has no shots'}: the player at its full width, nothing beside it, no Shots`, async () => {
+        const f = film();
+        f.answers['/api/board/shots'] = how === 'fail' ? 'fail' : () => ({ project: 'film', total_shots: 0, shots: [] });
+        const d = await serveReal(f.story, { answers: f.answers, clip: movie });
+        const p = await page(d, f);
+        try {
+          await p.press('.card[data-key="part:p2"] .picture-play', 200);
+          let s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player?.t > 0.7 && s;`);
+          assert.deepEqual(p.errors.map((e) => String(e).split('\n')[0]), [], 'nothing on the page throws while it plays');
+          assert.ok(s.player.w > 900, `the player at its full width: ${s.player.w}`);
+          assert.deepEqual([s.now, s.player.buttons], [null, ['Pause']], 'nothing beside it, and only Pause on the picture');
+          await p.press('.film-player [data-command="play"]', 300);
+          s = await p.ev(SEEN);
+          assert.deepEqual([s.player.paused, s.player.buttons], [true, ['Play']], 'Pause stands it still and turns to Play');
+          assert.deepEqual(p.errors, [], 'and nothing on the page throws');
+        } finally { await p.close(); await d.close(); }
+      });
+    }
+
     await t.test('a question in hand keeps its place beside the player', async () => {
       const f = film({ question: true });
       const d = await serveReal(f.story, { answers: f.answers, clip: movie });

@@ -243,7 +243,9 @@ export const playsOf = (st, part) => { const { row, list } = versionsOf(part.nod
 // false where it could not be, undefined where nothing of it is asked.
 const playRead = (st) => (st.chap.play?.shots ? st.chap.reads.get(st.chap.play.shots.ask) : undefined);
 // Whether the place beside the player is the shot on screen's: while its read is on its way, and where it has shots.
-const nowBeside = (st, ch) => !!st.chap.play && !(ch?.thing || ch?.done) && (playRead(st) === null || playRead(st)?.list.length > 0);
+const nowBeside = (st, ch) => !!st.chap.play && !(ch?.thing || ch?.done) && (playRead(st) === null || hasShots(st));
+// Whether what plays has shots to show: a read that failed (false) or has none is as one with nothing in it.
+export const hasShots = (st) => (playRead(st)?.list?.length ?? 0) > 0;
 // The shot on screen in what plays, by its number in the read (app.js keeps it as the movie goes), with its place in
 // the movie; null where none is.
 export function shotNow(st) {
@@ -689,7 +691,7 @@ function playerOf(top, st, ch, on, r, aside = false) {
   return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : aside ? nowWide() + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
     words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
     film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length, go: (s) => on.filmAt?.(s) },
-    from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id) });
+    from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id), shots: hasShots(st) });
 }
 // The part a saying falls in: 'film' for the whole of it.
 const placedIn = (st) => (x) => (x.part === 'film' ? 'film' : x.post ? (st.posts?.has(x.post) ? partOf(st.film, st.row.parts ?? [], st.posts.get(x.post).at) ?? 'film' : null) : partOf(st.film, st.row.parts ?? [], x.part));

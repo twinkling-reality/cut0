@@ -18,8 +18,8 @@ export function playerAt(box, a) {
 // made, `next` the movie of the part after it in the film.
 // `words`: { part, does, end }. `film`: while the whole film plays, where this part begins in it, its length, and `go`
 // to a place in it; the foot is then the film's. `from`: the card it grows out of, in the window; `still`: the picture
-// that stands until the film does.
-export function drawPlayer(top, play, { box, shape, words, film = null, from, still, press }) {
+// that stands until the film does. `shots`: what plays has shots read for it, which Shots opens at.
+export function drawPlayer(top, play, { box, shape, words, film = null, from, still, press, shots: withShots = false }) {
   let el = top.querySelector(':scope > .film-player');
   if (!play) { el?.remove(); return null; }
   const { el: video } = play;
@@ -35,14 +35,14 @@ export function drawPlayer(top, play, { box, shape, words, film = null, from, st
   Object.assign(picture.style, { left: `${PLAYER.inset}px`, top: `${PLAYER.strip}px`, width: `${at.pw}px`, height: `${at.ph}px`, backgroundImage: still ? `url("${still}")` : '' });
   fill(strip, [h('span', { class: 'player-part', text: words.part }), h('span', { class: 'player-does', text: words.does ?? '' }), h('span', { class: 'card-end', text: words.end ?? '' })]);
   // The next part's movie, while the film plays, stands under this one with its first picture ready. Over it the page's
-  // Play, which stands it still and goes on as Space does; beside it, where what plays has its shots read, Shots, which
+  // Play, which stands it still and goes on as Space does; beside it, where what plays has shots (`shots`), Shots, which
   // opens the Shots page at the shot on screen as Return does.
   const button = (id) => h('button', { class: 'play-button picture-play', type: 'button', 'data-command': id, onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); press(id); } });
   el._acts ??= h('span', { class: 'picture-acts' }, button('play'), button('shots'));
   const [pause, shots] = el._acts.children;
   pause.textContent = play.paused ? 'Play' : 'Pause';
   shots.textContent = 'Shots';
-  shots.hidden = !play.shots;
+  shots.hidden = !withShots;
   const kids = [video, play.next, video && el._acts].filter(Boolean);
   if (kids.length !== picture.children.length || kids.some((k, i) => picture.children[i] !== k)) {
     const put = !!video && video.parentNode !== picture;
