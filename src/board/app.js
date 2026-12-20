@@ -11,7 +11,7 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf, still } from './canvas.js';
-import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready } from './chapters.js';
 import { canChange } from './asking.js';
 import { answersOf } from './question.js';
 import { shortName } from './version-words.js';
@@ -848,7 +848,6 @@ on.playFilm = () => {
   askPreviews();
   filmTo(0, 1);
 };
-const ready = (p) => p?.status === 'ready' && !!p.url;
 // To the part at `k` of the film, or the next in the way `d` that has something to play, `from` seconds into it.
 function filmTo(k, d, from = 0) {
   const f = st.chap.film;

@@ -233,7 +233,7 @@ export function filmPlays(st) {
   let t = 0;
   return (st.row.parts ?? []).filter((p) => inFilm(p.node) || p.node.told).map((p) => { const at = t; t += p.length; return { id: p.id, name: p.node.name, preview: partPlays(p.node), at, length: p.length }; });
 }
-const ready = (p) => p?.status === 'ready' && !!p.url;
+export const ready = (p) => p?.status === 'ready' && !!p.url;
 // Whether a thing in hand is of one version (next.js), by its key.
 export const ofVersion = (key) => /^(hold|kept|lock):/.test(key ?? '');
 // What waits at a version he is on: what it is held on, as it waits or as the version itself says; else
