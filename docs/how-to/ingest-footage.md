@@ -95,7 +95,9 @@ first a proxy for every file a browser cannot play as it is, then the analysis. 
 [Media analysis](../explanation/media.md) for what each job does.
 
 - `--reference` marks the folder as reference material, not the project's own footage.
-- `--skip exports,old` leaves out folders by name or by path inside the folder.
+- `--skip exports,old` leaves out folders and files by name or by path inside the folder. `./exports` is only
+  the one right in the folder, and in the name of a file `#` is any number: `frame_#.png` leaves out a whole
+  numbered run.
 - `--derived` also ingests folders of derived files: frames, thumbnails, and editors' render and
   proxy folders. They are left out by default.
 

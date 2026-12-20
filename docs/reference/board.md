@@ -248,10 +248,13 @@ itself once that is done, in this tab or another.
 ## Turning cut0 on for a folder
 
 `/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the question, and one line for
-each thing cut0 would do in that folder, all ticked. Up and Down choose a line and the right side says
-what it means and names the folder. Space, or a press on the line, takes its tick off and puts it back.
-Return says yes to what is ticked, `N` says no, Esc leaves it waiting. After the yes the same lines say how
-each stands, how far the footage is read in too, and Return goes to the film.
+each thing cut0 would do in that folder, all ticked but for a place of very many pictures (1000 or more,
+or an hour of reading in on this Mac). Up and Down choose a line and the right side says what it means
+and names the folder. Space, or a press on the line, takes its tick off and puts it back. Return says
+yes to what is ticked, `N` says no, Esc leaves it waiting. The line below says how long reading in what
+is ticked keeps cut0 busy, worked out from the steps that finished on this Mac; where too little was
+read in to know, nothing is said. Without footage in the question it says how to add some. After the yes
+the same lines say how each stands, how far the footage is read in too, and Return goes to the film.
 
 `GET /api/board/setup?id=s4` (the owner's session) reads the same; the press is the owner action
 [`turn_on`](owner-actions.md).

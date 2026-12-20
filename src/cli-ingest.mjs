@@ -3,7 +3,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { mediaType } from './ingest/common.mjs';
-import { dirRule, namesOf } from './scan-rules.mjs';
+import { dirRule, fileNamed, namesOf } from './scan-rules.mjs';
 
 const KINDS = { video: ['video', 'videos'], image: ['still', 'stills'], audio: ['sound file', 'sound files'] };
 const DOCTOR = 'node bin/cut0.mjs doctor lists what cut0 needs to read footage.';
@@ -20,7 +20,7 @@ async function anyMedia(folder, { skip, names, derived }) {
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name);
-      if (e.isFile() && mediaType(p)) return { any: true, left };
+      if (e.isFile() && mediaType(p) && !fileNamed(folder, p, named)) return { any: true, left };
       if (!e.isDirectory()) continue;
       const rule = dirRule(folder, p, { skip, named, derived });
       if (rule === 'named') left = true;

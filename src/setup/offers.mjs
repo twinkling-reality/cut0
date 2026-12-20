@@ -15,6 +15,9 @@
 //
 // A no is remembered, for the whole or for what was left out: the same thing is asked again only when the
 // person asks for it (again). Footage the person took out of the film again (clips-out.mjs) counts as one, and
+// comes back as they add a folder themselves. Footage an agent only found by looking is asked for while the
+// film has none; after that the agent names it, or uses clips of it that cut0 does not have. What was asked
+// and answered is kept beside the log; the yes itself is in it.
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DAEMON, Refusal, checkProjectId, requestMeta, unknownFields } from '../refusal.mjs';
@@ -25,13 +28,21 @@ import { readSwitches } from '../work-folders/settings.mjs';
 import { putLines } from '../claude-code/put-lines.mjs';
 import { SETTINGS } from '../claude-code/hook-settings.mjs';
 import { filmFrom } from '../board/first-facts.js';
+import { roughly } from '../board/version-words.js';
 import { linkTo } from '../links.mjs';
 import { clock, listed, plain, plural } from '../agent-loop/words.mjs';
 import { Said } from '../cli-said.mjs';
+import { skipIn } from '../ingest/folder.mjs';
+import { MOST_SKIPPED } from '../scan-rules.mjs';
+import { createBusy } from './busy.mjs';
 
 export const SOURCE = 'setup';
 const MOST_FOLDERS = 60;
 const MOST_ITEMS = 6;
+// A place of mostly pictures is not ticked from the start when reading it in takes this long, or when it holds
+// this many: a shoot leaves hundreds on a card, thousands are an archive or something a program made.
+const LONG_S = 3600;
+const MANY_STILLS = 1000;
 const OFFER = /^s\d{1,12}$/;
 const inside = (dir, root) => dir === root || dir.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
@@ -61,8 +72,10 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     answers: db.prepare("SELECT * FROM setup_offers WHERE state <> 'waiting' ORDER BY answered DESC LIMIT 500"),
     heard: db.prepare("SELECT offer, answer FROM setup_offers WHERE state = 'yes' AND project = ?"),
     event: db.prepare('SELECT kind, project, payload FROM events WHERE id = ?'),
+    clip: db.prepare("SELECT 1 FROM main.asset_paths WHERE project = ? AND (path = ? OR path LIKE ? ESCAPE '\\') LIMIT 1"),
     out: db.prepare('SELECT o.path, e.time FROM main.folders_out o JOIN events e ON e.id = o.event WHERE o.project = ?'),
   };
+  const busy = createBusy({ db });
   const keep = [dataDir, keyDir];
   const iso = () => new Date(now()).toISOString();
   const open = (row) => (row ? { ...row, id: `s${row.n}`, offer: JSON.parse(row.offer), answer: row.answer ? JSON.parse(row.answer) : null } : null);
@@ -93,6 +106,10 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
   }
   const followsIn = (project, folder) => [...followed()].some(([root, sw]) => sw.on && sw.project === project && inside(folder, root));
   const readIn = (project, folder) => !!store.getProject(project) && store.folders(project).some((f) => inside(folder, f.path));
+  // Whether the film has a clip a version calls so: its path, or its name without the ending, since a clip
+  // converted for the edit keeps that (version-shots.mjs).
+  const hasClip = (project, name) => !!q.clip.get(project, name, `%/${path.basename(name).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[\\%_]/g, '\\$&')}.%`);
+  const hasFootage = (project) => !!store.getProject(project) && store.folders(project).some((f) => !f.reference);
   // The film a folder belongs to: of the chat there, of a folder followed there, of footage in it.
   function filmOf(folder, footage) {
     const chat = chatIn(folder);
@@ -140,8 +157,14 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     if (!Array.isArray(list) || list.length > MOST_ITEMS) bad('footage', `footage lists up to ${MOST_ITEMS} places.`);
     return list.map((f) => {
       if (!Array.isArray(f?.folders) || !f.folders.length || f.folders.length > MOST_FOLDERS) bad('footage', `each place of footage names 1 to ${MOST_FOLDERS} folders.`);
+      const folders = [...new Set(f.folders.map((x) => folderIn(x, 'footage')))];
+      const leave = f.leave ?? [];
+      // What reading it in leaves out, each by its whole path in one of the folders.
+      if (!Array.isArray(leave) || leave.length > MOST_SKIPPED || !leave.every((x) => typeof x === 'string' && x.length <= 1024 && path.normalize(x) === x && folders.some((d) => x !== d && inside(x, d)))) bad('footage', `leave names up to ${MOST_SKIPPED} folders or files inside the place.`);
+      for (const d of folders) skipIn(leaveOf({ leave }, d).skip);
+      const uses = Array.isArray(f.uses) ? f.uses.filter((x) => typeof x === 'string' && x && x.length <= 500).slice(0, 200) : [];
       return {
-        folders: [...new Set(f.folders.map((x) => folderIn(x, 'footage')))],
+        folders, ...(leave.length ? { leave } : {}), ...(uses.length ? { uses } : {}), ...(f.by === 'chat' ? { by: 'chat' } : {}),
         ...Object.fromEntries(['clips', 'stills', 'sounds', 'seconds', 'bytes'].map((k) => [k, whole(f[k], k)])),
         ...(f.about === true ? { about: true } : {}),
       };
@@ -151,8 +174,16 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
   // A question that waits, as the command that asked it reads it.
   const asked = (o, on) => ({
     state: 'waiting', id: o.id, folder: o.folder, url: linkTo(origin, [o.id]), project: o.project, title: o.title ?? store.getProject(o.project)?.title ?? o.project, made: o.title !== null,
-    on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), clips: o.offer.footage.reduce((n, f) => n + f.clips, 0),
+    on, signed: signedIn(), offers: thingsOf(o).map((t) => t.key), footage: o.offer.footage.length > 0 || hasFootage(o.project), clips: o.offer.footage.reduce((n, f) => n + f.clips, 0),
   });
+  // What of the footage an agent found or named is asked for. A film that has footage is not asked about what
+  // was only found by looking: a folder an agent works in fills with what it makes.
+  function placesOf(footage, project, has) {
+    const list = footage.filter((f) => !has || f.by === 'chat' || (f.uses ?? []).some((name) => !hasClip(project, name)))
+      .map((f) => ({ ...f, folders: f.folders.filter((x) => !readIn(project, x)) })).filter((f) => f.folders.length);
+    // A folder the chat named inside one that was found is in that one.
+    return list.filter((f) => !list.some((o) => o !== f && f.folders.every((x) => o.folders.some((d) => x !== d && inside(x, d)))));
+  }
   // What cut0 would do in a folder, asked of the person. Only the lead's key asks (cut0 use): what is on
   // already is left out, and so is what they said no to, unless they want to be asked again.
   // adds: footage alone, for a film that may be new (cut0 ingest with nobody at a terminal): it joins what
@@ -175,12 +206,13 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
       : filmFrom(named ?? folder, store.listProjects().map((p) => p.id));
     const project = known ?? made.id;
     const chat = chatIn(folder);
+    const has = !!known && hasFootage(known);
     // Footage for another film than the question that waits here is a question of its own.
     const had = adds && waits?.project !== project ? null : waits;
     const offer = {
       hear: a.hear && !chat ? { hooks: a.hear.hooks === true } : null,
       follow: a.follow && !followsIn(project, folder) ? { folder, versions: whole(a.follow.versions, 'versions') } : null,
-      footage: footage.map((f) => ({ ...f, folders: f.folders.filter((x) => !readIn(project, x)) })).filter((f) => f.folders.length),
+      footage: placesOf(footage, project, has),
     };
     const refused = [];
     if (a.again !== true) {
@@ -220,23 +252,35 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
   // ---------- the page ----------
 
   const nameOf = (p) => plain(path.basename(p)) || p;
-  function footageItem(f, i) {
+  // What a yes to it leaves out, by its path in the place: the first few, and how many more.
+  function leftOut(f) {
+    const names = f.leave.map((x) => path.relative(f.folders.find((d) => inside(x, d)) ?? '/', x));
+    return names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+  }
+  // A place of mostly pictures is called so, and a large one the chat did not name has no tick at the start.
+  function footageItem(f, i, took, asks) {
+    const stills = f.stills > f.clips + f.sounds;
     const counts = [f.clips && plural(f.clips, 'clip'), f.stills && plural(f.stills, 'still'), f.sounds && plural(f.sounds, 'sound')].filter(Boolean);
+    if (stills && f.clips) counts.unshift(counts.splice(1, 1)[0]);
     const long = f.seconds ? `${f.about ? 'about ' : ''}${length(f.seconds)}` : null;
     const many = f.folders.length > 1;
+    const off = asks && stills && f.by !== 'chat' && (f.stills >= MANY_STILLS || took >= LONG_S);
     return {
-      key: `footage:${i}`, name: many ? `Read in the footage in ${f.folders.length} folders` : `Read in the footage in ${nameOf(f.folders[0])}`,
-      value: [counts[0] ?? 'Nothing cut0 reads', long].filter(Boolean).join(', '),
-      sentence: 'cut0 looks at every clip on this Mac, so that your agent can search them by what is in them. The files stay as they are.',
+      key: `footage:${i}`, name: `Read in the ${stills ? 'pictures' : 'footage'} in ${many ? `${f.folders.length} folders` : nameOf(f.folders[0])}`,
+      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
+      sentence: `${stills ? `This is mostly pictures: ${many ? 'these folders hold' : 'the folder holds'} ${listed(counts)}. ` : ''}cut0 looks at every ${stills ? 'one of them' : 'clip'} on this Mac, so that your agent can search them by what is in them. The files stay as they are.${off ? ' It is not ticked, since there are so many: tick it if the film is made of them.' : ''}`,
       facts: [
         // Every one of them: the yes is for what stands here.
         ...(many ? [...Map.groupBy(f.folders, (x) => path.dirname(x))].flatMap(([dir, of]) => [['In', dir], ['Folders', of.map((x) => path.basename(x)).join(', ')]]) : [['Folder', f.folders[0]]]),
+        ...(f.leave ? [['Left out', leftOut(f)]] : []),
         ...(counts.length > 1 ? [['Files', listed(counts)]] : counts.length ? [['Files', counts[0]]] : []), ...(long ? [['Length', long]] : []), ...(f.bytes ? [['Size', size(f.bytes)]] : []),
+        ...(took !== null ? [['Takes', `about ${roughly(took)}, as this Mac took for other footage`]] : []),
       ],
     };
   }
   function itemsOf(o) {
     const { hear, follow, footage } = o.offer;
+    const took = o.state === 'yes' ? footage.map(() => null) : busy(footage);
     return [
       ...(hear ? [{
         key: 'hear', name: 'Let this chat hear what you pick and write', value: hear.hooks ? 'Claude Code' : 'Your agent',
@@ -248,7 +292,7 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
         sentence: 'Every version your agent saves in this folder appears here to look at. cut0 reads them and changes nothing.',
         facts: [['Folder', follow.folder], ['Off again', 'Settings, Connections']],
       }] : []),
-      ...footage.map(footageItem),
+      ...footage.map((f, i) => footageItem(f, i, took[i], o.state !== 'yes')),
     ];
   }
   // How each thing the person said yes to stands now.
@@ -272,10 +316,13 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     return {
       id: o.id, state: o.state, seen: stampOf(o), project: o.project, film, made: !made, items,
       question: o.title ? `Use cut0 for ${film}?` : `Add this to ${film}?`,
-      line: o.state === 'no' ? `You said no to this, ${clock(o.answered, now())}. You can still say yes.` : null,
+      line: o.state === 'no' ? `You said no to this, ${clock(o.answered, now())}. You can still say yes.`
+        : o.state === 'waiting' && !o.offer.footage.length ? `No footage is read in with this. To add ${hasFootage(o.project) ? 'more' : 'some'}, tell your agent which folder it is in, or choose it in Settings, Footage.` : null,
     };
   }
 
+  // What reading a folder of a place in leaves out, as an ingest is told it: by its path in the folder.
+  const leaveOf = (f, folder) => { const skip = (f.leave ?? []).filter((x) => inside(x, folder)).map((x) => `./${path.relative(folder, x)}`); return skip.length ? { skip } : {}; };
   // What a question asks, as one short word: an agent may ask for something else under the same address while
   // the page is open, and the press is for what the person saw.
   const stampOf = (o) => createHash('sha256').update(JSON.stringify([o.project, o.title, o.folder, o.offer])).digest('base64url').slice(0, 16);
@@ -309,7 +356,7 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     }];
     for (const [i, f] of o.offer.footage.entries()) {
       if (!take.includes(`footage:${i}`)) continue;
-      for (const folder of f.folders) if (!readIn(project, folder)) drafts.push(ingest.draft({ project, folder, ...(fresh ? { title } : {}) }, request));
+      for (const folder of f.folders) if (!readIn(project, folder)) drafts.push(ingest.draft({ project, folder, ...(fresh ? { title } : {}), ...leaveOf(f, folder) }, request));
     }
     if (take.includes('follow') && !followsIn(project, o.offer.follow.folder)) drafts.push(workFolders.draft({ project, folder: o.offer.follow.folder, on: true }, request, { fresh }));
     if (take.includes('hear') && !chatIn(o.folder)) drafts.push(connect.draft({ project }, request, { fresh }));

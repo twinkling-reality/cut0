@@ -310,6 +310,27 @@ starts it and ends with 1.
 
 See [Tell the agent to use cut0](../how-to/connect-an-agent.md#tell-the-agent-to-use-cut0).
 
+### What counts as footage
+
+A folder an agent works in fills with what it makes. `use` reads names, sizes, lengths and what a file says
+about the camera it came from, and asks for none of these, at any depth:
+
+- folders called as output, such as `renders`, `old exports`, `out-v6`, `contact-sheets` or `voice takes`, and
+  files such as `quay-preview.mp4` or `opening-v3.mov`;
+- what a version file in the folder names as its preview or its rendered pieces, and a movie beside it that no
+  shot uses and no camera is named in;
+- numbered pictures of one size that name no camera (the frames of an animation, or taken out of a movie).
+  Photographs are numbered too, and say what took them;
+- where versions are saved, anything else that no version uses and that does not say where it came from: movies
+  that ffmpeg wrote, pictures and sounds without a camera or recorder in them. Clips beside one that a version
+  uses count as footage, also converted ones.
+
+Where footage and output lie in one folder, the page names what is left out, and reading the folder in
+leaves it out. A film that has footage already is not asked about more that was only found by looking: the
+agent names it with `--footage`, or a version uses a clip of it that the film does not have and ffmpeg did
+not write. While a film has none, the command also names to the agent what it left out. A folder named with
+`--footage` is asked for as it is, but for folders and files in it that are called as output.
+
 ## call
 
 ```sh

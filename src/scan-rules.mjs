@@ -8,7 +8,17 @@ const SKIP_DIRS = /\.(fcpbundle|photoslibrary|app|bundle|lrlibrary|cocatalog|imo
 // transcode and analysis caches. Skipped unless an ingest asks for them.
 export const DERIVED_DIRS = /^(frames|thumbs|thumbnails|proxies|proxy media|transcoded media|optimized media|render files|analysis files|thumbnail media|peaks data)$/i;
 
+// The names and relative paths a scan is told to skip, as it compares them: of folders, and of files. A name
+// alone is meant wherever it stands, "./name" only right in the folder. In a file's own name "#" stands for a
+// number, so that "frame_#.png" is a whole numbered run.
+export const MOST_SKIPPED = 500;
 export const namesOf = (names = []) => new Set(names.map((n) => n.replace(/\/+$/, '').toLowerCase()));
+export function fileNamed(folder, file, named) {
+  if (!named.size) return false;
+  const name = path.basename(file).toLowerCase();
+  const dir = path.relative(folder, path.dirname(file)).toLowerCase();
+  return [name, name.replace(/\d+/g, '#')].some((n) => named.has(n) || named.has(path.join(dir, n)) || named.has(`./${path.join(dir, n)}`));
+}
 
 // Why a scan of folder does not go into dir: 'skip' (a bundle, or one of cut0's own folders in
 // skip), 'named' (a derived folder unless derived, or a folder named), or null when it does.
@@ -16,10 +26,11 @@ export function dirRule(folder, dir, { skip = [], named = new Set(), derived = f
   const name = path.basename(dir);
   if (SKIP_DIRS.test(name) || skip.includes(dir)) return 'skip';
   const rel = path.relative(folder, dir).toLowerCase();
-  if ((!derived && DERIVED_DIRS.test(name)) || named.has(name.toLowerCase()) || named.has(rel)) return 'named';
+  if ((!derived && DERIVED_DIRS.test(name)) || named.has(name.toLowerCase()) || named.has(rel) || named.has(`./${rel}`)) return 'named';
   return null;
 }
 
+// Whether a scan of folder reaches file: nothing on the way hidden, and no folder or file it skips.
 export function scanReaches(folder, file, { skip = [], names = [], derived = false } = {}) {
   const rel = path.relative(folder, file);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
@@ -31,7 +42,7 @@ export function scanReaches(folder, file, { skip = [], names = [], derived = fal
     dir = path.join(dir, n);
     if (dirRule(folder, dir, { skip, named, derived })) return false;
   }
-  return true;
+  return !fileNamed(folder, file, named);
 }
 
 // Whether cut0 reads a file an agent names (real, its real path; id, its content id): anywhere in

@@ -286,9 +286,11 @@ absolute local paths and media file names blanked.
 ## What an agent asks for a folder
 
 `cut0 use`, run by an agent, only asks. It looks at the folder with the agent's own rights and sends
-cut0 what it found: the folders, how many clips, how long. cut0 keeps that as a question, opens none of
-those folders, and answers with an address that holds the question's number alone. The page shows each
-folder's whole path, so that the owner sees what he says yes to, and not only what the agent called it.
+cut0 what it found: the folders, how many clips, how long, what in them to leave out, and the names of
+clips that versions there use. It looks at no picture, only at names, sizes, lengths and the camera a
+file names. cut0 keeps that as a question, opens none of those folders, and answers with an address
+that holds the question's number alone. The page shows each folder's whole path, so that the owner
+sees what he says yes to, and not only what the agent called it.
 
 The yes is an [owner action](../reference/owner-actions.md) like any other: from the signed-in board, with
 the passkey when one is enrolled, for the lines still ticked and no more. An agent's key cannot write it,

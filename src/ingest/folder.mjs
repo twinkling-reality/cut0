@@ -12,6 +12,7 @@ import { Refusal, isStr } from '../refusal.mjs';
 import { CHANGED, folderPlace, stillAt } from './place.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { createTally, tallyScan, problemSaid } from './why.mjs';
+import { MOST_SKIPPED } from '../scan-rules.mjs';
 
 // What a folder's scan left out, in whole sentences with what to do about it: why it failed, a
 // folder with nothing in it, what in it could not be read. None while it is not finished, and none
@@ -21,6 +22,14 @@ export function scanSaid(scan) {
   const tally = createTally();
   tallyScan(tally, scan);
   return tally.list().map(problemSaid);
+}
+
+// What a folder's scan is told to leave out, or a refusal.
+export function skipIn(skip = []) {
+  if (!Array.isArray(skip) || skip.length > MOST_SKIPPED || !skip.every((s) => isStr(s) && s.length <= 300 && !path.isAbsolute(s) && !s.split('/').includes('..'))) {
+    throw new Refusal({ field: 'skip', fix: 'skip lists what to leave out: names of folders or files, or their paths inside the folder, e.g. ["exports", "old/renders", "frame_#.png"], where # is a number.' });
+  }
+  return skip;
 }
 
 export function createFolderIngest({ store, ingest, dataDir, keyDir = null }) {
@@ -36,10 +45,7 @@ export function createFolderIngest({ store, ingest, dataDir, keyDir = null }) {
       throw new Refusal({ field: 'folder', fix: 'that folder holds cut0\'s own data folder or keys, or is inside them: give a folder of footage, stills or sound.' });
     }
     if (a.title !== undefined) checkShape(a.title, 'title');
-    const skip = a.skip ?? [];
-    if (!Array.isArray(skip) || skip.length > 100 || !skip.every((s) => isStr(s) && s.length <= 300 && !path.isAbsolute(s) && !s.split('/').includes('..'))) {
-      throw new Refusal({ field: 'skip', fix: 'skip lists folders to leave out: folder names or paths inside the folder, e.g. ["exports", "old/renders"].' });
-    }
+    const skip = skipIn(a.skip);
     if (a.derived !== undefined && typeof a.derived !== 'boolean') throw new Refusal({ field: 'derived', fix: 'derived is true to ingest frames, thumbnails and editors\' caches too.' });
     const { created } = store.createProject(env, { id: a.project, title: a.title, owner_event: ownerEvent });
     const { added } = store.addFolder(env, a.project, { path: real, reference: !!a.reference, owner_event: ownerEvent });

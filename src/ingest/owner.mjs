@@ -6,6 +6,10 @@
 //
 // title names the project when this folder is its first (its id, when no title is given); for a
 // project that exists it is left out of the event. Once the event is written cut0 starts the ingest
+// `cut0 ingest --project --folder --title` starts, by the same function (ingest/folder.mjs), and
+// skip names what in the folder is left out, as --skip does: one scan of the folder, the same jobs,
+// the same settings. There is no second way of ingesting, and nothing is sent anywhere. The folder
+// is kept as its real path, class N: it never leaves cut0, and no refusal names it.
 //
 // What the owner did is the owner's: this event says it, signed. The project and folder events that
 // follow are cut0's own, as the owner writes no event of those kinds and every event of the owner's
@@ -33,7 +37,7 @@ import path from 'node:path';
 import { Refusal, DAEMON, checkProjectId, unknownFields, singleLine, requestMeta } from '../refusal.mjs';
 import { checkShape } from '../door-filter.mjs';
 import { CHANGED, folderPlace, stillAt } from './place.mjs';
-import { createFolderIngest, scanSaid } from './folder.mjs';
+import { createFolderIngest, scanSaid, skipIn } from './folder.mjs';
 import { OUT, leaving } from '../clips-out.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { listMedia } from './common.mjs';
@@ -78,9 +82,10 @@ const openFolder = (dir) => { const d = fs.opendirSync(dir); try { d.readSync();
 // stat and open are the system calls, given so a test can stand in a disk or a closed folder.
 export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open = openFolder } = {}) {
   const bad = (field, fix, status) => { throw new Refusal({ field, fix }, status); };
-  const extra = unknownFields(input ?? {}, ['project', 'folder', 'title'], { what: 'adding a folder of footage' });
+  const extra = unknownFields(input ?? {}, ['project', 'folder', 'title', 'skip'], { what: 'adding a folder of footage' });
   if (extra.length) throw new Refusal(extra);
   const { project, folder, title } = input ?? {};
+  const skip = skipIn(input?.skip);
   checkProjectId(project, 'project');
   const real = footageFolder(folder, { keep, stat, open });
   let name = null;
@@ -90,7 +95,7 @@ export function validateOwnerIngest(input, { keep = [], stat = fs.statSync, open
     // The door refuses a title shaped like a path or a file name: said here, before anything is written.
     checkShape(name, 'title');
   }
-  return { source: SOURCE, project, folder: real, ...(name ? { title: name } : {}) };
+  return { source: SOURCE, project, folder: real, ...(name ? { title: name } : {}), ...(skip.length ? { skip } : {}) };
 }
 
 // The one plain path of a folder cut0 reads footage from, or a refusal that says why it does not.
@@ -262,7 +267,9 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
         if (p?.source !== SOURCE || typeof p.folder !== 'string') continue;
         try {
           same(ev.project, p.folder);
-          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}) }, { ownerEvent: w.id });
+          // A folder looked at again leaves out what it left out before.
+          const skip = p.skip ?? store.jobFor('scan', p.folder, ev.project)?.data?.skip;
+          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}) }, { ownerEvent: w.id });
           const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({
             project: ev.project, created: !!r.created, job: r.job, progress,

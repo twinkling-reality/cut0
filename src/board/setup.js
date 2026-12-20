@@ -3,6 +3,7 @@ import { h } from './view.js';
 import { frameBar, frameLine, commandButton, viewsRow } from './frame.js';
 import { layoutOf } from './grid.js';
 import { sheet } from './live.js';
+import { roughly } from './version-words.js';
 
 const AGAIN_MS = 3000;
 let S = null;
@@ -11,7 +12,7 @@ export const setupOpen = () => !!S;
 export async function openSetup({ api, id, made = () => {}, closed = () => {} }) {
   if (!api) return;
   if (S) closeSetup();
-  S = { api, id, made, closed, read: null, line: null, off: new Set(), at: 0, busy: false, timer: 0 };
+  S = { api, id, made, closed, read: null, line: null, off: new Set(), seen: null, at: 0, busy: false, timer: 0 };
   const me = S;
   await sheet('settings');
   if (S !== me) return;
@@ -41,6 +42,7 @@ async function load() {
   const me = S;
   try { me.read = await me.api.read(`/api/board/setup?${new URLSearchParams({ id: me.id })}`); } catch (e) { me.line = e?.line ?? 'cut0 could not be reached.'; }
   if (S !== me) return;
+  if (me.read && me.read.seen !== me.seen) { me.seen = me.read.seen; me.off = new Set(items().filter((x) => x.off).map((x) => x.key)); }
   if (me.read?.state === 'yes') me.timer = setTimeout(() => { if (S === me) load(); }, AGAIN_MS);
   draw();
 }
@@ -74,7 +76,7 @@ async function answer(take) {
     if (S !== me) return;
     me.busy = false;
     me.line = e?.line ?? 'cut0 could not be reached, so nothing is on.';
-    if (e?.status === 409) { me.off.clear(); await load(); } else draw();
+    if (e?.status === 409) await load(); else draw();
   }
 }
 
@@ -90,6 +92,7 @@ function draw() {
   const list = items();
   S.at = Math.min(S.at, Math.max(0, list.length - 1));
   const n = taken().length;
+  const busy = asks() ? list.reduce((s, x) => s + (S.off.has(x.key) ? 0 : x.busy ?? 0), 0) : 0;
   const said = r?.state === 'yes' ? (list.some((x) => x.done?.wrong) ? 'Not all of it is on.' : 'cut0 is on for this film. Go back to your chat.') : null;
   ask.replaceChildren(...[
     r && r.state !== 'gone' ? h('p', { class: 'st-d-name', style: { marginTop: '3px' }, text: r.state === 'yes' ? said : r.question }) : null,
@@ -102,13 +105,13 @@ function draw() {
       },
       h('span', { class: `st-choice${on ? ' on' : ''}` }, h('span', { class: 'frame-key', text: on ? '\u2713' : '' })),
       h('span', { class: `st-name${on ? '' : ' absent'}`, text: x.name }),
-      h('span', { class: `st-value${on ? '' : ' absent'}${x.done?.wrong ? ' fault' : ''}`, text: x.done?.value ?? (on ? x.value : 'Left out') }));
+      h('span', { class: `st-value${on ? '' : ' absent'}${x.done?.wrong ? ' fault' : ''}`, text: x.done?.value ?? (on || x.off ? x.value : 'Left out') }));
     }),
     asks() ? h('div', { class: 'st-choices st-answers', style: { marginTop: 'var(--block)' } },
       ...(n ? [commandButton({ id: 'yes', keys: ['Return'], label: n === list.length ? (n > 1 ? `Yes to all ${n}` : 'Yes') : `Yes to ${n} of ${list.length}` }, () => answer(taken()))] : []),
       commandButton({ id: 'no', keys: ['N'], label: 'No' }, () => answer(null))) : null,
     S.line && r && r.state !== 'gone' ? h('p', { class: 'st-d-said refused', text: S.line }) : null,
-    !S.line && r?.line && r.state === 'no' ? h('p', { class: 'st-d-said', text: r.line }) : null,
+    !S.line && asks() && (r.line || busy) ? h('p', { class: 'st-d-said', text: r.line ?? `Reading it in keeps cut0 busy for about ${roughly(busy)}. You can go on working.` }) : null,
   ].filter(Boolean));
   const x = list[S.at];
   detail.replaceChildren(...(x ? [
@@ -120,7 +123,7 @@ function draw() {
   Object.assign(detail.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px` });
   frameBar(commands, lay.fr, [
     list.length > 1 && { id: 'items', keys: ['\u2191', '\u2193'], label: 'Look' },
-    asks() && list.length && { id: 'tick', keys: ['Space'], label: S.off.has(x?.key) ? 'Put back' : 'Leave out' },
+    asks() && list.length && { id: 'tick', keys: ['Space'], label: !S.off.has(x?.key) ? 'Leave out' : x.off ? 'Tick it' : 'Put back' },
     r?.state === 'yes' && { id: 'film', keys: ['Return'], label: 'See the film' },
     r?.state !== 'yes' && { id: 'later', keys: ['Esc'], label: 'Later' },
   ].filter(Boolean), (id) => (id === 'items' ? step(1) : id === 'tick' ? tick(S.at) : closeSetup()));

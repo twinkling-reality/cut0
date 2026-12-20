@@ -7,6 +7,8 @@ export const HIDDEN = 'hidden until you pick';
 
 // A length as the Breakdown says it: seconds, minutes and seconds, hours and minutes.
 export const lengthWords = (t) => { const x = Math.max(0, Number(t) || 0); if (x > 0 && x < 0.5) return 'under 1 s'; const s = Math.round(x); if (s < 60) return `${s} s`; if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; const m = Math.round(s / 60); return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+// A length of time that lies ahead, which nobody knows to the minute: "25 min", "2 h 30 min".
+export const roughly = (s) => (s < 60 ? 'a minute' : lengthWords(s < 600 ? Math.ceil(s / 60) * 60 : s < 5400 ? Math.round(s / 300) * 300 : Math.round(s / 1800) * 1800));
 const clockWords = (t) => { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const shotsWords = (n) => `${n} ${n === 1 ? 'shot' : 'shots'}`;
 

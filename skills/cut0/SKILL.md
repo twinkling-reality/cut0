@@ -22,7 +22,8 @@ versions, and what ends a turn.
 - cut0 is not running: start it with the line it names, or give the person that line.
 - The person cannot open the link because the browser is not signed in: they run `board-link` in Terminal
   and open what it prints. Never run it for them: the address signs in as the owner.
-- You use clips from a folder cut0 has not read in: `cut0 use --footage <that folder>` asks, once.
+- You use clips from a folder cut0 has not read in: `cut0 use --footage <that folder>` asks, once. What you
+  render, export or save as frames is never asked for, so name the folder when it says it found no footage.
 - They said no: go on without it, and ask again (`--again`) only when they bring it up.
 
 ## Start of a session

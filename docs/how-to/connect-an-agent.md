@@ -16,12 +16,19 @@ opens lists all that cut0 would do there, each with a tick that you can take off
   by itself](agents-hear-by-themselves.md).
 - **Show the versions it saves in this folder**: [the folder is followed](work-folders.md), read only.
 - **Read in the footage in ...**: one line for each folder of clips found there, with how many, how long and
-  how large.
+  how large, and how long cut0 will be busy with it once this Mac has read in some footage before. A folder of
+  mostly pictures says so, and a large one has no tick until you give it one.
 
 Return says yes to what is ticked, `N` says no, Esc leaves it for later. Nothing is on before that press,
 and no agent can press it for you. The chat goes on by itself after it: there is no path to type, no line
 to paste and nothing to restart. What you left out, a no, and footage you took out of the film again are
 remembered: the agent is told so, and asks again only when you tell it to.
+
+What an edit made is never asked for, wherever it lies in the folder: renders, exports, the pictures of an
+animation, contact sheets, rendered pieces, the movies of versions. How cut0 tells them is in [the command's
+page](../reference/cli.md#what-counts-as-footage). Where nothing is left that is sure to be footage, the page
+asks about the rest and says how to add some: tell the agent which folder it is in, or choose it yourself in
+Settings, Footage.
 
 When the chat later uses clips from a folder that cut0 has not read in, or saves versions in one that it
 does not follow, it gives you a link to the same page with only that on it, once.

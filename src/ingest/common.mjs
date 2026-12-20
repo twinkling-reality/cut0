@@ -7,7 +7,7 @@ import {
 } from '../media.mjs';
 import { underHold } from '../holds.mjs';
 import { extractorActor, VERSION } from '../store.mjs';
-import { dirRule, namesOf } from '../scan-rules.mjs';
+import { dirRule, fileNamed, namesOf } from '../scan-rules.mjs';
 import { round6 } from '../records.mjs';
 import { codeWhy, shutWhy } from './why.mjs';
 
@@ -48,6 +48,7 @@ const UNREAD_EXT = new Set(('.braw .r3d .ari .arx .crm .insv .insp .360 .vob .wm
 
 // Media files under a folder: not hidden, not inside app or library bundles or the folders in skip
 // (cut0's own data and keys), never through a link. Derived folders are skipped unless derived is
+// true, and so are the folders and files named in names: a name, or a path relative to the folder. A
 // folder that cannot be read throws, so it is never taken for an empty one; one inside it goes into
 // closed with why ({ name, why }) and is left out. Media of a kind cut0 does not read goes into unread.
 // stop: asked before each folder; once it is true the list is what was found by then.
@@ -70,7 +71,8 @@ export async function listMedia(folder, { skip = [], names = [], derived = false
         const why = dirRule(folder, p, { skip, named, derived });
         if (why === 'named') skipped.push(path.relative(folder, p).toLowerCase());
         if (!why) await walk(p);
-      } else if (e.isFile() && mediaType(p)) out.push(p);
+      } else if (e.isFile() && fileNamed(folder, p, named)) continue;
+      else if (e.isFile() && mediaType(p)) out.push(p);
       else if (e.isFile() && UNREAD_EXT.has(path.extname(p).toLowerCase())) unread.push(path.relative(folder, p));
     }
   };

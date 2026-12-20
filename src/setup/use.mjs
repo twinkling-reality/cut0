@@ -96,6 +96,11 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     out(SAY);
     out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
     if (r.signed === false) out(`  ${signInLine(keyDir)}\nNever run that last line yourself: the address it prints signs in as the person.`);
+    // Said while the film has no footage of its own: what the agent made is known to it.
+    const left = seen.left.length > 5 ? `${seen.left.slice(0, 5).join(', ')} and ${seen.left.length - 5} more` : seen.left.join(', ');
+    const name = useLine(keyDir, '--footage', '<that folder>');
+    if (r.footage === false) out(`No footage is asked about: cut0 found none here that is sure to be some.${left ? ` Left out as made by an edit: ${left}.` : ''} If you know the folder it is in: ${name}`);
+    else if (r.made && left) out(`Left out as made by an edit: ${left}. If one of them is footage: ${name}`);
     if (a.wait !== true) out(`Then run this beside your work, and go on when it ends: ${useLine(keyDir, ...(r.folder === folder ? [] : [r.folder]))} --wait`);
   }
   if (a.wait !== true) return 0;
