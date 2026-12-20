@@ -37,14 +37,16 @@ Each then asks the gate that all heavy work on this Mac goes through: previews, 
 what agents run with `cut0 run` ask it too, so together they keep to the jobs at once, the memory and the
 time [you allow](../how-to/limit-heavy-work.md). Nothing new starts while the load is high or less memory is
 free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis. Proxies run at
-utility QoS and the analysis at background QoS; the look at the pictures of new footage, the longest step, is
-only niced, as a busy Mac gives either QoS few cores even while others are free. The job picker reads an
-index, not the whole queue.
+utility QoS and the analysis at background QoS; the first look at new footage, and the one that makes its
+pictures searchable, are only niced, as a busy Mac gives either QoS few cores even while others are free. The
+job picker reads an index, not the whole queue.
 
-Over the load limit one thing still starts: that look at the pictures of new footage, one clip at a time,
-while under 90 percent of the cores' time was in use over the last seconds. The load counts every thread
-that waits for something, and can stand far over the number of cores while many of them are free. The
-memory is looked at first and can always say no. A limit given with `--load-limit` holds this back too.
+Over the load limit what you wait for after adding footage still starts, while under 90 percent of the cores'
+time was in use over the last seconds: its clips are found, the small copies made and the frames looked at,
+two at a time, and then its pictures are made searchable, one clip at a time. The other steps wait for the
+load, and so does all that is caught up on for footage from before. The load counts every thread that waits
+for something, and can stand far over the number of cores while many of them are free. The memory is looked
+at first and can always say no. A limit given with `--load-limit` holds all of this back too.
 
 Where the SigLIP 2 files are in the data folder, each clip and photo is made searchable by what is in
 the picture (`visual-embed`) once its frames have been looked at. The ones that came in before are

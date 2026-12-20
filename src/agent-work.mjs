@@ -55,12 +55,12 @@ const WAITS = {
   memory: (n) => `${n} to be looked at: this Mac is short of memory now`,
   cores: (n) => `${n} to be looked at: other programs use nearly all of this Mac now`,
   limit: (n) => `${n} to be looked at: this Mac is busier than the limit you gave cut0`,
-  before: (n) => `${n} to be read in first: this Mac is too busy for that now`,
 };
 export function ownWork(p) {
   if (!p) return null;
   const clips = `${p.clips} new ${p.clips === 1 ? 'clip' : 'clips'}`;
-  return p.waits ? `${WAITS[p.waits](`${clips} ${p.clips === 1 ? 'waits' : 'wait'}`)}. It goes on by itself.` : `Looks at the pictures of ${clips}, so that they can be searched.`;
+  if (p.waits) return `${WAITS[p.waits](`${clips} ${p.clips === 1 ? 'waits' : 'wait'}`)}. It goes on by itself.`;
+  return p.first ? `Reads in ${clips}, then looks at the pictures, so that they can be searched.` : `Looks at the pictures of ${clips}, so that they can be searched.`;
 }
 const ASK = /^(?:(?:sp|[a-z])(\d{1,15})(?:-\d+)?|run-[a-z0-9-]{1,80})$/;
 const json = (s) => { try { return s == null ? null : JSON.parse(s); } catch { return null; } };

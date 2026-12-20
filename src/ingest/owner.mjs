@@ -148,7 +148,7 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
   const total = rows.reduce((s, r) => s + r.n, 0);
   const open = (by.queued ?? 0) + (by.running ?? 0);
   const steps = { finished: (by.done ?? 0) + (by.skipped ?? 0), total, failed: by.failed ?? 0 };
-  const held = wait ? { waiting: BUSY } : {};
+  const held = wait && !by.running ? { waiting: BUSY } : {};
   const out = (state, line, more = {}) => ({ state, line, ...more, job: scan.id, steps });
   if (scan.status === 'queued') return out('waiting', 'Waiting to start', held);
   if (scan.status === 'running') {

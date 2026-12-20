@@ -224,15 +224,16 @@ To have a copy measured by itself, ask for that step again on that clip alone.
 These are options of `cut0 serve`:
 
 - `--qos tier|background|utility|off` sets the QoS of ffmpeg and the footage reader. With `tier`, the
-  default, proxies run at utility QoS and the analysis at background QoS, but the look at the pictures
-  of new footage, the longest step, is only niced. One value sets one QoS
+  default, proxies run at utility QoS and the analysis at background QoS, but the first look at new
+  footage, and the one that makes its pictures searchable, are only niced. One value sets one QoS
   for every job; `off` sets none. What the owner is looking at (first frames, and the previews the
   owner's board asks for) is never clamped or niced, whatever this says.
 - `--load-limit <n>` is the one-minute load average above which ingest jobs and agents' preview
   renders wait: by default the number of cores, at most 20. Jobs also wait while memory pressure is
   high. What the owner is looking at never waits for the load. Unless you give a limit of your own
-  here, neither does the look at the pictures of new footage: one clip at a time, it starts while less
-  than 90 percent of the cores' time is in use, as a Mac with much open has a high load and free cores.
+  here, neither do the first steps of footage you just added: finding its clips, their small copies, the
+  first look at them and the one that makes their pictures searchable. They start while less than 90
+  percent of the cores' time is in use, as a Mac with much open has a high load and free cores.
 - How many jobs run at once in all, what one may take and how much memory stays free are set in
   Settings, This Mac, not here: [Keep heavy work inside limits](limit-heavy-work.md).
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that

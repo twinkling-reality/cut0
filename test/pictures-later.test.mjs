@@ -256,25 +256,29 @@ test('new footage is looked at at a level that gets on, and what is caught up on
   store.close();
 });
 
-test('on a busy Mac the lots get smaller, and what ran out of time goes on by itself', async () => {
+test('on a busy Mac the lots get smaller, and what ran out of time goes on by itself', async (t) => {
   const file = (await makeMedia(tmpDir('later-busy-small'), ['late.mp4']))['late.mp4'];
   const f = film('later-busy', [[1, { file }], [2], [3, { file, long: 9 }]]);
   const { store } = f;
   putPictureModel(f.dataDir);
   store.atomic(() => store.observe(store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(1), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: 20 }, (_, t) => ({ t: t + 0.5, labels: [], people: 0, faces: 0 })) } }]));
   const [slow, pace] = [path.join(dir, 'slow'), path.join(dir, 'pace')];
+  // Left behind, they would hold up every test after this one.
+  t.after(() => { for (const x of [slow, pace]) fs.rmSync(x, { force: true }); });
   const from = questions().length;
   const lots = () => questions().slice(from).filter((q) => q.file).map((q) => q.timestamps?.length ?? 1);
   const job = () => ({ id: 1, project: 'film', ref: id(1), tier: 3, data: {} });
   const ctx = { store, dataDir: f.dataDir, sourceFile: () => path.join(f.dataDir, 'clip_1.mov'), progress: () => () => {} };
+  // The program is started by a look that has all the time it needs: on a Mac as busy as that it takes some.
+  assert.deepEqual(await createEmbedHandlers(ctx, { stepBack: async () => 'first' }).visualEmbed(job()), { steppedBack: 'stepped back for newer work' });
   // Five seconds a frame: after the first lot, as many as take half a minute. The second one never ends.
   fs.writeFileSync(pace, '');
-  const { visualEmbed } = createEmbedHandlers(ctx, { timeoutMs: 1500, stepBack: async () => { fs.writeFileSync(slow, ''); return null; } });
+  const { visualEmbed } = createEmbedHandlers(ctx, { timeoutMs: 6000, stepBack: async () => { fs.writeFileSync(slow, ''); return null; } });
   assert.deepEqual(await visualEmbed(job()), { steppedBack: 'stepped back: the Mac was too busy to get on' });
-  assert.deepEqual([lots(), store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n], [[8, 4], 8], 'what was done is kept');
+  assert.deepEqual([lots(), store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n], [[8, 8, 4], 16], 'what was done is kept');
   fs.rmSync(slow);
   fs.rmSync(pace);
-  assert.equal((await createEmbedHandlers(ctx).visualEmbed(job())).data.frames, 12);
+  assert.equal((await createEmbedHandlers(ctx).visualEmbed(job())).data.frames, 4);
   // Any step: tried again a few times, each when the Mac lets it, then it has failed.
   const ingest = f.begin();
   let runs = 0;
@@ -293,7 +297,7 @@ test('on a busy Mac the lots get smaller, and what ran out of time goes on by it
 
 test('new footage goes by how busy the cores are, not by the load, and says why it waits', async () => {
   const file = (await makeMedia(tmpDir('later-load-small'), ['late.mp4']))['late.mp4'];
-  const f = film('later-load', [[1, { file }], [2, { file, long: 9 }], [3, { file, long: 10 }]]);
+  const f = film('later-load', [[1, { file }], [2, { file: false, long: 9 }], [3, { file, long: 10 }]]);
   const { store } = f;
   putPictureModel(f.dataDir);
   const agents = (ingest) => createAgentWork({ store, pictures: ingest.pictures }).view('film', []).chats.map((c) => [c.name, c.doing.text, c.waits === true]);
@@ -303,7 +307,7 @@ test('new footage goes by how busy the cores are, not by the load, and says why 
   const busy = { loadLimit: undefined, loadOf: () => 100, cores: { busy: () => { asked++; return share; }, anew() {} }, pressure: async () => pressure };
   const seen = (n) => waitFor(() => asked >= n);
   store.enqueueJob({ project: 'film', ref: id(1), kind: 'visual-embed' });
-  for (const kind of ['proxy', 'speech']) store.enqueueJob({ project: 'film', ref: id(2), kind });
+  for (const kind of ['motion', 'speech']) store.enqueueJob({ project: 'film', ref: id(2), kind });
   store.enqueueJob({ project: 'film', ref: id(3), kind: 'visual-embed', later: true });
   let ingest = f.begin(busy);
   ingest.start();
@@ -319,11 +323,12 @@ test('new footage goes by how busy the cores are, not by the load, and says why 
   await waitFor(() => of(1) === 'done');
   asked = 0;
   await seen(4);
-  assert.deepEqual([of(2, 'proxy'), of(2, 'speech'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
+  assert.deepEqual([of(2, 'motion'), of(2, 'speech'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
+  // One whose frames are not looked at yet: that comes first.
   store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [store.jobFor('speech', id(2), 'film').id] });
   asked = 0;
   await seen(4);
-  assert.equal(agents(ingest)[0][1], '1 new clip waits to be read in first: this Mac is too busy for that now. It goes on by itself.');
+  assert.equal(agents(ingest)[0][1], 'Reads in 1 new clip, then looks at the pictures, so that they can be searched.');
   await ingest.stop();
   // A limit of his own holds back all there is.
   store.db.prepare("UPDATE jobs SET waiting = 0 WHERE kind = 'visual-embed'").run();

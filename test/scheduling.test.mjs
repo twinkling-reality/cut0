@@ -241,8 +241,8 @@ test('resource pools respect slot caps, run in parallel, and finish every proxy 
   }
   assert.equal(going.size, 0, 'every job started was ended');
   assert.ok(sideBySide, 'jobs of different resources ran side by side');
-  // Proxies at utility QoS, analysis at background.
-  for (const j of jobs) assert.equal(j.data.qos, j.tier < 2 ? 'utility' : 'background', `${j.kind} ran at ${j.data.qos}`);
+  // Proxies at utility QoS, the first look only niced, the rest of the analysis at background.
+  for (const j of jobs) assert.equal(j.data.qos, j.tier < 2 ? 'utility' : j.kind === 'vision' ? 'nice' : 'background', `${j.kind} ran at ${j.data.qos}`);
 });
 
 test('derived and named folders were left out; the WAV caches are gone; Vision read the proxy of the 4K clip with a tolerance', () => {

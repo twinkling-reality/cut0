@@ -13,10 +13,20 @@ const LOCAL_HEAVY = new Set(['encode', 'decode', 'cpu', 'gpu']);
 
 // A step that ran out of time is tried so many times more before it counts as failed.
 const LATE_TRIES = 3;
+// So much of the cores may be in use when the steps that go by them start over the load limit.
 const BUSY_MOST = 0.9;
+// What someone waits for who has just added footage: its clips are found, a copy of one that is here is told, the
+// small copy that plays is made, and the first look at its frames. So many of them at once over the load limit.
+const FIRST_STEPS = ['scan', 'twin', 'proxy', 'vision'];
+const FIRST_MOST = 2;
+// The look at its pictures, so that they can be searched: one at a time, as they share one program.
+const LOOK = 'visual-embed';
 
-const WAITED_FOR = 'visual-embed';
-export const levelOf = (job) => (job.tier < FIRST_ANALYSIS_TIER ? 'utility' : job.kind === WAITED_FOR && job.tier < LATER_TIER ? 'nice' : 'background');
+// What a job runs at (withQos, media.mjs). The media the board plays at utility. The first look at new footage and
+// the one that makes its pictures searchable, which someone waits for, at nice: on a busy Mac background gets less than
+// one core. The rest runs at background, as does all that is caught up on for footage from before.
+const NICED = ['vision', LOOK];
+export const levelOf = (job) => (job.tier < FIRST_ANALYSIS_TIER ? 'utility' : NICED.includes(job.kind) && job.tier < LATER_TIER ? 'nice' : 'background');
 
 // The kernel's memory pressure: 1 normal, 2 warning, 4 critical. Null where it cannot be read.
 export async function memoryPressure() {
@@ -66,7 +76,7 @@ export function createScheduler({
   const stops = new Map();
   const activeByResource = new Map(resources.map((r) => [r, 0]));
   const waiters = [];
-  const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false, pictures: null };
+  const paused = { now: false, load: 0, limit: loadLimit, pressure: null, why: null, throttled: false, added: null };
   let stopController = null;
   // The slots that have work and wait in the line of this Mac (heavy/gate.mjs): { why: 'place' while
   // other heavy work has them all, 'memory' while the Mac is short of it }.
@@ -146,7 +156,7 @@ export function createScheduler({
     const loadNow = loadOf();
     if ((paused.now && paused.why === 'load') || (Number.isFinite(loadLimit) && loadNow > loadLimit)) {
       const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
-      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${looking() ? ', all but the look at the pictures of new footage' : ''}`;
+      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${[...running.values()].some((j) => j.tier < LATER_TIER && (FIRST_STEPS.includes(j.kind) || j.kind === LOOK)) ? ', all but the first steps of new footage' : ''}`;
     }
     const lined = [...inLine].map((x) => x.why);
     if ((paused.now && paused.why === 'memory') || lined.includes('memory')) return 'waiting on memory pressure';
@@ -166,6 +176,10 @@ export function createScheduler({
   // per poll, so all worker coroutines share one reading. Under high load (>85% of loadLimit),
   // local heavy pools gracefully throttle down to 1 active slot instead of oversubscribing.
   //
+  // Near the load limit and over it the first steps of footage that was just added (FIRST_STEPS) and the look at
+  // its pictures still start, while the cores themselves are not all in use (BUSY_MOST, read over some seconds:
+  // heavy/cores.mjs). Someone waits for them, and with much open the load is always high. Not where the owner set
+  // the limit himself.
   let reading = null;
   let readAt = 0;
   async function gate(resource) {
@@ -176,21 +190,28 @@ export function createScheduler({
     const { load, busy, pressure: level, short } = await reading;
     const why = short || (level !== null && level >= 2) ? 'memory' : load > loadLimit ? 'load' : null;
     const throttled = !why && Number.isFinite(loadLimit) && load > loadLimit * 0.85;
-    const pictures = why !== 'load' || ownLimit || busy === null ? null : busy < BUSY_MOST ? 'on' : 'cores';
-    Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled, pictures });
-    if (why && pictures !== 'on') return null;
-    const cap = throttled && LOCAL_HEAVY.has(resource) ? 1 : (poolSlots[resource] ?? 1);
-    if ((activeByResource.get(resource) ?? 0) >= cap) return null;
-    if (!why) return () => store.nextJob([resource], looking() ? { not: WAITED_FOR } : {});
-    return () => (looking() ? null : store.nextJob([resource], { only: WAITED_FOR }));
+    const free = ownLimit || busy === null ? null : busy < BUSY_MOST;
+    // What footage that was just added does over the limit: 'on', or 'cores' where it waits for those.
+    const added = why !== 'load' || free === null ? null : free ? 'on' : 'cores';
+    Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled, added });
+    const slots = poolSlots[resource] ?? 1;
+    const active = activeByResource.get(resource) ?? 0;
+    const cap = throttled && LOCAL_HEAVY.has(resource) ? 1 : slots;
+    if (!why && active < cap) return { cap, pick: () => store.nextJob([resource], looking() ? { not: LOOK } : {}) };
+    if (why === 'memory' || !free || active >= slots) return null;
+    return { cap: slots, pick: () => (firstIn(resource) >= FIRST_MOST ? null : store.nextJob([resource], { only: looking() ? FIRST_STEPS : [...FIRST_STEPS, LOOK] })) };
   }
-  const looking = () => [...running.values()].some((j) => j.kind === WAITED_FOR);
+  const firstIn = (resource) => [...running.values()].filter((j) => j.resource === resource && FIRST_STEPS.includes(j.kind)).length;
+  const looking = () => [...running.values()].some((j) => j.kind === LOOK);
   // How far the look at the pictures of new footage of a film is, or null where there is nothing of it to do:
+  // { clips, since, first, waits }. first: the steps before it are not finished for any of them. waits: why it
+  // does not go on now, null while it does: 'memory', 'cores' (all in use), 'limit' (the load is over the one the
+  // owner set).
   function pictures(project) {
-    const row = store.waitedFor(WAITED_FOR, project);
+    const row = store.waitedFor(LOOK, project);
     if (!row.clips) return null;
-    const waits = looking() || !paused.now ? null : paused.why === 'memory' ? 'memory' : ownLimit ? 'limit' : !row.ready ? 'before' : paused.pictures === 'cores' ? 'cores' : null;
-    return { clips: row.clips, since: row.since, waits };
+    const waits = looking() || !paused.now ? null : paused.why === 'memory' ? 'memory' : ownLimit ? 'limit' : paused.added === 'cores' ? 'cores' : null;
+    return { clips: row.clips, since: row.since, first: !row.ready, waits };
   }
 
   const nap = (ms) => new Promise((r) => {
@@ -216,11 +237,10 @@ export function createScheduler({
   }
   async function slot(resource) {
     while (!stopping) {
-      const pick = await gate(resource);
-      if (!pick) { await nap(pollMs); continue; }
+      const open = await gate(resource);
+      if (!open) { await nap(pollMs); continue; }
       if (stopping) break;
-      const cap = paused.throttled && LOCAL_HEAVY.has(resource) ? 1 : (poolSlots[resource] ?? 1);
-      if ((activeByResource.get(resource) ?? 0) >= cap) { await nap(pollMs); continue; }
+      const { cap, pick } = open;
       const next = pick();
       if (!next) { settle(); await nap(pollMs); continue; }
       // Its place among all heavy work on this Mac, then the job: while it waited, another slot may
@@ -307,7 +327,7 @@ export function createScheduler({
       await room(() => (job.kind === 'speech' ? queueSpeechWithSegment(job.project, job.ref) : store.enqueueJob({ project: job.project, ref: job.ref, kind: job.kind })));
     }
     // What it took of the cores is not what others take.
-    if (job.kind === WAITED_FOR) { cores.anew(); readAt = 0; }
+    if (job.kind === LOOK) { cores.anew(); readAt = 0; }
     // A finished job can free jobs on this or other pools.
     wakeAll();
     settle();

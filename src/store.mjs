@@ -1797,10 +1797,14 @@ export function openStore(file, {
     // for no step before them.
     waitedFor: (kind, project) => db.prepare(`SELECT count(*) AS clips, count(CASE WHEN status = 'running' OR waiting = 0 THEN 1 END) AS ready, min(coalesce(started, created)) AS since
       FROM jobs WHERE kind = ? AND project = ? AND status IN ('queued', 'running') AND tier < ${LATER_TIER}`).get(kind, project),
+    // only: of these kinds, for new footage, where all else is held back: what waits of another kind does not go
+    // before them then, only what runs. not: a kind that is left out.
     nextJob(resources = RESOURCES, { only = null, not = null } = {}) {
       if (only) {
-        if (db.prepare("SELECT 1 FROM jobs WHERE status = 'running' AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER)) return null;
-        return jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND kind = ? AND waiting = 0 AND tier < ${LATER_TIER} AND resource IN (SELECT value FROM json_each(?)) ORDER BY tier, id LIMIT 1`).get(only, JSON.stringify(resources)));
+        const kinds = JSON.stringify(only);
+        const first = db.prepare("SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)))) LIMIT 1").get(FIRST_ANALYSIS_TIER, kinds);
+        return jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier <= ? AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ORDER BY tier, id LIMIT 1`)
+          .get(first ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds));
       }
       const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
       const most = LATER_TIER - 1;
