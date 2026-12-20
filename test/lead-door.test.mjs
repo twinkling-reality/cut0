@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { startTestDaemon, request, ROOT } from './helpers.mjs';
@@ -42,9 +43,17 @@ before(async () => {
   dir = tempDir('lead-door');
   fs.mkdirSync(path.join(dir, 'home'));
   const port = await freePort();
-  shadow = await pretend((req, res) => (req.url.startsWith(QUESTION) ? passOn(port) : asCut0)(req, res), { port, host: '::1' });
-  d = await startTestDaemon('lead-door', { port, dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'no-chats') });
+  // cut0 holds its port on both addresses or does not run (both-addresses.test.mjs), so another program has it
+  // on ::1 only where that address came after cut0 started: there is none while this one does.
+  const { listen } = net.Server.prototype;
+  net.Server.prototype.listen = function (...at) {
+    if (at[1] !== '::1') return listen.apply(this, at);
+    process.nextTick(() => this.emit('error', Object.assign(new Error('made up'), { code: 'EADDRNOTAVAIL' })));
+    return this;
+  };
+  try { d = await startTestDaemon('lead-door', { port, dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'no-chats') }); } finally { net.Server.prototype.listen = listen; }
   lead = d.leadToken;
+  shadow = await pretend((req, res) => (req.url.startsWith(QUESTION) ? passOn(port) : asCut0)(req, res), { port, host: '::1' });
 });
 after(async () => { await d?.stop(); for (const s of open) { s.close(); s.closeAllConnections(); } });
 

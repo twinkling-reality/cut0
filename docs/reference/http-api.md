@@ -1,6 +1,7 @@
 # HTTP API
 
-The daemon answers on the loopback names of its port only: `127.0.0.1`, `localhost` and `[::1]`.
+The daemon answers on the loopback names of its port only: `127.0.0.1`, `localhost` and `[::1]`. A port
+that another program has on one of the two addresses is taken.
 Any other `Host` gets 403. A request that is not GET or HEAD and carries an `Origin` other than the
 board's (`http://localhost:<port>`) gets 403.
 

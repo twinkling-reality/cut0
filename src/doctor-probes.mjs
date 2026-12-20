@@ -1,10 +1,13 @@
 // The lookups `cut0 doctor` and `cut0 service` make on this Mac: a program on the PATH, a program's
 // answer, and what answers on a port. Each has a time limit and none of them writes, fetches or
+// installs anything. Only Node's own modules are imported here, and loopback.mjs, which does the same, so
+// this file loads on an older Node too and the doctor can still say that Node is too old.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { LOOPBACK, isNotHere } from './loopback.mjs';
 
 // What is kept of a program's answer: a version line is short, and nothing longer is ever shown.
 export const OUTPUT_MAX = 64 * 1024;
@@ -86,16 +89,26 @@ export function runProgram(cmd, args = [], { timeoutMs = 5000, env = plainEnv(),
 
 // What answers on a port of this Mac: { state: 'free' } when nothing listens there, 'cut0' when it
 // is the daemon (it refuses a request with no token in its own name), 'other' for anything else,
-export function probePort(port, { timeoutMs = 3000 } = {}) {
+// with silent: true when it took the connection and said nothing in time. Both addresses the Mac has for
+// itself are asked (loopback.mjs): what has one of them alone has the port, and a cut0 beside which another
+// program has the other one is cut0 with beside: true. One GET with no token and no body to each: nothing is
+// written and nothing is read from the daemon.
+export async function probePort(port, { timeoutMs = 3000 } = {}) {
+  const [first, second] = await Promise.all(LOOPBACK.map((host) => asked(host, port, timeoutMs)));
+  const other = [first, second].find((r) => r.state === 'other');
+  if (first.state === 'cut0' || second.state === 'cut0') return { state: 'cut0', ...(other ? { beside: true } : {}) };
+  return other ?? { state: 'free' };
+}
+function asked(host, port, timeoutMs) {
   return new Promise((resolve) => {
     let done = false;
     const end = (r) => { if (!done) { done = true; clearTimeout(timer); req.destroy(); resolve(r); } };
-    const req = http.request({ host: '127.0.0.1', port, path: '/api/status', method: 'GET', headers: { host: `127.0.0.1:${port}` } }, (res) => {
+    const req = http.request({ host, port, path: '/api/status', method: 'GET', headers: { host: `${host.includes(':') ? `[${host}]` : host}:${port}` } }, (res) => {
       res.resume();
       end({ state: [401, 503].includes(res.statusCode) && /realm="cut0"/.test(String(res.headers['www-authenticate'] ?? '')) ? 'cut0' : 'other' });
     });
     const timer = setTimeout(() => end({ state: 'other', silent: true }), timeoutMs);
-    req.on('error', (e) => end({ state: e?.code === 'ECONNREFUSED' ? 'free' : 'other' }));
+    req.on('error', (e) => end({ state: e?.code === 'ECONNREFUSED' || isNotHere(e) ? 'free' : 'other' }));
     req.end();
   });
 }

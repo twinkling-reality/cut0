@@ -105,6 +105,7 @@ import { createPresenceViews } from './presence.mjs';
 import { createBreakdownViews } from './breakdown.mjs';
 import { createFindingsViews } from './findings.mjs';
 import { createListener } from './listen.mjs';
+import { listenOnBoth } from './loopback.mjs';
 import { createKeepAwake } from './keep-awake.mjs';
 import { createGate, readMemory } from './heavy/gate.mjs';
 import { createMacLimits } from './heavy/setting.mjs';
@@ -202,11 +203,6 @@ async function readJson(req) {
 }
 const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), ...(e.mend ? { mend: e.mend } : {}), problems: e.problems, ...(e.ask ? { ask: e.ask } : {}) });
 
-const listenOn = (server, port, host) => new Promise((resolve, reject) => {
-  server.once('error', reject);
-  server.listen(port, host, () => { server.off('error', reject); resolve(server); });
-});
-
 // Where a Final Cut import reads from: one of a library bundle, a folder of copies, or the
 // automatic backups (a backups folder and a library name, both optional).
 function fcpSource(a) {
@@ -259,11 +255,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const there = isDir(dataDir);
   if (there) { fs.chmodSync(dataDir, 0o700); await hold(fs.realpathSync(dataDir)); }
   let at = null;
+  // The port on both loopback addresses (loopback.mjs); a test can ask for any free one (0).
   let port = null;
   const listen = async () => {
-    servers.push(await listenOn(http.createServer(), opts.port ?? DEFAULT_PORT, '127.0.0.1'));
+    await listenOnBoth(servers, opts.port ?? DEFAULT_PORT);
     ({ port } = servers[0].address());
-    try { servers.push(await listenOn(http.createServer(), port, '::1')); } catch { /* no IPv6 loopback */ }
   };
   // A start that reads a long log says so on its port meanwhile (starting-page.mjs). A short one is over
   // before anybody would ask. From APART_BYTES on it is said from before the log is looked at, and by a
