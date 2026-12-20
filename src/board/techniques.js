@@ -47,6 +47,7 @@ import { ASK_WIDE, renderAskPanel } from './chapters-ask.js';
 import { fieldWords, hearerOf, receiverOf, refusalLine, waitsWords } from './kept.js';
 import { createLearned } from './learned.js';
 import { createRules, isRule, versionName, NEW, QUIET_MS } from './rules.js';
+import { picturesIn, waiting } from './waiting.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
 // under CELL_LEAST wide (a narrow window), 12 px between, a version's name over its shots as far from
@@ -132,6 +133,7 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
   build();
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
+  me.wait = waiting(me.el, waitPlaces);
   draw();
   const q = new URLSearchParams({ project }).toString();
   // Drawn once, with everything read and the face loaded, so nothing jumps as a later read comes in.
@@ -143,6 +145,7 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
     guide, stands, Promise.all([guide, stands]).then(([c, t]) => readClips(me, clipsOf(c, t))), me.rules.load(), me.learned.load(), document.fonts?.ready,
   ]);
   if (T !== me) return;
+  me.wait.done();
   const why = concepts?.failed ?? places?.failed;
   if (why || !Array.isArray(concepts?.concepts)) me.said = `The techniques could not be read. ${why?.line ?? ''}`.trim();
   me.concepts = Array.isArray(concepts?.concepts) ? concepts.concepts : [];
@@ -167,6 +170,7 @@ export function closeTechniques() {
   clearTimeout(again);
   clearTimeout(later);
   stopPlay();
+  T.wait?.done();
   T.rules.end();
   T.learned.end();
   removeEventListener('keydown', onKey, true);
@@ -518,6 +522,29 @@ function layoutOf(W, H) {
   const below = top + 32 + 20;
   return { fr, top, left, right, end, bottom: fr.barTop - 20, groupsW, below, grid: { x: gx, y: below, w: gw, h: end - below }, cols, cw };
 }
+// What stands in while the techniques are read (waiting.js), at the places the commonest page has them:
+// three headings at the left, two rows of pictures each with its name and count under it, and at the
+// right a wide picture, its name, three lines of what it is, its strip of places and three facts.
+const WAIT_HEADINGS = [0.55, 0.8, 0.45];
+const WAIT_ROWS = 2;
+const WAIT_STRIP = Math.round((STRIP_H * 16) / 9);
+function waitPlaces(W, H) {
+  const lay = layoutOf(W, H);
+  const { grid, cols, cw } = lay;
+  const out = WAIT_HEADINGS.map((k, i) => ({ line: [lay.left.x + 16, lay.below + 3 + i * 33, Math.round(k * (lay.groupsW - 32))] }));
+  const pitch = cw + NAME_TOP + 2 * NAME_LINE + GAP;
+  const rows = clamp(Math.floor((lay.end - grid.y + GAP) / pitch), 0, WAIT_ROWS);
+  out.push(...picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, under: NAME_TOP, names: [0.6, 0.4] }));
+  const rw = lay.right.r - lay.right.x;
+  const ph = Math.round(Math.min(0.5 * H, (rw * 9) / 16));
+  const x = lay.right.x;
+  const y = lay.top + ph + 24;
+  out.push({ pic: [x, lay.top, Math.round((ph * 16) / 9), ph] }, { line: [x, y, rw * 0.2] }, { line: [x, y + 20, rw * 0.6] }, { line: [x, y + 40, rw * 0.95] }, { line: [x, y + 58, rw * 0.4] });
+  const n = Math.min(STRIP_SHOWN, Math.floor((rw + STRIP_GAP) / (WAIT_STRIP + STRIP_GAP)));
+  for (let k = 0; k < n; k++) out.push({ pic: [x + k * (WAIT_STRIP + STRIP_GAP), y + 88, WAIT_STRIP, STRIP_H] });
+  for (let i = 0; i < 3; i++) out.push({ line: [x, y + 152 + i * 24, 64] }, { line: [x + 104 + GAP, y + 152 + i * 24, rw * (0.4 - i * 0.08)] });
+  return out;
+}
 
 function draw() {
   if (!T?.el) return;
@@ -549,6 +576,7 @@ function draw() {
   drawRight(lay, H);
   drawAsk(lay);
   drawCommands(lay);
+  T.wait?.draw();
   askStills();
   askLater();
 }

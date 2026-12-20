@@ -203,6 +203,15 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 /* A picture place without its picture, in every view: the empty fill in its squircle, no outline. */
 .pic-empty { background: var(--chapter-empty); border: 0; }
 
+/* While a view's first read is on its way (waiting.js): its pictures as that fill, its lines as bars of it as
+   high as their letters, in the middle of their line; a bar is square. Still: nothing moves. */
+.wait { position: absolute; inset: 0; pointer-events: none; }
+.wait > i { position: absolute; display: block; background: var(--chapter-empty); }
+.wait-pic { border-radius: var(--r, 0); }
+@supports (corner-shape: squircle) { .wait-pic { corner-shape: squircle; } }
+.wait-line { height: var(--text-size); margin-top: calc((var(--text-line) - var(--text-size)) / 2); }
+.wait-line.label { height: var(--label-size); margin-top: calc((var(--label-line) - var(--label-size)) / 2); }
+
 /* A list longer than its box (fade.js): a thin position bar at its right, as the Library's; it fades
    out over its last 32 px while more is below, and over its first 32 px once scrolled. */
 .scroll-fade { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }

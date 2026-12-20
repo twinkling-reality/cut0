@@ -38,6 +38,7 @@ import { setPicture, boxOf, faceCrop } from './picture.js';
 import { clipsById } from './clips.js';
 import { calledOf, withoutEnding } from './clip-name.js';
 import { spaced as words, whoIs } from './label-words.js'; // labels come from the daemon in plain words
+import { picturesIn, waiting } from './waiting.js';
 
 // The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
 // pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
@@ -115,18 +116,43 @@ export async function openBreakdown(a, b) {
   build();
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
+  me.wait = waiting(me.el, waitPlaces);
   draw();
   // What a newer daemon adds is not waited for: it is drawn when it comes.
   readSongs(me);
   await readAll(me);
   if (B !== me) return;
   me.reading = false;
+  me.wait.done();
   draw();
+}
+// What stands in while the counts and the first list are read (waiting.js), where the commonest page has them:
+// at the left the film's heading and three rows with their counts, then a closed heading; in the middle two rows
+// of faces, square, each with its name and count under it; at the right a wide picture, its name and four facts.
+const WAIT_ROWS = 2;
+function waitPlaces(W, H) {
+  const lay = layoutOf(W, H);
+  const { grid, cols, cw } = lay;
+  const x = lay.fr.left;
+  const right = x + lay.groupsW - 8;
+  const out = [{ line: [x + 16, lay.top + 3, lay.groupsW * 0.4] }];
+  for (const [i, s] of [0.3, 0.3, 0.3].entries()) out.push({ line: [x + 16, lay.top + 28 + i * 24, lay.groupsW * s] }, { line: [right - 12, lay.top + 28 + i * 24, 12] });
+  out.push({ line: [x + 16, lay.top + 28 + 72 + 8 + 3, lay.groupsW * 0.35] });
+  const pitch = cw + GAP + 6 + 2 * 14;
+  const rows = clamp(Math.floor((grid.h + GAP) / pitch), 0, WAIT_ROWS);
+  out.push(...picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, names: [0.6, 0.3], tall: 1 }));
+  const rw = lay.right.r - lay.right.x;
+  const ph = Math.round(Math.min(0.5 * H, (rw * 9) / 16));
+  const y = lay.top + ph + 24;
+  out.push({ pic: [lay.right.x, lay.top, Math.round((ph * 16) / 9), ph] }, { line: [lay.right.x, y, rw * 0.2] });
+  for (const [i, s] of [0.4, 0.25, 0.35, 0.2].entries()) out.push({ line: [lay.right.x, y + 38 + i * 24, 56] }, { line: [lay.right.x + 72 + GAP, y + 38 + i * 24, rw * s] });
+  return out;
 }
 
 export function closeBreakdown() {
   if (!B) return;
   clearTimeout(again);
+  B.wait?.done();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   B.el?.remove();
@@ -415,6 +441,7 @@ function draw() {
   drawGrid();
   drawChosen(lay, H);
   drawCommands(lay);
+  B.wait?.draw();
   askLater();
 }
 

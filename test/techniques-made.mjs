@@ -207,7 +207,11 @@ async function listen(server) {
 // the rules itself (test/rules-made.mjs); without it there are none. `lanes`: the chats there are.
 // `pieceFails`: no piece of a version can be made. `learned`: what he learned (test/learned-page.test.mjs):
 // { marks (marks-page-made.mjs), entries, offered, looking, place, sound, ruled(entries): the entries once a rule was made }; what he does with one is kept on it. Without it there is nothing.
-export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false, learned = null } = {}) {
+// `hold`: the reads Techniques and the Library draw with (concepts, techniques, learned, marks, media) are answered that many
+// milliseconds late; `hold(ms)` on what is returned changes it for the next reads. `learned.what(version, shot)`:
+// what a version's shot shows, in the shots read.
+export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false, learned = null, hold = 0 } = {}) {
+  let held = hold;
   const asked = new Map();
   const reads = [];
   const acts = [];
@@ -238,6 +242,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     if (p === '/') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(PAGE); }
     const needProject = () => { if (q.get('project') !== PROJECT) { json({ error: 'no project', field: 'project' }, 400); return false; } return true; };
+    if (held && ['/api/board/concepts', '/api/board/techniques', '/api/board/learned', '/api/board/marks', '/api/board/media'].includes(p)) await new Promise((r) => setTimeout(r, held));
     if (p === '/api/board/concepts') {
       if (broken) { failed.push(p); res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"made-up failure"}'); }
       if (!q.get('project')) return json({ concepts: data.concepts.map(({ measured_count: _c, measured_examples: _e, ...c }) => c) });
@@ -256,7 +261,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     if (p === '/api/board/shots') {
       if (!needProject()) return;
       const own = /0$/.test(q.get('version'));
-      const shots = Array.from({ length: 9 }, (_, i) => ({ index: i + 1, film_in_s: 4 * i, film_out_s: 4 * (i + 1), ...(own ? { movie_in_s: 4 * i + 1, movie_out_s: 4 * i + 5 } : {}) }));
+      const shots = Array.from({ length: 9 }, (_, i) => ({ index: i + 1, film_in_s: 4 * i, film_out_s: 4 * (i + 1), ...(own ? { movie_in_s: 4 * i + 1, movie_out_s: 4 * i + 5 } : {}), ...(learned?.what ? { what: learned.what(q.get('version'), i + 1) } : {}) }));
       return json({ project: PROJECT, version: q.get('version'), shots, preview: own ? { id: 'v1', status: 'ready', url: '/media/fixture/c1.mp4' } : null });
     }
     if (p === '/api/board/preview') {
@@ -352,7 +357,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
   });
   const port = await listen(server);
   return {
-    url: `http://localhost:${port}/`, reads, acts, refused, refusedStills, stillBatches, asked, posterAsks, failed, asks, pieces,
+    url: `http://localhost:${port}/`, reads, acts, refused, refusedStills, stillBatches, asked, posterAsks, failed, asks, pieces, hold: (ms) => { held = ms; },
     close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => { fs.rmSync(media, { recursive: true, force: true }); r(); }); }),
   };
 }

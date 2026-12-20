@@ -25,6 +25,7 @@ import { linesIn } from './grid.js';
 import { clipsById } from './clips.js';
 import { calledOf, nameIn, nameOf, withoutEnding } from './clip-name.js';
 import { plainLabels, spaced as words, whoIs } from './label-words.js';
+import { picturesIn, waiting } from './waiting.js';
 
 // Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
 const COLS = 5;
@@ -88,6 +89,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
   build();
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
+  me.wait = waiting(me.el, waitPlaces);
   draw();
   try {
     const clips = await readClips(me);
@@ -105,6 +107,7 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     if (L !== me) return;
     me.said = `The library could not be read. ${e?.line ?? ''}`.trim();
   }
+  me.wait.done();
   draw();
   await readGroups(me, draw, 2000);
 }
@@ -187,6 +190,7 @@ export function closeLibrary() {
   again = 0;
   clearTimeout(L.settling);
   stopPlay();
+  L.wait?.done();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   // The film and the Library cross-fade, the frame still: the Library fades off the film under it.
@@ -617,8 +621,31 @@ function draw() {
   if (showResults) drawResults(); else drawGrid();
   drawChosen(lay, W, H);
   drawCommands(lay);
+  L.wait?.draw();
   askSoon();
   tellSoon();
+}
+// What stands in while the clips are read (waiting.js): the rows of pictures that fit, each with its name under
+// it, and at the right a wide picture, its name, its small line, its strip of moments and four facts. The
+// groups at the left are the screen's own and stand already.
+const WAIT_ROWS = 4;
+const WAIT_UNDER = 34;
+function waitPlaces(W, H) {
+  const lay = layoutOf(W, H);
+  const { grid, cols, cw } = lay;
+  const pitch = cw + GAP + WAIT_UNDER;
+  const rows = clamp(Math.floor((grid.h + GAP) / pitch), 0, WAIT_ROWS);
+  const rw = lay.right.r - lay.right.x;
+  const ph = Math.round(Math.min(0.5 * H, (rw * 9) / 16));
+  const x = lay.right.x;
+  const y = lay.top + ph + 24;
+  const mw = Math.round((40 * 16) / 9);
+  return [
+    ...picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, names: [0.4] }),
+    { pic: [x, lay.top, Math.round((ph * 16) / 9), ph] }, { line: [x, y, rw * 0.15] }, { line: [x, y + 20, rw * 0.2], label: true },
+    ...[0, 1, 2].map((k) => ({ pic: [x + k * (mw + 6), y + 46, mw, 40] })),
+    ...[0.5, 0.25, 0.45, 0.15].flatMap((s, i) => [{ line: [x, y + 110 + i * 24, 48] }, { line: [x + 72 + GAP, y + 110 + i * 24, rw * s] }]),
+  ];
 }
 
 // The left list (groups.js): a section a group, its rows the ways to narrow, one chosen in each

@@ -98,6 +98,7 @@ import { shortName } from './version-words.js';
 import { calledBy } from './chat-words.js';
 import { SAID_MOST, saidCell, saidOfShot } from './said.js';
 import { num, plain, said, told, keptBack, KEPT_BACK, stamp, timedShot, shotsRead, inMovie as placeIn, shotAt as shotIn, TECHNIQUES, techniquesOf } from './shot-at.js';
+import { picturesIn, waiting } from './waiting.js';
 
 let R = null;
 export const shotsOpen = () => !!R;
@@ -327,6 +328,7 @@ export function closeShots() {
   R.ask.on = false;
   stopMovie();
   dropVideo();
+  R.wait?.done();
   R.k.stop();
   cancelAnimationFrame(soon);
   soon = 0;
@@ -956,7 +958,24 @@ function draw() {
   wantUnlisted(read ? read.list : []);
   drawCommands(lay);
   drawPanel(lay);
+  waitFor(row, read);
   R.k.askSoon();
+}
+// While the shots of the version in hand are read the first time, its middle stands in (waiting.js): two rows of
+// wide pictures in the tiles' places, each with its time under it. A version read before shows at once.
+const WAIT_ROWS = 2;
+function waitFor(row, read) {
+  const asked = row?.ask && read === null ? row.ask : null;
+  if (R.waitFor !== asked) {
+    R.wait?.done();
+    R.waitFor = asked;
+    R.wait = asked ? waiting(R.el, (W, H) => {
+      const lay = layoutOf(W, H);
+      const { cols, cw, rowH } = tileLay(lay);
+      return picturesIn({ x: lay.list.x, y: lay.list.y, cols, cw, gap: GAP, pitch: rowH, rows: WAIT_ROWS, under: UNDER, names: [0.3] });
+    }) : null;
+  }
+  R.wait?.draw();
 }
 // A text in pieces, the ones in the fault colour marked so, and the name of a technique.
 const pieces = (v) => [v].flat().map((x) => (x.fault ? h('span', { class: 'sv-fault', text: x.text }) : x.name ? h('b', { class: 'sv-named-one', text: x.text }) : x));
