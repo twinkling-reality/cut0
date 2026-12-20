@@ -166,7 +166,7 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     // The folder an agent saves its versions in.
     m.says({ folder: cuts });
     const n = m.asked().length;
-    await p.ev("document.querySelector('.st-groups .grp-strip[data-section=connected]').click(); return true;");
+    if (!await p.ev("return !!document.querySelector('.st-groups .grp-row[data-row=versions]')")) await p.ev("document.querySelector('.st-groups .grp-strip[data-section=footage]').click(); return true;");
     await p.wait("return !!document.querySelector('.st-groups .grp-row[data-row=versions]')");
     await p.ev("document.querySelector('.st-groups .grp-row[data-row=versions]').click(); return true;");
     await p.wait("return !!document.querySelector('.st-row[data-row=wf-add]')");
