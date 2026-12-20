@@ -1166,7 +1166,7 @@ function drawChosen(lay, W, H) {
   P.large.classList.toggle('plays', !!c.url);
   P.large.onclick = c.url ? () => play() : null;
   if (!c.url) return;
-  L.playButton ??= h('button', { class: 'frame-act picture-play', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); play(); } });
+  L.playButton ??= h('button', { class: 'play-button picture-play', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); play(); } });
   L.playButton.textContent = video && !video.paused ? 'Pause' : 'Play';
   P.large.append(L.playButton);
 }

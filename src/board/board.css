@@ -107,20 +107,22 @@ p { margin: 0; }
 .frame-line-left.says > :not(.frame-title, .frame-said) { display: none; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
-.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-size: var(--label-size); font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
+.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
-/* The same button on a picture, at its lower left inside it: Play (library.js, chapters.js). */
-.picture-play { position: absolute; left: var(--gap); bottom: var(--gap); display: inline-flex; align-items: center; margin: 0; line-height: var(--label-line); }
 .frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
 /* The one button (one-place.js), the same size whatever it says, so nothing beside it moves. 28 high on
-   letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. */
+   letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. Play (chapters.js,
+   library.js) looks the same, as wide as its word. */
 .frame-line > .frame-views { margin-left: auto; }
-.place-button { flex: none; box-sizing: border-box; width: 152px; height: 28px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
-@supports (corner-shape: squircle) { .place-button { corner-shape: squircle; border-radius: 16px; } }
-.place-button:hover { box-shadow: var(--lift-over); }
+:is(.place-button, .play-button) { flex: none; box-sizing: border-box; height: 28px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
+.place-button { width: 152px; }
+@supports (corner-shape: squircle) { :is(.place-button, .play-button) { corner-shape: squircle; border-radius: 16px; } }
+:is(.place-button, .play-button):hover { box-shadow: var(--lift-over); }
 .place-button.connect { background: var(--here); color: var(--page); }
-.place-button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+:is(.place-button, .play-button):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* On a picture, at its lower left inside it. */
+.picture-play { position: absolute; left: var(--gap); bottom: var(--gap); display: inline-flex; align-items: center; justify-content: center; margin: 0; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
 .frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }

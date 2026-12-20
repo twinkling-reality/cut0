@@ -370,12 +370,12 @@ function cardIn(st, r, size, words, { cls = '', press, about = null, over = null
   return drawCard(el, { r, size, fold: st.row.fold, cls, words, img, over, tint: img && known(tints, st, r.it), under: cls.startsWith('version'), press, about, moves: !!st.motion?.opened });
 }
 // The Play on a whole part's picture, where it has something to play and is not the open one, whose card of what is
-// known has it. Inside the card, which is a button itself, it is no button of its own.
+// known has it; none while anything plays. Inside the card, which is a button itself, it is no button of its own.
 function playOn(st, on, i, r) {
-  const pv = !r.folded && st.row.open !== i ? partPlays(st.row.parts[i].node) : null;
+  const pv = !r.folded && st.row.open !== i && !st.chap.play ? partPlays(st.row.parts[i].node) : null;
   if (!pv) return null;
   let el = st.media.get(`play:${r.key}`);
-  if (!el) st.media.set(`play:${r.key}`, el = h('span', { class: 'frame-act picture-play' }));
+  if (!el) st.media.set(`play:${r.key}`, el = h('span', { class: 'play-button picture-play' }));
   el.textContent = st.chap.want === pv.id && !ready(pv) ? 'Plays once it is made' : 'Play';
   el.onclick = (ev) => { ev.stopPropagation(); on.playPart(i); };
   return el;
@@ -578,8 +578,8 @@ export function renderChapters(root, st, on) {
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
   const length = st.film ? filmLength(st.film) : 0;
   const about = aboutRows(st, placedIn(st), on);
-  const whole = filmPlays(st).some((x) => x.preview) && h('button', { class: 'frame-act', type: 'button', text: 'Play film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() });
-  frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : []), ...(whole ? [whole] : [])], viewsRow(on.over?.() ?? 'film'));
+  const whole = filmPlays(st).some((x) => x.preview) ? h('button', { class: 'play-button', type: 'button', text: 'Play film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() }) : null;
+  frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(on.over?.() ?? 'film'), whole);
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
   const cmds = st.chap.about && on.films ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));

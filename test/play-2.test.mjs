@@ -41,10 +41,18 @@ const MAKING = `(() => { const f = window.fetch; window.__asked = []; window.__l
     if (t === 'playing') v.requestVideoFrameCallback?.((now) => window.__log.push(['frame', v.dataset.preview, now])); }, true); })();`;
 const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null; const v = document.querySelector('.film-player video');
   return { plays: [...document.querySelectorAll('.card.part')].map((e) => [e.dataset.key.slice(5), e.querySelector('.picture-play')?.textContent ?? null]),
-    film: [...document.querySelectorAll('.chapter-fixed .frame-line .frame-act')].map((e) => e.textContent), open: document.querySelector('.card.part.open')?.dataset.key ?? null,
+    film: [...document.querySelectorAll('.chapter-fixed .frame-line .play-button')].map((e) => e.textContent), open: document.querySelector('.card.part.open')?.dataset.key ?? null,
+    cardPlays: document.querySelectorAll('.film-cards .picture-play').length,
+    marksOut: (() => { const pl = document.querySelector('.film-player')?.getBoundingClientRect(); if (!pl) return null; return [...document.querySelectorAll('.chapter-mark')].filter((m) => { const s = getComputedStyle(m); const r = m.getBoundingClientRect();
+      return s.display !== 'none' && s.visibility !== 'hidden' && (r.left < pl.left || r.top < pl.top || r.right > pl.right || r.bottom > pl.bottom); }).length; })(),
     marked: [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none')?.dataset.key ?? null,
     player: document.querySelector('.film-player') ? { part: t('.player-part'), end: t('.film-player .card-end'), now: t('.player-now'), long: t('.player-long'), plays: v?.dataset.preview ?? null, t: v?.currentTime ?? null, paused: v?.paused ?? null } : null,
     said: t('.film-says') ?? '', cmds: [...document.querySelectorAll('.chapter-fixed .frame-command .frame-label')].map((e) => e.textContent), asked: window.__asked, log: window.__log };`;
+
+// How a button looks, as the page draws it: the Ask button's, a card's Play and Play film.
+const LOOK = (...of) => `const keys = ['backgroundColor', 'height', 'borderTopLeftRadius', 'boxShadow', 'fontSize', 'fontWeight', 'paddingLeft', 'paddingRight', 'color', 'letterSpacing'];
+  return ${JSON.stringify(of)}.map((s) => { const e = document.querySelector(s); return e && Object.fromEntries(keys.map((k) => [k, getComputedStyle(e)[k]])); });`;
+const ASK = { backgroundColor: 'rgb(255, 255, 255)', height: '28px', fontSize: '13px', fontWeight: '500', paddingLeft: '8px', paddingRight: '8px' };
 
 test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) => {
   const movie = path.join(tmpDir('play-2-clip'), 'clip.mp4');
@@ -64,9 +72,14 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       const seen = () => p.ev(SEEN);
       let s = await seen();
       assert.deepEqual(s.plays, [['p1', 'Play'], ['p2', 'Play'], ['p3', null], ['p4', 'Play'], ['p5', 'Play'], ['p6', null]], 'nothing to play, or held: no Play');
+      const [ask, card, whole] = await p.ev(LOOK('.place-button', '.card .picture-play', '.frame-line .play-button'));
+      assert.deepEqual(Object.fromEntries(Object.keys(ASK).map((k) => [k, ask[k]])), ASK, 'the Ask button, as it is');
+      assert.ok(ask.boxShadow !== 'none', 'with its shadow at rest');
+      assert.deepEqual([card, whole], [ask, ask], 'a card\'s Play and Play film look as the Ask button does');
       await p.press('.card[data-key="part:p2"] .picture-play', 300);
       s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player?.t > 0.3 && s;`);
       assert.deepEqual([s.player.part, s.player.plays, s.player.paused, s.open], ['Ferry', 'pv-p2', false, null], 'it plays, and nothing opened');
+      assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'while it plays no card shows its Play, and no corner mark stands past the player');
       await p.key('Esc', 400);
       s = await seen();
       assert.deepEqual([s.player, s.open, s.marked], [null, null, 'part:p2'], 'Esc: the card it played is in hand');
@@ -92,10 +105,11 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       const until = (js, ms = 20000) => p.wait(`const s = (() => { ${SEEN} })(); return (${js}) && s;`, ms);
       let s = await seen();
       assert.deepEqual(s.film, ['Play film']);
-      await p.press('.chapter-fixed .frame-line .frame-act', 300);
+      await p.press('.chapter-fixed .frame-line .play-button', 300);
       s = await until('s.player?.plays === "pv-p1" && s.player.t > 0.1', 8000);
       assert.ok(s.asked.some(([m, id]) => m === 'POST' && id === P4), `the one to be made is asked for at once: ${JSON.stringify(s.asked)}`);
       assert.deepEqual([s.player.part, s.player.end, s.player.long, s.open], ['Dawn', '1 of 6', '5:01', null]);
+      assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'while the film plays no card shows its Play, and no corner mark stands past the player');
       s = await until('s.player?.plays === "pv-p2" && s.player.t > 0.2');
       assert.deepEqual([s.player.part, s.player.end, s.marked], ['Ferry', '2 of 6', 'part:p2']);
       assert.match(s.player.now, /^0:2[4-9]$/, 'the time in the whole film');
@@ -107,6 +121,7 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       // Valley has nothing: named, passed over; the long drive is not made yet: the film waits there.
       s = await until('s.player?.end === "Plays once it is made"');
       assert.deepEqual([s.player.part, s.player.plays, s.said, s.marked], ['The long drive north', null, 'Valley, nothing to play', 'part:p4']);
+      assert.deepEqual([s.cardPlays, s.marksOut], [0, 0], 'nor while it waits');
       assert.ok(s.cmds.includes('Parts'), JSON.stringify(s.cmds));
       await p.key('Right', 300);
       s = await until('s.player?.plays === "pv-p5" && s.player.t > 0.1', 8000);
@@ -128,7 +143,7 @@ test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) 
       s = await seen();
       assert.deepEqual([s.player, s.open, s.marked], [null, null, 'part:p4'], 'Esc ends it on the part that played');
       // Again, and on to the end: the held one is named, and nothing of it is asked for or played.
-      await p.press('.chapter-fixed .frame-line .frame-act', 300);
+      await p.press('.chapter-fixed .frame-line .play-button', 300);
       await until('s.player?.plays === "pv-p1"', 8000);
       await p.key('Right', 300);
       await p.key('Right', 300);

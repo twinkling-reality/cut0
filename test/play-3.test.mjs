@@ -15,6 +15,9 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SEEN = `const v = document.querySelector('.lib-large video'); const b = document.querySelector('.lib-large .picture-play'); const r = (e) => e && e.getBoundingClientRect();
   const [pic, at] = [r(document.querySelector('.lib-large')), r(b)];
   return { play: b?.textContent ?? null, video: !!v, t: v?.currentTime ?? null, paused: v?.paused ?? null, corner: at && pic ? [Math.round(at.left - pic.left), Math.round(pic.bottom - at.bottom)] : null };`;
+// How the Ask button and the Play look, as the page draws them.
+const LOOK = `const keys = ['backgroundColor', 'height', 'borderTopLeftRadius', 'boxShadow', 'fontSize', 'fontWeight', 'paddingLeft', 'paddingRight', 'color', 'letterSpacing'];
+  return ['.library .place-button', '.lib-large .picture-play'].map((s) => { const e = document.querySelector(s); return e && Object.fromEntries(keys.map((k) => [k, getComputedStyle(e)[k]])); });`;
 
 test('a press on the Library\'s large picture plays and pauses it; its Play is always there and says Pause while it plays', { skip, timeout: 120000 }, async () => {
   const clipDir = tmpDir('play-3-clip');
@@ -45,6 +48,9 @@ test('a press on the Library\'s large picture plays and pauses it; its Play is a
     await wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-rows dd')");
     let s = await seen();
     assert.deepEqual([s.play, s.video, s.corner], ['Play', false, [12, 12]], 'at rest: Play at the picture\'s lower left, inside it');
+    const [ask, play] = await ev(LOOK);
+    assert.ok(ask && ask.height === '28px' && ask.backgroundColor === 'rgb(255, 255, 255)' && ask.boxShadow !== 'none', `the Ask button, as it is: ${JSON.stringify(ask)}`);
+    assert.deepEqual(play, ask, 'the Play looks as the Ask button does');
     // The picture itself, away from its Play.
     await press('.lib-large', 0.75, 0.3);
     s = await wait(`const s = (() => { ${SEEN} })(); return s.t > 0.3 && s;`);
