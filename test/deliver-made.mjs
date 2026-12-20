@@ -63,10 +63,10 @@ export const stands = async (d, project) => { const r = await boardGet(d, `/api/
 export async function finished(d, project, timeoutMs = 120000) {
   return waitFor(async () => { const v = await stands(d, project); return ['queued', 'being made'].includes(v.status) ? null : v; }, { timeoutMs, everyMs: 50 });
 }
-export async function makeIt(d, project, body = {}) {
+export async function makeIt(d, project, body = {}, timeoutMs = 120000) {
   const r = await act(d, 'make', { project, ...body });
   assert.equal(r.status, 202, r.text);
-  const v = await finished(d, project);
+  const v = await finished(d, project, timeoutMs);
   assert.equal(v.status, 'made', JSON.stringify(v.failed ?? v.line));
   return v;
 }

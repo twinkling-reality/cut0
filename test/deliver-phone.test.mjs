@@ -54,7 +54,8 @@ test('a size too small to watch is refused with the one that would do, and that 
   assert.equal(no.status, 422, no.text);
   const least = Number(/^a film this long does not fit in 1 MB and stay watchable: give at least ([\d.]+) MB\.$/.exec(no.json.problems[0].fix)[1]);
   assert.equal((await stands(d, 'long')).status, 'none');
-  const v = await makeIt(d, 'long', { phone_mb: least });
+  // 4,000 pictures, made at the lowest priority: minutes on a Mac that is busy with something else.
+  const v = await makeIt(d, 'long', { phone_mb: least }, 600000);
   assert.ok(fs.statSync(v.phone.file).size <= least * 1e6);
   assert.equal(Number((await probe(v.phone.file)).streams[0].nb_frames), 4000);
 });
