@@ -70,6 +70,8 @@ per data folder. It is outside the data folder, mode 700, and holds, each mode 6
 - the owner's session secret, made at the first start and kept, so a browser stays signed in across
   restarts;
 - the board link, with its one-time code;
+- `signed-in.jsonl`: a line for each browser let in, with the time, the browser's name and how (`mac`, `link` or
+  `passkey`);
 - `running.json`, while cut0 runs, as in the data folder;
 - the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and
   uses it only when it is a regular file of the daemon's user that no one else can read (mode 600);

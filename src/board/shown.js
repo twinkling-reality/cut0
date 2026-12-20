@@ -10,7 +10,8 @@
 // Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
 // /api/board/preview (the picture of each, and a small copy of the one in hand).
 import { h, fill } from './view.js';
-import { frameLine, frameBar, viewsRow } from './frame.js';
+import { frameLine, frameBar, viewsRow, message } from './frame.js';
+import { PAGES } from './page-words.js';
 import { setPicture } from './picture.js';
 import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
 import { styled, markEl } from './shots.js';
@@ -30,7 +31,7 @@ export async function openShown({ api, project, title, shown, closed = () => {} 
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  try { me.read = await api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`); } catch (e) { me.line = e?.line ?? 'cut0 could not be reached.'; }
+  try { me.read = await api.read(`/api/board/shown?${new URLSearchParams({ shown: shown ?? '' })}`); } catch (e) { me.gone = e?.status === 404; me.line = e?.line ?? 'cut0 could not be reached.'; }
   if (S !== me) return;
   me.list = me.read?.items ?? [];
   if (me.read && !me.list.length) me.line = me.read.held ? 'Everything asked for is held.' : 'Nothing was found.';
@@ -133,6 +134,7 @@ function draw() {
   const lay = layoutOf(innerWidth, innerHeight);
   lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
   frameLine(S.parts.top, lay.fr, [h('span', { class: 'frame-title', text: S.title ?? '' }), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film'));
+  if (S.gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.shownGone));
   S.k.wants.clear();
   want(here());
   drawChosen(lay);
@@ -151,7 +153,7 @@ function drawTiles(lay) {
   const box = S.parts.list;
   const space = box.firstChild;
   Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
-  if (!S.list.length) { space.replaceChildren(...(S.line ? [h('p', { class: 'sv-pale sv-empty', text: S.line })] : [])); return; }
+  if (!S.list.length) { space.replaceChildren(...(S.line && !S.gone ? [h('p', { class: 'sv-pale sv-empty', text: S.line })] : [])); return; }
   const { cols, cw, rowH } = tileLay(lay);
   if (S.tiles.length !== S.list.length) {
     S.tiles = S.list.map((x, i) => h('button', { class: 'sv-tile', type: 'button', 'aria-label': [x.name, x.at, x.ask ? null : 'Not in cut0'].filter(Boolean).join(', '), onclick: () => take(i) }, h('span', { class: 'sv-pic' }), h('span', { class: 'sv-tile-at', text: x.at ?? '' })));

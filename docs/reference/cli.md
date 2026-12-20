@@ -101,7 +101,8 @@ over the file; the daemon removes it from its environment once read, but the pro
 it for as long as the daemon runs ([Runs](runs.md#route)).
 
 `CUT0_CHOOSER=0` in the daemon's environment keeps it from opening the Mac's own window for choosing a
-folder; the board then takes the folder's full path in a field. Nor is Finder opened for a held clip.
+folder; the board then takes the folder's full path in a field. Nor is Finder opened for a held clip, nor a
+window that asks whether a browser may sign in: the page then shows the line that prints a one-time link.
 It is for a cut0 whose board is read on another screen than its Mac's. With the data folder in a temp
 folder, in the example film, or started by a test, no window opens either.
 

@@ -102,7 +102,7 @@ test('its address opens the same clips on the board, in order, and they play the
   try {
     // Without the owner's session it shows nothing of the film, and says the way in.
     await tab.navigate(open);
-    assert.match(await until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /not signed in to cut0 yet.* board-link .* this page then goes on by itself\.$/);
+    assert.match(await until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkRun this in Terminal and open the link it prints\..* board-link /);
     await tab.send('Network.setExtraHTTPHeaders', { headers: { 'x-cut0-session': d.ownerSession } });
     await tab.navigate('about:blank');
     await tab.navigate(open);
@@ -119,7 +119,7 @@ test('its address opens the same clips on the board, in order, and they play the
     assert.equal(await ev('return document.querySelectorAll("[data-view=shown], video").length'), 0);
     // One cut0 no longer has says so, and the board is still there.
     await tab.navigate(open.replace(shown, 'show-0000000000000000'));
-    await until('return /cut0 no longer has what was shown there/.test(document.querySelector("[data-view=shown]")?.textContent ?? "")');
+    await until('return document.querySelector("[data-view=shown] .only")?.textContent === "This is no longer hereAsk your agent to show it again."');
     assert.deepEqual(problems, []);
   } finally { await tab.send('Page.close').catch(() => {}); }
 });

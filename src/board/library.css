@@ -67,6 +67,7 @@
 /* Search results: picture, the clip's name, one line of why with the matched words in the strong
    weight, the time in the clip at the right. */
 .library .lib-results-head { position: absolute; left: 8px; top: 8px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.library .lib-results-head.none { font-size: var(--text-size); line-height: var(--text-line); }
 .library .lib-result { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; padding: 0 8px; box-sizing: border-box; cursor: pointer; }
 .library .lib-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 86px; height: 48px; }
 .library .lib-result .lib-pic { position: relative; flex: none; }

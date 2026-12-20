@@ -858,7 +858,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       const q = await open(chrome, `${e.url}review-test.html`, { width: w, height: hgt });
       await q.wait("return document.querySelector('[data-empty=notes]')");
       assert.equal(await q.ev("return document.querySelector('[data-empty=notes]').textContent;"), 'No notes.');
-      assert.equal(await q.ev("return document.querySelector('[data-empty=list]').textContent;"), 'No notes.');
+      assert.equal(await q.ev("return document.querySelectorAll('[data-empty=list]').length;"), 0, 'said once');
       assert.deepEqual(await q.ev("return [...document.querySelectorAll('.rv-top span')].map((x) => x.textContent);"), ['A made-up trip', '']);
       await q.shot(`${sz}-17-empty-notes`);
       await q.ev("document.querySelector('.rv-groups .grp-strip[data-section=checks]').click();");

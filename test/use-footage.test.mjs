@@ -252,7 +252,7 @@ test('how long cut0 will be busy with it, from what this Mac took before', { ski
     const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 });
     const pic = async (name) => { if (process.env.CUT0_SETUP_SHOTS) fs.writeFileSync(path.join(process.env.CUT0_SETUP_SHOTS, `${name}.png`), Buffer.from((await tab.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
     await tab.navigate(url);
-    await until('return /not signed in to cut0 yet/.test(document.body.textContent)');
+    await until('return /Sign in with a link/.test(document.body.textContent)');
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((x) => x.status)`);
     await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 5');
     const ticks = 'return Object.fromEntries([...document.querySelectorAll("[data-view=setup] .st-row")].map((x) => [x.querySelector(".st-name").textContent.split(" ").at(-1), [x.getAttribute("aria-checked"), x.querySelector(".st-value").textContent]]))';

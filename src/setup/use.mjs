@@ -7,7 +7,7 @@ import { Said } from '../cli-said.mjs';
 import { projectFolder } from '../claude-code/hook-settings.mjs';
 import { CLONE } from '../key-folder.mjs';
 import { clock, plural } from '../agent-loop/words.mjs';
-import { beginLine, callLine, endLine, mcpAdd, signInLine, startLine, useLine } from '../agent-loop/lines.mjs';
+import { beginLine, callLine, endLine, mcpAdd, SIGN_IN_LINE, startLine, useLine } from '../agent-loop/lines.mjs';
 
 const EVERY_MS = 2000;
 const MOST_WAIT_MS = 12 * 3600000;
@@ -95,7 +95,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
     const part = r.offers.every((k) => k.startsWith('footage:'));
     out(SAY);
     out(`  ${part ? (r.clips ? `There ${r.clips === 1 ? 'is 1 clip' : `are ${plural(r.clips, 'clip')}`} cut0 has not read in: add ${r.clips === 1 ? 'it' : 'them'}?` : 'There is footage cut0 has not read in: add it?') : `cut0 can work with us here. One page shows all it would do, and one press turns it on:`} ${r.url}`);
-    if (r.signed === false) out(`  ${signInLine(keyDir)}\nNever run that last line yourself: the address it prints signs in as the person.`);
+    if (r.signed === false) out(`  ${SIGN_IN_LINE}\nNever do that for them: it signs in as the person.`);
     // Said while the film has no footage of its own: what the agent made is known to it.
     const left = seen.left.length > 5 ? `${seen.left.slice(0, 5).join(', ')} and ${seen.left.length - 5} more` : seen.left.join(', ');
     const name = useLine(keyDir, '--footage', '<that folder>');

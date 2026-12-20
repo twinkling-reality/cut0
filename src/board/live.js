@@ -9,6 +9,7 @@
 //   starting  it answers that it still reads its log (starting-page.mjs), and nothing else yet
 //   closed    it answers and does not know him any more (keys of its own, or signed out elsewhere)
 //   other     it answers with another page than the one open here (the mark in the stream's hello)
+//   full      the disk it keeps its records on is full, so it saves nothing (the stream's `log`)
 //   broken    its log does not hold together, so it saves nothing (the stream's `log`). It comes before
 //             all the others: started again as it is, cut0 would not save either
 //   asleep    the clock moved on and the time the page ran did not: this Mac slept
@@ -18,7 +19,7 @@
 // for it (api.js); once it answers again every `back` is run, so the page is brought up to date.
 
 const AGAIN_MS = 2000;
-const ANSWER_MS = 10000;
+export const ANSWER_MS = 10000;
 // The stream says something at least each 15 s (stream.mjs heartbeatMs): three of them missed.
 const SILENT_MS = 45000;
 const WATCH_MS = 2000;
@@ -28,14 +29,26 @@ const SLEPT_MS = 30000;
 const READ_MS = 2000;
 
 const fault = (text) => ({ text, fault: true });
-const K = { open: false, down: null, closed: false, passkey: false, other: false, broken: false, asleep: false, page: null };
-export const opensBy = () => (K.passkey ? 'This page needs opening again.' : 'This page needs a new link.');
+const K = { open: false, down: null, closed: false, other: false, log: null, asleep: false, page: null, way: null, says: null };
+// What a page that cut0 does not know any more says in its top line and of a refused ask.
+export const SIGNED_OUT = 'You are signed out.';
+// What the two buttons here do, given by the page (app.js): signing in from the top line, and why cut0
+// cannot save, in Settings.
+let signs = () => {};
+export const signsIn = (f) => { signs = f; };
+let why = () => {};
+export const whyNot = (f) => { why = f; };
+// How signing in stands, in place of SIGNED_OUT; null once it is over.
+export function wayIn(parts) { K.way = parts; tell(); }
+// Why cut0 cannot save: { full } or { doctor }, the line for Terminal; null while it can.
+export const notSaving = () => K.log && (K.log.full ? K.log : { doctor: K.says?.doctor_line ?? null });
+// Short enough to stand at the narrowest window (about 310 pixels).
 function words() {
-  if (K.broken) return [fault('cut0 cannot save.'), 'Stop it, then in Terminal: cut0 doctor'];
-  if (K.down === 'stopped') return [fault('cut0 is not running.'), 'In Terminal: zsh scripts/dev.zsh start'];
+  if (K.log) return [fault('cut0 cannot save.'), K.log.full ? 'The disk is full.' : { text: 'Why', run: () => why() }];
+  if (K.down === 'stopped') return [fault('cut0 stopped.'), 'This page goes on when it runs again.'];
   if (K.down === 'starting') return ['cut0 is still starting.', 'Trying again.'];
   if (K.down) return [fault('cut0 is not answering.'), 'Trying again.'];
-  if (K.closed) return [opensBy(), K.passkey ? 'Reload it.' : 'In Terminal: cut0 board-link'];
+  if (K.closed) return (K.way ?? [SIGNED_OUT, { text: 'Sign in', run: () => signs(K.says) }]).filter(Boolean);
   if (K.other) return ['cut0 was updated.', 'Reload this page.'];
   return K.asleep ? ['This Mac was asleep.', 'Catching up.'] : null;
 }
@@ -61,7 +74,7 @@ const until = (when) => (when() ? Promise.resolve() : new Promise((go) => waits.
 const again = () => { clearTimeout(timer); timer = setTimeout(look, AGAIN_MS); };
 
 // cut0 is asked whether it is there, and whether it knows him: whether it does not answer.
-function look() { going ??= asked().finally(() => { going = null; }); return going; }
+export function look() { going ??= asked().finally(() => { going = null; }); return going; }
 async function asked() {
   clearTimeout(timer);
   let s = null;
@@ -78,7 +91,7 @@ async function asked() {
   if (down && !K.down) for (const f of aways) f();
   K.down = down;
   document.documentElement.toggleAttribute('data-away', !!down);
-  if (!down) { K.closed = K.open && s?.signed_in === false; K.passkey = s?.can_passkey_signin === true; }
+  if (!down) { K.closed = K.open && s?.signed_in === false; K.says = s; if (!K.closed) K.way = null; }
   if (down || K.closed) again();
   tell();
   settled();
@@ -136,6 +149,7 @@ export function lost() {
   return K.down ? Promise.resolve(true) : look();
 }
 // It answered that it does not know him: whether that is so. It is asked before anything is said, as
+// what there is to sign in with comes with it.
 export async function refused() {
   if (!K.open) return false;
   if (!K.closed) await look();
@@ -150,11 +164,15 @@ let mended = 0;
 export function told(msg) {
   if (msg?.event === 'hello') {
     if (typeof msg.data?.page === 'string') { K.page ??= msg.data.page; K.other = msg.data.page !== K.page; }
+    // A cut0 that cannot save says so right after each hello; one that does not can.
     clearTimeout(mended);
-    if (K.broken) mended = setTimeout(() => { K.broken = false; tell(); }, MENDED_MS);
+    if (K.log) mended = setTimeout(() => { K.log = null; tell(); }, MENDED_MS);
   } else if (msg?.event === 'log') {
     clearTimeout(mended);
-    K.broken = msg.data?.whole === false && msg.data.saves !== true;
+    const d = msg.data;
+    K.log = d?.whole === false && d.saves !== true ? { full: false } : d?.full === true ? { full: true } : null;
+    // What puts it right is in the answer to this.
+    if (K.log && !K.log.full) look();
   }
   tell();
 }

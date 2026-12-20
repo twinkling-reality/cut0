@@ -90,10 +90,11 @@ with what to do, on every view, for as long as it is so:
 
 | It says | When |
 | --- | --- |
-| cut0 cannot save. Stop it, then in Terminal: cut0 doctor | Its event log does not hold together, so nothing sent is kept. It stands before all the others. |
-| cut0 is not running. In Terminal: zsh scripts/dev.zsh start | Nothing answers. |
+| cut0 cannot save. Why | Its event log does not hold together, so nothing sent is kept. It stands before all the others. Why opens Settings, This Mac, where "Saving" says what puts it right. |
+| cut0 cannot save. The disk is full. | A write failed because the disk is full, and there is still no room on it. |
+| cut0 stopped. This page goes on when it runs again. | Nothing answers. |
 | cut0 is not answering. Trying again. | cut0 takes the call and gives no answer in 10 seconds. |
-| This page needs a new link. In Terminal: cut0 board-link | cut0 answers and does not know the owner any more. With a passkey enrolled: This page needs opening again. Reload it. Signed in from another tab, the page goes on by itself. |
+| You are signed out. Sign in | cut0 answers and does not know the owner any more. Sign in asks on this Mac, or for the passkey, as the page below does. Signed in from another tab, the page goes on by itself. |
 | cut0 was updated. Reload this page. | It was started with other page files than the ones open here. |
 | This Mac was asleep. Catching up. | Until the page is read again. |
 
@@ -101,6 +102,23 @@ Meanwhile the page stays as it is. What it was about to read waits and is asked 
 seconds; once cut0 answers the line goes and the page is brought up to date. What the owner sends
 is refused where it was typed, and the words stay in the field; those typed in the ask come back when
 the page is reloaded for one of these.
+
+## A page that only holds a message
+
+Where there is no film to show, the page has cut0's name, one large line, at most one quiet line and at most one
+button. It goes on by itself to the address it was opened with.
+
+| It says | When |
+| --- | --- |
+| Sign in to cut0 | Nobody is signed in in this browser. Sign in opens a window on this Mac with a number, and the page shows the same one: Allow there signs this browser in ([how that is kept safe](../explanation/security.md#signing-in-on-this-mac)). With a passkey enrolled, that comes first. Another way goes on to the next. |
+| Sign in with a link | The last way, and the only one where cut0 may open no window: the whole line for Terminal that prints a [one-time link](cli.md#board-link). |
+| cut0 is not running, cut0 is busy, cut0 is starting | Nothing answers, with how this cut0 is started again: by itself where it is the Mac's service, else the whole line for Terminal, as it was when this browser was last signed in; it takes the call and says nothing; it still reads its log, with how many of its records it has read. |
+| The page could not open, The film could not open | cut0 answered with a refusal, and its reason where it gave one. |
+| There is no page here | The address names no page of cut0's. |
+| This question is gone, This is no longer here | What a link of an agent's named is not in cut0 any more. |
+
+A browser stays signed in for 30 days from the last time it opened cut0, through restarts and updates. Settings,
+This Mac, This browser: Sign out.
 
 ## The versions of a part
 

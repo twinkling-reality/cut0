@@ -36,16 +36,22 @@ export const MCP_REMOVE = ['mcp', 'remove', '--scope', 'local', 'cut0'];
 export const mcpWords = (lane, keyDir) => ['mcp', 'add', '--transport', 'stdio', '--scope', 'local', 'cut0', '--', nodePath(), CUT0, 'mcp', '--lane', lane, '--keys', keyDir];
 export const mcpAdd = (lane, keyDir) => ['claude', ...mcpWords(lane, keyDir)].map(quoted).join(' ');
 // A person reads and pastes these: the key folder cut0 finds by itself is left out.
-const keys = (keyDir) => (!keyDir || keyDir === defaultKeyDir(realOf(path.resolve(CLONE, '..', 'cut0-data'))) ? [] : ['--keys', keyDir]);
+const USUAL = realOf(path.resolve(CLONE, '..', 'cut0-data'));
+const keys = (keyDir) => (!keyDir || keyDir === defaultKeyDir(USUAL) ? [] : ['--keys', keyDir]);
 export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyDir));
 // What an agent runs to ask the person for a folder (setup/use.mjs), and to use a tool of cut0's from the
 // command line, in the folder its chat works in (setup/call.mjs).
 export const useLine = (keyDir, ...more) => line('use', ...more, ...keys(keyDir));
 export const callLine = (keyDir) => line('call', ...keys(keyDir));
-export const signInLine = (keyDir) => `If the page says that this browser is not signed in: open Terminal, paste this line, press Return, and open the address it prints. ${line('board-link', ...keys(keyDir))}`;
+// What prints the one-time link, for the person at a terminal: the last way to sign a browser in.
+export const linkLine = (keyDir) => line('board-link', ...keys(keyDir));
+// What says how a log that does not hold together is put right, once cut0 is stopped.
+export const doctorLine = (data) => line('doctor', ...(realOf(data) === USUAL ? [] : ['--data', data]));
+// The one thing a person does in a browser that is not signed in. An agent says it and never does it: it
+// signs in as the owner. Where this Mac can show no window, the page itself has the other way.
+export const SIGN_IN_LINE = 'If the page asks you to sign in: press Sign in there, then Allow in the window your Mac shows.';
 // What starts the cut0 of a key folder, on the port and the data folder it last ran with: into a pipe it
 // prints no link, so an agent may run it.
-const USUAL = realOf(path.resolve(CLONE, '..', 'cut0-data'));
 export function startLine(keyDir, { port = lastPort(keyDir ?? ''), data = readRecord(keyDir ?? '')?.data ?? null } = {}) {
   return startStep({ port, data: data && realOf(data) !== USUAL ? data : null }).replace('scripts/dev.zsh', quoted(path.join(CLONE, 'scripts', 'dev.zsh')));
 }

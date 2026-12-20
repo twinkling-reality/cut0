@@ -902,9 +902,11 @@ function drawList(lay) {
   space.style.height = `${R.linesH}px`;
   let empty = space.querySelector(':scope > .rv-list-empty');
   const row = R.row ?? '';
-  if (R.cont !== null && !R.list.length && !(row.startsWith('check:') && !R.checks.by.has(row.slice(6)))) {
+  // With no note at all the left list says it.
+  const none = !row || (row.startsWith('note:') && !(R.notes?.notes ?? []).length);
+  if (!none && R.cont !== null && !R.list.length && !(row.startsWith('check:') && !R.checks.by.has(row.slice(6)))) {
     if (!empty) empty = space.appendChild(h('p', { class: 'rv-pale rv-list-empty', 'data-empty': 'list' }));
-    empty.textContent = !row || (row.startsWith('note:') && !(R.notes?.notes ?? []).length) ? 'No notes.' : row.startsWith('note:') ? (row === 'note:open' ? 'No open notes.' : row === 'note:answered' ? 'No answered notes.' : 'No verified notes.')
+    empty.textContent = row.startsWith('note:') ? (row === 'note:open' ? 'No open notes.' : row === 'note:answered' ? 'No answered notes.' : 'No verified notes.')
       : nothingRan(R.cont) ? 'No checks have run on this film yet.' : 'Nothing found.';
   } else empty?.remove();
   const top = box.scrollTop;

@@ -36,8 +36,8 @@ does not follow, it gives you a link to the same page with only that on it, once
 If the agent does not know where cut0 is, say it once: "Use cut0 for this film, it is in <the folder you
 cloned it into>", or give it the address of the repository.
 
-Two things stay yours. A browser that has never been signed in needs `board-link` once, which you run and
-the agent does not, because the address it prints signs in as you. And cut0 has to run: the agent can
+Two things stay yours. A browser that has never been signed in asks you to sign in once: press Sign in on the
+page, then Allow in the window your Mac shows. The agent never does that for you. And cut0 has to run: the agent can
 start it, or gives you the one line that does.
 
 ## Connect a Claude Code chat with a line to paste

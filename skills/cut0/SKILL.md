@@ -20,8 +20,9 @@ paste a key. When it is on, the same command says how to call the tools (`cut0 c
 versions, and what ends a turn.
 
 - cut0 is not running: start it with the line it names, or give the person that line.
-- The person cannot open the link because the browser is not signed in: they run `board-link` in Terminal
-  and open what it prints. Never run it for them: the address signs in as the owner.
+- The page asks the person to sign in: they press Sign in there, then Allow in the window their Mac shows when
+  it has the number the page shows. Never press Sign in for them, never ask them to allow a window they did not
+  open, and never run `board-link`: each of these signs in as the owner.
 - You use clips from a folder cut0 has not read in: `cut0 use --footage <that folder>` asks, once. What you
   render, export or save as frames is never asked for, so name the folder when it says it found no footage.
 - They said no: go on without it, and ask again (`--again`) only when they bring it up.

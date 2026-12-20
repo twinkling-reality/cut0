@@ -31,9 +31,10 @@
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
 // again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
-import { h, fill, modelName as modelOf } from './view.js';
+import { h, fill, modelName as modelOf, wordsWhole } from './view.js';
 import { Refused } from './api.js';
-import { sheet } from './live.js';
+import { notSaving, sheet } from './live.js';
+import { forgetSince, signedSince } from './sign-in.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
@@ -348,7 +349,7 @@ function settingRow(name, facts = []) {
 // what was stopped at a limit can run again once it is higher.
 function macRows() {
   const m = S.d.mac;
-  return Object.keys(MAC_SAYS).map((key) => {
+  return [...savingRow(), ...Object.keys(MAC_SAYS).map((key) => {
     const { label, value } = SETTING[key];
     const l = m?.limits?.[key];
     if (!l) return { key, name: label, value: unread('mac') ?? '' };
@@ -358,8 +359,36 @@ function macRows() {
       facts: [...MAC_SAYS[key], ['Default', value(l.usual)], ['This Mac', `${plural(m.mac.cores, 'core')}, ${m.mac.memory_gb} GB`]],
       change: { kind: 'number', text: String(l.value), hint: String(l.usual), max: 6, op, again: ['mac', 'folders'], refused: (why) => `Not changed. ${why.replace(/, or null .*$/, ', or empty for the default.')}` },
     };
-  });
+  }), browserRow()];
 }
+// Only while cut0 cannot save (live.js): why, what puts it right, and last the line for Terminal.
+function savingRow() {
+  const no = notSaving();
+  if (!no) return [];
+  return [{
+    key: 'saving', name: 'Saving', value: 'cut0 cannot save', fault: true,
+    sentence: no.full ? 'The disk is full. Make room on it and cut0 saves again.'
+      : ['cut0\'s record of your films is damaged, so cut0 writes nothing more to it. What is in it stays as it is.', ...(no.doctor ? ['Stop cut0, then run this in Terminal. It says how to put it right.'] : [])],
+    copy: no.doctor ?? null, change: no.doctor ? { kind: 'do', label: 'Copy', run: copyOf } : null,
+  }];
+}
+async function copyOf(r) {
+  const me = S;
+  const line = await navigator.clipboard.writeText(r.copy).then(() => 'Copied.', () => 'Not copied. Select the line and press Command C.');
+  if (S === me) { me.said.set(r.key, { line }); draw(); }
+}
+// This browser, which stays signed in for as long as it is used.
+const browserRow = () => ({
+  key: 'browser', name: 'This browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}`,
+  change: { kind: 'do', label: 'Sign out', run: async (r) => {
+    const me = S;
+    me.busy = r.key;
+    draw();
+    try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return draw(); }
+    forgetSince();
+    location.assign('/');
+  } },
+});
 
 // The most one run may cost, its plan and its change together, with whose account it is and what the runs
 // that ended really cost (run-cost.mjs), so that the number is set from those. They are of every film.
@@ -786,13 +815,15 @@ function drawGroups(lay) {
   fadeHead(box);
 }
 
+// Narrower than this "This browser" and the whole of its value have no room side by side (219 and the 8 between).
+const SHORT_PX = 240;
 // The open part's rows. One of more than WHOLE shows WINDOW of them, the ones round the chosen row,
 // with the count of those before and after as pale lines; the row that adds one stands after them, and
 // choosing it moves nothing.
 function drawRows(lay, part, cur) {
   const box = S.parts.rows;
   const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`, type: 'button', 'data-row': r.key, onclick: () => press(r) },
-    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: r.value }));
+    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: lay.rows.w < SHORT_PX ? r.short || r.value : r.value }));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const n = part.rows.length;
   const c = part.rows.indexOf(cur);
@@ -856,6 +887,7 @@ function drawDetail(lay, r) {
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     for (const text of [r.sentence ?? []].flat()) kids.push(h('p', { class: 'st-d-sentence', text }));
+    if (r.copy) kids.push(h('p', { class: 'st-d-sentence st-copy' }, ...wordsWhole(r.copy)));
     // A row with switches, while it is changed: each switch as a label and value row at the head
     // of its facts, its choice where a value stands and its sentence under that; the numbers run
     // on from one switch to the next.
@@ -995,6 +1027,7 @@ function change(typed = false) {
   S.said.delete(r.key);
   const c = r.change;
   if (c.kind === 'act') return send(r, c.op?.(), c.again);
+  if (c.kind === 'do') return c.run(r);
   if (c.folder && !typed) return chooseOne(r, c);
   S.editing = { key: r.key, kind: c.kind };
   if (c.kind !== 'choice' && c.kind !== 'switches') {

@@ -7,9 +7,9 @@ so.
 ## The owner's session
 
 At its first start the daemon makes the owner's session secret (32 random bytes) and keeps it in the
-key folder, and at each start it makes a one-time link to the board. Opening the link trades the code
-for the secret: a cookie no page script can read keeps that browser signed in for 30 days, through
-reloads and restarts. Board and owner requests without the secret get 401, and media URLs on the
+key folder. A browser gets it when the person [allows it on this Mac](#signing-in-on-this-mac), by a
+one-time link, of which cut0 makes one at each start, or with a passkey: a cookie no page script can read
+keeps that browser signed in until 30 days after its last visit, through reloads, restarts and updates. Board and owner requests without the secret get 401, and media URLs on the
 board are signed with it, each for an hour.
 
 The link works once, and opens the board as the owner until then. It is printed to a terminal only, never
@@ -25,7 +25,28 @@ background, from a frame or a picture (`SameSite=Strict`), but the browser has o
 in a tab, and a link or a page that sends the tab on is enough. So enrol a passkey, open no `localhost` address of a program you do not
 trust in the browser you use for cut0 (a container, a forwarded port, another user's program), or use a
 browser profile for cut0 alone. `POST /api/session/logout` with `{"rotate": true}`, sent from the board,
-makes every copy of the cookie worthless; the board has no button for it yet.
+makes every copy of the cookie worthless; the board has no button for it yet. Sign out, in Settings, takes the
+cookie out of that one browser only.
+
+### Signing in on this Mac
+
+The page's Sign in asks cut0, and cut0 opens a window of macOS: which browser asks, a number, Cancel and Allow.
+The page shows the same number, and Allow signs that one browser in.
+
+- Only the board's own page on this Mac may ask: the exact origin, as for every owner route. A script can send a
+  browser's headers, so cut0 also looks at which program holds the other end of the connection: one that is no app
+  in an Applications folder, or a browser another program drives (headless, or with remote debugging), gets no
+  window.
+- The answer comes from the window alone. No route, tool or key of cut0's gives it. Return and Esc are Cancel.
+- The number is for your eyes: press Allow only when the page in front of you shows it. The browser's name says
+  which app asks, not which page or who pressed Sign in there.
+- One window at a time, which no other ask takes the place of. It ends after a minute, and with its page. Five
+  asks in ten minutes.
+- The session goes once, to the page that asked. Who was let in and when is in `signed-in.jsonl` in the key folder,
+  and in cut0's own log file.
+
+An agent that works in your own browser can press Sign in there, and a program you gave control of this Mac
+(Accessibility) can press Allow. So allow only what you asked for yourself.
 
 Owner actions take two requests. The first (`POST /api/owner/begin`) returns the events the action
 would write and a challenge: SHA-256 over those events, the log head and a random nonce, usable

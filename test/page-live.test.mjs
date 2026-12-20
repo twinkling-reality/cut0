@@ -23,12 +23,12 @@ import { startingAnswer } from '../src/starting-page.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_LIVE_SHOTS ?? null;
 const FAULT = 'rgb(194, 65, 12)';
-const STOPPED = 'cut0 is not running. In Terminal: zsh scripts/dev.zsh start';
+const STOPPED = 'cut0 stopped. This page goes on when it runs again.';
 const SILENT = 'cut0 is not answering. Trying again.';
 const STARTING = 'cut0 is still starting. Trying again.';
 const OTHER = 'cut0 was updated. Reload this page.';
-const CLOSED = 'This page needs a new link. In Terminal: cut0 board-link';
-const SAVES = 'cut0 cannot save. Stop it, then in Terminal: cut0 doctor';
+const CLOSED = 'You are signed out. Sign in';
+const SAVES = 'cut0 cannot save. Why';
 const SLEPT = 'This Mac was asleep. Catching up.';
 
 // The top lines on the page, the one in front last: what each shows, and whether it stands whole
@@ -349,6 +349,16 @@ test('a log that does not hold together is said before anything else, until it i
     assert.equal((await field(p)).text, words, 'the words are his again');
     await tell(p, SAVES);
     await shot(p, '7-cut0-cannot-save');
+    // Why, in Settings: the reason, what puts it right, and last the whole line for Terminal.
+    await p.ev("[...document.querySelectorAll('.frame-act')].at(-1).click();");
+    const why = await p.wait("const t = (s) => document.querySelector('.settings .st-detail ' + s)?.textContent ?? null; return t('.st-d-name') === 'Saving' && [t('.st-d-value'), [...document.querySelectorAll('.settings .st-d-sentence')].map((e) => e.textContent)];");
+    assert.equal(why[0], 'cut0 cannot save');
+    assert.deepEqual(why[1].slice(0, 2), ['cut0\'s record of your films is damaged, so cut0 writes nothing more to it. What is in it stays as it is.', 'Stop cut0, then run this in Terminal. It says how to put it right.']);
+    assert.match(why[1][2], /node \S*bin\/cut0\.mjs doctor --data \S+$/);
+    await shot(p, '7b-why');
+    await escape(p);
+    await p.wait("return !document.querySelector('.settings')");
+    assert.equal((await field(p)).text, words, 'and the words are still his');
     // He stops it, as it says: starting it again would not help, so that is not what it says.
     await f.stop();
     await pause(4000);

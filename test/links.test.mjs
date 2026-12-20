@@ -89,7 +89,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     // Nobody is signed in: the one thing to do, and the address waits for it in this browser.
     await open([one, three]);
     const out = await until('the way in', (s) => s.only);
-    assert.match(out.only, /^This browser is not signed in to cut0 yet\. .* this page then goes on by itself\.$/);
+    assert.match(out.only, /^Sign in with a linkRun this in Terminal and open the link it prints\..* board-link /);
     assert.doesNotMatch(JSON.stringify(await ev('return { ...localStorage }')), /\/|Opening|code/, 'what waits is ids alone');
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(f.d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
     // It goes on by itself: the two it compares, and no others, with what the first does and why.

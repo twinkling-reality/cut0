@@ -12,9 +12,9 @@ const BOARD = path.join(ROOT, 'src', 'board');
 // What the language has, and what the board takes from the browser. A new one is added here by hand: a name
 // the window also has by accident (name, event, status, top) is then still told.
 const KNOWN = new Set([...vm.runInNewContext('Object.getOwnPropertyNames(globalThis)'), ...`
-  AbortController AbortSignal CSS Element HTMLInputElement HTMLTextAreaElement HTMLVideoElement Node NodeFilter PublicKeyCredential
+  AbortController AbortSignal CSS Element HTMLButtonElement HTMLInputElement HTMLTextAreaElement HTMLVideoElement Node NodeFilter PublicKeyCredential
   TextDecoderStream URL URLSearchParams addEventListener cancelAnimationFrame clearInterval clearTimeout document fetch
-  getComputedStyle history innerHeight innerWidth localStorage location matchMedia navigator performance queueMicrotask removeEventListener
+  getComputedStyle getSelection history innerHeight innerWidth localStorage location matchMedia navigator performance queueMicrotask removeEventListener
   requestAnimationFrame sessionStorage setInterval setTimeout structuredClone`.trim().split(/\s+/)]);
 const free = (files) => JSON.parse(execFileSync(process.execPath, ['--expose-internals', path.join(ROOT, 'test', 'free-names.cjs'), ...files], { encoding: 'utf8', maxBuffer: 1 << 26 }));
 const unknown = (files) => Object.entries(free(files)).flatMap(([f, names]) => Object.entries(names).filter(([n]) => !KNOWN.has(n)).map(([n, lines]) => `${path.basename(f)} ${lines[0]}: ${n}`));

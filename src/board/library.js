@@ -865,6 +865,7 @@ function drawResults() {
   const rows = L.results.rows;
   const head = space.querySelector(':scope > .lib-results-head') ?? space.appendChild(h('p', { class: 'lib-results-head' }));
   head.textContent = L.results.said ?? (L.results.total == null ? 'Searching' : L.results.total ? `${L.results.total} for "${L.results.q}"` : `Nothing matches "${L.results.q}"`);
+  head.classList.toggle('none', !L.results.said && L.results.total === 0);
   space.style.height = `${rows.length * RESULT_H + 40}px`;
   const top = 30;
   const from = Math.max(0, Math.floor((box.scrollTop - top) / RESULT_H) - 1);

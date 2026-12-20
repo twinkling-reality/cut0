@@ -37,9 +37,9 @@ stop here.
 zsh scripts/dev.zsh start
 ```
 
-It prints the link that opens your board, which works once. The browser then stays signed in for 30
-days, through reloads and restarts. For another browser, or if the link was used, `node bin/cut0.mjs
-board-link` prints a fresh one.
+It prints the link that opens your board, which works once. The browser then stays signed in for as
+long as you use it, up to 30 days between two visits, through restarts and updates. In another browser
+open `http://localhost:4756` and press Sign in: your Mac asks whether you allow it.
 
 cut0 runs on `http://localhost:4756` until `zsh scripts/dev.zsh stop`, and keeps its data in
 `../cut0-data`, next to the clone. If something else is on that port, start it on another one, with

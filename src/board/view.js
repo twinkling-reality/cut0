@@ -65,3 +65,7 @@ export const modelName = (m) => {
   const ver = x[4] ? `${x[4]}${x[5] ? `.${x[5]}` : ''}` : x[1] ? `${x[1]}.${x[2]}` : '';
   return ver ? `${name} ${ver}` : name;
 };
+
+// A line for Terminal as it is shown to be copied, each word whole: a browser would end a line between the
+// two dashes of an option.
+export const wordsWhole = (line) => line.split(' ').flatMap((w, i) => [i ? ' ' : '', h('span', { class: 'whole', text: w })]);

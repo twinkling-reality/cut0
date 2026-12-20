@@ -20,6 +20,24 @@ const STARTING = 'cut0 is still starting.';
 export const startingSays = (now) => (now ? `${STARTING} ${doingLine(...now)}` : STARTING);
 export const startingLine = (text) => (text === STARTING || (typeof text === 'string' && text.startsWith(`${STARTING} `) && DOING_LINE.test(text.slice(STARTING.length + 1))) ? text : null);
 
+// How far a start is for a page, as one count of the records that only grows: it goes through them to
+// check them and once more to build its tables, and the two short passes are by tables and steps. Each
+// takes its share of the whole here, in the order a start goes. step is told each one, so that the number of
+// records is known to whoever asks later; text() is null until it is.
+const SHARE = { check: [0, 0.45], compare: [0.45, 0.5], build: [0.5, 0.95], order: [0.95, 1] };
+export function recordsCount() {
+  let most = 0;
+  let all = 0;
+  return {
+    step(what, done = null, total = null) {
+      if (total && DOING[what][1] === 'events') all = Math.max(all, total);
+      const [from, to] = SHARE[what];
+      most = Math.max(most, from + (to - from) * (total ? Math.min(1, done / total) : 0));
+    },
+    text: () => (all ? `${num(Math.round(all * most))} of ${num(all)}` : null),
+  };
+}
+
 // say(o) writes the note, log the log file. step(what, done, total) is called as often as is handy.
 export function startMeter({ say, log, now = Date.now, afterMs = 1500, noteMs = 500, logMs = 10000 }) {
   const t0 = now();

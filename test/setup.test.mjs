@@ -43,7 +43,7 @@ test('use cut0: one line for the person, all of it on one page, and nothing on b
   const [say, line, next] = r.out.trim().split('\n');
   assert.equal(say, 'Say this to the person, in the language you speak with them, the address as it stands:');
   assert.equal(line.trim(), `cut0 can work with us here. One page shows all it would do, and one press turns it on: http://localhost:${d.port}/#/see/s1`);
-  assert.match(r.out, /If the page says that this browser is not signed in: open Terminal.* board-link /, 'nobody has opened it yet');
+  assert.match(r.out, /If the page asks you to sign in: press Sign in there, then Allow in the window your Mac shows\./, 'nobody has opened it yet');
   assert.match(r.out.trim().split('\n').at(-1), /^Then run this beside your work, and go on when it ends: .* use .*--wait$/);
   assert.ok(next);
   const v = await view('s1');
@@ -323,7 +323,7 @@ test('the page: read it, leave one out, one press, and the film is there', { ski
     const rows = 'return [...document.querySelectorAll("[data-view=setup] .st-row")].map((r) => [r.getAttribute("aria-checked"), r.querySelector(".st-name").textContent, r.querySelector(".st-value").textContent])';
     // Nobody is signed in: the page waits, and goes on by itself.
     await tab.navigate(another);
-    await until('return /not signed in to cut0 yet/.test(document.body.textContent)');
+    await until('return /Sign in with a link/.test(document.body.textContent)');
     await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
     await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 3');

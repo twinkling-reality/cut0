@@ -66,7 +66,7 @@ const FRAME = `const line = [...document.querySelectorAll('.frame-line')].at(-1)
   return { title: title?.textContent ?? null, titleAt: at(title), titleLook: cs && [cs.fontSize, cs.fontWeight, cs.color, cs.letterSpacing].join(' '), views: [...line.querySelectorAll('.frame-view')].map((e) => e.dataset.view), viewsAt: [...line.querySelectorAll('.frame-view')].map(at),
     here: line.querySelector('.frame-view.here')?.dataset.view ?? null, line: at(line) };`;
 const ONLY = `const e = document.querySelector('#board > .only'); if (!e || e.hasAttribute('data-opening')) return null; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
-  return { text: e.textContent, middle: [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)], look: [cs.fontSize, cs.color].join(' '), commands: document.querySelectorAll('#board .frame-command').length };`;
+  return { text: e.textContent, at: [r.left, r.top].map(Math.round), name: !!e.querySelector('.only-name').naturalWidth, look: getComputedStyle(e.querySelector('.only-title')).font.split(' Inter')[0] };`;
 // The film with nothing in it: its one place, the name under it and the one command.
 const EMPTY = `const e = document.querySelector('#board[data-first="nothing"] .plane.first .item.empty'); if (!e) return null; const r = e.getBoundingClientRect();
   return { at: [r.left, r.top, r.width, r.height].map(Math.round), name: document.querySelector('.plane.first .chapter-name')?.textContent ?? null, words: document.querySelector('.plane.first .chapter-chosen')?.textContent ?? '',
@@ -91,8 +91,10 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
       try {
         // ---- No session, and then no film at all: nowhere to go, so no row of views ----
         const out = await open(chrome, `${d.origin}/`, size);
-        await out.wait(ONLY);
-        assert.deepEqual([(await out.ev(FRAME)).title, (await out.ev(FRAME)).views, await out.ev(EMPTY)], [null, [], null], 'no session: an empty top line, and nothing of a film');
+        const only = await out.wait(ONLY);
+        assert.match(only.text, /^Sign in with a link/);
+        assert.deepEqual([only.at, only.name, only.look], [[Math.round(0.05 * size[0]), Math.round(0.225 * size[1])], true, '36px / 44px'], `${size}: at its place, with cut0's name`);
+        assert.deepEqual(await out.ev("return [document.querySelectorAll('.frame-line').length, document.querySelectorAll('.plane').length]"), [0, 0], 'no session: nothing of a film');
         await out.close();
         const p = await open(chrome, d.bootstrap, size);
         const before = await p.wait(EMPTY);

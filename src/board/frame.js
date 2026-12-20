@@ -1,7 +1,7 @@
 // One frame for every view: the film, its versions, playing, the agents, the ask, the Library and the
 // page without a session. The side margins, the top line and the command row come from here only, so
 // changing view changes what is inside the frame and never the frame itself.
-import { h, fill } from './view.js';
+import { h, fill, wordsWhole } from './view.js';
 import { sayOn } from './live.js';
 
 export const FRAME = { side: 0.05, line: 0.05, lineLeast: 44, under: 16, bar: 0.08, keys: 22 };
@@ -77,6 +77,7 @@ export function frameLine(el, fr, left, door = null) {
 
 // What is wrong with cut0 itself (live.js): a few words beside the film's name, in place of the count
 // that stands there, on every top line of the page for as long as it is so. `parts`: each the words,
+// { text, fault } for what is in the fault colour, or { text, run } for a button; null when nothing is.
 let beside = null;
 sayOn((parts) => {
   beside = parts;
@@ -86,23 +87,39 @@ function sayBeside(left) {
   left.querySelector('.frame-said')?.remove();
   const on = !!beside && !!left.querySelector('.frame-title');
   left.classList.toggle('says', on);
-  if (on) left.append(h('span', { class: 'frame-said' }, ...beside.flatMap((x, i) => [i ? ' ' : '', x.fault ? h('span', { class: 'frame-fault', text: x.text }) : x])));
+  if (on) left.append(h('span', { class: 'frame-said' }, ...beside.flatMap((x, i) => [i ? ' ' : '', x.fault ? h('span', { class: 'frame-fault', text: x.text }) : x.run ? h('button', { class: 'frame-act', type: 'button', text: x.text, onmousedown: (ev) => ev.preventDefault(), onclick: () => x.run() }) : x])));
   return left;
 }
 
-export function only(root, line, action = null, film = null) {
-  const fr = frameOf();
-  const top = film === null ? [[]] : [[h('p', { class: 'frame-title', text: film })], viewsRow('film')];
-  const kids = [frameLine(h('div', {}), fr, ...top), h('p', { class: 'only', text: line })];
-  if (action) {
-    const bar = frameBar(h('div', {}), fr, [{ id: 'only', keys: ['Return'], label: action.label }], () => action.onClick());
-    bar.firstChild.classList.add('only-action');
-    kids.push(bar);
-  }
-  fill(root, kids);
+// A page that only holds a message, the same each time (board.css .only; starting-page.mjs and the page
+// for an address cut0 does not have draw the same one without a script): cut0's name, one line large, at
+// most one quiet line under it (`strong`: the word in it to look at), and one button where there is
+// something to press. `more` is a second way, said quietly under the button. `copy` is a line for Terminal,
+// and the button copies it.
+export function message({ title, line = null, strong = null, copy = null, action = null, more = null }) {
+  const way = (cls, a) => a && h('button', { class: cls, type: 'button', text: a.label, onclick: () => a.onClick() });
+  const [before, after] = strong ? line.split(strong) : [line];
+  const copies = async (ev) => {
+    const b = ev.currentTarget;
+    try { await navigator.clipboard.writeText(copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousSibling); }
+  };
+  return h('section', { class: 'only' }, h('img', { class: 'only-name', src: '/name.svg', alt: 'cut0' }), h('h1', { class: 'only-title', text: title }),
+    line ? h('p', { class: 'only-line' }, before, strong && h('b', { text: strong }), after) : null,
+    copy ? h('p', { class: 'only-copy' }, ...wordsWhole(copy)) : null,
+    copy ? h('button', { class: 'only-action', type: 'button', text: 'Copy', onclick: copies }) : way('only-action', action), way('only-more', more));
+}
+// It alone on the page. Where the film is known (`film`, its name) the top line is the film's, with the
+// row of views, as in every view: they are the way on. The same page again stays as it is, with what its
+// button says of the press.
+export function only(root, { film = null, action = null, more = null, ...said }) {
+  const is = JSON.stringify([said, action?.label, more?.label, film, film === null ? null : [innerWidth, innerHeight]]);
+  if (root.querySelector(':scope > .only')?.is === is) return;
+  const el = message({ ...said, action, more });
+  el.is = is;
+  fill(root, [...(film === null ? [] : [frameLine(h('div', {}), frameOf(), [h('p', { class: 'frame-title', text: film })], viewsRow('film'))]), el], said.title);
 }
 addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Enter' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement) return;
-  const b = document.querySelector('#board .only-action');
+  if (ev.key !== 'Enter' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLButtonElement) return;
+  const b = [...document.querySelectorAll('.only-action')].at(-1);
   if (b) { ev.preventDefault(); b.click(); }
 });

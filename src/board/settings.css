@@ -43,7 +43,7 @@
 .settings .st-d-value.absent, .settings .st-d-value.busy { color: var(--ink-3); }
 /* The line to paste into a chat's folder (chats.js): no word of it is broken but one longer than the
    column, a path, which is whole all the same. */
-.settings .st-line .st-d-value > span { display: inline-block; max-width: 100%; vertical-align: top; }
+.settings .st-copy { color: var(--ink); user-select: all; -webkit-user-select: all; }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .settings .st-d-said.refused { color: var(--ink); }

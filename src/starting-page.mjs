@@ -1,15 +1,21 @@
 // What cut0 answers while a start reads all of a long log (store-parts.mjs): to everything the same one
 // line, that it is still starting and how far it is, and nothing of what it holds. The board's address
+// shows it as a page that only holds a message (message-page.mjs), and looks again until the board is there.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { startingSays } from './start-progress.mjs';
+import { messagePage } from './message-page.mjs';
+import { PAGES } from './board/page-words.js';
 
-const LOOK = { '/board.css': 'text/css; charset=utf-8', '/chapters.css': 'text/css; charset=utf-8', '/fonts/InterVariable.woff2': 'font/woff2' };
+// The page's own look, its letters and cut0's name: the only files it gives out.
+const LOOK = { '/name.svg': 'image/svg+xml', '/board.css': 'text/css; charset=utf-8', '/chapters.css': 'text/css; charset=utf-8', '/fonts/InterVariable.woff2': 'font/woff2' };
 const AGAIN_S = 2;
 
-export function startingAnswer({ at, files, headers, port }) {
+// at(): what the start is at, as start-progress.mjs has it ([what, done, total]), or null. count(): how many of
+// its records it has read, as a text (recordsCount there), or null.
+export function startingAnswer({ at, count: countNow = () => null, files, headers, port }) {
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   return (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
@@ -22,24 +28,17 @@ export function startingAnswer({ at, files, headers, port }) {
     if (read && Object.hasOwn(LOOK, p)) {
       try { return send(200, LOOK[p], fs.readFileSync(path.join(files, p))); } catch { /* the line alone */ }
     }
-    const line = startingSays(at());
-    if (!read || p !== '/') return send(503, 'application/json; charset=utf-8', JSON.stringify({ error: 'starting', line }));
-    return send(503, 'text/html; charset=utf-8', `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="${AGAIN_S}">
-<title>cut0</title>
-<link rel="stylesheet" href="/board.css">
-<link rel="stylesheet" href="/chapters.css">
-<main id="board" class="canvas"><p class="only">${line}</p></main>
-</html>
-`);
+    const now = at();
+    const count = countNow();
+    if (!read || p !== '/') return send(503, 'application/json; charset=utf-8', JSON.stringify({ error: 'starting', line: startingSays(now), ...(count ? { count } : {}) }));
+    return send(503, 'text/html; charset=utf-8', messagePage({ title: PAGES.starting.title, line: count && PAGES.starting.reading(count), again: AGAIN_S }));
   };
 }
 
 // The same from a process of its own (starting-front.mjs), so that it is said while this one is busy.
 // Meanwhile only that one has the port: a question this one took would wait until it has the time.
+// page: what startingAnswer takes, but at and count. Resolves once it answers, to null when it does not within
+// WAIT_MS: this process then goes on answering by itself. at(now, count) tells it how far the start is, back()
 // has the servers listening here again, end() is for a start that came to nothing.
 const WAIT_MS = 3000;
 const TELL_MS = 250;
@@ -74,11 +73,11 @@ export async function startingApart(servers, page) {
   clearTimeout(late);
   let told = -Infinity;
   return {
-    at(now) {
+    at(now, count) {
       const t = performance.now();
       if (t - told < TELL_MS || !child.connected) return;
       told = t;
-      child.send({ at: now }, () => {});
+      child.send({ at: now, count: count.text() }, () => {});
     },
     async back() {
       const doors = [];

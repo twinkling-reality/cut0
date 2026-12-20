@@ -42,11 +42,11 @@ function libraryRead(d, ids) {
 }
 
 // The daemon, its film and who did what: { d, ids, scenes, lanes, proposal, thread }.
-export async function realFilm(name = 'canvas-real') {
+export async function realFilm(name = 'canvas-real', opts = {}) {
   const dir = tmpDir(name);
   const footage = path.join(dir, 'footage');
   const media = await makeMedia(footage, ['clip30.mp4', 'clip25.mov']);
-  const d = await startTestDaemon(name, { dataDir: path.join(dir, 'data'), loadLimit: 1000, fcpWatch: false });
+  const d = await startTestDaemon(name, { dataDir: path.join(dir, 'data'), loadLimit: 1000, fcpWatch: false, ...opts });
   d.store.createProject(DAEMON, { id: PROJECT });
   d.store.addFolder(DAEMON, PROJECT, { path: footage });
   const env = extractorActor('probe', 'ffprobe', 'test');
@@ -93,7 +93,7 @@ export async function bigFilm(name = 'canvas-big', count = 500) {
   const file = path.join(footage, 'long.mp4');
   await promisify(execFile)('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=40',
     '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=40', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '12', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', file]);
-  const d = await startTestDaemon(name, { dataDir: path.join(dir, 'data'), loadLimit: 1000, fcpWatch: false });
+  const d = await startTestDaemon(name, { dataDir: path.join(dir, 'data'), loadLimit: 1000, fcpWatch: false, ...opts });
   d.store.createProject(DAEMON, { id: PROJECT });
   d.store.addFolder(DAEMON, PROJECT, { path: footage });
   const info = await inspect(file);

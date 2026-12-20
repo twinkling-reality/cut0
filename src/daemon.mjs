@@ -29,12 +29,13 @@ import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { chooserProgram, createChooser } from './ingest/choose.mjs';
+import { browserSaid, createSignedIn, createSignInAsk, signedInFile } from './sign-in-ask.mjs';
 import { createFinder, finderProgram } from './ingest/finder.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupNow, scheduleBackups } from './backup.mjs';
-import { diskFull, FULL_LINE } from './sqlite-safe.mjs';
+import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
 import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
@@ -49,6 +50,7 @@ import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
+import { doctorLine, linkLine, startLine } from './agent-loop/lines.mjs';
 import { createChats } from './chats.mjs';
 import { createAgentWork } from './agent-work.mjs';
 import { slimOf } from './board-slim.mjs';
@@ -118,8 +120,10 @@ import { createStillsSentViews } from './stills-sent.mjs';
 import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } from './key-folder.mjs';
 import { chainBreak } from './log-check.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
-import { startMeter } from './start-progress.mjs';
+import { recordsCount, startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
+import { messagePage } from './message-page.mjs';
+import { PAGES } from './board/page-words.js';
 import { PARTS_FROM } from './store-parts.mjs';
 import { createKeptCheck, startUpkeep } from './upkeep.mjs';
 import { heldSince, holdsNow } from './held-copies.mjs';
@@ -130,6 +134,7 @@ export const DEFAULT_PORT = 4756;
 const APART_BYTES = 256 * 2 ** 20;
 const SESSION_HEADER = 'x-cut0-session';
 const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+// From the last use: each opening of the page and each read of where cut0 stands gives the cookie anew.
 const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 3600;
 function parseCookie(header, name) {
   if (typeof header !== 'string' || !header) return null;
@@ -255,6 +260,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const there = isDir(dataDir);
   if (there) { fs.chmodSync(dataDir, 0o700); await hold(fs.realpathSync(dataDir)); }
   let at = null;
+  const count = recordsCount();
   // The port on both loopback addresses (loopback.mjs); a test can ask for any free one (0).
   let port = null;
   const listen = async () => {
@@ -270,7 +276,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await listen();
     // Each question on a connection of its own: who answers the next one may be another.
     const page = { port, files: fileURLToPath(new URL('./board', import.meta.url)), headers: { ...SECURITY_HEADERS, connection: 'close' } };
-    starting = startingAnswer({ at: () => at, ...page });
+    starting = startingAnswer({ at: () => at, count: () => count.text(), ...page });
     for (const s of servers) s.on('request', starting);
     return page;
   };
@@ -316,7 +322,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let meter = startMeter({ say, log, ...(opts.meter ?? {}) });
   let loop = null;
   const store = openStore(path.join(realData, 'cut0.db'), {
-    onStep: (...a) => { at = a; meter?.step(...a); servers.apart?.at(a); },
+    onStep: (...a) => { at = a; count.step(...a); meter?.step(...a); servers.apart?.at(a, count); },
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
     onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
@@ -491,6 +497,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const offers = createOffers({ store, signedIn: () => signedIn(), origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log });
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
+  // The Mac's own window that asks whether a browser may sign in (sign-in-ask.mjs), under the same switch.
+  const asks = createSignInAsk({ program: chooserProgram({ named: opts.asks?.command, usual: opts.chooser?.usual === true, dataDir: realData }), log, ...(opts.asks?.who ? { who: opts.asks.who } : {}), ...(opts.asks?.times ?? {}) });
   const chooser = createChooser({ program: chooserProgram({ named: opts.chooser?.command, usual: opts.chooser?.usual === true, dataDir: realData }), log });
   // A held clip's file shown in Finder (ingest/finder.mjs).
   const finder = createFinder({ store, program: finderProgram({ named: opts.chooser?.finder, usual: opts.chooser?.usual === true, dataDir: realData }), log });
@@ -525,7 +533,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // itself; it trades the link's one-time code for the session and reads the board with it.
   const boardFiles = boardDir ?? fs.realpathSync(new URL('./board', import.meta.url));
   // The live stream of what agents are doing, for the owner's board (stream.mjs).
-  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), log, ...(opts.stream ?? {}) });
+  stream = createStream({ store, guard: door.guard, waiting: runner.waiting, listens: listener.waiting, followed: claudeCode.followed, workFolders: workFolders.streamState, page: markOf(boardFiles, STATIC_TYPES), full: () => stillFull(realData), log, ...(opts.stream ?? {}) });
   // The story as parts, choices and options, for the owner's board.
   const story = createStory({ store, previews, runner, followed: workFolders.story, called: offers.called, names: agentWork.names });
   createScenePlans({ store });
@@ -572,6 +580,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const saidViews = createSaidViews({ store });
   const presenceViews = createPresenceViews({ store });
   const breakdownViews = createBreakdownViews({ store, clips: ownerViews.clips });
+  // How this one was started and what starts it again, for the page to say once nothing answers (how-started.js).
+  const started = { how: opts.service === true ? 'service' : 'hand', line: startLine(realKeys, { port, data: realData }) + (realKeys === defaultKeyDir(realData) ? '' : ` --keys ${quoted(realKeys)}`) };
   // What this Mac has and lacks for cut0, as cut0 doctor lists it, for the way this daemon was started.
   const keptCheck = createKeptCheck({ store, dataDir: realData, log });
   const doctorOptions = () => ({
@@ -585,6 +595,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // ---------- the owner's session ----------
   // A secret persisted (mode 600) in the key folder so reloads, extra tabs, and daemon restarts
   // survive without landing on a dead end. Issued as a host-only HttpOnly SameSite=Strict cookie
+  // (never readable by page script) on POST /api/session, /api/session/ask/wait and /api/session/passkey/finish,
   // while still accepting X-Cut0-Session for backward compatibility. Media elements also accept
   // HMAC-signed URLs derived from the session secret.
   const sessionFile = path.join(realKeys, 'session');
@@ -596,6 +607,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     `${sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
     'cut0_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
   ];
+  const signedInBy = createSignedIn({ file: signedInFile(realKeys), log });
   const rotateSession = () => {
     session = crypto.randomBytes(32).toString('base64url');
     writeSecret(sessionFile, `${session}\n`);
@@ -741,6 +753,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
         return sendJson(res, out.status, out.body, out.headers);
       }
 
+      // A browser that is signed in stays so for as long as it is used.
+      if ((p === '/' || p === '/api/session/status' || p === '/api/board/state') && same(cookieSession(req), session)) res.setHeader('set-cookie', sessionCookieHeader());
+
       if (p === '/api/session/status') {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
         if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
@@ -749,8 +764,29 @@ async function startOn(servers, opts, hold, say = () => {}) {
           signed_in: hasSession(req),
           passkey_enrolled: enrolled,
           can_passkey_signin: enrolled,
+          can_ask: asks.can,
+          link_line: linkLine(realKeys),
+          ...(hasSession(req) ? { started } : {}),
+          // While the log does not hold together: the whole line for Terminal that says how it is put right. Not in
+          // the stream, whose paths are held back.
+          ...(store.logTrouble?.() && hasSession(req) ? { doctor_line: doctorLine(realData) } : {}),
           cookie: true,
         });
+      }
+
+      // This Mac asks the person whether this browser may come in, and then the page for the answer.
+      if (p === '/api/session/ask' || p === '/api/session/ask/wait') {
+        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        const body = await readJson(req);
+        if (p === '/api/session/ask') {
+          const r = await asks.begin({ port: req.socket.remotePort, ua: String(req.headers['user-agent'] ?? '') });
+          return sendJson(res, r.status, r.body);
+        }
+        const r = await asks.wait(body?.ask, res);
+        if (r.state !== 'yes') return sendJson(res, 200, { state: r.state });
+        signedInBy('mac', r.browser);
+        return sendJson(res, 200, { state: 'yes', signed_in: true }, { 'set-cookie': sessionCookieHeader() });
       }
 
       if (p === '/api/session/passkey/begin') {
@@ -765,6 +801,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
         const body = await readJson(req);
         const out = passkeys.signInFinish(body);
+        signedInBy('passkey', browserSaid(req.headers['user-agent']));
         return sendJson(res, 200, {
           signed_in: true,
           credential: out.credential,
@@ -787,6 +824,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         const body = await readJson(req);
         if (!same(body.code, code)) return sendJson(res, 403, { error: 'bad code', line: 'That board link was used already or is wrong. Open the newest one: cut0 board-link prints it.' });
         newCode();
+        signedInBy('link', browserSaid(req.headers['user-agent']));
         // The session goes in the cookie alone, where no page script can read it.
         return sendJson(res, 200, {
           signed_in: true,
@@ -1185,6 +1223,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
           return res.end(req.method === 'HEAD' ? undefined : data);
         } catch { /* gone or swapped since: not found */ }
       }
+      // An address somebody opened in a browser gets a page; a program gets the word for it.
+      if (req.headers['sec-fetch-dest'] === 'document') {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(req.method === 'HEAD' ? undefined : messagePage({ title: PAGES.noPage.title, action: { label: PAGES.noPage.button, href: '/' } }));
+      }
       return sendJson(res, 404, { error: 'not found' });
     } catch (e) {
       if (e instanceof Refusal || e?.name === 'Refusal') {
@@ -1207,7 +1250,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let upkeep = null;
   const cleanup = async () => {
     stream.stop();
-    await chooser.stop();
+    await Promise.all([chooser.stop(), asks.stop()]);
     versionResults.stop();
     ownerRules.stop();
     backups?.stop();

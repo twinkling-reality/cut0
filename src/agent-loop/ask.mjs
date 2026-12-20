@@ -52,7 +52,7 @@ export async function askCut0({ keyDir = null, lane = null, given = null, tool, 
   if (r.status !== 200) return { why: 'refused', line: r.out?.line ?? null };
   return {
     ...r.out,
-    text: `${await runnable(r.out.text, given ? null : lane, keyDir)}${r.out.sign_in ? `\nAnd add this for them: ${(await import('./lines.mjs')).signInLine(keyDir)}` : ''}`,
+    text: `${await runnable(r.out.text, given ? null : lane, keyDir)}${r.out.sign_in ? `\nAnd add this for them: ${(await import('./lines.mjs')).SIGN_IN_LINE}` : ''}`,
     // Called once the words are out.
     said: async () => { if (r.out.heard) await post('turn_news', { heard: r.out.heard }, most ? Math.max(200, left()) : 5000).catch(() => {}); },
   };

@@ -2,10 +2,13 @@
 // or the owner's passkey (the session is a cookie the page never reads), reads the film's story and
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
-import { opens, opensBy, back, away, reloads, sheet } from './live.js';
+import { opens, SIGNED_OUT, back, away, reloads, sheet, look, wayIn, signsIn, whyNot } from './live.js';
 import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf } from './model.js';
 import { waitingOf, nextOf, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
+import { PAGES } from './page-words.js';
+import { createSignIn, markSince } from './sign-in.js';
+import { keepStarted, startAgain } from './how-started.js';
 import { previewOf } from './canvas.js';
 import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf } from './chapters.js';
 import { canChange } from './asking.js';
@@ -32,10 +35,9 @@ import { cornersOf, travel } from './motion.js';
 
 const root = document.getElementById('board');
 const api = createApi();
-const NO_SESSION = 'This browser is not signed in to cut0 yet. In the folder cut0 is in, run node bin/cut0.mjs board-link and open the address it prints: this page then goes on by itself.';
 
 const st = {
-  project: null, read: null, explain: null, title: null, canSignIn: false, signInNote: null, film: normalize(null), said: '', gone: false, live: createLive(),
+  project: null, read: null, explain: null, title: null, away: null, unread: null, film: normalize(null), said: '', gone: false, live: createLive(),
   // Kept by key across drawings: each part's place, its still and what plays (chapters.js).
   media: new Map(), stills: new Map(), stillsRefused: 0,
   // Previews asked for since the read, by id, until the read catches up.
@@ -110,26 +112,31 @@ function gone(e) {
   draw();
   return true;
 }
+// A page that only holds a message: its words (page-words.js), what its button does, what cut0 says of it.
+const page = (name, { line = PAGES[name].line ?? null, run = null, film = null, copy = null } = {}) => only(root, { title: PAGES[name].title, line, film, copy, action: run && { label: PAGES[name].button, onClick: run } });
+// cut0's own reason, where it is one a person can read: not the text of a fault inside it.
+const reasonOf = (e) => (e instanceof Refused && e.status !== 500 && typeof e.answer?.line === 'string' ? e.answer.line.replace(/^Refused: ./, (x) => x.at(-1).toUpperCase()) : null);
+// The way in for this browser (sign-in.js): as the page, before anything of cut0 is shown on it.
+const signIn = createSignIn({
+  passkey: api.signInPasskey, ask: api.askMac, wait: api.waitMac, show: (p) => only(root, p),
+  came: () => goOn(), lost: async () => { const there = await status(); draw(); return !there; },
+});
+// And in the top line, once the film is on the page (live.js). What needs a page of its own is there when
+// this one is opened again, with what he is typing kept.
+const SAID = ['asking', 'late', 'refused', 'elsewhere', 'passkeyFailed'];
+const backIn = createSignIn({
+  passkey: api.signInPasskey, ask: api.askMac, wait: api.waitMac, came: () => { wayIn(null); return look(); }, lost: look,
+  show: (p) => (SAID.includes(p.name) ? wayIn([`${p.title}.`, p.line, p.action && { text: p.action.label, run: p.action.onClick }]) : location.reload()),
+});
+signsIn((s) => { backIn.knows(s); backIn.press(); });
+whyNot(() => { keepTyped(); closeSettings(); goView('settings', 'this-mac'); });
 function draw() {
-  if (st.gone && !opens()) {
-    if (!st.canSignIn) { waitForHim(); return only(root, NO_SESSION); }
-    return only(root, st.signInNote || 'Sign in with your passkey to open the board.', {
-      label: 'Sign in with passkey',
-      onClick: async () => {
-        try {
-          st.signInNote = null;
-          await api.signInPasskey();
-          st.gone = false;
-          st.canSignIn = false;
-          await bootBoard();
-        } catch (e) {
-          st.signInNote = e instanceof Refused ? e.line : 'Passkey sign-in did not finish.';
-          draw();
-        }
-      },
-    });
+  if (st.gone && !opens()) { waitForHim(); return st.away ? page(st.away.page, st.away) : signIn.draw(); }
+  if (!st.film.root.children.length) {
+    if (st.first) return renderFirst(root, st, on, firstWaits());
+    if (st.unread) page('notRead', { line: st.unread.line, run: reread, film: st.title ?? '' });
+    return;
   }
-  if (!st.film.root.children.length) return st.first ? renderFirst(root, st, on, firstWaits()) : only(root, st.said, null, st.project ? st.title ?? '' : null);
   root.querySelector(':scope > .plane.first')?.remove();
   renderChapters(root, st, on);
   askStillsSoon();
@@ -221,6 +228,7 @@ async function reread() {
     st.plans = new Map(waiting.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null, paid: plans[i].plan.paid ?? null } : null]));
     // What the daemon explains of the film: each part's methods, hidden reasons and open notes.
     st.explain = explain;
+    st.unread = null;
     setRead(story);
     if (!st.film.root.children.length) await readFirst();
     else clearTimeout(looking);
@@ -229,6 +237,7 @@ async function reread() {
     askPreviews();
   } catch (e) {
     if (gone(e)) return;
+    st.unread = { line: reasonOf(e) };
     say(`The story could not be read. ${e.line ?? ''}`.trim());
   }
 }
@@ -948,9 +957,12 @@ const linked = createLinked({
     },
     async post(id) { await readPost(id); goThing(`post:${id}`, id); },
     versionOfFile: goFile,
-    setup: (id) => new Promise((done) => { openSetup({ api, id, made: (project) => { if (project !== st.project) openFilm(project); else rereadSoon(); }, closed: () => { draw(); done(); } }); }),
+    setup: setupPage,
   },
 });
+function setupPage(id) {
+  return new Promise((done) => { openSetup({ api, id, made: (project) => { if (project !== st.project) openFilm(project); else rereadSoon(); }, closed: () => { draw(); done(); } }); });
+}
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
 // view at a time over the film: going to another closes the one open, going to FILM closes it alone;
 // leaving FILM stops its play and sends its ask back.
@@ -965,7 +977,7 @@ const VIEWS = {
     answer: (x, question, a) => answer(x, question, a, false),
     see: seeThing, write: (x) => { goKey(x.key); on.askOpen(); }, closed: draw,
   }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); } }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); typedBack(); } }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
@@ -1199,7 +1211,7 @@ async function send(part, text, own, body, more = {}) {
     if (held) st.ask.text = text;
     // Why it was not saved, without the words before it: its label says them.
     const unsaved = !unsent && e.status >= 500 && /^(?:refused: )?not saved: (.)([^]*)$/i.exec(e.line);
-    st.ask.refused = { part, text, held, by: unsent ? 'Not sent' : unsaved ? 'Not saved' : 'Refused by cut0', line: e.gone ? opensBy() : unsent ? 'cut0 could not be reached.' : unsaved ? unsaved[1].toUpperCase() + unsaved[2] : e.line };
+    st.ask.refused = { part, text, held, by: unsent ? 'Not sent' : unsaved ? 'Not saved' : 'Refused by cut0', line: e.gone ? SIGNED_OUT : unsent ? 'cut0 could not be reached.' : unsaved ? unsaved[1].toUpperCase() + unsaved[2] : e.line };
     draw();
     return;
   }
@@ -1230,13 +1242,16 @@ back(() => {
   techniquesChanged();
   return Promise.all([reread(), st.agents?.load()]);
 });
+// What he is typing when he opens the page again for what the top line says, or presses Why there: kept in
+// this tab, and back in the field, on the same part and version, once the page is there or Settings is shut.
 const TYPED = 'cut0.typed';
-addEventListener('pagehide', () => {
-  if (!reloads() || !st.ask.on || !st.ask.text.trim()) return;
+addEventListener('pagehide', () => { if (reloads()) keepTyped(); });
+function keepTyped() {
+  if (!st.ask.on || !st.ask.text.trim()) return;
   const { mode, pick, text, to } = st.ask;
   const { focus, pick: at, thing, loose } = st.chap;
   sessionStorage.setItem(TYPED, JSON.stringify({ project: st.project, part: chosenOf(st)?.part?.id ?? null, chap: { focus, pick: at, thing, loose }, ask: { mode, pick, text, to } }));
-});
+}
 function typedBack() {
   let was = null;
   try { was = JSON.parse(sessionStorage.getItem(TYPED)); } catch { /* none kept */ }
@@ -1256,13 +1271,19 @@ async function bootBoard() {
   await openFilm();
   if (linked.ids) clean();
   // An address an agent gave (linked.js) opens on what it names.
-  if (linked.ids && (st.project || (await linked.read())?.things.some((x) => x.kind === 'setup'))) linked.open();
+  if (linked.ids) {
+    const to = await linked.read();
+    const asked = to?.gone.find((id) => id[0] === 's');
+    if (st.project || to?.things.some((x) => x.kind === 'setup')) linked.open();
+    else if (asked) setupPage(asked);
+  }
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
   if (link.get('shown')) goView('shown', link.get('shown'));
   else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
   else if (!linked.ids) typedBack();
   live();
+  api.status().then(keepStarted, () => {});
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
   for (const name of ['library', 'breakdown', 'review', 'techniques', 'agents-view', 'settings', 'shots']) sheet(name);
 }
@@ -1315,7 +1336,7 @@ function live() {
   stopLive = api.stream((msg) => {
     if (msg.event === 'gone') {
       st.gone = true;
-      api.status().then((s) => { st.canSignIn = !!s?.can_passkey_signin; draw(); }).catch(() => draw());
+      status().then(draw);
       return;
     }
     const d = msg.data;
@@ -1350,20 +1371,55 @@ addEventListener('hashchange', async () => {
   clean();
   await linked.open();
 });
+// Nobody is signed in in this browser, or cut0 gives no answer: the page asks, while it is in sight, until
+// somebody is, then goes on to what its address names.
 let signing = null;
 function waitForHim() {
-  if (signing) return;
-  signing = setInterval(async () => {
+  signing ??= setInterval(async () => {
     if (document.hidden) return;
-    const s = await api.status().catch(() => null);
-    if (!s?.signed_in || !signing) return;
-    clearInterval(signing);
-    signing = null;
-    st.gone = false;
-    takeLinked();
-    bootBoard().catch(() => only(root, 'The board could not be opened.'));
+    const s = await status();
+    if (!st.gone) return;
+    if (s?.signed_in) return goOn();
+    draw();
   }, 2000);
 }
+async function goOn() {
+  if (!st.gone) return;
+  clearInterval(signing);
+  signing = null;
+  st.gone = false;
+  signIn.again();
+  takeLinked();
+  await bootBoard().catch(notOpened);
+}
+// Whether he is signed in, as cut0 says it, and by what he can be; null while cut0 gives no answer, which
+// the page then says: that nothing took the call, that it took it and is slow, or that it still reads its log.
+let none = 0;
+async function status() {
+  try {
+    const s = await api.status();
+    st.away = null;
+    none = 0;
+    signIn.knows(s);
+    return s;
+  } catch (e) {
+    if (e instanceof Refused && e.error !== 'starting') st.away = { page: 'notOpened', line: reasonOf(e), run: () => location.reload() };
+    else if (e instanceof Refused) st.away = { page: 'starting', line: e.answer.count ? PAGES.starting.reading(e.answer.count) : null };
+    else if (e?.name === 'TimeoutError') st.away = { page: 'busy' };
+    else st.away = { page: 'stopped', ...startAgain(performance.now() - (none ||= performance.now())) };
+    return null;
+  }
+}
+// The board's first reads did not come: where cut0 is not there the page goes on once it is.
+async function notOpened(e) {
+  if (gone(e)) return;
+  if (!(e instanceof Refused) && !(await status())) { st.gone = true; return draw(); }
+  page('notOpened', { line: reasonOf(e), run: () => location.reload() });
+}
+// A page that takes its time says so, until there is something on it.
+const SLOW_MS = 3000;
+setTimeout(() => { if (root.querySelector(':scope > [data-opening]')) page('busy'); }, SLOW_MS);
+// Signed in by the link's code, else by the session a cookie already holds; else the page has the way in.
 async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code');
   linked.take(idsIn(location.hash));
@@ -1371,12 +1427,13 @@ async function start() {
   if (!linked.ids) clean();
   let signed = false;
   if (code) signed = await api.open(code).then(() => true, () => false);
+  if (signed) markSince();
   if (!signed) {
-    const s = await api.status().catch(() => null);
+    const s = await status();
     if (!s?.signed_in) {
+      if (code && s) signIn.usedLink();
       if (linked.ids) keepLinked(linked.ids);
       st.gone = true;
-      st.canSignIn = !!s?.can_passkey_signin;
       return draw();
     }
   }
@@ -1384,4 +1441,4 @@ async function start() {
   if (code && !linked.ids) linked.take(takeLinked());
   await bootBoard();
 }
-start().catch(() => only(root, 'The board could not be opened.'));
+start().catch(notOpened);

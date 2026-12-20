@@ -23,6 +23,7 @@ import { fitting, listed, plural, safeWords, MOST_TITLE } from './words.mjs';
 import { moreLine } from './ask.mjs';
 import { hearsByItself } from './connection.mjs';
 import { idsOf } from '../links.mjs';
+import { SIGN_IN_LINE } from './lines.mjs';
 
 // The most characters of a turn's news, of a version's faults as a step ends, and of them when asked.
 const MOST_NEWS = 1800;
@@ -307,7 +308,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // so far in one line, so that it has one address to give. Its turn is over once it asks what it left
   // behind or what was decided since, or has made nothing for a while.
   const turns = new Map(); // a chat: { hand, at, things }
-  const SIGN_IN = 'Add this: if the page says that the browser is not signed in, run node bin/cut0.mjs board-link in the folder cut0 is in, and open the address it prints. Never run it yourself: its address signs in as the person.';
+  const SIGN_IN = `Add this: ${SIGN_IN_LINE} Never do that for them: it signs in as the person.`;
   const SAY = 'As you end your turn, give the person this line, the last of your answer, in the language you speak with them, the address as it stands. It stands for every such line you were given before in this turn.';
   function offer(lane, project) {
     if (/^run-/.test(lane) || hearsByItself(keyDir, lane)) return null;

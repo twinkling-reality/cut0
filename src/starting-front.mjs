@@ -7,6 +7,7 @@ import http from 'node:http';
 import { startingAnswer } from './starting-page.mjs';
 
 let at = null;
+let count = null;
 let over = false;
 const doors = [];
 const open = new Set();
@@ -14,14 +15,14 @@ const shut = () => { for (const d of doors.splice(0)) d.close(); };
 const end = () => { if (!open.size) process.exit(0); };
 process.on('message', (m, door) => {
   if (m.page) {
-    const web = http.createServer(startingAnswer({ at: () => at, ...m.page }));
+    const web = http.createServer(startingAnswer({ at: () => at, count: () => count, ...m.page }));
     doors.push(door);
     door.on('connection', (sock) => { open.add(sock); sock.on('close', () => { open.delete(sock); if (over) end(); }); web.emit('connection', sock); });
     process.send('open');
   } else if (m.back) {
     let n = 0;
     doors.forEach((d, i) => process.send({ back: i }, d, () => { if (++n === doors.length) shut(); }));
-  } else at = m.at;
+  } else ({ at, count } = m);
 });
 // A browser may keep a connection open that it never asks on: that one is not waited for.
 process.on('disconnect', () => { over = true; shut(); setTimeout(() => process.exit(0), 250); end(); });

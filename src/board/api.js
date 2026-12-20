@@ -1,8 +1,10 @@
 // The board's calls to its daemon: the owner session lives in an HttpOnly SameSite=Strict cookie
 // (never readable by page script), surviving reloads, extra tabs, and daemon restarts. First-page
+// sign-in uses a window of this Mac (POST /api/session/ask and /ask/wait), the one-time link code
+// (POST /api/session) or an enrolled passkey (POST /api/session/passkey/begin and /finish). Owner writes still require the passkey via
 // /api/owner/begin and /finish as before.
 import { sseParser } from './model.js';
-import { opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
+import { ANSWER_MS, opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
 
 export class Refused extends Error {
   constructor(line, status = 0, error = null, problems = [], answer = null) {
@@ -72,7 +74,11 @@ export function createApi() {
     body: JSON.stringify(body),
   });
   return {
-    status: () => call('/api/session/status', { credentials: 'same-origin' }),
+    status: () => call('/api/session/status', { credentials: 'same-origin', signal: AbortSignal.timeout(ANSWER_MS) }),
+    // This Mac asks him whether this browser may come in: what stands on the window, then his answer, for
+    // which is asked again as long as the window is open (sign-in-ask.mjs).
+    askMac: () => post('/api/session/ask'),
+    waitMac: (ask) => post('/api/session/ask/wait', { ask }),
     async open(code) {
       await post('/api/session', { code });
     },

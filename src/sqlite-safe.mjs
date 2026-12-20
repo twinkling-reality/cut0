@@ -8,13 +8,20 @@ import fs from 'node:fs';
 export function undo(db) { if (db.isTransaction !== false) db.exec('ROLLBACK'); }
 
 // Whether something failed because the disk is full. It may work as it is once there is room again.
-export const diskFull = (e) => e?.code === 'ENOSPC' || ((e?.errcode ?? 0) & 0xff) === 13 || /database or disk is full/.test(e?.message ?? '');
+let filled = false;
+export function diskFull(e) {
+  const is = e?.code === 'ENOSPC' || ((e?.errcode ?? 0) & 0xff) === 13 || /database or disk is full/.test(e?.message ?? '');
+  filled ||= is;
+  return is;
+}
 // Whether the disk a folder is on has no room to open a database in: SQLite needs a little beside the file,
 // and without it says no more than "disk I/O error", or that the file cannot be opened. A disk that takes no
 // byte more still names some as free (1.9 MB on a small APFS disk), so full is under 32 MB.
 export function noRoomAt(dir, free = (at) => { const s = fs.statfsSync(at); return s.bavail * s.bsize; }) {
   try { return free(dir) < 32 * 1024 * 1024; } catch { return false; }
 }
+// Whether a write failed for a full disk and there is still no room on the one this folder is on.
+export const stillFull = (dir, free) => (filled &&= noRoomAt(dir, free));
 const UNOPENED = new Set([10, 14]);
 export const unopened = (e) => UNOPENED.has((e?.errcode ?? 0) & 0xff);
 // Whether the database could not be used at this moment: held by another, no memory, stopped, a disk that

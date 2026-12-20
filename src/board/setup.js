@@ -1,6 +1,7 @@
 //
 import { h, fill } from './view.js';
-import { frameBar, frameLine, commandButton, viewsRow } from './frame.js';
+import { frameBar, frameLine, commandButton, viewsRow, message } from './frame.js';
+import { PAGES } from './page-words.js';
 import { layoutOf } from './grid.js';
 import { sheet } from './live.js';
 import { roughly } from './version-words.js';
@@ -85,18 +86,20 @@ function draw() {
   const lay = layoutOf(innerWidth, innerHeight);
   const { top, ask, detail, commands } = S.parts;
   const r = S.read;
-  frameLine(top, lay.fr, [h('p', { class: 'frame-title', text: r?.film ?? 'cut0' })], r?.made ? viewsRow('film') : null);
+  const gone = r?.state === 'gone';
+  frameLine(top, lay.fr, gone ? [] : [h('p', { class: 'frame-title', text: r?.film ?? 'cut0' })], r?.made ? viewsRow('film') : null);
   const rw = lay.left.r - lay.left.x - 14;
   ask.style.setProperty('--w', `${rw + 16}px`);
   Object.assign(ask.style, { left: `${lay.left.x - 8}px`, top: `${lay.top}px`, width: `${rw + 30}px`, maxHeight: `${lay.end - lay.top}px` });
+  if (gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.questionGone));
   const list = items();
   S.at = Math.min(S.at, Math.max(0, list.length - 1));
   const n = taken().length;
   const busy = asks() ? list.reduce((s, x) => s + (S.off.has(x.key) ? 0 : x.busy ?? 0), 0) : 0;
   const said = r?.state === 'yes' ? (list.some((x) => x.done?.wrong) ? 'Not all of it is on.' : 'cut0 is on for this film. Go back to your chat.') : null;
   fill(ask, [
-    r && r.state !== 'gone' ? h('p', { class: 'st-d-name', style: { marginTop: '3px' }, text: r.state === 'yes' ? said : r.question }) : null,
-    !r || r.state === 'gone' ? h('p', { class: 'st-none', text: r?.line ?? S.line ?? '' }) : null,
+    r && !gone ? h('p', { class: 'st-d-name', style: { marginTop: '3px' }, text: r.state === 'yes' ? said : r.question }) : null,
+    !r ? h('p', { class: 'st-none', text: S.line ?? '' }) : null,
     ...list.map((x, i) => {
       const on = r.state === 'yes' ? !x.done?.off : !S.off.has(x.key);
       return h('button', {
@@ -110,7 +113,7 @@ function draw() {
     asks() ? h('div', { class: 'st-choices st-answers', style: { marginTop: 'var(--block)' } },
       ...(n ? [commandButton({ id: 'yes', keys: ['Return'], label: n === list.length ? (n > 1 ? `Yes to all ${n}` : 'Yes') : `Yes to ${n} of ${list.length}` }, () => answer(taken()))] : []),
       commandButton({ id: 'no', keys: ['N'], label: 'No' }, () => answer(null))) : null,
-    S.line && r && r.state !== 'gone' ? h('p', { class: 'st-d-said refused', text: S.line }) : null,
+    S.line && r && !gone ? h('p', { class: 'st-d-said refused', text: S.line }) : null,
     !S.line && asks() && (r.line || busy) ? h('p', { class: 'st-d-said', text: r.line ?? `Reading it in keeps cut0 busy for about ${roughly(busy)}. You can go on working.` }) : null,
   ], `${S.id} ${r?.seen}`);
   const x = list[S.at];
@@ -125,7 +128,7 @@ function draw() {
     list.length > 1 && { id: 'items', keys: ['\u2191', '\u2193'], label: 'Look' },
     asks() && list.length && { id: 'tick', keys: ['Space'], label: !S.off.has(x?.key) ? 'Leave out' : x.off ? 'Tick it' : 'Put back' },
     r?.state === 'yes' && { id: 'film', keys: ['Return'], label: 'See the film' },
-    r?.state !== 'yes' && { id: 'later', keys: ['Esc'], label: 'Later' },
+    r?.state !== 'yes' && { id: 'later', keys: ['Esc'], label: gone ? 'Close' : 'Later' },
   ].filter(Boolean), (id) => (id === 'items' ? step(1) : id === 'tick' ? tick(S.at) : closeSetup()));
   S.el.classList.toggle('busy', S.busy);
 }

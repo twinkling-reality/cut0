@@ -1,6 +1,6 @@
 //
 //
-import { h } from './view.js';
+import { h, wordsWhole } from './view.js';
 import { ADD, DISCONNECTED, ENDED, NOT_YET, OLD_REFUSED, REFUSED, REFUSED_SHORT, chatName, heardWhen } from './chat-words.js';
 
 const FOLLOW_MS = 5000;
@@ -84,8 +84,7 @@ function showLine(S, a, r) {
   const key = `chat:${c.lane}`;
   const ended = !a.connect;
   const at = S.chatRows.keys.indexOf(key);
-  const words = c.line.split(' ').flatMap((w, i) => [i ? ' ' : '', h('span', { text: w })]);
-  S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...words), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : / hooks add /.test(c.line) ? PASTE_ASKS : PASTE }));
+  S.field = h('div', { class: 'st-line' }, h('p', { class: 'st-d-value' }, ...wordsWhole(c.line)), h('p', { class: 'st-d-sentence', text: ended ? TAKE_OUT : / hooks add /.test(c.line) ? PASTE_ASKS : PASTE }));
   S.editing = { kind: 'line', key, label: 'Copy', lane: c.lane, ended, name: r.key === key ? r.name : chatName(c), value: ended ? DISCONNECTED : NOT_YET, at: at >= 0 ? at : S.chatRows.wrong };
   S.open = 'chats';
   S.at.chats = { key, i: 0 };

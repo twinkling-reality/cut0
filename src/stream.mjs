@@ -95,7 +95,7 @@ const frame = ({ id, event, data, retry }) => `${retry ? `retry: ${retry}\n` : '
 // listens(): the listens waiting for a yes (listen.mjs); followed(): the Claude Code sessions
 // followed now (claude-code/connector.mjs), or null for none; workFolders(): the work folders
 // followed now (work-folders/follower.mjs), or null for none.
-export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, page = null, log = () => {}, ...options } = {}) {
+export function createStream({ store, guard = (x) => x, waiting = () => [], listens = () => [], followed = null, workFolders = null, page = null, full = () => false, log = () => {}, ...options } = {}) {
   const o = { ...STREAM, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
   const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : [])];
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
@@ -240,10 +240,12 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       batches: store.batchProgressSummary?.() ?? null,
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
+    // Nothing while cut0 can save, so nothing is sent.
     log: () => {
       const t = store.logTrouble?.();
-      broke ||= !!t;
-      return t ? { whole: false, saves: t.saves, event: t.event, line: t.line } : broke ? { whole: true } : undefined;
+      const none = full();
+      broke ||= !!t || none;
+      return t ? { whole: false, saves: t.saves, event: t.event, line: t.line } : none ? { whole: true, full: true } : broke ? { whole: true } : undefined;
     },
     followed: () => ({ sessions: followed() }),
     work_folders: () => workFolders(),
