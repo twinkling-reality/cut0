@@ -27,7 +27,7 @@ const WATCH = `window.look = () => { window.seen = { opened: null, shown: null }
   window.look();
   const append = Element.prototype.append;
   Element.prototype.append = function (...kids) {
-    if (window.seen.opened === null && kids.some((k) => k?.matches?.('.techniques, .library'))) window.seen.opened = performance.now();
+    if (window.seen.opened === null && kids.some((k) => k?.matches?.('.techniques, .library, .breakdown'))) window.seen.opened = performance.now();
     return append.apply(this, kids);
   };
   new MutationObserver(() => {
@@ -128,6 +128,25 @@ test('the Library stands in the same way: from 300 ms, its clips\' places, then 
     near(cell.x, first.x, 'the first clip\'s place, x');
     near(cell.w, first.w, 'the first clip\'s place, width');
     near(cell.y + cell.w, first.y + first.h, 'the first row\'s line');
+    assert.deepEqual(errors, []);
+  } finally { await chrome.close(); await d.close(); }
+});
+
+test('the Breakdown, which had only its top line while it waited, stands in from 300 ms, still, and they go when its reads come', { skip, timeout: 120000 }, async () => {
+  const d = await serveTechniques(madeTechniques(), { hold: HOLD });
+  const chrome = await launchChrome();
+  try {
+    const { errors, ev, wait } = await opened(chrome, `${d.url}?view=breakdown`, { width: 1440, height: 900 });
+    const seen = await wait('return window.seen.shown !== null && window.seen;');
+    assert.ok(seen.shown - seen.opened >= 299 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
+    const look = await ev(LOOK.replace("document.querySelector('.tq-search-field')", "document.querySelector('.breakdown .grp-list') ?? document.querySelector('.breakdown')"));
+    assert.deepEqual([look.words, look.fills, look.moving], ['', [look.empty], 0]);
+    const stands = await ev(STANDS);
+    assert.ok(stands.filter((s) => s.pic).length >= 4 && stands.filter((s) => !s.pic).length >= 6, JSON.stringify(stands));
+    await wait("return !document.querySelector('.wait') && document.querySelector('.breakdown .grp-strip');");
+    const heading = await ev("const b = document.querySelector('.breakdown .grp-heading').getBoundingClientRect(); return { x: b.left, y: b.top };");
+    near(heading.x, stands[0].x, 'the first heading, x');
+    near(heading.y, stands[0].y, 'the first heading, y');
     assert.deepEqual(errors, []);
   } finally { await chrome.close(); await d.close(); }
 });

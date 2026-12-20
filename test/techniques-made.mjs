@@ -182,6 +182,9 @@ const closed = () => { window.closedView = true; };
 if (new URLSearchParams(location.search).get('view') === 'library') {
   const { openLibrary } = await import('/library.js');
   openLibrary({ api, project: 'film', title, closed });
+} else if (new URLSearchParams(location.search).get('view') === 'breakdown') {
+  const { openBreakdown } = await import('/breakdown.js');
+  openBreakdown({ api, project: 'film', title, closed });
 } else {
   const { openTechniques } = await import('/techniques.js');
   openTechniques({ api, project: 'film', title, rule: new URLSearchParams(location.search).get('rule'), closed });
@@ -207,7 +210,7 @@ async function listen(server) {
 // the rules itself (test/rules-made.mjs); without it there are none. `lanes`: the chats there are.
 // `pieceFails`: no piece of a version can be made. `learned`: what he learned (test/learned-page.test.mjs):
 // { marks (marks-page-made.mjs), entries, offered, looking, place, sound, ruled(entries): the entries once a rule was made }; what he does with one is kept on it. Without it there is nothing.
-// `hold`: the reads Techniques and the Library draw with (concepts, techniques, learned, marks, media) are answered that many
+// `hold`: the reads Techniques, the Library and the Breakdown draw with (concepts, techniques, learned, marks, media, breakdown) are answered that many
 // milliseconds late; `hold(ms)` on what is returned changes it for the next reads. `learned.what(version, shot)`:
 // what a version's shot shows, in the shots read.
 export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false, learned = null, hold = 0 } = {}) {
@@ -242,7 +245,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     if (p === '/') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(PAGE); }
     const needProject = () => { if (q.get('project') !== PROJECT) { json({ error: 'no project', field: 'project' }, 400); return false; } return true; };
-    if (held && ['/api/board/concepts', '/api/board/techniques', '/api/board/learned', '/api/board/marks', '/api/board/media'].includes(p)) await new Promise((r) => setTimeout(r, held));
+    if (held && ['/api/board/concepts', '/api/board/techniques', '/api/board/learned', '/api/board/marks', '/api/board/media', '/api/board/breakdown'].includes(p)) await new Promise((r) => setTimeout(r, held));
     if (p === '/api/board/concepts') {
       if (broken) { failed.push(p); res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"made-up failure"}'); }
       if (!q.get('project')) return json({ concepts: data.concepts.map(({ measured_count: _c, measured_examples: _e, ...c }) => c) });
