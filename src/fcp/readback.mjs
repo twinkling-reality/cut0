@@ -186,6 +186,9 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
   }
 
   const intendedShots = shotsOfVersion(store, project, versionRef, { limit: 2000, cut: true }, reader);
+  if (!intendedShots.shots.length && shotsOfVersion(store, project, versionRef, { limit: 1 }, reader).from_file) {
+    throw new Refusal({ field: 'version', fix: `cut0 has no cut of ${intendedShots.version} to hold against Final Cut: it lacks a piece of it, or the lengths in its file do not fit. Read cut0://shots/${project}/${intendedShots.version} for which.` }, 409);
+  }
   let storedSeq = seqRef;
   if (!storedSeq && /^b\d+$/.test(versionRef)) {
     const b = store.getBranch(versionRef);

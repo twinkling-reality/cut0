@@ -62,7 +62,8 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     for (const [list, blocking] of [[t.checks.faults, true], [t.checks.warnings, false]]) {
       for (const f of list ?? []) add({ blocking, source: 'edit table', check: f.check, at_s: atOf(f.row), says: f.message });
     }
-    return t.checks.notes?.some((n) => n.check === 'no_frame_rate') ? 'in part: there is no frame rate, so the frame checks did not run' : null;
+    return t.missing_shots ? `in part: cut0 cannot read ${t.missing_shots} of its shots`
+      : t.checks.notes?.some((n) => n.check === 'no_frame_rate') ? 'in part: there is no frame rate, so the frame checks did not run' : null;
   });
   ask('owner rules', () => {
     const list = versionResultsOf(store).warnings(project, version, reader);

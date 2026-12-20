@@ -371,6 +371,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     rate: shotData.rate ?? null,
     columns: EDIT_TABLE_COLUMNS,
     row_count: rows.length,
+    ...(shotData.missing_shots ? { missing_shots: shotData.missing_shots } : {}),
     rows,
     checks,
     line: `Edit table for ${shotData.version}: ${rows.length} rows, ${checks.fault_count} fault${checks.fault_count === 1 ? '' : 's'}, ${checks.warning_count} warning${checks.warning_count === 1 ? '' : 's'}.${shotData.missing_shots ? ` cut0 cannot read ${shotData.missing_shots} of them, so nothing of what they play is checked.` : ''}`,
