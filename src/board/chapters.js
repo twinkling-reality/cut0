@@ -30,7 +30,7 @@ import { calledBy } from './chat-words.js';
 import { clipAsk } from './grid.js';
 import { filmMap, openRow, lowAt, olderAt, cornerOf } from './film-layout.js';
 import { newCard, drawCard, cardWords, brackets, colourOf, MARK_OUT } from './film-card.js';
-import { lengthWords, calledOf, numberOf, measuredWords } from './version-words.js';
+import { lengthWords, calledOf, numberOf, isNumber, measuredWords } from './version-words.js';
 
 // At most this many versions under a part, and then how many older ones there are.
 const SHOWN = 4;
@@ -101,6 +101,18 @@ export function versionsRow(st, ch) {
   if (!ch?.part || !st.row.low) return [];
   return lowOf(st, ch).list;
 }
+// What stands at the end of a line takes half of it at most, so that what a version does keeps its first line. Past
+// that a name made of words goes under it, in the whole row where one has to, and then what is news of it too, with
+// the name beside it where some of it can be read. A name with which what it does begins is not said twice.
+const endsWidth = (c) => (c.news ? smallWidth(c.news) + 14 : 0) + (c.number ? smallWidth(c.number) + 8 : 0);
+function makeRoom(called, w) {
+  const half = (w - 2 * PAD) / 2;
+  for (const c of called) if (c.number && !isNumber(c.number) && c.does?.toLowerCase().startsWith(c.number.toLowerCase())) c.number = null;
+  const byWords = called.filter((c) => c.number && !isNumber(c.number));
+  if (byWords.some((c) => endsWidth(c) > half)) for (const c of byWords) Object.assign(c, { since: c.number, number: null });
+  for (const c of called) if (c.news && endsWidth(c) > half) Object.assign(c, { below: c.news, news: null });
+  for (const c of called) if (c.below && c.since && 2 * half - smallWidth(c.below) - 14 < Math.min(40, smallWidth(c.since))) c.since = null;
+}
 function lowOf(st, ch) {
   const map = st.row;
   const others = ch.list.filter((v) => v !== ch.row);
@@ -116,9 +128,11 @@ function lowOf(st, ch) {
   const same = (a, b) => !!a && !!b && a.toLowerCase().trim() === b.toLowerCase().trim();
   const words = (v) => v && !v.post && calledOf(v, ch.part.node.name, againstOf(st, ch, v)).does;
   some.forEach((v, i) => { const before = others[i + 1]; if (!v.post && same(words(v), words(before))) called[i].since = sinceWords(v, before, againstOf(st, ch, v), againstOf(st, ch, before)); });
-  const wide = (w) => called.some((c) => textWidth(c.does) > w - 2 * PAD - (c.number ? smallWidth(c.number) + 8 : 0) - (c.news ? smallWidth(c.news) + 14 : 0));
   const one = lowAt(map, n, a, WORDS);
-  const at = n && (called.some((c) => c.since) || wide(one.places[0].w)) ? lowAt(map, n, a, WORDS + 18) : one;
+  if (n) makeRoom(called, one.places[0].w);
+  const wide = (w) => called.some((c) => c.since || c.below || textWidth(c.does) > w - 2 * PAD - endsWidth(c));
+  const at = n && wide(one.places[0].w) ? lowAt(map, n, a, WORDS + 18) : one;
+  if (at !== one) makeRoom(called, at.places[0].w);
   const grid = all ? olderAt(map, at, some.length) : null;
   const list = some.map((v, i) => {
     const preview = lookOf(st, ch, v);
@@ -356,9 +370,13 @@ function stripOf(st, part, w, open = false) {
   const end = waits ? WAITS[waitsAs(waits)] : outOf(st, node) ? 'Not in the film' : part.length > 0 ? clockWords(part.length) : null;
   const word = waits || outOf(st, node);
   const fits = end && (word ? room - smallWidth(end) - 12 > 48 : name + 12 + smallWidth(end) <= room);
+  // Open, which of its versions is the one in the film, whichever he looks at: as much of it as the name leaves room
+  // for, a long name of words cut at its end.
   const row = open && inFilm(node) ? currentOf(node) : null;
   const number = row && !row.now ? numberOf(row, node.name) : null;
-  const is = number && [`In the film now, ${number}`, `In the film, ${number}`, number].find((t) => name + 12 + smallWidth(t) <= room);
+  const before = ['In the film now, ', 'In the film, '];
+  const is = number && (before.map((t) => t + number).concat(isNumber(number) ? number : []).find((t) => name + 12 + smallWidth(t) <= room)
+    ?? before.filter((t) => !isNumber(number) && name + 12 + smallWidth(t) + 40 <= room).map((t) => t + number)[0]);
   return is ? cardWords(node.name, is, { film: true }) : cardWords(node.name, fits ? end : null, { waits: !!waits });
 }
 
@@ -394,7 +412,7 @@ function drawFilm(st, on, ch, layer, svg) {
 // How far the film's line goes on past the last card of a row, and comes in before the first of the next.
 const TURN = 24;
 
-const versionStrip = ({ called: { does, number, news, since } }) => [h('span', { class: 'card-does', text: does }), news && h('span', { class: 'card-end waits', text: news }), number && h('span', { class: 'card-end', text: number }), since && h('span', { class: 'card-since', text: since })];
+const versionStrip = ({ called: { does, number, news, since, below } }) => [h('span', { class: 'card-does', text: does }), news && h('span', { class: 'card-end waits', text: news }), number && h('span', { class: 'card-end', text: number }), (since || below) && h('span', { class: 'card-low' }, below && h('span', { class: 'card-end waits', text: below }), since && h('span', { class: 'card-since', text: since }))];
 // What changed from the version before to this one, in what cut0 measured of both; where that says nothing, when
 // it was made.
 function sinceWords(v, before, a, b) {

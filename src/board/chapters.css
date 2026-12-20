@@ -25,15 +25,17 @@
 .chapters .card-end { flex: none; font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .chapters .card-end.waits { color: var(--ink); font-weight: 600; }
 /* On the open part, which of its versions is in the film. */
-.chapters .card-end.film { color: var(--ink-2); }
+.chapters .card-end.film { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.chapters .card-strip:has(> .card-end.film) > .card-name { flex: 1 0 auto; }
 /* A version stands a step back: the picture first, under it what it does, in two lines at most, its number
    small at the end. */
 .chapters .card.version .card-strip { top: auto; bottom: 0; align-items: flex-start; gap: var(--row); padding-top: 6px; box-sizing: border-box; }
 .chapters .card.version .card-end { line-height: var(--text-line); }
 .chapters .card-does { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.chapters .card.version .card-strip:has(> .card-since) { flex-wrap: wrap; align-content: flex-start; row-gap: 0; }
-.chapters .card.version .card-strip:has(> .card-since) > .card-does { display: block; white-space: nowrap; text-overflow: ellipsis; }
-.chapters .card-since { flex: 0 0 100%; font-size: var(--label-size); line-height: var(--text-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chapters .card.version .card-strip:has(> .card-low) { flex-wrap: wrap; align-content: flex-start; row-gap: 0; }
+.chapters .card.version .card-strip:has(> .card-low) > .card-does { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.chapters .card-low { flex: 0 0 100%; min-width: 0; display: flex; gap: var(--row); }
+.chapters .card-since { flex: 1; min-width: 0; font-size: var(--label-size); line-height: var(--text-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chapters .card.older { display: flex; align-items: center; justify-content: center; }
 .chapters .card.older .card-does { flex: none; }
 /* What is not in the film stands back. */

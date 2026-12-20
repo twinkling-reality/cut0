@@ -150,7 +150,7 @@ test('with the pointer alone, two kept shots gone: let go in one act; an ask of 
 // What each version's card says of his, the one in the film by its part's, and the corner.
 const SAID = `const said = (e) => e?.querySelector('.card-end.waits')?.textContent ?? '';
   return { film: document.querySelector('.film-known .facts-small')?.textContent.split(',').slice(0, 2).join(',') ?? null, part: said(document.querySelector('.card.part')),
-    versions: Object.fromEntries([...document.querySelectorAll('.card.version')].map((e) => [[...e.querySelectorAll('.card-end')].at(-1)?.textContent ?? e.querySelector('.card-does').textContent, said(e)])),
+    versions: Object.fromEntries([...document.querySelectorAll('.card.version')].map((e) => [[...e.querySelectorAll('.card-end:not(.waits)')].at(-1)?.textContent ?? e.querySelector('.card-does').textContent, said(e)])),
     corner: document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null };`;
 
 test('a version he picked plays in the film as he picked it: a kept shot only its file lost since is not called gone', { skip, timeout: 180000 }, async () => {

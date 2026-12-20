@@ -169,6 +169,30 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
       }, { more: { '/api/board/said': said } });
     });
 
+    await t.test('versions called by words, with and without something that waits: each says in its first line what it does', async () => {
+      const gone = { keeps: { broken: [{ check: 'k1', state: 'gone' }] } };
+      const also = { 'p3-v4': { label: 'Over the top in the rain and down again' }, 'p3-v6': { label: 'No words until the radio is on' }, 'p3-v5': { label: 'Boats first', ...gone }, 'p3-v3': gone,
+        'p3-v2': { label: 'Slow walk', direction: 'Slow walk down to the water, and nobody speaks' } };
+      for (const upright of [true, false]) for (const size of [[1440, 900], [1280, 720], [1728, 1000]]) {
+        await onFilm(chrome, cardsFilm({ upright, counts: [3, 1, 6, 2], also }), async (p) => {
+          await p.press('.card[data-key="part:p3"]', 900);
+          const cards = await p.ev(`return [...document.querySelectorAll('.card.version, .card.part.open')].map((e) => { const c = e.getBoundingClientRect(); const strip = e.querySelector('.card-strip').getBoundingClientRect(); const name = e.querySelector('.card-does, .card-name');
+            return { key: e.dataset.key, w: Math.round(c.width), says: name.textContent, share: name.getBoundingClientRect().width / strip.width, rest: [...e.querySelectorAll('.card-end, .card-since')].map((x) => x.textContent),
+              out: [...e.querySelectorAll('.card-strip *')].some((x) => x.getBoundingClientRect().right > strip.right + 1 || x.getBoundingClientRect().bottom > c.bottom + 1), whole: name.scrollWidth <= name.clientWidth + 1, stub: [...e.querySelectorAll('.card-since')].some((x) => x.getBoundingClientRect().width < 36) }; });`);
+          const why = `${upright ? 'upright, ' : ''}${size.join(' by ')}: ${JSON.stringify(cards)}`;
+          const at = (v) => cards.find((c) => c.key.endsWith(v));
+          assert.equal(cards.length, 6, why);
+          assert.deepEqual(cards.filter((c) => c.out || c.stub || (c.key !== 'part:p3' && c.share < 0.45)).map((c) => c.key), [], why);
+          // What waits is said, and the name in words, if what it does does not begin with it and some of it can be read.
+          assert.deepEqual([at('p3-v6').rest, at('p3-v5').rest.filter((x) => x !== 'Boats first'), at('p3-v3').rest.toSorted(), at('p3-v2').rest], [['No words until the radio is on'], ['Kept shot gone'], ['Kept shot gone', 'v3'], []], why);
+          if (size[0] === 1440) assert.equal(at('p3-v5').rest.includes('Boats first'), !upright, why);
+          // A part's own card too small for any of it says how long the part is, as at rest.
+          const part = at('part:p3');
+          assert.ok(part.whole && part.says === 'Valley' && (part.w < 140 ? part.rest[0] === '1:20' : /^In the film(?: now)?, Over the top in the rain and down again$/.test(part.rest[0])), why);
+        }, { size });
+      }
+    });
+
     await t.test('the open part says which version is in the film while he looks at another', async () => {
       await onFilm(chrome, cardsFilm(), async (p) => {
         const end = "return document.querySelector('.card.part[data-key=\"part:p3\"] .card-end').textContent;";

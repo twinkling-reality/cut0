@@ -67,7 +67,7 @@ test('a question asked again opens as the newest, and one he answered with his a
 
 const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null;
   const main = document.querySelector('main');
-  const named = (e) => ([...e.querySelectorAll('.card-end')].at(-1) ?? e.querySelector('.card-does')).textContent;
+  const named = (e) => ([...e.querySelectorAll('.card-end:not(.waits)')].at(-1) ?? e.querySelector('.card-does')).textContent;
   const mark = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none' && /^vrow:/.test(m.dataset.key ?? ''));
   const marked = mark ? document.querySelector(\`.card.version[data-key="\${mark.dataset.key}"]\`) : null;
   return { film: t('.frame-title'), said: t('.reading-said') ?? t('.facts-said') ?? (t('.film-says') || null), focus: main?.dataset.focus, part: t('.card.part.open .card-name'), only: t('#board .only:not([data-opening])'),

@@ -77,3 +77,4 @@ export function calledOf(v, part, row = null) {
 }
 // Its name at its shortest: its number where it has one.
 export const numberOf = (v, part) => NUMBER.exec(shortName(v, part))?.[0] ?? shortName(v, part);
+export const isNumber = (t) => NUMBER.exec(t)?.[0] === t;
