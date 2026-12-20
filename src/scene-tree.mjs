@@ -141,13 +141,22 @@ function namedPlaces(store, decisions, branches) {
   return at;
 }
 
+// The film as it stands, part by part in its order: the version the owner picked; else what was made last of
+// it in a folder cut0 follows (filmOf: made), though the film plays an older cut there; else what plays; else
+// the newest version. Each is { node, plays, branch, pinned, made, under }: plays when something plays there,
+// branch the version or null, pinned the state of its file the owner picked when it changed since, made when
+// the version is not what plays, under when something plays there and a version of the part it lies in stands
+// for it. newestOf: a scene's id to its newest version's id. scenes: only these, when given. A part beside the
+// film (filmOf) is of it only when it is asked for.
 export function standingOf(top, newestOf, scenes = null) {
   const of = (n) => {
     const open = !scenes || n.id === FILM || scenes.has(n.id);
     const it = (plays, branch, pinned) => [{ node: n, plays, branch: branch ?? null, pinned: pinned ?? null }];
+    const below = () => n.children.flatMap(of);
     if (open && n.chosen) return it(false, n.chosen.branch, n.chosen.pinned);
     if (open && n.plays === 'pick') return it(true, n.pick.version.branch, n.pick.pinned);
-    const kids = n.children.flatMap(of);
+    if (open && n.made && !(n.beside && !scenes)) return [{ ...it(n.plays === 'cut', n.made.branch)[0], made: true }, ...below().filter((x) => x.plays).map((x) => ({ ...x, under: n.id }))];
+    const kids = below();
     if (kids.length || !open) return kids;
     if (!n.children.length && n.segs.length) return it(true);
     const own = n.beside && !scenes ? null : newestOf(n.id);
@@ -156,6 +165,9 @@ export function standingOf(top, newestOf, scenes = null) {
   return of(top);
 }
 
+// The versions the film is made of now, from filmOf: for a scene the owner picked one for, that one; else
+// what was made last of it (filmOf: made); else what its own scenes have; else its newest (`newestOf`: a
+// scene's id to its newest version's id),
 // but for a part beside the film (filmOf).
 // Each is { scene, branch, ref }. `ref` is what its shots are read by (shots.mjs shotsOfVersion): the
 // version, or the scene itself where the film does not play what the version plays now: a pick that is
@@ -168,6 +180,8 @@ export function madeOf(film, newestOf) {
       const { pinned, changed_since: since } = n.pick;
       return [pinned ? { scene: n.id, branch, ref: n.id, pinned, since } : { scene: n.id, branch, ref: branch ?? n.id }];
     }
+    if (n.chosen) return [{ scene: n.id, branch: n.chosen.branch, ref: n.chosen.branch, ...(n.chosen.pinned ? { pinned: n.chosen.pinned } : {}) }];
+    if (n.made && !n.beside) return [{ scene: n.id, branch: n.made.branch, ref: n.made.branch }];
     const kids = n.children.flatMap(of);
     const own = kids.length || n.beside ? null : newestOf(n.id);
     return own ? [{ scene: n.id, branch: own, ref: own }] : kids;
@@ -180,6 +194,10 @@ export function madeOf(film, newestOf) {
 // pieces and cutLength (its cut as read now), length, film_in, chosen (the version the owner picked when cut0
 // cannot play it: { branch, pinned }), beside (a part made for version files that name none of the film's,
 // where it has parts of its own: what is in it is there to be looked at, and of the film once the owner
+// picks from it or gives it its place), last (what was made last of it in the folders cut0 follows, by what
+// was saved last: { branch, film, at }, film the whole film it stands in or null), made (the same where that is
+// what the film has now though the film plays something else: nobody picked, and no cut of Final Cut is
+// later), under (the scene it lies in whose made stands for it too), ruled (when the owner picked, in ms) }.
 export function filmOf(store, project, { decisions = store.listDecisions({ project }), branches = store.listBranches({ project }), precedents = null } = {}) {
   const fc = finalCut(store, project);
   const rows = store.sceneRows(project);
@@ -318,6 +336,7 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     const then = since ? shots.played(version.branch, ruledWhen(p)) : null;
     if (then) list = then.ranges;
     const segs = version ? segsOf(store, fc, list) : [];
+    if (version) n.ruled = Date.parse(p.said_at ?? p.time);
     n.chosen = version?.branch && !segs.length ? { branch: version.branch, pinned: then ? shots.pinOf(version.branch, ruledWhen(p)) : null } : null;
     if (segs.length) picks.set(n.id, { ruling: p.id, version, segs, ...(since ? { changed_since: { ...sinceSaid(since), plays: then ? 'as picked' : 'as it is now' } } : {}), ...(then ? { pinned: shots.pinOf(version.branch, ruledWhen(p)) } : {}) });
   }
@@ -352,5 +371,20 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
     }
   }
   place(root, ZERO);
+  const last = shots.filmAt(project, { at: Infinity }).parts;
+  if (last.size) {
+    const ruled = (n) => !!(n.pick || n.chosen);
+    // A version cut0 keeps of the Final Cut project a part plays, and when it came to play what it plays.
+    const cutAt = (n) => { const b = branches.find((x) => x.scene === n.id && x.current === true && x.state !== 'superseded'); return b ? shots.movedAt(b.id, b.time) : -Infinity; };
+    for (const n of nodes.values()) n.last = n === root ? null : last.get(n.id) ?? null;
+    for (const n of nodes.values()) {
+      if (n.last && byId.has(n.last.branch) && !byId.get(n.last.branch).held && !ruled(n) && !n.covered_by && !(cutAt(n) >= n.last.at)) n.made = n.last;
+    }
+    // Of a part and what lies in it, what was made later; what the owner picked inside it stands.
+    const over = (n, at) => n.children.some((c) => ruled(c) || (c.made && c.made.at > at) || over(c, at));
+    for (const n of nodes.values()) if (n.made && over(n, n.made.at)) n.made = null;
+    const inside = (n) => { for (const c of n.children) { c.under = n.made ? n.id : n.under; inside(c); } };
+    inside(root);
+  }
   return { root, nodes, ended: endedRows, fc };
 }

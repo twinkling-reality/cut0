@@ -131,13 +131,14 @@ function buildLedgerSnapshot(store, project, reader) {
   let notKnown = 0;
 
   // 1. The uses of the film as it stands, in film order: a part nothing plays in yet stands as its newest version.
-  for (const { node: n, branch, plays, uses: shown, not_known } of filmParts(ctx, film)) {
+  for (const { node: n, branch, sound_tracks, uses: shown, not_known, under } of filmParts(ctx, film)) {
+    if (under) continue;
     notKnown += not_known;
     const verId = branch?.id ?? null;
     if (verId) currentVersionByScene.set(n.id, verId);
     const sName = isOwner || reader.seen(project, n.row.class) ? n.row.name || n.id : n.id;
     sceneNameById.set(n.id, sName);
-    const uses = extractUsesFromExpanded({ uses: shown, audioTracks: plays?.audioTracks }, {
+    const uses = extractUsesFromExpanded({ uses: shown, audioTracks: sound_tracks }, {
       sceneId: n.id,
       sceneName: sName,
       versionId: verId,

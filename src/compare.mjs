@@ -25,12 +25,12 @@ import { rateFor } from './frame-rate.mjs';
 import { countsOf, differences } from './techniques.mjs';
 import { techniquesIn } from './version-techniques.mjs';
 import {
-  BEAT_TOL_FRAMES, qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts,
+  BEAT_TOL_FRAMES, qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts, partsBeside,
   loudnessOnSpan, clipLoudness, collectTimelineBeats, nearestTime, beatTolerance, resolveRef,
 } from './timeline-expand.mjs';
 
 export {
-  qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts,
+  qmin, qmax, round2, createProjectContext, filmForReader, filmNow, expandSegments, seenIn, filmParts, partsBeside,
   loudnessOnSpan, clipLoudness, collectTimelineBeats, nearestTime, beatTolerance, resolveRef,
 };
 

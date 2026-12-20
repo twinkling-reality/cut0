@@ -58,7 +58,6 @@ import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { createOwnParts } from './own-parts.mjs';
 import { LIST_FIELDS, createEditLists } from './edit-lists.mjs';
-import { filmNow } from './films.mjs';
 import { inPlay } from './edit-names.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
 import { askOf, runCompare, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
@@ -128,6 +127,7 @@ export function createWorkFolders({
     mark: () => ver,
     of: (folder) => Object.entries(state.files).filter(([file, x]) => x.cut && file.startsWith(folder + path.sep)).map(([file, x]) => ({ file, version: x.id, stamp: x.hash, shots: x.cut })),
   });
+  states.timesFrom({ savedOf: (x) => state.files[path.join(x.folder, x.file)]?.mtime ?? null, savedAt: editLists.savedAt, mark: () => ver });
   let revision = 0;
   const folderProblems = new Map();
   // What was found in each folder, kept from look to look (version-file.mjs createLook).
@@ -843,7 +843,7 @@ export function createWorkFolders({
   }
   // Of a version made of an edit list: what it was tried on; else the one of its part saved last before it,
   // a try or one only worked on aside. The one being worked on follows the newest of them.
-  const savedOf = (x) => x.saved ?? state.files[path.join(x.folder, x.file)]?.mtime ?? Date.parse(x.first);
+  const { savedIn: savedOf, filmsOf } = states;
   function listBefore(v) {
     const others = peersOf(v).filter((x) => !x.tried && !x.working);
     const on = v.tried ? namedBy(v) : null;
@@ -1165,25 +1165,9 @@ export function createWorkFolders({
 
   // ---------- the whole films ----------
 
-  // The films of a project that are saved as folders of edit lists, the one made last first, and which
-  let filmsKept = { key: null, map: new Map() };
+  // Which films there are and which version of each part it has now is read from the log (version-shots.mjs
+  // filmsOf); when a file that says no time itself was saved is known here alone.
   const placeKey = (v) => v.scene ?? `name:${nameKey(v.part)}`;
-  const replacedIn = db.prepare("SELECT b.id FROM branches b JOIN branch_states s ON s.branch = b.id WHERE b.project = ? AND s.state = 'superseded'");
-  function filmsOf(project) {
-    const key = `${store.head().hash}\0${ver}`;
-    if (filmsKept.key !== key) filmsKept = { key, map: new Map() };
-    let out = filmsKept.map.get(project);
-    if (!out) {
-      const gone = new Set(replacedIn.all(project).map((r) => r.id));
-      const films = editLists.filmsOf(project).map((f) => ({ ...f, parts: new Map([...f.parts.values()].map((id) => versions.get(id)).filter((v) => v?.branch).map((v) => [placeKey(v), v.id])) }));
-      const stands = new Map();
-      for (const f of films) for (const id of f.parts.values()) stands.set(id, [...(stands.get(id) ?? []), f]);
-      const alone = [...versions.values()].filter((v) => v.project === project && v.branch && !v.tried && !v.rejected && !stands.has(v.id) && !gone.has(v.branch)).map((v) => ({ part: placeKey(v), id: v.id, made: savedOf(v) }));
-      out = { films, stands, now: filmNow(films, alone) };
-      filmsKept.map.set(project, out);
-    }
-    return out;
-  }
   const filmOut = (f) => ({ id: f.id, name: f.name, at: new Date(f.made).toISOString() });
   // What a version made of an edit list says beside the rest: when it was saved, whether it is the one being
   // worked on, a try, sent, or one the person said no to.
@@ -1450,14 +1434,9 @@ export function createWorkFolders({
   // whose part matches no part of the film.
   const story = {
     version: () => ver,
-    films(project) {
-      const { now, stands } = filmsOf(project);
-      const of = [...now.values()].map(({ id, film }) => ({ v: versions.get(id), film })).filter((x) => x.v?.scene);
-      return {
-        parts: new Map(of.map(({ v, film }) => [v.scene, { branch: v.branch, film: film ? filmOut(film) : null, at: film ? film.made : savedOf(v) }])),
-        films: new Map([...stands].map(([id, list]) => [versions.get(id).branch, list.map(filmOut)])),
-      };
-    },
+    // In which whole films each version stood: { films: Map(branch -> films, the newest first) }, a film as
+    // { id, name, at }. Which of them the film has now is for the film itself to say (scene-tree.mjs filmOf).
+    films: (project) => ({ films: new Map([...filmsOf(project).stands].map(([id, list]) => [versions.get(id).branch, list.map(filmOut)])) }),
     option(project, branch) {
       const v = ofBranch(branch);
       if (!v || v.project !== project) return null;

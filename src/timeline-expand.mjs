@@ -779,6 +779,8 @@ function itemOfShot(ctx, s, startAt, scene, more = {}) {
 //                       meant), read here once for every read that asks what is used: the same
 //                       shots, and those inside its rendered pieces in the place of what lies under them.
 //   not_known           how many of its rendered pieces do not say what is inside.
+// By its own file it is laid out once from its start for a read, and what it gives is only read.
+const laidOut = new WeakMap();
 export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.scene ?? null, when = null } = {}) {
   const file = branch?.id ? versionShotsOf(ctx.store).shownBy(branch.id, when) : null;
   if (!file) {
@@ -786,6 +788,8 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
     const list = branch?.ranges?.length && plays.items.every((it) => !it.sequence) ? plays.items.map((it, i) => ({ ...it, shot: i + 1 })) : plays.items;
     return { items: list, audioTracks: plays.audioTracks, uses: list, not_known: 0 };
   }
+  const kept = branch.sequence || startAt !== ZERO || scene !== (branch.scene ?? null) ? null : laidOut.get(ctx) ?? laidOut.set(ctx, new WeakMap()).get(ctx);
+  if (kept?.has(file)) return kept.get(file);
   const shots = branch.sequence ? null : file.shots.map((s) => ({ sure: s.sure, it: itemOfShot(ctx, s, startAt, scene) })).filter((x) => x.it);
   const covers = file.pieces.map((p) => [startAt.add(seconds(p.at)), startAt.add(seconds(p.end))]);
   const items = shots ? shots.filter((x) => x.sure && !covers.some(([from, to]) => x.it.at.cmp(to) < 0 && x.it.end.cmp(from) > 0)).map((x) => x.it) : plays.items;
@@ -801,25 +805,80 @@ export function seenIn(ctx, branch, plays, { startAt = ZERO, scene = branch?.sce
   // Its middle: a file rounds its stretches, and a shot beside one is not in it.
   const meant = (it) => { const t = it.at.sub(startAt).toNumber() + it.duration.toNumber() / 2; return file.meant.some((m) => t > m.at && t < m.end); };
   uses = uses.map((it) => (meant(it) ? { ...it, meant: true } : it));
-  return { items, audioTracks, uses: uses.sort((a, b) => a.at.cmp(b.at)), not_known: file.pieces.filter((p) => !p.shots).length };
+  const out = { items, audioTracks, uses: uses.sort((a, b) => a.at.cmp(b.at)), not_known: file.pieces.filter((p) => !p.shots).length };
+  kept?.set(file, out);
+  return out;
 }
 
 // The film as it stands (scene-tree.mjs standingOf), part by part: [{ node, branch, startAt, plays, uses,
-// it, or null when nothing does yet; startAt: where in the film, null with it; uses and not_known as seenIn
 export function filmParts(ctx, film, { top = film.root, scenes = null, opsCounter = { count: 0 } } = {}) {
   // A version held back, or replaced by another, stands for nothing.
   const newest = new Map([...(film.branchesById?.values() ?? [])].filter((b) => !b.held && b.state !== 'superseded').map((b) => [b.scene ?? FILM, b.id]));
   let cursor = ZERO;
-  return standingOf(top, (id) => newest.get(id), scenes).map(({ node, plays: on, branch: id, pinned }) => {
+  return standingOf(top, (id) => newest.get(id), scenes).map(({ node, plays: on, branch: id, pinned, made = false, under = null }) => {
     const startAt = on ? node.film_in ?? cursor : null;
     const from = startAt ?? ZERO;
     const branch = id ? film.branchesById?.get(id) ?? ctx.store.getBranch(id) : null;
     const plays = on ? expandSegments(ctx, film, node.segs, { startAt, scene: node.id, opsCounter }) : null;
     if (plays) cursor = startAt.add(plays.duration);
+    const part = (it) => ({ ...it, part_at: it.at.sub(from), version: made || under ? null : branch?.id ?? null });
+    if (made) return { node, branch, startAt, plays, ...versionUses(ctx, film, branch), played: (plays?.items ?? []).map(part), made };
+    if (under) return { node, branch: null, startAt, plays, uses: [], not_known: 0, sound_tracks: [], played: seenIn(ctx, branch, plays, { startAt: from, scene: node.id }).uses.map(part), under };
     const shown = plays ?? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch?.ranges), { scene: node.id, opsCounter });
-    const { uses, not_known } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
-    return { node, branch, startAt, plays, uses: uses.map((it) => ({ ...it, part_at: it.at.sub(from), version: branch?.id ?? null, ...(on ? {} : { off: true }) })), not_known };
+    const { uses: seen, not_known } = seenIn(ctx, branch, shown, { startAt: from, scene: node.id, when: pinned ? { event: pinned } : null });
+    const uses = seen.map((it) => (on ? part(it) : { ...part(it), off: true }));
+    return { node, branch, startAt, plays, uses, not_known, sound_tracks: plays?.audioTracks ?? [], played: on ? uses : [] };
   });
+}
+// The uses of a version by itself, in no place of the film: { uses, not_known, sound_tracks }, read once for a
+// film and shared by every version that is held against it.
+const alone = new WeakMap();
+function versionUses(ctx, film, branch) {
+  if (!alone.has(film)) alone.set(film, new Map());
+  const kept = alone.get(film);
+  if (!kept.has(branch.id)) {
+    // What its file says is all that is asked for; a Final Cut project's shots are in the project.
+    const plays = branch.sequence || !versionShotsOf(ctx.store).shownBy(branch.id) ? expandSegments(ctx, film, segsOf(ctx.readStore, film.fc, branch.ranges), { scene: branch.scene ?? FILM }) : null;
+    const { uses, not_known } = seenIn(ctx, branch, plays);
+    kept.set(branch.id, { uses: uses.map((it) => ({ ...it, part_at: it.at, version: branch.id, off: true })), not_known, sound_tracks: [] });
+  }
+  return kept.get(branch.id);
+}
+
+// What a version is held against: the parts of its own film, as filmParts gives them. Of a version the film has
+// now, the film as it stands (parts). Of any other the film it was made for (version-shots.mjs filmAt): the
+// newest whole film it stands in, else the film as it stood when it was saved, with what the owner had picked by
+// then; of one that is a Final Cut project, as it stood when that was last changed. A part no folder has a
+// version of is in each as it stands; one whose versions all came later had then what plays there, if anything
+// does.
+const beside = new WeakMap();
+export function partsBeside(ctx, film, branch, { scenes = null, parts = null } = {}) {
+  const now = parts ?? filmParts(ctx, film, { scenes });
+  const node = branch ? film.nodes.get(branch.scene) : null;
+  const its = now.find((p) => p.node === node);
+  if (!node || its?.branch?.id === branch.id || (branch.current === true && its?.plays && !its.branch)) return now;
+  const shots = versionShotsOf(ctx.store);
+  const at = shots.filmAt(ctx.project, { branch: branch.id }) ?? shots.filmAt(ctx.project, { at: shots.movedAt(branch.id, branch.time) });
+  if (!beside.has(film)) beside.set(film, new Map());
+  const kept = beside.get(film);
+  if (!kept.has(at)) {
+    const standing = new Map(now.map((p) => [p.node.id, p]));
+    const versionIn = (id) => (!id ? null : film.branchesById ? film.branchesById.get(id) : ctx.store.getBranch(id)) ?? null;
+    const of = (n) => {
+      if (n.beside && !scenes) return [];
+      const is = standing.get(n.id);
+      const open = !scenes || n.id === FILM || scenes.has(n.id);
+      if (open && is && !at.whole && n.ruled <= at.at) return [is];
+      const was = open ? versionIn(at.parts.get(n.id)?.branch) : null;
+      if (was) return [{ node: n, branch: was, startAt: null, plays: null, ...versionUses(ctx, film, was), played: [] }];
+      const kids = n.children.flatMap(of);
+      if (kids.length || !is) return kids;
+      if (!n.last) return [is];
+      return at.whole || !is.played.length ? [] : [{ ...is, branch: null, uses: is.played, not_known: 0 }];
+    };
+    kept.set(at, of(film.root));
+  }
+  return kept.get(at);
 }
 
 // ---------- Loudness & beat-alignment helpers (shared with continuity.mjs) ----------

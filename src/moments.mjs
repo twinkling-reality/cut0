@@ -122,15 +122,17 @@ export function filmStands(store, project, reader = OWNER_READER) {
   const was = standsWith.get(uses);
   if (was.said) return was.said;
   const { parts, branches, order } = was;
+  const shots = versionShotsOf(store);
+  const cut = parts.some((p) => p.made) ? 'have' : 'play';
   const playing = new Set(parts.map((p) => p.version).filter(Boolean));
   const newest = [...parts].filter((p) => p.at).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
-  const stand = branches.filter((b) => !b.held && !b.declined && b.state !== 'superseded' && b.time).sort((a, b) => b.time.localeCompare(a.time));
+  const stand = branches.filter((b) => !b.held && !b.declined && b.state !== 'superseded' && b.time && !shots.setAside(b.id)).map((b) => ({ id: b.id, scene: b.scene, time: timeOf(store, b) })).sort((a, b) => b.time.localeCompare(a.time));
   const other = stand.filter((b) => !playing.has(b.id) && (!newest || b.time > newest.at));
   const each = other.length ? order.map((scene) => stand.find((b) => b.scene === scene)?.id).filter(Boolean) : [];
   const ask = each.length ? `version=${each.join(',')}` : null;
   const line = [
     parts.length
-      ? `In the film means in what its ${count(parts.length, 'part')} ${parts.length === 1 ? 'plays' : 'play'} now${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}.`
+      ? `In the film means in what its ${count(parts.length, 'part')} ${parts.length === 1 ? (cut === 'have' ? 'has' : 'plays') : cut} now${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}.`
       : 'The film plays nothing yet, so no clip is in it.',
     other.length ? `${count(other.length, 'version')} ${other.length === 1 ? 'is' : 'are'} ${newest ? 'newer and ' : ''}not picked (${other.length === 1 ? '' : 'the newest '}${other[0].id} from ${day(other[0].time)}): a clip only ${other.length === 1 ? 'that one uses' : 'those use'} is not counted as in the film.${ask ? ` With ${each.length > MOST_NAMED ? 'not_picked.ask' : ask} the newest version of every part counts instead.` : ''}` : null,
   ].filter(Boolean).join(' ');
@@ -211,11 +213,15 @@ function usesByAsset(ctx, parts) {
 // How many shots of a followed version are of a clip cut0 does not have, so that nothing can be said of them.
 const lacking = (store, branch, pinned = null) => (versionShotsOf(store).filedAt(branch, { event: pinned ?? Number.MAX_SAFE_INTEGER, time: null }) ?? []).filter((s) => s.media && !s.asset).length;
 
+// What the film has, part by part (timeline-expand.mjs filmParts): the version the owner picked, also where cut0
+// cannot play it, as when it lacks a clip of it; else what was made last of it in a folder cut0 follows; else
+// what plays there. off: the film does not play that version, so it has no time in it. Any other version is not.
 const inFilm = (ctx, film, top = film.root) => filmParts(ctx, film, { top })
-  .filter(({ node, plays, branch }) => plays || (branch && node.chosen?.branch === branch.id))
-  .map(({ node, plays, branch, uses, not_known }) => {
-    const version = plays ? node.pick?.version?.branch ?? null : branch.id;
-    return { node, not_known, scene: node.id, version, uses, tracks: plays?.audioTracks ?? [], lacks: version ? lacking(ctx.store, version, (node.pick ?? node.chosen)?.pinned) : 0, ...(plays ? {} : { off: true }) };
+  .filter(({ node, plays, branch, made, under }) => !under && (made || plays || (branch && node.chosen?.branch === branch.id)))
+  .map(({ node, plays, branch, uses, not_known, made, sound_tracks }) => {
+    const on = plays && !made;
+    const version = on ? node.pick?.version?.branch ?? null : branch.id;
+    return { node, not_known, scene: node.id, version, uses, tracks: sound_tracks, ...(made ? { made } : {}), lacks: version ? lacking(ctx.store, version, (node.pick ?? node.chosen)?.pinned) : 0, ...(on ? {} : { off: true }) };
   });
 
 // An answer kept until the next event, for one reader: the store, a name for it, and how it is made.
@@ -244,7 +250,7 @@ export function filmUsesByAsset(store, project, reader = OWNER_READER) {
     const out = usesByAsset(ctx, parts);
     const order = []; const walk = (n) => { if (!n.beside) order.push(n.id); n.children.forEach(walk); };
     walk(film.root);
-    standsWith.set(out, { plays: parts, order, parts: parts.map((p) => ({ version: p.version, at: cameAt(store, film, p) })), branches: [...film.branchesById.values()] });
+    standsWith.set(out, { plays: parts, order, parts: parts.map((p) => ({ version: p.version, made: p.made, at: cameAt(store, film, p) })), branches: [...film.branchesById.values()] });
     return out;
   });
 }
@@ -279,7 +285,7 @@ export function playedIn(store, project, named, reader = OWNER_READER, { scope =
     const was = standsWith.get(uses);
     const means = filmStands(store, project, reader);
     const { newest, not_picked: not } = means;
-    const said = `the film as it plays${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}${not ? ` (${count(not.versions, newest ? 'newer version' : 'version')} nobody picked)` : ''}`;
+    const said = `the film as it ${was.parts.some((p) => p.made) ? 'is now' : 'plays'}${newest ? `, the newest of it ${newest.version ? `${newest.version} ` : ''}from ${day(newest.at)}` : ''}${not ? ` (${count(not.versions, newest ? 'newer version' : 'version')} nobody picked)` : ''}`;
     return { uses, versions: null, ...left(was.plays), means, said, get shots() { return (was.shots ??= shotsOf(was.plays)); } };
   }
   return keptFor(store, project, reader, `${scope?.scene ?? ''}\0${named.join('\0')}`, () => {
@@ -305,11 +311,15 @@ export function playedIn(store, project, named, reader = OWNER_READER, { scope =
 }
 // Since when a part of the film plays what it plays: since its version came, or its file changed where the
 // part follows it; a part of a Final Cut project since that was last read.
-function cameAt(store, film, { node: { pick, row }, version, off }) {
-  if (off) return film.branchesById.get(version)?.time ?? null;
+// Of a followed version since it was saved.
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const timeOf = (store, b) => iso(versionShotsOf(store).savedOf(b.id)) ?? b.time;
+function cameAt(store, film, { node: { pick, row, made: last }, version, off, made }) {
+  if (made) return iso(last.at);
+  if (off) return film.branchesById.has(version) ? timeOf(store, film.branchesById.get(version)) : null;
   if (pick) {
     const since = pick.changed_since?.plays === 'as it is now' ? pick.changed_since.at : null;
-    return [film.branchesById.get(pick.version.branch)?.time, since].filter(Boolean).sort().at(-1) ?? null;
+    return [film.branchesById.has(pick.version.branch) ? timeOf(store, film.branchesById.get(pick.version.branch)) : null, since].filter(Boolean).sort().at(-1) ?? null;
   }
   const runs = (row.cut?.pieces ?? []).map((p) => (p.sequence ? film.fc.read(p.sequence)?.run : null)).filter(Boolean);
   return runs.map((r) => store.getRun(r)?.time).filter(Boolean).sort().at(-1) ?? null;

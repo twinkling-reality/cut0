@@ -242,7 +242,6 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     films.sync();
   }
   const savedAt = (f) => { const t = Object.entries(filesNow()).filter(([file, x]) => x.film?.name === null && x.film.dir === f.dir && file.startsWith(f.folder + path.sep)).map(([, x]) => x.mtime); return t.length ? Math.max(...t) : null; };
-  const filmsOf = (project) => { films.sync(); return films.list(project, savedAt); };
 
   // The files that stand for a version now.
   const filesOf = (id) => Object.entries(filesNow()).filter(([, x]) => x.id === id && !x.no && !x.unsure).map(([file]) => file);
@@ -266,5 +265,5 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   }
   const listsOf = (id) => filesOf(id).filter((file) => LIST_EXT.has(path.extname(file).toLowerCase()));
 
-  return { begin, playedBy, listsOf, namedAs, around, take, keepFilms, filmsOf, again, held: (id) => filesOf(id).length > 0, moviesOf };
+  return { begin, playedBy, listsOf, namedAs, around, take, keepFilms, savedAt, again, held: (id) => filesOf(id).length > 0, moviesOf };
 }

@@ -10,7 +10,7 @@ import { ZERO, finalCut } from '../scene-tree.mjs';
 import { scopeOf } from '../scene-work.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { seconds } from '../time.mjs';
-import { createProjectContext, filmNow, filmParts, resolveRef, seenIn } from '../compare.mjs';
+import { createProjectContext, filmNow, filmParts, partsBeside, resolveRef, seenIn } from '../compare.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
 import { peopleOf } from '../people.mjs';
 import {
@@ -167,9 +167,10 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     // A part that holds its part, or lies in it, shows the same stretch of the film another way.
     const own = vScene ? film.nodes.get(vScene) ?? null : null;
     const within = (n, top) => { for (let x = n; x; x = x.parent) if (x === top) return true; return false; };
-    for (const p of preloaded?.parts ?? filmParts(ctx, film, { scenes: scope ? scope.scenes : null })) {
+    // The film it is held against is its own: the whole film it stands in, else the film as it was then.
+    for (const p of partsBeside(ctx, film, versionBranch, { scenes: scope ? scope.scenes : null, parts: preloaded?.parts ?? null })) {
       // An export of no scene is held only against what the film plays.
-      if (own ? !within(p.node, own) && !within(own, p.node) : vScene ? p.node.id !== vScene : p.plays) for (const it of p.uses) uses.push({ it, target: false });
+      if (own ? !within(p.node, own) && !within(own, p.node) : vScene ? p.node.id !== vScene : p.plays) for (const it of vScene ? p.uses : p.played) uses.push({ it, target: false });
     }
   } else {
     const currentByScene = new Map();
@@ -178,7 +179,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
         currentByScene.set(b.scene, b);
       }
     }
-    for (const { node: n, startAt, plays: expanded, uses: shown, not_known } of filmParts(ctx, film, { top, scenes: sceneFilter })) {
+    for (const { node: n, startAt, plays: expanded, uses: shown, played, not_known } of filmParts(ctx, film, { top, scenes: sceneFilter })) {
       for (const it of shown) uses.push({ it, target: true });
       notKnown += not_known;
       if (!expanded) continue;
@@ -186,7 +187,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
       if (!timelineRate && expanded.rate) timelineRate = expanded.rate;
       const seqSet = new Map();
       // Where its file has the sound of a shot apart from its picture, in the film too.
-      const apart = new Map(shown.filter((x) => !x.inside && (x.splitLeadS || x.splitTrailS)).map((x) => [x.at.toString(), x]));
+      const apart = new Map(played.filter((x) => !x.inside && (x.splitLeadS || x.splitTrailS)).map((x) => [x.at.toString(), x]));
       for (const laid of expanded.items) {
         const said = laid.sequence ? null : apart.get(laid.at.toString());
         const it = said && said.asset === laid.asset ? { ...laid, splitLeadS: said.splitLeadS, splitTrailS: said.splitTrailS } : laid;

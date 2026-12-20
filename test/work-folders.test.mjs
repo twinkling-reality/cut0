@@ -1245,7 +1245,8 @@ test('reasons survive a new version: a why and a liked are carried from the vers
   // each shot and when a liked was said: no reason, no quote of the owner's words, no name, no path.
   const mine = (await optionOf(v2.branch)).followed;
   assert.deepEqual([counts(mine), mine.before, mine.removed_shots, mine.lost_liked_shots, mine.liked_line], [counts(v2), v2.before, [gull], lost, line]);
-  const agentStory = await readAs(lane, 'cut0://story/film');
+  // Of its part alone: the story of the whole film is too long by now, and a long one leaves out each shot's change.
+  const agentStory = await readAs(lane, `cut0://story/film/${v2.scene}`);
   assert.deepEqual(optionsOf(agentStory.json).find((x) => x.branch === v2.branch).followed, {
     shots: 5, whys: 1, whys_carried: 3, new: 1, same: 3, adjusted: 0, trimmed: 1, moved: 0, removed: 1, liked: 3, lost_liked: 2,
     changes: [

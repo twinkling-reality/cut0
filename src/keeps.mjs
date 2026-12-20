@@ -232,7 +232,7 @@ export function createKeeps({ store }) {
       const film = filmOf(store, project, { branches: branches(project) });
       p.film = madeOf(film, (scene) => newestIn(project, scene)?.id);
       const has = new Set(p.film.map((x) => x.scene));
-      for (const n of film.nodes.values()) if (n.plays === 'cut' && !n.covered_by && !has.has(n.id)) p.film.push({ scene: n.id, branch: null, ref: n.id });
+      for (const n of film.nodes.values()) if (n.plays === 'cut' && !n.covered_by && !n.under && !has.has(n.id)) p.film.push({ scene: n.id, branch: null, ref: n.id });
     }
     return p.film;
   }

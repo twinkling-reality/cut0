@@ -25,6 +25,7 @@ import { copyIndexOf } from './copies.mjs';
 import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
 import { nameKey, stemOf } from './work-folders/version-file.mjs';
+import { createFilms, filmNow } from './work-folders/films.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
 
 // The observation that holds a state of a version file.
@@ -729,8 +730,84 @@ function createVersionShots(store) {
     return found.sort((a, b) => b.event - a.event)[0] ?? null;
   }
 
+  // ---------- the whole films, and what the film was made of at a time ----------
+
+  const wholeFilms = createFilms(store);
+  const replacedIn = db.prepare("SELECT b.id FROM branches b JOIN branch_states s ON s.branch = b.id WHERE b.project = ? AND s.state = 'superseded'");
+  // What the log does not say and the one who reads the folders knows: { savedOf: when the file of a version
+  // was saved, savedAt: when the film being worked on was, mark: moves when one of them does }.
+  let times = null;
+  const timesFrom = (t) => { times = t; };
+  const savedIn = (v) => v.saved ?? times?.savedOf(v) ?? Date.parse(v.first);
+  const of = (branch) => { sync(); return versions.get(byBranch.get(branch)) ?? null; };
+  // When a followed version was saved, in ms; null for any other version.
+  const savedOf = (branch) => { const v = of(branch); return v ? savedIn(v) : null; };
+  // Whether a followed version is a try, or one the person said no to.
+  const setAside = (branch) => { const v = of(branch); return !!(v?.tried || v?.rejected); };
+
+  // The films of a project that are saved as folders of edit lists, the one made last first, and which
+  // version of each part it has now (films.mjs), by the part of the film it stands in: { films, stands, now,
+  // alone }, each version by its id here. Kept until the log or a file moves. One that was replaced, tried or
+  let filmsKept = { key: null, map: new Map() };
+  const placeKey = (v) => v.scene ?? `name:${nameKey(v.part)}`;
+  function filmsOf(project) {
+    const key = `${store.head().hash}\0${times?.mark() ?? ''}`;
+    if (filmsKept.key !== key) filmsKept = { key, map: new Map() };
+    let out = filmsKept.map.get(project);
+    if (!out) {
+      sync();
+      wholeFilms.sync();
+      const gone = new Set(replacedIn.all(project).map((r) => r.id));
+      const list = wholeFilms.list(project, (f) => times?.savedAt(f) ?? null).map((f) => ({ ...f, parts: new Map([...f.parts.values()].map((id) => versions.get(id)).filter((v) => v?.branch).map((v) => [placeKey(v), v.id])) }));
+      const stands = new Map();
+      for (const f of list) for (const id of f.parts.values()) stands.set(id, [...(stands.get(id) ?? []), f]);
+      const alone = [...versions.values()].filter((v) => v.project === project && v.branch && !v.tried && !v.rejected && !stands.has(v.id) && !gone.has(v.branch)).map((v) => ({ part: placeKey(v), id: v.id, made: savedIn(v) }));
+      out = { films: list, stands, now: filmNow(list, alone), alone, at: new Map() };
+      filmsKept.map.set(project, out);
+    }
+    return out;
+  }
+
+  // What the film was made of, by the followed folders alone: what the person picked and Final Cut's own cut
+  // stand on top of it (scene-tree.mjs filmOf). { branch }: the film that version belongs to, the newest whole
+  // film it stands in, else the film as it stood when it was saved. { at }: as it stood then, in ms; with
+  // Infinity as it is now. Gives { film, at, whole, parts }: parts a Map of a part's id to { branch, film, at },
+  // whole when the film is all of it, so that a part it lacks had nothing then. A film is { id, name, at }.
+  // Null for a version that is not followed.
+  function filmAt(project, { branch = null, at = Infinity } = {}) {
+    const all = filmsOf(project);
+    const v = branch ? of(branch) : null;
+    if (branch && !v) return null;
+    const own = v ? all.stands.get(v.id)?.[0] ?? null : null;
+    const when = own ? own.made : v ? savedIn(v) : at;
+    const key = own ? own.id : v ? v.id : when;
+    let out = all.at.get(key);
+    if (!out) {
+      const said = (f) => (f ? { id: f.id, name: f.name, at: f.made } : null);
+      const whole = !!own && own.parts.size * 2 >= Math.max(...all.films.map((f) => f.parts.size));
+      const made = new Map(whole ? [] : when === Infinity ? all.now : filmNow(all.films.filter((f) => f.made <= when), all.alone.filter((x) => x.made <= when)));
+      for (const [part, id] of own?.parts ?? (v ? [[placeKey(v), v.id]] : [])) made.set(part, { id, film: own });
+      const parts = new Map();
+      for (const { id, film } of made.values()) { const x = versions.get(id); if (x?.scene) parts.set(x.scene, { branch: x.branch, film: said(film), at: film ? film.made : savedIn(x) }); }
+      out = { film: said(own), at: when, whole, parts };
+      all.at.set(key, out);
+    }
+    return out;
+  }
+  // When a version of a Final Cut project came to play what it plays, in ms: when its project was last changed
+  // in Final Cut, by the time that is written in it, else when cut0 first read it so. made: when the version was.
+  function movedAt(branch, made) {
+    const num = Number(branch.slice(1));
+    const since = changedSince(branch, saidWhen(num));
+    const { project, data } = q.payload.get(branch);
+    const wrote = projectsIn(JSON.parse(data)).map(({ sequence }) => Date.parse(q.runAt.get(project, sequence, since ? Number.MAX_SAFE_INTEGER : num)?.saved));
+    const read = Date.parse(since ? since.at : made);
+    return wrote.length && wrote.every(Number.isFinite) ? Math.min(read, Math.max(...wrote)) : read;
+  }
+
   return {
     sync, versions, revision: () => revision,
+    timesFrom, savedIn, savedOf, setAside, filmsOf, filmAt, movedAt,
     clipMatch, clipOf, clipInLists, listsFrom, startsOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.

@@ -771,12 +771,13 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   function inFilmOf(n) {
     const options = (choicesOf.get(n.id) ?? []).flatMap((c) => c.options ?? []).filter((o) => o.branch);
     const of = (branch) => options.find((o) => o.branch === branch)?.id ?? branch;
-    const f = wholeFilms?.parts.get(n.id) ?? null;
+    const filmOut = (f) => (f ? { ...f, at: new Date(f.at).toISOString() } : null);
     const picked = n.chosen?.branch ?? (n.plays === 'pick' ? n.pick.version.branch ?? null : null);
-    if (picked) return { version: of(picked), by: 'pick', film: f?.branch === picked ? f.film : null };
+    if (picked) return { version: of(picked), by: 'pick', film: n.last?.branch === picked ? filmOut(n.last.film) : null };
+    // What was made last, where no cut of Final Cut is later: the film's own answer (scene-tree.mjs filmOf).
+    if (n.made) return { version: of(n.made.branch), by: n.made.film ? 'film' : 'newest', film: filmOut(n.made.film) };
     const current = options.find((o) => o.current === true && o.state !== 'superseded') ?? null;
-    if (current && !(f && f.at > Date.parse(current.time))) return { version: current.id, by: 'film', film: null };
-    if (f) return { version: of(f.branch), by: f.film ? 'film' : 'newest', film: f.film };
+    if (current) return { version: current.id, by: 'film', film: null };
     const last = options.findLast((o) => !['superseded', 'not built'].includes(o.state)) ?? options.findLast((o) => o.state !== 'superseded') ?? null;
     return last ? { version: last.id, by: 'newest', film: null } : null;
   }
