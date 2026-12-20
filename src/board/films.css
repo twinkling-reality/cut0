@@ -1,0 +1,17 @@
+/* His films behind the film's name (films.js): the film itself steps away, the cards stand where it stood. */
+:where(.chapters .plane > *) { transition: opacity 200ms ease-out; }
+.chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) { opacity: 0; pointer-events: none; }
+.chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) * { pointer-events: none; }
+.chapters .films { position: absolute; z-index: 1; }
+.chapters .films-head { margin: 0; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; color: var(--ink-3); }
+.chapters .films-box { position: relative; overflow: visible; }
+.chapters .films-box.more { overflow: hidden auto; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 44px), transparent); }
+.chapters .films-high { position: relative; }
+/* Where a new film begins: flat, as the place for his footage on the first screen. */
+.chapters .item.film-new { display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; color: var(--ink); cursor: pointer; transition: background-color 120ms ease-out; }
+.chapters .item.film-new:hover { background: var(--hair); }
+.chapters .item.film-new:focus-visible { outline: none; }
+.chapters .film-new > .frame-label { font-weight: 600; pointer-events: none; }
+/* Something waits for him in that film. */
+.chapters .card.film.asks > .card-strip::after { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--film-line); }
+@media (prefers-reduced-motion: reduce) { :where(.chapters .plane > *) { transition: none; } }

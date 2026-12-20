@@ -141,7 +141,7 @@ export const stillsFrom = (table) => `(() => {
 export async function serveReal(story, { title = 'A made-up trip', clip = null, answers = {}, refuse = null, settings = {} } = {}) {
   const dir = madePictures();
   if (clip) fs.copyFileSync(clip, path.join(dir, 'clip.mp4'));
-  return serveBoard({ story: () => story, answers: () => answers, media: dir, title, refuse, settings });
+  return serveBoard({ story: typeof story === 'function' ? story : () => story, answers: () => answers, media: dir, title, refuse, settings });
 }
 
 // A stand-in daemon for the board: the page's own files from src/board, a session for any code, the
@@ -167,7 +167,7 @@ async function serveBoard({ story, answers, media = null, title = 'A made-up tri
     if (p === '/api/session/status' && !answers()[p]) return json({ signed_in: signed });
     // The state read: the one film, and what a test adds to it (its posts, its queue).
     if (p === '/api/board/state') return json({ projects: [{ id: PROJECT, title, assets: { video: 6 }, settings }], queue: [], posts: [], ...(answers()[p] ?? {}) });
-    if (p === '/api/board/story') return json(story());
+    if (p === '/api/board/story') return json(await story(url.searchParams.get('project')));
     if (p === '/api/board/stills') {
       const { stills = [] } = JSON.parse(body || '{}');
       // A range of an asset names its clip (a00000000000000c1 is c1); a branch, by its version's preview.

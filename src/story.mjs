@@ -911,7 +911,10 @@ export function createStory({ store, previews, runner = null, followed = null, c
     return { kind: 'reveal', project, ref: null, about: null, class: 'D', payload: { choice, options: c.options.map((o) => o.id), ...(branches.length ? { branches } : {}), request: requestMeta(request) } };
   }
   store.ownerOp('reveal', revealDraft);
+  // A whole film as the owner's page reads it, without what its checks found.
+  const read = (project) => storyOf(store, project, { previews, runner, reader: OWNER_READER, followed, checks: false, called: called?.(project), names: names?.(project) });
   return {
+    read,
     // The answer for one path, or undefined when the path is not this one.
     route(p, q, { without = null } = {}) {
       if (p !== '/api/board/story') return undefined;

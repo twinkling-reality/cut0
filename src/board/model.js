@@ -374,6 +374,15 @@ export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatM
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
 export const currentOf = (n) => ((n?.told || n?.plays === 'pick') && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
 
+export const filmLength = (film, parts) => film.root.out - film.root.in || parts.reduce((sum, p) => sum + p.length, 0);
+// What the whole film looks like, in one picture: the newest version anywhere in it that has one to show, by
+// the id and the request its still is asked for with.
+export function newestPicture(film) {
+  const all = [...film.byId.values()].flatMap((n) => n.versions).filter((v) => !v.now && !v.held && v.state !== 'not built' && v.preview?.id && (v.preview.ask ?? v.preview.still));
+  const last = all.reduce((a, b) => (a && (a.time ?? '') >= (b.time ?? '') ? a : b), null);
+  return last && { id: last.preview.id, ask: last.preview.ask ?? last.preview.still };
+}
+
 // The film's beats in film order: each scene of a part (or the part itself when it has none), a
 // scene cut0 suggests boundaries in as its would-be parts, one picture each; scenes that play
 // nothing and come after the last that plays go last.

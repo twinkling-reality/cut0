@@ -16,6 +16,7 @@ import { MOVE, calmNow } from './motion.js';
 import { agoOf } from './chapters-agents.js';
 import { nextLabel } from './next.js';
 import { firstOf, ACTS, FIELDS, fieldOf } from './first-facts.js';
+import { filmName, drawBehind } from './film-about.js';
 
 // A day as "16 Dec", a length as "12 s" or "3 min": what stands under a clip.
 const dayWords = (d) => { const t = Date.parse(`${d}T12:00:00`); return Number.isFinite(t) ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(t) : null; };
@@ -71,6 +72,8 @@ export function cornerOf(st, first, waiting, undo = null) {
   const label = waiting ? nextLabel(waiting) : first.act ? ACTS[first.act] : null;
   // With a question or his answer in hand and nothing after it, the way back to the footage.
   const next = label ? [{ id: 'next', keys: ['J'], label }] : st.chap.loose ? [{ id: 'escape', keys: ['Esc'], label: 'Back' }] : [];
+  // A new film, not begun yet: the way back to the one he came from.
+  if (st.from && !st.first.project) next.push({ id: 'escape', keys: ['Esc'], label: 'Back' });
   // The folder he added a moment ago, taken out again.
   return undo && !waiting ? [...next, { id: 'undo', keys: ['Z'], label: 'Take out' }] : next;
 }
@@ -88,7 +91,7 @@ export function renderFirst(root, st, on, waiting = null) {
   root.classList.add('chapters');
   root.dataset.first = first.state;
   let top = root.querySelector(':scope > .plane.first');
-  if (!top) { top = h('div', { class: 'plane first' }); root.replaceChildren(top); }
+  if (!top) { top = h('div', { class: 'plane first', onclick: (ev) => { if (st.chap.about && ev.target.matches('.plane, .chapter-fixed, .films, .films-box, .films-high')) on.about(); } }); root.replaceChildren(top); }
   const redraw = () => { if (st.first === f && top.isConnected) renderFirst(root, st, on, waiting); };
 
   // The place: the first clip's picture once there is one. Those after it stand under the row.
@@ -163,17 +166,18 @@ export function renderFirst(root, st, on, waiting = null) {
 
   // With the panel under the empty place its commands stand in the panel, beside the field.
   const inPanel = st.ask.on && !lead;
-  const cmds = inPanel ? [] : all.filter((c) => !here.includes(c));
+  const cmds = st.chap.about ? on.films.commands() : inPanel ? [] : all.filter((c) => !here.includes(c));
   st.chap.shown = new Set(all.map((c) => c.id));
   const count = f.total || f.count;
   kids.push(h('div', { class: 'chapter-fixed' },
-    frameLine(h('div', {}), band.fr, f.project ? [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])]
+    frameLine(h('div', {}), band.fr, f.project ? [filmName(st, [], on), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])]
       : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow('film') : null),
     frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id), about)));
   // The one panel: for a folder under the empty place, where his eyes are; with his clips there, where
   // it always is, right of the words over the commands. Its foot stays, a refusal grows it up.
   const panel = top.querySelector(':scope > .chapter-ask');
-  fill(top, [...kids, panel]);
+  fill(top, [...kids, panel, top.querySelector(':scope > .films')]);
+  drawBehind(top, st, [], on, band);
   const left = lead ? band.left + WORDS_WIDE + PANEL.beside : r.x;
   const place = { x: left, y: lead ? band.lowEnd - PANEL.tall : r.y + r.h + NAME.under + NAME.line + PANEL.gap, w: Math.min(PANEL.w, band.right - left), most: PANEL.tall };
   renderAskPanel(top, st, on, FIELDS[st.ask.mode] ? { first: true } : null, { about: st.ask.mode !== 'add' ? st.title ?? '' : part.node.name, to: null, place, commands: inPanel ? all : [], placeholder: fieldOf(st.ask.mode, st.first), calm: calmNow() });

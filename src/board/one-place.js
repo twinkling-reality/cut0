@@ -88,7 +88,7 @@ async function read() {
   const [work, chats, setup] = await Promise.all([project && get(`/api/board/agent-work?${q}${ids.length ? `&asks=${ids.join(',')}` : ''}`), project && get(`/api/board/chats?${q}`), get('/api/board/setup')]);
   D.reading = false;
   if (project === D.project()) {
-    if (F.of !== project) Object.assign(F, { of: project, work: null, chats: null });
+    if (F.of !== project) { Object.assign(F, { of: project, work: null, chats: null }); if (P) Object.assign(P, { sent: null, refused: null }); }
     if (work) F.work = work;
     if (chats) F.chats = chats;
     if (Array.isArray(setup?.offers)) F.offers = setup.offers;
@@ -103,7 +103,9 @@ async function read() {
 // ---------- what is true ----------
 
 const offersNow = () => F.offers.filter((o) => o.state === 'waiting' && !P?.left.has(o.id));
-const rowsNow = () => chatRows(F);
+// Of the film he is in alone: what was read of the one he left is nobody's.
+const ofHere = () => F.of === D.project();
+const rowsNow = () => (ofHere() ? chatRows(F) : []);
 
 // ---------- the button ----------
 
@@ -233,7 +235,7 @@ function doneCard(rows) {
 // ---------- his chats ----------
 
 function chatsCard(rows) {
-  if (!rows.length) return F.chats || !D.project() ? nobody() : null;
+  if (!rows.length) return (ofHere() && F.chats) || !D.project() ? nobody() : null;
   const shown = P.unfolded.has('chats') || rows.length <= CHATS + 1 ? rows : rows.slice(0, CHATS);
   return card('chats', head(HEADINGS.chats), ...shown.map(chatRow), shown.length < rows.length ? rest('chats', CHAT.chats(rows.length - shown.length)) : null, onceCard(false));
 }

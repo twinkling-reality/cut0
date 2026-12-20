@@ -66,6 +66,12 @@ export function createFirstRules({ api, draw, there }) {
   const stills = stillsKeeper(api, draw);
   let turn = 0;
   let later = 0;
+  // Another film is open, or none: nothing of this one's is drawn or sent any more.
+  function forget() {
+    turn += 1;
+    clearTimeout(later);
+    Object.assign(R, { project: null, data: null, all: false, on: null, dropped: new Map(), text: null, line: null, busy: false });
+  }
   async function read(project) {
     if (R.project !== project) Object.assign(R, { project, data: null, all: false, on: null, dropped: new Map(), text: null, line: null });
     const mine = ++turn;
@@ -82,12 +88,14 @@ export function createFirstRules({ api, draw, there }) {
 
   async function send(list, after) {
     if (R.busy || performance.now() - R.at < QUIET_MS) return;
+    const { project } = R;
     R.busy = true;
     R.line = null;
     draw();
-    try { await api.act(list); after?.(); Object.assign(R, { text: null, on: null }); } catch (e) {
-      R.line = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was changed.';
-    }
+    let refused = null;
+    try { await api.act(list); } catch (e) { refused = e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was changed.'; }
+    if (R.project !== project) return;
+    if (refused) R.line = refused; else { after?.(); Object.assign(R, { text: null, on: null }); }
     R.busy = false;
     await read(R.project);
     R.at = performance.now();
@@ -176,5 +184,5 @@ export function createFirstRules({ api, draw, there }) {
     stills.askSoon();
     return el;
   }
-  return { read, node, rows };
+  return { read, node, rows, forget };
 }

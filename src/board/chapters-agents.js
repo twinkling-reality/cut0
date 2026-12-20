@@ -29,7 +29,9 @@ export function agoOf(time, now = Date.now()) {
   return s < 172800 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} days ago`;
 }
 
-export function createAgents(api, changed) {
+// `film()`: the film that is open. All chats of this Mac are known here; a part is named only of one whose part is in
+// that film, for two films can have a part of the same name.
+export function createAgents(api, changed, film = () => null) {
   const a = { list: [], lanes: null, titles: new Map(), running: new Map(), loaded: false, busy: null, timer: 0 };
   // Every lane with a title seen today, from the roles' works and the lanes' last calls.
   async function load() {
@@ -41,7 +43,7 @@ export function createAgents(api, changed) {
         const lanes = await api.read('/api/board/lanes').catch(() => null);
         if (Array.isArray(lanes?.lanes)) a.lanes = lanes.lanes;
         const last = new Map((lanes?.lanes ?? []).map((l) => [l.lane, l.last_call ?? null]));
-        const work = new Map((lanes?.lanes ?? []).map((l) => [l.lane, typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null]));
+        const work = new Map((lanes?.lanes ?? []).map((l) => [l.lane, typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? { name: l.work.scene_name.trim(), project: l.work.project ?? null } : null]));
         // The model each lane declares, for the ask's field.
         const models = new Map((lanes?.lanes ?? []).map((l) => [l.lane, typeof l.model === 'string' && l.model.trim() ? l.model.trim() : null]));
         const histories = await Promise.all(roles.map((r) => api.read(`/api/board/agents/${encodeURIComponent(r.role)}`).catch(() => null)));
@@ -83,7 +85,8 @@ export function createAgents(api, changed) {
       const all = a.list.map((x) => {
         const run = a.running.get(x.lane);
         const own = x.role?.lane === x.lane ? x.role?.doing ?? null : null;
-        return { lane: x.lane, title: x.title, part: x.part ?? null, model: x.model ?? null, working: working(x, now), line: run?.line ?? own ?? null, when: run ? 'now' : agoOf(x.seen, now), seen: x.seen };
+        const here = x.part && (!x.part.project || !film() || x.part.project === film());
+        return { lane: x.lane, title: x.title, part: here ? x.part.name : null, model: x.model ?? null, working: working(x, now), line: run?.line ?? own ?? null, when: run ? 'now' : agoOf(x.seen, now), seen: x.seen };
       });
       const by = (p, q) => String(q.seen).localeCompare(String(p.seen));
       const on = all.filter((x) => x.working).sort(by);

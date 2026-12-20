@@ -46,6 +46,7 @@ export const EMPTY_READS = Object.freeze({
   '/api/board/stills-sent': { on: false, stills: 0, clips: 0, cost_usd: 0, last: null, max_px: 768, cap_usd: 60 },
   '/api/board/work-folders': { folders: [], versions: [], no_why: 0, problems: [], line: '0 folders are followed, 0 versions found, 0 problems.' },
   '/api/board/techniques': { project: 'film', film: [], other: [], versions: 0, line: 'No technique was found yet.' },
+  '/api/board/films': { films: [] },
   '/api/board/rules': { rules: [], suggested: [], waiting: { waiting: 0, since: null, next: null }, line: '0 standing rules; 0 suggestions waiting.' },
   '/api/board/agent-work': { project: 'film', time: '2026-01-05T12:00:00.000Z', since: '2026-01-05T00:00:00.000Z', chats: [], asked: {} },
   '/api/board/chats': { chats: [], elsewhere: [], unknown_keys: { times: 0, last: null } },

@@ -15,13 +15,13 @@
 import { h, fill, modelName } from './view.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { still, stillUrl, previewOf } from './canvas.js';
-import { currentOf, inFilm, makersOf } from './model.js';
+import { currentOf, filmLength, inFilm, makersOf } from './model.js';
 import { nextOf, nextLabel, partOf } from './next.js';
 import { wordsOf, canChange, CHANGE } from './asking.js';
 import { questionBlock, answeredBlock } from './question.js';
 import { saidOfPart } from './said.js';
 import { drawPlayer } from './film-player.js';
-import { aboutRows, filmName, drawAbout, fileName } from './film-about.js';
+import { aboutRows, filmName, drawBehind, fileName } from './film-about.js';
 import { agoOf } from './chapters-agents.js';
 import { renderAskPanel, askTarget, verdictTarget, newVersionTarget, exchangesOf, cut, OWN, VERDICTS } from './chapters-ask.js';
 import { MOVE, OUT, calmNow, carried, drawOn } from './motion.js';
@@ -454,7 +454,7 @@ export function renderChapters(root, st, on) {
   let top = root.querySelector(':scope > .plane');
   if (!top) {
     // A press on the ground closes what is open.
-    top = h('div', { class: 'plane', onclick: (ev) => { if (ev.target.matches('.plane, .film-cards, .film-older, .older-high, .chapter-fixed')) on.ground(); } });
+    top = h('div', { class: 'plane', onclick: (ev) => { if (ev.target.matches('.plane, .film-cards, .film-older, .older-high, .chapter-fixed, .films, .films-box, .films-high')) on.ground(); } });
     root.replaceChildren(top);
   }
   // First as deep as the window lets the open place be; what stands in it then says how deep it is.
@@ -530,12 +530,12 @@ export function renderChapters(root, st, on) {
   // What cut0 has to say with no card open to say it in: at the left of the commands.
   saysAt.textContent = facts ? '' : st.said ?? '';
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
-  const length = !st.film ? 0 : st.film.root.out - st.film.root.in || row.parts.reduce((sum, p) => sum + p.length, 0);
+  const length = st.film ? filmLength(st.film, row.parts) : 0;
   const about = aboutRows(st, placedIn(st), on);
   frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
-  const cmds = commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));
+  const cmds = st.chap.about && on.films ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));
   st.chap.shown = new Set(cmds.can);
   frameBar(barAt, band.fr, cmds, (id) => on.chapter?.(id), [ch?.key, ch?.thing?.key, ch?.done?.key].join(' '));
 
@@ -548,9 +548,9 @@ export function renderChapters(root, st, on) {
     : low16 - after >= 120 ? { x: place.x, y: after, w: place.w, most: low16 - after } : besideOf(band, place, low16);
   const ask = renderAskPanel(top, st, on, wordsFor(st, ch) ?? askTarget(st, ch), askPlace(st, ch, spot, calmNow()));
   if (facts) facts.style.visibility = st.ask.on && !answers ? 'hidden' : '';
-  const card = drawAbout(top, st, about, { x: band.left - 16, y: band.top, w: 432 });
+  const behind = drawBehind(top, st, about, on, band);
   const player = playerOf(top, st, ch, on, box && inHand ? { ...inHand, x: inHand.x + under.grid.box.x, y: inHand.y + under.grid.box.y - box.scrollTop } : at);
-  const stay = new Set([layer, fixed, facts, ask, card, player, mark, ...top.querySelectorAll(':scope > svg')]);
+  const stay = new Set([layer, fixed, facts, ask, ...behind, player, mark, ...top.querySelectorAll(':scope > svg')]);
   for (const el of [...top.children]) if (!stay.has(el)) el.remove();
 }
 // Beside what is asked, on the side with more room.

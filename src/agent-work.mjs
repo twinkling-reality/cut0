@@ -91,6 +91,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
   // `+`: the day's calls are gone through by their time, not every call the film ever had.
   const q = {
     calls: db.prepare('SELECT lane, max(time) AS last FROM calls WHERE time >= ? AND +project = ? AND lane IS NOT NULL GROUP BY lane'),
+    recent: db.prepare('SELECT DISTINCT project, lane FROM calls WHERE time >= ? AND project IS NOT NULL AND lane IS NOT NULL'),
     lastCall: db.prepare('SELECT time FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1'),
     links: db.prepare('SELECT DISTINCT c.lane AS a, o.lane AS b FROM call_links l JOIN calls c ON c.id = l.call JOIN calls o ON o.id = l.other WHERE c.lane IS NOT NULL AND o.lane IS NOT NULL'),
     newestLink: db.prepare('SELECT max(call) AS call FROM call_links'),
@@ -102,7 +103,8 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     // A session's title as its helpers' joins give it: their lanes are the session's, a dot, then their own.
     team: db.prepare("SELECT team_title AS title FROM role_joins WHERE lane > ? AND lane < ? AND team_title IS NOT NULL AND team_title <> '' ORDER BY event DESC LIMIT 1"),
     event: db.prepare('SELECT id, time, ref, actor, actor_type AS type FROM events WHERE id = ?'),
-    ends: db.prepare('SELECT min(id) AS a, max(id) AS b FROM events'),
+    // Each by itself: asked for both at once, SQLite reads the whole log.
+    ends: db.prepare('SELECT (SELECT min(id) FROM events) AS a, (SELECT max(id) FROM events) AS b'),
     from: db.prepare('SELECT id, time FROM events WHERE id >= ? ORDER BY id LIMIT 1'),
     made: db.prepare(`SELECT id, time, kind, ref, actor, payload FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(MAKES)}) ORDER BY id DESC`),
     notes: db.prepare(`SELECT actor, count(*) AS n FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(NOTES)}) GROUP BY actor`),
@@ -302,6 +304,16 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     return { project, time: new Date(t).toISOString(), since, chats: out, asked };
   }
 
+  // How many chats work on each film now, as `view` counts them: { film: n }, from the last ten minutes alone.
+  function working() {
+    const active = new Date(now() - ACTIVE_MS).toISOString();
+    const at = new Map();
+    const put = (project, lane) => { if (project && lane && !FOLLOWED.test(lane)) at.set(project, (at.get(project) ?? new Set()).add(lane)); };
+    for (const r of q.recent.all(active)) put(r.project, r.lane);
+    for (const r of store.activity.running()) put(r.project, r.lane);
+    return new Map([...at].map(([project, lanes]) => { const g = grouping(project); return [project, new Set([...lanes].map((l) => g.chatOf(l))).size]; }));
+  }
+
   // When the stretch of work that goes on now began: back from its newest step to the first pause.
   function stretchOf(lanes, since, newest, t) {
     let at = Math.min(Date.parse(newest) || t, t);
@@ -330,6 +342,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
 
   return {
     view,
+    working,
     // The name of the chat a lane is in, the one every view has for it: (lane, record) => name. `record`
     // settles whose it is where several sessions call with one key.
     namesIn,
