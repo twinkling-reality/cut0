@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { startTestDaemon, ownerPost, request, board, ROOT } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, request, board, ROOT } from './helpers.mjs';
 import { realFilm, PROJECT } from './canvas-real.mjs';
 import { open, pause } from './settings-look.mjs';
 import { markOf } from '../src/board-mark.mjs';
@@ -380,7 +380,12 @@ test('an act refused for a full disk says why, and what he typed is in its field
     const words = `Keep the walk whole. ${'Word '.repeat(60)}`.trim();
     await typing(p, words);
     full(true);
-    await until(async () => (await ownerPost(f.d, 'words', { project: PROJECT, text: 'x '.repeat(400) })).status === 507, 'the disk never filled');
+    // What is written may still find room in pages there are, the less of it the longer: until none of these finds
+    // any, a long note, an ask as long as his, and a name as short as the one he gives below.
+    const clips = (await boardGet(f.d, `/api/board/media?project=${PROJECT}&limit=50&offset=0`)).json.assets.map((a) => a.id);
+    const tries = [['words', { text: 'x '.repeat(400) }], ['ask_agent', { text: words }], ['asset_label', { asset: clips.at(-1), label: 'The walk to the quay' }]];
+    const refused = async ([op, what]) => (await ownerPost(f.d, op, { project: PROJECT, ...what })).status === 507;
+    await until(async () => { for (const x of tries) if (!await refused(x)) return false; return true; }, 'the disk never filled');
     await enter(p);
     await p.wait(`return document.querySelector('.ask-by')?.textContent === 'Not saved' && ${FULL}.test(document.querySelector('.ask-answer').textContent);`);
     assert.deepEqual(await field(p), { text: words, focused: true });
