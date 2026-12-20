@@ -128,7 +128,7 @@ out says nothing about it:
 
 | On a shot | What the file gives | Kept as |
 | --- | --- | --- |
-| `trans_out` | How the shot goes over into the next: text `"kind:frames"` (`"dissolve:12"`) or `{"kind": "dissolve", "frames": 12}`. A kind alone (`"cut"`) is fine. | `transition_out`: `{kind, frames}`, `frames` null when the file gives none. |
+| `trans_out` | How the shot goes over into the next: text `"kind:frames"` (`"dissolve:12"`) or `{"kind": "dissolve", "frames": 12}`. A kind alone is fine. `"cut"` says the same as leaving it out. | `transition_out`: `{kind, frames}`, `frames` null when the file gives none. |
 | `scale` | Its size in percent, 100 for full size. | `scale`, a number. |
 | `speed` | Its speed in percent, as a number or as text (`"50"`, `"50%"`). | `speed`, a number. |
 | `reframe` | Where the picture is centred over the shot: text `"seconds:centre;seconds:centre"` (`"0:0.5;1.5:0.3"`) or a list of `{"at_s", "y", "x"}` with `x` optional. `y` runs from 0 at the top to 1 at the bottom, `x` from 0 at the left to 1 at the right. | `reframe`: a list of `{at_s, y, x}`. |
@@ -215,6 +215,10 @@ seen: one on a higher lane covers the one under it.
   kept as a fact of the version (`sent`, `rejected`). One that has a version's name and plays something
   else is a version of its own, named by all its file says (`DAY-A-v3-rejected.tsv`: "v3 rejected"), or
   by a number where that is no more than the name.
+- **A cut made again for its sound is another version.** Two tables that differ in their sound are never one.
+  Where several version files have the pictures of a table, it goes to the one that says its sound, else to
+  the one that was saved nearest to it, before or after, and no file is taken twice. So save a table and its
+  version file together.
 - **The table an agent works in**, with no version in its name or its folder, is one version
   (`working: true`), changed in place at every save. It takes the name of the first one that plays the same.
 - **A folder with one table to a part is one version of the whole film.** `films` in

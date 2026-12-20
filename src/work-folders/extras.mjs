@@ -65,6 +65,11 @@ export function transitionOf(v) {
   return k && !k.includes(':') ? { kind: k.toLowerCase(), frames } : null;
 }
 
+// Whether a shot goes over into the next one at all. A file may say of every shot that it is cut, where another
+// says nothing: both are a cut, and so is one that takes no frames. A length that is not said is not none.
+const CUT = /^\s*(?:|none|(?:hard|straight|plain)?[ _-]*cut)\s*$/i;
+export const goesOver = (t) => !!t && !CUT.test(t.kind ?? '') && t.frames !== 0;
+
 // A percent: a number, or text that is one, with or without the sign. Null when it is neither,
 // or is 0.
 export function percentOf(v) {

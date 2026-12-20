@@ -7,6 +7,7 @@
 //   - their source ranges overlap by at least SAME_RANGE of the shorter one, or
 //   - one of them has no source range (a rendered piece, black) and both say the same what.
 // Each shot matches one shot at most: the best overlap is taken first.
+import { goesOver } from './extras.mjs';
 
 // How much of the shorter source range two shots must share to be one shot. Half: a trim keeps
 // most of a shot, while two moments of one clip that share less than half of the shorter one are
@@ -69,7 +70,7 @@ function inOrder(to) {
 export const SHOWN = ['transition_out', 'scale', 'speed', 'reframe'];
 // Which of those differ between a shot and the shot it was. One that only one of the two files
 // gives is not compared: a file that leaves it out says nothing about it.
-export const adjustedOf = (a, b) => SHOWN.filter((k) => a[k] !== undefined && b[k] !== undefined && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+export const adjustedOf = (a, b) => SHOWN.filter((k) => a[k] !== undefined && b[k] !== undefined && JSON.stringify(a[k]) !== JSON.stringify(b[k]) && !(k === 'transition_out' && !goesOver(a[k]) && !goesOver(b[k])));
 
 // What happened to each shot of now: { change: 'new' } or { change: 'same' | 'adjusted' | 'trimmed'
 // | 'moved', was: index in before, trimmed?: true (a moved shot whose range changed too),

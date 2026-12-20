@@ -15,6 +15,7 @@ import { displaySizeOf, kindsOf } from './preview-plan.mjs';
 import { SHOT_CHANGE_THRESHOLD } from './footage/common.mjs';
 import { underHold } from './holds.mjs';
 import { staticConceptsMap } from './technique-names.mjs';
+import { goesOver } from './work-folders/extras.mjs';
 
 // ---------- the numbers of the rules ----------
 // Each says where it comes from. "cut0's own" is a number nobody published: it was set so that the
@@ -510,7 +511,6 @@ export function transitionConcept(name) {
   if (/^\s*(?:(?:cross|lap|x)[ _-]*)?(?:dissolve|mix)\s*$/.test(s)) return 'dissolve';
   return null;
 }
-const NO_TRANSITION = /^\s*(?:|none|(?:hard|straight|plain)?[ _-]*cut)\s*$/i;
 
 // A version cut0 lays out (timeline-expand.mjs resolveRef or expandSegments): active, the shots as the
 // reader is told them, in order; clipOf, the clip a copy stands for; helpers, the checks' readers
@@ -682,7 +682,7 @@ export function sheetOfFile({ shots, fps = null, titles = null, pieces = [], loo
   const joins = [];
   placed.forEach((s, i) => {
     const t = s.transition_out;
-    if (!t || NO_TRANSITION.test(t.kind ?? '')) return;
+    if (!goesOver(t)) return;
     const half = (t.frames ?? 0) * frame / 2;
     const concept = transitionConcept(t.kind);
     joins.push({ at: list[i].end - half, end: list[i].end + half, concept, unknown: !concept, held: false });

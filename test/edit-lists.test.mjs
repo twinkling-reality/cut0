@@ -11,6 +11,7 @@ import { contentId } from '../src/media.mjs';
 import { day } from '../src/local-time.mjs';
 import { readEditTable } from '../src/work-folders/edit-rows.mjs';
 import { nameOfList, placesOf, versionName } from '../src/work-folders/edit-names.mjs';
+import { soundOf, soundsAlike, pairUp } from '../src/work-folders/edit-pairs.mjs';
 import { wide, short, saver } from './edit-lists-made.mjs';
 import { P, madeFilm } from './loop-made.mjs';
 
@@ -396,4 +397,127 @@ test('one cut whose rendered piece has its bare name in the one and its whole pa
     await f.look();
     assert.deepEqual((await f.names()).filter((n) => /day.?a/i.test(n)), ['Day A v4'], `the ${first} first`);
   }
+});
+
+// The same cut as a version file has it, saved some minutes ago.
+const filed = (f, cut, ago, version = 'v4') => { let at = 0; f.save(`day-a-${version}.json`, JSON.stringify({ part: 'Day A', version, fps: 24, shots: cut.map(([media, a, b, why], i) => { const n = Math.round((b - a) * 24); const rec = [at, at + n]; at += n; return { num: String(i + 1), media, in: a, out: b, rec, why }; }) }), ago); };
+const days = async (f) => (await f.names()).filter((n) => /day.?a/i.test(n)).sort();
+
+test('a table that says "cut" of every shot and a version file that says nothing of it are one version', async (t) => {
+  // Two shots of one clip that play on from one another.
+  const cut = [['sea.mp4', 1, 3, 'opens on the water'], ['sea.mp4', 3, 4.5, 'and stays on it'], ['boat.mov', 4.5, 6, 'the boat leaves']];
+  const saying = (word) => cut.map((s, i) => [...s, { trans_out: i ? 'cut' : word }]);
+  for (const first of ['file', 'table']) {
+    const f = await film(t, `cuts-${first}`, { follow: false });
+    const table = (ago) => put(f, 'film-v4', { 'DAY-A': saying('cut'), ENDING: TOWN }, ago);
+    if (first === 'file') filed(f, cut, 300); else table(300);
+    await f.follow();
+    if (first === 'file') table(1); else filed(f, cut, 1);
+    await f.look();
+    assert.deepEqual(await days(f), ['Day A v4'], `the ${first} first`);
+    // A dissolve between the two is something else to look at.
+    put(f, 'film-v5', { 'DAY-A': saying('dissolve:12'), ENDING: TOWN }, 0.5);
+    await f.look();
+    assert.deepEqual(await days(f), ['DAY-A v5', 'Day A v4'], `the ${first} first, and then a dissolve`);
+  }
+});
+
+test('a version file and a list that were read as two cuts are one version once they are the same', async (t) => {
+  const f = await film(t, 'caught-up', { follow: false });
+  filed(f, SEA.slice(0, 3), 300);
+  put(f, 'film-v4', { 'DAY-A': SEA, ENDING: TOWN }, 290);
+  put(f, 'film-v5', { 'DAY-A': SEA, ENDING: FIRST }, 280);
+  await f.follow();
+  // A version that was replaced stays in the list, and is marked so.
+  const picks = async () => (await f.options()).filter((o) => o.state !== 'superseded').map((o) => `${o.followed.part} ${o.followed.version}`).filter((n) => /day.?a/i.test(n)).sort();
+  assert.deepEqual(await picks(), ['DAY-A film-v4', 'Day A v4']);
+  filed(f, SEA, 1);
+  for (let i = 0; i < 2; i++) {
+    await f.look();
+    assert.deepEqual(await picks(), ['Day A v4'], 'one cut, under the name its file says');
+  }
+  const { films, versions } = await f.read();
+  const { branch } = versions.find((v) => `${v.part} ${v.version}` === 'Day A v4');
+  assert.ok(branch);
+  assert.deepEqual(films.map((x) => x.parts.filter((p) => p.branch === branch).length), [1, 1], 'and it stands in both films');
+  await f.again();
+  await f.look();
+  assert.deepEqual(await picks(), ['Day A v4'], 'and after a restart');
+  // The file goes on to another cut: the films keep the one they were saved with.
+  filed(f, SEA.slice(1), 0.5);
+  await f.look();
+  assert.deepEqual(await picks(), ['DAY-A film-v4', 'Day A v4']);
+  assert.deepEqual((await f.read()).films.map((x) => x.parts.map((p) => p.version)), [['film-v4', 'v5'], ['film-v4', 'v4']]);
+});
+
+// One cut made three times, each with another sound: the table of each film, in minutes ago, and the version file
+// that was saved with it or a little after. A version file says nothing of the sound.
+const SOUNDS = [['v4', 'waves.wav', 300, 300], ['v5', 'gulls.wav', 262, 261], ['v6', null, 250.6, 250]];
+test('three cuts that differ only in their sound are three versions and three films, whatever is read first', async (t) => {
+  const table = (f, [v, song, ago]) => { f.save(`film-${v}/DAY-A.tsv`, wide(SEA, song ? { song } : {}), ago); f.save(`film-${v}/ENDING.tsv`, wide(TOWN), ago); };
+  const file = (f, [v, , , ago]) => filed(f, SEA, ago, v);
+  const ways = {
+    'all at once': [[...SOUNDS.map((x) => [table, x]), ...SOUNDS.map((x) => [file, x])]],
+    'the files first': [SOUNDS.map((x) => [file, x]), SOUNDS.map((x) => [table, x])],
+    'the tables first': [SOUNDS.map((x) => [table, x]), SOUNDS.map((x) => [file, x])],
+    'the newest first, one by one': [...SOUNDS].reverse().flatMap((x) => [[[table, x]], [[file, x]]]),
+    'one by one, the files first': [...SOUNDS.map((x) => [[file, x]]), ...[...SOUNDS].reverse().map((x) => [[table, x]])],
+  };
+  for (const [way, steps] of Object.entries(ways)) {
+    const f = await film(t, `sound-${Object.keys(ways).indexOf(way)}`, { parts: ['Day A', 'Ending'], follow: false });
+    const says = async () => {
+      assert.deepEqual(await days(f), ['Day A v4', 'Day A v5', 'Day A v6'], way);
+      const { films } = await f.read();
+      assert.deepEqual(films.map((x) => [x.name, x.also ?? null, x.parts.find((p) => p.part === 'Day A').version]), [['v6', null, 'v6'], ['v5', null, 'v5'], ['v4', null, 'v4']], way);
+      assert.equal((await f.parts()).find((p) => p.name === 'Day A').in_film.version, films[0].parts.find((p) => p.part === 'Day A').branch, `${way}: the newest is in the film`);
+    };
+    for (const [i, step] of steps.entries()) { for (const [make, x] of step) make(f, x); if (i) await f.look(); else await f.follow(); }
+    await says();
+    const n = f.d.store.head().id;
+    await f.again();
+    await f.look();
+    await says();
+    assert.equal(f.d.store.head().id, n, `${way}: nothing new after a restart`);
+  }
+});
+
+test('a list with another sound and no version file of its own is a version of its own', async (t) => {
+  const f = await film(t, 'sound-alone', { parts: ['Day A', 'Ending'], follow: false });
+  filed(f, SEA, 300);
+  f.save('film-v4/DAY-A.tsv', wide(SEA, { song: 'waves.wav' }), 300);
+  f.save('film-v4/ENDING.tsv', wide(TOWN), 300);
+  await f.follow();
+  f.save('film-v5/DAY-A.tsv', wide(SEA, { song: 'gulls.wav' }), 1);
+  f.save('film-v5/ENDING.tsv', wide(TOWN), 1);
+  // A copy of the first, saved again for the next film, is the first.
+  f.save('film-v6/DAY-A.tsv', wide(SEA, { song: 'waves.wav' }), 0.5);
+  f.save('film-v6/ENDING.tsv', wide(FIRST), 0.5);
+  await f.look();
+  assert.deepEqual(await days(f), ['DAY-A v5', 'Day A v4']);
+  assert.deepEqual((await f.read()).films.map((x) => [x.name, x.parts.find((p) => p.part === 'Day A').version]), [['v6', 'v4'], ['v5', 'v5'], ['v4', 'v4']]);
+});
+
+test('lists and files of one picture are paired by what they say of the sound, then by when they were saved', () => {
+  const at = (key, minute, more = {}) => ({ key, name: key, at: minute * 60000, shots: [{}], ...more });
+  const told = (cuts, files, held) => Object.fromEntries([...pairUp(cuts, files, held)].map(([k, f]) => [k, f.key]).sort());
+  const orders = (list) => (list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((y) => [x, ...y])));
+  const same = (cuts, files, want, held) => { for (const c of orders(cuts)) for (const f of orders(files)) assert.deepEqual(told(c, f, held), want); };
+  same([at('a', 0), at('b', 38), at('c', 50)], [at('v1', 0), at('v2', 39), at('v3', 51)], { a: 'v1', b: 'v2', c: 'v3' });
+  // The file of the first was saved long after it, and what is nearest to it is the other one's.
+  same([at('a', 0), at('b', 38)], [at('v1', 80), at('v2', 40)], { a: 'v1', b: 'v2' });
+  // Fewer files than sounds: the nearest has it. One that stands for a sound already keeps it.
+  same([at('a', 0), at('b', 38)], [at('v1', 39)], { b: 'v1' });
+  same([at('a', 0), at('b', 38)], [at('v1', 39)], { a: 'v1' }, new Map([['v1', 'a']]));
+  // What both say of the sound comes before the time, and is never against it.
+  const cut = (x) => ({ shots: [{ sound_in: x, sound_out: 5 }] });
+  same([at('a', 0, cut(1)), at('b', 38, cut(2))], [at('v1', 38, cut(1)), at('v2', 0)], { a: 'v1', b: 'v2' });
+  same([at('a', 0, cut(1))], [at('v1', 0, cut(2))], {});
+  // Nothing tells them apart: the newest first.
+  same([at('a', NaN)], [at('v1', NaN), at('v2', NaN), at('v10', NaN)], { a: 'v10' });
+  assert.deepEqual([soundsAlike([{}], [{ sound_in: 1 }]), soundsAlike([{ sound_in: 1.02 }], [{ sound_in: 1 }]), soundsAlike([{ sound_in: 1.2 }], [{ sound_in: 1 }])], [null, true, false]);
+  // The same sound wherever in the film the part stands, and none where a list says nothing of it.
+  const heard = (o) => soundOf(read(wide(SEA, o)).edit, (m) => path.parse(m).name);
+  assert.equal(heard({ song: 'waves.wav' }), heard({ song: 'waves.wav', from: 1003 }));
+  assert.notEqual(heard({ song: 'waves.wav' }), heard({ song: 'gulls.wav' }));
+  assert.equal(soundOf(read(short(SEA)).edit, String), null);
 });

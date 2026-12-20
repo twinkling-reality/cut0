@@ -85,7 +85,7 @@ const BY_NEIGHBOURS = new Set(['method', 'join']);
 // reader takes from it (a shot's liked, what is inside a rendered piece, its sound) reaches its version.
 export const READER = 8;
 // The same of an edit list.
-const LIST_READER = 4;
+const LIST_READER = 6;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
@@ -394,8 +394,13 @@ export function createWorkFolders({
   // A version taken in from such a file once: no read lists it any more.
   const wasWork = (v) => state.files[path.join(v.folder, v.file)]?.work === true;
 
+  // The versions of files that are read for the first time after this one, as they are told: [{ v, at }].
+  const newOnes = (sw, root, waiting) => waiting.filter(({ f }) => !versions.has(idOf(sw.project, root, f.rel))).flatMap(({ f, st }) => {
+    try { const v = readVersion(openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }), f.file)?.version; return v ? [{ v, at: st.mtime }] : []; } catch { return []; }
+  });
+
   const KEY_IN_FILE = 'a key to cut0, or a link that opens the board as the owner, is in the file, so cut0 keeps nothing of it: take it out and save the file again';
-  function readFile(sw, root, f, st, here) {
+  function readFile(sw, root, f, st, here, waiting = []) {
     let raw;
     try { raw = openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }); } catch { return; }
     const hash = sha(raw);
@@ -403,7 +408,7 @@ export function createWorkFolders({
     if (known?.hash === hash && known.r === READER) { state.files[f.file] = { ...known, ...st }; dirty = true; return; }
     const r = readVersion(raw, f.file);
     let id = idOf(sw.project, root, f.rel);
-    if (r?.version && !versions.has(id)) id = renamed(sw.project, root, r.version, hash, here) ?? editLists.playedBy(sw.project, r.version) ?? id;
+    if (r?.version && !versions.has(id)) id = renamed(sw.project, root, r.version, hash, here) ?? editLists.playedBy(sw.project, r.version, st.mtime, () => newOnes(sw, root, waiting)) ?? id;
     const work = r?.version ? workOf(sw.project, root, f, r.version, id) : null;
     // A file that held a version and holds none now is said, and its version stays as last read.
     if (work) {
@@ -421,7 +426,8 @@ export function createWorkFolders({
       state.files[f.file] = { ...st, hash, r: READER, id, ...(problem ? { problem } : {}) };
       // The edit lists that stood for it as it was are held against it again.
       if (known || was === 'list') for (const file of editLists.listsOf(id)) state.files[file] = { ...state.files[file], r: 0 };
-      for (const file of editLists.namedAs(id)) if (state.files[file]) state.files[file] = { ...state.files[file], r: 0 };
+      // So are those of its name, and those of the same pictures.
+      for (const file of [...editLists.namedAs(id), ...editLists.besideOf(id)]) if (state.files[file]) state.files[file] = { ...state.files[file], r: 0 };
       // One read before that an agent worked with on the way to this version is looked at once more.
       const own = `${f.file.slice(0, -path.extname(f.file).length)}`;
       for (const [file, x] of Object.entries(state.files)) if (x.id && !x.work && file !== f.file && file.startsWith(own) && /^[-_ ]/.test(file.slice(own.length)) && !file.slice(own.length).includes(path.sep)) state.files[file] = { ...x, r: 0 };
@@ -458,7 +464,8 @@ export function createWorkFolders({
       const [x, y] = [order.get(a), order.get(b)];
       return x.turn - y.turn || (x.at === y.at ? 0 : x.at - y.at) || (x.dir < y.dir ? -1 : x.dir > y.dir ? 1 : 0) || x.tried - y.tried || inPlay(x.part, y.part) || a.st.mtime - b.st.mtime || (a.file < b.file ? -1 : 1);
     });
-    for (const f of unread) readList(sw, root, f, ctx, first, film);
+    for (const f of unread) ctx.waiting.set(f.file, f);
+    for (const f of unread) { ctx.waiting.delete(f.file); readList(sw, root, f, ctx, first, film); }
     editLists.keepFilms(sw, root);
   }
   // What a list cut0 was not sure of is read again for: the film has other clips or parts.
@@ -514,7 +521,7 @@ export function createWorkFolders({
     // the one saved before it.
     unread.sort((a, b) => a.st.mtime - b.st.mtime || (a.f.file < b.f.file ? -1 : a.f.file > b.f.file ? 1 : 0));
     const every = found.truncated || found.partial ? null : new Set(found.json.map((f) => f.file));
-    for (const { f, st } of unread) readFile(sw, root, f, st, every);
+    for (const [i, { f, st }] of unread.entries()) readFile(sw, root, f, st, every, unread.slice(i + 1));
     readLists(sw, root, found, here);
     // A file that is gone leaves its version as it last was; only what was said about the file goes.
     if (!found.partial) for (const file of Object.keys(state.files)) {

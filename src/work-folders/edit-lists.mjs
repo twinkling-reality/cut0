@@ -6,6 +6,8 @@
 //   - a table that a version file names as its own (edit_table) is that version;
 //   - a list that plays what a version of its part plays already is that version, saved once more. Nothing new
 //     is made, whatever its name or its folder; a reason it gives later is added to the version;
+//   - where a version file has the same pictures, the list is that file's version, named as the file names it: the
+//     one with its sound, else the one saved nearest to it (edit-pairs.mjs);
 //   - a list with no version's name is the version being worked on: it is changed in place as it is saved, and
 //     is the named one as soon as a list with that name plays the same;
 //   - a list that is saved again under its own name changes its version, unless another list still stands for
@@ -17,10 +19,13 @@
 // saved (when its first list was saved), and where they apply working, tried, weak (its name is only that of
 // the folder a copy lies in), sent, rejected, old (it was there before cut0 looked) and sounds.
 import path from 'node:path';
-import { LIST_EXT, TABLE_EXT, nameKey, namedPreview, MAX_SHOTS } from './version-file.mjs';
+import { openRegularNoFollow } from '../io-safe.mjs';
+import { LIST_EXT, TABLE_EXT, nameKey, namedPreview, MAX_FILE_BYTES, MAX_SHOTS } from './version-file.mjs';
 import { readEditTable } from './edit-rows.mjs';
 import { nameOfList, placesOf, versionName } from './edit-names.mjs';
+import { goesOver } from './extras.mjs';
 import { FILM_STATE, filmId, createFilms } from './films.mjs';
+import { pairUp, soundOf, soundsAlike } from './edit-pairs.mjs';
 
 // Of the fields of a version made of a list, those that are its own.
 export const LIST_FIELDS = ['from', 'saved', 'working', 'tried', 'weak', 'sent', 'rejected', 'old', 'sounds'];
@@ -43,9 +48,9 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   let clips = new Map();
   // Before a round of lists is read: no clip and no version comes or goes while it lasts but by it.
   const begin = () => { plays = new Map(); clips = new Map(); films.sync(); };
-  const clipKey = (project, media, asset = null) => asset ?? clipOf(project, media) ?? `:${baseOf(media)}`;
+  const clipKey = (project, media, asset = null) => asset ?? (media ? clipOf(project, media) : null) ?? `:${baseOf(media)}`;
   const playOf = (project, shots, v) => JSON.stringify([
-    shots.map((s) => [clipKey(project, s.media, s.asset), round2(s.in), round2(s.out), s.rec ?? null, s.speed ?? 100, s.scale ?? 100, s.transition_out ? `${s.transition_out.kind}:${s.transition_out.frames ?? ''}` : 'cut:']),
+    shots.map((s) => [clipKey(project, s.media, s.asset), round2(s.in), round2(s.out), s.rec ?? null, s.speed ?? 100, s.scale ?? 100, goesOver(s.transition_out) ? `${s.transition_out.kind}:${s.transition_out.frames ?? ''}` : 'cut:']),
     (v.titles ?? []).map((t) => [round2(t.from_s), round2(t.to_s), t.what]),
     (v.sounds ?? []).map(([media, at, from, to]) => [clipKey(project, media), round2(at), round2(from), round2(to)]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
   ]);
@@ -54,7 +59,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   const joined = (project, shots) => shots.reduce((out, s) => {
     const p = out.at(-1);
     const key = clipKey(project, s.media, s.asset);
-    if (p && p.key === key && typeof s.in === 'number' && Math.abs(s.in - p.out) < 0.03 && p.speed === (s.speed ?? 100) && !p.trans) { p.out = s.out; p.trans = !!s.transition_out; } else out.push({ key, name: baseOf(s.media), in: s.in, out: s.out, speed: s.speed ?? 100, trans: !!s.transition_out });
+    if (p && p.key === key && typeof s.in === 'number' && Math.abs(s.in - p.out) < 0.03 && p.speed === (s.speed ?? 100) && !p.trans) { p.out = s.out; p.trans = goesOver(s.transition_out); } else out.push({ key, name: baseOf(s.media), in: s.in, out: s.out, speed: s.speed ?? 100, trans: goesOver(s.transition_out) });
     return out;
   }, []);
   // One clip: the same, or one that has the same name in both without its folder and its ending, as a rendered
@@ -68,9 +73,42 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     return is.length === other.length && is.every((a, i) => { const b = other[i]; return oneClip(a, b) && near(a.in, b.in) && near(a.out, b.out) && (a.speed === b.speed || a.speed === 100); });
   }
   const ofPart = (project, part, scene) => [...versions.values()].filter((v) => v.project === project && (nameKey(v.part) === nameKey(part) || (scene && v.scene === scene)));
-  function samePlay(list, project, v) {
+  const asFile = (v) => ({ key: v.id, at: states.savedIn(v), name: v.version, shots: matched(v) });
+  // The version of a version file that a list is of, or null. me: the list, as parsed gives it.
+  function fileFor(list, project, me, ctx) {
+    const scene = parts.partOf(project, me.named).id ?? null;
+    const files = list.filter((x) => x.from !== 'list' && plainlySame(project, x, me.shots)).map(asFile);
+    if (!files.length) return null;
+    if (me.sound === null) return versions.get(pairUp([{ ...me, key: '' }], files).get('')?.key) ?? null;
+    const cuts = new Map([[me.sound, { ...me, key: me.sound }]]);
+    const held = new Map();
+    const add = (x) => { const c = cuts.get(x.sound); if (!c) cuts.set(x.sound, { ...x, key: x.sound }); else if (x.at < c.at) c.at = x.at; };
+    for (const [file, x] of Object.entries(filesNow())) {
+      if (file === me.file || !x.id || typeof x.sound !== 'string') continue;
+      if (files.some((v) => v.key === x.id)) held.set(x.id, x.sound);
+      if (x.sound === me.sound && x.part === me.part) add({ ...me, at: x.mtime });
+    }
+    // Those that are still to be read count as well, so that it does not matter which is read first.
+    const ends = (a, b) => Math.abs(a?.in - b?.in) < 0.2;
+    for (const f of ctx.waiting.values()) {
+      const x = listed(project, f, ctx);
+      if (!x || x.sound === null || !ends(x.shots[0], me.shots[0]) || (x.part !== me.part && (!scene || parts.partOf(project, x.named).id !== scene))) continue;
+      if (x.own) { if (files.some((v) => v.key === x.own)) held.set(x.own, x.sound); } else if (files.some((v) => plainlySame(project, versions.get(v.key), x.shots))) add(x);
+    }
+    return versions.get(pairUp([...cuts.values()], files, held).get(me.sound)?.key) ?? null;
+  }
+  function samePlay(list, project, v, me, ctx) {
     const play = playOf(project, v.shots, v);
-    return list.filter((x) => x.from === 'list' && playsNow(x) === play).sort((a, b) => a.born - b.born)[0] ?? list.find((x) => x.from !== 'list' && plainlySame(project, x, v.shots)) ?? null;
+    const file = fileFor(list, project, me, ctx);
+    // One that another took the place of, and that no list stands for any more, is not found again.
+    const same = list.filter((x) => x.from === 'list' && playsNow(x) === play && (!gone(x) || listsOf(x.id).length)).sort((a, b) => a.born - b.born)[0];
+    if (!same || !file || gone(file) || gone(same)) return same ?? file;
+    // The two were told apart when they were read, and are one cut: the version file's is the one that stays,
+    // unless the person said how this one stands.
+    if (same.branch && store.branchStateRow(same.branch)?.owner_event) return same;
+    for (const x of listsOf(same.id)) filesNow()[x] = { ...filesNow()[x], id: file.id, sound: me.sound, r: 0 };
+    if (same.branch) parts.replaced(project, same, null);
+    return file;
   }
 
   // ---------- what is known around a list ----------
@@ -94,7 +132,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     // The tables version files name as their own: each is that version, whatever the checks find in it.
     const named = new Map();
     for (const v of versions.values()) if (v.project === project && v.folder === root && v.edit_table_named) { const file = namedPreview(root, path.join(root, v.file), v.edit_table_named, TABLE_EXT); if (file) named.set(file, v); }
-    return { nameOf, whole, names, named };
+    return { nameOf, whole, names, named, parsed: new Map(), waiting: new Map() };
   }
   const clipIn = (project) => (name) => {
     const key = `${project}\0${name}`;
@@ -128,12 +166,34 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   const namedAs = (id) => { const v = versions.get(id); return v ? namesakes(ofPart(v.project, v.part, v.scene), v).map((x) => path.join(x.folder, x.file)) : []; };
   const idFor = (root, rel, versionId) => { for (let n = 1; ; n++) { const id = versionId(root, n === 1 ? rel : `${rel}\0${n}`); if (!versions.has(id)) return id; } };
 
+  // One list as it is read, kept while a round lasts: n, its names; got, what readEditTable gives; and me, what is
+  // held against the version files, null where it holds no edit.
+  function parsed(project, f, raw, ctx) {
+    const kept = ctx.parsed.get(f.file);
+    if (kept?.raw === raw) return kept;
+    const n = ctx.nameOf(f.rel);
+    const got = readEditTable(raw, n.named, { clip: clipIn(project), rate: rateOf(project) });
+    const e = got.edit;
+    if (e && !n.named.part && e.part && !ctx.whole.has(n.dir)) n.part = e.part;
+    if (e && !n.version && e.version) [n.version, n.from] = [e.version, 'file'];
+    const me = e ? {
+      file: f.file, named: n.part, part: nameKey(n.part), own: ctx.named.get(f.file)?.id ?? null, at: f.st.mtime, name: f.rel,
+      shots: e.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media, s) : null })), sound: soundOf(e, baseOf),
+    } : null;
+    const out = { raw, n, got, me };
+    ctx.parsed.set(f.file, out);
+    return out;
+  }
+  function listed(project, f, ctx) {
+    if (!ctx.parsed.has(f.file)) { try { parsed(project, f, openRegularNoFollow(f.file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' }), ctx); } catch { return null; } }
+    return ctx.parsed.get(f.file).me;
+  }
+
   // What cut0 keeps of one list: its entry in the follower's state. f: { file, rel }; st: its size and time.
   function take(sw, root, f, st, raw, hash, { ctx, first, versionId, keyIn }) {
     const { project } = sw;
-    const n = ctx.nameOf(f.rel);
     const files = filesNow();
-    const got = readEditTable(raw, n.named, { clip: clipIn(project), rate: rateOf(project) });
+    const { n, got, me } = parsed(project, f, raw, ctx);
     const base = { ...st, hash };
     const had = files[f.file]?.id ?? [...versions.values()].filter((v) => v.project === project && v.folder === root && v.file === f.rel && v.from === 'list').sort((a, b) => b.event - a.event)[0]?.id ?? null;
     // A version file's own table is checked as such, and says nothing more of itself.
@@ -144,12 +204,12 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const e = got.edit;
     if (e.shots.length > MAX_SHOTS) return { ...base, unsure: `it has ${e.shots.length} shots, more than the ${MAX_SHOTS} one version may hold`, name: stemOf(f.rel) };
     if (keyIn(JSON.stringify(e))) return { ...base, key: true };
-    if (!n.named.part && e.part && !ctx.whole.has(n.dir)) n.part = e.part;
-    if (!n.version && e.version) [n.version, n.from] = [e.version, 'file'];
-    const shots = e.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media, s) : null }));
+    const { shots } = me;
     const scene = parts.partOf(project, n.part).id ?? null;
     const list = ofPart(project, n.part, scene);
-    const same = own ?? samePlay(list, project, { ...e, shots });
+    const same = own ?? samePlay(list, project, { ...e, shots }, me, ctx);
+    // It goes from one version file to another: what it leaves may now be nearer to another list.
+    if (same && had && same.id !== had && same.from !== 'list' && versions.has(had) && versions.get(had).from !== 'list') for (const x of besideOf(same.id)) files[x] = { ...files[x], r: 0 };
     const strong = !!n.version && !n.tried && (n.from === 'file' || marked(n.version));
     const others = (id) => Object.entries(files).filter(([file, x]) => file !== f.file && x.id === id && !x.no && !x.unsure && file.startsWith(root + path.sep));
     // The one being worked on in this file, whatever the file has stood for since.
@@ -157,7 +217,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const mine = worked && !others(worked.id).length ? worked : had ? versions.get(had) : null;
     const inPlace = !same && mine?.from === 'list' && mine.folder === root && !others(mine.id).length && (mine.file === f.rel || nameKey(mine.version) === nameKey(versionName(n, WORKING)));
     const entry = (id) => ({
-      ...base, id, part: nameKey(n.part), ...(n.tried ? { tried: true } : {}), ...(n.sent ? { sent: true } : {}), ...(n.rejected ? { rejected: true } : {}),
+      ...base, id, part: me.part, sound: me.sound, ...(n.tried ? { tried: true } : {}), ...(n.sent ? { sent: true } : {}), ...(n.rejected ? { rejected: true } : {}),
       ...(n.from !== 'file' && !n.tried ? { film: { dir: n.dir, name: n.version, named: strong } } : {}),
     });
     const shape = (v) => ({ title: null, after: null, fcp: null, preview: null, fps: null, preview_from_s: null, left_out: [], ...v });
@@ -260,12 +320,28 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   }
 
   // The version made of a list that plays what a version file says, so that the file names it from now on and
-  function playedBy(project, v) {
+  // says its reasons: its id, or null. at: when the file was saved; others: gives the new files that are still to
+  // be read, [{ v, at }], of which one may be nearer.
+  function playedBy(project, v, at, others = () => []) {
+    const withClips = (x) => x.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
     const scene = parts.partOf(project, v.part).id ?? null;
-    const shots = v.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
-    return ofPart(project, v.part, scene).find((x) => x.from === 'list' && !gone(x) && plainlySame(project, x, shots))?.id ?? null;
+    const shots = withClips(v);
+    const made = ofPart(project, v.part, scene).filter((x) => x.from === 'list' && !gone(x) && plainlySame(project, x, shots));
+    if (!made.length) return null;
+    const more = others().filter((x) => nameKey(x.v.part) === nameKey(v.part) || (scene && parts.partOf(project, x.v.part).id === scene))
+      .map((x, i) => ({ key: `${i}`, at: x.at, name: x.v.version, shots: withClips(x.v) })).filter((x) => made.some((y) => plainlySame(project, y, x.shots)));
+    const pairs = pairUp(made.map(asFile), [{ key: 'me', at, name: v.version, shots }, ...more]);
+    return [...pairs].find(([, f]) => f.key === 'me')?.[0] ?? null;
+  }
+  // The lists of the other versions that show the same pictures as this one: where a version file is new or
+  // was changed, one of them may be nearer to it than to the one it stands for.
+  function besideOf(id) {
+    const v = versions.get(id);
+    if (!v) return [];
+    const shots = matched(v);
+    return ofPart(v.project, v.part, v.scene).filter((x) => x.id !== id && !gone(x) && plainlySame(v.project, x, shots)).flatMap((x) => listsOf(x.id));
   }
   const listsOf = (id) => filesOf(id).filter((file) => LIST_EXT.has(path.extname(file).toLowerCase()));
 
-  return { begin, clipIn, playedBy, listsOf, namedAs, around, take, keepFilms, savedAt, again, held: (id) => filesOf(id).length > 0, moviesOf };
+  return { begin, clipIn, playedBy, besideOf, listsOf, namedAs, around, take, keepFilms, savedAt, again, held: (id) => filesOf(id).length > 0, moviesOf };
 }

@@ -28,6 +28,7 @@ import { nameKey, stemOf } from './work-folders/version-file.mjs';
 import { saysVersion } from './work-folders/edit-names.mjs';
 import { createFilms, filmNow } from './work-folders/films.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
+import { goesOver } from './work-folders/extras.mjs';
 
 // The observation that holds a state of a version file.
 export const FILE_STATE = 'work_folder.version';
@@ -55,7 +56,7 @@ const kindOf = (ext) => (VIDEO_EXT.has(ext) ? 'video' : STILL_EXT.has(ext) ? 'im
 // it changes nothing that is played. Where a shot's sound lies is part of it when the file says so.
 const playKey = (v) => sha(JSON.stringify([
   v.fps ?? null, v.titles ?? null, v.pieces?.map(({ shots: _inside, ...p }) => p) ?? null,
-  (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => s[k] ?? null), ...(s.sound_in === undefined && s.sound_out === undefined ? [] : [[s.sound_in ?? null, s.sound_out ?? null]])]),
+  (v.shots ?? []).map((s) => [s.media ?? s.asset ?? `nothing named ${s.what ?? ''}`, s.in ?? null, s.out ?? null, s.rec ?? null, s.unusable ? 1 : 0, ...SHOWN.map((k) => (k === 'transition_out' && !goesOver(s[k]) ? null : s[k] ?? null)), ...(s.sound_in === undefined && s.sound_out === undefined ? [] : [[s.sound_in ?? null, s.sound_out ?? null]])]),
 ]));
 
 // When something was said: the event that holds it, and the time it was said when a relay wrote it
@@ -94,7 +95,7 @@ function laid(shots, fps, from) {
     t = end;
     if (!s.asset || s.unusable || !timed(s)) return [];
     const [a, b, sure] = fps ? seenOf(s, end - at, 1 / fps) : [s.in, s.out, true];
-    const eased = s.transition_out && s.transition_out.kind !== 'cut';
+    const eased = goesOver(s.transition_out);
     return b - a > 1e-6 ? [{ shot: i + 1, asset: s.asset, in: a, out: b, at, end, sure: sure && known, sound: soundOf(s), ...(eased ? { eased } : {}), ...(s.sound_in < s.in ? { lead: s.in - s.sound_in } : {}), ...(s.sound_out > s.out ? { trail: s.sound_out - s.out } : {}) }] : [];
   });
 }
