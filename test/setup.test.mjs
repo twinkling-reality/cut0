@@ -300,7 +300,9 @@ test('footage that waits for a busy Mac is on: it says why it waits, and is no f
   const { waitNote } = d.ingest;
   d.ingest.waitNote = () => 'waiting on load (load 40 > limit 8)';
   try {
-    assert.deepEqual((await view('s1')).items[2].done, { value: 'Waiting to start', waits: 'This Mac is busy now. Reading in goes on by itself when it is not.' });
+    // Not while a clip of it is still being worked on.
+    const done = await waitFor(async () => { const x = (await view('s1')).items[2].done; return x.waits && x; }, { timeoutMs: 60000 });
+    assert.deepEqual(done, { value: 'Waiting to start', waits: 'This Mac is busy now. Reading in goes on by itself when it is not.' });
   } finally {
     d.ingest.waitNote = waitNote;
     d.store.db.prepare('DELETE FROM jobs WHERE id = ?').run(job.lastInsertRowid);
