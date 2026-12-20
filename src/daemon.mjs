@@ -603,7 +603,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const faces = createFaceViews({ store });
   const whereElse = createWhereElseViews({ store });
   const assemble = createAssemble({ store });
-  const explain = createExplain({ store });
+  const explain = createExplain({ store, followed: workFolders.story });
   const rangeFacts = createRangeFactViews({ store });
   const footageViews = createFootageViews({ store, dataDir: realData, heavy });
   const speechSearch = createSpeechViews({ store });

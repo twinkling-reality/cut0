@@ -54,7 +54,9 @@ and their places, `trans_out`, `speed`, `scale` and `titles`. See
 - `/api/board/techniques`: where each technique stands in the film and in its other versions, which is
   what the Techniques view shows. See below.
 - `/api/board/explain`: each method of a part says whether cut0 found it (`measured`), where first and
-  how often.
+  how often. Read with the same function as `/api/board/techniques` (`src/played.mjs`), so that the two
+  name the same techniques for a version, what the camera does included. A camera held by hand is named
+  there only where cut0 found nothing else.
 - An ask that names a technique ("J-cut here") reaches the agent with what it means, the shot it points
   at and what is there now: see `ask_agent` in [Owner actions](owner-actions.md).
 

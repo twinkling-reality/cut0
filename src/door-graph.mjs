@@ -1605,6 +1605,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
           version: effVer,
           compareTo: query.get('compare_to') || null,
           clip: query.get('clip') || null,
+          followed: workFolders,
           reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null },
         }),
       };

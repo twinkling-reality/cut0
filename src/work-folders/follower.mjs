@@ -51,6 +51,7 @@ import { kindsOf } from '../preview-plan.mjs';
 import { differences } from '../techniques.mjs';
 import { filmTimes, knowsSound, techniquesInFile } from '../version-techniques.mjs';
 import { folderNameOf } from '../claude-code/places.mjs';
+import { seconds } from '../time.mjs';
 import { SOURCE, previewId, validateWorkFolder, readSwitches } from './settings.mjs';
 import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { LIST_EXT, MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
@@ -1337,11 +1338,13 @@ export function createWorkFolders({
   // The shots of a followed version, in the order the file gives them: null when the version asked
   // for is not a followed one (the caller then reads it as any other version).
   const shotsCache = { key: null, map: new Map() };
-  function shots(project, ref, { limit = 1000 } = {}) {
+  // reader: an agent is given no word of the file and nothing of footage held back, only where it plays.
+  function shots(project, ref, { limit = 1000, reader = OWNER_READER } = {}) {
     const want = String(ref ?? '').trim();
     const v = /^wf[0-9a-f]{12}$/.test(want) ? versions.get(want)
       : /^b\d+$/.test(want) ? ofBranch(want) : null;
     if (!v || v.project !== project) return null;
+    if (!reader.owner) return shotsForAgent(v, limit, reader);
     const key = `${store.head().hash}\0${ver}`;
     if (shotsCache.key !== key) { shotsCache.key = key; shotsCache.map = new Map(); }
     let full = shotsCache.map.get(v.id);
@@ -1446,10 +1449,25 @@ export function createWorkFolders({
     return { ...full, ...(full.shots.length <= limit ? {} : { shots: full.shots.slice(0, limit) }), preview: playOf(v) };
   }
 
+  function shotsForAgent(v, limit, reader) {
+    const ctx = createProjectContext(store, v.project, reader);
+    const full = shots(v.project, v.id, { limit: Infinity });
+    const list = full.shots.map((s) => {
+      const held = s.clip && ctx.isAssetRangeHeld(s.clip, ...[s.source_in_s, s.source_out_s].map((x) => (x === null ? null : seconds(x))));
+      return {
+        index: s.index, kind: s.kind, scene: s.scene, version: s.version, ...(held ? { withheld: 'held' } : { clip: s.clip, ...(s.missing ? { missing: true } : {}), source_in_s: s.source_in_s, source_out_s: s.source_out_s }),
+        duration_s: s.duration_s, film_in_s: s.film_in_s, film_out_s: s.film_out_s,
+      };
+    });
+    const read = withTechniques({ project: full.project, version: full.version, scene: full.scene, duration_s: full.duration_s, total_shots: list.length, shots: list }, techniquesInFile({ store, ctx, film: filmForReader(ctx), v, movieFps: full.fps_from === 'movie' ? full.fps : null }));
+    return { ...read, shots: read.shots.slice(0, limit) };
+  }
+
   // For the story read (owner only): what a followed version adds to its option, and the versions
   // whose part matches no part of the film.
   const story = {
     version: () => ver,
+    shots,
     // What the lists beside the versions say the person liked and turned down (moment-lists.mjs), for the owner.
     moments(project) {
       const on = [...switches.folders].filter(([, sw]) => sw.on && sw.project === project).map(([folder]) => folder + path.sep);

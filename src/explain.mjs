@@ -19,7 +19,7 @@ import { round6, rangeUri } from './records.mjs';
 import { HIDDEN, shownIn } from './reasons.mjs';
 import { reasonOf } from './says-why.mjs';
 import { FILM } from './scenes.mjs';
-import { ZERO } from './scene-tree.mjs';
+import { ZERO, madeOf } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, resolveRef, expandSegments, compareVersions } from './compare.mjs';
 import { reviewVersion } from './critic.mjs';
@@ -29,8 +29,8 @@ import { sinceFor, versionShotsOf } from './version-shots.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { forgettable } from './newest.mjs';
 import { conceptLookup } from './technique-names.mjs';
-import { FOUND } from './techniques.mjs';
-import { shotsOfVersion } from './shots.mjs';
+import { namedFor, playedShots, rankOf, refOf, techniquesWith } from './played.mjs';
+import { projectClipProfiles } from './footage/profile-cache.mjs';
 import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
 
@@ -99,7 +99,7 @@ function canSeeClaim(reader, project, c) {
 function playableLeaves(top, madeLast) {
   const out = [];
   const walk = (n) => {
-    if (n.plays === 'pick' || (madeLast(n) && !(n.beside && n !== top))) { out.push(n); return; }
+    if (n.plays === 'pick' || n.chosen || (madeLast(n) && !(n.beside && n !== top))) { out.push(n); return; }
     if (n.children.length) { for (const c of n.children) walk(c); return; }
     if (n.segs.length) out.push(n);
   };
@@ -271,52 +271,28 @@ function collectBranchMethods({ branch, sceneId, steps, links, lookupConcept, by
     });
   };
 
-  if (branch && Array.isArray(branch.methods)) {
-    for (const m of branch.methods) {
-      const cid = typeof m === 'string' ? m : m?.concept;
-      if (cid) push(cid, 'branch', branch.author, branch.time, typeof m === 'object' ? m.note ?? null : null);
-    }
-  }
-  if (branch && Array.isArray(branch.ranges)) {
-    for (const rg of branch.ranges) {
-      if (!Array.isArray(rg?.concepts)) continue;
-      for (const m of rg.concepts) {
-        const cid = typeof m === 'string' ? m : m?.concept;
-        if (cid) push(cid, 'clip', branch.author, branch.time, typeof m === 'object' ? m.note ?? null : null);
-      }
-    }
-  }
-  for (const s of steps) {
-    if (!isOwner && !reader.seen(s.project, s.class)) continue;
-    if (s.technique) push(s.technique, 'step', s.author, s.time, null);
-  }
-  const branchUri = branch ? `cut0://branch/${branch.id}` : null;
-  const sceneUri = sceneId ? `cut0://scene/${project}/${sceneId}` : null;
-  const stepUris = new Set(steps.map((s) => `cut0://step/${s.id}`));
-  const rangeUris = new Set((branch?.ranges ?? []).map((r) => r.uri).filter(Boolean));
-  for (const l of links) {
-    if (l.retracted_by) continue;
-    if (!isOwner && !reader.seen(project, l.class)) continue;
-    if (l.from_uri === sceneUri || (branchUri && l.from_uri === branchUri) || stepUris.has(l.from_uri) || rangeUris.has(l.from_uri)) {
-      let ld = {};
-      try { ld = JSON.parse(l.data); } catch { ld = {}; }
-      push(l.concept, 'link', l.author, l.time, ld.note ?? null);
-    }
-  }
+  for (const m of namedFor({ project, branch, scene: sceneId, steps, links })) if (!m.of || isOwner || reader.seen(m.of.project ?? project, m.of.class)) push(m.concept, m.source, m.by, m.at, m.note);
   return out;
 }
 
-function withMeasured(methods, found, lookupConcept) {
-  const by = new Map();
-  for (const t of found) { if (!by.has(t.concept)) by.set(t.concept, []); by.get(t.concept).push(t); }
-  const place = (t) => ({ ...(t.shots ? { shots: t.shots } : { shot: t.shot }), line: t.line, numbers: t.numbers });
-  const of = (id) => { const list = by.get(id); return { measured: !!list, ...(list ? { count: list.length, first: place(list[0]) } : {}) }; };
-  const said = new Set(methods.map((m) => m.concept));
+// What an agent says of a version's methods, with what is found in its shots (played.mjs): what cut0 found
+// there itself, and what the version's file calls them. measured: cut0 found it, how often, and the first place
+// with its sentence; false where only an agent says so. Those no agent said come after, in the order they are
+// told everywhere. A camera in a hand is said where cut0 found nothing else.
+function withMeasured(methods, found, lookupConcept, by) {
+  const sure = new Map();
+  for (const t of found) if (t.measured) sure.set(t.concept, [...(sure.get(t.concept) ?? []), t]);
+  if (sure.size > 1 && !methods.some((m) => m.concept === 'handheld')) sure.delete('handheld');
+  const place = (t) => ({ ...(t.to ? { shots: [t.shot.index, t.to.index] } : { shot: t.shot.index }), line: t.line, numbers: t.numbers });
+  const of = (id) => { const list = sure.get(id); return { measured: !!list, ...(list ? { count: list.length, first: place(list[0]) } : {}) }; };
+  const said = new Map(methods.map((m) => [m.concept, m]));
+  const more = new Map([...sure.keys()].map((id) => [id, { source: 'measured', by: { kind: 'cut0' }, at: null }]));
+  for (const t of found) if (!t.measured && !more.has(t.concept)) more.set(t.concept, { source: 'clip', ...by });
   return [
     ...methods.map((m) => ({ ...m, ...of(m.concept) })),
-    ...FOUND.filter((id) => by.has(id) && !said.has(id)).map((id) => {
+    ...[...more].filter(([id]) => !said.has(id)).sort(([a], [b]) => rankOf(a, sure.has(a) ? 0 : 1) - rankOf(b, sure.has(b) ? 0 : 1)).flatMap(([id, from]) => {
       const c = lookupConcept(id);
-      return { concept: c.id, label: c.label, plain: c.plain, definition: c.definition, scope_note: c.scope_note, uri: c.uri, source: 'measured', by: { kind: 'cut0' }, at: null, ...of(id) };
+      return c ? [{ concept: c.id, label: c.label, plain: c.plain, definition: c.definition, scope_note: c.scope_note, uri: c.uri, ...from, ...of(id) }] : [];
     }),
   ];
 }
@@ -465,7 +441,7 @@ function fnId(fn) {
   return String(id);
 }
 
-function buildExplainState(store, project, { version = null, compareTo = null, reader = OWNER_READER } = {}) {
+function buildExplainState(store, project, { version = null, compareTo = null, followed = null, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -574,6 +550,35 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       }
     }
   }
+
+  // What a part plays, with what is found in it, or null: the version asked for, else the part's own as the film
+  // has it, read as every view of its techniques reads it (played.mjs).
+  const newest = new Map(branches.map((b) => [b.scene ?? FILM, b.id]));
+  const stands = new Map(madeOf(film, (scene) => newest.get(scene)).map((x) => [x.scene, x]));
+  const one = versionRef && !/^sc\d+/.test(versionRef) ? versionRef : null;
+  const asMade = (id, branch) => { const x = one ? null : stands.get(id); return x && refOf(x, branch?.id) === x.ref ? x : null; };
+  const reads = new Map();
+  const readOf = (id, branch) => {
+    const ref = one ?? refOf(asMade(id, branch), branch?.id);
+    if (!reads.has(ref)) {
+      let read = null;
+      try { read = playedShots(store, project, ref, { followed }, reader); } catch (e) { if (!(e instanceof Refusal)) throw e; }
+      reads.set(ref, read);
+    }
+    return { ref, read: reads.get(ref) };
+  };
+  // The shots of a version that stand only in its file, as what a timeline plays: cut0 has no cut of it, where it
+  // lacks one of its clips.
+  const inFile = (id, branch, startAt) => {
+    const { ref, read } = branch ? readOf(id, branch) : {};
+    if (!read || !/^b\d+$/.test(ref)) return null;
+    const at = (x) => (typeof x === 'number' ? seconds(x) : null);
+    const items = read.shots.map((x) => {
+      const [from, to] = [at(x.film_in_s), at(x.film_out_s)];
+      return { kind: x.kind ?? 'clip', asset: x.clip ?? null, held: !!x.withheld, missing: !!x.missing, scene: id, sourceIn: at(x.source_in_s), sourceOut: at(x.source_out_s), at: from && from.add(startAt), end: to && to.add(startAt), duration: from && to ? to.sub(from) : null };
+    });
+    return { items, duration: at(read.duration_s) ?? ZERO };
+  };
 
   // Build ordered arc of parts.
   const madeLast = (node) => {
@@ -684,7 +689,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
     const startAt = focusSceneId ? ZERO : (node.film_in?.add(later) ?? cursor);
     const made = madeLast(node);
     const sceneBranches = branchesByScene.get(node.id) ?? [];
-    const pickedBranchId = node.pick?.version?.branch ?? null;
+    const pickedBranchId = node.pick?.version?.branch ?? node.chosen?.branch ?? null;
     const currentBranch = sceneBranches.find((b) => b.current) ?? null;
     const activeBranch = (focusBranch && focusBranch.scene === node.id ? focusBranch : null)
       ?? (pickedBranchId ? branchById.get(pickedBranchId) : null)
@@ -708,6 +713,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
     } else {
       expanded = { items: [], duration: made && activeBranch === made ? seconds(made.duration_s ?? 0) : ZERO };
     }
+    if (!expanded.items.length) { const own = inFile(node.id, activeVisible, startAt); if (own) expanded = { items: own.items, duration: expanded.duration.cmp(ZERO) ? expanded.duration : own.duration }; }
     if (made && activeBranch === made) later = later.add(expanded.duration.sub(node.length));
     const endAt = startAt.add(expanded.duration);
     cursor = endAt;
@@ -791,9 +797,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       const assetId = it.asset ?? it.libAsset ?? null;
       const sIn = it.sourceIn !== null && it.sourceIn !== undefined ? round6(it.sourceIn.toNumber()) : null;
       const sOut = it.sourceOut !== null && it.sourceOut !== undefined ? round6(it.sourceOut.toNumber()) : null;
-      const fIn = round6(it.at.toNumber());
-      const fOut = round6(it.end.toNumber());
-      const dur = round6(it.duration.toNumber());
+      const [fIn, fOut, dur] = [it.at, it.end, it.duration].map((x) => (x ? round6(x.toNumber()) : null));
 
       const clipEntry = {
         _raw: it,
@@ -826,7 +830,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         source_in_s: clipEntry.source_in_s,
         source_out_s: clipEntry.source_out_s,
         duration_s: dur,
-        ...(held ? { withheld: HELD.withheld } : {}),
+        ...(held ? { withheld: HELD.withheld } : it.missing ? { missing: true } : {}),
       });
     }
 
@@ -883,6 +887,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
 
   // Handle focus export on a project with no scenes yet: represent as one part if arc is empty.
   if (!arc.length && resolvedFocus) {
+    if (!resolvedFocus.items.length) resolvedFocus = { ...resolvedFocus, ...inFile(FILM, focusBranch, ZERO) };
     const activeItems = resolvedFocus.items.filter((it) => it.enabled !== false && it.kind !== 'transition' && it.kind !== 'gap');
     const partClips = [];
     for (let cIdx = 0; cIdx < activeItems.length; cIdx++) {
@@ -905,11 +910,11 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         part_index: cIdx,
         asset: held ? null : assetId,
         kind: it.kind ?? 'clip',
-        film_in_s: round6(it.at.toNumber()),
-        film_out_s: round6(it.end.toNumber()),
+        film_in_s: it.at ? round6(it.at.toNumber()) : null,
+        film_out_s: it.end ? round6(it.end.toNumber()) : null,
         source_in_s: held ? null : sIn,
         source_out_s: held ? null : sOut,
-        duration_s: round6(it.duration.toNumber()),
+        duration_s: it.duration ? round6(it.duration.toNumber()) : null,
         ...(held ? { withheld: HELD.withheld } : {}),
       };
       allClips.push(clipEntry);
@@ -917,7 +922,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         item: clipId, index: clipEntry.index, asset: clipEntry.asset, kind: clipEntry.kind,
         film_in_s: clipEntry.film_in_s, film_out_s: clipEntry.film_out_s,
         source_in_s: clipEntry.source_in_s, source_out_s: clipEntry.source_out_s, duration_s: clipEntry.duration_s,
-        ...(held ? { withheld: HELD.withheld } : {}),
+        ...(held ? { withheld: HELD.withheld } : it.missing ? { missing: true } : {}),
       });
     }
     const activeSteps = focusBranch ? (stepsByBranch.get(focusBranch.id) ?? []) : [];
@@ -1370,15 +1375,17 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       ?? null;
   };
 
-  const foundIn = (part) => {
-    const version = versionRef ?? (film.nodes.get(part.id)?.plays === 'pick' ? FILM : part._activeBranch?.id ?? FILM);
-    let read;
-    try { read = shotsOfVersion(store, project, version, { limit: 2000, techniques: true }, reader); } catch (e) { if (e instanceof Refusal) return []; throw e; }
-    const all = read.shots.filter((s) => version !== FILM || part.id === FILM || s.scene === part.id);
-    const here = new Set(all.map((s) => s.index));
-    return [...all.flatMap((s) => (s.techniques ?? []).map((t) => ({ ...t, shot: s.index - all[0].index + 1 }))), ...read.techniques.whole.filter((t) => t.shots.every((n) => here.has(n))).map((t) => ({ ...t, shots: t.shots.map((n) => n - all[0].index + 1) }))];
+  // The techniques found in what a part plays, beside those an agent says of it.
+  let techniquesOf = null;
+  const foundIn = (id, branch) => {
+    const { ref, read } = readOf(id, branch);
+    if (!read?.shots.length) return [];
+    techniquesOf ??= techniquesWith(store, projectClipProfiles(store, project, reader).clips);
+    const x = asMade(id, branch);
+    const state = x?.since && x.pinned && isOwner ? versionShotsOf(store).stateOf(x.pinned) : null;
+    return techniquesOf(read, { only: (s) => ref !== FILM || id === FILM || s.scene === id, words: state?.shots ?? null, branch: state ? null : branch });
   };
-  const publicArc = arc.map(({ _activeBranch, _critic, ...rest }) => ({ ...rest, methods: withMeasured(rest.methods, foundIn({ ...rest, _activeBranch }), lookupConcept) }));
+  const publicArc = arc.map(({ _activeBranch: b, _critic, ...rest }) => ({ ...rest, methods: withMeasured(rest.methods, foundIn(rest.id, b), lookupConcept, b ? { by: byOf(b.author), at: b.time } : { by: null, at: null }) }));
   const totalDuration = round6(arc.reduce((acc, p) => acc + p.duration_s, 0));
   const premise = resolveFilmPremise(store, project, { reader, byOf, sentence });
 
@@ -1422,7 +1429,7 @@ function getCachedExplain(store, project, opts) {
     : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${fnId(reader.shown)}|${heardKey()}`;
   // Which version was made last moves with the time of its file too, which the log does not have.
   const made = [...versionShotsOf(store).filmsOf(project).now.values()].map((x) => x.id).join();
-  const key = `${project}\0${made}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
+  const key = `${project}\0${opts.followed?.version?.() ?? ''}\0${made}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
   let entry = slot.entries.get(key);
   if (!entry) {
     entry = buildExplainState(store, project, opts);
@@ -1432,8 +1439,9 @@ function getCachedExplain(store, project, opts) {
   return entry;
 }
 
-export function explainFilm(store, project, { version = null, compareTo = null, clip = null, reader = OWNER_READER } = {}) {
-  const state = getCachedExplain(store, project, { version, compareTo, reader });
+// followed: the work folders (work-folders/follower.mjs story), whose versions' shots may stand in their files alone.
+export function explainFilm(store, project, { version = null, compareTo = null, clip = null, followed = null, reader = OWNER_READER } = {}) {
+  const state = getCachedExplain(store, project, { version, compareTo, followed, reader });
   if (clip !== null && clip !== undefined && String(clip).trim() !== '') {
     const hit = state.findClip(clip);
     if (!hit) {
@@ -1444,11 +1452,11 @@ export function explainFilm(store, project, { version = null, compareTo = null, 
   return state.base;
 }
 
-export function explainClip(store, project, { clip, version = null, reader = OWNER_READER } = {}) {
+export function explainClip(store, project, { clip, version = null, followed = null, reader = OWNER_READER } = {}) {
   if (clip === null || clip === undefined || String(clip).trim() === '') {
     throw new Refusal({ field: 'clip', fix: 'add clip: an item id, scene:index, 0-based clip index, or asset id from /api/board/explain.' });
   }
-  const state = getCachedExplain(store, project, { version, compareTo: null, reader });
+  const state = getCachedExplain(store, project, { version, compareTo: null, followed, reader });
   const hit = state.findClip(clip);
   if (!hit) {
     throw new Refusal({ field: 'clip', fix: `no placed clip ${JSON.stringify(clip)} in ${project}${version ? ` (${version})` : ''}.` }, 404);
@@ -1472,7 +1480,7 @@ export function explainClip(store, project, { clip, version = null, reader = OWN
   };
 }
 
-export function createExplain({ store }) {
+export function createExplain({ store, followed = null }) {
   return {
     route(p, q) {
       if (p !== '/api/board/explain' && p !== '/api/board/explain/clip') return undefined;
@@ -1482,10 +1490,10 @@ export function createExplain({ store }) {
       const version = q.get('version') || null;
       const clip = q.get('clip') || null;
       if (p === '/api/board/explain/clip') {
-        return explainClip(store, project, { clip, version, reader: OWNER_READER });
+        return explainClip(store, project, { clip, version, followed, reader: OWNER_READER });
       }
       const compareTo = q.get('compare_to') || null;
-      return explainFilm(store, project, { version, compareTo, clip, reader: OWNER_READER });
+      return explainFilm(store, project, { version, compareTo, clip, followed, reader: OWNER_READER });
     },
   };
 }
