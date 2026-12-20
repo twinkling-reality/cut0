@@ -261,7 +261,10 @@ test('ten shots, one of them not in cut0: of a rule of each kind it is said in h
     for (const [m] of rules) for (const [id, broke, read] of seen[m]) assert.deepEqual([broke, read], [false, id === lacking ? partOf(m) ?? undefined : undefined], `${m} ${id}`);
     assert.ok(rules.every(([m]) => seen[m].some(([id]) => id === lacking)));
     const history = (await board(`/api/board/learning?project=${P}`)).rules;
-    for (const r of history) for (const x of r.parts.flatMap((y) => y.points ?? [])) assert.equal(x.breaks ?? 0, 0);
+    assert.equal(history.length, rules.length);
+    const past = JSON.stringify(await asked(`cut0://learning/${P}?rule=${checks['scenery.reveal'].id}`));
+    assert.match(past, new RegExp(`none, 1 of 10 shots not read in ${lacking}`));
+    assert.match(past, new RegExp(`none in ${whole}`));
 
     // The whole film, with the parts he picked: what they are together, the one that cut0 has no cut of among them.
     for (const v of [lacking, whole]) {

@@ -100,13 +100,13 @@ function createRuleHistory({ store }) {
       if (!seen(r.at.class)) { left(); continue; }
       const breaks = mine.reduce((n, x) => n + x.breaks, 0);
       if (!breaks && mine.some(notMeasured)) continue;
-      const left = breaks ? null : leastRead(mine);
+      const least = breaks ? null : leastRead(mine);
       if (!parts.has(r.at.part)) parts.set(r.at.part, { part: r.at.part, part_name: r.at.part_name !== null && !seen(r.at.name_class) ? PRIVATE : r.at.part_name, by: new Map() });
       const { by } = parts.get(r.at.part);
       if (!by.has(r.version)) by.set(r.version, []);
       // A state written again when another rule was taken broke this one no differently.
       if (by.get(r.version).some((s) => s.state === r.state)) continue;
-      by.get(r.version).push({ version: r.version, label: r.at.label, measured_at: r.time, breaks, shots: new Set(mine.flatMap((x) => x.shots ?? [])).size, of: r.data.shots ?? null, ...(left && inPart(left) ? { read: { of: left.of, unmeasured: left.unmeasured, ...(left.cuts ? { cuts: true } : {}) } } : {}), state: r.state });
+      by.get(r.version).push({ version: r.version, label: r.at.label, measured_at: r.time, breaks, shots: new Set(mine.flatMap((x) => x.shots ?? [])).size, of: r.data.shots ?? null, ...(least && inPart(least) ? { read: { of: least.of, unmeasured: least.unmeasured, ...(least.cuts ? { cuts: true } : {}) } } : {}), state: r.state });
     }
     return [...parts.values()].map(({ part, part_name, by }) => {
       const list = [...by].map(([version, states]) => asItPlays(project, version, states));
