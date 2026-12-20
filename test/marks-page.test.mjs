@@ -53,8 +53,9 @@ test('two cards hold all he said; the line over the films has names at its ends 
     await press('.mk-card[data-id=turned-down]');
     await wait(READY);
     assert.equal(await ev(SAYS), 'None of the 5 in any film since v8b');
-    // His own words stand in quotation marks, what his agent noted of them does not.
-    assert.deepEqual(await ev("return [...document.querySelectorAll('.mk-said')].map((e) => [getComputedStyle(e, '::before').content, getComputedStyle(e, '::after').content].every((c) => c !== 'none'));"), [true, true, true, true, false]);
+    // Under each picture what it shows, never his own words (test/waiting-1.test.mjs).
+    const row = await ev("return document.querySelector('.mk-row').innerText;");
+    assert.ok(learned.marks.lists[1].moments.every((m) => !row.includes(m.words)), row);
     await pause(300);
     await shot('marks-turned-down');
     await press(on('v8,'));

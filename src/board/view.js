@@ -58,6 +58,18 @@ export function become(o, n) {
   return o;
 }
 
+// Words in `el` longer than `lines` of its lines, cut after the last whole word that leaves room for the three dots.
+export function toLines(el, lines) {
+  const words = [...el.childNodes].findLast((x) => x.nodeType === 3 && x.data.trim());
+  const most = lines * parseFloat(getComputedStyle(el).lineHeight) + 1;
+  if (!words || el.scrollHeight <= most) return;
+  const all = words.data.split(/(?<=\s)/);
+  let [lo, hi] = [0, all.length - 1];
+  const at = (k) => { words.data = `${all.slice(0, k).join('').replace(/[\s,;:.]+$/, '')}\u2026`; return el.scrollHeight <= most; };
+  while (lo < hi) { const k = Math.ceil((lo + hi) / 2); if (at(k)) lo = k; else hi = k - 1; }
+  at(lo);
+}
+
 // A model as a film person says it: "claude-opus-4-5-20251101" as Opus 4.5; any other as given.
 export const modelName = (m) => {
   if (typeof m !== 'string' || !m.trim()) return null;

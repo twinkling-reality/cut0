@@ -22,6 +22,8 @@
 .mk-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 8px 6px 0; overflow-wrap: anywhere; }
 .mk-said.quoted::before { content: '\201c'; }
 .mk-said.quoted::after { content: '\201d'; }
+/* What the moment shows, as the Shots page names a shot: two lines kept for it, so a name that comes later moves nothing. */
+.mk-what { display: block; height: calc(2 * var(--text-line)); margin: 8px 6px 0; overflow: hidden; overflow-wrap: anywhere; text-align: left; }
 /* The technique's name, where cut0 knows one at this moment. */
 .mk-term { align-self: flex-start; max-width: calc(100% - 24px); margin: 2px 12px 0; padding: 0; border: 0; background: none; color: var(--film-line); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
 .mk-term:hover { text-decoration: underline; text-underline-offset: 3px; }

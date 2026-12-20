@@ -7,11 +7,15 @@
 // alone in the row. One press makes them his for this film, and his agents are told from then on.
 // One that a whole film had and the next has not opens in their place: what stood there and what stands there now
 // (instead.js). Any other plays where its picture stands.
+// Under a moment's picture stands its name, never his words: as the Shots page names a shot, what the shot it stands
+// in now shows (the what of /api/board/shots, read once a version after the cards stand), else its clip's name.
 //
 // Reads /api/board/marks; his press is `marks_keep`. Nothing is counted but what happened: no share, no praise.
-import { h } from './view.js';
+import { h, toLines } from './view.js';
 import { MOVE, SPRING, calmNow } from './motion.js';
 import { clipsById } from './clips.js';
+import { nameOf } from './clip-name.js';
+import { said } from './shot-at.js';
 import { clipAsk, stillsKeeper } from './grid.js';
 import { createInstead } from './instead.js';
 
@@ -53,7 +57,7 @@ function breakAt(all, i) {
 
 export function createMarks({ api, project, changed, button, techniqueAt, openTechnique }) {
   // `at`: for each of the two, the version whose break is pressed and the moment last in hand.
-  const M = { lists: [], at: new Map(), parts: null, play: null, urls: new Map(), keeper: stillsKeeper(api, () => changed()), busy: false, line: null, way: null, from: null, ended: false };
+  const M = { lists: [], at: new Map(), parts: null, play: null, urls: new Map(), names: new Map(), whats: new Map(), keeper: stillsKeeper(api, () => changed()), busy: false, line: null, way: null, from: null, ended: false };
   const of = (way) => M.lists.find((l) => l.way === way) ?? null;
   const own = (way) => { if (!M.at.has(way)) M.at.set(way, { broke: null, m: null, open: null }); return M.at.get(way); };
   // The moment that is open, and those that can be: of the break pressed, else all.
@@ -70,14 +74,30 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     if (M.ended || !Array.isArray(r?.lists)) return;
     M.lists = r.lists.filter((l) => WORDS[l.way] && list(l.moments).length);
     need(M.lists.flatMap((l) => l.moments.map((m) => m.clip)));
+    whats(M.lists.flatMap((l) => l.moments.map((m) => m.now?.version)));
   }
-  // Where the files of clips are, asked once for each.
+  // Where the files of clips are and what the clips are called, asked once for each.
   function need(ids) {
     const clips = ids.filter((id) => id && !M.urls.has(id));
     if (!clips.length) return;
     for (const id of clips) M.urls.set(id, undefined);
-    clipsById(api, project, clips, 'url').then((found) => { for (const id of clips) M.urls.set(id, found.get(id)?.url ?? null); if (!M.ended) changed(); }, () => {});
+    clipsById(api, project, clips, 'url,label,label_source,file_name,name').then((found) => {
+      for (const id of clips) { M.urls.set(id, found.get(id)?.url ?? null); if (found.has(id)) M.names.set(id, nameOf(found.get(id))); }
+      if (!M.ended) changed();
+    }, () => {});
   }
+  // What each shot of the versions the moments stand in now shows, by its number: a read for each version, once.
+  function whats(versions) {
+    for (const v of new Set(versions)) {
+      if (typeof v !== 'string' || !v || M.whats.has(v)) continue;
+      M.whats.set(v, null);
+      api.read(`/api/board/shots?${new URLSearchParams({ project, version: v, limit: '2000' })}`).then((r) => {
+        M.whats.set(v, new Map(list(r?.shots).filter((s) => typeof s?.index === 'number').map((s) => [s.index, said(s.what)])));
+        if (!M.ended) changed();
+      }, () => {});
+    }
+  }
+  const nameOfMoment = (m) => M.whats.get(m.now?.version)?.get(m.now?.shot) ?? (m.clip ? M.names.get(m.clip) : null) ?? '';
 
   // ---------- pictures ----------
 
@@ -219,11 +239,12 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   function momentEl(way, m) {
     const pic = h('span', { class: 'ln-pic' });
     const now = () => of(way)?.moments.find((x) => x.id === m.id) ?? m;
-    const go = button({ class: 'ln-play mk-play', onclick: () => play(of(way), now()) }, pic, m.clip ? null : h('span', { class: 'mk-none', text: m.media ?? '' }), m.words ? h('span', { class: `mk-said${m.quoted ? ' quoted' : ''}`, text: m.words }) : null);
+    const what = h('span', { class: 'mk-what' });
+    const go = button({ class: 'ln-play mk-play', onclick: () => play(of(way), now()) }, pic, m.clip ? null : h('span', { class: 'mk-none', text: m.media ?? '' }), what);
     const stands = h('span', { class: 'mk-stands' });
     const term = button({ class: 'mk-term', hidden: true, onclick: () => { const t = m.clip && techniqueAt(m.clip, m.from_s, m.to_s); if (t) openTechnique(t); } });
     const one = m.clip ? button({ class: 'mk-keep', onclick: () => keep(way, [m.id], !now().kept) }) : null;
-    return { el: h('div', { class: 'mk-moment', 'data-id': m.id }, go, term, h('span', { class: 'mk-foot' }, stands, h('i', { class: 'ln-tick' }), h('span', { class: 'mk-when', text: dayWords(m.seen) }), one)), pic, stands, one, term };
+    return { el: h('div', { class: 'mk-moment', 'data-id': m.id }, go, term, h('span', { class: 'mk-foot' }, stands, h('i', { class: 'ln-tick' }), h('span', { class: 'mk-when', text: dayWords(m.seen) }), one)), pic, what, stands, one, term };
   }
   const builtOf = (l) => `${l.way} ${l.moments.map((m) => m.id).join(' ')}`;
   function build(box, l) {
@@ -266,6 +287,14 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
       p.el.style.width = `${cw}px`;
       p.pic.style.height = `${Math.round(((cw - 2 * IN) * 9) / 16)}px`;
       show(p.pic, stillOf(m, 'row'));
+      // Two lines at most, cut after a whole word; measured again only when the name or the width changes.
+      const name = nameOfMoment(m);
+      if (p.what.dataset.name !== name || p.what.dataset.w !== String(cw)) {
+        p.what.dataset.name = name;
+        p.what.textContent = name;
+        toLines(p.what, 2);
+        p.what.dataset.w = p.what.clientWidth ? String(cw) : '';
+      }
       const t = m.clip ? techniqueAt(m.clip, m.from_s, m.to_s) : null;
       p.term.hidden = !t;
       p.term.textContent = t?.name ?? '';
