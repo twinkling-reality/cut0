@@ -64,7 +64,7 @@ export const BOUND = Object.freeze({
     'POST /api/tools/<tool>': 'tool', 'GET /api/read': 'uri', 'POST /mcp': 'mcp', 'GET /api/status': 'own',
     'POST /api/tokens': 'refused', 'POST /api/tokens/revoke': 'refused', 'POST /api/tokens/keep': 'refused', 'GET /api/setup': 'refused', 'POST /api/setup': 'refused', 'POST /api/import/board': 'refused', 'POST /api/import/fcp': 'refused',
     'GET /api/import/fcp/watch': 'refused', 'POST /api/import/fcp/watch': 'refused', 'POST /api/backup': 'refused',
-    'POST /api/session': 'session', 'GET /api/session/status': 'session', 'POST /api/session/passkey/begin': 'session', 'POST /api/session/passkey/finish': 'session', 'POST /api/session/logout': 'session',
+    'POST /api/session': 'session', 'POST /api/session/ask': 'session', 'POST /api/session/ask/wait': 'session', 'GET /api/session/status': 'session', 'POST /api/session/passkey/begin': 'session', 'POST /api/session/passkey/finish': 'session', 'POST /api/session/logout': 'session',
     'GET /api/owner/*': 'session', 'POST /api/owner/*': 'session', 'GET /api/board/*': 'session', 'POST /api/board/*': 'session',
     'GET /media/*': 'session',
     // What a chat shows the person (chat-view.mjs): a ticket made for one showing, then a pass; no token is taken.
