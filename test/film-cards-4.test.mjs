@@ -47,6 +47,9 @@ test('where Final Cut still plays an older cut, a part is the version in the fil
     s = await see();
     assert.match(s.small, /^In the film now, v2, .*5 shots$/);
     assert.deepEqual([s.cards[0][1], pictures(s)], ['In the film now, v2', ['net', 'boat', 'rope']]);
+    // The technique cut0 found in it, not one of the older cut.
+    s = await until('its technique', (x) => x.rows.some(([k]) => k === 'Technique'), 15000);
+    assert.match(s.rows.find(([k]) => k === 'Technique')[1], /\bHold\b/i);
     await p.press('.film-known .act[data-command="play"]');
     s = await until('it plays', (x) => x.plays);
     assert.deepEqual(s.plays, ['net', 10]);

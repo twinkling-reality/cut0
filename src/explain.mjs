@@ -10,7 +10,7 @@
 //   GET /api/board/explain?project=<id>[&version=<ref>][&compare_to=<ref>][&clip=<item>]
 //   GET /api/board/explain/clip?project=<id>&clip=<item>[&version=<ref>]
 //   read("cut0://explain/<project>[/<version>][?compare_to=<ref>&clip=<item>]")
-import { readRangeUri } from './time.mjs';
+import { readRangeUri, seconds } from './time.mjs';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { OWNER } from './store.mjs';
@@ -25,7 +25,7 @@ import { createProjectContext, filmForReader, resolveRef, expandSegments, compar
 import { reviewVersion } from './critic.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { recordUnderHold } from './holds.mjs';
-import { sinceFor } from './version-shots.mjs';
+import { sinceFor, versionShotsOf } from './version-shots.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { forgettable } from './newest.mjs';
 import { conceptLookup } from './technique-names.mjs';
@@ -95,10 +95,11 @@ function canSeeClaim(reader, project, c) {
   return c.class !== 'N' && !!reader.seen?.(project, c.class);
 }
 
-function playableLeaves(top) {
+// `madeLast`: the version a part has since it was made after what plays there (scene-tree.mjs filmOf: made), or null.
+function playableLeaves(top, madeLast) {
   const out = [];
   const walk = (n) => {
-    if (n.plays === 'pick') { out.push(n); return; }
+    if (n.plays === 'pick' || (madeLast(n) && !(n.beside && n !== top))) { out.push(n); return; }
     if (n.children.length) { for (const c of n.children) walk(c); return; }
     if (n.segs.length) out.push(n);
   };
@@ -575,10 +576,13 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
   }
 
   // Build ordered arc of parts.
-  const leaves = focusSceneId && film.nodes.has(focusSceneId)
-    ? playableLeaves(film.nodes.get(focusSceneId))
-    : playableLeaves(film.root);
-  const topParts = leaves.length
+  const madeLast = (node) => {
+    const b = node.made ? branchById.get(node.made.branch) : null;
+    return b && (isOwner || reader.seen(project, b.class)) ? b : null;
+  };
+  const leaves = playableLeaves(focusSceneId && film.nodes.has(focusSceneId) ? film.nodes.get(focusSceneId) : film.root, madeLast);
+  // Where the film itself plays nothing yet, every part of it.
+  const topParts = leaves.some((n) => n.segs.length)
     ? leaves
     : (focusSceneId && film.nodes.has(focusSceneId) ? [film.nodes.get(focusSceneId)] : film.root.children);
   const visibleParts = scope ? topParts.filter((n) => n.id === FILM || scope.scenes.has(n.id)) : topParts;
@@ -670,17 +674,21 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
 
   const opsCounter = { count: 0 };
   let cursor = ZERO;
+  // How much later the parts after it start, for a version that is longer than the older cut it stands for.
+  let later = ZERO;
   const arc = [];
   const allClips = [];
 
   for (let idx = 0; idx < visibleParts.length; idx++) {
     const node = visibleParts[idx];
-    const startAt = focusSceneId ? ZERO : (node.film_in ?? cursor);
+    const startAt = focusSceneId ? ZERO : (node.film_in?.add(later) ?? cursor);
+    const made = madeLast(node);
     const sceneBranches = branchesByScene.get(node.id) ?? [];
     const pickedBranchId = node.pick?.version?.branch ?? null;
     const currentBranch = sceneBranches.find((b) => b.current) ?? null;
     const activeBranch = (focusBranch && focusBranch.scene === node.id ? focusBranch : null)
       ?? (pickedBranchId ? branchById.get(pickedBranchId) : null)
+      ?? made
       ?? currentBranch
       ?? sceneBranches.at(-1)
       ?? null;
@@ -689,7 +697,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
     let expanded;
     if (resolvedFocus && (!focusSceneId || focusSceneId === node.id)) {
       expanded = { items: resolvedFocus.items, duration: resolvedFocus.duration };
-    } else if (node.segs.length) {
+    } else if (node.segs.length && !(made && activeBranch === made)) {
       expanded = expandSegments(ctx, film, node.segs, { startAt, scene: node.id, opsCounter });
     } else if (activeVisible?.ranges?.length) {
       const resolvedB = resolveRef(ctx, film, activeVisible.id, 'version', { scope });
@@ -698,8 +706,9 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
         duration: resolvedB.duration,
       };
     } else {
-      expanded = { items: [], duration: ZERO };
+      expanded = { items: [], duration: made && activeBranch === made ? seconds(made.duration_s ?? 0) : ZERO };
     }
+    if (made && activeBranch === made) later = later.add(expanded.duration.sub(node.length));
     const endAt = startAt.add(expanded.duration);
     cursor = endAt;
 
@@ -1128,7 +1137,10 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       if (!active) continue;
       let priorBr = active.parent ? branchById.get(active.parent) : null;
       if (!priorBr) {
-        const earlier = (branchesByScene.get(part.id) ?? []).filter((b) => b.id !== active.id && b.event < active.event);
+        const all = branchesByScene.get(part.id) ?? [];
+        // Of one made after the cut the film itself plays: the version before it, which that cut is not.
+        const earlier = active === madeLast(film.nodes.get(part.id)) ? all.slice(0, all.indexOf(active)).filter((b) => b.current !== true && b.state !== 'superseded')
+          : all.filter((b) => b.id !== active.id && b.event < active.event);
         if (earlier.length) priorBr = earlier.at(-1);
       }
       if (!priorBr || (!isOwner && !reader.seen(project, priorBr.class))) continue;
@@ -1408,7 +1420,9 @@ function getCachedExplain(store, project, opts) {
   const visKey = reader.owner
     ? 'O'
     : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${fnId(reader.shown)}|${heardKey()}`;
-  const key = `${project}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
+  // Which version was made last moves with the time of its file too, which the log does not have.
+  const made = [...versionShotsOf(store).filmsOf(project).now.values()].map((x) => x.id).join();
+  const key = `${project}\0${made}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
   let entry = slot.entries.get(key);
   if (!entry) {
     entry = buildExplainState(store, project, opts);
