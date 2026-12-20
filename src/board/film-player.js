@@ -14,7 +14,8 @@ export function playerAt(box, a) {
   return { x: box.x + (box.w - w) / 2, y: box.y, w, h: ph + PLAYER.strip + PLAYER.foot, pw: ph * a, ph };
 }
 
-// `play`: app.js st.chap.play ({ key, el, paused }), null when nothing does; `el` null while what plays is being made.
+// `play`: app.js st.chap.play ({ key, el, paused, next }), null when nothing does; `el` null while what plays is being
+// made, `next` the movie of the part after it in the film.
 // `words`: { part, does, end }. `film`: while the whole film plays, where this part begins in it, its length, and `go`
 // to a place in it; the foot is then the film's. `from`: the card it grows out of, in the window; `still`: the picture
 // that stands until the film does.
@@ -33,11 +34,13 @@ export function drawPlayer(top, play, { box, shape, words, film = null, from, st
   Object.assign(el.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` });
   Object.assign(picture.style, { left: `${PLAYER.inset}px`, top: `${PLAYER.strip}px`, width: `${at.pw}px`, height: `${at.ph}px`, backgroundImage: still ? `url("${still}")` : '' });
   fill(strip, [h('span', { class: 'player-part', text: words.part }), h('span', { class: 'player-does', text: words.does ?? '' }), h('span', { class: 'card-end', text: words.end ?? '' })]);
-  if (!video) picture.replaceChildren();
-  else if (video.parentNode !== picture) {
-    picture.replaceChildren(video);
+  // The next part's movie, while the film plays, stands under this one with its first picture ready.
+  const kids = [video, play.next].filter(Boolean);
+  if (kids.length !== picture.children.length || kids.some((k, i) => picture.children[i] !== k)) {
+    const put = !!video && video.parentNode !== picture;
+    picture.replaceChildren(...kids);
     // Put into the page it stops of itself; it goes on unless he stopped it.
-    if (!play.paused) video.play().catch(() => {});
+    if (put && !play.paused) video.play().catch(() => {});
   }
   picture.onclick = () => press('play');
   const [now, line, long] = foot.children;

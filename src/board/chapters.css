@@ -78,6 +78,7 @@
 .chapters .player-does { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
 .chapters .player-picture { position: absolute; overflow: hidden; border-radius: 10px; background: var(--chapter-empty) center / cover; cursor: pointer; }
 .chapters .player-picture > video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chapters .player-picture > video + video { position: absolute; inset: 0; z-index: -1; }
 .chapters .player-foot { position: absolute; left: 18px; right: 18px; bottom: 0; height: 36px; display: flex; align-items: center; gap: var(--gap); font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .chapters .player-line { flex: 1; height: 20px; padding: 8.5px 0; border: 0; background: var(--hair) content-box; cursor: pointer; }
 .chapters .player-line:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }

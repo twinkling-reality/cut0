@@ -887,6 +887,8 @@ function filmNext() {
   const x = list.slice(list.findIndex((y) => y.id === f.id) + 1).find((y) => y.preview);
   if (!x || !ready(x.preview) || f.next?.id === x.id) return;
   f.next = { id: x.id, el: movieOf(x.preview) };
+  st.chap.play.next = f.next.el;
+  draw();
 }
 // A place in the whole film, as a press on the player's line gives it.
 on.filmAt = (s) => {
