@@ -38,7 +38,7 @@ async function madeFilm(name) {
 const open = (chrome, d, size = [1380, 800]) => openPage(chrome, d.bootstrap, { width: size[0], height: size[1], hash: '', pictures: false, shots: process.env.CUT0_NEXT_SHOTS ?? null });
 const corner = (p, label) => p.wait(`return (document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null) === ${JSON.stringify(label)}`);
 // What the card of the version in hand says waits there.
-const LINES = "const k = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none')?.dataset.key; return document.querySelector('.card.version[data-key=\"' + k + '\"] .card-end.waits')?.textContent ?? null";
+const LINES = "const k = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none')?.dataset.key; return document.querySelector('.card[data-key=\"' + k + '\"] .card-end.waits')?.textContent ?? null";
 
 test('by the keys: after a question, what the new version lost, then what it changed, each in one press', { skip, timeout: 180000 }, async () => {
   const f = await madeFilm('next-broke');

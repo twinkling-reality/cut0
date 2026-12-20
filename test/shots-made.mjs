@@ -856,7 +856,7 @@ export async function openPage(chrome, url, { width, height }, SHOTS = null) {
   const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
   const wait = async (js, ms = 15000) => {
     for (let i = 0; i < ms / 100; i++) { const v = await ev(js).catch(() => null); if (v) return v; await pause(100); }
-    throw new Error(`timed out waiting for: ${js}; the page: ${errors.join(' | ')}`);
+    throw new Error(`timed out waiting for: ${js}; the page: ${errors.join(' | ')} ${(await ev("return document.body.innerText").catch(() => null) ?? '').replace(/\s+/g, ' ').slice(0, 900)}`);
   };
   const key = async (k, settle = 120) => {
     const [kk, vk, code] = KEYS[k];

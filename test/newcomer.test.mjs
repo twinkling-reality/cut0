@@ -205,8 +205,11 @@ test('the version he picks in the example stays, with its file and how it gets i
     await p.key('j', 800);
     assert.match((await seen()).all, /Compare two split-edit cuts on the turn\s/);
     await p.key('1', 500);
-    await p.wait("return /J-cut lead/.test(document.querySelector('.film-known .facts-head')?.textContent ?? '')");
+    await p.wait("return /^You, now.*J-cut lead$/.test(document.querySelector('.film-known')?.innerText.replace(/\\s+/g, ' ').trim() ?? '')");
     assert.equal((await seen()).versions.some((v) => /L-cut carry/.test(v)), false, 'the one he did not pick is gone, as before');
+    const at = await p.ev("return [...document.querySelectorAll('.card.version')].find((x) => x.textContent.includes('J-cut lead'))?.dataset.key");
+    await p.press(`.card.version[data-key="${at}"]`, 500);
+    assert.match((await seen()).known, /Picked, for Final Cut Pro, J-cut lead/);
     const { uses, all } = await seen();
     assert.equal(uses, false);
     const file = await p.ev("const a = document.querySelector('.film-known a.act'); const r = await fetch(a.href); return [r.status, (await r.text()).slice(0, 400)];");

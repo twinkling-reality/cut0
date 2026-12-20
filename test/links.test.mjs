@@ -167,7 +167,7 @@ test('the page opens on what the address names, the newer one a press away, gone
 
     // Picked while its clips are still being read in: his pick, and in the film by itself once they are.
     const movie = (await makeMedia(tmpDir('links-movie'), ['clip30.mp4']))['clip30.mp4'];
-    for (const n of ['evening-v1', 'evening-v2']) {
+    for (const n of ['evening-v1', 'evening-v2', 'evening-v3']) {
       fs.copyFileSync(movie, path.join(f.work, `${n}-preview.mp4`));
       await f.save(n, f.cut(['tide', 0, 3]));
       await waitFor(async () => { await f.look(); return f.d.store.getBranch(f.branch(n)).state === 'done'; }, { timeoutMs: 20000 });
@@ -178,13 +178,13 @@ test('the page opens on what the address names, the newer one a press away, gone
     const plays = () => ev("const e = document.querySelector('.film-player video'); return e && !e.paused ? e.dataset.preview : null");
     await key(' ', 'Space');
     const first = await waitFor(plays, { timeoutMs: 15000 });
-    await key('ArrowRight');
+    await key('ArrowLeft');
     await waitFor(async () => { const now = await plays(); return now && now !== first; }, { timeoutMs: 15000 });
     assert.equal((await ev(SEEN)).chosen, 'v2');
-    await key('ArrowLeft');
+    await key('ArrowRight');
     await waitFor(async () => await plays() === first, { timeoutMs: 15000 });
     // With nothing to go to, it ends what plays.
-    await key('ArrowLeft');
+    await key('ArrowRight');
     assert.equal(await ev("return document.querySelector('.film-player video')"), null);
     await key('u', 'KeyU');
     await until('his pick', (s) => !s.use);

@@ -774,7 +774,7 @@ function chapterDo(id) {
   if (id === 'shots') {
     // At rest Return opens the part the keys are on.
     if (!st.chap.open && ch.part) { openPart(true); return; }
-    if (shown.has('shots')) goView('shots', !ch.version.now && (ch.down || !inFilm(ch.part.node)) ? { version: ch.version.branch } : { part: ch.part.id });
+    if (shown.has('shots')) goView('shots', ch.version && !ch.version.now && (ch.down || !inFilm(ch.part.node)) ? { version: ch.version.branch } : { part: ch.part.id });
     else if (ch.down && !st.ask.on) root.querySelector('.film-known a.act')?.click();
     return;
   }

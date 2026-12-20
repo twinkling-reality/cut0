@@ -282,7 +282,7 @@ export function actsOf(st, ch) {
   return [
     ch?.canUse && { id: 'use', label: 'Use this version' },
     ch?.playable && { id: 'play', label: making ? 'Plays once it is made' : 'Play' },
-    ch?.version && (ch.part && inFilm(ch.part.node) && (!ch.down || ch.inRow) ? st.project : shotsAsk(st, ch)) && { id: 'shots', label: 'Shots' },
+    (ch?.part && inFilm(ch.part.node) && (!ch.down || ch.inRow) ? st.project : (ch?.down || ch?.version?.state !== 'not built') && shotsAsk(st, ch)) && { id: 'shots', label: 'Shots' },
   ].filter(Boolean);
 }
 function commandsOf(st, ch, long) {
@@ -757,7 +757,7 @@ function factsOf(st, ch, on) {
   ].filter(([, t]) => t);
   return [
     st.said ? h('p', { class: 'facts-said', text: st.said }) : null,
-    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: does }), h('p', { class: 'facts-small', text: [own ? (inFilm(node) ? 'In the film now' : node.told === 'newest' ? 'Newest' : null) : v.films?.length ? 'Was in the film' : inFilm(node) ? 'Not in the film' : null, number, day, shots > 0 ? `${shots} ${shots === 1 ? 'shot' : 'shots'}` : null].filter(Boolean).join(', ') })),
+    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: does }), h('p', { class: 'facts-small', text: [own ? (inFilm(node) ? 'In the film now' : node.told === 'newest' ? 'Newest' : null) : v.run && v.status === 'picked' ? 'Picked, for Final Cut Pro' : v.films?.length ? 'Was in the film' : inFilm(node) ? 'Not in the film' : null, number, day, shots > 0 ? `${shots} ${shots === 1 ? 'shot' : 'shots'}` : null].filter(Boolean).join(', ') })),
     rows.length ? h('dl', { class: 'facts-rows' }, ...rows.map(([k, t]) => h('div', { 'data-row': k }, h('dt', { text: k }), h('dd', typeof t === 'string' ? { text: t } : {}, ...(typeof t === 'string' ? [] : [t].flat()))))) : null,
     actsRow(st, ch, on, v.file),
   ];
