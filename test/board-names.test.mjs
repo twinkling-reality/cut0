@@ -12,7 +12,7 @@ const BOARD = path.join(ROOT, 'src', 'board');
 // What the language has, and what the board takes from the browser. A new one is added here by hand: a name
 // the window also has by accident (name, event, status, top) is then still told.
 const KNOWN = new Set([...vm.runInNewContext('Object.getOwnPropertyNames(globalThis)'), ...`
-  AbortController AbortSignal CSS Element HTMLInputElement HTMLTextAreaElement HTMLVideoElement NodeFilter PublicKeyCredential
+  AbortController AbortSignal CSS Element HTMLInputElement HTMLTextAreaElement HTMLVideoElement Node NodeFilter PublicKeyCredential
   TextDecoderStream URL URLSearchParams addEventListener cancelAnimationFrame clearInterval clearTimeout document fetch
   getComputedStyle history innerHeight innerWidth localStorage location matchMedia navigator performance queueMicrotask removeEventListener
   requestAnimationFrame sessionStorage setInterval setTimeout structuredClone`.trim().split(/\s+/)]);
