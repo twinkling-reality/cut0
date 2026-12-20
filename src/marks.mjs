@@ -27,6 +27,7 @@ import { keepsOf } from './keeps.mjs';
 import { keptEvents } from './newest.mjs';
 import { round6 } from './records.mjs';
 import { saidWhen, versionShotsOf } from './version-shots.mjs';
+import { saysVersion } from './work-folders/edit-names.mjs';
 import { WAYS, wordsOfBoth } from './work-folders/moment-lists.mjs';
 
 export const OUT = 'marks';
@@ -106,6 +107,10 @@ export function alongTheLine(way, moments, points) {
   // said: how many are right in every version made after the list had them.
   return { versions, held_since: since[0]?.id ?? null, held: since.length ? moments.filter((m) => right(m, run)).length : 0, said: moments.filter((m) => right(m, points.filter((p) => after(p, m)))).length };
 }
+
+// A part and its version in one name: "Day A v3". A version called in words is set off from its part, so that the
+// two do not run into one another: "Day A, Slower crossing".
+const nameOf = (part, version) => `${part}${saysVersion(version) || /^(?:\d\S*|\p{L})$/u.test(version) ? '' : ','} ${version}`;
 
 // The names the line gives its versions: "The film v3" is v3, where all of them are called so and each once.
 function namesOf(versions) {
@@ -247,7 +252,7 @@ function createMarks({ store }) {
       const { parts } = plays.filmAt(project, { at });
       // One that is in no film (a try, one that was replaced) changes nothing on the line.
       if (parts.get(v.scene)?.branch !== v.branch) continue;
-      out.push({ id: v.branch, label: `${v.scene_name ?? v.part} ${v.version}`, at, film: false, parts: new Map([...parts].map(([part, x]) => [part, x.branch])) });
+      out.push({ id: v.branch, label: nameOf(v.scene_name ?? v.part, v.version), at, film: false, parts: new Map([...parts].map(([part, x]) => [part, x.branch])) });
     }
     return out;
   }

@@ -220,6 +220,20 @@ test('where a folder holds only versions of parts, the line is the film as it st
   assert.deepEqual(liked.moments.map((m) => [m.now.part, m.now.shot]), [['Day A', 1], ['Intro', 2]]);
 });
 
+test('a version that is called in words is set off from its part, and one with a number is not', async (t) => {
+  const f = await film(t, 'words', { films: [], liked: null, turned: null, follow: false });
+  ok(await ownerPost(f.d, 'scene', { project: 'film', action: 'add', name: 'Day A' }));
+  const [SEA, BOAT] = [['sea.mp4', 1, 3, 'water'], ['boat.mov', 4.5, 6, 'it leaves']];
+  partOf(f, 'v1', [SEA, BOAT], 600);
+  f.save('LIKED.tsv', listOf([['boat.mov', 4.6, 5.9, 'keep the boat']]), 500);
+  partOf(f, 'Slower crossing', [SEA], 400);
+  partOf(f, 'v3 again', [BOAT, SEA], 200);
+  await f.follow();
+  const { liked } = await f.marks();
+  assert.deepEqual(liked.versions.map((v) => v.label), ['Day A v1', 'Day A, Slower crossing', 'Day A v3 again']);
+  assert.equal(liked.line, 'Day A, Slower crossing lost 1, back in Day A v3 again');
+});
+
 test('a moment of a clip cut0 does not have is still read by its name, and cannot be kept; one press leaves it out', async (t) => {
   const f = await film(t, 'unknown', { films: FILMS.slice(0, 2), liked: [...LIKED.slice(0, 2), ['lost-card.mp4', 2, 4, 'where is that one']], turned: null });
   const { liked } = await f.marks();
