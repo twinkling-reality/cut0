@@ -10,6 +10,7 @@ import { launchChrome, CHROME } from './cdp.mjs';
 import { makeMedia, ownerPost, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
 import { cut0, freePort, ok } from './loop-made.mjs';
 import { openPage, pause } from './next-page.mjs';
+import { TOOK } from '../src/board/claude-words.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const root = fs.realpathSync(tmpDir('claude-once'));
@@ -93,6 +94,16 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
   assert.ok(fs.existsSync(path.join(film, 'Clips')) && fs.existsSync(path.join(film, 'opening-v1.json')), 'their files are as they were');
   assert.deepEqual(p.errors, []);
   await p.close();
+});
+
+test('what the sheet says while footage is still being read in, and once it is', () => {
+  const x = { versions: 12, clips: 263, stills: 0, folder: 'Harbour film', reading: 'Reading in, 40 percent' };
+  const says = (more) => { const y = { ...x, ...more }; return [TOOK.line(y), y.reading ? TOOK.reading(y.reading) : null]; };
+  assert.deepEqual(says(), ['cut0 read 12 versions and is reading 263 clips from Harbour film.', '40 percent']);
+  assert.deepEqual(says({ versions: 0 }), ['cut0 is reading 263 clips from Harbour film.', '40 percent']);
+  assert.deepEqual(says({ versions: 1, stills: 1, reading: 'Waiting to start' }), ['cut0 read 1 version and is reading 263 clips and 1 picture from Harbour film.', 'Waiting to start']);
+  assert.deepEqual(says({ reading: undefined }), ['cut0 read 12 versions and 263 clips from Harbour film.', null]);
+  assert.deepEqual(says({ versions: 0, clips: 0, reading: undefined }), ['Versions your chat saves in Harbour film appear here.', null]);
 });
 
 test('with films there the one press stands among the chats', { skip, timeout: 120000 }, async () => {
