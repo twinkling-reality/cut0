@@ -40,7 +40,7 @@ const changedMs = (s) => Math.max(Number(s.mtimeMs), Number(s.ctimeMs));
 
 export function checkDestination(dest, src, allowed) {
   if (!Array.isArray(allowed) || !allowed.length) throw new Error('refusing: no allowed copy roots were given');
-  if (isUnder(dest, MOVIES)) throw new Error('refusing: the destination is under ~/Movies');
+  if (isUnder(dest, MOVIES)) throw new Error('refusing: the destination is under ~/Movies, where cut0 only reads. Keep cut0 and its data folder elsewhere, as in ~/cut0');
   if (src && isUnder(dest, src)) throw new Error('refusing: the destination is inside the source bundle');
   if (!allowed.some((r) => isUnder(dest, r))) throw new Error(`refusing: the destination is outside the allowed copy roots (${allowed.join(', ')})`);
 }

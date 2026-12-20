@@ -8,6 +8,8 @@ You need macOS 26 with Xcode or the Command Line Tools, Node.js 24 or later, and
 
 ## 1. Check this Mac
 
+Put cut0 in your home folder, not under `~/Movies`: cut0 only reads there, and its data stands next to the clone.
+
 ```sh
 git clone https://github.com/twinkling-reality/cut0.git
 cd cut0

@@ -8,6 +8,10 @@ footage and build versions of each part of the film. In cut0 you see those versi
 what changed, the reason and the technique behind it, and you choose. It runs on your Mac, opens in your
 browser, and the film goes on to Final Cut Pro.
 
+![The Film page: the two parts of a film on one line, and under the first part its three versions side by side, each with its reason. The chosen one is marked, and its technique is named: J-cut.](docs/images/film.webp)
+
+Footage: "Sparks", [Netflix Open Content](https://opencontent.netflix.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), recut.
+
 ## What you do with it
 
 - **Find the moment.** Search your footage by what is seen or said, and play it there.
@@ -15,8 +19,8 @@ browser, and the film goes on to Final Cut Pro.
   them, keep a shot, choose one, or ask for another in your own words.
 - **Learn the technique.** cut0 names the editing techniques it finds in your film and shows each place, so
   next time you can ask for it.
-- **See who and what is in the film.** For how long each person, thing and place is seen, and what has not
-  been used yet.
+- **See who and what is in the film.** For how long each thing and place is seen, each person too once you turn
+  on Find faces, and what has not been used yet.
 - **Catch what slipped through.** Footage used twice, a cut in the middle of a word, music over speech, a
   jump in level.
 - **Set the rules.** What you decide once is told to your agents, and what can be measured is checked on every
@@ -25,36 +29,38 @@ browser, and the film goes on to Final Cut Pro.
 ## What your agents do with it
 
 cut0 works with any agent that connects over MCP. They search the footage, save versions with a reason, ask
-you questions, and hear what you chose and wrote. A version with a fault is told to the agent as it saves it.
-When there is something worth looking at, the agent gives you a link that opens it.
+you questions, and read what you chose and wrote. Claude Code hears your choices by itself, and the faults of a
+version as it saves one ([other agents](docs/how-to/agents-hear-by-themselves.md#any-other-agent) can too). When
+there is something worth looking at, the agent gives you a link that opens it.
 
-Footage is analysed on your Mac. Agents get what cut0 found and `cut0://` addresses, never the footage, a
-frame of it or a file path. What is said in a clip goes to them, and small stills of it to Claude, only if
-you turn that on. A clip you hold back is told to no agent
+Footage is analysed on your Mac. Agents get what cut0 found and `cut0://` addresses, never a clip or a file
+path. The words said in a clip and small stills of it reach an agent, and so the company that runs its model,
+only if you turn that on. A clip you hold back is told to no agent
 ([what leaves the Mac, and what does not](docs/explanation/security.md)).
 
 ## Quick start
 
-See what this Mac still needs, then open an example film:
+In your home folder, not under `~/Movies`: see what this Mac still needs, then open an example film.
 
 ```sh
 git clone https://github.com/twinkling-reality/cut0.git
 cd cut0
 node bin/cut0.mjs doctor             # what is there, what is missing, and the step that fixes it
-node bin/cut0.mjs demo               # makes an example film and prints the link that opens it
+node bin/cut0.mjs demo               # an example film and the link that opens it; Ctrl-C ends it
 ```
 
 Then your own footage. Say to the agent you already work with, in the folder of your film:
 
 > Use cut0 for this film: https://github.com/twinkling-reality/cut0
 
-It gets cut0, starts it, looks at the folder and gives you a link. The page it opens shows all that cut0
-would do there, and one press turns it on
-([how](docs/how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)). From then on your agent gives you a
-link whenever it has made something worth looking at.
+It gets cut0, starts it, looks at the folder and gives you a link. The first time, it also gives you one line
+to run in Terminal, which signs your browser in. The page then shows all that cut0 would do in the folder, and
+one press turns it on ([how](docs/how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)). From then on your
+agent gives you a link whenever it has made something worth looking at.
 
-If you are that agent: clone cut0 beside the film's folder, not in it, run `zsh scripts/dev.zsh start` in the
-clone, then `node <clone>/bin/cut0.mjs use` in the film's folder. It prints what to say and what to do next.
+If you are that agent: clone cut0 into the home folder, not into the film's folder or anywhere under `~/Movies`,
+run `zsh scripts/dev.zsh start` in the clone, then `node <clone>/bin/cut0.mjs use` in the film's folder. It
+prints what to say and what to do next.
 
 Or by hand:
 
@@ -64,9 +70,9 @@ zsh scripts/dev.zsh start            # starts cut0 and prints the link that open
 
 The board names the next act, and `J` does it: "Add footage" lets you choose your folder and
 makes the film from it, "Connect a chat" gives one line to paste where you run Claude Code,
-and "Ask for a first cut" asks that chat for one. `ingest` and `connect` do the first two from a
-terminal. If the film is in Final Cut Pro already, `import-fcp` reads its library, and the chat puts
-its projects in order.
+and "Ask for a first cut" asks that chat for one. From a terminal, `ingest` and `connect` do the first two. If
+the film is in Final Cut Pro already, `import-fcp` reads the newest backup of its library, and the chat puts its
+projects in order. The [command line](docs/reference/cli.md) says what each needs.
 
 The [tutorial](docs/getting-started.md) goes through each step.
 

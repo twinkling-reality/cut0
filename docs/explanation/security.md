@@ -110,9 +110,10 @@ look like `d` and `w`, are folded first, with the lookalikes of `c` and `v` too)
 the `tokens` scope cannot grant itself more, multiply itself without bound, pass as the lead, cut
 the lead off, or take over another agent's lane, its inbox and checkpoints.
 
-An agent given work in one film reads the others too: their names, their parts and versions, and what the
-owner asks there. It writes only in its own. Two things stay with their film: what the owner typed in the
-chats cut0 follows, and, in `brief`, which chats work on it and on what.
+An agent connected to one film hears of that film alone, and writes only there
+([data classes](#data-classes)). One that hears of all films reads their names, their parts and versions, and
+what the owner asks there. Two things stay with their film for it too: what the owner typed in the chats cut0
+follows, and, in `brief`, which chats work on it and on what.
 
 ## Keys in a text
 
