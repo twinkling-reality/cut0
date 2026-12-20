@@ -226,6 +226,15 @@ async function readRule(project) {
   try { return await api.read(`/api/board/rules/waiting?project=${encodeURIComponent(project)}`); }
   catch (e) { if (e instanceof Refused && e.status === 404) noRules = true; return noRules || project !== st.project ? null : st.rule; }
 }
+// One he answered in Techniques waits no more when he is back on the film.
+async function readRuleAgain() {
+  const project = st.project;
+  const rule = await readRule(project);
+  if (project !== st.project) return;
+  st.rule = rule;
+  rowOut();
+  draw();
+}
 const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
 // All that is read of a film, whether it is the open one or the one he goes to.
 async function readsOf(project) {
@@ -1032,7 +1041,7 @@ const VIEWS = {
   breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
-  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, nameOf: (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
+  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, nameOf: (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null, ...(rule ? { rule } : {}), closed: () => { draw(); readRuleAgain(); } }) },
   settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace(), ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); typedBack(); } }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
