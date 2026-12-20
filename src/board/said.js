@@ -18,7 +18,9 @@ export function saidOfPart(list, { part, version = null, placed, exchanges = [],
   const runs = version ? [] : exchanges.filter((x) => x.run && x.text && !has.has(x.key)).map(asLine);
   return [...own, ...runs].filter((x) => x.id !== beside && (version ? x.version === version : x.how !== 'pick')).sort(newest);
 }
-export const saidOfFilm = (list, { placed, beside = null }) => list.filter((x) => x.id !== beside && placed(x) === 'film');
+// About the whole film. What he sent to an agent and names no part stands where he asks: it can be about the
+// work as well as the film, and is not told as his word on the film.
+export const saidOfFilm = (list, { placed, beside = null }) => list.filter((x) => x.id !== beside && x.how !== 'ask' && placed(x) === 'film');
 // About a shot: what he said of the same clip where the two ranges share any of it. `clip`: the ids the clip
 // goes by (a copy of one is the same footage).
 export const saidOfShot = (list, { clips, in_s, out_s }) => list.filter((x) => x.shot && clips.includes(x.shot.clip) && (out_s == null || x.shot.in_s < out_s) && (x.shot.out_s == null || x.shot.out_s > in_s));

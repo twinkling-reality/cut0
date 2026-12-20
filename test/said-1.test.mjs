@@ -9,7 +9,7 @@ import { serveReal } from './canvas-clean-made.mjs';
 import { waitingFilm } from './next-made.mjs';
 import { openPage, pause } from './next-page.mjs';
 import { openPage as openShotsPage, serveShots, madeStory, madeShots } from './shots-made.mjs';
-import { saidOfShot } from '../src/board/said.js';
+import { saidOfFilm, saidOfShot } from '../src/board/said.js';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const day = (n) => `2026-01-${String(n).padStart(2, '0')}T10:00:00Z`;
@@ -32,6 +32,11 @@ test('what he said about a shot is found by its clip and where the two ranges sh
   const at = (id, clip, a, b) => ({ id, text: id, shot: { clip, in_s: a, out_s: b } });
   const list = [at('here', 'a1', 2, 5), at('next to it', 'a1', 5, 7), at('a copy', 'a2', 3, 4), at('another', 'a9', 2, 5), { id: 'no shot', text: 'x' }, at('all of the clip', 'a1', 0, null)];
   assert.deepEqual(saidOfShot(list, { clips: ['a1', 'a2'], in_s: 1, out_s: 5 }).map((x) => x.id), ['here', 'a copy', 'all of the clip']);
+});
+
+test('an ask to an agent that names no part is not told as his word on the film', () => {
+  const list = [{ id: 'k1', how: 'ask', text: 'Please start again.', part: 'film' }, { id: 'k2', how: 'ask', text: 'Shorter.', part: 'p1' }, { id: 'w1', how: 'words', text: 'No narrator.', part: 'film' }];
+  assert.deepEqual(saidOfFilm(list, { placed: (x) => x.part }).map((x) => x.id), ['w1']);
 });
 
 test('what he said of a part stands in its facts, three of them and how many more, and what he said of the film with the film', { skip, timeout: 240000 }, async (t) => {
