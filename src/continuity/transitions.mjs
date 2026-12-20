@@ -160,6 +160,13 @@ function soundEdge(it, edge, { mediaActive, helpers }) {
 export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings, unsaid = [] }) {
   const mid_word_cut = [];
   if (canSeeSpeech) {
+    const edges = new Map(mediaActive.map((it) => [it, ['in', 'out'].map((edge) => soundEdge(it, edge, { mediaActive, helpers }))]));
+    // Whether the same sound plays on there in another shot, as under a cutaway over one take.
+    const playsOn = (it, edge, srcT, filmT) => mediaActive.some((x) => {
+      const [a, b] = edges.get(x);
+      return x !== it && a && b && (x.audioAsset ?? x.asset) === (it.audioAsset ?? it.asset) && Math.abs((a.film - a.source) - (filmT - srcT)) <= WORD_CUT_MARGIN_S
+        && (edge === 'in' ? a.source < srcT - WORD_CUT_MARGIN_S && b.source >= srcT - WORD_CUT_MARGIN_S : b.source > srcT + WORD_CUT_MARGIN_S && a.source <= srcT + WORD_CUT_MARGIN_S);
+    });
     for (const it of mediaActive) {
       if (!isOwner && it.held) continue;
       const aAsset = it.audioAsset ?? it.asset;
@@ -168,7 +175,7 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
       if (!aAsset || aInQ === null || aOutQ === null) continue;
       const { words } = helpers.speechInfoOf(aAsset);
       if (!words.length) continue;
-      const [starts, ends] = ['in', 'out'].map((edge) => soundEdge(it, edge, { mediaActive, helpers }));
+      const [starts, ends] = edges.get(it);
       if ((!starts || !ends) && words.some(([w0, w1]) => w0 < aOutQ.toNumber() && w1 > aInQ.toNumber())) unsaid.push(rangeEntry(it, sceneNameOf));
       const assetDur = Number(ctx.assetOf(aAsset)?.duration) || 0;
 
@@ -178,7 +185,7 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
         // One shot in two parts that runs on is not cut there.
         if (mediaActive.some((x) => x !== it && (edge === 'in' ? x.end.eq(it.at) && runsOn(x, it) : x.at.eq(it.end) && runsOn(it, x)))) return;
         const hit = words.find(([w0, w1]) => srcT - w0 > WORD_INSIDE_S && w1 - srcT > WORD_INSIDE_S);
-        if (!hit) return;
+        if (!hit || playsOn(it, edge, srcT, filmT)) return;
         const entry = {
           scene: it.scene,
           scene_name: sceneNameOf(it.scene),

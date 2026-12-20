@@ -66,6 +66,18 @@ test('where the file says it, a hard cut well inside a word counts, at the secon
   assert.deepEqual([e.agents.broke, e.agents.held_since], [[hard, late], null]);
 });
 
+test('a version made in cut0 itself says it by how it is made: a hard cut inside a word is still found, told and counted', async () => {
+  const made = async (label, ranges) => (await f.ask(chat.token, 'propose', { project: P, branches: [{ scene: f.S.Evening, label, direction: 'made up', rationale: 'made up', ranges }] })).records.branches[0];
+  const bad = await made('v1', [{ asset: CLIPS.boat, in: 0, out: 2.4 }, { asset: CLIPS.net, in: 1, out: 4 }, { asset: CLIPS.boat, in: 4.6, out: 6 }]);
+  assert.deepEqual(await words(bad), [[1, 'out', 2.4], [3, 'in', 4.6]]);
+  assert.match(await told(bad), /Cut inside a spoken word: the end of shot 1 .*; the start of shot 3/);
+  const good = await made('v2', [{ asset: CLIPS.boat, in: 0, out: 3.4 }, { asset: CLIPS.net, in: 1, out: 4 }]);
+  assert.deepEqual(await words(good), []);
+  // The rule itself, as every read of a version measures it.
+  const on = async (id) => (await f.board(`/api/board/taste?project=${P}&version=${id}`)).warnings.filter((w) => w.measure === 'word.cut' || /spoken word/.test(w.line ?? '')).length;
+  assert.deepEqual([await on(bad), await on(good)], [2, 0]);
+});
+
 test('a soft cut, and one at the edge of a word, are none', async () => {
   const soft = await f.save('opening-v5', f.cut(['boat', 0, 2.5, { sound_in: 0, sound_out: 2.5, trans_out: { kind: 'dissolve', frames: 12 } }], ['net', 1, 4]));
   assert.deepEqual(await words(soft), []);
@@ -78,6 +90,16 @@ test('a soft cut, and one at the edge of a word, are none', async () => {
   const e = await rule();
   assert.deepEqual([soft, faded, short, edge].map((v) => row(e, v)), [[false, false], [false, false], [true, false], [false, false]]);
   assert.equal(e.agents.held_since.id, edge);
+});
+
+test('a sound that plays on under a cutaway is not cut there', async () => {
+  const on = await f.save('market-v1', f.cut(['boat', 0, 1.8, { sound_in: 0, sound_out: 2.6 }], ['net', 1, 1.8, { sound_in: 1, sound_out: 1.8 }], ['boat', 2.6, 6, { sound_in: 2.6, sound_out: 6 }]));
+  assert.deepEqual(await words(on), []);
+  const over = await f.save('market-v2', f.cut(['boat', 0, 1.8, { sound_in: 0, sound_out: 6 }], ['net', 1, 1.8, { sound_in: 1, sound_out: 1.8 }], ['boat', 2.6, 6, { sound_in: 2.6, sound_out: 6 }]));
+  assert.deepEqual(await words(over), []);
+  // The same two halves with another second of the film between them are two cuts.
+  const apart = await f.save('market-v3', f.cut(['boat', 0, 1.8, { sound_in: 0, sound_out: 2.6 }], ['net', 1, 3, { sound_in: 1, sound_out: 3 }], ['boat', 2.6, 6, { sound_in: 2.6, sound_out: 6 }]));
+  assert.deepEqual(await words(apart), [[1, 'out', 2.6], [3, 'in', 2.6]]);
 });
 
 test('a pair is one moment: where a version that kept the rule has nothing of that second, the wrong one stands alone', async () => {
@@ -111,6 +133,7 @@ test('cut0 opens with a pair it found by itself only under the same condition', 
     const read = async () => { for (let i = 0; i < 200; i++) { const r = await g.board(`/api/board/learned?project=${P}`); if (!r.looking && !r.entries.some((e) => e.agents?.measuring)) return r.entries; await new Promise((done) => { setTimeout(done, 20); }); } throw new Error('still looking'); };
     await g.save('opening-v1', g.cut(['boat', 0, 2.4]));
     await g.save('opening-v2', g.cut(['boat', 0, 3.5]));
+    assert.equal((await g.board(`/api/board/learned?project=${P}`)).looking, undefined, 'and nothing to listen for');
     assert.deepEqual(await read(), [], 'two files that say nothing of sound');
     const bad = await g.save('opening-v3', g.cut(['boat', 0, 2.4, { sound_in: 0, sound_out: 2.4 }]));
     const good = await g.save('opening-v4', g.cut(['boat', 0, 3.5, { sound_in: 0, sound_out: 3.5 }]));

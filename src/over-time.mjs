@@ -49,6 +49,7 @@ import { didOf } from './learned-did.mjs';
 import { keptOf } from './learned-kept.mjs';
 import { whyOf } from './see-with.mjs';
 import { createClipHeard } from './clip-heard.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 import { FILM } from './scenes.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -471,12 +472,17 @@ function createOverTime({ store }) {
     }
     return alone ?? { v, place: null, right: null };
   }
+  // Whether anything says where the sound of a version is cut: where its file does not, there is nothing to look for.
+  function saysSound(v) {
+    const file = versionShotsOf(store).shownBy(v.id);
+    return !file || file.shots.some((s) => s.sound.in !== null || s.sound.out !== null);
+  }
   // { entry, looking }: what is the first of a film he has said nothing of, the newest version first; the one he
   // told apart stays.
   function foundIn(project, reach) {
-    if (reach.includes('word.cut') || q.hadWord.get(project) || q.declined.get(project)) return { entry: null, looking: false };
+    if (reach.includes('word.cut') || q.hadWord.get(project) || q.declined.get(project) || !q.speech.get(project)?.n) return { entry: null, looking: false };
     const picked = q.picked.all(project).map((x) => `b${x.entry.slice(1)}`);
-    const all = [...versionsOf(project)].sort((a, b) => Number(picked.includes(b.id)) - Number(picked.includes(a.id)) || (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+    const all = versionsOf(project).filter(saysSound).sort((a, b) => Number(picked.includes(b.id)) - Number(picked.includes(a.id)) || (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     let pair = null;
     let looking = false;
     for (const v of all) {
