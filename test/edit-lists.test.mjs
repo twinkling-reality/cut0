@@ -205,6 +205,24 @@ test('a table under a known name that plays something else is a version of its o
   assert.deepEqual([by.get('v4 rejected').rejected, by.get('v4 second delivery').sent, by.get('v4').rejected], [true, true, undefined]);
 });
 
+test('a version file that comes after a table of its name keeps the name, and the table is named as if it had come later', async (t) => {
+  const f = await film(t, 'later-file', { parts: ['Day A'], follow: false });
+  f.save('old/DAY-A-v4-rejected.tsv', wide(later(SEA, 1)), 300);
+  f.save('again/DAY-A-v5.tsv', wide(later(SEA, 0)), 290);
+  await f.follow();
+  assert.deepEqual(await f.names(), ['DAY-A v4', 'DAY-A v5']);
+  for (const [version, i] of [['v4', 2], ['v5', 3]]) f.save(`day-a-${version}.json`, JSON.stringify({ part: 'Day A', version, fps: 24, shots: later(SEA, i).map(([media, a, b, why], n) => ({ num: String(n + 1), media, in: a, out: b, why })) }), 200);
+  await f.look();
+  const names = ['DAY-A v4 rejected', 'DAY-A v5 (2)', 'Day A v4', 'Day A v5'];
+  assert.deepEqual(await f.names(), names);
+  const n = f.d.store.head().id;
+  await f.look();
+  assert.equal(f.d.store.head().id, n, 'named once');
+  await f.again();
+  await f.look();
+  assert.deepEqual([await f.names(), f.d.store.listBranches({ project: 'film' }).length], [names, 4], 'the same after a restart');
+});
+
 test('the table an agent works in is one version, changed in place, until one with a name plays the same', async (t) => {
   const f = await film(t, 'working', { parts: ['Intro', 'Day A'], follow: false });
   put(f, 'cuts/film-v1', { INTRO: FIRST, 'DAY-A': SEA }, 300);

@@ -413,6 +413,7 @@ export function createWorkFolders({
       state.files[f.file] = { ...st, hash, r: READER, id, ...(problem ? { problem } : {}) };
       // The edit lists that stood for it as it was are held against it again.
       if (known) for (const file of editLists.listsOf(id)) state.files[file] = { ...state.files[file], r: 0 };
+      for (const file of editLists.namedAs(id)) if (state.files[file]) state.files[file] = { ...state.files[file], r: 0 };
       // One read before that an agent worked with on the way to this version is looked at once more.
       const own = `${f.file.slice(0, -path.extname(f.file).length)}`;
       for (const [file, x] of Object.entries(state.files)) if (x.id && !x.work && file !== f.file && file.startsWith(own) && /^[-_ ]/.test(file.slice(own.length)) && !file.slice(own.length).includes(path.sep)) state.files[file] = { ...x, r: 0 };

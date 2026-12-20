@@ -118,6 +118,10 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     while (hasName(list, `${name} (${i})`, id)) i++;
     return `${name} (${i})`;
   }
+  // The versions of version files that have the name of one made of a list, or the other way round.
+  const namesakes = (list, v) => list.filter((x) => x.id !== v.id && (x.from === 'list') !== (v.from === 'list') && !gone(x) && nameKey(x.version) === nameKey(v.version));
+  // The lists whose versions have the name this version's file gives: read again, they are named anew.
+  const namedAs = (id) => { const v = versions.get(id); return v ? namesakes(ofPart(v.project, v.part, v.scene), v).map((x) => path.join(x.folder, x.file)) : []; };
   const idFor = (root, rel, versionId) => { for (let n = 1; ; n++) { const id = versionId(root, n === 1 ? rel : `${rel}\0${n}`); if (!versions.has(id)) return id; } };
 
   // What cut0 keeps of one list: its entry in the follower's state. f: { file, rel }; st: its size and time.
@@ -162,16 +166,18 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
       // What was worked on here and is no list's any more was a step on the way to this one.
       if (worked && worked.id !== same.id && worked.branch && !others(worked.id).length) parts.replaced(project, worked, null);
       const better = same.weak && strong;
+      // A version file that came later has its name: the file's stays, and the list's is said in more words.
+      const taken = same.from === 'list' && path.join(same.folder, same.file) === f.file && namesakes(list, same).length > 0;
       const words = e.shots.some((s, i) => ['why', 'what', 'method', 'join'].some((k) => s[k] && s[k] !== same.shots[i]?.[k]));
       const newer = same.from === 'list' && (st.mtime >= (files[path.join(same.folder, same.file)]?.mtime ?? 0) || same.shots.every((s) => !s.why));
       const told = (n.sent && !same.sent) || (n.rejected && !same.rejected);
       const reasons = same.from === 'list' && ((words && newer && e.shots.some((s) => s.why)) || (e.line && e.line !== same.line && newer));
-      if (better || told || reasons || (make && !same.branch)) {
+      if (better || taken || told || reasons || (make && !same.branch)) {
         const v = versions.get(same.id);
         const says = reasons ? v.shots.map((s, i) => ({ ...s, ...Object.fromEntries(['why', 'what', 'method', 'join'].filter((k) => e.shots[i]?.[k]).map((k) => [k, e.shots[i][k]])) })) : v.shots;
         const { working: _w, weak: _k, ...was } = facts(v);
         record(sw, v.folder, v.file, v.id, {
-          ...again(v), version: better ? freeName(list, n, f.rel, v.id) : v.version, line: (reasons && e.line) || v.line, shots: says,
+          ...again(v), version: better || taken ? freeName(list, n, f.rel, v.id) : v.version, line: (reasons && e.line) || v.line, shots: says,
           list: { ...(better ? { ...was, saved: Math.min(was.saved, st.mtime) } : facts(v)), ...(n.sent || v.sent ? { sent: true } : {}), ...(n.rejected || v.rejected ? { rejected: true } : {}) },
         }, v.hash, make);
       }
@@ -254,5 +260,5 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   }
   const listsOf = (id) => filesOf(id).filter((file) => LIST_EXT.has(path.extname(file).toLowerCase()));
 
-  return { begin, playedBy, listsOf, around, take, keepFilms, filmsOf, again, held: (id) => filesOf(id).length > 0, moviesOf };
+  return { begin, playedBy, listsOf, namedAs, around, take, keepFilms, filmsOf, again, held: (id) => filesOf(id).length > 0, moviesOf };
 }
