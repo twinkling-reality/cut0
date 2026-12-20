@@ -651,9 +651,13 @@ function nowOf(st, { read, i, s, at }) {
   const why = toldOf(s.why) ?? (keptBack(s.why) ? [{ text: KEPT_BACK, pale: true }] : null);
   const broke = st.chap.reads.get(`rules ${st.chap.play.shots.ask}`)?.get(s.index) ?? [];
   const rows = [...techniquesOf(read, s), ['Why', why, 'why'], ...broke.map((text) => ['Breaks', [{ text, fault: true }], 'breaks'])].filter(([, v]) => v?.length);
+  // Its time as the player's foot says it, in whole seconds gone: while the film plays the film's, from where the part
+  // starts in it; else the part's own.
+  const from = st.chap.film ? filmPlays(st).find((x) => x.id === st.chap.film.id)?.at ?? 0 : 0;
+  const when = (t) => stamp(read.fine ? t : Math.floor(t + 1e-6), read.fine);
   const piece = (x) => (typeof x === 'string' ? x : h(x.name ? 'b' : 'span', { class: x.name ? 'named' : x.fault ? 'fault' : 'pale', text: x.text }));
   return [
-    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? stamp(at[0], read.fine) : null].filter(Boolean).join(', ') })),
+    h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? when(from + at[0]) : null].filter(Boolean).join(', ') })),
     rows.length ? h('dl', { class: 'facts-rows whole' }, ...rows.map(([k, v, id]) => h('div', { 'data-row': id }, h('dt', { text: k }), h('dd', {}, ...[v].flat().map(piece))))) : null,
   ].filter(Boolean);
 }

@@ -94,7 +94,7 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         assert.equal(f.asked.length, 1, `read once when it starts: ${JSON.stringify(f.asked)}`);
         // After its cut, the next shot: only what it is, so no rows.
         s = await p.wait(`const s = (() => { ${SEEN} })(); return s.player.t >= 1.55 && s.player.t < 2.7 && s;`, 8000);
-        assert.deepEqual([s.now.head, s.now.small, s.now.rows], ['Gulls over the wake', 'Shot 2 of 3, 0:02', []], 'the next shot after its cut, no row where it has nothing');
+        assert.deepEqual([s.now.head, s.now.small, s.now.rows], ['Gulls over the wake', 'Shot 2 of 3, 0:01', []], 'the next shot after its cut, no row where it has nothing');
         await p.press('.film-player [data-command="play"]', 300);
         s = await seen();
         assert.deepEqual([s.player.paused, s.now.head, s.player.buttons], [true, 'Gulls over the wake', ['Play', 'Shots']], 'stood still, it stays at that shot');
@@ -154,6 +154,12 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.head === 'The ferry leaves the pier' && s;`, 12000);
         assert.equal(await p.ev("return document.querySelector('.player-part').textContent;"), 'Ferry', 'then Ferry, its own first shot');
         assert.deepEqual(s.player.buttons, ['Pause', 'Shots']);
+        // In the film's clock, as the player's foot: Ferry starts at 0:24 in the film.
+        const at = f.story.film.children[1].film_in_s;
+        assert.equal(s.now.small, `Shot 1 of 3, 0:${Math.floor(at)}`, 'the film\'s time, not the part\'s');
+        s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.small?.startsWith('Shot 2') && s;`, 8000);
+        assert.equal(s.now.small, `Shot 2 of 3, 0:${Math.floor(at + 1.5)}`);
+        assert.equal(await p.ev("return document.querySelector('.player-now').textContent;"), `0:${Math.floor(at + 1.5)}`, 'the same as the player\'s foot as the shot comes');
         await p.key('Esc', 400);
         s = await p.ev(SEEN);
         assert.deepEqual([s.player, s.now], [null, null], 'Esc: nothing of it stays');
