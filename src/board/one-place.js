@@ -18,6 +18,8 @@ import { agoOf } from './chapters-agents.js';
 import { nameOfLane } from './chat-words.js';
 import { calledIn, doingOf, forOf, madeWords, recordOf } from './agents-words.js';
 import { answersOf } from './question.js';
+import { onceOn, oncePress } from './claude-once.js';
+import { ONCE } from './claude-words.js';
 import { setPicture, shapeOf } from './picture.js';
 import { stillsKeeper } from './grid.js';
 import { fadeHead } from './fade.js';
@@ -108,7 +110,10 @@ const rowsNow = () => chatRows(F);
 const isThere = () => !!D && D.project() !== undefined && (!!D.project() || !!offersNow().length);
 function button() {
   if (!isThere()) return null;
-  const w = buttonWords({ offers: offersNow().length, rows: rowsNow(), waits: asks().length });
+  // A question about footage alone is one that waits: the chat is connected already.
+  const rows = rowsNow();
+  const toConnect = offersNow().filter((o) => o.items.some((i) => i.key === 'hear')).length;
+  const w = buttonWords({ offers: toConnect, rows, waits: asks().length + offersNow().length - toConnect, first: !rows.some((r) => r.connected) && !!oncePress() });
   return h('button', { class: `place-button${w.connect && !P ? ' connect' : ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': String(!!P), 'aria-label': w.aloud, text: w.text, onmousedown: (ev) => ev.preventDefault(), onclick: () => (P ? closePlace() : openPlace()) });
 }
 function redraw() {
@@ -230,12 +235,19 @@ function doneCard(rows) {
 function chatsCard(rows) {
   if (!rows.length) return F.chats || !D.project() ? nobody() : null;
   const shown = P.unfolded.has('chats') || rows.length <= CHATS + 1 ? rows : rows.slice(0, CHATS);
-  return card('chats', head(HEADINGS.chats), ...shown.map(chatRow), shown.length < rows.length ? rest('chats', CHAT.chats(rows.length - shown.length)) : null);
+  return card('chats', head(HEADINGS.chats), ...shown.map(chatRow), shown.length < rows.length ? rest('chats', CHAT.chats(rows.length - shown.length)) : null, onceCard(false));
 }
 // No chat at all: what he says to his to bring it here. While a connection waits, that is the way.
 function nobody() {
   if (offersNow().length) return null;
-  return card('chats', head(HEADINGS.chats), h('div', { class: 'place-open' }, h('p', { class: 'place-question', text: NOBODY.line }), sayThis(NOBODY.how), h('p', { class: 'place-quiet', text: NOBODY.then })));
+  const once = onceCard(true);
+  return card('chats', head(HEADINGS.chats), h('div', { class: 'place-open' }, h('p', { class: 'place-question', text: NOBODY.line }), ...(once ? [once] : [sayThis(NOBODY.how), h('p', { class: 'place-quiet', text: onceOn() ? ONCE.then : NOBODY.then })])));
+}
+// Claude, connected for every chat by one press (claude-once.js): at the foot of his chats until it is.
+function onceCard(first) {
+  const x = oncePress();
+  if (!x) return null;
+  return h('div', { class: 'place-once' }, h('p', { class: 'place-quiet', text: x.wrong ?? ONCE.among }), act(first ? 'first' : '', x.busy ? ONCE.busy : ONCE.yes, x.run, { disabled: x.busy || F.away }));
 }
 const sayThis = (how) => h('div', { class: 'place-say' }, h('p', { class: 'place-quiet', text: how }), h('div', { class: 'place-words' }, h('p', { text: CHAT.line }), act('', CHAT.copy, copyLine)));
 async function copyLine(ev) {
@@ -327,11 +339,14 @@ function offOf(o) {
   return keys;
 }
 const takeOf = (o) => { const off = offOf(o); return o.items.map((x) => x.key).filter((k) => !off.has(k)); };
+// What it hears, its versions, and all the footage together; a large place that is left out from the start has
+// a line of its own, so that what the line says is read in is.
 function linesOf(o) {
   const of = (k) => o.items.filter((x) => x.key === k || x.key.startsWith(`${k}:`));
-  const [hear, follow, clips, stills] = [of('hear'), of('follow'), of('footage').filter((x) => !x.stills), of('footage').filter((x) => x.stills)];
+  const [hear, follow] = [of('hear'), of('follow')];
   const many = (xs) => xs.reduce((s, x) => s + (x.n ?? 0), 0);
-  const out = [[hear, CONNECTION.hear], [follow, CONNECTION.follow(follow[0]?.n)], [clips, CONNECTION.footage(many(clips))], [stills, CONNECTION.footage(many(stills), true)]];
+  const out = [[hear, CONNECTION.hear], [follow, CONNECTION.follow(follow[0]?.n)],
+    ...[false, true].flatMap((stills) => [false, true].map((off) => { const xs = of('footage').filter((x) => !!x.stills === stills && !!x.off === off); return [xs, CONNECTION.footage(many(xs), stills)]; }))];
   return out.filter(([x]) => x.length).map(([x, text]) => ({ keys: x.map((i) => i.key), text }));
 }
 function connection(o) {

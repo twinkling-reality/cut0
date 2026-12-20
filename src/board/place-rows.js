@@ -39,9 +39,11 @@ export function askRows(things, questionOf) {
   return out.map((t) => ({ ...t, row: t.x.place && out.some((o) => o !== t && o.text === t.text) ? `${t.x.place}: ${t.text}` : t.text }));
 }
 // The button's words: a chat to connect first, or one he had that went quiet, then what waits for him, then who works.
-export function buttonWords({ offers, rows, waits }) {
-  const connect = !!offers || rows.some((r) => r.since_deaf);
+// first: no chat is connected, and one press would connect every one.
+export function buttonWords({ offers, rows, waits, first = false }) {
+  const quiet = rows.some((r) => r.since_deaf);
+  const connect = !!offers || quiet || first;
   const at = rows.filter((r) => r.working && !r.waits).length;
-  const text = connect ? (offers ? BUTTON.connect : BUTTON.reconnect) : waits ? BUTTON.needs(waits) : at ? BUTTON.working(at) : BUTTON.rest;
+  const text = connect ? (quiet && !offers ? BUTTON.reconnect : BUTTON.connect) : waits ? BUTTON.needs(waits) : at ? BUTTON.working(at) : BUTTON.rest;
   return { text, connect, aloud: BUTTON.aloud(text) };
 }

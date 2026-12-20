@@ -63,10 +63,11 @@ export function validateWorkFolder(input, { keep = [], placeOf = null } = {}) {
   return { source: SOURCE, folder: real, ...(real !== path.resolve(folder) ? { given: path.resolve(folder) } : {}), on, project };
 }
 
+// The switches as the log says, from the owner's connector events, and cut0's own that rest on one, after `into.last`: for each
 // folder whether it is on, its project, the path it was given as, and the event that first turned
 // it on (the name of the folder as a maker of versions).
 export function readSwitches(db, into = { folders: new Map(), last: 0 }) {
-  const rows = db.prepare("SELECT id, time, payload FROM events WHERE id > ? AND kind = 'connector' AND actor_type = 'owner' ORDER BY id").all(into.last);
+  const rows = db.prepare("SELECT id, time, payload FROM events WHERE id > ? AND kind = 'connector' AND actor_type IN ('owner', 'daemon') ORDER BY id").all(into.last);
   for (const r of rows) {
     into.last = r.id;
     let p;

@@ -29,6 +29,7 @@ import { startPlace, placeChanged, openPlace, placeTyped } from './one-place.js'
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
+import { startOnce, readOnce, onceFirst, onceGone } from './claude-once.js';
 import { createFirstRules } from './first-rules.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
 import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
@@ -138,8 +139,9 @@ const backIn = createSignIn({
 signsIn((s) => { backIn.knows(s); backIn.press(); });
 whyNot(() => { keepTyped(); closeSettings(); goView('settings', 'this-mac'); });
 function draw() {
-  if (st.gone && !opens()) { waitForHim(); return st.away ? page(st.away.page, st.away) : signIn.draw(); }
+  if (st.gone && !opens()) { onceGone(); waitForHim(); return st.away ? page(st.away.page, st.away) : signIn.draw(); }
   if (!st.film.root.children.length) {
+    if (st.first && !st.project && !st.chosen && !st.ask.on && onceFirst(root)) return null;
     if (st.first) return renderFirst(root, st, on, firstWaits());
     if (st.unread) page('notRead', { line: st.unread.line, run: reread, film: st.title ?? '' });
     return;
@@ -1063,6 +1065,7 @@ setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', '
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');
 on.first = () => firstAct();
+startOnce({ api, project: () => (st.gone ? null : st.project), draw: () => draw(), film: () => { location.hash = ''; location.reload(); }, footage: () => firstAct(), changed: placeChanged });
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
@@ -1397,9 +1400,10 @@ async function openFilm(made = null) {
   root.dataset.projects = String(list.length);
   root.dataset.open = String(list.findIndex((p) => p.id === st.project) + 1);
   for (const p of [...(Array.isArray(state.posts) ? state.posts : []), ...(Array.isArray(state.queue) ? state.queue : [])]) keepPost(p);
-  if (st.project) return reread();
+  if (st.project) { readOnce(); return reread(); }
   st.read = {};
   st.first = factsOf();
+  await readOnce();
   draw();
 }
 // The live stream, from the first moment: with no film yet it tells of the first one, whoever makes
@@ -1418,6 +1422,13 @@ function clipsCome(ended) {
   jobsEnded = ended;
   if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, CLIPS_MS);
 }
+// A chat was told to use cut0 for another film than the one that is here: it is shown here, but not while he
+// writes.
+function showFilm(id) {
+  const at = document.activeElement;
+  if (typeof id !== 'string' || id === st.project || st.ask.on || (/^(?:INPUT|TEXTAREA)$/.test(at?.tagName) && at.value)) return;
+  location.assign(`/?${new URLSearchParams({ project: id })}`);
+}
 // A film made by another while his panel is open waits until he closes it.
 let madeElsewhere = false;
 function live() {
@@ -1429,6 +1440,7 @@ function live() {
       return;
     }
     const d = msg.data;
+    if (msg.event === 'show' && st.project) return showFilm(d?.project);
     if (!st.project) {
       if (msg.event !== 'event') return;
       clearTimeout(opening);
@@ -1436,6 +1448,7 @@ function live() {
       return;
     }
     st.agents?.message(msg);
+    if (msg.event === 'event' && d?.kind === 'connector') readOnce();
     if (msg.event === 'jobs' && d) clipsCome(d.finished);
     // A page cut0 may listen to once he says yes, from the waiting state; a post, an answer or a
     // comment as each comes.

@@ -306,7 +306,7 @@ absolute local paths and media file names blanked.
 
 ## What an agent asks for a folder
 
-`cut0 use`, run by an agent, only asks. It looks at the folder with the agent's own rights and sends
+`cut0 use`, run by an agent, only asks, until you press [Connect Claude](#claude-connected-once). It looks at the folder with the agent's own rights and sends
 cut0 what it found: the folders, how many clips, how long, what in them to leave out, and the names of
 clips that versions there use. It looks at no picture, only at names, sizes, lengths and the camera a
 file names. cut0 keeps that as a question, opens none of those folders, and answers with an address
@@ -334,6 +334,47 @@ This keeps an agent from doing it by the way. It is no wall against a program th
 go around it: such a program can open what you can open. It can read the lead's token and the link from their
 files, or run a command in a terminal of its own making, and with the lead's token it reads a folder in with
 no press. With a passkey enrolled it still cannot write the yes, or any other owner action that needs one.
+
+## Claude, connected once
+
+Connect Claude, on cut0's first page or in Settings, This Mac, is one press after which a chat of Claude Code
+needs none. It is an owner action like any other, so no agent can press it. It writes in your home folder's
+`.claude`, beside what is there: lines in `settings.json` that Claude Code runs in every folder, and a skill of
+cut0's own that says what to do when you say "use cut0". Disconnecting takes both out again.
+
+The lines run a small script in cut0's key folder. It compares the folder the chat is in with the list of
+folders whose chats are connected, and ends when it is not among them. There it starts no other program,
+reads nothing of the folder or of what is said in it, sends nothing and writes nothing down.
+
+After the press `cut0 use` connects a chat at once, but only where nothing of yours is touched:
+
+| What an agent asks for | What happens |
+|---|---|
+| A new film for the folder Claude Code itself runs in, with the versions and the footage inside it | Done at once. cut0 opens on the film with what it took in, and Undo |
+| The film this very folder had before | Connected again at once |
+| Another folder than the one Claude Code runs in, as when a page or a file the agent read tells it to go there | It asks |
+| A folder in or around a known film's folder, or a film by its name | It asks, once for that folder: the chat will hear what is in that film |
+| Footage outside the folder | It asks, with one button on the film |
+| Claude Code runs in Documents, Desktop, Movies or another folder macOS made in your home folder | It asks |
+| Footage whose copies could take more than a tenth of what is free on the disk | It asks |
+| A second new film from the same chat | It asks |
+| Where you pressed Undo, or said no | Nothing, until you ask for it yourself; then it asks |
+
+When a connected chat runs `cut0 use`, with or without this press, the page of cut0 that is open shows its film,
+unless you are writing there. Nothing is brought to the front: cut0 cannot tell whether you said it or the agent
+did it by itself. Only where no page is open, one opens. cut0 does either for the film of the folder Claude Code
+runs in, and for one chat not again within ten minutes.
+
+Which folder that is, cut0 does not take from the command. It asks macOS which program is at the other end
+of the connection, goes up from it to the Claude Code that started it, and takes the folder that one runs in.
+Where macOS does not say, or one chat started another in another folder, it asks you.
+
+The key such a chat gets is for its one film, as any chat's. What it did is in the log as cut0's own act, and
+each record names your press.
+
+This holds against mistakes, and against a web page or a file that talks an agent into something. It does not
+hold against a hostile program on the same Mac: one that runs as you can start a program it calls Claude
+Code in a folder of its choosing, and can read what you can read, with or without cut0.
 
 ## Folders the owner names
 

@@ -253,6 +253,7 @@ const READS = {
   chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
   told: (p) => `/api/board/told?${new URLSearchParams({ project: p })}`,
   mac: () => '/api/board/this-mac',
+  claude: () => '/api/board/claude',
 };
 async function load(only = Object.keys(READS)) {
   const me = S;
@@ -365,7 +366,17 @@ function macRows() {
       facts: [...MAC_SAYS[key], ['Default', value(l.usual)], ['This Mac', `${plural(m.mac.cores, 'core')}, ${m.mac.memory_gb} GB`]],
       change: { kind: 'number', text: String(l.value), hint: String(l.usual), max: 6, op, again: ['mac', 'folders'], refused: (why) => `Not changed. ${why.replace(/, or null .*$/, ', or empty for the default.')}` },
     };
-  }), browserRow()];
+  }), ...claudeRow(), browserRow()];
+}
+// Claude, connected with one press for every chat and every folder (claude-code/every-folder.mjs).
+function claudeRow() {
+  const c = S.d.claude;
+  if (!c?.there || !c.can) return [];
+  return [{
+    key: 'claude', name: 'Claude', value: c.on ? 'Connected' : c.gone ? 'Its lines were taken out' : c.folders ? `Connected in ${plural(c.folders, 'folder')}` : 'Not connected', absent: !c.on && !c.folders, fault: !!c.gone,
+    sentence: 'Every chat of Claude Code on this Mac can use cut0, in whatever folder. Connecting writes lines of its own into your settings of Claude Code, and disconnecting takes them out.',
+    change: { kind: 'choice', options: ON_OFF, now: c.on, op: (on) => ({ op: 'connect_claude', on }), again: ['claude'] },
+  }];
 }
 // Only while cut0 cannot save (live.js): why, what puts it right, and last the line for Terminal.
 function savingRow() {

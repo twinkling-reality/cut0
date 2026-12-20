@@ -134,7 +134,7 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
     };
   }
   store.ownerOp('connect', (input, request) => connectDraft(input, request));
-  store.ownerOp('disconnect', (input, request) => {
+  const disconnectDraft = (input, request) => {
     const lane = checkLane(input?.lane);
     if (lane === 'lead' || /^run-/.test(lane)) throw new Refusal({ field: 'lane', fix: `${lane} is cut0's own: it is not a connected chat.` }, 403);
     const refused = input?.refused === true;
@@ -146,7 +146,8 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
         if (!refused && !store.tokens().some((t) => t.lane === lane && live(t))) throw new Refusal({ field: 'lane', fix: `${lane} has no live token: it is already disconnected.` }, 409);
       },
     };
-  });
+  };
+  store.ownerOp('disconnect', disconnectDraft);
 
   store.ownerOp('chat_hears', (input, request) => {
     const bad = unknownFields(input ?? {}, ['op', 'project', 'lane', 'all'], { what: 'chat_hears' });
@@ -165,7 +166,21 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
-    draft: connectDraft,
+    draft: connectDraft, draftEnd: disconnectDraft,
+    // A chat connected without a press of its own (setup/offers.mjs), under the owner's event that lets cut0 do
+    // it. lane: the chat the folder had before, connected again as it was when that can be; else a new one.
+    byItself(project, { lane: had = null, event }) {
+      let was = null;
+      if (had) try { was = asItWas(project, had); } catch (e) { if (!(e instanceof Refusal)) throw e; }
+      const lane = was?.lane ?? `chat-${nextLane()}`;
+      const minted = door.connect(lead(), {
+        lane, project, note: 'connected by cut0, as the owner lets it',
+        ...(was ? Object.fromEntries(['scopes', 'budget', 'scene', 'thread', 'role', 'title'].flatMap((k) => (was[k] ? [[k, was[k]]] : []))) : {}),
+      }, event, { replace: !!was });
+      chats.forget(lane);
+      chatKeys?.made(lane, minted.token);
+      return lane;
+    },
     // After an owner action is written: mint or revoke for each connect or disconnect in it, and
     // give the line this once.
     written(list) {

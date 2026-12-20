@@ -287,7 +287,7 @@ itself once that is done, in this tab or another.
 ## Turning cut0 on for a folder
 
 `/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the film, with the panel of the button at
-the top right open on the question. It says who asks and from which folder, and in three lines at most what cut0
+the top right open on the question. It says who asks and from which folder, and in a few lines what cut0
 would do: that the chat hears the owner, that its versions are shown, and how much footage is read in. A place of
 very many pictures (1000 or more, or an hour of reading in on this Mac) is left out until it is put back. Under
 them stands how long reading in keeps cut0 busy, worked out from the steps that finished on this Mac; where too
@@ -297,7 +297,21 @@ the same place says how it stands, how far the footage is read in too.
 `GET /api/board/setup?id=s4` (the owner's session) reads the same, and without an `id` every question that waits,
 with those said no to in the last week; the press is the owner action [`turn_on`](owner-actions.md).
 
+## What was turned on by itself
+
+With [Claude connected once](../explanation/security.md#claude-connected-once), a chat's new film opens by
+itself. A small sheet under the top line says what cut0 took in from its folder, with Undo. Where the chat
+also uses footage from outside that folder, the sheet has the one button that reads it in. Closed, it does
+not come back. `GET /api/board/setup?project=<id>` (the owner's session) reads the same as `taken`, null when
+there is nothing to say; `GET /api/board/claude` says whether Claude is connected: `{program, there, can, on}`,
+`can` being false in a trial. `folders` counts the folders that were connected one by one, where Claude is not
+connected for all: then the page does not offer the one press, and it stands in Settings, This Mac.
+
 ## A film with nothing in it
+
+Where Claude Code is on this Mac and not connected yet, the page with no film has one button, Connect Claude,
+and a quiet second way that adds footage by hand. With films there, the same press stands among the chats in
+the panel of the button at the top right, which says "Connect your chat" while none is connected.
 
 With no film, or one with no versions, the film has one place, "Your footage". The empty place names
 the act that fills it, and a press anywhere on it does it; the corner names the one after that. Until

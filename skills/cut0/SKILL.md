@@ -16,7 +16,8 @@ them (below).
 Run `node <the cut0 folder>/bin/cut0.mjs use` in the folder you work in. It prints one line with a link
 for the person: say it, and go on when they have answered (`--wait`, beside your work, ends then). They
 choose on that page what cut0 does in this folder; you cannot, and you never ask them to type a path or
-paste a key. When it is on, the same command says how to call the tools (`cut0 call`), where to save
+paste a key. Where they connected Claude to cut0 once, it connects you at once and opens the film on their
+screen instead: say so with the line it prints. When it is on, the same command says how to call the tools (`cut0 call`), where to save
 versions, and what ends a turn.
 
 - cut0 is not running: start it with the line it names, or give the person that line.

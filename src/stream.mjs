@@ -32,6 +32,8 @@
 // running and followed are made again when the activity log's watchers are told (a row, a link, a
 // call in flight starting or ending); agents and waiting also after each event, and agents on a slow timer, for a
 // role going from active to idle; jobs each second.
+// show, without an id and kept nowhere: a chat was told to use cut0 for a film ({ project }), and the page
+// opened last shows it.
 // Control: hello first (with the cursor, and `page`, the mark of the board's files as they are now:
 // a page that met another mark before was opened on other files), resync (read the views again; the
 // stream goes on from the head), close (the stream ends: cut0 is stopping, or a newer stream took
@@ -458,6 +460,13 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       res.flushHeaders();
       // The headers are sent: an error from here ends this response, never the daemon's error reply.
       try { attach(res, { after, admitted: true }); } catch (e) { log(`stream: ${e.message}`); res.destroy(); }
+    },
+    // Shows a film on the page that was opened last. False where no page is open that can be told.
+    show(project) {
+      const c = [...clients].filter((x) => !x.blocked).at(-1);
+      if (!c || stopped) return false;
+      safely(c, () => send(c, frame({ event: 'show', data: JSON.stringify({ project }) })));
+      return true;
     },
     // Each open stream: its cursor, whether it is paused, and what its connection holds.
     clients: () => [...clients].map((c) => ({ event: c.event, call: c.call, blocked: c.blocked, buffered: c.out.writableLength, hwm: c.out.writableHighWaterMark })),

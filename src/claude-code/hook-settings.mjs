@@ -1,4 +1,9 @@
+// The lines in Claude Code's settings that make a chat hear cut0 by itself (hooks.mjs), put in and taken
+// out by a command the owner runs or a press of theirs, and by nothing else.
 //
+// One of two files is written. <project>/.claude/settings.local.json is for this person and this project
+// and is not shared with it. The home folder's own .claude/settings.json, which holds for every folder, is
+// written by the one press in cut0 alone (every-folder.mjs), never by a command. What is in the
 // file stays as it is: cut0's entries are added beside the person's, and taking them out takes those
 // alone, and the file and the folder with them when cut0 made them and nothing else is in them. A file
 // cut0 could not write back as it was is not written at all.
@@ -15,6 +20,11 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 // An entry of cut0's: it runs cut0's own file with the word hook and a chat's name.
 const OURS = /[\\/]cut0\.mjs'?"? hook ([A-Za-z0-9:._-]+)(?: |$)/;
 const laneOf = (h) => (typeof h?.command === 'string' ? OURS.exec(h.command)?.[1] ?? null : null);
+// One that holds for every folder: it runs the script cut0 keeps in its key folder, and names no chat.
+const EVERY_LINE = /[\\/]cut0-hear'(?: --(?:again|wait))?$/;
+// The two files: its name in .claude, and what tells an entry of cut0's in it.
+const LOCAL = Object.freeze({ name: 'settings.local.json', of: laneOf });
+export const EVERY = Object.freeze({ name: 'settings.json', of: (h) => (typeof h?.command === 'string' && EVERY_LINE.test(h.command) ? h.command.replace(/ --(?:again|wait)$/, '') : null) });
 
 const stat = (p) => { try { return fs.lstatSync(p); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes(e.code)) return null; throw e; } };
 
@@ -31,9 +41,9 @@ export function projectFolder(given, home = os.homedir()) {
 }
 
 // What is there now: { file, dir, dirThere, raw, value, indent, end }.
-function read(folder) {
+function read(folder, which) {
   const dir = path.join(folder, '.claude');
-  const file = path.join(folder, SETTINGS);
+  const file = path.join(dir, which.name);
   const d = stat(dir);
   if (d && !d.isDirectory()) throw new Said(`${dir} is ${d.isSymbolicLink() ? 'a link' : 'not a folder'}, so cut0 writes nothing there.`);
   const f = stat(file);
@@ -50,17 +60,18 @@ const text = (s, value) => `${JSON.stringify(value, null, s.indent)}${s.end}`;
 // Without the white space between its parts: two texts of one value, laid out in two ways, are the same.
 const bare = (raw) => raw.replace(/"(?:[^"\\]|\\.)*"|\s+/g, (m) => (m[0] === '"' ? m : ''));
 
+// The settings without cut0's entries: { value, lanes }, the chats they were for (which.of). made: the events whose
 // lists were made for them, or null when that is not known: an empty list the person had stays.
-function without(value, made = null) {
+function without(value, which, made = null) {
   const out = structuredClone(value);
   const lanes = new Set();
   for (const [event, groups] of Object.entries(out.hooks ?? {})) {
     if (!Array.isArray(groups)) continue;
     const left = [];
     for (const g of groups) {
-      if (!Array.isArray(g?.hooks) || !g.hooks.some(laneOf)) { left.push(g); continue; }
-      for (const h of g.hooks) if (laneOf(h)) lanes.add(laneOf(h));
-      const rest = g.hooks.filter((h) => !laneOf(h));
+      if (!Array.isArray(g?.hooks) || !g.hooks.some(which.of)) { left.push(g); continue; }
+      for (const h of g.hooks) if (which.of(h)) lanes.add(which.of(h));
+      const rest = g.hooks.filter((h) => !which.of(h));
       if (rest.length) left.push({ ...g, hooks: rest });
     }
     if (left.length || left.length === groups.length || (made && !made.includes(event))) out.hooks[event] = left; else delete out.hooks[event];
@@ -70,12 +81,12 @@ function without(value, made = null) {
 
 // What adding a chat's lines does, before anything is written: { file, text, entries, replaces, spacing,
 // off }. spacing: the file's own layout changes, no value of it; off: its hooks are switched off.
-export function planAdd(folder, command) {
-  const s = read(folder);
+export function planAdd(folder, command, which = LOCAL) {
+  const s = read(folder, which);
   if (s.raw !== null && bare(s.raw) !== JSON.stringify(s.value)) {
     throw new Said(`${s.file} says something twice, or in a way cut0 could not write back as it is, so cut0 does not write it. cut0 hooks show prints the lines, to put in by hand.`);
   }
-  const { value, lanes } = without(s.value);
+  const { value, lanes } = without(s.value, which);
   const entries = hookEntries(command);
   const had = s.value.hooks;
   const made = { dir: !s.dirThere, file: s.raw === null, hooks: had === undefined, events: Object.keys(entries).filter((e) => had?.[e] === undefined) };
@@ -104,11 +115,11 @@ function unchanged(s) {
 
 // What taking them out does: null when there are none. madeFor(lane): what was made for a chat's lines
 // here, as planAdd gave it, or null when that is not known.
-export function planRemove(folder, madeFor = () => null) {
-  const s = read(folder);
+export function planRemove(folder, madeFor = () => null, which = LOCAL) {
+  const s = read(folder, which);
   if (s.raw === null) return null;
-  const made = without(s.value).lanes.map(madeFor).find(Boolean) ?? null;
-  const { value, lanes } = without(s.value, made?.events ?? null);
+  const made = without(s.value, which).lanes.map(madeFor).find(Boolean) ?? null;
+  const { value, lanes } = without(s.value, which, made?.events ?? null);
   if (!lanes.length) return null;
   if (bare(s.raw) !== JSON.stringify(s.value)) throw new Said(`${s.file} says something twice, or in a way cut0 could not write back as it is, so cut0 does not write it. Take out the entries that run cut0.mjs hook by hand.`);
   if (made?.hooks !== false && value.hooks && !Object.keys(value.hooks).length) delete value.hooks;
@@ -121,3 +132,5 @@ export function remove(plan) {
   fs.unlinkSync(plan.file);
   if (plan.dirGone) try { fs.rmdirSync(plan.dir); } catch { /* something else is in it */ }
 }
+// The entries of cut0's that are there: what which.of says of each, or a Said when the file cannot be read.
+export const linesThere = (folder, which = LOCAL) => without(read(folder, which).value, which).lanes;

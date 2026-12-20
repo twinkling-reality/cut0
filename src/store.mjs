@@ -1095,7 +1095,12 @@ export function openStore(file, {
         settings: settingsOf(id),
       };
     },
-    listProjects() { return db.prepare('SELECT id FROM projects ORDER BY event').all().map((r) => store.getProject(r.id)); },
+    // undone: also the films the owner took back as cut0 had made them by itself (setup/offers.mjs).
+    listProjects({ undone = false } = {}) {
+      const gone = new Set(undone ? [] : db.prepare(`SELECT project FROM events INDEXED BY events_owner WHERE actor_type = 'owner' AND kind = 'connector'
+        AND json_extract(payload, '$.source') = 'setup' AND json_extract(payload, '$.undo') = 'film'`).all().map((r) => r.project));
+      return db.prepare('SELECT id FROM projects ORDER BY event').all().filter((r) => !gone.has(r.id)).map((r) => store.getProject(r.id));
+    },
     getProjectPremise(id) {
       const row = q.project.get(id);
       if (!row || !row.premise) return null;
@@ -1268,6 +1273,15 @@ export function openStore(file, {
       }
       const signed = proof.verify ? proof.verify(entry) : {};
       return writeOwner(entry.drafts, (i) => ({ type: proof.type, v: 1, head: entry.head, nonce: entry.nonce, batch: entry.hashes, index: i, ...signed }));
+    },
+    // What a press of the owner's that stands (claude-code/every-folder.mjs) lets cut0 do without another.
+    // The same events as by a press of its own, but written by cut0, and each names the one it rests on.
+    carry(press, drafts) {
+      return tx(() => drafts.map((d, i) => {
+        d.check?.(drafts.slice(0, i));
+        const { request, ...payload } = d.payload;
+        return append({ ...DAEMON, project: d.project ?? null, ref: d.ref ?? null, class: d.class }, d.kind, { ...payload, ...carriesOut(DAEMON, press) });
+      }));
     },
     ownerOp(name, build) {
       if (Object.hasOwn(own, name) && !external.has(name)) throw new Error(`owner op ${name} is the store's own`);

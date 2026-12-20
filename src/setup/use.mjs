@@ -1,5 +1,8 @@
 // `cut0 use`: what an agent runs when the person says "use cut0", in the folder they work in. It looks at
 // the folder (look.mjs), asks cut0 to put one question to the person about all it would do there
+// (offers.mjs), and gives the agent the line that hands them the page. Nobody types a path. Once the person
+// has pressed Connect Claude it asks nothing where nothing of theirs changes: the chat is connected at once
+// and the film opens on their screen. Else nothing is on before their press. Run again it says where things stand: waiting, on, or a no; --wait stays
 // until they have answered, so that an agent that runs it beside its work goes on by itself.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +15,13 @@ import { beginLine, callLine, endLine, mcpAdd, SIGN_IN_LINE, startLine, useLine 
 const EVERY_MS = 2000;
 const MOST_WAIT_MS = 12 * 3600000;
 const SAY = 'Say this to the person, in the language you speak with them, the address as it stands:';
+// What an agent says once its chat was connected with no press: where the film is, and what still waits there.
+const openLines = (r) => [
+  SAY,
+  `  ${r.there ? `${r.title} is in cut0, which you have open` : r.opened ? `cut0 opened ${r.title} on your screen` : `This chat is in ${r.title} again`}: ${r.url}`,
+  ...(r.asks ? [`  ${r.asks.clips ? `${plural(r.asks.clips, 'clip')} from outside this folder` : 'Footage from outside this folder'} can be read in too: one press there.`] : []),
+  ...(r.signed === false ? [`  ${SIGN_IN_LINE}`, 'Never do that for them: it signs in as the person.'] : []),
+];
 
 // What an agent does with cut0 once it is on. call, begin, end: the lines that run a tool in this folder,
 // that say as a turn begins what the person decided, and as it ends what there is to say to them. add: the
@@ -81,7 +91,7 @@ export async function use(a, [given], { ask, keysOf, dataOf, notSent, env = proc
   if (r.state === 'on' || (adds && r.state === 'no')) {
     if (a.json) return 0;
     if (also.length && r.refused) out(`The person said no to that footage, or took it out of the film, ${clock(r.refused)}. Do not ask again by yourself. When they ask for it: ${adds ? useLine(keyDir, '--footage', also[0], '--project', a.project, '--again') : 'the same command with --again'}`);
-    else on(r).forEach((l) => out(l));
+    else [...(r.by_itself || r.opened ? openLines(r) : []), ...on(r)].forEach((l) => out(l));
     return 0;
   }
   if (r.state === 'no') {

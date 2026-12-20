@@ -294,6 +294,8 @@ test('cut0 off: what to do, in words for the agent and for a person', async () =
 
 test('footage that waits for a busy Mac is on: it says why it waits, and is no fault', async () => {
   const clipsOf = path.join(film, 'Clips');
+  // While a clip of it is still being read in, it does not wait.
+  await waitFor(() => !d.store.db.prepare("SELECT 1 FROM jobs WHERE project = 'harbour-film' AND kind <> 'visual-embed' AND status IN ('queued', 'running')").get(), { timeoutMs: 60000 });
   const job = d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES ('harbour-film', ?, 'scan', 'queued', '[]', '{}', ?)").run(clipsOf, new Date().toISOString());
   const { waitNote } = d.ingest;
   d.ingest.waitNote = () => 'waiting on load (load 40 > limit 8)';

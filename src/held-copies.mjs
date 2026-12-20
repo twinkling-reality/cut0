@@ -161,7 +161,7 @@ export function heldSince(store, was) {
 export function holdWithFiles(store) {
   if (!store.hasHolds()) return [];
   const was = holdsNow(store);
-  for (const { id } of store.listProjects()) {
+  for (const { id } of store.listProjects({ undone: true })) {
     const pairs = pairsOf(store, id).concat(looksOf(store.db, id).flatMap(({ asset, value }) => openIn(store, asset, value).map((x) => [asset, x])));
     for (const pair of pairs) if (pair.some((x) => store.heldOf(x))) pair.forEach((x) => store.holdFilesOf(x));
   }

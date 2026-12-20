@@ -113,6 +113,14 @@ When you say yes to hearing a Claude Code chat, with `cut0 hooks add` or on the 
 its lines into `.claude/settings.local.json` of the folder the chat works in, beside what is there already.
 `cut0 hooks remove` takes them out. It writes nothing else in a folder of yours.
 
+## What Connect Claude writes
+
+When you press Connect Claude, cut0 puts its lines into `~/.claude/settings.json`, beside what is there, and a
+skill of its own into `~/.claude/skills/cut0`. From then on it writes no line in a project's folder. The lines
+run `cut0-hear` in the key folder; `cut0` beside it is the command an agent runs. cut0 writes both again
+whenever it starts, so that they go on after an update or a move. `chats/folders.list` there names the folders
+of the chats that are connected. Disconnecting Claude in Settings, This Mac, takes the lines and the skill out.
+
 ## What cut0 reads and never writes
 
 - Source media in ingested folders and `--footage` folders: read only.

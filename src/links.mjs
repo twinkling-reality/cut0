@@ -42,7 +42,7 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
   function thing(id) {
     const kind = KIND[id[0]];
     if (kind === 'version') { const b = q.version.get(id); return b ? { ...b, kind } : null; }
-    if (kind === 'setup') { const o = setup(id); return o ? { id, kind, project: o.project, scene: null, event: 0, time: o.time, state: o.state } : null; }
+    if (kind === 'setup') { const o = setup(id); return o ? { id, kind, project: o.project, scene: null, event: 0, time: o.time, state: o.state, ...(o.alone ? { alone: true } : {}) } : null; }
     let at = null;
     let next = id;
     for (let i = 0; next && i < MOST_AGAIN; i++) {

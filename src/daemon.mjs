@@ -23,7 +23,7 @@ import { sameText as same, keyRefusal } from './own-keys.mjs';
 import { logText } from './log-text.mjs';
 import { proofFor, proofForLane, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
-import { agentLine, agentProgram } from './agent-program.mjs';
+import { agentLine, agentProgram, trialOf } from './agent-program.mjs';
 import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.mjs';
 import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
@@ -76,6 +76,9 @@ import { createTechniqueViews } from './technique-places.mjs';
 import { versionsAgainst } from './against.mjs';
 import { createChatView } from './chat-view.mjs';
 import { createOffers } from './setup/offers.mjs';
+import { chatAt } from './setup/caller.mjs';
+import { createForward, forwardProgram } from './setup/forward.mjs';
+import { createEveryFolder } from './claude-code/every-folder.mjs';
 import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
 import { createExportChecksViews, runExportChecks } from './export-checks.mjs';
@@ -499,7 +502,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const ownerIngest = createOwnerIngest({ store, ingest, dataDir: realData, keyDir: realKeys });
   // Turning cut0 on for a folder with one yes, asked through the agent (setup/offers.mjs).
   let signedIn = () => false;
-  const offers = createOffers({ store, signedIn: () => signedIn(), origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log });
+  // The one press after which a chat needs none (claude-code/every-folder.mjs), and cut0 opening by itself on
+  // the film of one. A trial, and a test that names no stand-in, writes no settings and opens nothing.
+  const ownMac = opts.chooser?.usual === true && process.platform === 'darwin' && !trialOf({ dataDir: realData });
+  const every = createEveryFolder({ store, keyDir: realKeys, can: !!opts.claude?.home || ownMac, log, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
+  every.start();
+  const forward = createForward({ program: forwardProgram({ named: opts.setup?.forward, usual: opts.chooser?.usual === true, dataDir: realData }), log });
+  const offers = createOffers({ store, signedIn: () => signedIn(), origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   // The Mac's own window that asks whether a browser may sign in (sign-in-ask.mjs), under the same switch.
@@ -991,7 +1000,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           // The film one yes makes comes before what is done in it.
           offers.making(written);
           const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) };
-          Object.assign(out, offers.written(written, out));
+          Object.assign(out, every.written(written), offers.written(written, out));
           return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
@@ -1045,7 +1054,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         // What a view leaves out of what it reads (board-slim.mjs).
         const slim = slimOf(url.searchParams);
         const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
-        const followedView = workFolders.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? every.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return answer(followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
@@ -1156,7 +1165,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           return sendJson(res, 201, made);
         }
         if (p === '/api/tokens/keep' && req.method === 'POST') return sendJson(res, 200, chatKeys.keep(ctx, await bodyOf()));
-        if (p === '/api/setup' && req.method === 'POST') return sendJson(res, 201, offers.propose(ctx, await bodyOf()));
+        if (p === '/api/setup' && req.method === 'POST') return sendJson(res, 201, await offers.ask(ctx, await bodyOf(), req.socket.remotePort));
         if (p === '/api/setup' && req.method === 'GET') return sendJson(res, 200, offers.state(ctx, url.searchParams.get('id')));
         if (p === '/api/tokens/revoke' && req.method === 'POST') {
           const out = door.revoke(ctx, await bodyOf());

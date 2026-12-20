@@ -70,11 +70,13 @@ export function writeKey(keyDir, { lane, api, token }) {
   if (!isLaneName(lane)) throw new NotThere('that is no name of a chat.');
   write(keyDir, keyFile(keyDir, lane), { lane, api, token });
   goOn(keyDir, lane);
+  listFolders(keyDir);
 }
 export function dropKey(keyDir, lane) {
   if (!keyDir || !isLaneName(lane)) return;
   gone(keyFile(keyDir, lane));
   goOn(keyDir, lane);
+  listFolders(keyDir);
 }
 // Every key kept, for the cut0 that knows which of them have ended.
 export function keptKeys(keyDir) {
@@ -94,9 +96,26 @@ export function foldersOf(keyDir, lane) {
 export const hearsByItself = (keyDir, lane) => !!readKey(keyDir, lane) && (foldersOf(keyDir, lane).length === 0 || foldersOf(keyDir, lane).some((f) => f.hooks !== false));
 // After lines were put in a folder's settings or taken out. With the last of them the key goes too.
 export function keepFolders(keyDir, lane, folders) {
-  if (folders.length) { write(keyDir, linesFile(keyDir, lane), { lane, folders }); return; }
+  if (folders.length) { write(keyDir, linesFile(keyDir, lane), { lane, folders }); listFolders(keyDir); return; }
   gone(linesFile(keyDir, lane));
   dropKey(keyDir, lane);
+}
+
+// ---------- for the lines that hold for every folder ----------
+
+// What those lines' script (claude-code/every-folder.mjs) looks a folder up in, with nothing but a shell: a
+// row for each folder whose chat hears through them, "= or +, chat, folder", the longest folder first. +: a
+// chat that runs in a folder inside it counts as running in it. It is there while those lines are on, and
+// written again with every change to a key or a folder.
+export const LIST = path.join('chats', 'folders.list');
+export function listFolders(keyDir, on = !!look(path.join(keyDir, LIST))) {
+  const file = path.join(keyDir, LIST);
+  if (!on) { gone(file); return; }
+  const rows = keptKeys(keyDir).flatMap(({ lane }) => foldersOf(keyDir, lane).filter((f) => f.every === true && !/[\t\r\n]/.test(f.folder)).map((f) => ({ lane, ...f })));
+  rows.sort((a, b) => b.folder.length - a.folder.length);
+  folder(keyDir);
+  ours(file, 'file');
+  writeFileAtomic(file, rows.map((r) => `${r.inside ? '+' : '='}\t${r.lane}\t${r.folder}\n`).join(''), { mode: 0o600, fsync: false });
 }
 
 // ---------- after cut0 was too slow ----------

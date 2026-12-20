@@ -53,6 +53,10 @@
 .place .place-context.whole { display: block; color: var(--ink-2); }
 .place-about { display: flex; align-items: center; gap: var(--gap); }
 .place-quiet { color: var(--ink-3); }
+/* Claude, connected for every chat by one press: the last line of his chats until it is. */
+.place-once { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: 12px 0; border-top: 1px solid var(--hair); }
+.place-open > .place-once { margin-top: var(--gap); padding-bottom: 0; border-top: 0; }
+.place-once > button { flex: none; }
 .place-more { height: 40px; border-top: 1px solid var(--hair); }
 .place-inside > .place-more { height: auto; margin-top: 14px; border-top: 0; }
 .place .place-more { color: var(--ink-3); }

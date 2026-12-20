@@ -8,7 +8,7 @@ import { lastPort, startStep } from '../cli-said.mjs';
 import { CLONE, defaultKeyDir, readRecord, realOf } from '../key-folder.mjs';
 import { gateFolder } from '../heavy/limits.mjs';
 
-const CUT0 = fs.realpathSync(fileURLToPath(new URL('../../bin/cut0.mjs', import.meta.url)));
+export const CUT0 = fs.realpathSync(fileURLToPath(new URL('../../bin/cut0.mjs', import.meta.url)));
 const quoted = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`);
 
 // The node that runs this, by the name it goes by where there is one: an update puts another in its

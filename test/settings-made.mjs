@@ -390,6 +390,8 @@ export async function serveSettings(m) {
     // As runner.mjs costView: whose account a run goes on, up to how much, and what runs cost so far.
     if (p === '/api/board/run-cost') { const usd = m.settings['run.cost_max_usd'] ?? 5; return json({ project: PROJECT, limit: { setting: 'run.cost_max_usd', usd, by: 'run.cost_max_usd' in m.settings ? 'owner' : 'cut0', default_usd: 5, min_usd: 1, max_usd: 100 }, can_start: true, paid: paidBy({ program: 'claude', limit_usd: usd }), so_far: null, ...m.cost }); }
     if (p === '/api/board/claude-code') return json(m.cc);
+    // As claude-code/every-folder.mjs: no Claude Code on this Mac, unless a test says so.
+    if (p === '/api/board/claude') return json({ program: 'Claude Code', there: false, can: false, on: false, ...m.claude });
     // As heavy/setting.mjs: the limits of heavy work on this Mac, which are of no film.
     if (p === '/api/board/this-mac') return m.mac ? json(limitsView(MAC, m.mac)) : json({ error: 'not here' }, 404);
     // As the follower's read: what is wrong is said only of a folder that is on; its line counts.

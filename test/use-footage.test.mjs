@@ -254,25 +254,27 @@ test('how long cut0 will be busy with it, from what this Mac took before', { ski
     await tab.navigate(url);
     await until('return /Sign in with a link/.test(document.body.textContent)');
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((x) => x.status)`);
-    await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 5');
-    const ticks = 'return Object.fromEntries([...document.querySelectorAll("[data-view=setup] .st-row")].map((x) => [x.querySelector(".st-name").textContent.split(" ").at(-1), [x.getAttribute("aria-checked"), x.querySelector(".st-value").textContent]]))';
-    const line = 'return [...document.querySelectorAll("[data-view=setup] .st-rows .st-d-said")].map((x) => x.textContent).join()';
-    assert.deepEqual((await ev(ticks)).Boxes, ['false', '1200 stills']);
-    assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to 4 of 5/);
-    assert.equal(await ev(line), 'Reading it in keeps cut0 busy for about 4 min. You can go on working.');
-    const of5 = v.items.indexOf(of('Boxes'));
-    await ev(`document.querySelectorAll("[data-view=setup] .st-row")[${of5}].dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }))`);
+    // In the panel: all the clips in one line, all the pictures in another, which is left out from the start.
+    const lines = 'return [...document.querySelectorAll(".place-lines li")].map((x) => [x.querySelector("span").textContent, x.className])';
+    const takes = 'return document.querySelector(".place-takes")?.textContent ?? null';
+    const waits = (id) => until(`return document.querySelector(".place .place-open")?.dataset.waits === "${id}"`);
+    const at = (u) => /s\d+$/.exec(new URL(u).hash)[0];
+    await waits(at(url));
+    assert.deepEqual((await ev(lines)).at(-1), ['1,200 new pictures are read in, on this Mac only.', 'out']);
+    assert.equal(await ev(takes), 'It takes about 4 min.');
     await pic('a large place of pictures');
-    await ev(`document.querySelectorAll("[data-view=setup] .st-row")[${of5}].click()`);
-    assert.equal((await ev(ticks)).Boxes[0], 'true');
-    assert.equal(await ev(line), 'Reading it in keeps cut0 busy for about 2 h. You can go on working.');
-    await pic('ticked');
+    await ev('document.querySelector(".place-lines li:last-child .place-leave").click()');
+    assert.equal((await ev(lines)).at(-1)[1], '');
+    assert.equal(await ev(takes), 'It takes about 2 h.');
+    await pic('put back');
+    // The one with nothing sure in it: no line about footage, and the agent says how to add some.
     const bare = path.join(root, 'Nothing sure');
     worked(bare);
     const other = /http\S+/.exec((await use(bare)).out)[0];
     await ev(`location.hash = ${JSON.stringify(new URL(other).hash)}`);
-    await until('return /Use cut0 for Nothing sure/.test(document.querySelector("[data-view=setup]")?.textContent)');
-    assert.match(await ev(line), /^No footage is read in with this\. To add some, tell your agent/);
+    await waits(at(other));
+    assert.equal(await ev('return document.querySelector(".place .place-question").textContent'), 'Start Nothing sure with this chat?');
+    assert.ok((await ev(lines)).every(([x]) => !/read in/.test(x)));
     await pic('no footage');
   } finally { await chrome.close(); }
 });

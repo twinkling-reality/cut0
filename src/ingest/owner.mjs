@@ -237,18 +237,19 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     if (!f) throw new Refusal({ field: 'folder', fix: FIX.notIn }, 404);
     return { project: input.project, folder: f.path };
   };
-  store.ownerOp('take_out', (input, request) => {
+  const outDraft = (input, request) => {
     const c = inFilm(input, 'taking a folder out');
     return {
       kind: 'connector', project: c.project, ref: null, about: null, class: 'N', payload: { source: OUT, folder: c.folder, request: requestMeta(request) },
       // As it is written: not taken out by another window since.
       check: () => { inFilm(c, 'taking a folder out'); },
     };
-  });
+  };
+  store.ownerOp('take_out', outDraft);
 
   const readEvent = store.db.prepare('SELECT kind, project, payload FROM events WHERE id = ?');
   return {
-    draft: ingestDraft,
+    draft: ingestDraft, draftOut: outDraft,
     look,
     leaving: (input) => { const c = inFilm(input, 'asking what a folder would take with it'); return { name: path.basename(c.folder), ...leaving(store.db, c.project, c.folder, copyIndexOf(store, c.project).siblingsOf) }; },
     progress: (project, folder) => folderProgress(store, project, folder, { wait: wait(), needs: ingest.needs }),
@@ -269,7 +270,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
           same(ev.project, p.folder);
           // A folder looked at again leaves out what it left out before.
           const skip = p.skip ?? store.jobFor('scan', p.folder, ev.project)?.data?.skip;
-          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}) }, { ownerEvent: w.id });
+          const r = await addFolder(DAEMON, { project: ev.project, folder: p.folder, ...(p.title ? { title: p.title } : {}), ...(skip ? { skip } : {}) }, { ownerEvent: p.owner_event ?? w.id });
           const progress = folderProgress(store, ev.project, p.folder, { wait: wait(), needs: ingest.needs });
           all.push({
             project: ev.project, created: !!r.created, job: r.job, progress,

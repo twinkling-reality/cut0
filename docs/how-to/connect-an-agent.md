@@ -3,15 +3,24 @@
 Every agent works as a lane, and the lane comes from its token. The lead's token, minted at first
 start into the data folder's `lead.token`, mints and revokes lane tokens.
 
+## Connect Claude once
+
+With Claude Code, in Terminal or in the Claude app's Code tab: press Connect Claude on cut0's first page,
+among your chats behind the button at the top right, or in Settings, This Mac. From then on, say "use cut0" to a chat in the folder of your film. Its film opens by
+itself, with the versions and the footage in that folder, and the chat hears what you pick and write. cut0
+shows what it took in, with Undo. It asks only when a chat wants more than its own folder:
+[what it asks for](../explanation/security.md#claude-connected-once).
+
 ## Tell the agent to use cut0
 
-The short way, for any agent that runs commands on this Mac. In the folder of your film, say to it:
+The short way for any other agent that runs commands on this Mac, and for Claude Code without that press. In
+the folder of your film, say to it:
 
 > Use cut0 for this film.
 
 The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The link opens
 the film with the question over it, and the same question stands behind the button at the top right of every
-page, which then says "Connect your chat". It says in three lines at most what cut0 would do:
+page, which then says "Connect your chat". It says in a few lines what cut0 would do:
 
 - **It hears what you pick and say here**: the chat gets a key of its own, and Claude Code gets the lines that
   let it [hear cut0 by itself](agents-hear-by-themselves.md).

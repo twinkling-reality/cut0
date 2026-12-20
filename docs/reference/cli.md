@@ -302,10 +302,14 @@ What an agent runs when the person says "use cut0", in the folder they work in (
 at the folder: which folders hold footage, how many clips and how long, and whether versions are saved
 there. Then it puts one question to the person and prints the line with the page that asks it. `--footage`
 names a folder elsewhere that the chat uses clips from. Nothing is on, and the daemon reads nothing in the
-folder, before the person's press on that page; no option of this command takes its place.
+folder, before the person's press on that page; no option of this command takes its place. Once they have
+pressed Connect Claude, a chat of Claude Code that runs this in its own folder is connected at once instead,
+its film shows on the page that is open, or opens on their screen, and only what [is not its own](../explanation/security.md#claude-connected-once)
+is asked.
 
 Run again it says how things stand: the same question while it waits, how to work with cut0 once it is on,
-or that the person said no. `--wait` stays until they have answered. `--again` asks once more after a no,
+or that the person said no. Run by the chat of Claude Code that is connected there, it also shows the film
+on the page of cut0 that is open, or opens one where none is, for one chat not again within ten minutes. `--wait` stays until they have answered. `--again` asks once more after a no,
 for when the person asks for it. Footage they took out of the film again counts as a no. Takes the lead's token. When cut0 is not running it says the line that
 starts it and ends with 1.
 

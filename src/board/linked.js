@@ -76,7 +76,8 @@ export function createLinked({ read, ways }) {
     async open() {
       const x = await this.read();
       if (!x) return;
-      stops = stopsOf(x.things);
+      // What was turned on without a press is the film itself: its page says what was taken in (claude-once.js).
+      stops = stopsOf(x.things.filter((t) => !t.alone));
       const first = stops[0];
       // One whose connection is gone: the panel says how to ask for it again.
       const lost = first ? null : x.gone.find((id) => id[0] === 's');

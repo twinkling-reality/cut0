@@ -79,7 +79,9 @@ CREATE TRIGGER IF NOT EXISTS events_kinds BEFORE INSERT ON events
     OR (NEW.actor_type = 'agent' AND NEW.kind IN (${sqlList(AGENT_KINDS)}))
     OR (NEW.actor_type = 'extractor' AND NEW.kind IN (${sqlList(EXTRACTOR_KINDS)}))
     OR (NEW.actor_type = 'extractor' AND NEW.kind = 'step' AND NEW.actor IN (${sqlList(STEP_EXTRACTORS)}))
-    OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)})))
+    OR (NEW.actor_type = 'daemon' AND NEW.kind IN (${sqlList(DAEMON_KINDS)}))
+    OR (NEW.actor_type = 'daemon' AND NEW.kind = 'connector' AND EXISTS (SELECT 1 FROM events p WHERE p.id = json_extract(NEW.payload, '$.owner_event')
+      AND p.actor_type = 'owner' AND p.kind = 'connector')))
   BEGIN SELECT RAISE(ABORT, 'this actor may not write this kind of event'); END;
 CREATE TRIGGER IF NOT EXISTS events_owner_only BEFORE INSERT ON events
   WHEN NEW.kind IN ('verdict', 'setting', 'comment', 'passkey', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'person_link', 'place_name', 'asset_label') AND NEW.actor_type <> 'owner'
