@@ -157,12 +157,12 @@ test('a pick can be changed: the other version can still be used, in one press, 
     const f = await film(chrome, 'newcomer-change');
     await twoVersions(f, await f.connect());
     // The one the page says is in the film.
-    const plays = async () => /^.*In the film now, ([^,]+)/.exec((await f.seen()).known)?.[1] ?? null;
+    const plays = async () => /^([^,]+), In the film now/.exec((await f.seen()).known)?.[1] ?? null;
     for (const [label, count] of [['First light', 1], ['Straight in', 2], ['First light', 3]]) {
       await take(f, label);
       assert.ok((await f.seen()).uses, `${label}: ${JSON.stringify(await f.seen())}`);
       await f.p.key('u');
-      await f.p.wait(`return /In the film now, ${label}/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')`);
+      await f.p.wait(`return /^${label}In the film now/.test(document.querySelector('.film-known .facts-head')?.textContent ?? '')`);
       for (let i = 0; i < 50 && f.d.store.listPrecedents({ project: PROJECT }).filter((x) => x.kind === 'pick').length < count; i++) await pause(100);
       assert.equal(await plays(), label);
     }

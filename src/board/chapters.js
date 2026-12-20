@@ -23,7 +23,7 @@ import { saidOfPart } from './said.js';
 import { drawPlayer } from './film-player.js';
 import { aboutRows, filmName, drawAbout, fileName } from './film-about.js';
 import { agoOf } from './chapters-agents.js';
-import { renderAskPanel, askTarget, verdictTarget, newVersionTarget, exchangesOf, cut, OWN } from './chapters-ask.js';
+import { renderAskPanel, askTarget, verdictTarget, newVersionTarget, exchangesOf, cut, OWN, VERDICTS } from './chapters-ask.js';
 import { MOVE, OUT, calmNow, carried, drawOn } from './motion.js';
 import { hearerOf } from './kept.js';
 import { calledBy } from './chat-words.js';
@@ -282,7 +282,7 @@ export function actsOf(st, ch) {
   return [
     ch?.canUse && { id: 'use', label: 'Use this version' },
     ch?.playable && { id: 'play', label: making ? 'Plays once it is made' : 'Play' },
-    ch?.version && (ch.down && !ch.inRow ? shotsAsk(st, ch) : st.project && ch.part && inFilm(ch.part.node)) && { id: 'shots', label: 'Shots' },
+    ch?.version && (ch.part && inFilm(ch.part.node) && (!ch.down || ch.inRow) ? st.project : shotsAsk(st, ch)) && { id: 'shots', label: 'Shots' },
   ].filter(Boolean);
 }
 function commandsOf(st, ch, long) {
@@ -698,10 +698,14 @@ export function dayOf(s) {
 // made, what it changes against the one in the film, the techniques in it; a row with nothing to say
 // is not there. Then what can be done.
 const WHY_HIDDEN = 'Hidden until picked';
+// What he said of this version, his verdict on it among it, and at the one in the film what he said of
+// the whole part, the newest first.
 const saidHere = (st, ch, v, own) => {
   const at = { part: ch.part.id, placed: placedIn(st) };
   const all = st.sayings ?? [];
-  return [...(v.branch ? saidOfPart(all, { ...at, version: v.branch }) : []), ...(own ? saidOfPart(all, at).filter((x) => !x.version) : [])].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
+  const { status, text, by, at: time } = v.verdict ?? {};
+  const called = by === 'you' ? VERDICTS.find(([k]) => k === status)?.[1] : null;
+  return [...(called ? [{ id: `verdict:${v.id}`, time, text: text ? `${called}. ${text}` : called }] : []), ...(v.branch ? saidOfPart(all, { ...at, version: v.branch }) : []), ...(own ? saidOfPart(all, at).filter((x) => !x.version) : [])].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
 };
 // All of it, whole, each with its day, in the place of what is known.
 const allSaid = (ch, said) => [
@@ -747,7 +751,8 @@ function factsOf(st, ch, on) {
   const rows = [
     ['Why', once(v.reason) || (arc?.reason_status === 'hidden' && own ? WHY_HIDDEN : null)],
     ['You said', noteOn(st, ch, v, said, on)],
-    ['Changed', own ? null : once(measuredWords(againstOf(st, ch, v)))],
+    // Of the one in the film, what it lost of his: where he picked it himself it waits nowhere, and is said here.
+    ['Changed', own ? v.broke?.[1] : once(measuredWords(againstOf(st, ch, v)))],
     ['Technique', found.join(', ') || (claimed.length ? `${claimed.join(', ').replace(/, ([^,]*)$/, ' and $1')}, its agent says` : null)],
   ].filter(([, t]) => t);
   return [

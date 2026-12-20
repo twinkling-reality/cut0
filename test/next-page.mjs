@@ -38,7 +38,7 @@ export async function openPage(chrome, url, { width = 1380, height = 800, shots 
     seen: () => ev(SEEN),
     async wait(js, ms = 15000) {
       for (let i = 0; i < ms / 100; i++) { const v = await ev(js).catch(() => null); if (v) return v; await pause(100); }
-      throw new Error(`timed out waiting for: ${js}; the page: ${errors.join(' | ')}`);
+      throw new Error(`timed out waiting for: ${js}; the page: ${errors.join(' | ')} ${(await ev("return document.querySelector('.chapters')?.innerText").catch(() => null) ?? '').replace(/\s+/g, ' ').slice(0, 600)}`);
     },
     async ready() { await p.wait("return document.querySelectorAll('.chapters .item img').length >= 2 && document.querySelector('.chapter-fixed .frame-line')"); await pause(700); },
     async key(k, settle = 250) {

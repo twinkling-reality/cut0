@@ -141,8 +141,9 @@ one in the newest whole film, else the newest, and then the page says "Newest" a
 
 The card beside them is about the version in hand, the one in the film until another is pressed: what it does,
 whether it is in the film, its number, day and shots, then why it was made, what the owner said of it, what it
-changes and its techniques. Under that is what can be done: "Use this version", "Play", "Shots", "Download". The blue
-line goes to the version in the film and moves with "Use this version".
+changes (of the one in the film, "Kept shot gone" where it lost one the owner keeps) and its techniques. Under that
+is what can be done: "Use this version", "Play", "Shots", "Download". The blue line goes to the version in the film
+and moves with "Use this version".
 
 "Play" or `Space` plays the version large; the name, the place and the length stand over it. While it plays, the
 question that is open on it stays beside it. Left and Right play the version beside it. A version with no movie yet is
@@ -155,7 +156,8 @@ What the owner said in words stands where it belongs, newest first, the words al
 
 - **A part.** "You said" on the version in the film: the newest, then "and 4 more", which opens all of them
   in the same card, each with its day. `Esc` closes them.
-- **A version.** What was said of that version. Where it became something learned, a press opens that in Techniques.
+- **A version.** What was said of that version, and the verdict on it with its words ("Drop. Too long."). Where it
+  became something learned, a press opens that in Techniques.
 - **A shot.** "You said" at that shot in Shots, in every version that plays it.
 - **The film.** Behind the film's name at the top left, with what the film is about.
 

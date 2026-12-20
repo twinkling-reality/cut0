@@ -70,7 +70,7 @@ const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null;
   const named = (e) => ([...e.querySelectorAll('.card-end')].at(-1) ?? e.querySelector('.card-does')).textContent;
   const mark = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none' && /^vrow:/.test(m.dataset.key ?? ''));
   const marked = mark ? document.querySelector(\`.card.version[data-key="\${mark.dataset.key}"]\`) : null;
-  return { film: t('.frame-title'), said: t('.reading-said') ?? t('.facts-said') ?? t('.film-says'), focus: main?.dataset.focus, part: t('.card.part.open .card-name'), only: t('#board .only:not([data-opening])'),
+  return { film: t('.frame-title'), said: t('.reading-said') ?? t('.facts-said') ?? (t('.film-says') || null), focus: main?.dataset.focus, part: t('.card.part.open .card-name'), only: t('#board .only:not([data-opening])'),
     rows: Object.fromEntries([...document.querySelectorAll('.film-known .facts-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])),
     // The others under the part, by their own short names; the one in hand, by its card or by what is known of it.
     versions: [...document.querySelectorAll('.card.version')].map(named), small: t('.facts-small'), does: t('.facts-name'), use: !!document.querySelector('.film-known [data-command="use"]'),

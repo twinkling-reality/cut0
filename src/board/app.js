@@ -4,7 +4,7 @@
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { opens, SIGNED_OUT, back, away, reloads, sheet, look, wayIn, signsIn, whyNot } from './live.js';
-import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf } from './model.js';
+import { lacksClips, normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf, inFilm } from './model.js';
 import { waitingOf, nextOf, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews } from './frame.js';
 import { PAGES } from './page-words.js';
@@ -774,7 +774,7 @@ function chapterDo(id) {
   if (id === 'shots') {
     // At rest Return opens the part the keys are on.
     if (!st.chap.open && ch.part) { openPart(true); return; }
-    if (shown.has('shots')) goView('shots', ch.down && !ch.version.now ? { version: ch.version.branch } : { part: ch.part.id });
+    if (shown.has('shots')) goView('shots', !ch.version.now && (ch.down || !inFilm(ch.part.node)) ? { version: ch.version.branch } : { part: ch.part.id });
     else if (ch.down && !st.ask.on) root.querySelector('.film-known a.act')?.click();
     return;
   }

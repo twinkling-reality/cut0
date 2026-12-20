@@ -210,7 +210,7 @@ test('a version he picked plays in the film as he picked it: a kept shot only it
     assert.deepEqual(await keep(), [[one, two], false]);
     await save('harbour-v0', 'net', 'rope');
     await p.key('Up', 400);
-    await p.wait("return /^A kept shot is gone: /.test(document.querySelector('.film-known .reading-question')?.textContent ?? '')");
+    await p.wait("return document.querySelector('.film-known [data-row=\"Changed\"] dd')?.textContent === 'Kept shot gone'");
     assert.match(await p.ev("return document.querySelector('.card.part.open .card-end').textContent;"), /^In the film now, v1$/);
     assert.deepEqual(p.errors, []);
     await p.close();
