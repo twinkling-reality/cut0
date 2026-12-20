@@ -10,7 +10,9 @@ const LIKED = ['The light on the water, that is the whole morning', 'Keep her la
   'The quiet before they all start talking at once is better than anything we wrote for it', 'The hands on the rope', 'Love this', 'The dog, obviously', 'Her face when the wind comes', 'Long, let it run', 'The empty road'];
 const TURNED = ['Too shaky', 'Not this one, we have seen the harbour twice', 'He is looking at the camera', 'Too dark to see who it is', 'This says nothing'];
 
-export function madeMarks({ whole = true } = {}) {
+// `instead`: what stood in the place of some of them in the next film: one shot, two, nothing, and one whose place is
+// not told.
+export function madeMarks({ whole = true, instead = false } = {}) {
   const clips = madeTechniques().clips.filter((c) => c.type === 'video' && c.duration > 6);
   const some = [...clips.filter((c) => shapeOf(c) === 'wide').slice(0, 14), ...clips.filter((c) => shapeOf(c) === 'upright').slice(0, 3)];
   const id = (l) => `f${FILMS.indexOf(l) + 1}`;
@@ -20,6 +22,16 @@ export function madeMarks({ whole = true } = {}) {
   const ids = (all, ...at_) => at_.map((i) => all[i].id);
   const lost = ids(liked, 1, 4, 7, 9);
   const back = ids(turned, 1, 3);
+  if (instead) {
+    const film = (l) => ({ id: id(l), label: l });
+    const is = (i, from_s, to_s) => ({ clip: some[i].id, from_s, to_s });
+    const gone = (m, had, next, films, more) => Object.assign(m, { instead: { had: film(had), next: film(next), films: films.map(film), left: [{ clip: m.clip, from_s: m.from_s, to_s: m.to_s }], right: null, join: null, untold: null, ...more } });
+    gone(turned[0], 'v5b', 'v6', ['v4', 'v4b', 'v5', 'v5b'], { right: [is(2, 2, 3.5)] });
+    gone(turned[1], 'v8', 'v8b', ['v5', 'v8'], { right: [is(5, 1, 2), is(6, 3, 4.2)] });
+    gone(turned[2], 'v4b', 'v5', ['v1', 'v3', 'v3b', 'v4', 'v4b'], { untold: 'anew' });
+    gone(turned[3], 'v8', 'v8b', ['v8'], { right: [], join: { before: is(8, 2.5, 4), after: is(10, 1, 2.5) } });
+    gone(liked[1], 'v6b', 'v7', ['v6', 'v6b', 'v7b'], { right: [is(11, 2, 4)] });
+  }
   const line = (put) => FILMS.map((l, i) => ({ id: id(l), label: whole ? l : `The harbour ${l}`, at: at(i), film: whole, broke: [], still: [], early: [], before: i < SAID, line: null, ...put(l, i) }));
   return {
     project: 'film', lost, back,

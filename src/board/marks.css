@@ -38,6 +38,21 @@
 .mk-moment:is(:hover, :focus-within) .mk-keep { display: block; }
 .mk-moment:is(:hover, :focus-within) .mk-when:has(+ .mk-keep) { display: none; }
 
+/* One open (instead.js): two cards of one size, what each is under its picture, and his words under both. */
+.mk-open[hidden], .mk-pair [hidden] { display: none; }
+.mk-pair > * { position: absolute; }
+.mk-pair .ln-pic > img { display: block; width: 100% !important; height: 100% !important; object-fit: cover; object-position: 50% 20%; }
+.mk-pair .ln-video { position: absolute; inset: 0; }
+.mk-pair .ln-play > .ln-pic::after { z-index: 1; }
+.mk-under { left: 14px; right: 14px; height: 30px; display: flex; align-items: baseline; gap: 12px; padding-top: 2px; white-space: nowrap; }
+.mk-under > .mk-term { margin: 0; }
+.mk-says { overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.mk-says.films { margin-left: auto; font-size: var(--label-size); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mk-theirs { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; box-sizing: border-box; }
+.mk-theirs > .mk-said { margin: 0; -webkit-line-clamp: 2; }
+.mk-theirs > .ln-tick { flex: none; }
+.mk-theirs > .ln-set { flex: none; margin: 0 0 0 auto; }
+
 .mk-agents { padding: 8px 16px 10px; }
 .mk-head { display: flex; align-items: center; gap: 12px; height: 34px; white-space: nowrap; }
 .mk-head > h3 { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }

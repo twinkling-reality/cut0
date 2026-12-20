@@ -11,10 +11,10 @@ import { madeTechniques, serveTechniques } from './techniques-made.mjs';
 export const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 export const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const SHOTS = process.env.CUT0_LEARNED_SHOTS ?? null;
-const KEYS = { 1: ['1', 49, 'Digit1'], 2: ['2', 50, 'Digit2'], enter: ['Enter', 13, 'Enter'], space: [' ', 32, 'Space'], esc: ['Escape', 27, 'Escape'], right: ['ArrowRight', 39, 'ArrowRight'] };
+const KEYS = { 1: ['1', 49, 'Digit1'], 2: ['2', 50, 'Digit2'], enter: ['Enter', 13, 'Enter'], space: [' ', 32, 'Space'], esc: ['Escape', 27, 'Escape'], right: ['ArrowRight', 39, 'ArrowRight'], left: ['ArrowLeft', 37, 'ArrowLeft'] };
 
 // The page on `learned` (techniques-made.mjs), at a path; what `run` is given of it.
-export async function page(learned, query, run) {
+export async function page(learned, query, run, { width = 1440, height = 900 } = {}) {
   const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-learned-clip-')));
   const d = await serveTechniques(madeTechniques(), { clipDir, learned });
   const chrome = await launchChrome();
@@ -24,10 +24,10 @@ export async function page(learned, query, run) {
     tab.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
     tab.on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') errors.push(p.args?.map((a) => a.value ?? a.description).join(' ')); });
     await tab.send('Runtime.enable');
-    await tab.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: Number(process.env.CUT0_LEARNED_SCALE ?? 1), mobile: false });
+    await tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: Number(process.env.CUT0_LEARNED_SCALE ?? 1), mobile: false });
     // What played: [which side, from and to a second of the movie], each time one ran.
     await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.ran = []; (function look() { const all = [...document.querySelectorAll('.ln-side')]; const i = all.findIndex((s) => s.classList.contains('plays')); const v = all[i]?.querySelector('video');
-      const last = window.ran.at(-1); if (v && !v.paused && !v.seeking) { if (last && last.open && last.i === i) last.to = v.currentTime; else { if (last) last.open = false; window.ran.push({ i, from: v.currentTime, to: v.currentTime, open: true }); } } else if (last) last.open = false; requestAnimationFrame(look); })();` });
+      const last = window.ran.at(-1); if (v && !v.paused && !v.seeking) { if (last && last.open && last.i === i) Object.assign(last, { to: v.currentTime, end: performance.now() }); else { if (last) last.open = false; window.ran.push({ i, from: v.currentTime, to: v.currentTime, at: performance.now(), end: performance.now(), open: true }); } } else if (last) last.open = false; requestAnimationFrame(look); })();` });
     await tab.navigate(`${d.url}${query}`);
     const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
     const wait = async (js, ms = 20000) => {

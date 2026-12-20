@@ -594,7 +594,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     if (L.el?.firstChild) L.el.replaceChildren();
   }
   function commands() {
-    if (onMarks()) return [ids().length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, { id: 'play', keys: ['Space'], label: marks.plays() ? 'Stop' : 'Play' }];
+    if (onMarks()) return [marks.opened() ? marks.steps() && { id: 'step', keys: ['←', '→'], label: 'Moments' } : ids().length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, { id: 'play', keys: ['Space'], label: marks.plays() ? 'Stop' : 'Play' }];
     const e = entry();
     if (!e) return [];
     const [a, b] = sidesOf(e);
@@ -606,7 +606,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     return [ids().length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, ...pair];
   }
   function command(id) {
-    if (onMarks()) { if (id === 'step') step(1); else if (id === 'play') marks.space(L.at); return; }
+    if (onMarks()) { if (id === 'step') (marks.opened() ? marks : { step }).step(1); else if (id === 'play') marks.space(L.at); return; }
     const finding = L.finding?.said === null;
     if (id === 'out') back();
     else if (id === 'one' || id === 'two') { if (finding) say(id === 'one'); else play(id === 'one' ? 0 : 1); }
@@ -621,14 +621,14 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     if (!onMarks() && !entry()) return false;
     if (k === 'Escape' && L.finding) back();
     else if (k === 'Escape' && L.play) command('play');
-    else if (k === 'ArrowLeft') step(-1);
+    else if (k === 'ArrowLeft') (onMarks() && marks.opened() ? marks : { step }).step(-1);
     else if (KEYS[k]) command(KEYS[k]);
     else return false;
     return true;
   }
   return {
     load, draw, hide, stop, commands, command, key, open,
-    count: () => ids().length, there: () => !!ids().length || !!L.looking, plays: () => !!L.play || !!L.finding || marks.plays(), back: () => (L.finding ? back() : (marks.stop(), stop())),
+    count: () => ids().length, there: () => !!ids().length || !!L.looking, plays: () => !!L.play || !!L.finding || marks.plays() || (onMarks() && marks.opened()), back: () => (L.finding ? back() : onMarks() && marks.opened() ? marks.back() : (marks.stop(), stop())),
     // A key while the moment plays by itself ends that and is used up (techniques.js).
     ends() { if (!L.show) return false; L.show({}); return true; },
     end() { L.show?.(); stop(); marks.end(); L.ended = true; clearTimeout(L.timer); },

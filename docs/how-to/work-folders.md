@@ -268,6 +268,9 @@ boat.mov  4.5    6      14 May 21:12   yes, this one
 - **It is no rule yet.** Only you see it, on Learned: no agent is given a word of it. There each moment is held
   against every film: which one lost it, or showed it again after you had turned it down. A moment is in a film
   that shows half of it, or half a second, whichever is less.
+- **What stands there now.** Open one that a film had and the next one has not: what stood there and what
+  stands in the same place now play side by side. The place is told by the shots around it, the nearest
+  before and after that both films have. Where the part was built anew there is only what stood there.
 - **One press makes them yours.** From then on the agent that saves a version hears what it lost of what you
   liked and what it shows of what you turned down, in one line each: the clip and the seconds.
 

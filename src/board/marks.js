@@ -5,12 +5,15 @@
 // It is broken, in red, where a film lost a moment he had said he liked, or showed one again he had turned down; in
 // grey where the film was made before he had said so, which is nobody's fault. A press on a break leaves its moments
 // alone in the row. One press makes them his for this film, and his agents are told from then on.
+// One that a whole film had and the next has not opens in their place: what stood there and what stands there now
+// (instead.js). Any other plays where its picture stands.
 //
 // Reads /api/board/marks; his press is `marks_keep`. Nothing is counted but what happened: no share, no praise.
 import { h } from './view.js';
 import { MOVE, SPRING, calmNow } from './motion.js';
 import { clipsById } from './clips.js';
 import { clipAsk, stillsKeeper } from './grid.js';
+import { createInstead } from './instead.js';
 
 const list = (x) => (Array.isArray(x) ? x : []);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -50,19 +53,30 @@ function breakAt(all, i) {
 
 export function createMarks({ api, project, changed, button, techniqueAt, openTechnique }) {
   // `at`: for each of the two, the version whose break is pressed and the moment last in hand.
-  const M = { lists: [], at: new Map(), parts: null, play: null, urls: new Map(), keeper: stillsKeeper(api, () => changed()), busy: false, line: null, ended: false };
+  const M = { lists: [], at: new Map(), parts: null, play: null, urls: new Map(), keeper: stillsKeeper(api, () => changed()), busy: false, line: null, way: null, from: null, ended: false };
   const of = (way) => M.lists.find((l) => l.way === way) ?? null;
-  const own = (way) => { if (!M.at.has(way)) M.at.set(way, { broke: null, m: null }); return M.at.get(way); };
+  const own = (way) => { if (!M.at.has(way)) M.at.set(way, { broke: null, m: null, open: null }); return M.at.get(way); };
+  // The moment that is open, and those that can be: of the break pressed, else all.
+  const openIn = (l) => l?.moments.find((m) => m.id === own(l.way).open && m.instead) ?? null;
+  const canOpen = (l) => { const b = pressedOf(l); return l.moments.filter((m) => m.instead && (!b || b.ids.includes(m.id))); };
+  const pair = createInstead({
+    changed, button, techniqueAt, openTechnique, urlOf: (clip) => M.urls.get(clip),
+    stillOf: (r, at, key) => M.keeper.pick([clipAsk(project, r.clip, at, r.to_s)], key)?.img ?? null, keep: (m) => keep(M.way, [m.id], !m.kept),
+  });
   const pressedOf = (l) => { const i = list(l.versions).findIndex((v) => v.id === own(l.way).broke); return i < 0 ? null : breakAt(l.versions, i); };
 
   async function load() {
     const r = await api.read(`/api/board/marks?${new URLSearchParams({ project })}`).catch(() => null);
     if (M.ended || !Array.isArray(r?.lists)) return;
     M.lists = r.lists.filter((l) => WORDS[l.way] && list(l.moments).length);
-    const clips = M.lists.flatMap((l) => l.moments.map((m) => m.clip)).filter((id) => id && !M.urls.has(id));
+    need(M.lists.flatMap((l) => l.moments.map((m) => m.clip)));
+  }
+  // Where the files of clips are, asked once for each.
+  function need(ids) {
+    const clips = ids.filter((id) => id && !M.urls.has(id));
     if (!clips.length) return;
-    for (const id of clips) M.urls.set(id, null);
-    clipsById(api, project, clips, 'url').then((found) => { for (const [id, c] of found) M.urls.set(id, c.url ?? null); if (!M.ended) changed(); }, () => {});
+    for (const id of clips) M.urls.set(id, undefined);
+    clipsById(api, project, clips, 'url').then((found) => { for (const id of clips) M.urls.set(id, found.get(id)?.url ?? null); if (!M.ended) changed(); }, () => {});
   }
 
   // ---------- pictures ----------
@@ -79,6 +93,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   }
   // Plays a moment where its picture stands, from its first second to its last.
   function play(l, m) {
+    if (m.instead) { open(l, m); return; }
     const part = M.parts?.moments.get(m.id);
     const url = M.urls.get(m.clip);
     const same = M.play?.id === m.id;
@@ -108,6 +123,39 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     };
     me.frame = requestAnimationFrame(on);
     changed();
+  }
+
+  // ---------- one of them open ----------
+
+  function open(l, m) {
+    const row = M.parts && !M.parts.open.hidden ? M.parts.moments.get(m.id)?.el : null;
+    stop();
+    pair.stop();
+    const keys = !!row?.contains(document.activeElement);
+    M.from = row?.offsetWidth ? row.getBoundingClientRect() : null;
+    Object.assign(own(l.way), { open: m.id, m: m.id });
+    need(pair.clipsOf(m));
+    changed();
+    redraw();
+    if (keys) pair.focus();
+  }
+  function back() {
+    const me = own(M.way);
+    const id = me.open;
+    const keys = pair.holds();
+    me.open = null;
+    pair.hide();
+    changed();
+    redraw();
+    const el = M.parts?.moments.get(id)?.el;
+    if (el && (el.offsetLeft < M.parts.row.scrollLeft || el.offsetLeft + el.offsetWidth > M.parts.row.scrollLeft + M.parts.row.clientWidth)) M.parts.row.scrollLeft = el.offsetLeft - 8;
+    if (keys) el?.querySelector('.mk-play').focus({ preventScroll: true });
+  }
+  function step(d) {
+    const l = of(M.way);
+    const all = canOpen(l);
+    const to = all[all.findIndex((m) => m.id === own(l.way).open) + d];
+    if (to) open(l, to);
   }
 
   // ---------- what he does ----------
@@ -192,6 +240,18 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
     last = [box, way, top, w, high];
     const l = of(way);
     if (!l) return;
+    M.way = way;
+    const one = openIn(l);
+    if (one) {
+      if (M.parts) M.parts.open.hidden = true;
+      need(pair.clipsOf(one));
+      pair.draw(box, { m: one, names: namesOf(list(l.versions)), versions: list(l.versions), top, w, high, words: { keep: WORDS[way].one, back: 'Take it back' }, from: M.from });
+      M.from = null;
+      M.keeper.askSoon();
+      return;
+    }
+    pair.hide();
+    if (M.parts) M.parts.open.hidden = false;
     if (M.parts?.of !== builtOf(l) || !box.contains(M.parts.open)) build(box, l);
     const { open, row, line, moments } = M.parts;
     Object.assign(open.style, { left: '0px', top: `${top}px`, width: `${w}px`, maxHeight: `${high}px` });
@@ -281,6 +341,7 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   }
   function hide() {
     stop();
+    pair.hide();
     M.parts?.open.remove();
     M.parts = null;
   }
@@ -288,11 +349,15 @@ export function createMarks({ api, project, changed, button, techniqueAt, openTe
   return {
     load, cards, draw, hide, stop,
     ids: () => M.lists.map((l) => l.way),
-    plays: () => !!M.play,
+    plays: () => !!M.play || pair.playing(),
+    opened: () => !!openIn(of(M.way)),
+    steps: () => canOpen(of(M.way)).length > 1,
+    step, back,
     // Space plays the moment last in hand, else the first of the row as it stands.
     space(way) {
       const l = of(way);
       if (!l) return;
+      if (openIn(l)) { pair.again(); return; }
       const b = pressedOf(l);
       const m = l.moments.find((x) => x.id === (M.play?.id ?? own(way).m)) ?? l.moments.find((x) => x.clip && (!b || b.ids.includes(x.id)));
       if (m) play(l, m);

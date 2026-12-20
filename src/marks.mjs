@@ -20,9 +20,13 @@
 // where the folder holds no whole film (version-shots.mjs filmsOf, filmAt). A moment counts against a version
 // only when it was said before that version was made, by the minute: for one made before, and for films that
 // were saved in one go, whose time is that of a copy and not of the cut, it is only said.
+//
+// What a film that had one put in its place in the next one is told from the two versions of the part it stood in
+// (instead.mjs).
 import crypto from 'node:crypto';
 import { Refusal, checkProjectId, requestMeta, unknownFields } from './refusal.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { insteadOf, keptShots } from './instead.mjs';
 import { keepsOf } from './keeps.mjs';
 import { keptEvents } from './newest.mjs';
 import { round6 } from './records.mjs';
@@ -80,12 +84,25 @@ export function inOrder(films) {
   return runs.flatMap((run) => run.sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true, sensitivity: 'base' })).map((f) => ({ ...f, copied: run.length > 1 })));
 }
 
+// Said in the same minute a film was saved, a moment may have been said of that very film.
+const after = (p, m) => Math.floor(p.at / MINUTE) > Math.floor(m.seen / MINUTE);
+
+// The two whole films a moment is shown in and gone from: { had, next, films }, or null. Of one that was turned down
+// the last that had it and the one after it; of one that was liked the last time a film made after that lost it.
+// films: all that had it. points: as for alongTheLine.
+export function lastGone(way, m, points) {
+  const whole = points.filter((p) => p.film);
+  const has = (p) => p.has.has(m.id);
+  const lost = (p, i) => i > 0 && has(whole[i - 1]) && !has(p) && (way !== 'liked' || (!p.copied && after(p, m)));
+  const at = whole.findLastIndex(lost);
+  if (at < 0 || (way !== 'liked' && whole.slice(at).some(has))) return null;
+  return { had: whole[at - 1], next: whole[at], films: whole.filter(has) };
+}
+
 // What became of the moments of one way along the line. points: [{ id, label, at (ms), film, copied, has: Map(moment
 // id -> where), unsure: Set of those nobody can tell there }], in the order made. moments: [{ id, seen (ms) }].
 // Gives { versions, held_since, held, said }.
 export function alongTheLine(way, moments, points) {
-  // Said in the same minute a film was saved, a moment may have been said of that very film.
-  const after = (p, m) => Math.floor(p.at / MINUTE) > Math.floor(m.seen / MINUTE);
   const liked = way === 'liked';
   const had = new Set();
   let was = new Set();
@@ -257,6 +274,39 @@ function createMarks({ store }) {
     return out;
   }
 
+  // ---------- what stands there instead ----------
+
+  // A version's shots in their order, as far as they are seen, each by the clip cut0 tells or the name the file gives.
+  function shotsOf(branch, v, canon) {
+    const seen = new Map(plays.shownBy(branch)?.shots.map((s) => [s.shot, s]));
+    return plays.matched(v).map((s, i) => ({ clip: s.asset ? canon(s.asset) : null, media: s.media, what: s.what, in: seen.get(i + 1)?.in ?? s.in, out: seen.get(i + 1)?.out ?? s.out }));
+  }
+  // For each moment of a list that a film had and the next one has not: { had, next, films, left, right, join,
+  // untold } (instead.mjs), the films by their names. shows(branch): what foundIn gives.
+  function insteads(way, moments, points, { files, canon, shows }) {
+    const shots = new Map();
+    const pairs = new Map();
+    const once = (map, key, make) => { if (!map.has(key)) map.set(key, make()); return map.get(key); };
+    const shotsIn = (branch) => once(shots, branch, () => shotsOf(branch, files.get(branch), canon));
+    const said = (p) => ({ id: p.id, label: p.label });
+    const out = new Map();
+    for (const m of moments) {
+      const gone = m.known && m.clip ? lastGone(way, m, points) : null;
+      if (!gone) continue;
+      const { had, next, films } = gone;
+      const at = { clip: canon(m.clip), from_s: m.from_s, to_s: m.to_s };
+      const all = [...had.parts].filter(([, branch]) => { const x = shows(branch).get(m.id); return x && x.found !== false; });
+      const [part, was] = all[0] ?? [];
+      const is = next.parts.get(part);
+      const alone = { left: [{ clip: at.clip, from_s: at.from_s, to_s: at.to_s }], right: null, join: null };
+      const others = moments.filter((x) => x !== m && x.clip && had.has.has(x.id) && !next.has.has(x.id)).map((x) => ({ clip: canon(x.clip), from_s: x.from_s, to_s: x.to_s }));
+      const told = next.unsure?.has(m.id) ? { ...alone, untold: 'clip' } : all.length > 1 ? { ...alone, untold: 'twice' } : !is || !was ? { ...alone, untold: 'anew' }
+        : insteadOf(shotsIn(was), shotsIn(is), at, { enough: enoughOf(m), others, kept: once(pairs, `${was} ${is}`, () => keptShots(shotsIn(was), shotsIn(is))) });
+      out.set(m.id, { had: said(had), next: said(next), films: films.map(said), ...told, ...(told.left.length ? {} : { left: alone.left }) });
+    }
+    return out;
+  }
+
   // ---------- the owner's read ----------
 
   let last = new Map();
@@ -301,6 +351,7 @@ function createMarks({ store }) {
       if (!of.length) return null;
       const { versions, held_since, held, said } = alongTheLine(way, of.filter((m) => m.known), points);
       const newest = points.at(-1);
+      const instead = insteads(way, of, points, { files, canon, shows: (branch) => foundIn(project, branch, all, key, files.get(branch)) });
       const moments = of.map((m) => {
         const now = newest?.has.get(m.id) ?? null;
         const saw = way === 'liked' ? null : points.findLast((p) => p.at <= m.seen && p.has.has(m.id)) ?? null;
@@ -309,6 +360,7 @@ function createMarks({ store }) {
           kept: (way === 'liked' ? kept : gone).some((c) => same(canon, c, m)),
           now: now ? { version: now.version, part: store.sceneRow(project, now.scene)?.name ?? null, at_s: now.at_s, shot: now.shot } : null,
           ...(way === 'liked' ? {} : { saw: saw ? { version: saw.id, label: saw.label } : null }),
+          instead: instead.get(m.id) ?? null,
         };
       });
       const list = { way, kept: moments.filter((m) => m.kept).length, moments, versions, held_since, held, pending: 0 };

@@ -254,3 +254,25 @@ test('an agent hears of a moment of a clip that is held back, but not of which c
   const line = marksOf(f.d.store).outLine('film', branch, { owner: false, shown: (x) => x.in_s === 30 }, 'v9');
   assert.equal(line, `v9 shows 2 moments the person turned down: 30 to 31 s of ${CLIPS['sea.mp4'][0]} (shot 1) and 1 of a clip they hold back from agents.`);
 });
+
+test('what stood there and what stands there now, from the two films a moment is in and gone from', async (t) => {
+  const cut = (...rows) => rows.map(([clip, a, b]) => [clip, a, b, 'as it was']);
+  const [SEA, BOAT, LAND, LAST] = [['sea.mp4', 1, 3], ['boat.mov', 4.5, 6], ['town.mp4', 0.5, 2], ['town.mp4', 6, 7.5]];
+  const [SHAKY, TWICE, CARS, NEVER] = TURNED;
+  const day = { v1: cut(SEA, SHAKY, BOAT, TWICE, LAND, LAST), v2: cut(SEA, ['sea.mp4', 15, 17], BOAT, LAND, LAST) };
+  const films = [{ v: 'v1', ago: 900, day: day.v1 }, { v: 'v2', ago: 600, day: day.v2 }, { v: 'v3', ago: 300, day: cut(SEA, ['sea.mp4', 15, 17], LAND, LAST) }];
+  const f = await film(t, 'instead', { films, liked: [['boat.mov', 4.6, 5.9, 'keep the boat'], ['sea.mp4', 1, 3, 'the water']], turned: [SHAKY, TWICE, CARS, NEVER] });
+  // Both lists were saved before the third film.
+  f.save('notes/LIKED.tsv', listOf([['boat.mov', 4.6, 5.9, 'keep the boat'], ['sea.mp4', 1, 3, 'the water']]), 400);
+  await f.look();
+  const { liked, 'turned-down': down } = await f.marks();
+  const of = (list) => Object.fromEntries(list.moments.map(({ words, instead: x }) => [words, x && { films: [x.had.label, x.next.label, x.films.map((y) => y.label)], left: x.left, right: x.right, join: x.join, untold: x.untold }]));
+  const [sea, boat, town] = Object.values(CLIPS).map(([id]) => id);
+  const is = (clip, from_s, to_s) => ({ clip, from_s, to_s });
+  assert.deepEqual(of(down), {
+    'too shaky': { films: ['v1', 'v2', ['v1']], left: [is(sea, 30, 31)], right: [is(sea, 15, 17)], join: null, untold: null },
+    'we had this already': { films: ['v1', 'v2', ['v1']], left: [is(sea, 33, 34.5)], right: [], join: { before: is(boat, 4.5, 6), after: is(town, 0.5, 2) }, untold: null },
+    'not the car park': null, 'no, never this one': null,
+  });
+  assert.deepEqual(of(liked), { 'keep the boat': { films: ['v2', 'v3', ['v1', 'v2']], left: [is(boat, 4.5, 6)], right: [], join: { before: is(sea, 15.5, 17), after: is(town, 0.5, 2) }, untold: null }, 'the water': null });
+});
