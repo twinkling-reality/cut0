@@ -168,7 +168,7 @@ test('what is not only its own still asks', async () => {
   inIts(own, 300);
   const r = await use(own, '--footage', card);
   assert.match(r.out, /cut0 opened Wedding film on your screen/);
-  assert.match(r.out, /1 clip from outside this folder can be read in too: one press there\./);
+  assert.match(r.out, /1 clip outside this folder can be added too, with one press there\./);
   const t = await taken('wedding-film');
   assert.deepEqual([t.clips, t.asks.clips, t.asks.from], [0, 1, ['Card']]);
   assert.equal(d.store.allFolders().some((f) => (f.path ?? f) === card), false);
@@ -234,7 +234,7 @@ test('a film they have worked in is not taken away again', async () => {
   assert.equal((await taken('large-film')).undo, false);
   const no = await ownerPost(d, 'setup_undo', { offer: t.id });
   assert.equal(no.status, 409);
-  assert.match(no.text, /you have worked in this film since/);
+  assert.match(no.text, /You have worked in this film since, so it stays\. Remove its footage or its chat in Settings\./);
   assert.ok(films().includes('Large film'));
 });
 

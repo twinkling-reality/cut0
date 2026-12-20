@@ -11,7 +11,7 @@ export const ONCE = {
 };
 export const TOOK = {
   head: (x) => (x.made ? 'Your chat is connected' : 'Your chat is connected again'),
-  line: (x) => { const c = counts(x); return c ? `cut0 took in ${c} from ${x.folder}.` : `What it makes in ${x.folder} appears here.`; },
-  reading: (line) => `${line}.`, outside: (a) => `${counts(a)} ${a.clips + a.stills === 1 ? 'is' : 'are'} in ${listed(a.from)}, outside that folder.`,
-  readIn: (a) => `Read in ${counts(a)} from ${listed(a.from)}`, undo: 'Undo', keep: 'Close', undoing: 'Undoing', busy: 'Adding',
+  line: (x) => { const c = counts(x); return c ? `cut0 read ${c} from ${x.folder}.` : `Versions your chat saves in ${x.folder} appear here.`; },
+  reading: (line) => `${line}.`, outside: (a) => `${counts(a).replace(' ', ' more ')} ${a.clips + a.stills === 1 ? 'is' : 'are'} in ${listed(a.from)}, outside this folder.`,
+  readIn: (a) => `Add ${counts(a)} from ${listed(a.from)}`, undo: 'Undo', keep: 'Close', undoing: 'Undoing', busy: 'Adding',
 };

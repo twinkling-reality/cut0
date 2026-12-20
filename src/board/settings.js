@@ -373,8 +373,8 @@ function claudeRow() {
   const c = S.d.claude;
   if (!c?.there || !c.can) return [];
   return [{
-    key: 'claude', name: 'Claude', value: c.on ? 'Connected' : c.gone ? 'Its lines were taken out' : c.folders ? `Connected in ${plural(c.folders, 'folder')}` : 'Not connected', absent: !c.on && !c.folders, fault: !!c.gone,
-    sentence: 'Every chat of Claude Code on this Mac can use cut0, in whatever folder. Connecting writes lines of its own into your settings of Claude Code, and disconnecting takes them out.',
+    key: 'claude', name: 'Claude', value: c.on ? 'Connected' : c.gone ? 'Disconnected in Claude Code' : c.folders ? `Connected in ${plural(c.folders, 'folder')}` : 'Not connected', absent: !c.on && !c.folders, fault: !!c.gone,
+    sentence: 'Every chat of Claude Code on this Mac can use cut0, in any folder. Connecting adds lines to your Claude Code settings; disconnecting removes them.',
     change: { kind: 'choice', options: ON_OFF, now: c.on, op: (on) => ({ op: 'connect_claude', on }), again: ['claude'] },
   }];
 }

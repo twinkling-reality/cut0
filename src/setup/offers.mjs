@@ -501,7 +501,7 @@ export function createOffers({
     if (extra.length) throw new Refusal(extra);
     const o = get(input?.offer);
     if (!o?.answer?.alone || o.state !== 'yes') bad('offer', 'there is nothing to undo: it was undone already, or you turned it on yourself.', 409);
-    if (!canUndo(o)) bad('offer', 'you have worked in this film since, so it stays. Settings takes its footage or its chat out.', 409);
+    if (!canUndo(o)) bad('offer', 'You have worked in this film since, so it stays. Remove its footage or its chat in Settings.', 409);
     const { project } = o;
     const lane = o.answer.chat;
     const drafts = [{

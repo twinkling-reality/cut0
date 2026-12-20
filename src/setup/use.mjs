@@ -19,7 +19,7 @@ const SAY = 'Say this to the person, in the language you speak with them, the ad
 const openLines = (r) => [
   SAY,
   `  ${r.there ? `${r.title} is in cut0, which you have open` : r.opened ? `cut0 opened ${r.title} on your screen` : `This chat is in ${r.title} again`}: ${r.url}`,
-  ...(r.asks ? [`  ${r.asks.clips ? `${plural(r.asks.clips, 'clip')} from outside this folder` : 'Footage from outside this folder'} can be read in too: one press there.`] : []),
+  ...(r.asks ? [`  ${r.asks.clips ? `${plural(r.asks.clips, 'clip')} outside this folder` : 'Footage outside this folder'} can be added too, with one press there.`] : []),
   ...(r.signed === false ? [`  ${SIGN_IN_LINE}`, 'Never do that for them: it signs in as the person.'] : []),
 ];
 

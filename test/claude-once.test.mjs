@@ -68,7 +68,7 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
   await q.wait("return document.querySelectorAll('.once p').length === 3", 60000);
   await pause(800);
   await q.shot('once 3 the film');
-  assert.deepEqual(await q.ev(sheet), ['Your chat is connected', 'cut0 took in 1 version and 2 clips from Harbour film.', '1 clip is in Card, outside that folder.', 'Read in 1 clip from Card', 'Undo', 'Close']);
+  assert.deepEqual(await q.ev(sheet), ['Your chat is connected', 'cut0 read 1 version and 2 clips from Harbour film.', '1 more clip is in Card, outside this folder.', 'Add 1 clip from Card', 'Undo', 'Close']);
   await q.wait("return document.querySelector('.place-button')?.textContent === '1 needs you'", 30000);
   console.log(`# presses ${count.presses}, letters ${count.letters}, pages ${count.pages}, lines for Terminal 0`);
   assert.deepEqual(count, { presses: 1, letters: 0, pages: 1 });
