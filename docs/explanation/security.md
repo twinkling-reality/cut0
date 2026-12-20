@@ -152,10 +152,10 @@ worth nothing.
 
 ## A chat's key
 
-A connected chat's key is in the line you paste and nowhere in cut0: the log has its hash, and the
+The key of a chat that is connected with a pasted line is in that line and nowhere in cut0: the log has its hash, and the
 running cut0 has it in memory for a day.
 
-When you turn on the hooks of a chat ([how](../how-to/agents-hear-by-themselves.md)), commands that run
+When a chat hears cut0 by itself ([how](../how-to/agents-hear-by-themselves.md)), as one connected with a press does, commands that run
 outside the chat ask cut0 as that chat, and need its key. So does the program that brings it cut0's tools
 ([`cut0 mcp`](../reference/cli.md#mcp)), which reads the key anew for each question. cut0 then writes it to one file in the key
 folder, under `chats/`: mode 600 in a folder of mode 700, under a name made by a hash, never through a

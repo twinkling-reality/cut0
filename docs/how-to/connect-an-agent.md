@@ -139,6 +139,7 @@ the same lane with the same scopes, budget, scene, role and title.
 
 A chat that was connected with a line you pasted, and whose hooks were never added, keeps its key in Claude
 Code's own settings, where cut0 does not write. `cut0 connect --lane <name>` prints a new line for it.
+
 ### What a chat hears of
 
 In Settings, under Chats, each chat says at Hears of which films it is told of: the film's name, or All films.
@@ -184,15 +185,15 @@ chat does, and asks cut0 anew each time:
 - The key is in no setting and no command line: the program reads it from [the file cut0 keeps it
   in](../explanation/security.md#a-chats-key).
 
-The line of `connect` and of Connect a chat sets this up when you answer `y`. **A chat connected before that
-needs one line, once**, in a terminal in its folder, with its own name in place of `chat-1`:
+The line of `connect` sets this up when you answer `y`. **A chat connected before that needs one line, once**, in a
+terminal in its folder, with its own name in place of `chat-1`:
 
 ```sh
 node <the cut0 folder>/bin/cut0.mjs hooks add chat-1 --tools
 ```
 
-Then restart the chat. cut0 keeps a chat's key only while its hooks are on. If they never were, it says so:
-then choose the chat in Settings, pick Reconnect and paste the line that shows.
+Then restart the chat. cut0 keeps a chat's key only while its hooks are on. If they never were, it says so: then
+`cut0 connect --lane <name>` prints a new line for it.
 
 An agent whose program takes an address only keeps the address, and connects again in its own way.
 

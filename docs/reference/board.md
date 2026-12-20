@@ -25,7 +25,7 @@ no card.
 | Library | Every clip, in groups: what is seen, who is in it, what is said, when and where it was taken, and what the film uses. A field searches what is seen or said. The chosen clip stands large, with its moments and facts. |
 | Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
 | Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
-| Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with the number of places. Then those that only other versions have. The chosen one says what cut0 measured there and what it does to the viewer. And the film's own rules, with those agents suggest. |
+| Techniques | First Learned, where there is something: the moments the owner liked and turned down, each beside [what stands there now](../how-to/work-folders.md#lists-of-what-you-liked-and-what-you-turned-down), and what came out of his notes. Then where each editing technique stands in the film, as the picture of the shot it stands on, with the number of places. Then those that only other versions have. The chosen one says what cut0 measured there and what it does to the viewer. And the film's own rules, with those agents suggest. |
 | Settings | The film's title and premise, what agents may do, what runs may cost, the footage, and what is set once for each chat. |
 
 ## Parts, versions and shots
@@ -340,7 +340,7 @@ there is a film, the top line says what cut0 is where the film's name will stand
 | A folder being looked through | How far it is | None |
 | A folder that gave nothing | What went wrong, in cut0's words | Add footage |
 | A folder not read because ffmpeg or ffprobe is missing, or where what failed can work now | What is wrong and what fixes it | Try again: `POST /api/owner/try-again` for that folder. While nothing has changed it says "Not tried." |
-| Clips, and no chat connected | The clips' pictures, how far the rest is | Connect a chat, in Settings |
+| Clips, and no chat connected | The clips' pictures, how far the rest is | Connect a chat: the panel of the button at the top right, with Connect Claude or the line to say in a chat |
 | A chat connected, no premise | The chat, and when it was last heard from | Say what the film is: `project_premise` |
 | A premise, nothing asked | The premise | Ask for a first cut: `ask_agent` about the whole film |
 

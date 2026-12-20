@@ -27,9 +27,9 @@ node bin/cut0.mjs demo
 ```
 
 This makes a small film out of test pictures and tones, in a folder of its own, and prints a link that
-works once. Open it: the film's scenes go left to right, with the versions of each and the agents that
-made them (see [The board](reference/board.md)). Ctrl-C stops it. If this is all you came for, you can
-stop here.
+works once. Open it: each part of the film is a card, in order. Press one, and its other versions open under it,
+beside a card that says what the version in the film does, why, and what you can do with it (see [The
+board](reference/board.md)). Ctrl-C stops it. If this is all you came for, you can stop here.
 
 ## 3. Start your own cut0
 
@@ -45,22 +45,29 @@ cut0 runs on `http://localhost:4756` until `zsh scripts/dev.zsh stop`, and keeps
 `../cut0-data`, next to the clone. If something else is on that port, start it on another one, with
 `CUT0_PORT=4757` before the command; the commands below find it by themselves.
 
-The board has one empty place, "Your footage", and names the next act bottom right: `J`, "Add
-footage". Until there is a film on it, the board goes on naming the next act there, and each step
-below is one of them.
+Where Claude Code is on this Mac, the first page has one button, **Connect Claude**, and under it "Add footage
+without Claude". Elsewhere it has one empty place, "Your footage". Until there is a film on it, the page names the
+next act bottom right, and `J` does it: each step below is one of them.
 
 ## The short way: let your agent do the rest
 
-In the folder of your film, say to the agent you work with: "Use cut0 for this film, it is in" and the
-folder you cloned cut0 into. It gives you a link to one page that lists what cut0 would do there: hear the
-chat, show the versions it saves, read in the footage it found. Press Return, and steps 4 and 5 are done
-([more](how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)). Go on with step 6, or do the two by hand:
+**With Claude Code**, press Connect Claude: one press, for every chat and every film from now on. Then say "use cut0"
+in a chat in the folder of your film. Its film opens on the page by itself, with the versions and the footage in that
+folder, and Undo beside what it took in ([more](how-to/connect-an-agent.md#connect-claude-once)). Settings, This Mac,
+takes the press back.
+
+**With any other agent**, say to it in the folder of your film: "Use cut0 for this film, it is in" and the folder you
+cloned cut0 into. It gives you a link to one page that says what cut0 would do there: hear the chat, show the versions
+it saves, read in the footage it found. Press Connect
+([more](how-to/connect-an-agent.md#tell-the-agent-to-use-cut0)).
+
+Steps 4 and 5 are done either way. Go on with step 6, or do the two by hand:
 
 ## 4. Add your footage
 
-Press `J` and choose the folder your footage is in, in the Mac's own window. Choosing it adds it. The
-first folder makes the film and gives it its name; Settings, Film, "Title" changes it. The wrong folder?
-`Z` takes it out again right after, and Settings, Footage, Folders at any time.
+Press "Add footage without Claude", or `J` where the page names it, and choose the folder your footage is in, in the
+Mac's own window. Choosing it adds it. The first folder makes the film and gives it its name; Settings, Film, "Title"
+changes it. The wrong folder? `Z` takes it out again right after, and Settings, Footage, Folders at any time.
 
 macOS may ask once whether the program cut0 was started from (Terminal, for example) may read the place
 the folder is in, such as Documents, Downloads or an external disk. Say yes, or cut0 cannot read it.
@@ -83,21 +90,28 @@ each film, those made on the board too.
 
 ## 5. Connect a chat
 
-The board now says "Connect a chat". Press `J`, which opens Settings there, and then Return. cut0 shows
-one line like this, with a token in place of `<token>`:
+The page now says "Connect a chat". Press `J`: what opens has Connect Claude, where Claude Code is on this Mac, or else
+the line to say in your chat, "Use cut0 for this film." Say it there in the folder of your film, and press Connect on
+the question that then stands on the page. There is nothing to paste and nothing to restart.
+
+From a terminal, this connects a chat of Claude Code too:
+
+```sh
+node bin/cut0.mjs connect --lane editor --project my-film
+```
+
+It prints one line like this, with a token in place of `<token>`:
 
 ```sh
 claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
 ```
 
-Press Return again to copy it, and paste it into a terminal in the folder where you run Claude Code.
+Paste it into a terminal in the folder where you run Claude Code.
 It adds cut0 to Claude Code's own settings for that folder. The rest of the line then shows what
 lets the chat [hear cut0 by itself](how-to/agents-hear-by-themselves.md), asks before it adds it, and with
 your yes lets the chat [find cut0 again](how-to/connect-an-agent.md#a-chat-that-lost-cut0) after it was stopped.
 Restart the chat, or open `/mcp` in it, to see cut0. The token is shown this once; cut0 keeps only its
 hash.
-
-From a terminal, `node bin/cut0.mjs connect --lane editor --project my-film` prints the same line.
 
 The chat needs no telling how: cut0 tells it which film it works on and what it may do. It gets
 measurements, ids and `cut0://` addresses, never your files or their paths.
@@ -107,7 +121,7 @@ for one run until you set another limit ([What a run costs](how-to/runs.md#what-
 
 ## 6. Get a film
 
-The board shows your clips until the film has a scene with a version in it. A version comes in one of
+The page shows your clips until the film has a part with a version in it. A version comes in one of
 two ways.
 
 **From the chat.** Ask it for one, for example:
@@ -115,9 +129,9 @@ two ways.
 > Look through my footage in cut0 and propose a first version of an opening scene, with the clips in
 > order and why you chose them.
 
-Its version appears on the open board as a scene, with no reload, and you say yes or no to it there.
+Its version appears on the open page as a part, with no reload, and you say yes or no to it there.
 
-You can ask on the board too: `J` there says "Say what the film is", one sentence that every chat on
+You can ask on the page too: `J` there says "Say what the film is", one sentence that every chat on
 the film can read, and then "Ask for a first cut". The chat finds what you asked the next time it looks
 in cut0.
 
