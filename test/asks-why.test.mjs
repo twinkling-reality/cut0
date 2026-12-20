@@ -199,7 +199,8 @@ test('three versions in one step, each with all there is to say: what is wrong, 
     await g.hear(c.token, 'session_brief', S);
     await g.save('market-v1', g.cut(['lamp', 0, 4], ['rope', 0, 4]));
     await hear();
-    const bad = (n) => g.write(n, g.cut(['lamp', 0, 4.2, BARE], ['rope', 0, 4.2, BARE], ['gull', 1, 5, BARE]), { line: undefined });
+    // A cut word is told of only where the file says the sound stops there too (cut-words-known.test.mjs).
+    const bad = (n) => g.write(n, g.cut(['lamp', 0, 4.2, { ...BARE, sound_in: 0, sound_out: 4.2 }], ['rope', 0, 4.2, BARE], ['gull', 1, 5, BARE]), { line: undefined });
     // Two of them name parts the film has not: that is said in front, in the same limit.
     const text = await hear([bad('opening-v1'), bad('dusk-v1'), bad('noon-v1')]);
     assert.ok(text.length <= 1700, `${text.length} characters`);
