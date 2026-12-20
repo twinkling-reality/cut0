@@ -73,6 +73,14 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
   console.log(`# presses ${count.presses}, letters ${count.letters}, pages ${count.pages}, lines for Terminal 0`);
   assert.deepEqual(count, { presses: 1, letters: 0, pages: 1 });
 
+  // With his films open over this one the sheet steps away, and is there again after.
+  const there = () => q.ev("return [!!document.querySelector('.films .film-new'), getComputedStyle(document.querySelector('.once')).visibility]");
+  await q.press('.film-name', 500);
+  assert.deepEqual(await there(), [true, 'hidden']);
+  await q.shot('once 3 his films');
+  await q.press('.film-name', 500);
+  assert.deepEqual(await there(), [false, 'visible']);
+
   // The footage outside: one press.
   await q.press('[data-once="more"]');
   await q.wait("return !document.querySelector('[data-once=\"more\"]') && document.querySelector('[data-once=\"undo\"]')");

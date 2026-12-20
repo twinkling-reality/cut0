@@ -2,6 +2,8 @@
 :where(.chapters .plane > *) { transition: opacity 200ms ease-out; }
 .chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) { opacity: 0; pointer-events: none; }
 .chapters[data-films] .plane > :not(.chapter-fixed, .film-about, .films) * { pointer-events: none; }
+/* What cut0 took in for this film (claude-once.js) steps away with it. */
+body:has(.chapters[data-films]) > .once { visibility: hidden; }
 .chapters .films { position: absolute; z-index: 1; }
 .chapters .films-head { margin: 0; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; color: var(--ink-3); }
 .chapters .films-box { position: relative; overflow: visible; }
