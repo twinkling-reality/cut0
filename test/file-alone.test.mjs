@@ -87,6 +87,14 @@ test('a version read from its file, whole or with a clip cut0 lacks, is read and
     const would = await board(`/api/board/rules/reading?project=${P}&text=${encodeURIComponent('No shot longer than 8 s')}`);
     assert.deepEqual(would.would.map((x) => [x.version, x.shots]).sort(), [[whole, 1], [lacking, 1], [inLog, 1]].sort());
 
+    // What he holds back of a clip is held back of every version that plays it, its file or not.
+    ok(await ownerPost(d, 'hold', { project: P, asset: C.gull, hold: true }));
+    const held = async (v) => (await asked(`cut0://shots/${P}/${v}`)).shots[2];
+    const { version: _v, scene: _s, scene_name: _n, ...want } = await held(inLog);
+    assert.deepEqual([want.withheld, want.clip, want.source_in_s], ['held', undefined, undefined]);
+    for (const v of [whole, lacking]) { const { version: _x, scene: _y, scene_name: _z, ...got } = await held(v); assert.deepEqual(got, want, v); }
+    assert.ok(!JSON.stringify(await asked(`cut0://shots/${P}/${lacking}`)).includes(C.gull));
+
     // Final Cut: there is no cut of it to write or to hold against one.
     const token = await mint(d, 'lane-writer', ['read', 'propose', 'export']);
     const file = await tool(d, token, 'export_fcpxml', { project: P, version: lacking });
