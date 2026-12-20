@@ -127,7 +127,10 @@ function redraw() {
 // ---------- the panel ----------
 
 let sheets = null;
-export async function openPlace(on = null) {
+// `on`: what it opens on, the key of a thing that waits or the id of a connection; 'ask' for the field,
+// with the words he had typed there (`text`).
+export const placeTyped = () => P?.field?.value.trim() || null;
+export async function openPlace(on = null, text = '') {
   if (!D) return;
   if (P) { if (on) { P.open = on; draw(); askedFor(on); } return; }
   P = { open: on, row: null, left: new Map(), off: new Map(), unfolded: new Set(), to: null, about: null, chooses: false, said: new Map(), busy: null, sent: null, refused: null, whole: false, back: document.activeElement, timer: 0 };
@@ -136,6 +139,7 @@ export async function openPlace(on = null) {
   await (sheets ??= sheet('one-place'));
   if (P !== me) return;
   me.field = h('input', { class: 'place-field', type: 'text', autocomplete: 'off', spellcheck: 'true', 'aria-label': FIELD.ask, onkeydown: typed });
+  me.field.value = text;
   Object.assign(me, { list: h('div', { class: 'place-list' }), asked: h('div', { class: 'place-asked' }), to_el: h('div', { class: 'place-to' }) });
   me.behind = h('div', { class: 'place-behind', onclick: closePlace });
   me.column = h('div', { class: 'place-column', role: 'dialog', 'aria-label': HEADINGS.chats, tabindex: '-1' }, me.list, h('div', { class: 'place-card place-ask' }, me.asked, h('div', { class: 'place-line' }, me.field, me.to_el)));

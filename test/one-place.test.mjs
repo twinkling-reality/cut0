@@ -240,7 +240,7 @@ test('his chats: those at work first, a row opens its steps, four things to pres
     assert.deepEqual(await p.ev("return [...new Set([...document.querySelectorAll('.place-picture')].map((e) => e.offsetHeight))]"), [32]);
     // A step goes to its version on the film.
     await p.press('.place-chat.open .place-step', 900);
-    assert.deepEqual([(await see()).open, await p.ev("return document.querySelector('main').dataset.focus !== 'film'")], [false, true]);
+    assert.deepEqual([(await see()).open, await p.ev("return !!document.querySelector('.card.part.open')")], [false, true]);
     // Connect again, whole, in one press.
     await p.press('.place-button', 800);
     await p.press('.place-chat.deaf > .place-act', 800);
@@ -268,6 +268,12 @@ test('the field: who gets it, another chosen by a press, an ask sent once, and w
     assert.deepEqual([names.length, names.at(-1)], [4, "cut0's own agent"]);
     await p.press('.place-get:nth-child(2)', 400);
     assert.equal((await see()).to, `to ${names[1]}`);
+    // "/" with no part open comes to the same field, and what was typed stands in it, put back by the page.
+    await p.key('Esc', 500);
+    await p.key('/', 900);
+    assert.deepEqual([(await see()).open, await p.ev("return document.activeElement === document.querySelector('.place-field')")], [true, true]);
+    await p.press('button.place-who-gets', 400);
+    await p.press('.place-get:nth-child(2)', 400);
     await p.type('Start on the boats');
     await p.key('Return', 900);
     const lane = await p.ev('return 1') && d.acts[0].lane;

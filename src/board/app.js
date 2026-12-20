@@ -25,7 +25,7 @@ import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } from './techniques.js';
-import { startPlace, placeChanged, openPlace } from './one-place.js';
+import { startPlace, placeChanged, openPlace, placeTyped } from './one-place.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
@@ -1036,7 +1036,7 @@ startPlace({
 });
 // What an ask is about when it is asked from the panel: the version or the part he has open on the film.
 function aboutNow() {
-  const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.focus !== 'film' ? chosenOf(st) : null;
+  const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.open ? chosenOf(st) : null;
   const at = ch?.part && askTarget(st, ch);
   if (!at) return null;
   const { part, ...where } = at;
@@ -1066,7 +1066,9 @@ on.first = () => firstAct();
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
 // or a click outside, sends it back; Return with words sends one ask_agent through the owner's act
 // (the passkey when one is enrolled), empties the field and shows the question waiting.
-on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
+// On a post or a held version in hand it is his own words on that. With no part in hand the panel of the one
+// button opens, its field ready.
+on.askOpen = () => { if (firstMinute() && !chosenOf(st)) { if (st.first.chats.length) firstAct('ask'); return; } if (!st.chap.open && !st.chap.loose) { openPlace('ask'); return; } const x = chosenOf(st)?.thing; on.panelOpen((x && wordsHere(st, x).words) ?? 'ask'); };
 // What a run of cut0's own agent may cost, read as the panel opens, so that it stands there before he
 // sends one.
 async function readCost() {
@@ -1302,6 +1304,8 @@ back(() => {
 const TYPED = 'cut0.typed';
 addEventListener('pagehide', () => { if (reloads()) keepTyped(); });
 function keepTyped() {
+  const words = placeTyped();
+  if (words) { sessionStorage.setItem(TYPED, JSON.stringify({ project: st.project, place: words })); return; }
   if (!st.ask.on || !st.ask.text.trim()) return;
   const { mode, pick, text, to } = st.ask;
   const { focus, pick: at, thing, loose } = st.chap;
@@ -1311,6 +1315,7 @@ function typedBack() {
   let was = null;
   try { was = JSON.parse(sessionStorage.getItem(TYPED)); } catch { /* none kept */ }
   sessionStorage.removeItem(TYPED);
+  if (was?.project === st.project && typeof was.place === 'string') { openPlace('ask', was.place); return; }
   if (!was || was.project !== st.project || typeof was.ask?.text !== 'string') return;
   const i = (st.row.parts ?? []).findIndex((p) => p.id === was.part);
   if (was.part && i < 0) return;

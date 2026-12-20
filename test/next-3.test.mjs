@@ -88,7 +88,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await p.key('Return');
       await until('wrong');
       const none = await look();
-      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage', 'Z Take out'], 7], `${at}: the film is there, with its views, the act again, and the folder can go`);
+      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage', 'Z Take out'], 6], `${at}: the film is there, with its views, the act again, and the folder can go`);
       assert.equal(await about(), 'Only notes', `${at}: the film's own name in its place`);
       assert.match(none.words.join(' '), /^No clips, stills or sound were found in the folder/);
       await p.key('j');

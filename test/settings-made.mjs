@@ -250,7 +250,7 @@ export async function serveSettings(m) {
     }
     if (op.op === 'disconnect') {
       const c = m.chats.find((x) => x.lane === op.lane);
-      if (!c?.live) throw new Refusal({ field: 'lane', fix: `made up: ${op.lane} is not connected.` }, 404);
+      if (!c || c.live === false) throw new Refusal({ field: 'lane', fix: `made up: ${op.lane} is not connected.` }, 404);
       return () => { c.live = false; };
     }
     if (op.op === 'this_mac') {

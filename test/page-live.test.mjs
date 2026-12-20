@@ -89,7 +89,9 @@ async function film(name) {
   return f;
 }
 const ready = (p) => p.wait("return document.querySelector('.frame-title') && document.querySelectorAll('img.picture').length > 0;", 30000);
+// At a part: with none open the key opens the panel of the one button (one-place.test.mjs).
 async function typing(p, text) {
+  if (!(await p.ev("return !!document.querySelector('.card.part.open');"))) await press(p, 'ArrowDown', 'ArrowDown', 40);
   await press(p, '/', 'Slash', 191);
   await p.wait("return document.activeElement?.classList.contains('chapter-ask-field');");
   await p.type(text);

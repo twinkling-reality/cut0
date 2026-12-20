@@ -358,7 +358,7 @@ On the film:
 | `U` | | Use this version |
 | `V` | | Verdict |
 | `N` | New version | New version |
-| `/` | Ask, with the part open | Ask |
+| `/` | Ask: about the part that is open, else in the panel of your chats | Ask |
 | `L`, `A` | Open Library, open your chats | The same |
 
 While a question waits on what is in hand, its own keys stand there instead (see [What waits for the
