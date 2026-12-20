@@ -335,11 +335,16 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   }
   // The lists of the other versions that show the same pictures as this one: where a version file is new or
   // was changed, one of them may be nearer to it than to the one it stands for.
+  // The lists are looked up first: most folders hold none beside their version files, and to hold every
+  // version against every other takes minutes where there are a thousand.
   function besideOf(id) {
     const v = versions.get(id);
     if (!v) return [];
+    const lists = new Map();
+    for (const [file, x] of Object.entries(filesNow())) if (x.id && x.id !== id && !x.no && !x.unsure && LIST_EXT.has(path.extname(file).toLowerCase())) lists.set(x.id, [...(lists.get(x.id) ?? []), file]);
+    if (!lists.size) return [];
     const shots = matched(v);
-    return ofPart(v.project, v.part, v.scene).filter((x) => x.id !== id && !gone(x) && plainlySame(v.project, x, shots)).flatMap((x) => listsOf(x.id));
+    return ofPart(v.project, v.part, v.scene).filter((x) => lists.has(x.id) && !gone(x) && plainlySame(v.project, x, shots)).flatMap((x) => lists.get(x.id));
   }
   const listsOf = (id) => filesOf(id).filter((file) => LIST_EXT.has(path.extname(file).toLowerCase()));
 
