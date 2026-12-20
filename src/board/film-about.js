@@ -22,9 +22,11 @@ export function aboutRows(st, placed, on) {
     ['Movie file', movieWords(st.movie) && movieCell(st.movie, on)],
   ].filter(([, cell]) => cell);
 }
+// The name in the top line: a button while there is something behind it. Pressed, it takes no keys, as every other
+// button of the top line: Return goes on being the film's once what is behind it is closed.
 export function filmName(st, rows, on) {
   if (!rows.length && !on.films) return h('p', { class: 'frame-title', text: st.title ?? '' });
-  return h('button', { class: `frame-title film-name${st.chap.about ? ' on' : ''}`, type: 'button', 'aria-expanded': String(!!st.chap.about), onclick: () => on.about() }, h('span', { text: st.title ?? '' }), h('i', {}));
+  return h('button', { class: `frame-title film-name${st.chap.about ? ' on' : ''}`, type: 'button', 'aria-expanded': String(!!st.chap.about), onmousedown: (ev) => ev.preventDefault(), onclick: () => on.about() }, h('span', { text: st.title ?? '' }), h('i', {}));
 }
 export function drawAbout(top, st, rows, { x, y, w, most = null }) {
   let el = top.querySelector(':scope > .film-about');
