@@ -65,7 +65,7 @@ const FRAME = `const line = [...document.querySelectorAll('.frame-line')].at(-1)
   const cs = title && getComputedStyle(title);
   return { title: title?.textContent ?? null, titleAt: at(title), titleLook: cs && [cs.fontSize, cs.fontWeight, cs.color, cs.letterSpacing].join(' '), views: [...line.querySelectorAll('.frame-view')].map((e) => e.dataset.view), viewsAt: [...line.querySelectorAll('.frame-view')].map(at),
     here: line.querySelector('.frame-view.here')?.dataset.view ?? null, line: at(line) };`;
-const ONLY = `const e = document.querySelector('#board > .only'); if (!e || e.hasAttribute('data-opening')) return null; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+const ONLY = `const e = document.querySelector('#board > .only'); if (!e || e.hasAttribute('data-opening') || !e.querySelector('.only-name')?.complete) return null; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
   return { text: e.textContent, at: [r.left, r.top].map(Math.round), name: !!e.querySelector('.only-name').naturalWidth, look: getComputedStyle(e.querySelector('.only-title')).font.split(' Inter')[0] };`;
 // The film with nothing in it: its one place, the name under it and the one command.
 const EMPTY = `const e = document.querySelector('#board[data-first="nothing"] .plane.first .item.empty'); if (!e) return null; const r = e.getBoundingClientRect();
