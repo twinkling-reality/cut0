@@ -7,6 +7,7 @@
 import { Refusal } from './refusal.mjs';
 import { clock, listed, plural } from './agent-loop/words.mjs';
 import { isBack } from './graph/withdraw.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 
 // The most things one address names; it fits a line of a chat whole.
 export const MOST_LINKED = 12;
@@ -24,7 +25,7 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
   const db = store.db;
   const q = {
     version: db.prepare('SELECT id, event, time, project, scene FROM branches WHERE id = ?'),
-    since: db.prepare('SELECT id FROM branches WHERE project = ? AND scene = ? AND event > ? ORDER BY event DESC LIMIT 50'),
+    ofPart: db.prepare('SELECT id, event, time FROM branches WHERE project = ? AND scene = ? ORDER BY event DESC LIMIT 200'),
     question: db.prepare('SELECT id, time, project, scene, superseded_by FROM decisions WHERE id = ?'),
     scene: db.prepare('SELECT name FROM scenes WHERE project = ? AND id = ?'),
   };
@@ -32,8 +33,15 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
   // Something to look at: built, and not replaced by its own maker.
   const stands = (b) => !!b && !['building', 'not built', 'superseded'].includes(b.state);
 
-  function newest(project, scene, event) {
-    for (const { id } of q.since.all(project, scene, event)) { const b = store.getBranch(id); if (stands(b)) return b; }
+  // A version with its own time: when its file was saved, for one followed from a folder, in whatever order cut0 read them.
+  const timed = (b) => ({ ...b, time: versionShotsOf(store).timeOf(b.id) ?? b.time });
+  const later = (a, b) => (a.time === b.time ? a.event > b.event : a.time > b.time);
+  // The newest version of a part made after one of it, or null.
+  function newest(project, scene, than) {
+    for (const { id } of q.ofPart.all(project, scene).map(timed).filter((b) => later(b, than)).sort((a, b) => (later(a, b) ? -1 : 1))) {
+      const b = store.getBranch(id);
+      if (stands(b)) return timed(b);
+    }
     return null;
   }
 
@@ -41,7 +49,7 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
   // thing. again: the id the link named, when the question was asked again since and this is the newest.
   function thing(id) {
     const kind = KIND[id[0]];
-    if (kind === 'version') { const b = q.version.get(id); return b ? { ...b, kind } : null; }
+    if (kind === 'version') { const b = q.version.get(id); return b ? { ...timed(b), kind } : null; }
     if (kind === 'setup') { const o = setup(id); return o ? { id, kind, project: o.project, scene: null, event: 0, time: o.time, state: o.state, ...(o.alone ? { alone: true } : {}) } : null; }
     let at = null;
     let next = id;
@@ -89,8 +97,8 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
     const elsewhere = found.filter((f) => f.x && f.x.project !== project).length;
     // One a part: what is newest there, when the link names an older one.
     const last = new Map();
-    for (const x of things) if (x.kind === 'version') last.set(x.scene, Math.max(last.get(x.scene) ?? 0, x.event));
-    const newer = [...last].map(([scene, event]) => newest(project, scene, event)).filter(Boolean)
+    for (const x of things) if (x.kind === 'version' && !(last.has(x.scene) && later(last.get(x.scene), x))) last.set(x.scene, x);
+    const newer = [...last].map(([scene, x]) => newest(project, scene, x)).filter(Boolean)
       .map((b) => ({ id: b.id, scene: b.scene, label: b.label, time: b.time }));
     return {
       project, things: things.map(({ event: _e, project: _p, ...x }) => ({ ...x, place: placeOf(project, x.scene) })), gone, newer,

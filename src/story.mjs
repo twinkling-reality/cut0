@@ -261,7 +261,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const heldActor = heldVal !== null ? (st?.held_by ?? st?.author ?? o.branch?.author ?? o.maker) : null;
     const heldBy = heldActor ? (heldActor === OWNER.actor ? { owner: true } : byOf(heldActor)) : null;
     const heldTime = heldVal !== null ? (st?.held_time ?? st?.time ?? o.branch?.time ?? o.time ?? null) : null;
-    const time = heldTime ?? o.branch?.time ?? st?.time ?? o.time ?? null;
+    // One followed from a work folder is of the time its file was saved, however much later cut0 found it.
+    const savedTime = refBranch ? versionShotsOf(store).timeOf(refBranch.id) : null;
+    const time = (o.branch && savedTime) ?? heldTime ?? o.branch?.time ?? st?.time ?? o.time ?? null;
     const heldOptsOut = !heldOpts ? null : !reader.seen(project, heldCls) ? PRIVATE
       : heldOpts.map((ho) => ({
         id: ho.id, label: ho.label,
@@ -315,7 +317,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
-      date: o.branch?.date ?? (fol?.followed?.saved ? day(fol.followed.saved) : null),
+      date: o.branch?.date ?? (savedTime ? day(savedTime) : null),
       verdict: verdictOut,
       export: exportOut,
       row: rowVal === null ? null : (reader.seen(project, rowCls) ? rowVal : PRIVATE),

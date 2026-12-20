@@ -1626,7 +1626,7 @@ export function createWorkFolders({
     unplaced(project) {
       return [...versions.values()].filter((v) => v.project === project && !v.branch && !wasWork(v)).map((v) => ({
         id: v.id, kind: 'followed', status: 'unplaced', name: `${v.part} ${v.version}`, part: v.part, version: v.version, title: v.title ?? null,
-        by: v.by ? { lane: v.by } : null, time: v.time, question: null, context: null, options: [],
+        by: v.by ? { lane: v.by } : null, time: states.timeIn(v), question: null, context: null, options: [],
         shots: v.shots.length, missing: missingOf(v), preview: playOf(v),
         line: `${v.part} ${v.version} was found in a followed folder, and ${v.unplaced ?? 'it is not placed yet'}: it is not placed in any part.`,
       }));

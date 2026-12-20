@@ -114,8 +114,10 @@ function versionOf(o, made) {
     lane: o.followed ? null : str(obj(o.by)?.lane),
     // When it was made, the verdict on it (status, words, who, when; withheld ones left out) and the
     // file it was exported as (its id and name, and the owner's download address when the read gives one).
-    date: str(o.date),
-    saved: str(obj(o.followed)?.changed),
+    // One read from a folder is of the moment its file was saved, its time: the day of it is made here, in the time of
+    // this Mac.
+    date: o.followed ? null : str(o.date),
+    saved: o.followed ? str(o.time) : null,
     verdict: verdictOf(o.verdict),
     file: exportOf(o.export),
     // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.

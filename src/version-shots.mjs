@@ -744,6 +744,10 @@ function createVersionShots(store) {
   const of = (branch) => { sync(); return versions.get(byBranch.get(branch)) ?? null; };
   // When a followed version was saved, in ms; null for any other version.
   const savedOf = (branch) => { const v = of(branch); return v ? savedIn(v) : null; };
+  // The time a followed version is of wherever a person or an agent reads one, as the log writes times: when its file
+  // was saved, never later than when cut0 read it. Null for any other version.
+  const timeIn = (v) => new Date(Math.min(savedIn(v), Date.parse(v.time))).toISOString();
+  const timeOf = (branch) => { const v = of(branch); return v ? timeIn(v) : null; };
   // Whether a followed version is a try, or one the person said no to.
   const setAside = (branch) => { const v = of(branch); return !!(v?.tried || v?.rejected); };
 
@@ -812,7 +816,7 @@ function createVersionShots(store) {
 
   return {
     sync, versions, revision: () => revision,
-    timesFrom, savedIn, savedOf, setAside, filmsOf, filmAt, movedAt,
+    timesFrom, savedIn, savedOf, timeIn, timeOf, setAside, filmsOf, filmAt, movedAt,
     clipMatch, clipOf, clipInLists, listsFrom, startsOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.

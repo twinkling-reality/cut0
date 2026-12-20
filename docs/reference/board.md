@@ -142,6 +142,8 @@ card is the version in the film, and says so at its end ("In the film now, v3").
   row with the same words the later one says under them what changed since the one before.
 - **At its end** stands what is news about it, and only then: what waits there, what it lost of what the owner
   keeps, "Working now", or "New" since the owner last looked.
+- **Their order and day** go by when each was made. One read from a work folder is of the time its file was saved, as
+  the clock of the Mac in front of the owner has it, not of the day cut0 read it.
 - **Under it** go a version's name in words ("Boats first" where others are "v3"), and what is news about it, where
   beside what it does they would take more than half the line.
 - **Picture.** The first shot where it differs from the version in the film. One that differs only in its sound
