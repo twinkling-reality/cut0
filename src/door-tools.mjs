@@ -46,6 +46,7 @@ import { keepsOf, keepsLine } from './keeps.mjs';
 import { askInRecords } from './says-why.mjs';
 import { checkShape } from './door-filter.mjs';
 import { createNamedClips, namedLine } from './named-clips.mjs';
+import { listed } from './agent-loop/words.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from './batches/schema.mjs';
@@ -89,6 +90,8 @@ const span = (a) => (a?.in_s !== null && a?.in_s !== undefined ? `${a.asset} ${a
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // The owner's standing rules an answer carries (door-graph.mjs, told), with how many it leaves out.
 const rulesIn = (told) => (told ? { standing: told.list, ...(told.left ? { standing_left_out: told.left } : {}) } : {});
+// The questions a chat took back in a call, said first.
+const tookBack = ({ withdraw: ids }) => (ids?.length ? `Took back ${listed(ids)}: nobody is asked ${ids.length === 1 ? 'it' : 'them'} any more. ` : '');
 // The asks an answer leaves open, or null: a shot the owner asked back is back only when a version plays
 // it (shot-back.mjs).
 function stillOpen(store, ids) {
@@ -910,7 +913,7 @@ export function createDoorTools({
       const measured = measuredReply(store, a.project, graph.reader(), records);
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
-        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
+        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
         project: a.project,
@@ -923,7 +926,7 @@ export function createDoorTools({
         ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
         ...measured.reply,
-        line: `Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
+        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
       };
     },
 
@@ -992,11 +995,11 @@ export function createDoorTools({
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...(premiseRecorded ? ['film premise'] : []),
         ...(asksAnswered ? ['ask reply'] : []),
-        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
+        ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
         ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-        line: `Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
+        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
       };
     },
 
@@ -1008,9 +1011,8 @@ export function createDoorTools({
       checkShape({ key: input.key, title: p.title, body: p.body, detail: p.detail, where: p.where, labels: p.media.map((m) => m.label ?? '') }, 'post');
       const said = graph.declared(input);
       const pushed = graph.standing(p.project, said);
-      const seen = store.db.prepare('SELECT id FROM posts WHERE lane = ? AND key = ?').get(ctx.lane, p.key);
-      if (seen) {
-        const first = store.getPost(seen.id);
+      const first = store.postUnder(ctx.lane, p.key);
+      if (first) {
         return { id: first.id, duplicate: true, url: `${origin}/#/p/${first.id}`, line: `Already posted: ${p.key.startsWith('auto:') ? 'the same content' : `key "${p.key}"`} is ${first.id} "${first.title}"; returned that post. To post a new version, use a new key and "supersedes": "${first.id}".` };
       }
       if (p.kind === 'measurement' && typeof p.detail.about === 'string' && !store.getPost(p.detail.about)) throw new Refusal({ field: 'detail.about', fix: `post ${p.detail.about} does not exist.` });

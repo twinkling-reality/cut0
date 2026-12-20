@@ -1,6 +1,7 @@
 // Decisions and owner precedents: strict validation, output formatting, FTS search, standing resolution, and store ops.
 import { Refusal, isStr, isBool, unknownFields } from '../refusal.mjs';
 import { precedentLevel, precedentLevelOf, reaches } from '../levels.mjs';
+import { backOf } from './withdraw.mjs';
 import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
@@ -264,7 +265,7 @@ export function createPrecedentStore(ctx, h) {
       id: row.id, uri: `cut0://decision/${row.id}`, project: row.project, time: row.time, author: row.author, class: row.class,
       choice: d.choice, scene: row.scene, topics: d.topics, question: d.question, ...(d.about ? { about: d.about } : {}), options: d.options,
       context: d.context ?? null, post: d.post ?? null, branch: d.branch ?? null, source: d.source ?? null,
-      superseded_by: row.superseded_by, status, ruling: live ? live.id : null, ...(live ? { model: live.model ?? null } : {}), precedents: rulings.map((p) => p.id),
+      ...backOf(row, d), status: d.withdrawn && status === 'open' ? 'withdrawn' : status, ruling: live ? live.id : null, ...(live ? { model: live.model ?? null } : {}), precedents: rulings.map((p) => p.id),
     };
   }
   function precedentOut(row, decisionData = undefined) {

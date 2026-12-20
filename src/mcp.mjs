@@ -199,7 +199,7 @@ export const TOOLS = [
         in: { type: ['number', 'string'] }, out: { type: ['number', 'string'], description: 'with asset: only records overlapping in..out seconds' },
         name: { type: 'string', description: 'observations whose name starts with this, e.g. "speech" or "segment.moment"' },
         predicate: { type: 'string' },
-        status: { type: 'string', description: 'claims: proposed, accepted, rejected, edited, picked; precedents: standing, open, superseded, reversed; decisions: open, relayed, picked, rejected, delegated, answered; range facts: measured, unverified, confirmed, rejected' },
+        status: { type: 'string', description: 'claims: proposed, accepted, rejected, edited, picked; precedents: standing, open, superseded, reversed; decisions: open, relayed, picked, rejected, delegated, answered, withdrawn; range facts: measured, unverified, confirmed, rejected' },
         kind: { type: 'string', description: 'assets: video, image, audio; precedents: pick, rejection, rule, delegation, reversal, ask, correction, note, question; range facts: open-vocabulary kind' },
         label: { type: 'string', description: 'range facts: substring filter on open-vocabulary label' },
         source: { type: 'string', enum: ['measured', 'agent', 'owner'], description: 'range facts: source filter' },
@@ -302,6 +302,7 @@ export const TOOLS = [
       + 'order {scene, children}, nest {scenes, name}, unnest {scene}, add {name, parent, after, line}, rename {scene, name}, role {scene, role}, line {scene, line}, remove {scene}; it changes nothing until the owner accepts it). '
       + 'threads {action, ...} (what runs across scenes, as you name it: add {name, purpose, kind: song | clip sound | voice | look, spans: [{scene, line}]}; rename, purpose, kind, span, unspan {scenes} and end {thread} change a thread your lane made). '
       + 'prior_routes {action: add | update | end, ...} (an earlier whole film kept as a route: add {name, sequence?, duration_s?, dropped_at?, why, pieces: [{name, sequence?, duration_s?, replaced_by?, why?}], class?}; update/end {route} change a route your lane made). '
+      + 'withdraw {question, why} (takes back a question of your own, "d12" or "p7" on the board, that the owner has not answered and nobody needs to answer any more: it stops waiting for him, and asking it again brings it back). '
       + 'Only the owner records precedents, lifts them and overrides rules.',
     inputSchema: {
       type: 'object',
@@ -695,6 +696,10 @@ export const TOOLS = [
           },
         },
         prior_routes: { type: 'array', minItems: 1, maxItems: 500, items: priorRouteSchema },
+        withdraw: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: { type: 'object', properties: { question: { type: 'string' }, why: { type: 'string' } }, required: ['question', 'why'], additionalProperties: false },
+        },
         claims: {
           type: 'array', minItems: 1, maxItems: 500,
           items: {

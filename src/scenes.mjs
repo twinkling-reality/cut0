@@ -129,12 +129,69 @@ export function leaveScene(db, ev, from, to) {
     .run(JSON.stringify({ action: 'name', event: ev.id, time: ev.time, into: [to] }), ev.project, from);
 }
 
+// A part that only questions made, left by the last of them as it is taken back (graph/withdraw.mjs): it goes
+// with it, and so does one around it that is left the same way. Not while anything else is in it, or was
+// done to it or said of it, and not while somebody else works there.
+export function leaveAsked(db, ev, id) {
+  for (let at = id, n = 0; at && at !== FILM && n <= MAX_DEPTH; n++) {
+    const r = liveRow(db, ev.project, at);
+    if (!r || !onlyAsked(db, ev, r)) return;
+    db.prepare("UPDATE scenes SET status = 'ended', ended = ? WHERE project = ? AND id = ?")
+      .run(JSON.stringify({ action: TAKEN_BACK, event: ev.id, time: ev.time, into: [] }), ev.project, at);
+    at = r.parent;
+  }
+}
+const TAKEN_BACK = 'withdraw';
+const goneAsked = (r) => r?.status === 'ended' && json(r.ended)?.action === TAKEN_BACK;
+function onlyAsked(db, ev, r) {
+  const { project } = ev;
+  const { id } = r;
+  const has = (sql, ...a) => !!db.prepare(`${sql} LIMIT 1`).get(...a);
+  if (r.made !== 'named' || r.cut || r.role || r.line || !has("SELECT 1 FROM events WHERE id = ? AND kind = 'decision'", r.event)) return false;
+  if (has("SELECT 1 FROM scenes WHERE project = ? AND parent = ? AND status = 'live'", project, id)) return false;
+  if (has('SELECT 1 FROM decisions WHERE project = ? AND scene = ? AND superseded_by IS NULL', project, id) || has('SELECT 1 FROM branches WHERE project = ? AND scene = ?', project, id)) return false;
+  if (has("SELECT 1 FROM precedents WHERE project = ? AND scene = ? AND status IN ('standing', 'open')", project, id)) return false;
+  if (has("SELECT 1 FROM posts WHERE project = ? AND superseded_by IS NULL AND json_extract(data, '$.scene') = ?", project, id)) return false;
+  if (has("SELECT 1 FROM agent_asks WHERE project = ? AND scene = ? AND status <> 'taken_back'", project, id)) return false;
+  const address = `cut0://scene/${project}/${id}`;
+  if (has("SELECT 1 FROM claims WHERE project = ? AND subject = ? AND superseded_by IS NULL AND status <> 'rejected'", project, address) || has('SELECT 1 FROM owner_words WHERE project = ? AND subject = ?', project, address)) return false;
+  if (has("SELECT 1 FROM threads t, json_each(t.spans) s WHERE t.project = ? AND t.status = 'live' AND json_extract(s.value, '$.scene') = ?", project, id)) return false;
+  if (has("SELECT 1 FROM prior_routes r, json_each(r.pieces) p WHERE r.project = ? AND r.status = 'live' AND json_extract(p.value, '$.replaced_by') = ?", project, id)) return false;
+  if (has('SELECT 1 FROM scene_work w WHERE w.project = ? AND w.scene = ? AND w.lane <> ? AND w.event = (SELECT max(event) FROM scene_work WHERE lane = w.lane)', project, id, ev.actor)) return false;
+  // A change of other scenes that only moves this one along is none of it.
+  const of = ({ scene, scenes, children, parent, after, patch }) => JSON.stringify([scene, scenes, children, parent, after, [...patch?.set ?? [], ...patch?.end ?? []].map((x) => x.id)]);
+  return ![...db.prepare('SELECT data FROM scene_changes WHERE project = ? AND instr(data, ?) > 0').all(project, `"${id}"`),
+    ...db.prepare("SELECT data FROM scene_proposals WHERE project = ? AND status = 'open' AND instr(data, ?) > 0").all(project, `"${id}"`)]
+    .some((x) => of(json(x.data, {})).includes(`"${id}"`));
+}
+// Such a part, named again: it is there as before, inside the one it was in while that one is there.
+function namedAgain(db, project, key, seesP) {
+  const r = rowsOf(db, project, "AND name_key = ? AND status = 'ended' AND (class = 'D' OR ?) ORDER BY event", key, seesP).find(goneAsked);
+  if (!r) return null;
+  comesBack(db, project, r);
+  return { ...r, position: null };
+}
+// By its id or its address. An older cut0 knows no such end: what it wrote about the part after it names it
+// so, and the part is there for that again.
+export function standsAgain(db, project, named) {
+  const id = /^(?:cut0:\/\/scene\/[^/]+\/)?(sc[^/]+)$/.exec(typeof named === 'string' ? named : '')?.[1];
+  const r = id && db.prepare("SELECT * FROM scenes WHERE project = ? AND id = ? AND status = 'ended'").get(project, id);
+  if (r && goneAsked(r)) comesBack(db, project, r);
+}
+function comesBack(db, project, r) {
+  const up = r.parent && r.parent !== FILM ? db.prepare('SELECT * FROM scenes WHERE project = ? AND id = ?').get(project, r.parent) : null;
+  if (goneAsked(up)) comesBack(db, project, up);
+  const parent = !up || goneAsked(up) || (up.status === 'live' && !up.cut) ? r.parent : FILM;
+  db.prepare("UPDATE scenes SET status = 'live', ended = NULL, parent = ?, position = NULL WHERE project = ? AND id = ?").run(parent, project, r.id);
+}
+
 // The live scene a record names, as it is applied: by id, by its name's key, or a new scene made
 // by naming it; "film" for the film as a whole ("film" or "whole-film"), null when none is named.
 export function placeScene(db, project, ev, given) {
   if (!given) return null;
   const plannedAfter = typeof given.planned_after === 'string' && given.planned_after ? given.planned_after : null;
   if (given.id) {
+    standsAgain(db, project, given.id);
     if (plannedAfter && plannedAfter !== given.id) {
       const cur = db.prepare("SELECT id, made, position, author FROM scenes WHERE project = ? AND id = ? AND status = 'live'").get(project, given.id);
       if (cur && cur.made === 'named' && cur.position === null && cur.author !== 'owner') {
@@ -149,7 +206,8 @@ export function placeScene(db, project, ev, given) {
   if (!key) return null;
   if (key === FILM || key === WHOLE_FILM) return FILM;
   // A record of class D finds only scenes of class D by name: a private name is not its to find.
-  const hit = db.prepare("SELECT id, made, position, author FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event LIMIT 1").get(project, key, ev.class === 'P' ? 1 : 0);
+  const hit = db.prepare("SELECT id, made, position, author FROM scenes WHERE project = ? AND name_key = ? AND status = 'live' AND (class = 'D' OR ?) ORDER BY event LIMIT 1").get(project, key, ev.class === 'P' ? 1 : 0)
+    ?? namedAgain(db, project, key, ev.class === 'P' ? 1 : 0);
   if (hit) {
     if (plannedAfter && plannedAfter !== hit.id && hit.made === 'named' && hit.position === null && hit.author !== 'owner') {
       db.prepare('UPDATE scenes SET planned_after = ? WHERE project = ? AND id = ?').run(plannedAfter, project, hit.id);
@@ -182,6 +240,7 @@ function applyChange(db, ev, p) {
   ensureFilm(db, project, ev);
   const idOf = (ref) => (typeof ref === 'string' && ref.startsWith('new:') ? newSceneId(ev.id, Number(ref.slice(4))) : ref);
   const patch = p.patch ?? {};
+  for (const id of [...(patch.create ?? []).map((c) => c.parent), ...[...(patch.move ?? []), ...(patch.set ?? []), ...(patch.end ?? [])].map((x) => x.id)]) standsAgain(db, project, id);
   for (const c of patch.create ?? []) {
     const id = idOf(`new:${c.n}`);
     const cls = c.class === 'P' ? 'P' : 'D';
@@ -486,6 +545,8 @@ export function sceneStore({ db, tx, append }) {
       if (SCENE_ID.test(v) && v !== FILM) {
         const r = get('SELECT * FROM scenes WHERE project = ? AND id = ?', project, v);
         if (!r) throw new Refusal({ field, fix: `no scene ${v} in project ${project}: read cut0://story/${project} for its scenes.` }, 404);
+        // One that went with its question is named by its name, which brings it back.
+        if (goneAsked(r) && (r.class !== 'P' || self.seesPrivateNames(project))) return self.sceneFor(project, r.name, field);
         if (r.status !== 'live') {
           const into = json(r.ended)?.into ?? [];
           throw new Refusal({ field, fix: `${v} was ended by a ${json(r.ended)?.action} change${into.length ? `; its material is in ${into.join(', ')}: name one of those.` : ': name a live scene.'}` }, 409);

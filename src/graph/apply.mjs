@@ -2,6 +2,7 @@
 import { precedentLevel } from '../levels.mjs';
 import { FILM, leaveScene, placeScene, sceneGiven } from '../scenes.mjs';
 import { RULINGS, json, terms, branchLabels } from './schema.mjs';
+import { applyWithdrawal, takesBack } from './withdraw.mjs';
 
 export function applyGraph(ctx, ev, p) {
   const { db, index } = ctx;
@@ -11,6 +12,7 @@ export function applyGraph(ctx, ev, p) {
   // one, searched only where the reader may read them (door-graph.mjs).
   const indexReasons = (text, ref, type, asset) => run('INSERT INTO reason_search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)',
     text.slice(0, 20000), ref, type, ev.project ?? '', ev.class, asset);
+  if (ev.kind === 'decision' && takesBack(p)) { applyWithdrawal(db, ev, p); return true; }
   // The scene a record names, made when it names a new one (scenes.mjs), and the words of its key.
   const scene = ['decision', 'precedent', 'branch'].includes(ev.kind) ? placeScene(db, ev.project, ev, sceneGiven(p)) : null;
   const sceneWords = scene ? (get('SELECT key FROM scenes WHERE project = ? AND id = ?', ev.project, scene)?.key ?? '').replace(/-/g, ' ') : '';
@@ -18,7 +20,9 @@ export function applyGraph(ctx, ev, p) {
     rowid, f.words ?? '', f.question ?? '', f.options ?? '', f.pick ?? '', f.rejected ?? '', f.context ?? '', sceneWords, (f.topics ?? []).join(' '));
   switch (ev.kind) {
     case 'decision': {
-      const old = get('SELECT id, event FROM decisions WHERE project = ? AND choice = ? AND superseded_by IS NULL', ev.project, p.choice);
+      // The one it asks again: the one that waits, or the one that was taken back last.
+      const old = get(`SELECT id, event FROM decisions WHERE project = ? AND choice = ?
+        AND (superseded_by IS NULL OR superseded_by = json_extract(data, '$.withdrawn.ref')) ORDER BY event DESC LIMIT 1`, ev.project, p.choice);
       run('INSERT INTO decisions (id, event, time, project, author, choice, scene, class, superseded_by, src, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
         ev.ref, ev.id, ev.time, ev.project, ev.actor, p.choice, scene, ev.class, p.src ?? null, JSON.stringify(p));
       p.options.forEach((o, n) => run('INSERT INTO options (decision, n, id, choice, label, data) VALUES (?, ?, ?, ?, ?, ?)', ev.ref, n, o.id, p.choice, o.label, JSON.stringify(o)));

@@ -48,6 +48,7 @@ export const COMMANDS = {
   md: takes({ values: 'project out api port token data keys' }),
   propose: asks({ values: 'project file' }),
   post: asks({ values: 'file' }),
+  withdraw: asks({ values: 'project why', count: Infinity }),
   inbox: asks({ values: 'after lane session helper' }),
   check: asks({ values: 'lane session helper at', count: Infinity }),
   // What Claude Code runs for a connected chat, and the owner putting it in a project's settings.

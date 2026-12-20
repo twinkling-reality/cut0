@@ -97,10 +97,14 @@ function keepPost(raw) {
   if (was) was.replaced = p.id;
   for (const m of p.media) if (m.poster) st.stills.set(`post:${p.id}:${m.n}`, { status: 'ready', url: m.poster, exp: null });
 }
-async function readPost(id) {
+// before: the post this one stands in the place of. A question that was taken back has nothing in its place.
+async function readPost(id, before = null) {
   if (!/^p\d+$/.test(id ?? '')) return;
   const p = await api.read(`/api/board/post/${id}`).catch(() => null);
-  if (p) { keepPost(p); rowOut(); draw(); }
+  const was = p ? null : st.posts.get(before);
+  if (was) was.replaced = id;
+  if (p) keepPost(p);
+  if (p || was) { rowOut(); draw(); }
 }
 
 // cut0 does not know him: the page says so in its own place. One that is in use stays as it is, its
@@ -1351,7 +1355,7 @@ function live() {
     // A page cut0 may listen to once he says yes, from the waiting state; a post, an answer or a
     // comment as each comes.
     if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = d.listens.filter((l) => l?.project === st.project); rowOut(); draw(); }
-    if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref);
+    if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref, d.data?.supersedes);
     // A film file an agent asked for shows as it is being made (movie.js).
     if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
     // A chat's first call is news while nothing is cut: it has been heard from, or it was connected since.

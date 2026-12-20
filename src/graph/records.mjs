@@ -13,6 +13,7 @@ import {
 import { hears, hearsMaker } from '../own-film.mjs';
 import { createPrecedentStore } from './precedents.mjs';
 import { createBranchStore } from './branches.mjs';
+import { backOf, createWithdrawals } from './withdraw.mjs';
 
 export function graphStore(ctx) {
   const { db, tx, append, needProject } = ctx;
@@ -124,6 +125,7 @@ export function graphStore(ctx) {
   const liveDecision = (project, id, field, c) => {
     const row = typeof id === 'string' ? decisionRow(id) : null;
     if (!row || row.project !== project) return c.fail(field, `decision ${JSON.stringify(id)} does not exist in project ${project}: find open decisions with find {"type": "decision"}.`);
+    if (row.superseded_by && !backOf(row, JSON.parse(row.data)).superseded_by) return c.fail(field, `decision ${id} was taken back by the one who asked: nobody needs to answer it.`);
     if (row.superseded_by) return c.fail(field, `decision ${id} has a newer version, ${row.superseded_by}: answer that one.`);
     return { ...row, data: JSON.parse(row.data) };
   };
@@ -131,6 +133,7 @@ export function graphStore(ctx) {
   const h = { get, all, assetOf, decisionRow, conceptRow, conceptId, sceneField, plannedAfterField, mediaList, song, answerPlay, songsInside, aboutList, sourceKey, liveDecision };
   const prec = createPrecedentStore(ctx, h);
   const br = createBranchStore(ctx, h);
+  const back = createWithdrawals(ctx, prec);
 
   function checkConcept(env, input) {
     const c = check();
@@ -493,6 +496,7 @@ export function graphStore(ctx) {
 
   return {
     addDecision: prec.addDecision,
+    withdrawQuestion: back.withdrawQuestion,
     precedentDraft: prec.precedentDraft,
     addPrecedent: prec.addPrecedent,
     getDecision: prec.getDecision,

@@ -27,6 +27,7 @@ import {
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
 import { b64u } from './owner/util.mjs';
 import { graphStore } from './graph.mjs';
+import { backOf, isBack } from './graph/withdraw.mjs';
 import { STOP } from './graph/schema.mjs';
 import { namesSaid } from './footage/common.mjs';
 import { eventList, createActivity } from './activity.mjs';
@@ -619,12 +620,25 @@ export function openStore(file, {
       id: row.id, event: row.event, time: row.time, project: row.project, lane: row.lane, kind: row.kind, title: row.title,
       body: data.body, made: data.made, detail: data.detail, where: data.where ?? null, scene: data.scene ?? null, key: row.key,
       media: q.mediaRows.all(id).map((m) => ({ ...JSON.parse(m.data), n: m.n })),
-      supersedes: row.supersedes, superseded_by: row.superseded_by, older,
+      supersedes: row.supersedes, ...backOf(row, data), older,
       // A relayed answer stays open for the owner to confirm or correct; only the owner's own answer closes it.
-      status: answers.some((a) => a.author === 'owner') ? 'answered' : answers.length ? 'relayed' : 'open',
+      status: answers.some((a) => a.author === 'owner') ? 'answered' : answers.length ? 'relayed' : data.withdrawn ? 'withdrawn' : 'open',
       ...(answers.length && !answers.some((a) => a.author === 'owner') ? { confirm: 'relayed, confirm or correct' } : {}),
       answers, answer: answers.length ? answers[answers.length - 1] : null, comments,
     };
+  }
+
+  // The post a lane has under a key, or null. A question it took back is asked again under the same one:
+  // that is a new post, in the place of the one taken back, with the key the log takes for it.
+  function postUnder(lane, key) {
+    for (let at = key, again = null; ;) {
+      const post = getPost(q.postByKey.get(lane, at)?.id);
+      if (post?.status !== 'withdrawn') return { post, key: at, again };
+      again = post.id;
+      at = `${key}:again:${again}`;
+      const next = getPost(post.superseded_by);
+      if (next && next.key !== at) return { post: next, key: at, again };
+    }
   }
 
   function jobOut(row, liveProg = undefined) {
@@ -1045,6 +1059,7 @@ export function openStore(file, {
     fastPath,
     get verifiedKeyed() { return verified.keyed; },
     getPost,
+    postUnder: (lane, key) => postUnder(lane, key).post,
     needProject,
     settingOf,
     settingsOf,
@@ -1474,19 +1489,20 @@ export function openStore(file, {
       needProject(p.project);
       const postKey = p.key ?? autoKey(p);
       return tx(() => {
-        const seen = q.postByKey.get(lane, postKey);
-        if (seen) return { post: getPost(seen.id), duplicate: true };
+        const under = postUnder(lane, postKey);
+        if (under.post) return { post: under.post, duplicate: true };
         if (p.supersedes) {
           const target = q.postRow.get(p.supersedes);
           if (!target) throw new Refusal({ field: 'supersedes', fix: `post ${p.supersedes} does not exist: give the id your earlier post's reply returned.` });
           if (target.lane !== lane) throw new Refusal({ field: 'supersedes', fix: `post ${p.supersedes} belongs to lane ${target.lane}; a lane supersedes only its own posts.` }, 403);
-          if (target.superseded_by) throw new Refusal({ field: 'supersedes', fix: `post ${p.supersedes} is already superseded by ${target.superseded_by}: supersede ${target.superseded_by} instead.` });
+          if (target.superseded_by && !isBack(getPost(target.id))) throw new Refusal({ field: 'supersedes', fix: `post ${p.supersedes} is already superseded by ${target.superseded_by}: supersede ${target.superseded_by} instead.` });
         }
         const payload = {
           lane, kind: p.kind, title: p.title, body: p.body ?? '', media: p.media ?? [],
-          made: p.made ?? {}, detail: p.detail ?? {}, key: postKey,
+          made: p.made ?? {}, detail: p.detail ?? {}, key: under.key,
         };
-        if (p.supersedes) payload.supersedes = p.supersedes;
+        const before = p.supersedes ?? under.again;
+        if (before) payload.supersedes = before;
         if (p.where) payload.where = p.where;
         // The scene the post is about, when the agent named one the project has.
         if (p.scene) payload.scene = p.scene;

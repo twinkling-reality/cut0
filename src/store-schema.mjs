@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA_VERSION, SCHEMA_KEYED } from './records.mjs';
 import { undo } from './sqlite-safe.mjs';
 import { GRAPH_KINDS, GRAPH_TRIGGERS, GRAPH_VIEWS, GRAPH_TABLES } from './graph.mjs';
+import { keptAsRecords } from './graph/withdraw.mjs';
 import { CALLS } from './activity.mjs';
 import { MOMENT_SEARCH } from './moment-search.mjs';
 import { CHECK_VIEWS, CHECK_TABLES } from './learning.mjs';
@@ -463,6 +464,7 @@ export function ensureSchema(db, onStep = null, { later = false } = {}) {
       stale = true;
     }
     makeIndexes(db, onStep);
+    if (keptAsRecords(db)) stale = true;
   } catch {
     for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
     db.exec(VIEWS);

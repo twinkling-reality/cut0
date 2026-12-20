@@ -6,6 +6,7 @@
 // come since, and the one line that says so.
 import { Refusal } from './refusal.mjs';
 import { clock, listed, plural } from './agent-loop/words.mjs';
+import { isBack } from './graph/withdraw.mjs';
 
 // The most things one address names; it fits a line of a chat whole.
 export const MOST_LINKED = 12;
@@ -50,7 +51,8 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
       at = x;
       next = x.superseded_by ?? null;
     }
-    return at ? { id: at.id, kind, project: at.project, scene: at.scene ?? null, time: at.time, ...(at.id === id ? {} : { again: id }), ...(kind === 'question' ? answered(at.id) : {}) } : null;
+    const back = isBack(kind === 'question' && at ? store.getDecision(at.id) : at);
+    return at ? { id: at.id, kind, project: at.project, scene: at.scene ?? null, time: at.time, ...(back ? { back } : {}), ...(at.id === id ? {} : { again: id }), ...(kind === 'question' ? answered(at.id) : {}) } : null;
   }
   // The answer a question has had on the board, which no longer waits.
   function answered(id) {
@@ -67,6 +69,8 @@ export function createLinks({ store, setup = () => null, now = () => Date.now() 
     const out = [];
     if (gone.length) out.push(`${gone.length} of the ${plural(ids.length, named(ids))} ${gone.length === 1 ? 'is' : 'are'} not in cut0 any more.`);
     if (elsewhere) out.push(`${elsewhere} of the ${plural(ids.length, named(ids))} ${elsewhere === 1 ? 'is' : 'are'} in another film.`);
+    const back = things.filter((x) => x.back).length;
+    if (back) out.push(back === 1 ? 'The agent took that question back: nobody needs to answer it.' : `The agent took ${back} of those questions back: nobody needs to answer them.`);
     if (things.some((x) => x.again)) out.push('A newer one has come since: this is it.');
     if (newer.length) out.push(`${newer.length === 1 ? 'A newer version has' : 'Newer versions have'} come since: ${listed(newer.map((x) => `${x.label}, ${clock(x.time, now())}`))}.`);
     return out.join(' ') || null;

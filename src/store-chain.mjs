@@ -6,11 +6,12 @@ import { openRegularNoFollow, readRegularNoFollow, writeFileAtomic } from './io-
 import { SCHEMA_KEYED, mergeHolds, round6 } from './records.mjs';
 import { momentRows, cleanText } from './moment-search.mjs';
 import { applyGraph } from './graph.mjs';
+import { applyWithdrawal, keptAsRecords, takesBack } from './graph/withdraw.mjs';
 import { applyCheck } from './learning.mjs';
 import { classFrom } from './private-source.mjs';
 import { applyLevels } from './levels.mjs';
 import { applyRoles } from './roles.mjs';
-import { applyScenes } from './scenes.mjs';
+import { applyScenes, standsAgain } from './scenes.mjs';
 import { applyBatches } from './batches.mjs';
 import { applyRangeFacts } from './range-facts-store.mjs';
 import { applyNoteStates } from './notes-store.mjs';
@@ -197,7 +198,7 @@ export function tryFastCheckpoint({ db, file, cpFile, realKeyDir, hmacKey, verif
       if (dbHead.id === cp.last_event_id && dbHead.hash === cp.last_event_hash && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
         const hashed = hashDbFile(file, cp.db_size);
         if (hashed && sameHex(hashed.sha256, cp.db_sha256) && emptySidecar(`${file}-wal`) && emptySidecar(`${file}-journal`)) {
-          matched = true;
+          matched = !keptAsRecords(db);
         }
       }
       db.exec('COMMIT');
@@ -610,6 +611,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     }
     case 'claim': {
+      standsAgain(db, ev.project, p.subject);
       const inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
       const outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
       vq.claim.run(ev.ref, ev.id, ev.time, ev.project, ev.actor,
@@ -662,6 +664,7 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       break;
     }
     case 'owner_words': {
+      standsAgain(db, ev.project, p.subject);
       const inS = ev.about_in ? round6(eval2(ev.about_in)) : null;
       const outS = ev.about_out ? round6(eval2(ev.about_out)) : null;
       vq.ownerWords.run(ev.ref, ev.id, ev.time, ev.project, ev.actor, p.subject ?? null, ev.about_asset, ev.about_in, ev.about_out, inS, outS,
@@ -700,6 +703,8 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
       else vq.revokeLane.run(p.lane);
       break;
     case 'post': {
+      if (takesBack(p)) { applyWithdrawal(db, ev, p); touchLane(p.lane, ev.time); break; }
+      standsAgain(db, ev.project, p.scene);
       const data = { body: p.body, made: p.made, detail: p.detail, ...(p.where ? { where: p.where } : {}), ...(p.scene ? { scene: p.scene } : {}) };
       vq.post.run(ev.ref, ev.id, ev.time, ev.project, p.lane, p.kind, p.title, p.key, p.supersedes ?? null, JSON.stringify(data));
       (p.media || []).forEach((m) => vq.media.run(ev.ref, m.n, JSON.stringify(m)));

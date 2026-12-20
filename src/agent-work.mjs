@@ -34,6 +34,7 @@ import { UNTITLED, chatName } from './board/chat-words.js';
 import { foldPlan } from './claude-code/connector.mjs';
 import { MEASURES } from './learning.mjs';
 import { treesOf } from './trees.mjs';
+import { takesBack } from './graph/withdraw.mjs';
 
 export const ACTIVE_MS = 10 * 60 * 1000;
 export const MADE_MOST = 200;
@@ -189,6 +190,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     const branchScene = (id) => store.getBranch(id)?.scene ?? null;
     if (e.kind === 'branch') return [one('version', e.ref, p.scene, p.label), ...(p.held ? [one('question', e.ref, p.scene, p.held)] : [])];
     if (e.kind === 'version_state') return p.held ? [one('question', p.branch ?? e.ref, branchScene(p.branch ?? e.ref), p.held)] : [];
+    if (takesBack(p)) return [];
     if (e.kind === 'decision') return [one('question', e.ref, p.scene, p.question)];
     if (e.kind === 'post') return [one(p.kind === 'decision' ? 'question' : 'post', e.ref, p.scene ?? p.where?.scene, p.detail?.question ?? p.title)];
     if (e.kind === 'scene_proposal') return [one('change', e.ref, p.scene ?? p.parent, null)];

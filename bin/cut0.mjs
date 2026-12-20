@@ -102,6 +102,10 @@ const USAGE = `usage: cut0 <command> [options]
   md         --project <id> --out <dir>      (writes brief, precedents, decisions and glossary as read-only .md)
   propose    --project <id> --file <claims.json>       (a JSON list of claims)
   post       --file <post.json>
+  withdraw   <question>... --project <id> --why <text>
+                                            (takes back questions nobody needs to answer any more, such as d12 or p7:
+                                             as the lead those the lead asked, an import's among them; with a chat's
+                                             token its own. One the owner has answered stands)
   inbox      [--session <id>] [--helper <id>] [--lane <chat>]  (what the owner decided since it last heard, or nothing)
              --after <n> | --json
   checkpoint [--done <text>] [--next <text>] [--cursor <n>]
@@ -112,8 +116,8 @@ const USAGE = `usage: cut0 <command> [options]
   Every command but run, serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
   daemon at --api or on --port, or to the one that runs on --data <dir>, and to no other when one of these is given (by
   default where the cut0 of the usual data folder last started, else http://127.0.0.1:4756), with the token in
-  CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, import-board and import-fcp use
-  the lead's token from --data <dir>/lead.token when neither is given.
+  CUT0_LANE_TOKEN or --token. token, connect, disconnect, ingest, status, backup, withdraw, import-board and
+  import-fcp use the lead's token from --data <dir>/lead.token when neither is given.
   The key folder (--keys) holds the log key, the log head, the startup checkpoint and the owner session; by default it
   is in ~/Library/Application Support/cut0. --verify-full bypasses the startup checkpoint and checks the whole chain and views.
   A data folder that was moved finds its key folder there again.
@@ -691,6 +695,10 @@ async function main(argv) {
     case 'read': return call(a, 'GET', `/api/read?uri=${encodeURIComponent(rest[0] ?? '')}`);
     case 'propose': return tool('propose', { project: a.project, claims: readFileJson(a.file) });
     case 'post': return tool('board_post', readFileJson(a.file));
+    case 'withdraw':
+      if (!rest.length) return refused(cmd, 'Say which: cut0 withdraw d12 p7 --project <id> --why "...".');
+      a.lead = true;
+      return tool('propose', { project: a.project, withdraw: rest.map((question) => ({ question, why: a.why })) });
     case 'inbox':
       if (a.after === undefined && a.json === undefined) return endNow(await (await import('../src/cli-chat.mjs')).inbox(a, { keysOf, apiOf }));
       return tool('board_inbox', a.after !== undefined ? { after: Number(a.after) } : {});

@@ -213,7 +213,9 @@ the live stream. A class P proposal reads for an agent as `withheld` in place of
 `{id, name, ended: {action, event, time, into}, choices, notes}`: `into` lists the scenes its
 material is in; its versions stay in `choices`, and one can be the parent of a new version of a live
 scene; its notes stay in `notes`. A lane given a scene a change made is briefed on the versions and
-open decisions of the scenes it came from.
+open decisions of the scenes it came from. A scene that only a question had made ends with the
+question when it is taken back (`action: "withdraw"`, nothing in `into`), and is there again, with the
+same id, as soon as a record names it.
 
 ## Who works where
 

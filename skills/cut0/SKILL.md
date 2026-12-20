@@ -140,7 +140,8 @@ a `preview` lists those of the songs heard in it.
 - Claims: a subject (the project, an asset or a range), a predicate, a value, a confidence, and the
   ids of your evidence.
 - Decisions: a question for the owner with two or more options. A new decision with the same
-  `choice` key is its next version.
+  `choice` key is its next version. One nobody needs to answer any more you take back, so that he is not
+  asked for nothing: `withdraw`, `{"question": its id, "why"}`.
 - Ask so that it can be seen and heard: name the shot the question is about in `about`, and give each
   option its `media`, or its `song` (`{"asset", "song_in", "at"}`, `at` being the second of the shot or
   version where it starts). The owner presses Space and hears each song under the same pictures. A version

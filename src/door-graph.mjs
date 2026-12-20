@@ -95,7 +95,8 @@ const PROPOSE_LEVEL_FIELDS = {
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
-export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, range_facts: 'range_fact', fact_checks: 'range_fact_check', scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route' };
+// withdraw: questions of its own the caller takes back (graph/withdraw.mjs).
+export const RECORD_LISTS = { concepts: 'concept', decisions: 'decision', branches: 'branch', version_states: 'version_state', links: 'concept_link', steps: 'step', guides: 'guide', actions: 'action', ...LEVEL_LISTS, range_facts: 'range_fact', fact_checks: 'range_fact_check', scenes: 'scene_proposal', threads: 'thread', prior_routes: 'prior_route', withdraw: 'decision' };
 export const MD_VIEWS = ['brief', 'precedents', 'decisions', 'glossary', 'bible'];
 // What the lead relays from the owner's chat words, beside precedents and practice.
 export const RELAY_LEVELS = { identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override', arc: 'arc', series: 'series', reference: 'reference' };
@@ -629,7 +630,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   function list(type, { project, scene, status, kind, decision, branch }) {
     const sc = scene ?? undefined;
     const rows = {
-      decision: () => store.listDecisions({ project, scene: sc }).map(decisionView),
+      decision: () => store.listDecisions({ project, scene: sc, live: status !== 'withdrawn' }).map(decisionView),
       precedent: () => store.listPrecedents({ project, scene: sc, status, kind }).map(precedentView),
       branch: () => store.listBranches({ project, scene: sc }).map(branchView),
       concept: () => store.listConcepts().map(conceptView),
@@ -707,6 +708,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
           if (k === 'prior_routes') return store.addPriorRoute(env, project, priorRouteChange(store, env, project, item)).id;
           if (k === 'links') return store.addLink(env, project, item).id;
           if (k === 'steps') return store.addStep(env, project, item).id;
+          if (k === 'withdraw') return store.withdrawQuestion(env, project, item).id;
           return store.addGuide(env, project, item).id;
         } catch (e) { throw at(e, `${k}[${i}]`); }
       });

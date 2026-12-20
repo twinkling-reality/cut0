@@ -339,7 +339,8 @@ export function postOf(p) {
     by: askerOf(o.by), time: str(o.time), title: plain(o.title), asks, how, question: asks ? plain(d.question) ?? plain(o.title) : null, options,
     body: proseOf(o.body), lines: (POST_LINES[o.kind]?.(d) ?? []).filter(Boolean), unseen: plain(obj(o.made)?.unseen),
     media: list(o.media).map(obj).filter(Boolean).map((m) => ({ n: m.n, label: plain(m.label), type: str(m.type), duration: num(m.duration), status: str(m.status), url: local(m.url), poster: local(m.poster) })),
-    status: str(o.status) ?? 'open', replaced: str(o.superseded_by),
+    // One its asker took back (status withdrawn) is gone from his page as one that was asked again is.
+    status: str(o.status) ?? 'open', replaced: str(o.superseded_by) ?? (o.status === 'withdrawn' ? o.id : null),
     relayed: said(answers.filter((a) => a.author === 'relayed').at(-1)), mine: said(answers.filter((a) => a.author === 'owner').at(-1)),
     said: plain(obj(list(o.comments).at(-1))?.text),
   };

@@ -12,8 +12,8 @@ It goes to the one you name, and to no other: `--api <address>`, `--port <number
 `--data <dir>` for the one that runs on that data folder. When none runs there it says so and asks
 nothing. With none of these it goes to `CUT0_API`, else to the port the cut0 of the usual data folder
 last started on, else to `http://127.0.0.1:4756`.
-`token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `import-board` and `import-fcp` use
-the lead's token from `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data`
+`token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `withdraw`, `import-board` and
+`import-fcp` use the lead's token from `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data`
 next to the repository, and `--keys` names its key folder when it is not the default one. `--json`
 prints the daemon's reply as JSON.
 
@@ -534,6 +534,17 @@ cut0 inbox --after <n> | --json                      # board_inbox
 cut0 checkpoint [--done <text>] [--next <text>] [--cursor <n>]
 cut0 resume                                          # lane_resume
 ```
+
+## withdraw
+
+```sh
+cut0 withdraw <question>... --project <id> --why <text>     # d12, or p7 for one on the board
+```
+
+Takes back questions nobody needs to answer any more: they stop waiting for the owner, and the log keeps
+them with the reason. All of them or none. Each one takes back only its own: the lead those the lead
+asked, with those an import brought; a chat, with its token, those of the chat. One the owner has
+answered stands. It is the `withdraw` list of [`propose`](mcp.md#tools).
 
 ## export
 

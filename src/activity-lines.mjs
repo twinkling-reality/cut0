@@ -122,7 +122,11 @@ const CUT0 = {
   },
   read: (a) => `Read ${address(a.uri)}`,
   brief: (a) => (word(a.scene) ? 'Read the brief for a scene' : 'Read the brief'),
-  propose: (a) => `Proposed ${andList(Object.keys(PROPOSED).filter((k) => count(a[k])).map((k) => some(PROPOSED[k], count(a[k])))) ?? 'nothing'}`,
+  propose: (a) => {
+    const made = andList(Object.keys(PROPOSED).filter((k) => count(a[k])).map((k) => some(PROPOSED[k], count(a[k]))));
+    const back = count(a.withdraw) ? `took back ${some('decision', count(a.withdraw))}` : null;
+    return !back ? `Proposed ${made ?? 'nothing'}` : made ? `Proposed ${made}, and ${back}` : `T${back.slice(1)}`;
+  },
   board_post: (a) => `Posted ${POSTED[a.kind] ?? 'a note'} to the board`,
   board_inbox: () => 'Read its inbox',
   lane_checkpoint: () => 'Saved a checkpoint',

@@ -15,3 +15,13 @@ node bin/cut0.mjs import-board --project demo --from http://127.0.0.1:4747
 - Everything imported is class P, private to the owner unless the owner shares it.
 
 Run again, the import writes only what is new.
+
+A question nobody had answered on the earlier board waits for an answer in cut0 too. To take back those
+that no longer matter, name them, with why:
+
+```sh
+node bin/cut0.mjs withdraw d12 d14 --project demo --why "From a cut that is gone."
+```
+
+They stop waiting, and a part of the film that only they had made goes with them. cut0 keeps them in its
+log, and learns nothing from them. An answered question stays.
