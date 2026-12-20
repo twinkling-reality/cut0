@@ -140,3 +140,34 @@ test('in the second film the same rule says what its own versions did with it, u
   assert.deepEqual(p.errors, []);
   await p.close();
 });
+
+test('a version that kept it in what was read of it stands among the kept, with how much that was', { skip, timeout: 240000 }, async () => {
+  // Nobody has listened to this clip yet.
+  for (const project of [FILM, NEXT]) {
+    m.C[project].mist = 'a0000000000007777';
+    m.d.store.recordAsset(m.probe, project, { id: m.C[project].mist, path: `/made/${project}/mist.mov`, type: 'video', probe: { duration: 30, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
+  }
+  const last = await m.version('Opening', 'Opening 10', [['mist', 0, 3], ['boat', 0, 4.6], ['pier', 0, 3], ['tide', 0, 3]]);
+  await m.version('Arrival', 'Arrival 4', [['mist', 0, 3], ['tide', 0, 4], ['boat', 0, 4.6]], { project: NEXT });
+  const e = (await learned(m)).find((x) => x.note?.id === way.heard);
+  const v = e.agents.versions.find((x) => x.id === last);
+  assert.deepEqual([v.broke, v.read], [false, '2 of 3 cuts, 1 not read']);
+  await learned(m, NEXT);
+  const open = async (project) => {
+    const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${project}&view=techniques`, { width: 1440, height: 900, hash: '', pictures: false });
+    await p.wait(`return !!document.querySelector('.ln-card[data-id="${e.id}"]')`);
+    await p.press(`.ln-card[data-id="${e.id}"]`, 400);
+    await p.wait("return document.querySelector('.ln-lesson[data-who=agents] .ln-versions')");
+    return p;
+  };
+  let p = await open(FILM);
+  const said = await p.ev("const el = document.querySelector('.ln-lesson[data-who=agents]'); return { rows: [...el.querySelectorAll('dl > div')].map((x) => [x.querySelector('dt').textContent, x.querySelector('dd').textContent]), at: [...el.querySelectorAll('.ln-versions title')].map((x) => x.textContent), broke: el.querySelectorAll('.ln-versions path.broke').length, unknown: el.querySelectorAll('.ln-versions path.unknown').length, wide: el.scrollWidth <= el.clientWidth };");
+  assert.deepEqual(said.rows.slice(-2), [['Kept since', 'Opening 6'], ['Opening 10', 'Kept in 2 of 3 cuts, 1 not read']]);
+  assert.deepEqual([said.at, said.broke, said.unknown, said.wide], [['Opening 10: kept in 2 of 3 cuts, 1 not read'], 4, 0, true]);
+  assert.deepEqual(p.errors, []);
+  await p.close();
+  p = await open(NEXT);
+  assert.match(await p.ev("return document.querySelector('.ln-here').textContent"), /Kept in all 4 versions: 6 of 7 cuts, 1 not read/);
+  assert.deepEqual(p.errors, []);
+  await p.close();
+});

@@ -209,7 +209,8 @@ and numbers, with fewer than three acts that no earlier suggestion of that measu
 the owner does not share speech with agents (`share.speech`) the rule itself is told and what it found is not:
 every read says it was left out. A cut counts where cut0 knows the sound is cut there: in a version made in
 cut0, or where a version file gives `sound_in` and `sound_out`. A file that says only where its picture is cut is
-not measured for it: it neither breaks the rule nor keeps it.
+not measured for it: it neither breaks the rule nor keeps it. Where it says so of some of its shots alone, and
+wherever cut0 lacks a clip, a rule with no break is told with how much was read: `in_part`, "kept in 7 of 9 cuts, 2 not read".
 
 A rule he gave an earlier film waits for his answer on a new one, and no agent of the new film hears of it
 until he keeps it. Kept, it is in `brief` with the others, with nothing of the film it came from.

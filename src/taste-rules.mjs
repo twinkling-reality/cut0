@@ -17,7 +17,9 @@ import { rankMoments } from './moments.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
-import { MEASURES, inPart, keptWords, notMeasured, readIn } from './learning.mjs';
+import { filmNow } from './compare.mjs';
+import { standingOf } from './scene-tree.mjs';
+import { MEASURES, inPart, keptWords, notMeasured, readIn, readTogether } from './learning.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
 import { hearsWords, wordCutsOf } from './word-cuts.mjs';
@@ -99,9 +101,14 @@ export function filmOf(store, project, versionRef, reader) {
     };
   });
   // Where it cuts inside a spoken word, worked out only when a rule asks; null when what is said is not
+  // for this reader. Of a part the film has no cut of, its version says it, as long as its file is as he picked it.
   let words;
-  const nowhere = shotData.from_file && !/^b\d+$/.test(shotData.version);
-  const wordsIn = () => (nowhere && hearsWords(reader, project) ? { cuts: [], unread: shots.map((s) => s.index), unsaid: [], looked: 0 } : wordCutsOf(store, project, shotData.version, shots, reader));
+  const wordsIn = () => {
+    const part = shotData.from_file && !/^b\d+$/.test(shotData.version);
+    const { chosen } = (part && filmNow(store, project, reader).film.nodes.get(shotData.version)) || {};
+    if (part && (!chosen || chosen.pinned) && hearsWords(reader, project)) return { cuts: [], unread: shots.map((s) => s.index), unsaid: [], looked: 0 };
+    return wordCutsOf(store, project, part ? chosen?.branch ?? shotData.version : shotData.version, shots, reader);
+  };
   return {
     version: shotData.version,
     film: {
@@ -109,6 +116,15 @@ export function filmOf(store, project, versionRef, reader) {
       get words() { return words === undefined ? (words = wordsIn()) : words; },
     },
   };
+}
+
+// The parts of a film, or of a part made of others, whose version stands in its file alone: cut0 has no cut of it, so
+// nothing plays there. Each with what its shots are read by and where it would begin.
+function partsInFile(store, project, ref, reader) {
+  const top = /^b\d+$/.test(ref) ? null : filmNow(store, project, reader).film.nodes.get(ref);
+  return !top ? [] : standingOf(top, () => null)
+    .filter((x) => x.node !== top && !x.plays && x.branch && (x.node.chosen || !store.getBranch(x.branch)?.ranges?.length))
+    .map((x) => ({ part: x.node.id, ref: x.node.chosen ? x.node.id : x.branch, at_s: x.node.film_in?.toNumber() ?? 0 }));
 }
 
 export function evaluateTasteRules(store, project, versionRef = FILM, reader = OWNER_READER) {
@@ -145,6 +161,20 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
     if (m.words && film.words === null) { r.left_out = 'what people say is not shared with agents, so nothing is said of this one'; continue; }
     const { unmeasured, ...of } = readIn(r.measure, film, r.condition);
     Object.assign(r, of, unmeasured ? { unmeasured } : {});
+  }
+  // The whole is what its parts are together, those too that play nothing: their findings at the second of the film
+  // where the part begins, and of each rule how much of them was read.
+  for (const p of rules.length ? partsInFile(store, project, version, reader) : []) {
+    let t;
+    try { t = evaluateTasteRules(store, project, p.ref, reader); } catch (e) { if (e instanceof Refusal) continue; throw e; }
+    warnings.push(...t.warnings.map((w) => ({ ...w, part: p.part, at_s: p.at_s + w.at_s, time: formatClock(p.at_s + w.at_s) })));
+    for (const r of rules) {
+      const x = t.rules.find((y) => (r.standing ? y.check === r.check : y.proposal === r.proposal));
+      if (x?.of === undefined || r.of === undefined) continue;
+      const { breaks: _b, unmeasured, ...of } = readTogether([r, x]);
+      delete r.unmeasured;
+      Object.assign(r, of, unmeasured ? { unmeasured } : {});
+    }
   }
   warnings.sort((a, b) => a.at_s - b.at_s || (a.shot_index ?? 0) - (b.shot_index ?? 0));
 

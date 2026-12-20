@@ -49,7 +49,7 @@ async function film(name, { rules = [['shot.length', { max: 5 }, 'No shot longer
   };
   const results = versionResultsOf(d.store);
   const asked = async (uri) => ok(await request(`${d.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: bearer(token) }));
-  return { d, token, checks, propose, save, results, asked, board: async (p) => ok(await boardGet(d, p)) };
+  return { d, root, token, checks, propose, save, results, asked, board: async (p) => ok(await boardGet(d, p)) };
 }
 
 test('a version read from its file, whole or with a clip cut0 lacks, is read and judged as the same cut in the log', async () => {
@@ -211,13 +211,14 @@ test('ten shots, one of them not in cut0: of a rule of each kind it is said in h
   const PART = { 'shot.length': null, 'hold.payoff': null, 'person.introduced': null, 'person.run': '7 of 9 cuts, 2 not read', 'word.cut': '7 of 9 cuts, 2 not read' };
   const rules = [['shot.length', { max: 5 }], ['hold.payoff', { max: 5, payoff_score: 100 }], ['person.introduced', { min_shots: 3 }], ['person.run', { max: 3 }], ['word.cut', {}],
     ['motion.held', { max: 0 }], ['loudness.integrated', { target: -20, tolerance: 3 }], ['look.posed', { window_s: 4, words: ['posing'] }], ['action.cut', { payoff_margin_s: 1, setup_margin_s: 1, min_score: 100 }], ['scenery.reveal', { max: 2 }]];
-  const { d, checks, save, results, asked, board } = await film('file-alone-ten', { rules: rules.map(([m, c]) => [m, c, `his rule about ${m}`]) });
+  const { d, root, checks, propose, save, results, asked, board } = await film('file-alone-ten', { rules: rules.map(([m, c]) => [m, c, `his rule about ${m}`]) });
   try {
-    const run = (by, clip, list) => d.store.observe(d.store.startRun(extractorActor(by, 'made', 'test'), P, { asset: C[clip] }), list);
+    const SAID = [{ name: 'speech.text', class: 'P', about: { asset: C.boat, in: '0', out: '2' }, value: { text: 'the harbour', words: [[0.5, 0.9, 'the'], [1, 1.5, 'harbour']] } }];
+    const run = (by, clip, list, project = P) => d.store.observe(d.store.startRun(extractorActor(by, 'made', 'test'), project, { asset: C[clip] }), list);
     for (const k of Object.keys(C)) {
       run('motion', k, [{ name: 'motion.held', value: { frames: [] } }]);
       run('sound', k, [{ name: 'loudness.momentary', value: { t0: 0.4, step: 0.1, values: Array.from({ length: 590 }, () => -20) } }]);
-      run('speech', k, k === 'boat' ? [{ name: 'speech.text', class: 'P', about: { asset: C.boat, in: '0', out: '2' }, value: { text: 'the harbour', words: [[0.5, 0.9, 'the'], [1, 1.5, 'harbour']] } }] : []);
+      run('speech', k, k === 'boat' ? SAID : []);
     }
     const cut = (over = {}) => ['boat', 'gull', 'net', 'boat', 'drawn', 'gull', 'net', 'boat', 'gull', 'net'].map((k, i) => over[i + 1] ?? [k, i * 2, i * 2 + 2]).map(([k, a, b]) => [k, a, b, { sound_in: a, sound_out: b }]);
     const lacking = await save('harbour-v1', cut());
@@ -258,8 +259,33 @@ test('ten shots, one of them not in cut0: of a rule of each kind it is said in h
     await until(async () => (await entries()).every((e) => !e.agents.measuring), 'every version measured');
     const seen = Object.fromEntries((await entries()).map((e) => [e.agents.check.measure, e.agents.versions.map((v) => [v.id, v.broke, v.read])]));
     for (const [m] of rules) for (const [id, broke, read] of seen[m]) assert.deepEqual([broke, read], [false, id === lacking ? partOf(m) ?? undefined : undefined], `${m} ${id}`);
+    assert.ok(rules.every(([m]) => seen[m].some(([id]) => id === lacking)));
     const history = (await board(`/api/board/learning?project=${P}`)).rules;
-    assert.equal(history.length, rules.length);
+    for (const r of history) for (const x of r.parts.flatMap((y) => y.points ?? [])) assert.equal(x.breaks ?? 0, 0);
+
+    // The whole film, with the parts he picked: what they are together, the one that cut0 has no cut of among them.
+    for (const v of [lacking, whole]) {
+      const { scene } = d.store.getBranch(v);
+      const beside = await propose(v === lacking ? 'Harbour' : 'Market', [['gull', 0, 2]]);
+      ok(await ownerPost(d, 'precedent', { project: P, kind: 'pick', scene, branches: [v, beside], pick: v, text: 'this one' }), 201);
+    }
+    const taste = await board(`/api/board/taste?project=${P}`);
+    assert.deepEqual(Object.fromEntries(taste.rules.map((r) => [r.measure, r.in_part])), Object.fromEntries(taste.rules.map((r) => [r.measure, told(partOf(r.measure) === null ? null : r.cuts ? '16 of 18 cuts, 2 not read' : '19 of 20 shots, 1 not read')])));
+    for (const r of (await board(`/api/board/rules?project=${P}`)).rules) assert.equal(r.film_read, page.find((x) => x.id === r.id).film_read, 'the same on the page of his rules');
+
+    // On his next film, the rule he gave this one: what the new film's versions did with it, and how much of them was read.
+    const next = path.join(root, 'next');
+    fs.mkdirSync(next);
+    d.store.createProject(DAEMON, { id: 'quay', title: 'An evening at the quay' });
+    for (const [k, id] of Object.entries(C)) { d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'quay', { id, path: `/made/${k}.mov`, type: 'video', probe: { duration: 60, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } }); run('speech', k, k === 'boat' ? SAID : [], 'quay'); }
+    ok(await ownerPost(d, 'work_folder', { project: 'quay', folder: next, on: true }), 201);
+    ok(await ownerPost(d, 'rule', { project: P, rule: page.find((x) => x.checked.some((y) => y.measure === 'word.cut')).id, level: 'person' }));
+    fs.writeFileSync(path.join(next, 'evening-v1.json'), JSON.stringify({ fps: 25, shots: cut().map(([k, a, b, more], i) => ({ num: String(i + 1), rec: [i * 50, i * 50 + 50], media: `${k}.mov`, in: a, out: b, what: `${k} what`, ...more })) }));
+    d.workFolders.tick(); await d.workFolders.idle(); d.workFolders.tick();
+    const later = async () => (await board('/api/board/learned?project=quay')).entries.find((e) => e.agents?.check?.measure === 'word.cut');
+    await until(async () => { const e = await later(); return e?.agents.here?.versions.length && !e.agents.measuring; }, 'the next film measured');
+    const { here } = (await later()).agents;
+    assert.deepEqual([here.kept, here.broke, here.read, here.versions.map((v) => [v.broke, v.read])], [1, [], '7 of 9 cuts, 2 not read', [[false, '7 of 9 cuts, 2 not read']]]);
 
     // A break in a shot that was read is one; a long shot cut0 has no clip for breaks the rule on lengths, and whether it
     // pays off is not known.
