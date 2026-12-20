@@ -25,6 +25,7 @@ import { copyIndexOf } from './copies.mjs';
 import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
 import { nameKey, stemOf } from './work-folders/version-file.mjs';
+import { saysVersion } from './work-folders/edit-names.mjs';
 import { createFilms, filmNow } from './work-folders/films.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
 
@@ -748,6 +749,7 @@ function createVersionShots(store) {
   // The films of a project that are saved as folders of edit lists, the one made last first, and which
   // version of each part it has now (films.mjs), by the part of the film it stands in: { films, stands, now,
   // alone }, each version by its id here. Kept until the log or a file moves. One that was replaced, tried or
+  // said no to is in none by itself, nor is one that stands only in a film that is a try.
   let filmsKept = { key: null, map: new Map() };
   const placeKey = (v) => v.scene ?? `name:${nameKey(v.part)}`;
   function filmsOf(project) {
@@ -758,10 +760,12 @@ function createVersionShots(store) {
       sync();
       wholeFilms.sync();
       const gone = new Set(replacedIn.all(project).map((r) => r.id));
-      const list = wholeFilms.list(project, (f) => times?.savedAt(f) ?? null).map((f) => ({ ...f, parts: new Map([...f.parts.values()].map((id) => versions.get(id)).filter((v) => v?.branch).map((v) => [placeKey(v), v.id])) }));
+      const all = wholeFilms.list(project, (f) => times?.savedAt(f) ?? null).map((f) => ({ ...f, parts: new Map([...f.parts.values()].map((id) => versions.get(id)).filter((v) => v?.branch).map((v) => [placeKey(v), v.id])) }));
+      const list = all.filter((f) => !f.tried);
+      const tries = new Set(all.filter((f) => f.tried).flatMap((f) => [...f.parts.values()]));
       const stands = new Map();
       for (const f of list) for (const id of f.parts.values()) stands.set(id, [...(stands.get(id) ?? []), f]);
-      const alone = [...versions.values()].filter((v) => v.project === project && v.branch && !v.tried && !v.rejected && !stands.has(v.id) && !gone.has(v.branch)).map((v) => ({ part: placeKey(v), id: v.id, made: savedIn(v) }));
+      const alone = [...versions.values()].filter((v) => v.project === project && v.branch && !v.tried && !v.rejected && !stands.has(v.id) && !(tries.has(v.id) && v.from === 'list' && !saysVersion(v.version)) && !gone.has(v.branch)).map((v) => ({ part: placeKey(v), id: v.id, made: savedIn(v) }));
       out = { films: list, stands, now: filmNow(list, alone), alone, at: new Map() };
       filmsKept.map.set(project, out);
     }

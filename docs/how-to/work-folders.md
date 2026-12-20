@@ -220,7 +220,8 @@ seen: one on a higher lane covers the one under it.
 - **A folder with one table to a part is one version of the whole film.** `films` in
   `/api/board/work-folders` lists them, the one made last first: `name`, `made`, `parts` (each with its
   version, and whether it `changed` since the film before), `sent`, `working`. A film saved twice is
-  listed once.
+  listed once. Where films have a version in their name, a folder without one (`next`, `test`) is a try: its
+  versions are there to look at, and it is neither in that list nor ever the newest film.
 
 Which version is in the film is worked out from that, and is never a pick: the one you picked; else the
 one in the newest whole film, or one saved later, or your cut in Final Cut where that is the latest. Each
@@ -234,6 +235,36 @@ parts of that film, not against parts made later; one that stands in none, again
 it was saved. So a shot that went from one part to another between two films is no repeat in either.
 
 Versions that were in a folder long before cut0 looked at it are shown, and no agent is told of them as new.
+
+### Lists of what you liked and what you turned down
+
+An agent that writes down what you say about your footage can keep it as a table beside the versions, one
+row to a moment:
+
+```
+media     in     out    said           quote
+sea.mp4   8.2    9.6    14 May 21:10   the light on the water, keep that
+boat.mov  4.5    6      14 May 21:12   yes, this one
+```
+
+- **The columns**: the clip, from and to in the clip (seconds, timecode, or frames in a column that says so),
+  and your words in `quote`, `words`, `feedback` or `said`. What the agent itself made of it belongs in `why`,
+  `reason`, `note` or `comment`: that is shown too, but not as something you said. Words are not needed.
+- **When you said it** may stand in `said`, beside a column with the words: `14 May 21:10`, with a year or
+  without, in this Mac's time. A moment counts against the films made after that minute. Without it, it counts
+  from the day the list first held it. Films copied in one go have the time of the copy, so none of them is
+  said to have lost anything.
+- **A name cut short** is enough: the first six letters, where one piece of that film begins so. What cut0
+  cannot tell is shown with its name and is in no count.
+- **Which way it points** is in the name of the file (`liked`, `keep`, `favourites`; `turned-down`,
+  `rejected`, `never`) or in a column of its own (`verdict`, with `liked` or `no` in each row). A list that
+  says neither, or both, is not read as one. A table with places in a film is an edit, whatever it is called.
+- **A changed list is read again** at the next look, and a row taken out of it is gone from here too.
+- **It is no rule yet.** Only you see it, on Learned: no agent is given a word of it. There each moment is held
+  against every film: which one lost it, or showed it again after you had turned it down. A moment is in a film
+  that shows half of it, or half a second, whichever is less.
+- **One press makes them yours.** From then on the agent that saves a version hears what it lost of what you
+  liked and what it shows of what you turned down, in one line each: the clip and the seconds.
 
 ## What a file becomes
 

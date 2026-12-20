@@ -89,8 +89,10 @@ export const standingActs = (db, project, ids, holds = () => true) => (Array.isA
 
 // How long the shots he kept and asked back are, for a rule about a shot's length: { shots, shortest_s,
 // longest_s } in tenths of a second, as the page writes them; null with no such shot. The page and the
+// agents' reads give the same numbers, so one a suggestion holds outside them is seen by both. A moment he
+// kept (marks.mjs) is no shot of a length he chose.
 export function lengthsOf(acts) {
-  const s = acts.map((a) => (a.kind === 'kept_shot' ? a.check : a.kind === 'asked_back' ? a.shot_back : null)).filter(Boolean).map((x) => x.out_s - x.in_s).filter(Number.isFinite);
+  const s = acts.map((a) => (a.kind === 'kept_shot' ? !a.check.least_s && a.check : a.kind === 'asked_back' ? a.shot_back : null)).filter(Boolean).map((x) => x.out_s - x.in_s).filter(Number.isFinite);
   return s.length ? { shots: s.length, shortest_s: Math.round(Math.min(...s) * 10) / 10, longest_s: Math.round(Math.max(...s) * 10) / 10 } : null;
 }
 

@@ -206,6 +206,7 @@ async function listen(server) {
 // `failed` and not in `refused`. `real`: a test daemon that answers the reads and the owner action of
 // the rules itself (test/rules-made.mjs); without it there are none. `lanes`: the chats there are.
 // `pieceFails`: no piece of a version can be made. `learned`: what he learned (test/learned-page.test.mjs):
+// { marks (marks-page-made.mjs), entries, offered, looking, place, sound, ruled(entries): the entries once a rule was made }; what he does with one is kept on it. Without it there is nothing.
 export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false, learned = null } = {}) {
   const asked = new Map();
   const reads = [];
@@ -245,6 +246,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     }
     if (p === '/api/board/techniques') { if (!needProject()) return; return json(data.places); }
     if (p === '/api/board/learned') { if (!needProject()) return; return json({ project: PROJECT, entries: learned?.entries ?? [], offered: learned?.offered ?? [], ...(learned?.looking ? { looking: true } : {}) }); }
+    if (p === '/api/board/marks') { if (!needProject()) return; return json({ project: PROJECT, lists: learned?.marks?.lists ?? [] }); }
     if (p === '/api/board/learned-find') return json({ place: learned?.place ?? null });
     if (p === '/api/board/sound-picture') return json(learned.sound(q));
     if (p === '/api/board/asks') { if (!needProject()) return; return json({ project: PROJECT, asks }); }
@@ -308,6 +310,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
       const { ops = [] } = JSON.parse(body || '{}');
       acts.push(...ops);
       if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'learned_did') learned.entries.find((e) => e.id === o.entry).you.push({ did: o.did, at: new Date().toISOString(), right: o.right, where: { version: { id: o.version, label: learned.label(o.version) }, shot: o.shot ?? null, film: null } });
+      if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'marks_keep') for (const m of learned.marks.lists.find((l) => l.way === o.way).moments) if (!o.moments || o.moments.includes(m.id)) m.kept = o.keep;
       if (p === '/api/owner/begin' && learned?.ruled) for (const o of ops) if (o.op === 'rule') learned.entries = learned.ruled(learned.entries);
       if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'learned_drop') learned.entries = learned.entries.filter((e) => e.id !== o.entry);
       if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'ask_agent') asks.push({ id: `k${asks.length + 1}`, time: new Date().toISOString(), status: 'open', text: o.text, lane: o.lane ?? null, scene: null, answers: [] });

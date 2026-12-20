@@ -216,7 +216,7 @@ function createActs({ store }) {
       const b = branchOf(e, c.from?.version);
       const v = b ? stood(e, b.id, a.event) : null;
       const i = v ? v.shots.findIndex((s) => s.index === c.from.shot) : -1;
-      if (i < 0) return { shot, ...gone, line: `Kept a shot of ${shot.length_s} s.${lost}` };
+      if (i < 0) return { shot, ...gone, line: `Kept a ${c.least_s ? 'moment' : 'shot'} of ${shot.length_s} s.${lost}` };
       const his = new Set(q.standing.all(e.project).map((r) => parse(r.data)?.from).filter((f) => f?.version === b.id).map((f) => f.shot));
       const rest = v.shots.filter((s) => !his.has(s.index));
       const near = (s) => (s?.told && s.length !== null ? { shot: s.index, length_s: r2(s.length) } : null);

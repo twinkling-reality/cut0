@@ -58,6 +58,7 @@ import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { createOwnParts } from './own-parts.mjs';
 import { LIST_FIELDS, createEditLists } from './edit-lists.mjs';
+import { createMomentLists, readMoments } from './moment-lists.mjs';
 import { inPlay } from './edit-names.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
 import { askOf, runCompare, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
@@ -84,7 +85,7 @@ const BY_NEIGHBOURS = new Set(['method', 'join']);
 // reader takes from it (a shot's liked, what is inside a rendered piece, its sound) reaches its version.
 export const READER = 8;
 // The same of an edit list.
-const LIST_READER = 2;
+const LIST_READER = 4;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
@@ -122,6 +123,7 @@ export function createWorkFolders({
   const parts = createOwnParts({ store, versions, tool: TOOL, now });
   const editLists = createEditLists({ store, states, parts, filesNow: () => state.files, now,
     record: (sw, root, rel, id, v, hash, make) => record(sw, root, path.join(root, rel), rel, id, v, hash, make), observe: observeOnce });
+  const momentLists = createMomentLists({ db, observe: observeOnce });
   // The lists that stand for a version a file gives, with the names of its clips as they have them.
   states.listsFrom({
     mark: () => ver,
@@ -467,6 +469,13 @@ export function createWorkFolders({
     const hash = sha(raw);
     const known = state.files[f.file];
     if (known?.hash === hash && known.r === LIST_READER && !known.unsure && !known.no) { state.files[f.file] = { ...known, ...f.st }; dirty = true; return; }
+    // A list of what the person liked or turned down is no edit, and is kept for their own page (marks.mjs).
+    const marks = known?.id || ctx.named.has(f.file) ? null : readMoments(raw, stemOf(f.rel), { named: ctx.nameOf(f.rel).named, clip: editLists.clipIn(sw.project) });
+    if (marks && !keyIn(JSON.stringify(marks.rows))) {
+      state.files[f.file] = { ...f.st, hash, r: LIST_READER, no: true, moments: momentLists.keep(sw.project, root, f.rel, marks.rows, f.st.mtime) };
+      changed();
+      return;
+    }
     const got = editLists.take(sw, root, f, f.st, raw, hash, { ctx, first, versionId, keyIn });
     const { key, ...entry } = got;
     if (entry.unsure && known?.unsure === entry.unsure && known.hash === hash) { state.files[f.file] = { ...known, ...f.st, film }; dirty = true; return; }
@@ -1434,6 +1443,11 @@ export function createWorkFolders({
   // whose part matches no part of the film.
   const story = {
     version: () => ver,
+    // What the lists beside the versions say the person liked and turned down (moment-lists.mjs), for the owner.
+    moments(project) {
+      const on = [...switches.folders].filter(([, sw]) => sw.on && sw.project === project).map(([folder]) => folder + path.sep);
+      return momentLists.of(Object.entries(state.files).filter(([file, x]) => x.moments && on.some((dir) => file.startsWith(dir))).map(([, x]) => x.moments));
+    },
     // In which whole films each version stood: { films: Map(branch -> films, the newest first) }, a film as
     // { id, name, at }. Which of them the film has now is for the film itself to say (scene-tree.mjs filmOf).
     films: (project) => ({ films: new Map([...filmsOf(project).stands].map(([id, list]) => [versions.get(id).branch, list.map(filmOut)])) }),

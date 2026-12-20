@@ -382,3 +382,18 @@ test('a version file that comes after the list of its cut is the same version, a
   assert.equal(of.length, 1);
   assert.equal(of[0].missing, 0, 'the list beside it still says which clips they are');
 });
+
+test('one cut whose rendered piece has its bare name in the one and its whole path in the other is one version', async (t) => {
+  // Two copies of the piece, so that its bare name alone does not say which file it is.
+  const cut = [['sea.mp4', 1, 3, 'opens on the water'], ['/made/out/hall-v2.mov', 0, 2.5, 'the hall, rendered'], ['boat.mov', 4.5, 6, 'the boat leaves']];
+  const json = (f, ago) => { let at = 0; f.save('day-a-v4.json', JSON.stringify({ part: 'Day A', version: 'v4', fps: 24, shots: cut.map(([media, a, b, why], i) => { const n = Math.round((b - a) * 24); const rec = [at, at + n]; at += n; return { num: String(i + 1), media: path.parse(media).name, in: a, out: b, rec, why }; }) }), ago); };
+  for (const first of ['file', 'table']) {
+    const f = await film(t, `hall-${first}`, { follow: false });
+    for (const [i, dir] of ['out', 'copies'].entries()) f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'film', { id: `a000000000030000${i}`, path: `/made/${dir}/hall-v2.mov`, type: 'video', probe: { duration: 3, rate: '24', width: 1280, height: 720 } });
+    if (first === 'file') json(f, 300); else put(f, 'film-v4', { 'DAY-A': cut, ENDING: TOWN }, 300);
+    await f.follow();
+    if (first === 'file') put(f, 'film-v4', { 'DAY-A': cut, ENDING: TOWN }, 1); else json(f, 1);
+    await f.look();
+    assert.deepEqual((await f.names()).filter((n) => /day.?a/i.test(n)), ['Day A v4'], `the ${first} first`);
+  }
+});

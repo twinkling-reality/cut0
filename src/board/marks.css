@@ -1,0 +1,58 @@
+/* The moments he liked and turned down (marks.js): the cards of Learned, four pictures on the card that holds
+   several, and one line through the films. */
+.mk-card .ln-strip { display: flex; }
+.mk-card .ln-strip .ln-end { font-weight: 400; }
+.mk-four { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; }
+.mk-four.n1 { grid-template: 1fr / 1fr; }
+.mk-four.n2, .mk-four.n3 { grid-template: 1fr / repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; grid-auto-columns: 1fr; }
+.mk-one { display: block; overflow: hidden; background: var(--chapter-empty); }
+/* Each still fills its place, an upright one from a little above its middle, where a face is. */
+.mk-one > img, .mk-moment .ln-pic > img { display: block; width: 100% !important; height: 100% !important; object-fit: cover; object-position: 50% 20%; }
+
+.mk-open { display: flex; flex-direction: column; gap: 4px; }
+/* The row scrolls in its place; its box is wider than it all round for the shadows. */
+.mk-row { display: flex; align-items: stretch; gap: 12px; overflow: auto hidden; scrollbar-width: none; margin: -8px; padding: 8px 8px 20px; }
+.mk-moment { position: relative; flex: none; display: flex; flex-direction: column; border-radius: 12px; background: var(--card); box-shadow: var(--lift); color: var(--ink); }
+.mk-moment:has(.mk-play:hover) { box-shadow: var(--lift-over); }
+.mk-moment[hidden], .mk-term[hidden] { display: none; }
+.mk-play { display: flex; flex-direction: column; flex: none; padding: 6px 6px 0; }
+.mk-play > .ln-pic { position: relative; display: block; flex: none; width: 100%; }
+.mk-moment .ln-video { position: absolute; inset: 0; }
+.mk-moment.plays .ln-pic::after { opacity: 1; z-index: 1; }
+.mk-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 8px 6px 0; overflow-wrap: anywhere; }
+.mk-said.quoted::before { content: '\201c'; }
+.mk-said.quoted::after { content: '\201d'; }
+/* The technique's name, where cut0 knows one at this moment. */
+.mk-term { align-self: flex-start; max-width: calc(100% - 24px); margin: 2px 12px 0; padding: 0; border: 0; background: none; color: var(--film-line); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.mk-term:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mk-none { position: absolute; left: 16px; top: 14px; font-size: var(--label-size); color: var(--ink-3); overflow-wrap: anywhere; }
+.mk-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
+.mk-stands { overflow: hidden; text-overflow: ellipsis; }
+.mk-stands.broke { color: var(--fault); }
+.mk-when { margin-left: auto; font-variant-numeric: tabular-nums; }
+.mk-foot > .ln-tick { display: none; }
+.mk-moment.kept .mk-foot > .ln-tick { display: block; }
+/* One alone: its press stands where the day was, while the pointer or the keys are on the card. */
+.mk-keep { display: none; margin-left: auto; padding: 2px 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
+.mk-keep:hover { background: var(--hair); }
+.mk-moment:is(:hover, :focus-within) .mk-keep { display: block; }
+.mk-moment:is(:hover, :focus-within) .mk-when:has(+ .mk-keep) { display: none; }
+
+.mk-agents { padding: 8px 16px 10px; }
+.mk-head { display: flex; align-items: center; gap: 12px; height: 34px; white-space: nowrap; }
+.mk-head > h3 { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }
+.mk-words { overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.mk-kept { margin-left: auto; color: var(--ink-3); }
+.mk-head > .ln-set { margin-top: 0; }
+/* The line: its names under it, a break pressed on its mark or its name. */
+.mk-line { position: relative; height: 46px; margin-top: 6px; }
+.mk-line > .ln-versions { margin: 0; }
+.mk-line path.early { stroke: var(--ink-3); }
+.mk-name { position: absolute; top: 27px; padding: 0 1px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mk-name.broke { color: var(--fault); }
+.mk-name.go { cursor: pointer; }
+.mk-name.on { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.mk-break { position: absolute; top: 0; width: 28px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer; }
+.mk-break:hover { background: rgb(0 0 0 / 0.05); }
+:is(.mk-play, .mk-keep, .mk-break, .mk-term):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+@supports (corner-shape: squircle) { .mk-moment { corner-shape: squircle; border-radius: 22px; } }

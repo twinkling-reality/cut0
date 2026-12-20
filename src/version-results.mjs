@@ -35,6 +35,7 @@ import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
 import { MEASURES, RULES_ONLY, createChecks, measurableIn } from './learning.mjs';
 import { keepsOf } from './keeps.mjs';
+import { marksOf } from './marks.mjs';
 import { sinceFor, sincePicked, versionShotsOf } from './version-shots.mjs';
 import { reaches } from './levels.mjs';
 import { heard, hears } from './own-film.mjs';
@@ -219,7 +220,12 @@ export function createVersionResults({ store }) {
     const out = [];
     for (const r of records) {
       const own = r.rules.some((y) => y.breaks && (y.kept || y.locked)) ? keeps.viewFor(store.getBranch(r.branch).project, reader).forVersion(r.branch) : null;
-      for (const x of r.rules.filter((y) => y.breaks)) {
+      const lost = r.rules.filter((y) => y.breaks && y.kept?.moment);
+      const note = (line, more) => line && out.push({ version: r.branch, severity: 'advisory', blocking: false, ...more, line });
+      const { project } = store.getBranch(r.branch);
+      note(marksOf(store).lostLine(lost.map((y) => y.kept), reader, r.branch), { check: lost[0]?.check, checks: lost.map((y) => y.check), measure: lost[0]?.measure, level: lost[0]?.level, breaks: lost.length });
+      note(marksOf(store).outLine(project, r.branch, reader, r.branch), { measure: 'moments.turned_down' });
+      for (const x of r.rules.filter((y) => y.breaks && !y.kept?.moment)) {
         const said = [...(own?.broken ?? []), ...(own?.locked ?? [])].find((y) => y.check === x.check);
         out.push({
           version: r.branch, check: x.check, measure: x.measure, level: x.level, says: x.says, breaks: x.breaks, shots: x.shots,
@@ -232,7 +238,7 @@ export function createVersionResults({ store }) {
   // What a reply adds: { warnings, measured } for the versions it made, or {}.
   // A version no rule reaches adds nothing to the reply.
   function replyFor(records, reader = OWNER_READER) {
-    const ruled = records.map((r) => toldTo(asHeard(r), reader, store.getBranch(r.branch)?.project)).filter((r) => r.rule_count);
+    const ruled = records.map((r) => toldTo(asHeard(r), reader, store.getBranch(r.branch)?.project)).filter((r) => r.rule_count || marksOf(store).shownOf(store.getBranch(r.branch).project, r.branch).length);
     if (!ruled.length) return {};
     const warnings = warningsOf(ruled, reader);
     return {

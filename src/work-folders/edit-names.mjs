@@ -34,6 +34,8 @@ const ONE = /^(?:[a-z]|\d+[a-z]?)$/i;
 // The words of a name with where each begins and ends in it: at every space, dash, point and underscore.
 const tokens = (name) => [...String(name).matchAll(/[^\s\-_.+()[\],]+/gu)].map((m) => ({ w: m[0], key: m[0].toLowerCase(), at: m.index, end: m.index + m[0].length }));
 const isVersion = (t) => VERSION.test(t.w);
+// Whether a name says which version it is of ("v7", "harbour v7b"), and not only where something lies ("next").
+export const saysVersion = (name) => tokens(name ?? '').some(isVersion);
 const says = (t) => !PLAIN.has(t.key) && !COPY.has(t.key) && !SENT.has(t.key) && !REJECTED.has(t.key);
 
 // What a name says once the words that say nothing are off, as it is written, or null; marked: as a version's.

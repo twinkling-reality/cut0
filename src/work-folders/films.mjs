@@ -9,7 +9,10 @@
 // on, when it was last saved.
 //
 // What is worked out at each read: a film that is all in another one is that one, saved twice; the newest; and
+// which version of each part the film has now, where the person picked none. Where films of a project have a
+// version in their name, a folder that has none ("next", "test") is a try, unless it was sent.
 import crypto from 'node:crypto';
+import { saysVersion } from './edit-names.mjs';
 import { nameKey } from './version-file.mjs';
 
 export const FILM_STATE = 'work_folder.film';
@@ -34,17 +37,19 @@ export function createFilms({ db }) {
   }
 
   // The films of a project, the one made last first, each one once: { id, name, also, made, working, sent,
+  // rejected, tried, parts: Map(part's key -> version id) }. savedAt(film): when the film being worked on was last saved.
   function list(project, savedAt = () => null) {
-    const of = [...kept.values()].filter((f) => f.project === project && f.parts.length > 1)
-      .map((f) => ({ ...f, made: f.working ? savedAt(f) ?? f.made : f.made, also: [], parts: new Map(f.parts) }))
-      .sort((a, b) => Number(a.working) - Number(b.working) || a.made - b.made || a.event - b.event);
+    const all = [...kept.values()].filter((f) => f.project === project && f.parts.length > 1);
+    const named = all.some((f) => !f.working && saysVersion(f.name));
+    const of = all.map((f) => ({ ...f, made: f.working ? savedAt(f) ?? f.made : f.made, also: [], tried: named && !f.working && !saysVersion(f.name) && !f.sent, parts: new Map(f.parts) }))
+      .sort((a, b) => Number(a.working) - Number(b.working) || Number(a.tried) - Number(b.tried) || a.made - b.made || a.event - b.event);
     const out = [];
     for (const f of of) {
       const same = out.findLast((g) => [...f.parts].every(([k, v]) => g.parts.get(k) === v));
       if (!same) { out.push(f); continue; }
       if (f.working) same.working = true; else if (nameKey(f.name) !== nameKey(same.name)) same.also.push(f.name);
       // The folder's own name of a film comes before that of a copy ("for the editor").
-      if (f.named && !same.named) [same.name, same.named, same.also] = [f.name, true, [...same.also.filter((n) => n !== f.name), same.name]];
+      if (f.named && !same.named && !f.tried) [same.name, same.named, same.also] = [f.name, true, [...same.also.filter((n) => n !== f.name), same.name]];
       same.sent ||= f.sent;
       same.rejected ||= f.rejected;
     }

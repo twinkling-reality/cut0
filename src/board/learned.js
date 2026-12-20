@@ -20,6 +20,8 @@
 // A rule of an earlier film comes as the two of that film, asked only where he never told them apart. A word a
 // chat explained to him and kept is an entry with one thing that plays and no rule; it goes with one press.
 //
+// Before them stand what he told his agent he liked and what he turned down (marks.js).
+//
 // Nothing is counted up, no share, no praise: what happened and when. Reads /api/board/learned (learned.mjs), and for
 // what plays /api/board/shots, /api/board/preview and /api/board/sound-picture. His acts: `learned_did` (learned-did.mjs)
 // and `learned_drop` (learned-kept.mjs), and for a note cut0 had to guess the version of `heard`.
@@ -29,6 +31,7 @@ import { MOVE, SPRING, calmNow } from './motion.js';
 import { clipsById } from './clips.js';
 import { clipAsk } from './grid.js';
 import { drawSound } from './sound-view.js';
+import { createMarks } from './marks.js';
 
 const list = (x) => (Array.isArray(x) ? x : []);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -53,12 +56,16 @@ const ROUND_S = 1;
 const HEARD = { before: 2.6, after: 1.5 };
 const FAILED = new Set(['failed', 'refused', 'none', 'gone']);
 
-export function createLearned({ api, project, title = null, changed }) {
+export function createLearned({ api, project, title = null, changed, techniqueAt = () => null, openTechnique = () => {} }) {
   const L = {
     entries: null, at: null, side: 0, el: null, parts: null, built: null, pieces: new Map(), sounds: new Map(), stills: new Map(),
     play: null, want: null, places: new Map(), finding: null, called: false, told: new Set(), kept: new Map(), busy: false, line: null, timer: 0, order: new Map(), show: null, ended: false,
   };
+  const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
+  const marks = createMarks({ api, project, changed, button, techniqueAt, openTechnique });
   const entry = () => L.entries?.find((e) => e.id === L.at) ?? null;
+  const ids = () => [...marks.ids(), ...(L.entries ?? []).map((e) => e.id)];
+  const onMarks = () => marks.ids().includes(L.at);
   // The two of an entry in the order they stand in: the same each time, with nothing in it that tells.
   const flip = (e) => [...String(e.note?.id ?? e.id)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 2 === 1;
   const filmOf = (e) => e.from_film?.id ?? project;
@@ -93,12 +100,12 @@ export function createLearned({ api, project, title = null, changed }) {
     return [...entries].sort((a, b) => at.get(a.id) - at.get(b.id));
   }
   async function load() {
-    const r = await api.read(`/api/board/learned?${new URLSearchParams({ project })}`).catch(() => null);
+    const [r] = await Promise.all([api.read(`/api/board/learned?${new URLSearchParams({ project })}`).catch(() => null), marks.load()]);
     if (L.ended) return;
     if (Array.isArray(r?.entries)) L.entries = ordered([...list(r.offered), ...r.entries].filter((e) => e.wrong || e.right));
     L.entries ??= [];
     L.looking = r?.looking === true;
-    if (!entry()) Object.assign(L, { at: L.entries[0]?.id ?? null, finding: null });
+    if (!ids().includes(L.at)) Object.assign(L, { at: ids()[0] ?? null, finding: null });
     clearTimeout(L.timer);
     // Older versions are still being measured: their answer comes with a later read.
     if (L.looking || L.entries.some((e) => e.agents?.measuring > 0)) L.timer = setTimeout(() => load().then(() => { if (!L.ended) changed(); }), AGAIN_MS);
@@ -335,20 +342,19 @@ export function createLearned({ api, project, title = null, changed }) {
     changed();
   }
   function open(id) {
-    const to = L.entries?.find((e) => e.id === id);
-    if (!to || to.id === L.at) return;
+    if (id === L.at || !ids().includes(id)) return;
     stop();
-    Object.assign(L, { at: to.id, side: 0, line: null, finding: null, called: false });
+    marks.stop();
+    Object.assign(L, { at: id, side: 0, line: null, finding: null, called: false });
     changed();
   }
   function step(d) {
-    const i = L.entries.findIndex((e) => e.id === L.at);
-    open(L.entries[clamp(i + d, 0, L.entries.length - 1)]?.id);
+    const all = ids();
+    open(all[clamp(all.indexOf(L.at) + d, 0, all.length - 1)]);
   }
 
   // ---------- drawn ----------
 
-  const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (ev) => ev.preventDefault(), ...props }, ...kids);
   const place = (el, x, y, w, high) => { Object.assign(el.style, { left: `${Math.round(x)}px`, top: `${Math.round(y)}px`, width: `${Math.round(w)}px`, ...(high == null ? {} : { height: `${Math.round(high)}px` }) }); return el; };
 
   function drawRow(box, w) {
@@ -362,7 +368,7 @@ export function createLearned({ api, project, title = null, changed }) {
         h('span', { class: 'ln-strip', text: nameOf(e) }), h('span', { class: 'ln-pic', style: { height: `${ph}px` } }, url ? h('img', { src: url, alt: '', draggable: 'false' }) : null));
     });
     const row = box.querySelector(':scope > .ln-row') ?? box.appendChild(h('div', { class: 'ln-row' }));
-    fill(row, cards);
+    fill(row, [...marks.cards(L.at, open, high), ...cards]);
     place(row, 0, 0, w, high);
     const on = row.querySelector('.ln-card.on');
     if (on && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) row.scrollLeft = on.offsetLeft - 8;
@@ -560,13 +566,21 @@ export function createLearned({ api, project, title = null, changed }) {
   // ---------- the page's side ----------
 
   function draw(el, x, y, w, high) {
-    if (!L.el) sheet('learned');
+    if (!L.el) { sheet('learned'); sheet('marks'); }
     L.el = el;
     place(el, x, y, w, high);
     // Nothing yet, while the versions are still listened to: that, and no "nothing".
     const still = el.querySelector(':scope > .ln-looking');
-    if (!L.entries.length) { if (!still) el.replaceChildren(h('p', { class: 'ln-looking', role: 'status', text: 'Listening for a cut inside a word' })); return; }
+    if (!ids().length) { if (!still) el.replaceChildren(h('p', { class: 'ln-looking', role: 'status', text: 'Listening for a cut inside a word' })); return; }
     still?.remove();
+    if (onMarks()) {
+      el.querySelector(':scope > .ln-open')?.remove();
+      Object.assign(L, { built: null, parts: null });
+      const top = drawRow(el, w);
+      marks.draw(el, L.at, top, w, high - top);
+      return;
+    }
+    marks.hide();
     // The two lessons stand from the top, the row beside them.
     const top = drawRow(el, entry() && phaseOf(entry()) === 'told' ? w - LESSONS - BLOCK : w);
     drawOpen(el, top, w, high - top);
@@ -575,10 +589,12 @@ export function createLearned({ api, project, title = null, changed }) {
   function hide() {
     L.show?.();
     stop();
+    marks.hide();
     Object.assign(L, { built: null, parts: null });
     if (L.el?.firstChild) L.el.replaceChildren();
   }
   function commands() {
+    if (onMarks()) return [ids().length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, { id: 'play', keys: ['Space'], label: marks.plays() ? 'Stop' : 'Play' }];
     const e = entry();
     if (!e) return [];
     const [a, b] = sidesOf(e);
@@ -587,9 +603,10 @@ export function createLearned({ api, project, title = null, changed }) {
     if (phase === 'found') return [{ id: 'play', keys: ['Space'], label: L.play ? 'Stop' : 'Play' }, { id: 'out', keys: ['Esc'], label: 'Back' }];
     if (phase === 'ask') return [{ id: 'one', keys: ['1'], label: 'Play' }, { id: 'two', keys: ['2'], label: 'Play' }, { id: 'keep', keys: ['Return'], label: `Keep ${L.side + 1}` }];
     const pair = b ? [{ id: 'one', keys: ['1'], label: shortWords(e, a.version) }, { id: 'two', keys: ['2'], label: shortWords(e, b.version) }] : [{ id: 'play', keys: ['Space'], label: L.play ? 'Stop' : 'Play' }];
-    return [L.entries.length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, ...pair];
+    return [ids().length > 1 && { id: 'step', keys: ['←', '→'], label: 'Learned' }, ...pair];
   }
   function command(id) {
+    if (onMarks()) { if (id === 'step') step(1); else if (id === 'play') marks.space(L.at); return; }
     const finding = L.finding?.said === null;
     if (id === 'out') back();
     else if (id === 'one' || id === 'two') { if (finding) say(id === 'one'); else play(id === 'one' ? 0 : 1); }
@@ -600,7 +617,8 @@ export function createLearned({ api, project, title = null, changed }) {
   // True where the key was for this page.
   const KEYS = { 1: 'one', 2: 'two', ' ': 'play', Enter: 'keep', ArrowRight: 'step' };
   function key(k) {
-    if (!entry()) return false;
+    if (onMarks() && !['ArrowLeft', 'ArrowRight', ' '].includes(k)) return false;
+    if (!onMarks() && !entry()) return false;
     if (k === 'Escape' && L.finding) back();
     else if (k === 'Escape' && L.play) command('play');
     else if (k === 'ArrowLeft') step(-1);
@@ -610,9 +628,9 @@ export function createLearned({ api, project, title = null, changed }) {
   }
   return {
     load, draw, hide, stop, commands, command, key, open,
-    count: () => L.entries?.length ?? 0, there: () => !!L.entries?.length || !!L.looking, plays: () => !!L.play || !!L.finding, back: () => (L.finding ? back() : stop()),
+    count: () => ids().length, there: () => !!ids().length || !!L.looking, plays: () => !!L.play || !!L.finding || marks.plays(), back: () => (L.finding ? back() : (marks.stop(), stop())),
     // A key while the moment plays by itself ends that and is used up (techniques.js).
     ends() { if (!L.show) return false; L.show({}); return true; },
-    end() { L.show?.(); stop(); L.ended = true; clearTimeout(L.timer); },
+    end() { L.show?.(); stop(); marks.end(); L.ended = true; clearTimeout(L.timer); },
   };
 }

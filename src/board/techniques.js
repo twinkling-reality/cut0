@@ -126,7 +126,7 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
   };
   const me = T;
   me.rules = createRules({ api, project, changed: () => { if (T === me) draw(); }, went: (key) => { if (T === me) goRule(key); } });
-  me.learned = createLearned({ api, project, title, changed: () => { if (T === me) drawSoon(); } });
+  me.learned = createLearned({ api, project, title, changed: () => { if (T === me) drawSoon(); }, techniqueAt: (...at) => (T === me ? techniqueAt(...at) : null), openTechnique });
   await styled();
   if (T !== me) return;
   build();
@@ -276,6 +276,26 @@ function apart(items) {
     shown.add(c.places[0].asset);
   }
   return items;
+}
+// The technique cut0 knows at a moment of a clip: one of those that stand in the left list, the most telling first, with
+// which of its places it is. Null where it knows none; nothing is measured for it.
+function techniqueAt(clip, from, to) {
+  const least = Math.min(0.5, (to - from) / 2);
+  for (const l of T.lists) {
+    for (const c of l.items) {
+      const cell = examplesOf(c).findIndex((x) => x.asset === clip && Math.min(to, x.to_s) - Math.max(from, x.from_s) >= least);
+      if (cell >= 0) return { group: l.key, id: c.id, name: labelFor(c), cell };
+    }
+  }
+  return null;
+}
+function openTechnique({ group, id, cell }) {
+  openGroup(group, group);
+  const i = T.list?.items.findIndex((c) => c.id === id) ?? -1;
+  if (i < 0) return;
+  choose(i);
+  T.cell = cell;
+  draw();
 }
 // What he looks for, by its name, then by another name it has, then by what it is; of each, those that
 // stand somewhere first.

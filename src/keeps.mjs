@@ -78,7 +78,9 @@ export function keepsOf(store) {
 
 // How well a list of shots ({ asset, in, out }) holds a range of a clip: { state: 'kept', shot } or
 // { state: 'shortened', shot, held, lost_* } or { state: 'gone', other }. canon(asset) is the clip a
-export function holdingOf(range, shots, { canon = (a) => a, within = LOOSE_S } = {}) {
+// copy stands for; shots of the clip that run on from each other count as one. least: how much of it, in
+// seconds, is enough, where the owner kept a moment and not a shot (marks.mjs).
+export function holdingOf(range, shots, { canon = (a) => a, within = LOOSE_S, least = null } = {}) {
   const clip = canon(range.asset);
   const runs = [];
   shots.forEach((s, i) => {
@@ -96,7 +98,7 @@ export function holdingOf(range, shots, { canon = (a) => a, within = LOOSE_S } =
   const start = Math.max(0, best.in - range.in_s);
   const end = Math.max(0, range.out_s - best.out);
   const index = (i) => shots[i].index ?? i + 1;
-  if (start <= within + 1e-6 && end <= within + 1e-6) return { state: 'kept', shot: index(best.from), at: best.from };
+  if ((start <= within + 1e-6 && end <= within + 1e-6) || (least !== null && best.held >= least - 1e-6)) return { state: 'kept', shot: index(best.from), at: best.from };
   const lostStart = start > within + 1e-6 ? start : 0;
   const lostEnd = end > within + 1e-6 ? end : 0;
   return {
@@ -193,7 +195,7 @@ export function createKeeps({ store }) {
     const was = plays.filedAt(id, saidWhen(event));
     return was ? { shots: was.map((s, i) => piece(s, i)), frame: shotsFor(project, id)?.frame ?? 0 } : shotsFor(project, id);
   }
-  const heldIn = (project, c, v) => (v ? holdingOf(c, v.shots, { canon: canonOf(project), within: v.frame > 0 ? v.frame : LOOSE_S }) : null);
+  const heldIn = (project, c, v) => (v ? holdingOf(c, v.shots, { canon: canonOf(project), within: v.frame > 0 ? v.frame : LOOSE_S, least: c.least_s ?? null }) : null);
   // A followed file's shot. One that names no piece (black, a title) is known by what it says.
   const piece = (s, i) => ({ ...s, index: i + 1, ...(s.asset || (typeof s.media === 'string' && s.media.trim()) ? {} : { media: `nothing named ${s.what ?? ''}` }) });
 
@@ -423,7 +425,7 @@ export function createKeeps({ store }) {
   // ---------- in words ----------
 
   const brokenRaw = (r) => ({
-    clip: r.check.asset, in_s: r.check.in_s, out_s: r.check.out_s, state: r.state, shot: r.shot, held: r.held, lost_s: r.lost_s, lost_start_s: r.lost_start_s, lost_end_s: r.lost_end_s,
+    clip: r.check.asset, in_s: r.check.in_s, out_s: r.check.out_s, ...(r.check.least_s ? { moment: true } : {}), state: r.state, shot: r.shot, held: r.held, lost_s: r.lost_s, lost_start_s: r.lost_start_s, lost_end_s: r.lost_end_s,
     other_shots: r.other_shots, replaced_by: r.replaced_by, stood: r.stood,
   });
   const spanOf = (c) => `${r2(c.in_s)} to ${r2(c.out_s)} s of ${c.asset}`;
@@ -496,7 +498,7 @@ export function createKeeps({ store }) {
       const what = whatIs(c);
       return {
         ...head, clip: c.asset, in_s: c.in_s, out_s: c.out_s, what, text: words(c), from: c.from ? { version: c.from.version, label: labelOf(c.from.version), shot: c.from.shot, ...since(c.from.version, c) } : null,
-        line: `${reader.owner ? 'Kept' : 'Keep'}: ${what ? `${what}, ` : ''}${spanOf(c)}, ${reader.owner ? '' : 'whole, '}${c.scene ? `in ${sceneName(c.scene)}` : 'anywhere in the film'}.${quote(c)}`,
+        line: `${reader.owner ? 'Kept' : 'Keep'}: ${what ? `${what}, ` : ''}${spanOf(c)}, ${c.least_s ? `at least ${r2(c.least_s)} s of it, ` : reader.owner ? '' : 'whole, '}${c.scene ? `in ${sceneName(c.scene)}` : 'anywhere in the film'}.${quote(c)}`,
       };
     }
     const lockedOut = (l) => ({
@@ -593,6 +595,16 @@ export function createKeeps({ store }) {
     return s.id === FILM ? null : s.id;
   }
 
+  // The newest version of each part that holds a range now, the one the film plays there, and each version of a
+  // Final Cut project that does, so one that loses it later is told: { held_by } or {}. but: one left out.
+  function heldNow(project, range, but = null) {
+    const holds = (v) => heldIn(project, range, v)?.state === 'kept';
+    const by = [...new Set([
+      ...[...new Set([...branches(project).map((b) => newestIn(project, sceneOf(b))), ...branches(project).filter((b) => b.sequence)])].filter((b) => holds(shotsFor(project, b.id))).map((b) => b.id),
+      ...inFilm(project).filter((x) => x.branch && holds(filmShots(project, x))).map((x) => x.branch),
+    ])].filter((id) => id !== but);
+    return by.length ? { held_by: by } : {};
+  }
   function keepDraft(input, request) {
     const project = opened(input, ['version', 'shot', 'asset', 'in', 'out', 'scene', 'text', 'class', 'let_go'], 'keep');
     if (input.let_go !== undefined) {
@@ -625,14 +637,8 @@ export function createKeeps({ store }) {
     const canon = canonOf(project);
     const twin = standing(project).find((c) => c.measure === KEPT && canon(c.asset) === canon(asset) && (c.scene ?? null) === scene && Math.abs(c.in_s - from) < 0.005 && Math.abs(c.out_s - to) < 0.005);
     if (twin) no(input.version !== undefined ? 'shot' : 'asset', `this shot is kept already (${twin.id}).`, 409);
-    const range = { asset, in_s: from, out_s: to };
-    const holds = (v) => heldIn(project, range, v)?.state === 'kept';
-    const heldBy = [...new Set([
-      ...[...new Set([...branches(project).map((b) => newestIn(project, sceneOf(b))), ...branches(project).filter((b) => b.sequence)])].filter((b) => holds(shotsFor(project, b.id))).map((b) => b.id),
-      ...inFilm(project).filter((x) => x.branch && holds(filmShots(project, x))).map((x) => x.branch),
-    ])].filter((id) => id !== kept?.version);
     return draft(project, {
-      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(heldBy.length ? { held_by: heldBy } : {}), ...wordsOf(input),
+      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...heldNow(project, { asset, in_s: from, out_s: to }, kept?.version), ...wordsOf(input),
     }, request);
   }
 
@@ -659,6 +665,20 @@ export function createKeeps({ store }) {
       ...(old ? { supersedes: old.id } : {}), ...wordsOf(input),
     }, request);
   }
+  // The moments the owner keeps at once from what was noted of their words (marks.mjs), each a kept shot like
+  // any other, of which least_s seconds are enough. rows: [{ asset, in_s, out_s, least_s, text }].
+  function keepMoments(project, rows, request) {
+    return rows.map(({ asset, in_s, out_s, least_s, text }) => {
+      const range = { asset, in_s: round6(in_s), out_s: round6(out_s), least_s };
+      return draft(project, {
+        measure: KEPT, condition: { in_s: range.in_s, out_s: range.out_s, least_s }, scope: 'video', asset, ...heldNow(project, range),
+        // Words an agent wrote down of theirs: kept from agents, as the list they stand in is.
+        ...(text ? { text: text.slice(0, TEXT_MAX), words_class: 'P' } : {}),
+      }, request);
+    });
+  }
+  const letGoMoments = (project, is, request) => standing(project).filter((c) => c.measure === KEPT && c.asset && is(c)).map((c) => draft(project, { retire: c.id }, request));
+
   store.ownerOp('keep', keepDraft);
   store.ownerOp('lock', lockDraft);
 
@@ -684,6 +704,6 @@ export function createKeeps({ store }) {
   return {
     // The work folders, so versions read from files are read here too.
     follow(workFolders) { followed = workFolders; held = { key: null }; },
-    standing, stillHeld, holdsAct, viewFor, countsFor, rulesFor, filedShots, shotsFor, shotsAt, route, shotBack: back.shown, shotsFound: back.found,
+    standing, keepMoments, letGoMoments, stillHeld, holdsAct, viewFor, countsFor, rulesFor, filedShots, shotsFor, shotsAt, route, shotBack: back.shown, shotsFound: back.found,
   };
 }

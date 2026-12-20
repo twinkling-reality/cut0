@@ -57,8 +57,10 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     if (p && p.key === key && typeof s.in === 'number' && Math.abs(s.in - p.out) < 0.03 && p.speed === (s.speed ?? 100) && !p.trans) { p.out = s.out; p.trans = !!s.transition_out; } else out.push({ key, name: baseOf(s.media), in: s.in, out: s.out, speed: s.speed ?? 100, trans: !!s.transition_out });
     return out;
   }, []);
+  // One clip: the same, or one that has the same name in both without its folder and its ending, as a rendered
+  // piece has, or whose name in the one is only the start of its name in the other, of several.
   const START = 8;
-  const oneClip = (a, b) => a.key === b.key || [[a, b], [b, a]].some(([x, y]) => x.key === `:${x.name}` && x.name.length >= START && y.name.startsWith(x.name));
+  const oneClip = (a, b) => a.key === b.key || [[a, b], [b, a]].some(([x, y]) => x.key === `:${x.name}` && (y.name === x.name || (x.name.length >= START && y.name.startsWith(x.name))));
   // A version file says less than a list may: the two are one when the pictures it gives are the same.
   function plainlySame(project, v, shots) {
     const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 0.05;
@@ -265,5 +267,5 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   }
   const listsOf = (id) => filesOf(id).filter((file) => LIST_EXT.has(path.extname(file).toLowerCase()));
 
-  return { begin, playedBy, listsOf, namedAs, around, take, keepFilms, savedAt, again, held: (id) => filesOf(id).length > 0, moviesOf };
+  return { begin, clipIn, playedBy, listsOf, namedAs, around, take, keepFilms, savedAt, again, held: (id) => filesOf(id).length > 0, moviesOf };
 }

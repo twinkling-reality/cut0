@@ -17,6 +17,7 @@ import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
 import { sharedMoment } from '../continuity/duplicates.mjs';
 import { CHECKS } from '../continuity/same.mjs';
 import { outstanding } from '../presence.mjs';
+import { marksOf } from '../marks.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { askInFile } from '../says-why.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
@@ -42,6 +43,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
   const { plain, quoted } = safeWords(carries);
   const q = { check: store.db.prepare('SELECT * FROM checks WHERE id = ?') };
   const results = versionResultsOf(store);
+  const marks = marksOf(store);
 
   // Where shots stand in the version: "shot 3 (0:04.2)". at: when each starts, or null when not known.
   function places(shots, at) {
@@ -118,7 +120,11 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     if (broke.some((r) => r.shots.length)) {
       try { at = new Map(shotsOfVersion(store, project, branch, { limit: 2000 }, reader).shots.map((s) => [s.index, s.film_in_s])); } catch (e) { if (!(e instanceof Refusal)) throw e; }
     }
-    for (const { check, kept: r } of broke.filter((x) => x.kept)) {
+    const gone = broke.filter((x) => x.kept?.moment);
+    if (gone.length) out.push({ key: `moments ${gone.map((x) => x.check).join(' ')}`, text: marks.lostLine(gone.map((x) => x.kept), reader) });
+    const down = marks.outLine(project, branch, reader);
+    if (down) out.push({ key: 'moments turned down', text: down });
+    for (const { check, kept: r } of broke.filter((x) => x.kept && !x.kept.moment)) {
       if (!reader.shown({ asset: r.clip, in_s: r.in_s, out_s: r.out_s })) { out.push({ key: check, text: `${check}: a shot the owner keeps, of a clip they hold back from agents, is ${r.state === 'gone' ? 'missing' : 'cut short'} here.` }); continue; }
       const span = `${round2(r.in_s)} to ${round2(r.out_s)} s of ${r.clip}`;
       const stood = r.stood ? ` It was shot ${r.stood.shot} of ${r.stood.version}${r.stood.version === branch ? ' before this save' : ''}.` : '';
