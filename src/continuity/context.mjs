@@ -16,6 +16,10 @@ export const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown
 export const PLACEHOLDER_RE = /\b(placeholder|todo|tbd|temp|stand[- ]?in|missing|replace|fixme|insert|wip)\b/i;
 export const DROP_MARK_KINDS = new Set(['drop', 'lift', 'accent']);
 export const WORD_CUT_MARGIN_S = 0.04;
+// A cut goes through a word where it is more than this far inside it: the times of a recognised word are rough.
+export const WORD_INSIDE_S = 0.1;
+// A fade this long or longer is no hard cut of a sound.
+export const SOUND_FADE_S = 0.1;
 export const DUCK_OVERLAP_MIN_S = 0.5;
 export const DUCK_DB_THRESHOLD = -4;
 export const SPLIT_BRIDGE_MIN_S = 0.25;

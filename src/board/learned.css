@@ -1,0 +1,99 @@
+/* Learned (learned.js), the first part of Techniques: white cards on the page's ground, the name on the strip
+   of the card it names. Two sizes of type, the greys of board.css, and the one colour on the tick, on the line
+   through the versions and in the sound. */
+.learned p, .learned h2, .learned h3, .learned dl, .learned dd { margin: 0; }
+.learned > *, .ln-open > * { position: absolute; }
+/* The row scrolls sideways; its box is 8 wider all round for the corner marks and the shadows. */
+.ln-row { display: flex; gap: 12px; overflow: auto hidden; scrollbar-width: none; margin: -8px; padding: 8px 8px 20px; box-sizing: content-box; }
+.ln-card, .ln-side, .ln-lesson { border: 0; border-radius: 12px; background: var(--card); box-shadow: var(--lift); color: var(--ink); }
+.ln-card { position: relative; flex: none; padding: 0; text-align: left; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.ln-card > * { pointer-events: none; }
+.ln-card:hover, .ln-side:has(.ln-play:hover) { box-shadow: var(--lift-over); }
+.ln-card:active { scale: 0.985; }
+.ln-strip { position: absolute; left: 12px; right: 12px; top: 0; height: 34px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.ln-card .ln-strip { display: block; left: 10px; right: 10px; height: 30px; line-height: 30px; font-weight: var(--name-weight); overflow: hidden; text-overflow: ellipsis; }
+.ln-strip > b { font-weight: 600; }
+.ln-end { margin-left: auto; font-size: var(--label-size); color: var(--ink-3); }
+/* At the end of a side's strip: it plays, or stops what plays. */
+.ln-go { margin-left: auto; width: 9px; height: 10px; background: var(--ink-2); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.ln-end + .ln-go { margin-left: 0; }
+.ln-side.plays .ln-go { clip-path: polygon(0 0, 35% 0, 35% 100%, 65% 100%, 65% 0, 100% 0, 100% 100%, 0 100%); }
+.ln-tick { width: 5px; height: 9px; margin: -3px 0 0 2px; border: solid var(--film-line); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ln-pic { position: absolute; overflow: hidden; border-radius: 8px; background: var(--chapter-empty); }
+.ln-card .ln-pic { left: 6px; right: 6px; bottom: 6px; }
+.ln-pic > img, .ln-video { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The chosen one: four ink corner marks, as everywhere. */
+.ln-card.on::after, .ln-open[data-phase=ask] > .ln-side.on::after { content: ''; position: absolute; inset: -5px; pointer-events: none; --c: linear-gradient(var(--ink), var(--ink));
+  background: var(--c) left top / 10px 2px no-repeat, var(--c) left top / 2px 10px no-repeat, var(--c) right top / 10px 2px no-repeat, var(--c) right top / 2px 10px no-repeat,
+    var(--c) left bottom / 10px 2px no-repeat, var(--c) left bottom / 2px 10px no-repeat, var(--c) right bottom / 10px 2px no-repeat, var(--c) right bottom / 2px 10px no-repeat; }
+.ln-side > * { position: absolute; }
+.ln-play { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.ln-play > * { pointer-events: none; }
+/* How far it has played, at the foot of the picture. */
+.ln-play > .ln-pic::after { content: ''; position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--film-line); transform-origin: 0 50%; transform: scaleX(var(--now, 0)); opacity: 0; }
+.ln-side.plays .ln-pic::after { opacity: 1; }
+.ln-question, .learned .ln-name, .ln-lesson > h3 { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }
+.ln-question > .ln-small { margin-left: 12px; font-size: var(--label-size); font-weight: 400; color: var(--ink-3); }
+.learned .ln-line { margin-top: 2px; max-width: 64ch; color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.ln-keep, .ln-set { height: 32px; padding: 0 14px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
+.ln-set { height: 26px; margin-top: 6px; padding: 0 10px; }
+.ln-keep:hover, .ln-set:hover { background: var(--hair); }
+.ln-fault { color: var(--fault); }
+:is(.ln-card, .ln-play, .ln-keep, .ln-set):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+.ln-beside > .ln-question + .ln-line { margin-top: 2px; }
+.ln-answers { display: flex; gap: 8px; margin-top: 12px; }
+.ln-lesson > .ln-acts { padding: 8px 0; border-top: 1px solid var(--hair); }
+.ln-acts > .ln-set { margin-top: 0; }
+
+/* The picture of a sound (sound-view.js): its ground is the quietest of its own colours. */
+.ln-sound { overflow: hidden; }
+.ln-sound > canvas { position: absolute; left: 0; top: 0; border-radius: 8px; background: var(--chapter-empty); }
+.ln-sound > canvas.there { background: #0d111a; }
+/* The line that moves as it plays; what is still to come is darker. */
+.ln-now { position: absolute; left: 0; top: 0; width: 100%; height: var(--high); overflow: hidden; border-radius: 8px; opacity: 0; pointer-events: none; }
+.ln-now::before { content: ''; position: absolute; inset: 0; background: rgb(13 17 26 / 0.62); border-left: 1.5px solid #fff; transform: translateX(calc(var(--now, 0) * 100%)); }
+.ln-side.plays .ln-now { opacity: 1; }
+.ln-called { position: absolute; left: 10px; top: 5px; padding: 0; border: 0; background: none; color: rgb(255 255 255 / 0.75); font: inherit; font-size: var(--label-size); line-height: var(--label-line); cursor: pointer; }
+.ln-called:hover, .ln-called.on { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.ln-called:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
+.snd-cut { position: absolute; top: 0; width: 0; border-left: 1px solid rgb(255 255 255 / 0.5); }
+.snd-cut.through { border-left: 2px solid #fff; margin-left: -1px; }
+.snd-said, .snd-missing { position: absolute; top: 10px; height: 0; border-top: 2px solid #fff; box-sizing: border-box; }
+.snd-missing { border-top-style: dotted; }
+.snd-word, .snd-heard { position: absolute; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
+.snd-word.of { color: var(--ink); font-weight: 600; }
+.snd-heard { color: rgb(255 255 255 / 0.8); }
+.snd-name { position: absolute; font-size: var(--label-size); line-height: var(--label-line); color: rgb(255 255 255 / 0.75); white-space: nowrap; }
+.snd-name.main { font-weight: 600; color: #fff; }
+
+/* While the versions are still listened to. */
+.learned .ln-looking { padding-top: 8px; color: var(--ink-3); }
+
+/* The two lessons: two cards, a hairline between their rows. */
+.ln-lessons { display: flex; flex-direction: column; gap: 12px; overflow: hidden auto; scrollbar-width: none; margin: -8px; padding: 8px 8px 20px; box-sizing: content-box; }
+.ln-lesson { flex: none; padding: 12px 16px 4px; }
+.ln-lesson > h3 { padding-bottom: 10px; }
+.ln-lesson dl > div { display: grid; grid-template-columns: 76px 1fr; column-gap: 12px; padding: 8px 0; border-top: 1px solid var(--hair); }
+.ln-lesson dt { color: var(--ink-3); }
+.ln-lesson dd > span { display: block; overflow-wrap: anywhere; }
+.ln-lesson dd > .ln-small { font-size: var(--label-size); color: var(--ink-3); }
+.ln-quote::before { content: '\201c'; }
+.ln-quote::after { content: '\201d'; }
+.ln-pale { color: var(--ink-3); }
+.learned .ln-rule { padding-bottom: 10px; color: var(--ink-2); }
+.ln-versions { display: block; margin-bottom: 8px; }
+.learned .ln-film { padding-bottom: 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.ln-here { padding: 10px 0 0; border-top: 1px solid var(--hair); }
+.ln-here > .ln-film + p { padding-bottom: 8px; }
+.ln-versions path { fill: none; stroke-width: 2px; stroke: var(--film-line); }
+.ln-versions path.before, .ln-versions path.unknown { stroke: var(--rule); }
+.ln-versions path.unknown { stroke-dasharray: 2 4; }
+.ln-versions path.broke { stroke: var(--fault); }
+.ln-versions text { font-size: var(--label-size); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ln-versions text.broke { fill: var(--fault); }
+@supports (corner-shape: squircle) {
+  .ln-card, .ln-side, .ln-lesson { corner-shape: squircle; border-radius: 22px; }
+  .ln-pic, .ln-sound > canvas, .ln-now { corner-shape: squircle; border-radius: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .ln-card:active { scale: none; } }

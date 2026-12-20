@@ -45,6 +45,7 @@ import { diskFull } from './sqlite-safe.mjs';
 import { filmOf } from './scene-tree.mjs';
 import { keptEvents } from './newest.mjs';
 import { exportClass } from './private-source.mjs';
+import { hearsWords } from './word-cuts.mjs';
 
 const retirements = keptEvents('when a rule was taken back', "SELECT time, json_extract(payload, '$.retire') AS id FROM events WHERE id > ? AND kind = 'check' AND json_extract(payload, '$.retire') IS NOT NULL ORDER BY id");
 
@@ -90,6 +91,14 @@ export function createVersionResults({ store }) {
     const rules = r.rules.filter(tells);
     return { ...r, rules, rule_count: rules.length };
   };
+  // What breaks a rule about what people say is theirs alone while the owner shares no speech: neither that
+  // it broke, nor that it held.
+  const toldTo = (r, reader, project) => {
+    if (!r?.rules || hearsWords(reader, project) || !r.rules.some((x) => MEASURES[x.measure]?.words)) return r;
+    const rules = r.rules.filter((x) => !MEASURES[x.measure]?.words);
+    const breaks = rules.reduce((n, x) => n + x.breaks, 0);
+    return { ...r, rules, rule_count: rules.length, breaks, left_out: 'One rule rests on what people say, which the owner does not share with agents: nothing is said of it here.' };
+  };
   const outOf = (row) => asHeard({ id: row.id, measured_at: row.time, ...parse(row.data) });
 
   // The fingerprint of what a version plays, read from records alone (no layout): its ranges, each
@@ -120,7 +129,7 @@ export function createVersionResults({ store }) {
       for (const r of t.rules.filter((x) => x.standing)) {
         const found = t.warnings.filter((w) => w.check === r.check);
         const at = [...new Set(found.map((w) => w.shot_index).filter((n) => n !== null))];
-        rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS) });
+        rules.push({ check: r.check, measure: r.measure, level: r.level, says: r.says, breaks: found.length, shots: at.slice(0, MAX_SHOTS), ...(r.unmeasured ? { unmeasured: r.unmeasured } : {}) });
       }
     }
     if (other.length) {
@@ -157,13 +166,16 @@ export function createVersionResults({ store }) {
     if (shots) rules.push(...rulesOn(project, branch, shots));
     const breaks = rules.reduce((n, r) => n + r.breaks, 0);
     const broke = rules.filter((r) => r.breaks);
-    const left = unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : '';
+    const untold = rules.filter((r) => !r.breaks && r.unmeasured && MEASURES[r.measure]?.words);
+    const left = unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.`
+      : untold.length ? ` Not measured: ${untold.map((r) => `${r.check} ${r.says}`).join('; ')} (cut0 does not know where the sound of every shot is cut, or what is said there).` : '';
     return {
       branch, scene: b.scene ?? FILM, state, shots: shots ? shots.length : null, version_time: b.time,
       rule_count: rules.length, breaks, rules,
       line: !rules.length && unread ? `${branch}:${left}`
         : !rules.length ? `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`
         : broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured.${left} Advisory: nothing is refused.`
+          : untold.length ? `${branch} breaks none of the owner's rules that could be measured (${rules.length - untold.length} of ${rules.length}).${left}`
           : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${left}`,
     };
   }
@@ -220,7 +232,7 @@ export function createVersionResults({ store }) {
   // What a reply adds: { warnings, measured } for the versions it made, or {}.
   // A version no rule reaches adds nothing to the reply.
   function replyFor(records, reader = OWNER_READER) {
-    const ruled = records.map(asHeard).filter((r) => r.rule_count);
+    const ruled = records.map((r) => toldTo(asHeard(r), reader, store.getBranch(r.branch)?.project)).filter((r) => r.rule_count);
     if (!ruled.length) return {};
     const warnings = warningsOf(ruled, reader);
     return {
@@ -292,10 +304,11 @@ export function createVersionResults({ store }) {
     check: x.check, measure: x.measure, says: x.says, breaks: x.breaks,
     ...(x.kept ? { kept: { state: x.kept.state, shot: x.kept.shot, lost_s: x.kept.lost_s } } : {}), ...(x.locked ? { locked: x.locked } : {}),
   }));
-  function resultView(r, owner) {
-    if (!r) return null;
-    if (owner) return r;
-    return { state: r.state, measured_at: r.measured_at, rule_count: r.rule_count, breaks: r.breaks, rules: agentRules(r) };
+  function resultView(full, reader, project) {
+    if (!full) return null;
+    if (reader.owner) return full;
+    const r = toldTo(full, reader, project);
+    return { state: r.state, measured_at: r.measured_at, rule_count: r.rule_count, breaks: r.breaks, rules: agentRules(r), ...(r.left_out ? { left_out: r.left_out } : {}) };
   }
 
   // What the film plays of a part whose picked version changed since: the shots he picked, measured
@@ -307,7 +320,7 @@ export function createVersionResults({ store }) {
     const { pick } = n;
     const version = pick.version.branch;
     let rules;
-    try { ({ rules } = asHeard({ rules: rulesOn(project, scene) })); } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    try { ({ rules } = toldTo(asHeard({ rules: rulesOn(project, scene) }), reader, project)); } catch (e) { if (e instanceof Refusal) return null; throw e; }
     if (!rules.length) return null;
     const breaks = rules.reduce((sum, x) => sum + x.breaks, 0);
     const unread = rules.filter((x) => !x.breaks && x.unmeasured).length;
@@ -322,14 +335,15 @@ export function createVersionResults({ store }) {
 
   // The newest version of a part and what it broke, for brief; and what the film plays in its place,
   // when he picked it and its file changed since.
-  function newestOf(project, scene, seen = () => true) {
+  function newestOf(project, scene, reader) {
+    const { seen } = reader;
     const list = store.listBranches({ project, scene }).filter((b) => seen(project, b.class));
     const b = list[list.length - 1];
     if (!b) return null;
-    const r = latest(project, b.id);
-    const inFilm = asPicked(project, scene);
+    const r = toldTo(latest(project, b.id), reader, project);
+    const inFilm = asPicked(project, scene, reader);
     return {
-      id: b.id, label: b.label, measured: !!r, ...(r ? { rule_count: r.rule_count, breaks: r.breaks, broke: agentRules(r).filter((x) => x.breaks) } : {}),
+      id: b.id, label: b.label, measured: !!r, ...(r ? { rule_count: r.rule_count, breaks: r.breaks, broke: agentRules(r).filter((x) => x.breaks), ...(r.left_out ? { left_out: r.left_out } : {}) } : {}),
       ...(inFilm?.version === b.id ? { as_picked: inFilm.as_picked } : {}),
       uri: `cut0://history/${project}/${scene}`,
     };
@@ -370,7 +384,7 @@ export function createVersionResults({ store }) {
           ...(b.verdict.changed_since ? { changed_since: sinceFor(b.verdict.changed_since, reader) } : {}),
         },
         export: !b.export ? null : owner ? b.export : !seen(project, exportClass(db, store.branchStateRow(b.id), b.class)) ? PRIVATE : typeof b.export !== 'object' ? b.export : exportShown,
-        result: resultView(r, owner), states_measured: all.length,
+        result: resultView(r, reader, project), states_measured: all.length,
         ...(inFilm?.version === b.id ? { as_picked: inFilm.as_picked } : {}),
       };
     });
@@ -451,8 +465,8 @@ export function createVersionResults({ store }) {
   // What a version breaks now of the owner's rules and of what they keep, as this reader may see it, or
   // null when that was not measured yet. Writes nothing. taste: said by the taste checks too.
   function warnings(project, branch, reader) {
-    const r = latest(project, branch);
+    const r = toldTo(latest(project, branch), reader, project);
     return r ? warningsOf([r], reader).map((w) => ({ ...w, ...(MEASURES[w.measure]?.taste ? { taste: true } : {}) })) : null;
   }
-  return { warnings, measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
+  return { stateOf, toldTo, warnings, measure, measureMany, results, latest, replyFor, written, soon, step, stop, newestOf, history, learning, route };
 }

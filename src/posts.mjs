@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { Refusal, checkLane, checkProjectId, isStr, isNum, isBool, unknownFields } from './refusal.mjs';
 import { STEP_REQUIRED } from './records.mjs';
+import { checkKept } from './learned-kept.mjs';
 
 export { Refusal, checkLane };
 
@@ -259,6 +260,7 @@ function checkDetail(kind, detail, media, body, problems) {
     default:
       break;
   }
+  checkKept(d, media, problems);
   return d;
 }
 

@@ -5,7 +5,7 @@ import { seconds } from '../time.mjs';
 import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
 import { peopleOf } from '../people.mjs';
 import {
-  FLASH_FRAME_LIMIT, FALLBACK_VIDEO_RATE, WORD_CUT_MARGIN_S, SPLIT_BRIDGE_MIN_S,
+  FLASH_FRAME_LIMIT, FALLBACK_VIDEO_RATE, WORD_CUT_MARGIN_S, WORD_INSIDE_S, SOUND_FADE_S, SPLIT_BRIDGE_MIN_S,
   framesCount, rangeEntry,
 } from './context.mjs';
 
@@ -130,7 +130,34 @@ export function checkCameraClash({ activeItems, allAudio, isOwner, helpers, expo
 const runsOn = (a, b) => (a.audioAsset ?? a.asset) === (b.audioAsset ?? b.asset) && a.sourceOut !== null && b.sourceIn !== null
   && Math.abs((b.audioIn ?? b.sourceIn).toNumber() - (a.audioOut ?? a.sourceOut).toNumber()) <= WORD_CUT_MARGIN_S;
 
-export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings }) {
+// Where the own sound of a shot is cut at one of its edges, { source, film } in seconds, and whether that is
+// hard. Null where what cut0 has of the version does not say: the file of a followed version tells where its
+// picture is cut, and the sound may run on under that, unless it says where the sound is (sound_in, sound_out); of
+// a Final Cut project, the clips whose sound the library gives a place of its own. A version made in cut0 is laid
+// from its clips, the sound with the picture.
+function soundEdge(it, edge, { mediaActive, helpers }) {
+  const start = edge === 'in';
+  if (it.soundSaid) {
+    const t = it.soundSaid[edge] ?? null;
+    const own = start ? it.sourceIn : it.sourceOut;
+    if (t === null || own === null) return null;
+    const eased = start ? mediaActive.some((x) => x.eased && x.end.eq(it.at)) : !!it.eased;
+    const soft = eased || (start ? it.soundSaid.fadeIn : it.soundSaid.fadeOut) >= SOUND_FADE_S;
+    return { source: t, film: (start ? it.at : it.end).toNumber() + t - own.toNumber(), hard: !soft };
+  }
+  const q = start ? it.audioIn ?? it.sourceIn : it.audioOut ?? it.sourceOut;
+  if (q === null || q === undefined) return null;
+  const at = { source: q.toNumber(), film: (start ? it.audioAt ?? it.at : it.audioEnd ?? it.end).toNumber(), hard: true };
+  if (!it.sequence) return at;
+  if (!it.splitAudio || !it.run) return null;
+  const base = String(it.item).split('/').at(-1);
+  const fades = helpers.seqObs(it.sequence, it.run, 'fcp.audio_fades').find((o) => o.value?.item === it.item || o.value?.item === base)?.value;
+  return { ...at, hard: !((start ? fades?.fadeInOffset : fades?.fadeOutOffset) >= SOUND_FADE_S) };
+}
+
+// The cuts that go through a spoken word, where the sound is known to be cut there and hard. `unsaid` gets the
+// shots with words in them of which it is not known where their sound is cut.
+export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings, unsaid = [] }) {
   const mid_word_cut = [];
   if (canSeeSpeech) {
     for (const it of mediaActive) {
@@ -141,10 +168,8 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
       if (!aAsset || aInQ === null || aOutQ === null) continue;
       const { words } = helpers.speechInfoOf(aAsset);
       if (!words.length) continue;
-      const aIn = aInQ.toNumber();
-      const aOut = aOutQ.toNumber();
-      const aAt = (it.audioAt ?? it.at).toNumber();
-      const aEnd = (it.audioEnd ?? it.end).toNumber();
+      const [starts, ends] = ['in', 'out'].map((edge) => soundEdge(it, edge, { mediaActive, helpers }));
+      if ((!starts || !ends) && words.some(([w0, w1]) => w0 < aOutQ.toNumber() && w1 > aInQ.toNumber())) unsaid.push(rangeEntry(it, sceneNameOf));
       const assetDur = Number(ctx.assetOf(aAsset)?.duration) || 0;
 
       const checkEdge = (edge, srcT, filmT) => {
@@ -152,7 +177,7 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
         if (edge === 'out' && assetDur > 0 && srcT >= assetDur - WORD_CUT_MARGIN_S) return;
         // One shot in two parts that runs on is not cut there.
         if (mediaActive.some((x) => x !== it && (edge === 'in' ? x.end.eq(it.at) && runsOn(x, it) : x.at.eq(it.end) && runsOn(it, x)))) return;
-        const hit = words.find(([w0, w1]) => srcT > w0 + WORD_CUT_MARGIN_S && srcT < w1 - WORD_CUT_MARGIN_S);
+        const hit = words.find(([w0, w1]) => srcT - w0 > WORD_INSIDE_S && w1 - srcT > WORD_INSIDE_S);
         if (!hit) return;
         const entry = {
           scene: it.scene,
@@ -178,8 +203,8 @@ export function checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, c
           detail: { asset: aAsset, edge, source_at_s: entry.source_at_s, word_in_s: entry.word_in_s, word_out_s: entry.word_out_s },
         });
       };
-      checkEdge('in', aIn, aAt);
-      checkEdge('out', aOut, aEnd);
+      if (starts?.hard) checkEdge('in', starts.source, starts.film);
+      if (ends?.hard) checkEdge('out', ends.source, ends.film);
     }
   }
   return mid_word_cut;

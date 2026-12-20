@@ -28,6 +28,7 @@ import { FILM } from './scenes.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
 import { eventClass } from './private-source.mjs';
+import { hearsWords } from './word-cuts.mjs';
 
 // The fewest versions of a part that say more than what each of them was.
 export const FEWEST_VERSIONS = 3;
@@ -225,9 +226,12 @@ function createRuleHistory({ store }) {
     if (rule !== null && !standing.some((c) => c.id === rule)) throw new Refusal({ field: 'rule', fix: `${JSON.stringify(String(asTyped(rule)).slice(0, 40))} is no standing rule that is measured here: give a check's id, as the whole list names it.` }, 404);
     const rules = standing.map((c) => {
       const chain = chainOf(c, byNext);
+      // What breaks a rule about what people say goes with what is said.
+      const quiet = !!MEASURES[c.measure].words && !hearsWords(reader, project);
+      if (quiet) leave();
       const said = { check: c.id, measure: c.measure, condition: parse(c.data)?.condition ?? {}, says: MEASURES[c.measure].says(parse(c.data)?.condition ?? {}), level: c.level ?? 'work', since: chain.at(-1).time };
       if (rule !== null && c.id !== rule) return said;
-      const parts = seriesOf(project, new Set(chain.map((x) => x.id)), { seen: e.seen, left: leave });
+      const parts = quiet ? [] : seriesOf(project, new Set(chain.map((x) => x.id)), { seen: e.seen, left: leave });
       return {
         ...said,
         parts: parts.map((p) => {
@@ -240,7 +244,7 @@ function createRuleHistory({ store }) {
             ...(p.versions < FEWEST_VERSIONS ? { too_few: true } : {}),
           };
         }),
-        line: endsOf(parts)?.line ?? 'No version of this film was measured against it yet.',
+        line: quiet ? 'Not told: it rests on what people say, which the owner does not share with agents.' : endsOf(parts)?.line ?? 'No version of this film was measured against it yet.',
       };
     });
     const again = rule === null ? notesAgain(project, e, rules) : null;
@@ -271,6 +275,8 @@ function createRuleHistory({ store }) {
     const by = new Map(mine.rules.map((r) => [r.check, r]));
     return { ...was, rules: was.rules.map((r) => ({ ...r, ...(by.has(r.check) ? { since: by.get(r.check).since, parts: by.get(r.check).parts } : {}) })), notes_again: mine.notes_again, ...(mine.notes_more ? { notes_more: mine.notes_more } : {}), line: `${was.line} ${mine.line}` };
   }
-  return { read, asked, route, seriesOf, thenAndNow };
+  // Everything he said of a film, oldest first, for his own reads.
+  const said = (project) => once(`said ${project}`, () => sayings(project, { seen: () => true, heard: () => true, shown: () => true }));
+  return { read, asked, route, seriesOf, thenAndNow, said };
 }
 const num = (x) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));

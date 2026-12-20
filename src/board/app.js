@@ -26,6 +26,7 @@ import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } fr
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
+import { createFirstRules } from './first-rules.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
 import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
 import { readMovie, movieAct } from './movie.js';
@@ -271,11 +272,15 @@ async function readFirst() {
   const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}&without=.assets,.claims,.posts,.queue`), read(`/api/board/folders?${q}`),
     read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0', fields: 'id,poster,day,duration,width,height', without: 'facets,people' })}`), connected.length ? read('/api/board/lanes') : null]);
   if (st.project !== project) return;
+  firstRules.read(project).then(() => { if (firstMinute()) draw(); });
   // cut0 did not answer: what was known stays.
   if (state) st.first = factsOf({ project, state, folders, media, connected, lanes, premise: st.explain?.film?.premise ?? null, asks: st.asks });
   if (!state || st.first.folders.some((f) => f.live)) looking = setTimeout(async () => { if (st.gone || st.film.root.children.length) return; await readFirst(); draw(); }, LOOK_MS);
 }
 const firstMinute = () => !!st.first && !st.film.root.children.length;
+// What his earlier films taught, beside the empty place (first-rules.js); it has the keys while the screen
+// is in front and nothing else is in hand.
+const firstRules = createFirstRules({ api, draw: () => { if (firstMinute()) draw(); }, there: (seen = false) => !st.gone && firstMinute() && !Object.values(VIEWS).some((v) => v.isOpen()) && (seen || (!st.ask.on && !chosenOf(st))) });
 // What waits there comes before the act, but for a suggested rule: nothing waits on that.
 const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !firstOf(st.first).act), { inHand: chosenOf(st)?.thing?.key ?? null, passed: st.chap.passed });
 // The one act of the state he is in: a folder chosen in the Mac's own window, the film in a sentence in the
@@ -595,6 +600,8 @@ async function act(make) {
 }
 
 const on = {
+  // The rules his earlier films taught, in the room the first screen has for them.
+  firstRules: (box) => firstRules.node(box),
   // The film as a movie file (movie.js): made, stopped, made again.
   movie(act) { movieAct(api, st, act, draw).then((line) => { if (line) say(line); }); },
   // USE THIS VERSION: the version takes the part's place in the film. A run's version is picked

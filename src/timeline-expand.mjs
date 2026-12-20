@@ -767,7 +767,7 @@ function itemOfShot(ctx, s, startAt, scene, more = {}) {
   return {
     item: null, kind: 'clip', at, end, duration: end.sub(at), asset, libAsset: s.asset, sourceIn, sourceOut,
     audioAsset: still ? null : asset, audioLibAsset: still ? null : s.asset, audioIn: sourceIn, audioOut: sourceOut,
-    held: ctx.isAssetRangeHeld(s.asset, from, to), retimed: false, enabled: true, rate: frameRate(a), scene, shot: s.shot, ...(s.eased ? { eased: true } : {}), ...(s.lead || s.trail ? { splitLeadS: s.lead ?? 0, splitTrailS: s.trail ?? 0 } : {}), ...more,
+    held: ctx.isAssetRangeHeld(s.asset, from, to), retimed: false, enabled: true, rate: frameRate(a), scene, shot: s.shot, soundSaid: s.sound ?? {}, ...(s.eased ? { eased: true } : {}), ...(s.lead || s.trail ? { splitLeadS: s.lead ?? 0, splitTrailS: s.trail ?? 0 } : {}), ...more,
   };
 }
 // What a version shows. plays: what it plays, as expandSegments gives it, from startAt on. when: the

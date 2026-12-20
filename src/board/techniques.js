@@ -3,6 +3,8 @@
 // Library's own places (library.js layoutOf and drawChosen; it exports neither, so their values are
 // copied), under the Library's one field:
 //
+//   Learned  the first group, where there is something: what came out of his own notes (learned.js). It has
+//            the whole page beside the groups to itself
 //   field    looks for a technique by its name, another name it has or what it is, as he types: the one
 //            way to one that stands nowhere in his film, which is never listed
 //   left     the groups only, each a heading with its count: In your film, In other versions (what only
@@ -43,6 +45,7 @@ import { nameOf } from './clip-name.js';
 import { clipAsk } from './grid.js';
 import { ASK_WIDE, renderAskPanel } from './chapters-ask.js';
 import { fieldWords, hearerOf, receiverOf, refusalLine, waitsWords } from './kept.js';
+import { createLearned } from './learned.js';
 import { createRules, isRule, versionName, NEW, QUIET_MS } from './rules.js';
 
 // The Breakdown's own numbers on the Library's boxes: four pictures across, fewer when one would be
@@ -91,6 +94,9 @@ export const techniquesOpen = () => !!T;
 // After the log moved on, where the techniques stand is read again once it has been quiet this long.
 const FOLLOW_MS = 900;
 
+// The group that is learned.js's, and how an entry of it is named from outside: "learned:<id>".
+const LEARNED = 'learned';
+
 const list = (x) => (Array.isArray(x) ? x : []);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
@@ -101,6 +107,8 @@ const cap = (s) => { const t = String(s ?? ''); return t.charAt(0).toUpperCase()
 // A clip's shape, as the Library has it.
 const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 / 9);
 
+// Opens Techniques over the board, on a rule or a suggestion of his when `rule` names one, on an entry of
+// Learned when it is "learned:<id>" (on Learned itself when that one is gone).
 // `closed` is called once it has gone.
 export async function openTechniques({ api, project, title, rule = null, nameOf = () => null, closed = () => {} }) {
   if (T || !project) return;
@@ -118,6 +126,7 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
   };
   const me = T;
   me.rules = createRules({ api, project, changed: () => { if (T === me) draw(); }, went: (key) => { if (T === me) goRule(key); } });
+  me.learned = createLearned({ api, project, title, changed: () => { if (T === me) drawSoon(); } });
   await styled();
   if (T !== me) return;
   build();
@@ -131,7 +140,7 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
   const stands = api.read(`/api/board/techniques?${q}`).catch(failed);
   readAsks();
   const [concepts, places] = await Promise.all([
-    guide, stands, Promise.all([guide, stands]).then(([c, t]) => readClips(me, clipsOf(c, t))), me.rules.load(), document.fonts?.ready,
+    guide, stands, Promise.all([guide, stands]).then(([c, t]) => readClips(me, clipsOf(c, t))), me.rules.load(), me.learned.load(), document.fonts?.ready,
   ]);
   if (T !== me) return;
   const why = concepts?.failed ?? places?.failed;
@@ -143,7 +152,9 @@ export async function openTechniques({ api, project, title, rule = null, nameOf 
   const first = me.rules.sections().flatMap((s) => s.rows).find((r) => !r.skip)?.key ?? null;
   const asked = rule && ['s:', 'r:'].map((k) => k + rule).find((k) => me.rules.find(k));
   me.lists = listsOf();
-  goRule(asked || (me.lists.some((l) => l.items.length) ? null : first));
+  const [own, entry] = String(rule ?? '').split(':');
+  if (own === LEARNED) me.learned.open(entry);
+  goRule(own === LEARNED ? LEARNED : asked || (me.lists.some((l) => l.key === LEARNED || l.items.length) ? null : first));
 }
 // Every clip a place or an example is on.
 const clipsOf = (concepts, places) => [...new Set([
@@ -157,6 +168,7 @@ export function closeTechniques() {
   clearTimeout(later);
   stopPlay();
   T.rules.end();
+  T.learned.end();
   removeEventListener('keydown', onKey, true);
   removeEventListener('resize', draw);
   T.el?.remove();
@@ -179,6 +191,7 @@ async function followPlaces() {
   const me = T;
   if (!me?.concepts || me.said) return;
   readAsks();
+  me.learned.load().then(() => { if (T === me) drawSoon(); });
   const places = await me.api.read(`/api/board/techniques?${new URLSearchParams({ project: me.project })}`).catch(() => null);
   if (T !== me || !places || JSON.stringify(places) === JSON.stringify(me.places)) return;
   await readClips(me, clipsOf(null, places));
@@ -303,10 +316,12 @@ function listsOf() {
     return { key, title, none, pictures, blocks, count: String(items.length), items: pictures ? items : blocks.flatMap((b) => b.items) };
   };
   const { film, other } = placed();
+  const learned = T.learned.there() ? [{ ...group(LEARNED, 'Learned', []), count: T.learned.count() ? String(T.learned.count()) : '' }] : [];
   const groups = [film.length && group('film', 'In your film', film), other.length && group('other', 'In other versions', other)].filter(Boolean);
-  if (groups.length) return groups;
-  return [group('found', 'In your footage', techniquesOf().filter((c) => countOf(c) > 0).sort((a, b) => countOf(b) - countOf(a) || byName(a, b)), 'Nothing analysed yet')];
+  if (groups.length) return [...learned, ...groups];
+  return [...learned, group('found', 'In your footage', techniquesOf().filter((c) => countOf(c) > 0).sort((a, b) => countOf(b) - countOf(a) || byName(a, b)), 'Nothing analysed yet')];
 }
+const onLearned = () => T.open === LEARNED && !T.q && !!T.concepts;
 const searchList = () => { const items = foundBy(T.q); return { key: 'search', title: '', none: 'No technique is called that.', pictures: false, blocks: [{ kind: null, title: '', items }], count: '', items }; };
 // Whether a rule or a suggestion is in hand, rather than a technique.
 const onRule = () => isRule(T.open) && !T.q;
@@ -458,12 +473,12 @@ function build() {
   search.addEventListener('focus', () => { if (T) { T.focus = 'search'; drawSoon(); } });
   search.addEventListener('blur', () => { if (T?.focus === 'search') { T.focus = 'tiles'; drawSoon(); } });
   search.addEventListener('input', () => look(search.value));
-  el.append(h('header', { class: 'tq-top' }), h('div', { class: 'tq-search' }, search, h('span', { class: 'frame-key', text: 'S' })), h('div', { class: 'tq-groups scroll-fade' }), centre,
+  el.append(h('header', { class: 'tq-top' }), h('div', { class: 'tq-search' }, search, h('span', { class: 'frame-key', text: 'S' })), h('div', { class: 'tq-groups scroll-fade' }), centre, h('div', { class: 'learned' }),
     h('div', { class: 'tq-large' }), h('p', { class: 'tq-under', hidden: true }), h('div', { class: 'tq-words' }), h('div', { class: 'tq-commands' }), h('div', { class: 'chapters tq-ask' }));
   document.body.append(el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
   T.el = el;
-  T.parts = { top: el.querySelector('.tq-top'), box: el.querySelector('.tq-search'), search, groups: el.querySelector('.tq-groups'), centre, large: el.querySelector('.tq-large'), under: el.querySelector('.tq-under'), words: el.querySelector('.tq-words'), commands: el.querySelector('.tq-commands'), ask: el.querySelector('.tq-ask') };
+  T.parts = { top: el.querySelector('.tq-top'), box: el.querySelector('.tq-search'), search, groups: el.querySelector('.tq-groups'), centre, large: el.querySelector('.tq-large'), learned: el.querySelector('.learned'), under: el.querySelector('.tq-under'), words: el.querySelector('.tq-words'), commands: el.querySelector('.tq-commands'), ask: el.querySelector('.tq-ask') };
 }
 
 // Where everything sits at a window W by H: the Library's three boxes, its one field above the list and
@@ -492,6 +507,8 @@ function draw() {
   T.lay = lay;
   T.touched = new Set();
   T.lists = listsOf();
+  // Nothing was found there after all, or the last of it is gone: the next group stands open.
+  if (T.open === LEARNED && T.concepts && !T.learned.there()) T.open = T.section = (T.lists.find((l) => l.items.length) ?? T.lists[0])?.key ?? T.open;
   T.list = T.q && T.concepts && !T.said ? searchList() : T.lists.find((l) => l.key === T.open) ?? null;
   T.shots = shotsNow();
   T.shot = clamp(T.shot, 0, Math.max(0, (T.shots?.length ?? 0) - 1));
@@ -507,6 +524,7 @@ function draw() {
   frameLine(T.parts.top, lay.fr, [h('span', { class: 'frame-title', text: T.title ?? '' }), h('span', { class: 'tq-count', text: count })], viewsRow('techniques'));
   Object.assign(T.parts.box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
   drawGroups(lay);
+  if (onLearned()) T.learned.draw(T.parts.learned, lay.grid.x, lay.grid.y, lay.right.r - lay.grid.x, lay.end - lay.grid.y); else T.learned.hide();
   drawCentre(lay);
   drawRight(lay, H);
   drawAsk(lay);
@@ -522,7 +540,7 @@ const button = (props, ...kids) => h('button', { type: 'button', onmousedown: (e
 // under it; then the rules' sections (rules.js), one open at a time, as drawn (`whole` false) with no
 // more of a long one than its window. None is open while he looks for something.
 function groupsData(whole = true) {
-  const alone = T.lists.map((l) => ({ key: l.key, heading: l.title, count: l.items.length ? l.count : '', alone: true }));
+  const alone = T.lists.map((l) => ({ key: l.key, heading: l.title, count: l.items.length || l.key === LEARNED ? l.count : '', alone: true }));
   const sections = T.concepts ? T.rules.sections() : [];
   return { sections: [...alone, ...(whole ? sections : sections.map((s) => (s.key === T.section || sections.length === 1 ? T.rules.window(s, T.open) : s)))], open: T.q ? null : T.section, chosen: T.q ? null : T.open };
 }
@@ -562,7 +580,7 @@ function drawCentre(lay) {
   const rule = onRule();
   // While a rule's shots are being read the middle stays as it was.
   if (rule && !T.shots && box.dataset.rule === T.open) return;
-  const show = rule ? (T.shots?.length ? 'tiles' : 'rule') : !list ? 'nothing' : !list.items.length ? 'none' : list.pictures ? 'tiles' : 'words';
+  const show = rule ? (T.shots?.length ? 'tiles' : 'rule') : !list || onLearned() ? 'nothing' : !list.items.length ? 'none' : list.pictures ? 'tiles' : 'words';
   if (rule) box.dataset.rule = T.open; else delete box.dataset.rule;
   // Another group, or another way of showing it: from the top, with nothing of the last.
   const what = `${show} ${list?.key ?? T.open} ${T.q}`;
@@ -1249,6 +1267,11 @@ function ruleCommands() {
 function drawCommands(lay) {
   const bar = (cmds) => frameBar(T.parts.commands, lay.fr, cmds.filter(Boolean), command, `${T.open} ${chosenConcept()?.id} ${T.rules.panel?.mode}`);
   if (T.ask.on) return bar([{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'back', keys: ['Esc'], label: 'Close' }]);
+  if (onLearned()) {
+    const own = T.learned.commands().filter(Boolean);
+    const out = own.some((c) => c.keys.includes('Esc'));
+    return bar([!out && { id: 'groups', keys: ['↑', '↓'], label: 'Groups' }, ...own, !out && T.learned.plays() && { id: 'back', keys: ['Esc'], label: 'Back' }]);
+  }
   if (T.focus === 'search') return bar([T.list?.items.length && { id: 'results', keys: ['Return'], label: 'Techniques' }, { id: 'back', keys: ['Esc'], label: 'Back' }]);
   if (onRule()) return bar(ruleCommands());
   const c = chosenConcept();
@@ -1263,6 +1286,7 @@ function drawCommands(lay) {
 }
 function command(id) {
   if (id === 'groups') return stepGroup(1);
+  if (onLearned() && id !== 'back') return T.learned.command(id);
   if (id === 'step') return step(1);
   if (id === 'examples') return enter();
   if (id === 'play') return play();
@@ -1280,6 +1304,7 @@ function toResults() { T.parts.search.blur(); T.focus = 'tiles'; draw(); }
 // Escape goes one step back: it stops what plays, else leaves the field or the panel or the strip, else
 // gives up what he looked for, else closes the view.
 function escape() {
+  if (T.learned.plays()) { T.learned.back(); draw(); return; }
   if (T.ask.on) { closeAsk(); return; }
   if (T.focus === 'search' && !T.q) { T.parts.search.blur(); T.focus = 'tiles'; draw(); return; }
   if (T.play) { stopPlay(); draw(); return; }
@@ -1300,6 +1325,7 @@ function onKey(ev) {
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
+  if (T.learned?.ends()) { ev.preventDefault(); return; }
   if (ev.target === T.parts.search) {
     if (ev.isComposing || !['Enter', 'Escape', 'ArrowDown'].includes(k)) return;
     ev.preventDefault();
@@ -1325,6 +1351,7 @@ function onKey(ev) {
     return;
   }
   if (k.toLowerCase() === 'n' && !ev.shiftKey && T.focus !== 'strip' && T.concepts && !T.rules.failed) { ev.preventDefault(); writeRule(); return; }
+  if (onLearned() && k !== 'Escape' && T.learned.key(k)) { ev.preventDefault(); return; }
   if (!['Escape', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
   ev.preventDefault();
   if (k === 'Escape') return escape();

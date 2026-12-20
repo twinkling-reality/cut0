@@ -181,7 +181,7 @@ function voices(f) {
   const run = d.store.startRun(extractorActor('speech', 'test', '1'), f.project, { asset: C.talk, params: {} });
   d.store.observe(run, [{ name: 'speech.text', about: { asset: C.talk, in: '2', out: '6' }, value: { text: 'we should go tomorrow', words: [[2, 2.5, 'we'], [2.5, 3.5, 'should'], [3.5, 4, 'go'], [4, 6, 'tomorrow']] } }]);
 }
-const faulty = [['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5], ['loud', 2, 4]];
+const faulty = [['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4]];
 
 test('every check of a cut runs on a followed version, also with a rendered piece, a slowed shot or a clip cut0 has not; nothing is judged across what it cannot see', async () => {
   const f = await film(['Opening', 'Night']);
@@ -205,7 +205,7 @@ test('every check of a cut runs on a followed version, also with a rendered piec
   assert.deepEqual((await found(await f.save('Opening', 'v5', cut(['loud', 1, 4], ['gone', 1, 1.5], ['talk', 1, 4])))).level, []);
   assert.deepEqual((await found(await f.save('Opening', 'v6', cut(['loud', 1, 4, { trans_out: 'dissolve:12' }], ['quiet', 1, 4])))).level, []);
   assert.deepEqual((await found(await f.save('Opening', 'v7', cut(['loud', 1, 4], ['quiet', 1, 4], ['net', 1, 3]), { pieces: [{ from_s: 3, to_s: 6, file: 'map.mov', what: 'a map' }] }))).level, []);
-  assert.deepEqual((await found(await f.save('Opening', 'v8', cut(['talk', 1, 3], ['talk', 3, 6.5])))).word, []);
+  assert.deepEqual((await found(await f.save('Opening', 'v8', cut(['talk', 1, 3, { sound_in: 1, sound_out: 3 }], ['talk', 3, 6.5, { sound_in: 3, sound_out: 6.5 }])))).word, []);
   // Nor does the sound change at a cut that one sound goes over: the next one's, heard before its picture, or the last one's.
   assert.deepEqual((await found(await f.save('Opening', 'v9', cut(['loud', 1, 4], ['quiet', 1, 4, { sound_in: 0.5 }], ['loud', 1, 4])))).level.map(([t]) => t), [6]);
   const apart = await f.save('Opening', 'v10', cut(['loud', 1, 4, { sound_out: 5 }], ['quiet', 1, 4], ['loud', 1, 4, { sound_in: 0 }]));
@@ -231,7 +231,7 @@ test('as a version is saved, its agent is told what the film shows twice and wha
 
   await f.save('Market', 'v1', cut(['rope', 1, 3], ['net', 1, 3], ['boat', 11, 13]));
   await hear(session, agent);
-  await f.save('Opening', 'v1', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5], ['loud', 2, 4]));
+  await f.save('Opening', 'v1', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4]));
   assert.deepEqual(await lines(), [
     `- Shown twice: 2 to 3 s of ${C.net} in shot 1 (0:00.0) and ${say('Market', 'Market', '0:02.0')}; 2 to 4 s of ${C.loud} in shot 2 (0:02.0) and shot 5 (0:12.0).`,
     '- Something about its spoken words is left out here: the owner does not share what is said with agents.',
@@ -240,12 +240,12 @@ test('as a version is saved, its agent is told what the film shows twice and wha
   assert.equal(await hear(session, agent), '', 'once for a state of a version');
 
   // The next version: what the one before had already is not told again, what is new is.
-  await f.save('Opening', 'v2', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5], ['loud', 2, 4], ['boat', 12, 15]));
+  await f.save('Opening', 'v2', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4], ['boat', 12, 15]));
   assert.deepEqual(await lines(), [`- Shown twice: 12 to 13 s of ${C.boat} in shot 6 (0:14.0) and ${say('Market', 'Market', '0:04.0')}.`]);
-  await f.save('Opening', 'v3', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5], ['loud', 2, 4], ['rope', 20, 22]));
+  await f.save('Opening', 'v3', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4], ['rope', 20, 22]));
   assert.deepEqual(await lines(), [], 'nothing new, nothing said');
   // Asked for a version, all of it is said; more than two of one kind are counted, with where they all are.
-  const v4 = await f.save('Opening', 'v4', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5], ['loud', 2, 4], ['boat', 12, 15], ['rope', 1, 2]));
+  const v4 = await f.save('Opening', 'v4', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4], ['boat', 12, 15], ['rope', 1, 2]));
   const all = (await faults({ version: v4 }, agent)).text;
   assert.match(all, new RegExp(`Shown twice: .*; and 2 more: cut0://continuity/${f.project}\\?version=${v4}\\.`));
   assert.match(all, /The sound changes at a cut: /);

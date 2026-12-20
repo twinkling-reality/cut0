@@ -201,6 +201,7 @@ const TASTE = {
   posed_smile_on_drop: { name: 'Posed smile on a drop' },
   duplicate_scenery_reveal: { name: 'Same view twice' },
   missing_group_introduction: { name: 'Not introduced yet' },
+  cut_in_word: { name: 'Cut inside a word' },
 };
 // What the checks of an export look for (src/export-checks.mjs), each named in film words from that
 // check's code. What a finding says is the read's own sentence.

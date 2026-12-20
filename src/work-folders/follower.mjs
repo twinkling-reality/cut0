@@ -1374,6 +1374,8 @@ export function createWorkFolders({
           ...(s.as ? { clip_line: TYPE_LINE(s.as) } : {}),
           ...(s.unusable ? { unusable: true } : {}), media: s.media ?? null,
           source_in_s: has ? round6(s.in) : null, source_out_s: has ? round6(s.out) : null,
+          // Where its own sound starts and ends on the clip, where the file says it is not with the picture.
+          ...(has && s.sound_in !== undefined ? { sound_in_s: round6(s.sound_in) } : {}), ...(has && s.sound_out !== undefined ? { sound_out_s: round6(s.sound_out) } : {}),
           // A shot's length is its place's when rec places it, else its source range's.
           duration_s: place.placed ? round6((s.rec[1] - s.rec[0]) / fps) : has ? round6(s.out - s.in) : null,
           // From the start of the part, from the version's first shot, and in the version's movie.

@@ -154,6 +154,17 @@ export const MEASURES = {
       });
     },
   },
+  // A cut inside a spoken word (word-cuts.mjs): where a shot begins or ends while a word is being said.
+  // `words`: it rests on what people say, so a reader that is not shared with is told nothing of it.
+  'word.cut': {
+    params: {}, need: [], dflt: {}, taste: 'cut_in_word', words: true,
+    says: () => 'no cut inside a spoken word',
+    find(film, c, add) {
+      for (const x of film.words?.cuts ?? []) add(x.shot, `At ${film.clock(x.at_s)}, a shot ${x.edge === 'in' ? 'begins' : 'ends'} in the middle of a spoken word.`, { edge: x.edge, at_s: x.at_s, source_at_s: x.source_at_s, clip: x.clip, word_in_s: x.word_in_s, word_out_s: x.word_out_s });
+    },
+    unread: (film) => film.words?.unread ?? [],
+    looked: (film) => film.words?.looked ?? 0,
+  },
 };
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
@@ -717,6 +728,16 @@ function droppedOn(db, project, { measure, quote, heard, precedent }) {
 // ---------- suggestions ----------
 
 const SUGGEST_KINDS = ['pick', 'rejection', 'correction', 'delegation', 'note'];
+// Words that say a cut falls inside a spoken word. Of a sentence or a line they say more than a detector
+// here can hold, and words that allow it say the opposite: both are no such rule.
+const IN_A_WORD = [
+  /\bmid[- ]?words?\b/i, /\b(?:in|at|through)?\s*the (?:middle|midst) of (?:an?|the|his|her|their|my|your|every|each|any|some) (?:spoken )?words?\b/i, /\bhalf ?way through (?:an?|the|his|her|their|my|your) words?\b/i,
+  /\b(?:cut|cuts|cutting|chop|chops|chopping|clip|clips|clipping|slice|slices|slicing)\s+(?:(?:off|into|through|inside)\s+)?(?:(?:an?|the|his|her|their|my|your|people's|any|every)\s+)?(?:spoken |last |first )?words?\b/i,
+  /\bwords?\s+(?:(?:is|are|was|were|gets?|got|being|to be|be|that (?:is|are|gets?))\s+)+(?:cut|chopped|clipped|sliced)\b/i, /\b(?:inside|within) (?:an?|the|his|her|their|any) (?:spoken )?words?\b/i,
+];
+const ALLOWS = /(?<!\bnot\s|n't\s|n\u2019t\s|never\s)\b(?:fine|ok|okay|allowed|on purpose)\b|\b(?:may|can)\s+(?:also\s+|sometimes\s+)?(?:be\s+)?(?:cut|chop|clip|slice)/i;
+export const cutsAWord = (text) => IN_A_WORD.some((re) => re.test(text)) && !ALLOWS.test(text);
+
 // A measurable condition named in the owner's words, as the check it would be.
 export function measurableIn(texts) {
   const all = texts.join('\n');
@@ -726,6 +747,7 @@ export function measurableIn(texts) {
     return { measure: 'loudness.integrated', target, tolerance: 1 };
   }
   if (/held frames?|frame stutter|stutter/i.test(all)) return { measure: 'motion.held', max: 0 };
+  if (texts.some((t) => cutsAWord(t))) return { measure: 'word.cut' };
   const short = /(?:no|never)\s+shots?\s+(?:shorter|under|less)\s+than\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec)/i.exec(all);
   const long = /(?:no|never)\s+shots?\s+(?:longer|over|more)\s+than\s+(\d+(?:\.\d+)?)\s*(?:s\b|sec)/i.exec(all);
   if (short || long) return { measure: 'shot.length', ...(short ? { min: Number(short[1]) } : {}), ...(long ? { max: Number(long[1]) } : {}) };

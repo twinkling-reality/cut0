@@ -1213,6 +1213,13 @@ export function createPreviews({
     prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
     asIs(fn, movie) { asIsOf = fn; movieAsIs = movie ?? null; },
+    // The file of a movie that plays now, by its id; null while it is being made or checked, or gone.
+    movieFile(id) {
+      const own = movieAsIs?.(String(id));
+      if (own) return own.file ?? null;
+      const rec = PREVIEW_ID.test(String(id)) ? load(id) : null;
+      try { const st = rec ? statusOf(rec, { queue: false }) : null; return st?.status === 'ready' ? st.file : null; } catch { return null; }
+    },
     get: (id) => (PREVIEW_ID.test(String(id)) ? load(id) : null),
     status: (id) => { const rec = load(id); return rec ? statusOf(rec) : null; },
     // Resolves when nothing is queued or being made.

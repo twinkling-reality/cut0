@@ -736,6 +736,7 @@ export const TOOLS = [
       + 'Returns { id, url, line }: give the owner the url. detail by kind: preview {}; comparison { items: [{ media, label }], sync }; '
       + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids] }; '
       + 'recipe { editor, steps: [{ do, why, check, t, media }] } where every step says why and how to check it; critique { issues: [{ severity, where, text }] }; design { sections }; document {} with the text in body. '
+      + 'After you explained a word of editing to the owner, keep it for them with detail.learned { name, line, clip or version, from_s, to_s }: one plain line and a moment of this film that shows it, at most 10 s; it plays in Learned. '
       + 'Use key (the same on every retry) so a retry never posts twice, and supersedes to post a new version of your own earlier post.',
     inputSchema: {
       type: 'object',

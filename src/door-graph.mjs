@@ -231,9 +231,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   const OF_A_RULE = ['id', 'uri', 'time', 'kind', 'status', 'superseded_by', 'level', 'identity', 'outlet', 'lock', 'voice', 'class', 'topics', 'scope', 'kind_of', 'words', 'feeling', 'said_at', 'supersedes'];
   const fromElsewhere = (p) => (hears(p.project) ? p : { ...Object.fromEntries(OF_A_RULE.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])), project: null, scene: null, decision: null, options: [], pick: null, rejected: [], source: [] });
   const seenRuling = (id) => { const x = store.getPrecedent(id); return !!x && ruleSeen(x); };
+  const originSeen = (id) => (id[0] === 't' ? seenRuling(id) : ((c) => !!c && ruleSeen({ ...c, class: checkWordsClass(store.db, c) }))(checkRow(id)));
   function precedentView(p) {
     if (!p || !ruleSeen(p)) return null;
     p = fromElsewhere(p);
+    // A rule that came from another film does not say which.
+    if (/^[tq]\d+$/.test(p.origin ?? '') && !originSeen(p.origin)) p = { ...p, origin: null };
     const v = p.supersedes.length || p.superseded_by
       ? { ...p, supersedes: p.supersedes.length ? p.supersedes.filter(seenRuling) : p.supersedes, superseded_by: p.superseded_by && seenRuling(p.superseded_by) ? p.superseded_by : null }
       : p;
@@ -876,7 +879,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       open_notes: openNotes,
       open_asks: openAsks,
       // What the newest version of this part broke of the owner's standing rules (version-results.mjs).
-      ...(scene && !none && !outOfScope ? { newest_version: versionResultsOf(store).newestOf(project, scene, seen) } : {}),
+      ...(scene && !none && !outOfScope ? { newest_version: versionResultsOf(store).newestOf(project, scene, reader()) } : {}),
       branches: versions.map((b) => ({ id: b.id, uri: b.uri, label: b.label, scene: b.scene, parent: b.parent, duration_s: b.duration_s, ranges: b.ranges.length, children: b.children, verdict: ownerVerdict(b) })),
       scenes: scenesOf(project),
       levels,
@@ -1309,7 +1312,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
         ver = tm[2] ? decodeURIComponent(tm[2]) : null;
       } catch { throw new Refusal({ field: 'uri', fix: 'taste address is cut0://taste/<project>[/<version>].' }); }
       const pq = parseTasteQuery(query);
-      return { uri, ...(/^b\d+$/.test(ver ?? pq.version ?? '') ? { all_problems: problemsAt(proj, ver ?? pq.version) } : {}), ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+      return { uri, ...(/^b\d+$/.test(ver ?? pq.version ?? '') ? { all_problems: problemsAt(proj, ver ?? pq.version) } : {}), ...evaluateTasteRules(store, proj, ver ?? pq.version, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://movie-compare/')) {
       const mm = /^cut0:\/\/movie-compare\/([^/?]+)\/([^/?]+)$/.exec(uri);

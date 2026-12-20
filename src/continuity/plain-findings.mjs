@@ -238,7 +238,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const { song_fade_cut, musicTracks } = checkSongFadeCut({ allAudio, activeItems, isOwner, helpers, targetSceneId, sceneNameOf, targetVersion, findings });
   const camera_clash = checkCameraClash({ activeItems, allAudio, isOwner, helpers, exportTransitionAts, songMarkTimes, sceneNameOf, targetVersion, findings });
   const placeholder_done = checkPlaceholderDone({ checkedVersions, version, allItems, isOwner, reader, project, helpers, sceneNameOf, rangeStart, rangeEnd, findings });
-  const mid_word_cut = checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings });
+  const soundUnsaid = [];
+  const mid_word_cut = checkMidWordCut({ mediaActive, isOwner, canSeeSpeech, helpers, ctx, sceneNameOf, targetVersion, findings, unsaid: soundUnsaid });
   const unducked_music = checkUnduckedMusic({ canSeeSpeech, musicTracks, allAudio, mediaActive, activeItems, isOwner, helpers, ctx, targetSceneId, sceneNameOf, targetVersion, findings });
 
   // Whole-film offset when evaluating a single scene's version (resolved items start at 0 local time).
@@ -551,6 +552,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   };
   // Every finding by its mark, for what he says of one: no part of what is read.
   Object.defineProperty(result, 'marked', { value: marked, enumerable: false });
+  // The shots with words of which nothing says where their sound is cut, for the rule about it (word-cuts.mjs).
+  Object.defineProperty(result, 'sound_unsaid', { value: soundUnsaid, enumerable: false });
   if (fullCacheSlot && fullCacheKey) {
     if (fullCacheSlot.entries.size >= 200) fullCacheSlot.entries.clear();
     fullCacheSlot.entries.set(fullCacheKey, result);

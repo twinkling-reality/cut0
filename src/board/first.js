@@ -33,6 +33,9 @@ const PLACE = { tall: 0.16, wide: 0.25625, under: 112 };
 const MARK_OUT = 6;
 const WORDS_WIDE = 440;
 const PANEL = { w: 400, tall: 176, gap: 16, beside: 48 };
+// What his earlier films taught (first-rules.js), right of the footage and the words: at most this wide, and
+// none where it would be narrower than the least.
+const RULES = { most: 560, least: 280 };
 
 // One picture, kept by its address across drawings. A clip is there before its picture is made: one
 // that does not load yet is asked for again a few times, and its clip is not shown until it does.
@@ -124,11 +127,16 @@ export function renderFirst(root, st, on, waiting = null) {
     Object.assign(line.style, { left: `${r.x}px`, top: `${r.y + r.h + NAME.under + NAME.line + (chosen?.fault ? 8 : 4)}px` });
     kids.push(line);
   }
+  const rulesX = Math.max(band.left + WORDS_WIDE, r.x + w0) + PANEL.beside;
+  const rulesWide = Math.min(RULES.most, band.right - rulesX);
+  const rules = f.project && rulesWide >= RULES.least ? on.firstRules?.({ x: rulesX, y: r.y, w: rulesWide, high: band.lowEnd - (st.ask.on && lead ? PANEL.tall + PANEL.gap : 0) - r.y }) : null;
+  if (rules) kids.push(rules);
   const tall = Math.round(CLIP.tall * H);
+  const end = rules ? rulesX - PANEL.beside : band.right;
   let x = band.left;
   for (const { c, p } of shown.slice(1)) {
     const w = tall * shapeOf({ c, p });
-    if (x + w > band.right + 0.5) break;
+    if (x + w > end + 0.5) break;
     put(' clip', `clip:${c.id}`, x, vt, w, tall, p, library);
     const words = h('div', { class: 'chapter-count clip-words', text: clipWords(c) });
     Object.assign(words.style, { left: `${x}px`, top: `${vt + tall + CLIP.under}px` });

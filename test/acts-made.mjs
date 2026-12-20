@@ -68,7 +68,7 @@ export async function madeActs(name, { measure = true, workFolders = false } = {
   const acts = async (query = '', { token = agent, project = FILM } = {}) => ok(await raw(token, `cut0://acts/${project}${query}`));
   const suggest = (body, { token = agent, project = FILM } = {}) => tool(d, token, 'propose', { project, check_proposals: [body] });
   return {
-    d, C, S, agent, bound, ok, owned, version, raw, acts, suggest,
+    d, C, S, probe, agent, bound, ok, owned, version, raw, acts, suggest,
     refused: async (what, body, project = FILM) => { const r = await ownerPost(d, what, { project, ...body }); assert.ok(r.status >= 400, `${r.status} ${r.text}`); return r.json; },
     board: async (p) => ok(await boardGet(d, p)),
     rules: async (project = FILM) => ok(await boardGet(d, `/api/board/rules?project=${project}`)),

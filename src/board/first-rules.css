@@ -1,0 +1,24 @@
+/* The rules a new film starts with (first-rules.js), beside its footage: their name as a part's, then a
+   line each on a hairline, the open one with its moment, his words and the answers in one row. */
+.first-rules { position: absolute; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+.first-rules > header { display: flex; align-items: center; justify-content: space-between; gap: var(--block); min-height: 22px; margin-bottom: var(--row); }
+.first-rules-name { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--label-size); line-height: var(--label-line); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.first-rules-list { list-style: none; margin: 0; padding: 0; }
+.first-rule { border-top: 1px solid var(--hair); }
+.first-rule.open { padding-bottom: var(--block); }
+.first-rules-row { display: flex; justify-content: space-between; gap: var(--block); width: 100%; padding: 11px 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; }
+.first-rules-row:hover .first-rules-text { color: var(--ink-2); }
+.first-rules-row:focus-visible { outline: 1px solid var(--ink); outline-offset: -1px; }
+.first-rule.open .first-rules-text { font-weight: 600; color: var(--ink); }
+.first-rule.dropped .first-rules-text { color: var(--ink-3); }
+.first-rules-state { flex: none; color: var(--ink-3); }
+.first-rules .reading-pictures { margin-top: 0; }
+.first-rules-moment { margin: 0; }
+.first-rules-moment > figcaption { margin-top: 6px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.first-rule > p { margin: 0 0 var(--gap); }
+.first-rule > p.reading-his { color: var(--ink-2); }
+.first-rule > p.reading-noted { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.first-rules .first-rules-answers { display: flex; flex-flow: row wrap; gap: var(--row) var(--block); margin: 0; }
+.first-rules-change { display: flex; flex-direction: column; gap: var(--gap); }
+.first-rules-field { width: 100%; padding: 6px 0; border: 0; border-bottom: 1px solid var(--rule); outline: none; background: none; font: inherit; letter-spacing: inherit; color: var(--ink); }
+.first-rules-field:focus { border-color: var(--ink); }

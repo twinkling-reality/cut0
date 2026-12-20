@@ -108,6 +108,7 @@ export function ruleWords(s, { project = null } = {}) {
   const when = day(s.time);
   const who = s.from === 'said' ? `You said it ${s.times} times, last on ${day(s.last)}`
     : s.from === 'lift' ? `${s.by ?? 'An agent'} asks for it in ${s.reach?.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}`
+      : s.from === 'film' ? [`From ${s.film?.title ?? 'an earlier film'}`, when].filter(Boolean).join(', ')
       : [`Suggested${s.by ? ` by ${s.by}` : ''}`, when].filter(Boolean).join(', ');
   const to = s.from === 'lift' ? s.reach : { level: 'person' };
   const send = { op: 'rule', project, suggestion: s.id };

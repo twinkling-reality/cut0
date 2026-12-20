@@ -20,6 +20,8 @@ import { applyAgentAsks } from './agent-asks.mjs';
 import { applyPersonNames } from './presence-store.mjs';
 import { applyAssetLabels } from './clip-labels-store.mjs';
 import { applyFindingsFine } from './finding-fine.mjs';
+import { applyLearnedDid } from './learned-did.mjs';
+import { applyLearnedKept } from './learned-kept.mjs';
 import { COLS, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
 import { OUT, folderIn, folderOut, settleAll, show } from './clips-out.mjs';
 
@@ -579,6 +581,8 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
     case 'connector':
       if (p.source === OUT) folderOut(db, ev.project, p.folder, ev.id);
       applyFindingsFine(db, ev, p);
+      applyLearnedDid(db, ev, p);
+      applyLearnedKept(db, ev, p);
       break;
     case 'asset':
       vq.asset.run(ev.ref, ev.id, ev.time, p.type, JSON.stringify(p.probe));

@@ -20,6 +20,7 @@ import { FILM } from './scenes.mjs';
 import { MEASURES } from './learning.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { wordCutsOf } from './word-cuts.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const tasteCache = forgettable();
@@ -96,9 +97,14 @@ export function filmOf(store, project, versionRef, reader) {
       place: (vlm[0]?.val?.place_setting ?? '').trim().toLowerCase(),
     };
   });
+  // Where it cuts inside a spoken word, worked out only when a rule asks; null when what is said is not
+  let words;
   return {
     version: shotData.version,
-    film: { shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.is_me).map((c) => c.person_key), clock: formatClock },
+    film: {
+      shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.is_me).map((c) => c.person_key), clock: formatClock,
+      get words() { return words === undefined ? (words = wordCutsOf(store, project, shotData.version, shots, reader)) : words; },
+    },
   };
 }
 
@@ -133,6 +139,9 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
       sentence, detail, ...(r.standing ? { check: r.check } : { proposal: r.proposal }), measure: r.measure, level: r.level, standing: r.standing, condition: r.condition,
     });
     m.find(film, r.condition, add);
+    const unread = m.unread?.(film).length ?? 0;
+    if (unread) r.unmeasured = unread;
+    if (m.words && film.words === null) r.left_out = 'what people say is not shared with agents, so nothing is said of this one';
   }
   warnings.sort((a, b) => a.at_s - b.at_s || (a.shot_index ?? 0) - (b.shot_index ?? 0));
 

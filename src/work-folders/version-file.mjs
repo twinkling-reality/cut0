@@ -7,6 +7,8 @@
 //     "fcp": "Opening v2", "fps": "24000/1001", "preview_from_s": 0,
 //     "titles": [...], "pieces": [...], "meant": [...], "edit_table": "tables/x.tsv",
 //     "shots": [{ "media", "in", "out", "rec", "peak", "what", "why", "method", "join",
+//                 "trans_out", "scale", "speed", "reframe", "sound_in", "sound_out",
+//                 "sound_fade_in", "sound_fade_out" }] }
 //
 //   { "title": "...", "sub": "...", "shots": [{ "num", "media", "in", "peak", "out", "what", "why", "join" }] }
 //       named <part>-<version>.json: its part and version come from the file name.
@@ -17,6 +19,8 @@
 //
 // A shot's sound_in and sound_out say where its own sound starts and ends, in seconds into the clip
 // like in and out: a sound_in before in is heard before the picture is seen. Each is kept as given;
+// left out it says nothing, not that the sound is cut with the picture. sound_fade_in and sound_fade_out: how
+// many seconds that sound takes to come up and to go down there; left out, the file says of no fade.
 //
 // A shot's keep is the file's own mark: it is kept as true when the file gives anything truthy,
 // and given no meaning beyond that. A shot's liked is the writing agent's report that the owner
@@ -52,7 +56,7 @@ const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const PREVIEW_TAIL = '-preview';
 const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s', 'titles', 'pieces', 'meant', 'edit_table']);
-const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe', 'sound_in', 'sound_out']);
+const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe', 'sound_in', 'sound_out', 'sound_fade_in', 'sound_fade_out']);
 // How a shot is shown beyond its range: the name the file gives, the name it is kept under, and
 // its reader.
 const SHOWN = [['trans_out', 'transition_out', transitionOf], ['scale', 'scale', scaleOf], ['speed', 'speed', percentOf], ['reframe', 'reframe', reframeOf]];
@@ -127,7 +131,8 @@ function soundOf(s, tin, tout) {
   const [a, b] = [num(s.sound_in), num(s.sound_out)];
   const crossed = a !== null && b !== null && b <= a;
   const ok = { sound_in: a !== null && a >= 0 && a < tout && !crossed, sound_out: b !== null && b > tin && !crossed };
-  const given = ['sound_in', 'sound_out'].filter((k) => s[k] !== undefined && s[k] !== null);
+  for (const k of ['sound_fade_in', 'sound_fade_out']) ok[k] = num(s[k]) >= 0 && num(s[k]) !== null;
+  const given = Object.keys(ok).filter((k) => s[k] !== undefined && s[k] !== null);
   return { kept: Object.fromEntries(given.filter((k) => ok[k]).map((k) => [k, s[k]])), bad: given.filter((k) => !ok[k]) };
 }
 // What a file reports the owner said he liked about a shot, or null when it gives no such text.

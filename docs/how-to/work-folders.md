@@ -139,10 +139,12 @@ A shot may say where its own sound starts and ends:
 | --- | --- | --- |
 | `sound_in` | Where its sound starts, in seconds into the clip, like `in`. Smaller than `in` when the sound is heard before the picture is seen (a J-cut). | `sound_in`, a number. |
 | `sound_out` | Where its sound ends, in seconds into the clip, like `out`. Larger than `out` when the sound goes on under the next shot (an L-cut). | `sound_out`, a number. |
+| `sound_fade_in`, `sound_fade_out` | How many seconds its sound takes to come up, and to go down. | The same names, each a number. |
 
 Give them on every shot you know them for, also where the sound is cut with the picture (`sound_in` the
 same as `in`): only then can cut0 say that two versions differ in it. Left out, where the sound starts
-or ends is not known, and cut0 says nothing of it, never that there is no J-cut. A value that is no
+or ends is not known, and cut0 says nothing of it, never that there is no J-cut, nor that a word is cut off
+there. A value that is no
 number, or that leaves no sound under the picture, is named in `left_out`. When the owner asks for a
 J-cut or an L-cut where the file leaves it out, the ask tells the agent which of the two to give on
 which shot. A chat that [hears cut0 by itself](agents-hear-by-themselves.md) is told of the two once, with

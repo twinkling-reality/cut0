@@ -21,6 +21,8 @@ import { ASK_KINDS, ASK_VIEWS, ASK_TABLES, refillAsks } from './agent-asks.mjs';
 import { PERSON_NAME_KINDS, PERSON_NAME_VIEWS, PERSON_NAME_TABLES } from './presence-store.mjs';
 import { CLIP_LABEL_KINDS, CLIP_LABEL_VIEWS, CLIP_LABEL_TABLES } from './clip-labels-store.mjs';
 import { FINE_VIEWS, FINE_TABLES } from './finding-fine.mjs';
+import { DID_VIEWS, DID_TABLES } from './learned-did.mjs';
+import { KEPT_VIEWS, KEPT_TABLES } from './learned-kept.mjs';
 import { VERSION_RESULT_KINDS, VERSION_RESULT_VIEWS, VERSION_RESULT_TABLES } from './version-results-store.mjs';
 import { OUT_VIEWS, OUT_TABLES, show } from './clips-out.mjs';
 
@@ -160,6 +162,8 @@ ${ASK_VIEWS}
 ${PERSON_NAME_VIEWS}
 ${CLIP_LABEL_VIEWS}
 ${FINE_VIEWS}
+${DID_VIEWS}
+${KEPT_VIEWS}
 ${OUT_VIEWS}`;
 
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
@@ -304,7 +308,7 @@ export const planOf = (kind, data = null) => {
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES];
+  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES, ...DID_TABLES, ...KEPT_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   log_format: LOG_FORMAT,

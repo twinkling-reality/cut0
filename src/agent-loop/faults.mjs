@@ -110,7 +110,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     const b = store.getBranch(branch);
     if (!b || b.project !== project || !reader.seen(project, b.class)) return null;
     let record = null;
-    try { record = results.measure(project, branch); } catch (e) { if (!(e instanceof Refusal)) throw e; }
+    try { record = results.toldTo(results.measure(project, branch), reader, project); } catch (e) { if (!(e instanceof Refusal)) throw e; }
     const say = news.names(project, reader);
     const out = [];
     const broke = (record?.rules ?? []).filter((r) => r.breaks > 0);

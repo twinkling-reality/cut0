@@ -87,12 +87,17 @@ shortest and longest shot, or held frames. Checks run on every `propose` of rang
 from. Fix the range or ask the owner. Only the owner makes or changes a check.
 
 Taste checks (`person.run`, `look.posed`, `hold.payoff`, `action.cut`, `scenery.reveal`,
-`person.introduced`) read a whole version shot by shot instead: `cut0://taste/<project>/<version>`
+`person.introduced`, `word.cut`: no cut inside a spoken word) read a whole version shot by shot instead: `cut0://taste/<project>/<version>`
 lists what they find, advisory, never blocking. To suggest one, propose `check_proposals` with the
 measure, its numbers, and what it rests on: `quote` (the owner's own words) with `said` (where he said
 them), or `acts`, or both. It shows in the taste read with `standing: false` and changes nothing until
 the owner accepts it. One he declined is not offered again: not with the same numbers, from the same
 words or from the same acts.
+
+You may keep notes or a table of your own of what he liked and refused, which cut0 never sees. Hand in
+once what in it can be such a rule: one `check_proposals` entry for each, all in one `propose`, each with
+his words as he said them in `quote`. Only what he said, never what you made of it. None of it counts
+until he says yes to it.
 
 Most of what he does comes with no words. Read `cut0://acts/<project>`: the shots he kept and asked
 back, the parts he locked, the versions he picked and passed over, each with what was measured of it.
@@ -181,6 +186,12 @@ the standing precedents come back with the reply.
 A post takes a video, still or sound file only from a folder the owner added as footage; a refusal says what
 they can do. The movie of a version needs no post: saved beside its version file in a followed folder,
 under the same name with `-preview` at the end, it plays with that version by itself.
+
+When you have explained a word of editing or of sound to the owner ("what is an L-cut?"), keep it for
+them: a post of kind `document`, its title the word, `made: {"how": "written", "basis": "judged"}` and
+`detail: {"learned": {"name", "line", "clip" or "version", "from_s", "to_s"}}`: one plain line, and a
+moment of this film, at most 10 s, where it can be seen or heard. It plays under Learned. This asks
+nobody and adds no term to the list that all films share. Asked the same again, give them that moment.
 
 Read the answers with `board_inbox` and pass its `next` back as `after`. The owner's pick among
 versions reaches every lane that made one of them. Save where you are with

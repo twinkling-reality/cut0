@@ -205,7 +205,8 @@ async function listen(server) {
 // read is answered that many milliseconds late. `broken`: the techniques read fails (500), kept in
 // `failed` and not in `refused`. `real`: a test daemon that answers the reads and the owner action of
 // the rules itself (test/rules-made.mjs); without it there are none. `lanes`: the chats there are.
-export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false } = {}) {
+// `pieceFails`: no piece of a version can be made. `learned`: what he learned (test/learned-page.test.mjs):
+export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0, broken = false, real = null, lanes = [], pieceFails = false, learned = null } = {}) {
   const asked = new Map();
   const reads = [];
   const acts = [];
@@ -243,6 +244,9 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
       return json({ project: PROJECT, measured_summary: data.summary, concepts: data.concepts });
     }
     if (p === '/api/board/techniques') { if (!needProject()) return; return json(data.places); }
+    if (p === '/api/board/learned') { if (!needProject()) return; return json({ project: PROJECT, entries: learned?.entries ?? [], offered: learned?.offered ?? [], ...(learned?.looking ? { looking: true } : {}) }); }
+    if (p === '/api/board/learned-find') return json({ place: learned?.place ?? null });
+    if (p === '/api/board/sound-picture') return json(learned.sound(q));
     if (p === '/api/board/asks') { if (!needProject()) return; return json({ project: PROJECT, asks }); }
     if (p === '/api/board/lanes') return json({ lanes });
     // The nine shots of a version, four seconds each. The versions of one part were saved with their movie,
@@ -303,6 +307,9 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     if (p === '/api/owner/begin' || p === '/api/owner/finish') {
       const { ops = [] } = JSON.parse(body || '{}');
       acts.push(...ops);
+      if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'learned_did') learned.entries.find((e) => e.id === o.entry).you.push({ did: o.did, at: new Date().toISOString(), right: o.right, where: { version: { id: o.version, label: learned.label(o.version) }, shot: o.shot ?? null, film: null } });
+      if (p === '/api/owner/begin' && learned?.ruled) for (const o of ops) if (o.op === 'rule') learned.entries = learned.ruled(learned.entries);
+      if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'learned_drop') learned.entries = learned.entries.filter((e) => e.id !== o.entry);
       if (p === '/api/owner/begin') for (const o of ops) if (o.op === 'ask_agent') asks.push({ id: `k${asks.length + 1}`, time: new Date().toISOString(), status: 'open', text: o.text, lane: o.lane ?? null, scene: null, answers: [] });
       return json(p === '/api/owner/begin' ? { challenge: 'made-up', events: [] } : { ok: true, events: [] });
     }

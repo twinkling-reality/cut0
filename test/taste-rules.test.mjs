@@ -88,12 +88,13 @@ before(async () => {
 });
 after(async () => { await d?.stop(); });
 
-test('the six taste measures are general: named numbers and words, no rule of their own', () => {
-  assert.deepEqual(TASTE_MEASURES, ['person.run', 'look.posed', 'hold.payoff', 'action.cut', 'scenery.reveal', 'person.introduced']);
+test('the seven taste measures are general: named numbers and words, no rule of their own', () => {
+  assert.deepEqual(TASTE_MEASURES, ['person.run', 'look.posed', 'hold.payoff', 'action.cut', 'scenery.reveal', 'person.introduced', 'word.cut']);
   for (const k of TASTE_MEASURES) {
     const m = MEASURES[k];
     assert.deepEqual(m.dflt, {}, `${k} holds no number of its own`);
-    assert.ok(m.need.length >= 1 && typeof m.find === 'function' && typeof m.says === 'function', k);
+    // A cut falls inside a word or it does not: that one has no number to name.
+    assert.ok((m.need.length >= 1 || k === 'word.cut') && typeof m.find === 'function' && typeof m.says === 'function', k);
   }
   assert.deepEqual(MADE_RULES.map((p) => MEASURES[p.measure].taste).sort(), ['action_missing_setup_or_payoff', 'duplicate_scenery_reveal', 'long_hold_no_payoff', 'missing_group_introduction', 'person_streak', 'posed_smile_on_drop']);
 });

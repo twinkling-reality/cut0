@@ -68,6 +68,10 @@ import { createCoverageViews } from './coverage.mjs';
 import { createCopiesViews } from './copies.mjs';
 import { createLedgerViews } from './ledger.mjs';
 import { createShotsViews, shotsOfVersion } from './shots.mjs';
+import { createSoundPictures } from './sound-picture.mjs';
+import { watchLearned } from './learned-did.mjs';
+import { watchKept } from './learned-kept.mjs';
+import { createLearnedFind } from './learned-find.mjs';
 import { createTechniqueViews } from './technique-places.mjs';
 import { versionsAgainst } from './against.mjs';
 import { createChatView } from './chat-view.mjs';
@@ -88,6 +92,7 @@ import { ownerRulesOf } from './owner-rules.mjs';
 import { keepsOf } from './keeps.mjs';
 import { actsOf } from './acts.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
+import { overTimeOf } from './over-time.mjs';
 import { createReadbackViews } from './fcp/readback.mjs';
 import { createResolve } from './resolve.mjs';
 import { createReferenceViews } from './reference-metrics.mjs';
@@ -549,6 +554,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const copiesViews = createCopiesViews({ store });
   const ledgerViews = createLedgerViews({ store });
   const shotsViews = createShotsViews({ store, followed: workFolders, keeps, against: versionsAgainst });
+  watchLearned({ store });
+  watchKept({ store });
+  const shotsFor = (project, version) => shotsViews.route('/api/board/shots', new URLSearchParams({ project, version, limit: '2000' }));
+  const learnedFind = createLearnedFind({ store, shots: shotsFor });
+  const heardFrom = { shots: shotsFor, clipFile: (id) => previews.fileFor(id)?.path ?? null, movieFile: (id) => previews.movieFile(id) };
+  const soundPictures = createSoundPictures({ store, ...heardFrom });
+  overTimeOf(store).use(heardFrom);
   const techniqueViews = createTechniqueViews({ store, followed: workFolders });
   const exportChecksViews = createExportChecksViews({ store });
   const peopleMomentsViews = createPeopleMomentsViews({ store });
@@ -1037,9 +1049,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (followedView !== undefined) return answer(followedView);
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
-        const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams);
+        const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams) ?? overTimeOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return answer(rulesView);
-        const view = macLimits.route(p) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        const view = macLimits.route(p) ?? soundPictures.route(p, url.searchParams) ?? learnedFind.route(p, url.searchParams) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return answer(await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return answer(passkeys.view());
@@ -1253,6 +1265,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await Promise.all([chooser.stop(), asks.stop()]);
     versionResults.stop();
     ownerRules.stop();
+    overTimeOf(store).stop();
     backups?.stop();
     upkeep?.stop();
     // A listen first: its page closes while its tap still holds the sound.
