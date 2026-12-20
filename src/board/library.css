@@ -82,6 +82,7 @@
 
 /* The chosen clip: large at its own shape; its words under or beside it. */
 .library .lib-large { position: absolute; }
+.library .lib-large.plays { cursor: pointer; }
 .library .lib-words { display: flex; flex-direction: column; overflow: hidden; }
 .library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library .lib-clip-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }

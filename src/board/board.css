@@ -107,9 +107,11 @@ p { margin: 0; }
 .frame-line-left.says > :not(.frame-title, .frame-said) { display: none; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
-.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
+.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-size: var(--label-size); font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* The same button on a picture, at its lower left inside it: Play (library.js, chapters.js). */
+.picture-play { position: absolute; left: var(--gap); bottom: var(--gap); display: inline-flex; align-items: center; margin: 0; line-height: var(--label-line); }
 .frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
 /* The one button (one-place.js), the same size whatever it says, so nothing beside it moves. 28 high on
    letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. */

@@ -1162,6 +1162,13 @@ function drawChosen(lay, W, H) {
   const video = L.play?.clip === c.id ? L.play.el : null;
   setPicture(P.large, pw, ph, got.img, stillState(key), null, got.under);
   if (video && video.parentNode !== P.large) P.large.append(video);
+  // A press on the picture plays and pauses it, as its Play does.
+  P.large.classList.toggle('plays', !!c.url);
+  P.large.onclick = c.url ? () => play() : null;
+  if (!c.url) return;
+  L.playButton ??= h('button', { class: 'frame-act picture-play', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); play(); } });
+  L.playButton.textContent = video && !video.paused ? 'Pause' : 'Play';
+  P.large.append(L.playButton);
 }
 
 // Back on the main screen, with the part chosen there.
