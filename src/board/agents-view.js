@@ -176,7 +176,8 @@ function settle(now) {
 
 function fill(el, ...kids) {
   const next = h('div', {}, ...kids);
-  if (next.innerHTML !== el.innerHTML) el.replaceChildren(...next.childNodes);
+  const same = next.childNodes.length === el.childNodes.length && [...next.childNodes].every((n, i) => n.isEqualNode(el.childNodes[i]));
+  if (!same) el.replaceChildren(...next.childNodes);
 }
 
 function draw() {
