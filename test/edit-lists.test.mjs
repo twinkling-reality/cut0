@@ -330,3 +330,55 @@ test('what lay in a folder before cut0 followed it is no news to an agent', asyn
   save('film-v4/MARKET.tsv', wide(cut.slice(1)));
   assert.match(await x.hear(c.token, 'version_faults', { session: 's-1', cwd: x.work, at: 'end' }), /A new version of Market is ready to look at/);
 });
+
+// A camera that begins all its names alike, and a version file that cuts every name to eight characters.
+const TWINS = { 'cam2031a-harbour.mp4': 30, 'cam2031a-market.mp4': 30 };
+async function twins(t, name) {
+  const f = await film(t, name, { follow: false });
+  f.ids = { 'sea.mp4': (await contentId(path.join(footage, 'sea.mp4'))).id };
+  for (const [file, s] of Object.entries(TWINS)) {
+    fs.writeFileSync(path.join(footage, file), `made up ${file}`);
+    f.ids[file] = (await contentId(path.join(footage, file))).id;
+    f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'film', { id: f.ids[file], path: path.join(footage, file), type: 'video', probe: { duration: s, rate: '24', width: 1280, height: 720 } });
+  }
+  // As a version file has it: the names cut short, the times to the hundredth.
+  f.json = (version, cut, ago) => { let at = 0; f.save(`day-a-${version}.json`, JSON.stringify({ part: 'Day A', version, fps: 24, shots: cut.map(([media, a, b, why], i) => { const n = Math.round((b - a) * 24); const rec = [at, at + n]; at += n; return { num: String(i + 1), media: media.slice(0, 8), in: Math.round(a * 100) / 100, out: Math.round(b * 100) / 100, rec, why }; }) }), ago); };
+  return f;
+}
+
+test('a shot whose short name fits several clips takes the clip of the edit list that has the same shot', async (t) => {
+  const f = await twins(t, 'twins');
+  const [HARBOUR, MARKET] = Object.keys(TWINS);
+  const cut = [[HARBOUR, 1.0417, 3, 'the boats wait'], ['sea.mp4', 4, 5.5, 'the water'], [MARKET, 10, 12.25, 'the first stall'], [HARBOUR, 6, 7, 'a rope']];
+  f.json('v4', cut, 300);
+  // The same cut, with whole names; and another film, where both have a shot from 6 to 7, each at its place.
+  put(f, 'film-v4', { 'DAY-A': cut, ENDING: [[MARKET, 6, 7, 'a hand'], ...TOWN] }, 299);
+  put(f, 'film-v5', { 'DAY-A': [...SEA, [HARBOUR, 20, 21, 'the same rope']], ENDING: TOWN }, 200);
+  await f.follow();
+  assert.deepEqual((await f.names()).filter((n) => /day.?a/i.test(n)), ['DAY-A v5', 'Day A v4'], 'the version file and the list of its cut are one version');
+  const id = (file) => f.ids[file];
+  const shots = async (version) => { const v = (await f.read()).versions.find((x) => /day.?a/i.test(x.part) && x.version === version); return ok(await boardGet(f.d, `/api/board/shots?project=film&version=${v.branch ?? v.id}`)).shots; };
+  assert.deepEqual((await shots('v4')).map((s) => s.clip), [HARBOUR, 'sea.mp4', MARKET, HARBOUR].map(id));
+  // Saved again, with a shot no list has: that one has no clip, as before, and the others keep theirs.
+  f.json('v6', [cut[2], [MARKET, 15, 16, 'nobody else has it'], [HARBOUR, 20, 21, 'the rope']], 100);
+  await f.look();
+  const six = await shots('v6');
+  assert.deepEqual(six.map((s) => s.clip), [id(MARKET), null, id(HARBOUR)]);
+  assert.match(six[1].missing_line, /more than one clip/);
+  await f.again();
+  await f.look();
+  assert.deepEqual((await shots('v6')).map((s) => s.clip), [id(MARKET), null, id(HARBOUR)], 'and after a restart');
+});
+
+test('a version file that comes after the list of its cut is the same version, and its short names keep their clips', async (t) => {
+  const f = await twins(t, 'twins-later');
+  const [HARBOUR, MARKET] = Object.keys(TWINS);
+  const cut = [[HARBOUR, 1, 3, 'the boats wait'], [MARKET, 10, 12.25, 'the first stall']];
+  put(f, 'film-v4', { 'DAY-A': cut, ENDING: TOWN }, 300);
+  await f.follow();
+  f.json('v4', cut, 1);
+  await f.look();
+  const of = (await f.read()).versions.filter((v) => /day.?a/i.test(v.part));
+  assert.equal(of.length, 1);
+  assert.equal(of[0].missing, 0, 'the list beside it still says which clips they are');
+});

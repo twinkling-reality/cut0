@@ -260,7 +260,10 @@ Versions that were in a folder long before cut0 looked at it are shown, and no a
   a guess), then by file name, then by the same name under another type of file (`gate.mov` for a clip
   cut0 holds as `gate.mp4`: exactly one clip of that kind may carry the name, and the shot's range has
   to lie in it; the shot then says so in `clip_line`), then by the start of a file name (8 characters or
-  more of it: exactly one of the project's files must start so). With every clip matched, and each source
+  more of it: exactly one of the project's files must start so). Where several start so, as with a camera
+  that begins all its names alike, the shot takes its clip from an edit list in the same folder that has
+  the same shot with the whole name: the same start of the name, the same in and out to half a frame. When
+  lists name two, the one at the same place in the part counts, else none. With every clip matched, and each source
   range as long as its place when `rec` places the shots, the version plays from cut0's own clips;
   else it plays from its movie only, and its `refused` says why. A shot whose `media` matches
   nothing (a rendered piece, black) stays in the list, marked `missing`, with its place and length

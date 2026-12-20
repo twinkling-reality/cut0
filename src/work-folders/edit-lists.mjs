@@ -54,14 +54,16 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   const joined = (project, shots) => shots.reduce((out, s) => {
     const p = out.at(-1);
     const key = clipKey(project, s.media, s.asset);
-    if (p && p.key === key && typeof s.in === 'number' && Math.abs(s.in - p.out) < 0.03 && p.speed === (s.speed ?? 100) && !p.trans) { p.out = s.out; p.trans = !!s.transition_out; } else out.push({ key, in: s.in, out: s.out, speed: s.speed ?? 100, trans: !!s.transition_out });
+    if (p && p.key === key && typeof s.in === 'number' && Math.abs(s.in - p.out) < 0.03 && p.speed === (s.speed ?? 100) && !p.trans) { p.out = s.out; p.trans = !!s.transition_out; } else out.push({ key, name: baseOf(s.media), in: s.in, out: s.out, speed: s.speed ?? 100, trans: !!s.transition_out });
     return out;
   }, []);
+  const START = 8;
+  const oneClip = (a, b) => a.key === b.key || [[a, b], [b, a]].some(([x, y]) => x.key === `:${x.name}` && x.name.length >= START && y.name.startsWith(x.name));
   // A version file says less than a list may: the two are one when the pictures it gives are the same.
   function plainlySame(project, v, shots) {
     const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 0.05;
     const [is, other] = [joined(project, matched(v)), joined(project, shots)];
-    return is.length === other.length && is.every((a, i) => { const b = other[i]; return a.key === b.key && near(a.in, b.in) && near(a.out, b.out) && (a.speed === b.speed || a.speed === 100); });
+    return is.length === other.length && is.every((a, i) => { const b = other[i]; return oneClip(a, b) && near(a.in, b.in) && near(a.out, b.out) && (a.speed === b.speed || a.speed === 100); });
   }
   const ofPart = (project, part, scene) => [...versions.values()].filter((v) => v.project === project && (nameKey(v.part) === nameKey(part) || (scene && v.scene === scene)));
   function samePlay(list, project, v) {
@@ -163,6 +165,10 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const make = !scene && !n.tried && parts.may(project, st.mtime) && (ctx.whole.has(n.dir) ? strong : !ctx.whole.size && (n.from === 'file' || !ctx.names.length));
 
     if (same) {
+      // A version file may cut the names of its clips short: the list that stands for its version keeps them
+      // whole (version-shots.mjs clipInLists).
+      const places = same.from === 'list' ? null : states.startsOf(e);
+      const cut = places && { cut: e.shots.flatMap((s, i) => (s.media && typeof s.in === 'number' ? [[s.media, s.in, s.out, round2(places[i])]] : [])) };
       // What was worked on here and is no list's any more was a step on the way to this one.
       if (worked && worked.id !== same.id && worked.branch && !others(worked.id).length) parts.replaced(project, worked, null);
       const better = same.weak && strong;
@@ -181,7 +187,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
           list: { ...(better ? { ...was, saved: Math.min(was.saved, st.mtime) } : facts(v)), ...(n.sent || v.sent ? { sent: true } : {}), ...(n.rejected || v.rejected ? { rejected: true } : {}) },
         }, v.hash, make);
       }
-      return entry(same.id);
+      return { ...entry(same.id), ...cut };
     }
     if (!scene && !make && !inPlace) return { ...base, unsure: `the film has no part "${n.part}"`, loose: true, name: stemOf(f.rel) };
     // What it stood for stays what it was, under the name of another list that still stands for it.

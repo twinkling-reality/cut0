@@ -85,7 +85,7 @@ const BY_NEIGHBOURS = new Set(['method', 'join']);
 // reader takes from it (a shot's liked, what is inside a rendered piece, its sound) reaches its version.
 export const READER = 8;
 // The same of an edit list.
-const LIST_READER = 1;
+const LIST_READER = 2;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
@@ -123,6 +123,11 @@ export function createWorkFolders({
   const parts = createOwnParts({ store, versions, tool: TOOL, now });
   const editLists = createEditLists({ store, states, parts, filesNow: () => state.files, now,
     record: (sw, root, rel, id, v, hash, make) => record(sw, root, path.join(root, rel), rel, id, v, hash, make), observe: observeOnce });
+  // The lists that stand for a version a file gives, with the names of its clips as they have them.
+  states.listsFrom({
+    mark: () => ver,
+    of: (folder) => Object.entries(state.files).filter(([file, x]) => x.cut && file.startsWith(folder + path.sep)).map(([file, x]) => ({ file, version: x.id, stamp: x.hash, shots: x.cut })),
+  });
   let revision = 0;
   const folderProblems = new Map();
   // What was found in each folder, kept from look to look (version-file.mjs createLook).
@@ -409,10 +414,11 @@ export function createWorkFolders({
     else {
       // A file that says what it said when it found no part waits on, whatever is read again.
       const said = versions.get(id)?.hash !== hash;
+      const was = versions.get(id)?.from;
       const problem = record(sw, root, f.file, f.rel, id, r.version, hash, said && parts.may(sw.project, st.mtime));
       state.files[f.file] = { ...st, hash, r: READER, id, ...(problem ? { problem } : {}) };
       // The edit lists that stood for it as it was are held against it again.
-      if (known) for (const file of editLists.listsOf(id)) state.files[file] = { ...state.files[file], r: 0 };
+      if (known || was === 'list') for (const file of editLists.listsOf(id)) state.files[file] = { ...state.files[file], r: 0 };
       for (const file of editLists.namedAs(id)) if (state.files[file]) state.files[file] = { ...state.files[file], r: 0 };
       // One read before that an agent worked with on the way to this version is looked at once more.
       const own = `${f.file.slice(0, -path.extname(f.file).length)}`;

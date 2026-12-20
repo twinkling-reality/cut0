@@ -24,7 +24,7 @@ import { nearestFrame, onGrid, rateOf, seconds } from './time.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { keptTurn } from './newest.mjs';
 import { AUDIO_EXT, STILL_EXT, VIDEO_EXT } from './media.mjs';
-import { stemOf } from './work-folders/version-file.mjs';
+import { nameKey, stemOf } from './work-folders/version-file.mjs';
 import { SHOWN } from './work-folders/changes.mjs';
 
 // The observation that holds a state of a version file.
@@ -146,7 +146,8 @@ function createVersionShots(store) {
   let heads = [];
   // Moves when a clip or a path was written (assets), when that or anything read from a clip was
   // (clips: which clip is a copy of which hangs on it), when a library was read, and when a version
-  const marks = { assets: 0, clips: 0, library: 0, branches: 0 };
+  // was made, and when an edit list was read (lists: a shot with half a name may be named in one).
+  const marks = { assets: 0, clips: 0, library: 0, branches: 0, lists: 0 };
 
   const moveAll = () => { for (const k of Object.keys(marks)) marks[k]++; };
 
@@ -164,6 +165,7 @@ function createVersionShots(store) {
     if (past.rows.at(-1)?.cut !== cut) past.rows.push({ event: row.event, time: row.time, cut });
     versions.set(v.id, { ...v, project: row.project, time: row.time, first: prev?.first ?? row.time, born: prev?.born ?? row.event, event: row.event, turned: same ? prev.turned : row.event, revisions: (prev?.revisions ?? 0) + 1 });
     if (v.branch) byBranch.set(v.branch, v.id);
+    if (v.from === 'list') marks.lists++;
     revision++;
   }
   function takeSince(event) {
@@ -294,14 +296,77 @@ function createVersionShots(store) {
     const there = list.filter((c) => c.path.normalize('NFC') === said);
     return (there.length ? there : list).map(({ own, asset }) => ({ own, asset }));
   }
+  // Where each shot of a state starts from its first one, in seconds: by its place in the film where that is
+  // given, else by the lengths before it.
+  function startsOf(v) {
+    const first = v.shots[0]?.rec?.[0];
+    let at = 0;
+    return v.shots.map((s) => {
+      const from = s.rec && v.fps > 0 ? (s.rec[0] - first) / v.fps : at;
+      at = from + (timed(s) ? (s.out - s.in) * 100 / (s.speed > 0 ? s.speed : 100) : 0);
+      return from;
+    });
+  }
+  const nameOf = (media) => path.basename(media).toLowerCase().normalize('NFC');
+  const partOf = (v) => v.scene ?? `name:${nameKey(v.part)}`;
+  // The shots of a followed folder's edit lists that have a clip, by the tenth of a second they start at in it: of
+  // the versions made of lists, and of the lists that stand for the version of a version file, which only the one
+  // who reads the folders knows (listsFrom).
+  let beside = null;
+  const listsFrom = (from) => { beside = from; };
+  const listsMark = () => `${marks.lists}\0${beside?.mark() ?? ''}`;
+  const listed = new Map();
+  function listedIn(project, folder) {
+    const key = `${project}\0${folder}`;
+    const mark = listsMark();
+    const x = listed.get(key)?.clips === marks.clips ? listed.get(key) : { clips: marks.clips, mark: null, read: new Map(), at: new Map() };
+    listed.set(key, x);
+    if (x.mark === mark) return x.at;
+    const now = new Map();
+    for (const v of versions.values()) if (v.from === 'list' && v.project === project && v.folder === folder) now.set(v.id, { stamp: v.event, v, shots: () => { const from = startsOf(v); return v.shots.map((s, i) => [s.media, s.in, s.out, from[i]]); } });
+    for (const l of beside?.of(folder) ?? []) { const v = versions.get(l.version); if (v?.project === project) now.set(l.file, { stamp: l.stamp, v, shots: () => l.shots }); }
+    for (const [id, stamp] of x.read) if (now.get(id)?.stamp !== stamp) { for (const [k, list] of x.at) x.at.set(k, list.filter((e) => e.id !== id)); x.read.delete(id); }
+    for (const [id, { stamp, v, shots }] of now) {
+      if (x.read.has(id)) continue;
+      x.read.set(id, stamp);
+      for (const [media, from, to, at] of shots()) {
+        const asset = media && typeof from === 'number' && typeof to === 'number' ? clipMatch(project, media, { in: from, out: to }).asset : null;
+        if (!asset) continue;
+        const k = Math.round(from * 10);
+        x.at.set(k, [...(x.at.get(k) ?? []), { id, name: nameOf(media), asset, in: from, out: to, part: partOf(v), from: at }]);
+      }
+    }
+    x.mark = mark;
+    return x.at;
+  }
+  // The clip of a shot whose name is the start of several clips' names, as a version file that cuts its names
+  // short writes it: an edit list of the same folder has the same shot (that start of a name, the same in and
+  // out to half a frame) with the whole name. Of several, the one at the same place in the part; else null.
+  function clipInLists(v, i) {
+    const s = v.shots[i];
+    if (!v.folder || !timed(s)) return null;
+    const at = listedIn(v.project, v.folder);
+    if (!at.size) return null;
+    const frame = 1 / (v.fps ?? rateFor(v.project, null, null)?.fps ?? 25);
+    // A time written to the thousandth may be half of one off.
+    const near = (a, b) => Math.abs(a - b) <= frame / 2 + 0.001;
+    const k = Math.round(s.in * 10);
+    const all = [k - 1, k, k + 1].flatMap((n) => at.get(n) ?? []).filter((e) => e.name.startsWith(nameOf(s.media)) && near(e.in, s.in) && near(e.out, s.out));
+    const one = (list) => (new Set(list.map((e) => e.asset)).size === 1 ? list[0].asset : null);
+    if (!all.length || one(all) || !v.part) return one(all);
+    const from = startsOf(v)[i];
+    return one(all.filter((e) => e.part === partOf(v) && Math.abs(e.from - from) <= frame + 0.001));
+  }
   // A state's shots with the clips cut0 has now: a clip taken in after the file was read is matched. One
   // matched under another type of file carries both types (as), and is worked out each time, so the file
   // it names takes its place once cut0 has it.
-  const matched = (v) => v.shots.map((s) => {
+  const matched = (v) => v.shots.map((s, i) => {
     if (s.asset || !s.media) return s;
-    const { asset = null, named, held } = clipMatch(v.project, s.media, s);
-    return { ...s, asset, ...(named ? { as: { named, held } } : {}) };
+    const { asset = null, named, held, more } = clipMatch(v.project, s.media, s);
+    return { ...s, asset: more ? clipInLists(v, i) : asset, ...(named ? { as: { named, held } } : {}) };
   });
+  // How far the edit lists are read that what a state plays may hang on.
+  const listsFor = (v) => ([v, ...(v.pieces ?? [])].some((x) => x.shots?.some((s) => !s.asset && s.media)) ? listsMark() : null);
 
   // The Final Cut projects of a project, listed once for each library read (listing them reads
   // every one of them).
@@ -415,13 +480,13 @@ function createVersionShots(store) {
   const cuts = new Map();
   function cutAt(state) {
     const hit = cuts.get(state.event);
-    if (hit && hit.clips === marks.clips && hit.library === marks.library) return hit.cut;
+    if (hit && hit.clips === marks.clips && hit.library === marks.library && hit.lists === listsFor(state)) return hit.cut;
     const shots = matched(state);
     const ids = shots.map((s) => s.asset ?? '').join();
-    if (hit && hit.assets === marks.assets && hit.library === marks.library && hit.ids === ids) { hit.clips = marks.clips; return hit.cut; }
+    if (hit && hit.assets === marks.assets && hit.library === marks.library && hit.ids === ids) { hit.clips = marks.clips; hit.lists = listsFor(state); return hit.cut; }
     if (cuts.size > versions.size + MOST_KEPT) cuts.clear();
     const cut = cutOf({ ...state, shots });
-    cuts.set(state.event, { ...marks, ids, cut });
+    cuts.set(state.event, { ...marks, lists: listsFor(state), ids, cut });
     return cut;
   }
   const filed = (branch) => { sync(); const id = byBranch.get(branch); return id ? { now: versions.get(id), past: pasts.get(id) } : null; };
@@ -559,7 +624,7 @@ function createVersionShots(store) {
     const row = when ? rowAt(f.past, when) : null;
     const state = !row || row.cut === f.past.rows.at(-1).cut ? f.now : stateAt(row);
     const hit = shownNow.get(state.event);
-    if (hit && hit.clips === marks.clips && hit.library === marks.library) return hit.shown;
+    if (hit && hit.clips === marks.clips && hit.library === marks.library && hit.lists === listsFor(state)) return hit.shown;
     const shots = matched(state);
     const place = placeOf(state.project, shots, state.fps ?? null, state.fcp?.sequence ?? null);
     const fps = place.placed ? place.fps : rateFor(state.project, state.fps ?? null, state.fcp?.sequence ?? null)?.fps ?? null;
@@ -568,12 +633,12 @@ function createVersionShots(store) {
     const shown = {
       shots: laid(shots, place.placed ? fps : null, -start),
       pieces: (state.pieces ?? []).map((p) => {
-        const inside = p.shots ? matched({ project: state.project, shots: p.shots }) : null;
+        const inside = p.shots ? matched({ project: state.project, folder: state.folder, fps: state.fps, shots: p.shots }) : null;
         return { at: p.from_s + from, end: p.to_s + from, shots: inside && laid(inside, inside.every((s) => s.rec) ? fps : null, p.from_s + from) };
       }),
       meant: (state.meant ?? []).map((m) => ({ at: m.from_s + from, end: m.to_s + from })),
     };
-    keepIn(shownNow, state.event, { clips: marks.clips, library: marks.library, shown });
+    keepIn(shownNow, state.event, { clips: marks.clips, library: marks.library, lists: listsFor(state), shown });
     return shown;
   }
 
@@ -666,7 +731,7 @@ function createVersionShots(store) {
 
   return {
     sync, versions, revision: () => revision,
-    clipMatch, clipOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
+    clipMatch, clipOf, clipInLists, listsFrom, startsOf, clipsCalled, othersCalled, holds, matched, projectsOf, rateFor, filmRate, placeOf, cutOf,
     refusedOf: (state) => cutAt(state).refused,
     // The state of a file an event holds, as a pin (pinOf) names it.
     stateOf: (event) => stateAt({ event }),
