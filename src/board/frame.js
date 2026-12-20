@@ -78,10 +78,11 @@ export function setName(f) { named = f; }
 export const filmTitle = (title) => named(title ?? '');
 
 // The top line on `el`: on the left what is shown, the film's name first; on the right the row of
-// views (none on the page without a session) and the one button.
-export function frameLine(el, fr, left, door = null) {
+// views (none on the page without a session) and the one button. `stays`: a button after what is shown
+// that never gives way to the room the line runs out of.
+export function frameLine(el, fr, left, door = null, stays = null) {
   el.classList.add('frame-line');
-  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), door, corner()]);
+  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), stays, door, corner()]);
   Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
   return el;
 }
