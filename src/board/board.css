@@ -98,7 +98,8 @@ p { margin: 0; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
 
-@media (max-width: 1080px) { .frame-line-left.says + .frame-views { gap: 22px; } }
+@media (max-width: 1180px) { .frame-line-left.says + .frame-views { gap: 19px; } }
+@media (max-width: 1080px) { .frame-line-left.says + .frame-views { gap: 22px; } .frame-line-left.says + .frame-views > .frame-view-key { display: none; } }
 .frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }

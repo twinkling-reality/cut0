@@ -74,10 +74,6 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       await p.key('4');
       await pause(400);
       assert.deepEqual(d.acts.slice(before), [{ op: 'chat_hears', project: m.project ?? 'film', lane: 'chat-14', all: true }], size);
-      await p.key('enter');
-      await p.ev("[...document.querySelectorAll('.st-choice')].find((e) => /Disconnect/.test(e.textContent)).click()");
-      await pause(400);
-      assert.deepEqual(d.acts.at(-1), { op: 'disconnect', lane: 'chat-14' }, size);
       // One that does not hear him, and the row that adds one: both go to the panel.
       const deaf = rows.find((r) => r[2] === 'Not connected');
       assert.ok(deaf, JSON.stringify(rows));
@@ -88,6 +84,15 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       await toPart(p, 'claude-code');
       assert.ok(!(await lines(p)).some((l) => l.row === 'cc:-Users-someone-dev-ferry-film'), `${size}: the chat's folder is not there twice`);
       assert.equal((await parts(p)).map((x) => x[0]).join(), 'folders,analysed,versions,claude-code', size);
+      // Ended by its own word, after a press on Change, and nowhere else; its folder stands with the footage then.
+      await toPart(p, 'chats');
+      await toRow(p, 'chat:chat-14');
+      await p.key('enter');
+      await p.ev("[...document.querySelectorAll('.st-choice')].find((e) => /Disconnect/.test(e.textContent)).click()");
+      await pause(400);
+      assert.deepEqual(d.acts.at(-1), { op: 'disconnect', lane: 'chat-14' }, size);
+      await toPart(p, 'claude-code');
+      assert.ok((await lines(p)).some((l) => l.row === 'cc:-Users-someone-dev-ferry-film'), `${size}: no chat says it any more`);
       assert.deepEqual(p.errors, [], `${size}: no console error`);
       await p.close();
     }

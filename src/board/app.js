@@ -1319,7 +1319,7 @@ function typedBack() {
   if (!was || was.project !== st.project || typeof was.ask?.text !== 'string') return;
   const i = (st.row.parts ?? []).findIndex((p) => p.id === was.part);
   if (was.part && i < 0) return;
-  Object.assign(st.chap, was.chap, i < 0 ? {} : { chosen: i });
+  Object.assign(st.chap, was.chap, i < 0 ? {} : { chosen: i, open: true });
   if (firstMinute()) firstAct(was.ask.mode); else on.panelOpen(was.ask.mode);
   if (!st.ask.on) return;
   Object.assign(st.ask, was.ask);

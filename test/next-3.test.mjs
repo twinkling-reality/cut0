@@ -104,7 +104,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       const projects = (await boardGet(d, '/api/board/state')).json.projects;
       assert.deepEqual(projects.map((x) => [x.id, x.title]), [['only-notes', 'Only notes']], `${at}: one film`);
       await p.key('j', 900);
-      assert.ok(await p.ev("return !!document.querySelector('.settings-view, .settings')"), `${at}: J goes to Settings, where a chat is connected`);
+      assert.equal(await p.ev("return document.querySelector('.place .place-question')?.textContent"), 'No chat is connected to this film.', `${at}: J opens the panel, where a chat is connected`);
       await close();
     }
   } finally { await chrome.close(); await stopAll(); }
