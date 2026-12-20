@@ -34,9 +34,11 @@ async function film(project, names) {
   return out;
 }
 const exported = async (project, version, name) => ok(await tool(d, agent, 'export_fcpxml', { project, version, name })).id;
-const FACTS = `const dl = [...document.querySelectorAll('.chapter-reading .reading-list')]; const out = {}; for (const l of dl) { const k = [...l.querySelectorAll('dt')]; const v = [...l.querySelectorAll('dd')]; k.forEach((x, i) => { out[x.textContent] = v[i].textContent; }); } return out;`;
+// The version in hand, and the file its Download gives.
+const KNOWN = "return { does: document.querySelector('.film-known .facts-name')?.textContent ?? null, file: document.querySelector('.film-known .facts-acts a')?.title ?? null, href: document.querySelector('.film-known .facts-acts a')?.getAttribute('href') ?? null };";
 const open = (project, hash) => openPage(chrome, `http://localhost:${d.port}/?project=${project}`, { hash: hash ?? '', shots: process.env.SHOTS ?? null });
-const ready = async (p) => { await p.wait("return document.querySelector('.chapter-reading .reading-list')"); await pause(500); };
+// What is known of the whole film stands behind its name.
+const ready = async (p) => { await p.wait("return document.querySelector('.film-name')"); await pause(500); await p.press('.film-name'); await p.wait("return document.querySelector('.reading-movie')"); };
 const movie = (p) => p.ev("return document.querySelector('.reading-movie')?.textContent ?? null");
 
 before(async () => {
@@ -58,21 +60,19 @@ test('the address of a file opens the version it is of, with the file to downloa
   const x = await exported('harbour', second.other, 'night quick');
   const y = await exported('harbour', first.version, 'opening slow');
   const q = await open('harbour', `#/x/${x}`);
-  await q.wait("return document.querySelector('.reading-download')");
-  let f = await q.ev(FACTS);
-  assert.equal(f.Version, 'Quick');
-  assert.equal(f.Export, 'night quick.fcpxml');
+  await q.wait("return document.querySelector('.film-known .facts-acts a')");
+  let f = await q.ev(KNOWN);
+  assert.deepEqual([f.does, f.file], ['Quick', 'night quick.fcpxml']);
   await q.shot('version-with-file');
-  const href = await q.ev("return document.querySelector('.reading-export a').getAttribute('href')");
-  const got = await boardGet(d, href);
+  const got = await boardGet(d, f.href);
   assert.equal(got.status, 200);
   assert.match(got.text, /<fcpxml /);
   // Another file's address while the page is open.
   await q.ev(`location.hash = '#/x/${y}';`);
-  await q.wait("return document.querySelector('.reading-export')?.textContent === 'opening slow.fcpxml'");
-  f = await q.ev(FACTS);
-  assert.equal(f.Version, 'Slow');
-  assert.equal(await q.ev('return location.hash'), '');
+  await q.wait("return document.querySelector('.film-known .facts-acts a')?.title === 'opening slow.fcpxml'");
+  f = await q.ev(KNOWN);
+  assert.equal(f.does, 'Slow');
+  assert.equal(await q.ev('return location.hash'), `#/part/${first.scene}`, 'the address names the part that is open');
   assert.deepEqual(q.errors, []);
   await q.close();
 });
@@ -80,17 +80,17 @@ test('the address of a file opens the version it is of, with the file to downloa
 test('a file of no version stands by itself, one of another film opens that film, and one that is gone is said', { timeout: 120000 }, async () => {
   const loose = ok(await tool(d, agent, 'export_fcpxml', { project: 'harbour', name: 'loose shots', ranges: [{ asset: clip, in: 2, out: 3 }] })).id;
   const q = await open('harbour', `#/x/${loose}`);
-  await q.wait("return document.querySelector('.reading-export')?.textContent === 'loose shots.fcpxml'");
+  await q.wait("return document.querySelector('.film-about [data-row=File] a')?.textContent === 'loose shots.fcpxml'");
   await q.shot('file-of-no-version');
-  await q.key('Right');
-  assert.equal(await q.ev("return document.querySelector('.reading-export')"), null);
+  await q.key('Esc');
+  assert.equal(await q.ev("return document.querySelector('.film-about')"), null);
   const [only] = await film('market', ['Stalls']);
   const x = await exported('market', only.version, 'stalls');
   await q.ev(`location.hash = '#/x/${x}';`);
-  await q.wait("return document.querySelector('.reading-export')?.textContent === 'stalls.fcpxml'");
-  assert.equal((await q.ev(FACTS)).Version, 'Slow');
+  await q.wait("return document.querySelector('.film-known .facts-acts a')?.title === 'stalls.fcpxml'");
+  assert.equal((await q.ev(KNOWN)).does, 'Slow');
   await q.ev("location.hash = '#/x/x999999';");
-  await q.wait("return /not here any more/.test(document.querySelector('.reading-said')?.textContent ?? '')");
+  await q.wait("return /not here any more/.test(document.querySelector('.facts-said, .film-says:not(:empty)')?.textContent ?? '')");
   assert.deepEqual(q.errors, []);
   await q.close();
 });
@@ -98,9 +98,7 @@ test('a file of no version stands by itself, one of another film opens that film
 test('the film has its movie file among its facts: made by a press, shown while it is made, and downloaded', { timeout: 240000 }, async () => {
   const q = await open('harbour');
   await ready(q);
-  const keys = Object.keys(await q.ev(FACTS));
-  assert.deepEqual(keys.slice(0, 2), ['Movie', 'Version'], 'a fact with no value is left out');
-  assert.ok(keys.length <= 8, keys.join());
+  assert.deepEqual(await q.ev("return [...document.querySelectorAll('.film-about dt')].map((e) => e.textContent);"), ['Movie file'], 'what has nothing to say is left out');
   assert.equal(await movie(q), 'Make the movie file');
   await q.shot('film-none');
   await q.press('[data-movie="make"]', 0);
@@ -114,9 +112,6 @@ test('the film has its movie file among its facts: made by a press, shown while 
   const got = await boardGet(d, await q.ev("return document.querySelector('.reading-movie a').getAttribute('href')"));
   assert.equal(got.status, 200);
   assert.deepEqual(got.body, fs.readFileSync(v.film.file));
-  await q.key('Down');
-  assert.ok(!Object.keys(await q.ev(FACTS)).includes('Movie'));
-  await q.key('Up');
   // The film changes: the row says so and makes it again.
   const [, night] = harbour;
   ok(await ownerPost(d, 'precedent', { project: 'harbour', kind: 'pick', scene: night.scene, branches: [night.version, night.other], pick: night.other, text: 'quicker' }));
@@ -170,10 +165,12 @@ test('the only version a chat made is taken with U, and the film is a file after
   await ready(q);
   await q.press('[data-movie="make"]', 0);
   await q.wait("return document.querySelector('.reading-movie')?.textContent === 'Not ready: Opening (no version picked).'");
-  await q.key('Down');
+  await q.key('Esc');
+  await q.key('Return', 700);
+  if (await q.ev("return document.querySelectorAll('.card.version').length")) await q.key('Down');
   await q.key('U');
-  await q.wait("return [...document.querySelectorAll('.chapter-reading dd')].some((e) => e.textContent === 'In the film')");
-  await q.key('Up');
+  await q.wait("return /^In the film/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')");
+  await q.press('.film-name');
   // What stood in the way is gone by itself, and the one press is there.
   await q.wait("return document.querySelector('.reading-movie')?.textContent === 'Make the movie file'");
   await q.press('[data-movie="make"]', 0);

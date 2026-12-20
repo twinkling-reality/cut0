@@ -13,7 +13,7 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 
 | View | What it shows |
 | --- | --- |
-| Film | The film's parts from left to right, each with a picture, its name and what waits there. The chosen part's versions stand in a row under it. Bottom left are the facts of what is chosen: of the film and the part, or of one version. |
+| Film | The film, in order: each part a card with its name and how long it plays, or what waits there. Press a part and its other versions open under it, with one card that says what is known of the version in hand. |
 | Library | Every clip, in groups: what is seen, who is in it, what is said, when and where it was taken, and what the film uses. A field searches what is seen or said. The chosen clip stands large, with its moments and facts. |
 | Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
 | Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
@@ -23,11 +23,11 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 
 ## Parts, versions and shots
 
-A part is a stretch of the film, and its versions are the ways agents have cut it. The picture on the
-line is what the part plays now. `Down` goes to the chosen part's versions and `Up` back to the film.
-The words under a version say how it stands, and a tick marks the one in the film.
+A part is a stretch of the film, and its versions are the ways agents have cut it. The card of a part shows
+what it plays now. A press on it, `Return` or `Down` opens it; a press beside the cards or `Esc` closes it.
+The other rows of the film then fold to a small picture and the name, so the whole film stays in view.
 
-`Return` opens the shots of the version in hand, or of what the part plays. This is a place inside Film:
+With a part open, `Return` or "Shots" opens the shots of the version in hand, or of what the part plays. This is a place inside Film:
 every shot as a picture, the film's parts with their versions at the left, and the shots a version lost
 beside those it has. `Esc` goes back to the film.
 
@@ -44,8 +44,8 @@ name, by another name it has, or by what it is.
 
 | File | Where it stands |
 | --- | --- |
-| The whole film as one movie | On the film, "Movie" among the facts. "Make the movie file" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
-| A version for Final Cut Pro | On the version, "Export" among the facts: the file a chat wrote for it. A press on its name downloads it. |
+| The whole film as one movie | Behind the film's name at the top left, "Movie file". "Make the movie file" makes it. While it is being made the line says how far it is and what it is making, with "Stop". If a part is not ready, the line names the part, the reason and what can be done. The finished file stands there by its name, and a press on the name downloads it. See [Make the film file](../how-to/film-file.md). |
+| A version for Final Cut Pro | On the version, "Download": the file a chat wrote for it. |
 
 ## Addresses
 
@@ -54,7 +54,8 @@ name, by another name it has, or by what it is.
 | `/` | The film made last that has footage in it |
 | `/?project=<id>` | That film |
 | `/#/p/<id>` | What an agent posted, at the part it is about |
-| `/#/x/<id>` | The version an exported file is of, with the file among its facts |
+| `/#/x/<id>` | The version an exported file is of, with its Download |
+| `/#/part/<id>` | That part, open. The page keeps it in the address while a part is open |
 
 ## What the owner can do
 
@@ -122,54 +123,59 @@ This Mac, This browser: Sign out.
 
 ## The versions of a part
 
-The versions of the part in hand stand in one row under the film, so that the owner can tell them apart and
-choose which to watch.
+The versions of the open part hang under it on lines. The newest four stand first, then one card with how many
+older ones there are; a press on it opens them all in the same place. Only the others stand there: the part's own
+card is the version in the film, and says so at its end ("In the film now, v3").
 
-- **Name.** The version's own name, without the part's: the `version` its file gives, else its label. A check
-  mark stands after the one that is in the film, and nothing else says so.
-- **What it does differently.** At most three lines: the `line` of its file, else its `direction`. Without
-  either, what cut0 measures against the version in the film, such as "4 shots fewer, 12 s shorter, music
-  from the start" (`/api/board/shots/against` in the [HTTP API](http-api.md)); the one in the film then gives
-  its own shots and length. With nothing to measure, its why. A version that was replaced, is not built
-  yet, holds a question or lost something the owner keeps says that first, in one line.
-- **Picture.** The first shot where it differs from the version in the film, and for the one in the film its
-  own first shot. One that differs only in its sound keeps its first shot, and its words say so. A version with
-  a finished movie beside its file has the first picture of that movie.
+- **Its name** is what it does: the `line` of its file, else its `direction`, else the words of its own name
+  without the part's ("Harbour v2 slower" is "Slower"), else what cut0 measures against
+  the version in the film, such as "4 shots fewer, 12 s shorter, music from the start"
+  (`/api/board/shots/against` in the [HTTP API](http-api.md)). Its number stands small at the end. Of two in a
+  row with the same words the later one says under them what changed since the one before.
+- **At its end** stands what is news about it, and only then: what waits there, what it lost of what the owner
+  keeps, "Working now", or "New" since the owner last looked.
+- **Picture.** The first shot where it differs from the version in the film. One that differs only in its sound
+  keeps its first shot. A version with a finished movie beside its file has the first picture of that movie.
 
-Under the row stand the facts of the version in hand. A fact with no value is left out. Space plays the version; while it plays, what it does and why, or the question that is
-open on the part, stays beside the movie. Left and Right go to the version beside it, which the command row
-names where there is more than one, and while one plays the next one plays at once. In Shots, Space plays it
-too: a version with no movie yet is made first, and the page says "Being made" until it plays.
+Which version is in the film is the story's `in_film` ([The story](story.md)): the one the owner picked, else the
+one in the newest whole film, else the newest, and then the page says "Newest" and draws no blue line.
+
+The card beside them is about the version in hand, the one in the film until another is pressed: what it does,
+whether it is in the film, its number, day and shots, then why it was made, what the owner said of it, what it
+changes and its techniques. Under that is what can be done: "Use this version", "Play", "Shots", "Download". The blue
+line goes to the version in the film and moves with "Use this version".
+
+"Play" or `Space` plays the version large; the name, the place and the length stand over it. While it plays, the
+question that is open on it stays beside it. Left and Right play the version beside it. A version with no movie yet is
+made first, and the button says "Plays once it is made" until it plays.
 
 ## What the owner said
 
 What the owner said in words stands where it belongs, newest first, the words alone (`/api/board/said` in the
 [HTTP API](http-api.md)): what was asked of the agents, notes, answers, comments, and words kept as words.
 
-- **A part.** "You said" in its facts: three at most, then "and 4 more", which opens all of them beside the
-  facts, each under its day. `Esc` closes them.
-- **A version.** Only what was said of that version, with the words it was picked with. A verdict stays the
-  version's Verdict.
+- **A part.** "You said" on the version in the film: the newest, then "and 4 more", which opens all of them
+  in the same card, each with its day. `Esc` closes them.
+- **A version.** What was said of that version. Where it became something learned, a press opens that in Techniques.
 - **A shot.** "You said" at that shot in Shots, in every version that plays it.
-- **The film.** With what the film is about, in the same way.
+- **The film.** Behind the film's name at the top left, with what the film is about.
 
-An answer stands under the question it answers; a press on the question opens what it was asked on. The last
-thing asked and its answer stand beside the facts ("Asked", "Answer", "By") and not in them as well.
+An answer stands under the question it answers. The last thing asked of a part and its answer stand in the
+small panel `/` opens.
 
 ## What waits for the owner
 
-While something waits for the owner, the last place of the command row names the next one: `J`, the
+While something waits for the owner, the command row names the next one first: `J`, the
 act and the part's name, for example "Answer Harbour". It never shows a number and nothing opens by
-itself. `J`, or a press on it, goes there from any view. The question stands under the picture of the
-version it is about, else of the version the part plays: its left edge on the picture's, or as near as
-the right margin lets it. Who asks and when stand over it, the answers under it on 1, 2, 3. After an
+itself. `J`, or a press on it, goes there from any view: the part opens, and the question stands in the card of
+the version it is about. Who asks and when stand over it, the answers under it on 1, 2, 3, the last "In your own
+words". After an
 answer nothing moves: the answer stands where the question was, and the corner names the next thing.
 Under an answer to a question an agent posted stands `C`, "Change your answer": the question comes back
-with the answer given marked, and another one counts from then on. The same key stands where the post is
-read at its part ("Posted"). A decision in the story has no such key: it is reversed first.
+with the answer given marked, and another one counts from then on. A decision in the story has no such key: it is reversed first.
 
 A question about a song or a shot is heard and seen there. The shot it is about and each answer with
-something to play stand as pictures in the row under the part, with the line under each saying where
+something to play stand as cards under the part, with the line under each saying where
 its song starts or how long it plays. `J` opens the question on the first of them; Left and Right move
 between them and Space plays the one in hand: the same pictures with each song. The question stays beside what
 plays, with the answer that plays in bold; Left and Right then go on with the other one, and a number
@@ -184,9 +190,8 @@ about, the question, the owner's own words where it rests on them, the answers o
 reason, two lines of it until `W` opens the rest. A kept shot that is gone is shown over its question. A
 suggested rule is the rule, then the words it rests on. Wherever `Space` plays, the command row offers it.
 
-The line under a part's name says what waits there ("question waiting") only for the part the owner is
-on and the one the corner names. All of it stands in the [Agents view](#agents), under "Waiting for you".
-The same line says "Not in the film" of a part that plays nothing, while other parts are in the film.
+A part's card says at its end what waits there ("Question"). All of it stands in the
+[Agents view](#agents), under "Waiting for you". The same place says "Not in the film" of a part that plays nothing, while other parts are in the film.
 
 | What waits | The read that gives it | What an answer sends |
 | --- | --- | --- |
@@ -207,10 +212,10 @@ What an agent has stopped for (a held version, a run at its plan or its pick) co
 oldest, then what a new version broke, then a suggested rule, since nothing waits on one. A version is
 offered once: its kept shots first, its lock when they are settled. It is not offered while a shot it
 lost is asked back, nor after the owner gave it a verdict or chose it. A version he chose plays
-as he chose it when its file is saved again, so its own line says "A kept shot is gone" only when the
+as he chose it when its file is saved again, so it says "Kept shot gone" only when the
 film lost the shot (`in_film` in `/api/board/keeps`), and nothing when cut0 cannot tell. A question asked before the version now
 in the film, or about a version since replaced, is read at its part and not offered. A question with
-no asker or no time on record is not shown. Other posts are read at their part (`P`) and take a
+no asker or no time on record is not shown. Other posts open by their address (`/#/p/<id>`) and take a
 `comment`.
 
 ## Agents
@@ -302,17 +307,17 @@ comes before these.
 
 ## Pictures and previews
 
-Every part on the film shows a still of what it plays, and so does each version in the row
+Every part on the film shows a still of what it plays, and so does each version under the open part
 (`POST /api/board/stills`, at most 24 in one call, one call at a time). A still not made yet is asked
 for again soon and shown as it comes. One that cannot be made leaves an empty picture.
 
 A preview, which has sound, is made when the owner presses `Space` and never for the whole film at once
-(`POST /api/board/preview` with the request the read gives). It plays large, under the film's parts, once
+(`POST /api/board/preview` with the request the read gives). It plays large, over the film, once
 it is made. A preview's address expires, and a fresh one is asked for before it does.
 
 ## Keys
 
-At most four commands stand bottom right. One that has no room there keeps its key. These keys work in
+At most four commands stand bottom right, on the film two. One that has no room there keeps its key. These keys work in
 every view:
 
 | Key | What it does |
@@ -325,27 +330,25 @@ On the film:
 | Key | On a part | On a version |
 | --- | --- | --- |
 | `Left`, `Right` | The part before or after | The version before or after |
-| `Down`, `Up` | To its versions | Back to the film |
-| `Return` | The shots of what it plays | The version's shots |
+| `Down`, `Up` | Open it, then to its versions | Back to the part |
+| `Return` | Open it, then the shots of what it plays | The version's shots |
+| `Esc` | Close it | Close the part |
 | `Space` | Play or pause | Play or pause |
 | `U` | | Use this version |
 | `V` | | Verdict |
 | `N` | New version | New version |
-| `/` | Ask | Ask |
-| `P` | What an agent posted there last | |
+| `/` | Ask, with the part open | Ask |
 | `L`, `A` | Open Library, open Agents | The same |
-| `Shift 1`, `Shift 2` | The whole film, the chosen part | The same |
 
 While a question waits on what is in hand, its own keys stand there instead (see [What waits for the
-owner](#what-waits-for-the-owner)). A drag or a sideways scroll moves the film, and a pinch or the wheel
-zooms it. While a field is open, `Return` sends what is typed and `Esc` closes it.
+owner](#what-waits-for-the-owner)). Everything a key does, a press with the pointer does too. While a field is open, `Return` sends what is typed and `Esc` closes it.
 
 In the other views `Up` and `Down` go through the groups, `Left` and `Right` through what is in the
 group. `Esc` ends what is open there, then goes back to the film. Each view's own keys stand bottom
 right. In Review, `Space` plays what a finding is about: the one place, then the other.
 
 The arrow keys reach every part, version and shot; `Tab` goes through the buttons. With Reduce motion
-on, the film does not glide: it stands at once where it goes.
+on, nothing on the film moves: it stands at once where it goes.
 
 ## Typeface
 

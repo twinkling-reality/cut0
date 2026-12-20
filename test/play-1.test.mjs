@@ -1,3 +1,4 @@
+// Space and the card say the same: wherever Space plays, the card has Play, and what he plays a
 // question for stays beside the movie, with its answers. Read off the page in headless Chrome on made-up
 // films; skipped with a reason when Chrome is not installed, or with CUT0_TEST_CHROME=0.
 import test from 'node:test';
@@ -17,13 +18,13 @@ const ready = (x) => {
 };
 // What plays, what the corner offers, and the question beside the movie.
 const NOW = `const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
-  const v = document.querySelector('.chapter-large video'); const shown = (e) => !!e && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length > 0;
-  return { plays: !!v, space: [...document.querySelectorAll('.chapter-fixed .frame-command')].filter((e) => e.querySelector('.frame-key').textContent === 'Space').map((e) => e.querySelector('.frame-label').textContent)[0] ?? null,
+  const v = document.querySelector('.film-player video'); const shown = (e) => !!e && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length > 0;
+  return { plays: !!v, play: document.querySelector('.film-known [data-command="play"]')?.textContent ?? null, space: [...document.querySelectorAll('.chapter-fixed .frame-command')].filter((e) => e.querySelector('.frame-key').textContent === 'Space').map((e) => e.querySelector('.frame-label').textContent)[0] ?? null,
     cmds: document.querySelectorAll('.chapter-fixed .frame-command').length, movie: v && box(v.parentNode), question: shown(document.querySelector('.reading-question')) ? { text: document.querySelector('.reading-question').textContent, at: box(document.querySelector('.reading-question').parentNode) } : null,
     answers: [...document.querySelectorAll('.reading-choice')].filter(shown).length, bar: box(document.querySelector('.chapter-fixed .frame-commands')).y };`;
 
 for (const [width, height] of [[1380, 800], [1100, 700]]) {
-  test(`at whatever waits the corner offers Play when Space plays, and the question stays beside the movie, ${width} by ${height}`, { skip, timeout: 400000 }, async (t) => {
+  test(`at whatever waits its card offers Play when Space plays, and the question stays beside the movie, ${width} by ${height}`, { skip, timeout: 400000 }, async (t) => {
     const chrome = await launchChrome();
     const f = waitingFilm(THINGS.length);
     f.breaks('p7', 'b401');
@@ -36,10 +37,10 @@ for (const [width, height] of [[1380, 800], [1100, 700]]) {
     let played = 0;
     const same = async (at) => {
       const still = await p.ev(NOW);
-      assert.ok(still.cmds <= 4, `${at}: at most four in the corner`);
+      assert.ok(still.cmds <= 2, `${at}: at most two in the corner`);
       await p.key('Space', 450);
       const on = await p.ev(NOW);
-      assert.equal(still.space, on.plays ? 'Play' : null, `${at}: the corner says ${still.space}, Space ${on.plays ? 'plays' : 'does nothing'}`);
+      assert.equal(still.play, on.plays ? 'Play' : null, `${at}: its card says ${still.play}, Space ${on.plays ? 'plays' : 'does nothing'}`);
       if (!on.plays) return;
       played++;
       assert.equal(on.space, 'Pause', `${at}: while it plays`);
@@ -60,10 +61,9 @@ for (const [width, height] of [[1380, 800], [1100, 700]]) {
       await same(String(q).slice(0, 50));
     }
     assert.ok(seen.size >= 12 && played >= 8, `${seen.size} waiting, ${played} played`);
-    await p.press('.chapters .item', 700);
+    // A part and a version with nothing waiting.
+    await p.ev("document.querySelector('.card.part').click();"); await p.key('Esc', 500); await p.press('.card.part', 700);
     await same('a part');
-    await p.press('.reading-yours[data-of="part"] .said-more').catch(() => {});
-    if (await p.ev("return !!document.querySelector('.chapter-said');")) await same('all he said');
     await p.key('Down', 500);
     await same('a version');
     assert.deepEqual(p.errors, []);

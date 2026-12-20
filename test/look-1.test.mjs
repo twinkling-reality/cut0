@@ -20,13 +20,13 @@ const SIZES = [[1380, 800], [1100, 700]];
 const SHOTS = process.env.LOOK_SHOTS ?? null;
 const BLUE = 'rgb(30, 105, 254)';
 const TINT = 'rgb(236, 240, 248)';
-const PAGE = 'rgb(252, 253, 253)';
+const PAGE = 'rgb(246, 246, 246)';
 const INK = 'rgb(17, 18, 18)';
 const INK2 = 'rgb(69, 71, 71)';
 const INK3 = 'rgb(106, 107, 107)';
 const RULE = 'rgb(198, 198, 199)';
-const SIGN = 'rgb(143, 144, 144)';
-const EMPTY = 'rgb(240, 241, 241)';
+const SIGN = 'rgb(140, 141, 141)';
+const EMPTY = 'rgb(234, 235, 235)';
 const PAGES = ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'];
 const KEYS = { q: ['q', 81, 'KeyQ'], e: ['e', 69, 'KeyE'], ArrowDown: ['ArrowDown', 40, 'ArrowDown'], ArrowUp: ['ArrowUp', 38, 'ArrowUp'], Tab: ['Tab', 9, 'Tab'] };
 

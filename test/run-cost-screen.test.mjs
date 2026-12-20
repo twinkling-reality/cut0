@@ -51,6 +51,8 @@ test('beside the ask box, before he sends: who answers, on whose account, at mos
     for (const size of SIZES) {
       const at = size.join(' by ');
       const { f, d, p, shot, panel, close } = await film(chrome, 0, size);
+      // He asks of the part he has open.
+      await p.key('Return', 700);
       await p.key('/', 400);
       assert.deepEqual([(await panel()).cost, (await panel()).to], [null, 'Leave it for the next chat that asks cut0'], `${at}: his own chats cost what they cost him anyway`);
       await tab(p);
@@ -118,7 +120,7 @@ test('a run its limit ended says so and goes on one way: the same again with mor
       const at = `${size.join(' by ')}, ${mode}`;
       const { f, d, p, shot, panel, close } = await film(chrome, 0, size, (x) => { x.runs.push(ended(mode)); });
       const STOPPED = 'cut0\'s own agent stopped at its limit of $5, 3 min ago';
-      assert.ok((await p.ev("return [...document.querySelectorAll('.chapter-asked dd')].map((e) => e.textContent);")).includes(STOPPED), `${at}: said beside the part, the panel closed`);
+      await p.key('Return', 700);
       await p.key('/', 400);
       const s = await panel();
       assert.deepEqual([s.mine, s.by, s.answer, s.choices], ['Does the opening hold?', STOPPED, null, ['1 Ask again, at most $10 more']], at);

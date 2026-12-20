@@ -17,8 +17,11 @@ async function onFilm(name, work) {
   let f = null;
   try { f = await madeFilm(name); await work(f, chrome); } finally { await chrome.close(); await f?.d.stop(); }
 }
-const ROW = `return { names: [...document.querySelectorAll('.version-label')].map((e) => [e.querySelector('.version-label-text').textContent.replace(/ ✓$/, ''), (e.querySelector('.version-state') ?? e.querySelector('.version-does'))?.textContent ?? '']),
-  playing: document.querySelector('.chapter-large video')?.dataset.preview ?? null, status: document.querySelector('.reading-status')?.textContent ?? null };`;
+const ROW = `return { names: [...document.querySelectorAll('.card.version')].map((e) => [e.querySelector('.card-does').textContent, [...e.querySelectorAll('.card-end')].at(-1)?.textContent ?? '']),
+  playing: document.querySelector('.film-player video')?.dataset.preview ?? null };`;
+
+// What the card has for playing what he is on.
+const PLAYS = "return document.querySelector('.film-known [data-command=\"play\"]')?.textContent ?? null;";
 
 test('the answers of a decision that show something stand in the row, and Space plays the one he is on', { skip, timeout: 180000 }, async () => {
   await onFilm('hear-clips', async (f, chrome) => {
@@ -29,25 +32,24 @@ test('the answers of a decision that show something stand in the row, and Space 
     const p = await open(chrome, f.d);
     await p.wait("return document.querySelector('.chapter-fixed .frame-command[data-command=\"next\"]')");
     await p.key('j', 700);
-    assert.ok((await p.seen()).cmds.includes('Space Play'), 'J opens it on the first answer');
+    assert.equal(await p.ev(PLAYS), 'Play', 'J opens it on the first answer');
     await p.key('Up', 400);
     const at = await p.seen();
     assert.equal(at.question, 'What does the walk end on?');
     assert.deepEqual(at.answers, ['1 The path, close', '2 The gate', '3 Neither'], 'every answer under the question');
     assert.deepEqual((await p.ev(ROW)).names, [['The path, close', '4 s'], ['The gate', '4 s']], 'the two with something to play in the row');
-    assert.ok(at.cmds.includes('↓ Answers'), at.cmds.join());
     await p.key('Down', 400);
-    assert.ok((await p.seen()).cmds.includes('Space Play'), (await p.seen()).cmds.join());
-    assert.ok((await p.seen()).cmds.length <= 4);
-    await p.wait("return document.querySelectorAll('.item.vrow img').length === 2");
+    assert.equal(await p.ev(PLAYS), 'Play');
+    assert.ok((await p.seen()).cmds.length <= 2);
+    await p.wait("return document.querySelectorAll('.card.version img').length === 2");
     await p.shot('hear-1-clips');
     await p.key('Space');
-    await p.wait("return document.querySelector('.chapter-large video')?.currentTime > 0.2");
+    await p.wait("return document.querySelector('.film-player video')?.currentTime > 0.2");
     const one = (await p.ev(ROW)).playing;
     await p.key('Esc');
     await p.key('Right');
     await p.key('Space');
-    await p.wait(`return ![null, ${JSON.stringify(one)}].includes(document.querySelector('.chapter-large video')?.dataset.preview ?? null)`);
+    await p.wait(`return ![null, ${JSON.stringify(one)}].includes(document.querySelector('.film-player video')?.dataset.preview ?? null)`);
     await p.key('Esc');
     await p.key('Up');
     await p.key('1', 900);
@@ -65,20 +67,20 @@ test('which song: the same pictures play with each, at a part and at a version t
     taken(await f.propose({ version_states: [{ branch: f.walk, held: 'Which song does the walk down end on?', held_options: songs }] }));
     const p = await open(chrome, f.d);
     const next = "return document.querySelector('.chapter-fixed .frame-command[data-command=\"next\"]')";
-    const large = "document.querySelector('.chapter-large video')";
+    const large = "document.querySelector('.film-player video')";
     await p.wait(next);
     await p.key('j', 700);
     let at = await p.seen();
     assert.equal(at.question, 'Which song does the walk down end on?');
     assert.deepEqual(at.answers.slice(0, 3), ['1 The slow one', '2 The ferry one', '3 No song']);
     assert.deepEqual((await p.ev(ROW)).names, [['The slow one', 'Song comes in at 0:12'], ['The ferry one', 'Song comes in at 0:12']]);
-    assert.ok(at.cmds.includes('Space Play') && at.cmds.length <= 4 && at.cmds.filter((c) => c.startsWith('/')).length === 1, at.cmds.join());
-    await p.wait("return document.querySelectorAll('.item.vrow img').length === 2");
+    assert.equal(await p.ev(PLAYS), 'Play');
+    await p.wait("return document.querySelectorAll('.card.version img').length === 2");
     await p.shot('hear-2-songs');
     const began = Date.now();
     await p.key('Space', 0);
     const meanwhile = await p.ev(ROW);
-    assert.deepEqual([meanwhile.names[0], meanwhile.status], [['The slow one', 'Plays once it is made'], null], 'said in the line under it, so that nothing moves');
+    assert.deepEqual(meanwhile.names[0], ['The slow one', 'Plays once it is made'], 'said on its card, so that nothing moves');
     await p.shot('hear-3-being-made');
     await p.wait(`return ${large}?.currentTime > 0.05`);
     const took = Date.now() - began;
@@ -87,7 +89,7 @@ test('which song: the same pictures play with each, at a part and at a version t
     const one = await p.ev(`const v = ${large}; return [v.dataset.preview, v.duration, v.muted];`);
     assert.ok(Math.abs(one[1] - 20) < 0.2, String(one[1]));
     await p.shot('hear-4-playing');
-    const beside = await p.ev(`const a = document.querySelector('.chapter-large').getBoundingClientRect(), b = document.querySelector('.chapter-chosen').getBoundingClientRect(); return { seen: getComputedStyle(document.querySelector('.chapter-chosen')).visibility, gap: b.left - a.right, ends: b.right, bold: [...document.querySelectorAll('.reading-answer.in-hand')].map((e) => e.textContent) };`);
+    const beside = await p.ev(`const a = document.querySelector('.film-player').getBoundingClientRect(), b = document.querySelector('.film-known').getBoundingClientRect(); return { seen: getComputedStyle(document.querySelector('.film-known')).visibility, gap: b.left - a.right, ends: b.right, bold: [...document.querySelectorAll('.reading-answer.in-hand')].map((e) => e.textContent) };`);
     assert.ok(beside.seen === 'visible' && beside.gap >= 20 && beside.ends <= 1380, `the question stays beside what plays: ${JSON.stringify(beside)}`);
     assert.deepEqual(beside.bold, ['The slow one']);
     // Right goes on with the other one; the same pictures, its song.
@@ -100,9 +102,9 @@ test('which song: the same pictures play with each, at a part and at a version t
     // Up is the version that waits, among the part's versions, and Down its answers again.
     await p.key('Up', 400);
     at = await p.seen();
-    assert.deepEqual((await p.ev(ROW)).names.map((x) => x[0]), ['Walk', 'Path first'], 'each by its own name, without the part\'s (Valley)');
+    assert.equal(at.marked, `part:${f.valley}`, 'the version that waits is the one in the film: the part itself');
     assert.equal(at.question, 'Which song does the walk down end on?');
-    assert.ok(at.cmds.includes('↓ Answers') && at.cmds.length <= 4, at.cmds.join());
+    assert.ok(at.cmds.length <= 2, at.cmds.join());
     await p.shot('hear-5-version');
     await p.key('Down', 400);
     await p.key('2', 900);
@@ -125,14 +127,12 @@ test('which song: the same pictures play with each, at a part and at a version t
     at = await p.seen();
     assert.equal(at.question, 'Is this shot held long enough?');
     assert.deepEqual((await p.ev(ROW)).names, [['The shot', '6 s']]);
-    assert.ok(at.cmds.includes('Space Play') && !at.cmds.some((c) => c.startsWith('← →')), at.cmds.join());
-    await p.wait("return document.querySelectorAll('.item.vrow img').length === 1");
+    assert.equal(await p.ev(PLAYS), 'Play');
+    await p.wait("return document.querySelectorAll('.card.version img').length === 1");
     await p.shot('hear-6-shot');
     await p.key('Space');
     await p.wait(`return ${large}?.currentTime > 0.05 && Math.abs(${large}.duration - 6) < 0.2`);
     await p.key('Esc');
-    await p.key('Up', 400);
-    assert.ok((await p.seen()).cmds.includes('↓ The shot'), (await p.seen()).cmds.join());
     assert.deepEqual(p.errors, []);
     await p.close();
   });

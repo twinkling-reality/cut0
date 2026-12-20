@@ -9,7 +9,7 @@ import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs'
 import { createStory } from '../src/story.mjs';
 import { createShotsViews } from '../src/shots.mjs';
 import { versionsAgainst } from '../src/against.mjs';
-import { measuredWords, doesWords, shortName } from '../src/board/version-words.js';
+import { measuredWords, doesWords, shortName, calledOf } from '../src/board/version-words.js';
 
 const CLIPS = Object.fromEntries([...'ABCDEF'].map((k, i) => [k, `a${String(i + 1).repeat(16)}`]));
 const SONG = 'a9999999999999999';
@@ -91,4 +91,16 @@ test('the words of a version: its maker\'s, or what is measured, never both; its
   assert.equal(shortName({ own: null, label: 'Harbour at dawn, boats first' }, 'Harbour at dawn'), 'Boats first');
   assert.equal(shortName({ own: null, label: 'Harbour-at-dawn v2' }, 'Harbour at dawn'), 'v2');
   assert.equal(shortName({ own: null, label: 'Harbour at dawn' }, 'Harbour at dawn'), 'Harbour at dawn');
+});
+
+test('a version is called by its maker\'s words, else by the words of its own name, else by what is measured of it', () => {
+  const row = { shots: 8, duration_s: 34, against: { shots: -4, duration_s: -12 } };
+  const called = (v, r = row) => { const c = calledOf({ line: null, direction: null, reason: null, ...v }, 'Harbour', r); return [c.does, c.number]; };
+  assert.deepEqual(called({ label: 'Harbour v3', line: 'Opens on the engines alone.' }), ['Opens on the engines alone.', 'v3']);
+  assert.deepEqual(called({ label: 'Harbour first light' }), ['First light', null]);
+  assert.deepEqual(called({ label: 'Harbour v2 slower' }), ['Slower', 'v2']);
+  assert.deepEqual(called({ label: 'Harbour v3' }), [measuredWords(row), 'v3']);
+  assert.deepEqual(called({ label: 'Harbour take 4' }), [measuredWords(row), 'Take 4']);
+  assert.deepEqual(called({ label: 'Harbour v3' }, null), ['v3', null]);
+  assert.deepEqual(called({ label: '2 people at the rail' }), ['2 people at the rail', null]);
 });

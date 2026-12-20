@@ -1,85 +1,139 @@
-
-
-.chapters .world { width: 100%; height: 100%; }
-.chapters .plane { touch-action: none; }
-.chapters .item { cursor: pointer; overflow: hidden; border-radius: var(--r, 0px); background: none; transition: transform 120ms ease-out; }
-
-.chapters .item:active { transform: scale(0.97); }
-@media (prefers-reduced-motion: reduce) { .chapters .item { transition: none; } .chapters .item:active { transform: none; } }
+/* The Film page (chapters.js) on the tokens of board.css: the film's parts as cards on its line, the open
+   part's other versions under it, the card of what is known, what plays, and the small panel. */
+.chapters .plane { touch-action: manipulation; }
+.chapters .film-cards { position: absolute; inset: 0; }
+/* A card: one thing, its name on the strip on top and its picture set in under it; what is known of a version
+   stands on one of the same kind. It is glass over its own picture: the picture's hue, light (film-card.js).
+   The sizes come from film-layout.js as shares of its width. The whole of it is the button: the pointer is
+   never on what is inside it. Under the pointer it lifts, pressed it gives a little. */
+/* What every card stands on, the one place for it: whole, and folded, where it is a row of words and quieter.
+   Glass, the hue of its own picture (film-card.js colourOf). White instead: each
+   `color-mix(in oklab, var(--hue, var(--card)) 25%, var(--card))`. Grey to see through instead: each
+   `rgb(17 18 18 / 0.045)`. */
+.chapters .card { --ground: var(--hue, var(--card)); }
+.chapters .card.folded { --ground: color-mix(in oklab, var(--hue, var(--card)) 50%, var(--card)); }
+.chapters .card { position: absolute; display: block; margin: 0; padding: 0; border: 0; border-radius: calc(var(--r) * 0.54); background: var(--ground); box-shadow: var(--lift); color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; transition: box-shadow 120ms ease-out, scale 120ms ease-out; }
+.chapters .card > * { pointer-events: none; }
+.chapters .card:hover { box-shadow: var(--lift-over); }
+.chapters .card:active { scale: 0.985; }
+.chapters .card:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.chapters .card.held:focus-visible { outline: none; }
+.chapters .card-strip { position: absolute; left: calc(var(--name, 0px) + 10px); right: 10px; top: 0; height: var(--strip); display: flex; align-items: center; gap: var(--gap); }
+.chapters .card-name { flex: 1; min-width: 0; font-weight: var(--name-weight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chapters .card.two .card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+/* At the strip's end how long the part plays; in ink what waits there for him. */
+.chapters .card-end { flex: none; font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.chapters .card-end.waits { color: var(--ink); font-weight: 600; }
+/* On the open part, which of its versions is in the film. */
+.chapters .card-end.film { color: var(--ink-2); }
+/* A version stands a step back: the picture first, under it what it does, in two lines at most, its number
+   small at the end. */
+.chapters .card.version .card-strip { top: auto; bottom: 0; align-items: flex-start; gap: var(--row); padding-top: 6px; box-sizing: border-box; }
+.chapters .card.version .card-end { line-height: var(--text-line); }
+.chapters .card-does { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.chapters .card.version .card-strip:has(> .card-since) { flex-wrap: wrap; align-content: flex-start; row-gap: 0; }
+.chapters .card.version .card-strip:has(> .card-since) > .card-does { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.chapters .card-since { flex: 0 0 100%; font-size: var(--label-size); line-height: var(--text-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chapters .card.older { display: flex; align-items: center; justify-content: center; }
+.chapters .card.older .card-does { flex: none; }
+/* What is not in the film stands back. */
+.chapters .card.out .card-name { color: var(--ink-3); }
+.chapters .card.out .item > img { opacity: 0.45; }
+.chapters .item { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; }
+.chapters .card > .item { left: var(--px); top: var(--py); width: var(--pw); height: var(--ph); border-radius: calc(var(--ri) * 0.54); transform-origin: 0 0; }
 .chapters .item.empty, .chapters .item:not(:has(img)) { background: var(--chapter-empty); }
-.chapters .item .picture { border-radius: var(--r, 0px); box-shadow: none; background: none; }
-
-.chapters .item .picture { position: absolute; left: 0; top: 0; bottom: auto; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; object-position: 50% 50%; }
-
-.chapters .chapter-lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.chapters .chapter-lines path { fill: none; stroke: var(--chapter-line); stroke-width: 1px; }
-.chapters .chapter-lines path.film { stroke: var(--film-line); stroke-width: 2px; }
-
-.chapters .chapter-lines path.building { stroke: var(--ink-3); stroke-dasharray: 1 1; animation: chapter-draw-on 2.4s cubic-bezier(0.2, 0, 0, 1) infinite; }
-@keyframes chapter-draw-on { 0% { stroke-dashoffset: 1; } 70%, 100% { stroke-dashoffset: 0; } }
-@media (prefers-reduced-motion: reduce) { .chapters .chapter-lines path.building { animation: none; stroke-dasharray: none; } }
-.chapters .items { position: absolute; left: 0; top: 0; }
-.chapters .item { position: absolute; }
-
-.chapters .item.vrow.replaced > img, .chapters .item.out > img { opacity: 0.45; }
-.chapters .item.vrow.empty.replaced { opacity: 0.6; }
-.chapters .chapter-versions { position: absolute; inset: 0; pointer-events: none; }
-.chapters .chapter-versions .item { pointer-events: auto; }
+/* The picture fills its place whatever its own shape (its black bars cut off by canvas.js), and gives way
+   at its foot before its head. */
+.chapters .item .picture { position: absolute; left: 0; top: 0; bottom: auto; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; object-position: 50% 30%; border-radius: 0; box-shadow: none; background: none; }
 @supports (corner-shape: squircle) {
-  .chapters .item, .chapters .item .picture { corner-shape: squircle; }
+  .chapters .card { corner-shape: squircle; border-radius: var(--r); }
+  .chapters .item { corner-shape: squircle; }
+  .chapters .card > .item { border-radius: var(--ri); }
 }
+@media (prefers-reduced-motion: reduce) { .chapters .card { transition: none; } .chapters .card:active { scale: none; } }
+/* The lines, behind the cards: the film's, in its colour between parts that both play; and from the open
+   part's foot, thin and grey, one to each version under it. */
+.chapters .film-lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.chapters .film-lines path { fill: none; stroke: var(--chapter-line); stroke-width: 2px; }
+.chapters .film-lines path.film, .chapters .film-lines path.route.film { stroke: var(--film-line); stroke-width: 2px; }
+.chapters .film-lines path.route { stroke: var(--rule); stroke-width: 1.5px; }
+.chapters .film-lines circle { fill: var(--film-line); }
+/* The older versions, opened: they scroll in the versions' place, its foot fading into what is under it. */
+.chapters .film-older { position: absolute; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.chapters .older-high { position: relative; }
+/* What plays (film-player.js): one card over the film, and all behind it a step back. */
+.chapters .film-cards, .chapters .film-lines, .chapters .film-facts, .chapters .chapter-mark { transition: opacity 200ms ease-out; }
+.chapters[data-playing] .film-cards, .chapters[data-playing] .film-lines, .chapters[data-playing] .film-facts:not(.beside), .chapters[data-playing] .chapter-mark { opacity: 0.22; pointer-events: none; }
+.chapters[data-playing] .film-cards * { pointer-events: none; }
+.chapters .film-player { position: absolute; z-index: 2; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); transform-origin: 0 0; }
+@supports (corner-shape: squircle) { .chapters .film-player { corner-shape: squircle; border-radius: 26px; } .chapters .player-picture { corner-shape: squircle; border-radius: 18px; } }
+.chapters .player-strip { position: absolute; left: 18px; right: 18px; top: 0; height: 36px; display: flex; align-items: center; gap: var(--gap); white-space: nowrap; }
+.chapters .player-part { flex: none; font-weight: var(--name-weight); }
+.chapters .player-does { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.chapters .player-picture { position: absolute; overflow: hidden; border-radius: 10px; background: var(--chapter-empty) center / cover; cursor: pointer; }
+.chapters .player-picture > video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chapters .player-foot { position: absolute; left: 18px; right: 18px; bottom: 0; height: 36px; display: flex; align-items: center; gap: var(--gap); font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.chapters .player-line { flex: 1; height: 20px; padding: 8.5px 0; border: 0; background: var(--hair) content-box; cursor: pointer; }
+.chapters .player-line:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.chapters .player-line > i { display: block; height: 3px; background: var(--film-line); transform-origin: 0 50%; transform: scaleX(0); }
 
-
-.chapters .labels { position: absolute; left: 0; top: 0; }
-
-.chapters .chapter-name { position: absolute; display: flex; align-items: flex-start; gap: 6px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); pointer-events: none; }
-.chapters .chapter-name.out { color: var(--ink-3); }
+.chapters .film-name { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+.chapters .film-name > i { width: 5px; height: 5px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: translateY(-1.5px) rotate(45deg); }
+.chapters .film-name.on > i { transform: translateY(1.5px) rotate(225deg); }
+.chapters .film-name:hover > i { border-color: var(--ink); }
+.chapters .film-says { position: absolute; margin: 0; max-width: 60ch; font-size: var(--text-size); line-height: 22px; color: var(--ink); }
+.chapters .film-name:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
+.chapters .film-about { z-index: 2; box-shadow: var(--lift-over); }
+.chapters .film-about > dl > div:first-child { border-top: 0; }
+.chapters .film-about dd { display: block; }
+.chapters .about-said > p { margin: 0 0 4px; }
+/* The name under the first page's one place (first.js), and the pale line under that. */
+.chapters .chapter-name { position: absolute; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); pointer-events: none; }
 .chapters .chapter-name.chosen { font-weight: 600; }
-.chapters .chapter-name-text { display: flex; flex-direction: column; min-width: 0; }
-.chapters .chapter-name-line { white-space: nowrap; }
-
-.chapters .chapter-tick { color: var(--film-line); font-weight: 600; letter-spacing: 0; }
-
+.chapters .chapter-name-line { display: block; white-space: nowrap; }
 .chapters .chapter-count { position: absolute; font-size: var(--label-size); line-height: 14px; color: var(--ink-3); pointer-events: none; }
+/* What is known of the version in hand: a hairline between its rows. */
+.chapters .film-facts { position: absolute; overflow: hidden; padding: 4px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--lift); }
+@supports (corner-shape: squircle) { .chapters .film-facts { corner-shape: squircle; border-radius: 22px; } }
+.chapters .facts-said { margin: var(--row) 0; }
+.chapters .facts-head { padding: 10px 0; }
+.chapters .facts-head > p { margin: 0; }
+.chapters .facts-name { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.chapters .facts-small { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.chapters .facts-rows { margin: 0; }
+.chapters .facts-rows > div { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); padding: 8px 0; border-top: 1px solid var(--hair); }
+.chapters .facts-rows dt { color: var(--ink-3); }
+.chapters .facts-rows dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.chapters .film-facts.scrolls { overflow-y: auto; scrollbar-width: none; }
+.chapters .film-known .fits { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+.chapters .facts-rows.whole dd { display: block; }
+.chapters .facts-rows dd > p { margin: 0; }
+.chapters .facts-rows dd > .said-of { color: var(--ink-3); }
+/* What he said of this version, in his words, whole in two lines at most: the row is the button that opens its entry in Learned. */
+.chapters .facts-rows .facts-note { display: flex; align-items: baseline; gap: var(--row); width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.chapters .facts-note > .words { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.chapters .facts-note > .goes { flex: none; font-size: var(--label-size); color: var(--ink-3); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.chapters .facts-note:hover > .goes { color: var(--ink); }
+.chapters .facts-note:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.chapters .facts-acts { display: flex; gap: var(--row); padding: var(--gap) 0; border-top: 1px solid var(--hair); }
+.chapters .act { display: inline-flex; align-items: center; height: 32px; padding: 0 14px; text-decoration: none; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 120ms ease-out; }
+.chapters .act:hover { background: var(--hair); }
+.chapters .act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 
-.chapters .chapter-count .waits { color: var(--ink); }
-.chapters .chapter-count-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.chapters .version-label { position: absolute; display: flex; flex-direction: column; font-size: var(--text-size); line-height: var(--label-line); color: var(--ink); pointer-events: none; }
-.chapters .version-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chapters .version-label-text { line-height: var(--text-line); }
-.chapters .version-label.replaced .version-label-text { color: var(--ink-3); }
-.chapters .version-label.chosen .version-label-text { font-weight: 600; }
-.chapters .version-state { font-size: var(--label-size); color: var(--ink-3); }
-.chapters .version-state.waits { color: var(--ink); }
-
-.chapters .version-label > .version-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; font-size: var(--label-size); color: var(--ink-3); }
-.chapters .version-label > .version-does.short { -webkit-line-clamp: 2; }
-
-.chapters .version-state.broke { color: var(--fault); white-space: nowrap; }
-
-.chapters .chapter-large, .chapters .chapter-leaving { position: absolute; overflow: hidden; border-radius: var(--r, 0px); background: none; transform-origin: 0 0; }
-
-.chapters .chapter-leaving { pointer-events: none; }
-.chapters .chapter-large.empty { background: var(--chapter-empty); }
-.chapters .chapter-large > img, .chapters .chapter-large > video, .chapters .chapter-leaving > img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; border-radius: var(--r, 0px); }
-@supports (corner-shape: squircle) { .chapters .chapter-large, .chapters .chapter-large > img, .chapters .chapter-large > video, .chapters .chapter-leaving, .chapters .chapter-leaving > img { corner-shape: squircle; } }
-.chapters .chapter-chosen, .chapters .chapter-asked-place { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
+/* What cut0 says of a folder on the first page (first.js), and what waits for him in the card of what is known. */
+.chapters .chapter-chosen { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
 .chapters .chapter-reading { width: 100%; max-width: 60ch; margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
+.chapters .film-known .chapter-reading { margin: var(--gap) 0; }
 .chapters .chapter-reading > p { margin: 0 0 var(--row); }
-.chapters .reading-status { color: var(--ink-3); }
 .chapters .reading-said { color: var(--ink-2); }
-.chapters .reading-reason { margin: 0 0 var(--row); }
 /* A version's reading: a plain list, a pale label column, then the text. */
 .chapters .reading-list { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--block); row-gap: var(--row); margin: 0; }
 .chapters .reading-list dt { color: var(--ink-3); }
 .chapters .reading-list dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-
-.chapters .reading-list dd.reading-premise { -webkit-line-clamp: 2; }
+/* A file with an address: its name, underlined lightly. */
 .chapters .reading-download { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .chapters .reading-download:hover { text-decoration-color: var(--ink); }
 /* The film's movie file: never cut off, since its acts stand at its end; one line while it is made. */
-.chapters .reading-list dd.reading-movie { display: block; }
 .chapters .reading-movie .reading-download[data-movie] + .reading-download { margin-left: var(--row); }
 .chapters .reading-movie .reading-download:disabled { color: var(--ink-3); cursor: default; }
 .chapters .reading-movie.line > span { display: flex; gap: var(--row); white-space: nowrap; }
@@ -88,17 +142,14 @@
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */
-
-.chapters .chapter-mark, .chapters .chapter-hover { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
-.chapters .chapter-hover { z-index: 1; opacity: 0.3; }
-.chapters :is(.chapter-mark, .chapter-hover) > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
-.chapters :is(.chapter-mark, .chapter-hover) > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
-.chapters :is(.chapter-mark, .chapter-hover) > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
-.chapters :is(.chapter-mark, .chapter-hover) > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
-.chapters :is(.chapter-mark, .chapter-hover) > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
-
-
-.chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--page); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
+.chapters .chapter-mark { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
+.chapters .chapter-mark > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
+.chapters .chapter-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.chapters .chapter-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.chapters .chapter-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.chapters .chapter-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+/* The small panel: a card, lifted more than the others since it lies over them; squircle 22, padding 16 and 12 between pieces. Its bottom edge is fixed; it grows upward. */
+.chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
 @supports (corner-shape: squircle) { .chapters .chapter-ask { corner-shape: squircle; border-radius: 22px; } }
 .chapters .chapter-ask p { margin: 0; }
 /* 1. The heading: what it is about, in capitals; the place among the exchanges at its right end. */
@@ -129,10 +180,6 @@
 .chapters .chapter-ask-field { width: 100%; }
 .chapters .ask-model { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; pointer-events: none; }
 :root[data-away] .chapters .ask-model { visibility: hidden; }
-
-.chapters .chapter-asked { margin-top: var(--block); font-size: var(--text-size); line-height: var(--text-line); }
-.chapters .chapter-asked dd.asked-question, .chapters .chapter-asked dd.asked-who { -webkit-line-clamp: 2; }
-.chapters .chapter-asked dd.asked-refused { color: var(--ink-3); }
 
 /* The first minute (first.js): the film row with its one place, his clips under it, and what cut0
    says of a folder where a part's words are. What went wrong is in the colour of a fault, in words. */

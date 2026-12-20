@@ -144,7 +144,8 @@ export async function launchChrome() {
     try { ws.close(); } catch { /* closed */ }
     proc.kill();
     await new Promise((r) => { if (proc.exitCode !== null) r(); else { proc.once('exit', r); setTimeout(r, 3000); } });
-    fs.rmSync(profile, { recursive: true, force: true });
+    // Chrome may still write into it for a moment after it is gone.
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await proxy.close();
   }
   // `outside`: every request Chrome sent to the proxy, that is every connection it tried to an

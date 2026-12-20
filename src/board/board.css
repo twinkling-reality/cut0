@@ -1,4 +1,5 @@
-
+/* The board: one screen, the film's chapters (chapters.css), drawn from one set of tokens (below,
+   in :root): one face, a neutral grey ramp on a light grey ground with white cards on it, one colour for the film's line. */
 /* Inter 4.1, variable (weights 100 to 900, optical sizes 14 to 32), SIL Open Font License 1.1:
    fonts/OFL.txt. */
 @font-face { font-family: Inter; src: url(/fonts/InterVariable.woff2) format('woff2'); font-weight: 100 900; font-style: normal; font-display: block; }
@@ -15,18 +16,21 @@
   --large-line: 44px;
   --name-weight: 500;
 
-  
-  --page: #fcfdfd;
+  /* The ground, and the card that lies on it: white, lifted by a soft shadow. Greys are for the ground. */
+  --page: #f6f6f6;
+  --card: #ffffff;
+  --lift: 0 4px 12px rgb(17 18 18 / 0.11);
+  --lift-over: 0 6px 18px rgb(17 18 18 / 0.16);
   --ink: #111212;
   --ink-2: #454747;
   --ink-3: #6a6b6b;
   --rule: #c6c6c7;
-  
-  --sign: #8f9090;
+  /* A grey mark that must be seen (3.07:1 on the page): a closed section's bar. */
+  --sign: #8c8d8d;
   --hair: #e2e2e2;
   --button: #ededed;
   /* A part with no still: a tone just off the ground. */
-  --chapter-empty: #f0f1f1;
+  --chapter-empty: #eaebeb;
   /* The joining line: pale grey, between parts that do not both play. */
   --chapter-line: #d3d5d6;
   /* The film's line: the one colour on the screen, on the line between two parts that both play. */

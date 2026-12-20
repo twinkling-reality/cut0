@@ -20,11 +20,11 @@ import { madeTools } from './made-tools.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const LOOK = `const t = (s) => document.querySelector(s)?.textContent ?? null; const pn = document.querySelector('.chapter-ask'); const open = pn?.dataset.open === '1';
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
-  return { state: document.querySelector('.plane.first') ? document.querySelector('#board').dataset.first : 'film', title: t('.frame-title'), count: t('.frame-count'), names: [...document.querySelectorAll('.chapter-name')].map((e) => e.textContent), line: t('.chapter-count:not(.clip-words)'),
-    pics: document.querySelectorAll('.item img').length, words: [...document.querySelectorAll('.first-said, .chapter-chosen dt, .chapter-chosen dd, .reading-question, .reading-who')].map((e) => e.textContent), views: document.querySelectorAll('.frame-view').length,
+  return { state: document.querySelector('.plane.first') ? document.querySelector('#board').dataset.first : 'film', title: t('.frame-title'), count: t('.frame-count'), names: [...document.querySelectorAll('.chapter-name, .part .card-name')].map((e) => e.textContent), line: t('.chapter-count:not(.clip-words)'),
+    pics: document.querySelectorAll('.item img').length, words: [...document.querySelectorAll('.first-said, .chapter-chosen dt, .chapter-chosen dd, .film-known dt, .film-known dd, .reading-question, .reading-who')].map((e) => e.textContent), views: document.querySelectorAll('.frame-view').length,
     cmds: [...document.querySelectorAll('.frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent), bar: document.querySelector('.frame-command') ? box(document.querySelector('.frame-commands')) : null,
     panel: open ? { fields: pn.querySelectorAll('input').length, typed: pn.querySelector('input').value, hint: pn.querySelector('input').placeholder, said: pn.querySelector('.ask-by').textContent, focus: document.activeElement === pn.querySelector('input'), box: box(pn), whole: pn.scrollHeight <= pn.clientHeight + 1 } : null,
-    out: [...document.querySelectorAll('.item, .chapter-name, .chapter-count, .chapter-chosen, .frame-command, .chapter-ask')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth || r.bottom > innerHeight || r.left < 0 || r.top < 0); }).length };`;
+    out: [...document.querySelectorAll('.card, .chapter-name, .chapter-count, .chapter-chosen, .film-known, .frame-command, .chapter-ask')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth || r.bottom > innerHeight || r.left < 0 || r.top < 0); }).length };`;
 
 // What a test left open when it failed: stopped, so the run ends and says so.
 const left = new Set();
@@ -35,7 +35,7 @@ async function empty(chrome, name, size, more = {}) {
   left.add(d);
   const p = await openPage(chrome, d.bootstrap, { width: size[0], height: size[1], hash: '', pictures: false });
   const look = () => p.ev(LOOK);
-  const until = (state, ms = 60000) => p.wait(`const b = document.querySelector('#board'); return ${state === 'film' ? "!document.querySelector('.plane.first') && !!document.querySelector('.chapter-name')" : `!!document.querySelector('.plane.first') && b.dataset.first === '${state}'`}`, ms);
+  const until = (state, ms = 60000) => p.wait(`const b = document.querySelector('#board'); return ${state === 'film' ? "!document.querySelector('.plane.first') && !!document.querySelector('.part .card-name')" : `!!document.querySelector('.plane.first') && b.dataset.first === '${state}'`}`, ms);
   // Right after the footage was added the act that takes it out again stands beside the next step.
   const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   await until('nothing');

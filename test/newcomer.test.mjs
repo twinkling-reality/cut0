@@ -15,7 +15,8 @@ const PROJECT = 'made-up-trip';
 const KEY = /Bearer (cut0_[A-Za-z0-9_-]+)"/;
 const SEEN = `const all = (s) => [...document.querySelectorAll(s)].map((e) => e.textContent);
   const pn = document.querySelector('.chapter-ask');
-  return { rows: all('.chapter-chosen dt, .chapter-chosen dd'), names: all('.chapter-name'), versions: all('.version-label-text'), line: all('.reading-said').join(' '),
+  return { rows: all('.chapter-chosen dt, .chapter-chosen dd, .film-known dt, .film-known dd'), known: all('.film-known .facts-name, .film-known .facts-small').join(', '), versions: all('.card.version'), line: all('.reading-said, .facts-said').join(' '),
+    uses: !!document.querySelector('.film-known [data-command="use"]'),
     cmds: [...document.querySelectorAll('.frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent),
     ask: pn?.dataset.open === '1' ? pn.innerText : null, all: document.body.innerText };`;
 
@@ -86,7 +87,16 @@ async function twoVersions(f, key) {
     const r = await tool(f.d, key, 'propose', { project: PROJECT, branches: [{ scene: 'Opening', label, why, ranges: [{ asset, in: 0, out: 1.5 }] }] });
     assert.equal(r.status, 201, r.text);
   }
-  await f.p.wait("return document.querySelectorAll('.version-label').length === 2");
+  await f.p.wait("return document.querySelector('.card.part .item')");
+  if (!(await f.p.ev("return !!document.querySelector('.card.part.open')"))) await f.p.press('.card.part', 800);
+  await f.p.wait("return document.querySelector('.film-known .facts-name') && document.querySelectorAll('.card.version').length === 1");
+}
+// Takes the version that says this into his hand: its card under the part, else the part itself, whose own it is.
+async function take(f, words) {
+  const at = await f.p.ev(`const e = [...document.querySelectorAll('.card.version')].find((x) => x.textContent.includes(${JSON.stringify(words)})); return e?.dataset.key ?? null;`);
+  if (at) return f.p.press(`.card.version[data-key="${at}"]`, 500);
+  if (!(await f.seen()).known.includes(words)) { await f.p.key('Up', 400); await f.p.key('Up', 400); }
+  assert.ok((await f.seen()).known.includes(words), `${words}: ${JSON.stringify(await f.seen())}`);
 }
 
 test('a connected chat has one name on the film, in Agents and in the ask, the one Settings gives it', { skip, timeout: 240000 }, async () => {
@@ -95,9 +105,6 @@ test('a connected chat has one name on the film, in Agents and in the ask, the o
     const f = await film(chrome, 'newcomer-name');
     const key = await f.connect();
     await twoVersions(f, key);
-    await f.p.wait("return /Agent/.test(document.querySelector('.chapter-chosen')?.textContent ?? '')");
-    const rows = (await f.seen()).rows;
-    assert.equal(rows[rows.indexOf('Agent') + 1], 'Chat 1');
     await f.p.key('/', 600);
     assert.deepEqual(await f.p.ev("return [document.querySelector('.chapter-ask-field').placeholder, document.querySelector('.ask-model').textContent]"), ['Ask \u201cChat 1\u201d', 'no model named']);
     // And it reaches that chat: an ask that names nobody is in no chat's inbox.
@@ -119,7 +126,7 @@ test('a new version goes to the chat that made the one in hand, else to the one 
   try {
     const f = await film(chrome, 'newcomer-new-version');
     const asked = async (key) => (await tool(f.d, key, 'board_inbox')).json.items.filter((x) => x.type === 'agent_ask').map((x) => x.text);
-    const say = async (text) => { await f.p.key('n', 500); await f.p.type(text); await f.p.key('Return'); await f.p.wait("return !!document.querySelector('.reading-said')"); return (await f.seen()).line; };
+    const say = async (text) => { await f.p.key('n', 500); await f.p.type(text); await f.p.key('Return'); await f.p.wait("return !!document.querySelector('.reading-said, .facts-said')"); return (await f.seen()).line; };
     // None is connected: the versions came another way.
     await twoVersions(f, f.d.leadToken);
     assert.equal(await say('Shorter'), 'New version planned. No chat is connected: Settings, Connections.');
@@ -127,20 +134,17 @@ test('a new version goes to the chat that made the one in hand, else to the one 
     assert.equal((await tool(f.d, one, 'propose', { project: PROJECT, branches: [{ scene: 'Opening', label: 'By the first chat', why: 'It asks less.', ranges: [{ asset: (await f.clips())[0], in: 0, out: 1 }] }] })).status, 201);
     const two = await f.connect({ byHand: true });
     assert.equal((await tool(f.d, two, 'lane_resume')).status, 200);
-    await f.p.wait("return [...document.querySelectorAll('.version-label')].some((e) => /By the first/.test(e.textContent))");
+    await f.p.wait("return [...document.querySelectorAll('.card.version, .film-known')].some((e) => /By the first/.test(e.textContent))");
     // On the first chat's version, to the first chat, though the second was heard from last.
-    await f.p.key('Down');
-    for (let i = 0; i < 6 && !(await f.seen()).rows.includes('By the first chat'); i++) await f.p.key(i < 4 ? 'Right' : 'Left', 300);
-    assert.ok((await f.seen()).rows.includes('By the first chat'));
+    await take(f, 'By the first chat');
     assert.equal(await say('Start on the boats'), 'New version sent to Chat 1.');
     assert.deepEqual([await asked(one), await asked(two)], [['Start on the boats'], []]);
     // Once the chat has made it, the plan is replaced by it.
     const [ask] = (await tool(f.d, one, 'board_inbox')).json.items.filter((x) => x.type === 'agent_ask');
     assert.equal((await tool(f.d, one, 'propose', { project: PROJECT, answers_asks: [ask.ask], branches: [{ scene: 'Opening', label: 'On the boats', why: 'As you asked.', ranges: [{ asset: (await f.clips())[1], in: 0, out: 1 }] }] })).status, 201);
-    await f.p.wait("return [...document.querySelectorAll('.version-label')].some((e) => /^Start on the boats.*Replaced/.test(e.textContent))");
+    await f.p.wait("return [...document.querySelectorAll('.card.version, .film-known')].some((e) => /On the boats/.test(e.textContent))");
     // On one no chat made, to the one heard from last.
-    for (let i = 0; i < 6 && !(await f.seen()).rows.includes('Shorter'); i++) await f.p.key('Left', 300);
-    for (let i = 0; i < 6 && !(await f.seen()).rows.includes('Shorter'); i++) await f.p.key('Right', 300);
+    await take(f, 'Shorter');
     assert.equal((await tool(f.d, two, 'board_inbox')).status, 200);
     await pause(1500);
     const last = await say('Only the sea');
@@ -155,14 +159,13 @@ test('a pick can be changed: the other version can still be used, in one press, 
   try {
     const f = await film(chrome, 'newcomer-change');
     await twoVersions(f, await f.connect());
-    const plays = async () => f.p.ev("const l = [...document.querySelectorAll('.version-label')].filter((e) => e.querySelector('.chapter-tick')); return l.map((e) => e.querySelector('.version-label-text span').textContent).join();");
-    await f.p.key('Down', 400);
+    // The one the page says is in the film.
+    const plays = async () => /^.*In the film now, ([^,]+)/.exec((await f.seen()).known)?.[1] ?? null;
     for (const [label, count] of [['First light', 1], ['Straight in', 2], ['First light', 3]]) {
-      for (let i = 0; i < 4 && !(await f.seen()).rows.includes(label); i++) await f.p.key(i < 2 ? 'Right' : 'Left', 300);
-      const { rows, cmds } = await f.seen();
-      assert.ok(rows.includes(label) && cmds.includes('U Use this version'), `${label}: ${cmds.join(', ')}`);
+      await take(f, label);
+      assert.ok((await f.seen()).uses, `${label}: ${JSON.stringify(await f.seen())}`);
       await f.p.key('u');
-      await f.p.wait(`return [...document.querySelectorAll('.version-label')].some((e) => e.textContent.startsWith('${label}') && e.querySelector('.chapter-tick'))`);
+      await f.p.wait(`return /In the film now, ${label}/.test(document.querySelector('.film-known .facts-small')?.textContent ?? '')`);
       for (let i = 0; i < 50 && f.d.store.listPrecedents({ project: PROJECT }).filter((x) => x.kind === 'pick').length < count; i++) await pause(100);
       assert.equal(await plays(), label);
     }
@@ -188,10 +191,8 @@ test('a no with the reason typed first goes on: the number asked for is taken as
     await f.p.key('4', 300);
     assert.deepEqual(await panel(), { asks: false, on: ['4Drop'], text: 'In the air.' }, 'the choice, and no word of his reason');
     await f.p.key('Return', 600);
-    await f.p.wait("return [...document.querySelectorAll('.version-state')].map((e) => e.textContent).filter((t) => t === 'Dropped').length === 1");
-    const { rows } = await f.seen();
-    assert.match(rows[rows.indexOf('Verdict') + 1], /^Drop\. In the air\. From you/);
-    assert.equal(rows[rows.indexOf('State') + 1], 'Dropped');
+    // His reason stands with the version, as what he said of it.
+    await f.p.wait("return /In the air/.test(document.querySelector('.film-known [data-row=\"You said\"] dd')?.textContent ?? '')");
     await f.close();
   } finally { await chrome.close(); await stopAll(); }
 });
@@ -207,15 +208,11 @@ test('the version he picks in the example stays, with its file and how it gets i
     await p.key('j', 800);
     assert.match((await seen()).all, /Compare two split-edit cuts on the turn\s/);
     await p.key('1', 500);
-    await p.wait("return [...document.querySelectorAll('.version-label')].some((e) => e.textContent.startsWith('J-cut leadPicked, for Final Cut Pro'))");
+    await p.wait("return /J-cut lead/.test(document.querySelector('.film-known .facts-head')?.textContent ?? '')");
     assert.equal((await seen()).versions.some((v) => /L-cut carry/.test(v)), false, 'the one he did not pick is gone, as before');
-    await p.key('Down', 400);
-    for (let i = 0; i < 4 && !(await seen()).rows.includes('J-cut lead'); i++) await p.key('Right', 300);
-    const { rows, cmds, all } = await seen();
-    const row = (k) => rows[rows.indexOf(k) + 1];
-    assert.deepEqual([row('Version'), row('State'), row('Export')], ['J-cut lead', 'Picked, goes into the film through Final Cut Pro', 'J-cut lead.fcpxml']);
-    assert.ok(!cmds.includes('U Use this version'), cmds.join(', '));
-    const file = await p.ev("const a = document.querySelector('.reading-export a'); const r = await fetch(a.href); return [r.status, (await r.text()).slice(0, 400)];");
+    const { uses, all } = await seen();
+    assert.equal(uses, false);
+    const file = await p.ev("const a = document.querySelector('.film-known a.act'); const r = await fetch(a.href); return [r.status, (await r.text()).slice(0, 400)];");
     assert.equal(file[0], 200);
     assert.match(file[1], /fcpxml/);
     assert.doesNotMatch(all, /\[demo/);

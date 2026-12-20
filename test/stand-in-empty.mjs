@@ -17,12 +17,14 @@
 //   told                        Settings' what each chat was told (nothing)
 //   frames-sent                 Settings' stills that went to a chat (none, and off)
 //   deliver                     the film's Movie row (no movie file made yet)
+//   learned                     what he learned from his notes (nothing)
 //   said                        what he said in words, at its part, its shot or the film (nothing)
 //   run-cost                    the ask box's line and Settings' limit (as cut0 sets it, no run yet)
 import { paidBy } from '../src/run-cost.mjs';
 
 export const EMPTY_READS = Object.freeze({
   '/api/board/said': { said: [] },
+  '/api/board/learned': { entries: [] },
   '/api/board/rules/waiting': { waiting: 0, since: null, next: null },
   '/api/board/faces': { clusters: [] },
   '/api/board/places': { places: [] },

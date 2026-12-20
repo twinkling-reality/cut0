@@ -1,3 +1,5 @@
+// The small panel, arranged one way wherever it opens: one sheet over the commands, on the film hanging in the
+// place of what is known or beside the question it answers, elsewhere growing upward. Top to
 // bottom, each only when it exists: the heading (what it is about; "3 of 3" at its right end), his
 // line right aligned, who answered with the model and when, the answer (the only ink block),
 // a verdict's choices, what an answer may cost when cut0's own agent is asked, and the field, lowest, the Library's search field, its placeholder saying
@@ -123,17 +125,11 @@ function byLine(x) {
   return [x.who, x.model, x.when].filter(Boolean).join(', ');
 }
 
-export function askedBlock(st, partId, { titleOf, agoOf, waitsFor }) {
-  const x = exchangesOf(st, partId, { titleOf, agoOf, waitsFor })[0];
-  if (!x) return null;
-  const rows = [['Asked', x.text, 'asked-question'], ...(x.answer ? [['Answer', x.answer, x.state === 'refused' ? 'asked-refused' : 'asked-answer']] : []), x.state === 'waiting' && x.waits ? ['Waits for', waitsWords(x.waits), 'asked-who'] : ['By', byLine(x), 'asked-who']];
-  return h('dl', { class: 'reading-list chapter-asked' }, ...rows.flatMap(([k, t, c]) => [h('dt', { text: k }), h('dd', { class: c, text: t })]));
-}
-
+// The panel's width at most.
 export const ASK_WIDE = 400;
-export const ASK_LEAST = 230;
 
 // The panel, kept across drawings so the field keeps its focus and its text. `about` is the name of
+// what it is about, `to` who gets it ({ name, model }), `place` where it sits ({ x, y, w, most, hangs }):
 // its bottom edge at y + most, its top never above y. `commands`: those of the panel itself, under its field, where it stands far from
 // the corner (first.js).
 export function renderAskPanel(top, st, on, target, { about, to, place, calm, exchanges = [], verdict = null, placeholder = null, cost = null, commands = [] }) {
@@ -223,6 +219,8 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   const own = panel.querySelector('.ask-commands');
   fill(own, commands.map((c) => commandButton(c, (id) => on.chapter(id))), mode);
   own.style.display = commands.length ? '' : 'none';
+  // Its bottom edge fixed, at most as tall as the room over the commands, so that it grows upward; or, where it
+  // hangs from what it is about (`place.hangs`), its top.
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';
   panel.dataset.open = '1';
@@ -241,10 +239,10 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
     answer.style.maxHeight = `${Math.max(1.5, Math.floor(room / line - 0.5) + 0.5) * line}px`;
   }
   panel.style.maxHeight = `${place.most}px`;
-  panel.style.top = `${bottom - panel.offsetHeight}px`;
+  panel.style.top = `${place.hangs ? place.y : bottom - panel.offsetHeight}px`;
   panel.dataset.at = String(at);
   if (!was && !calm) {
-    panel.style.transformOrigin = '0 100%';
+    panel.style.transformOrigin = place.hangs ? '0 0' : '0 100%';
     panel.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
   }
   return panel;

@@ -37,7 +37,8 @@ async function madeFilm(name) {
 }
 const open = (chrome, d, size = [1380, 800]) => openPage(chrome, d.bootstrap, { width: size[0], height: size[1], hash: '', pictures: false, shots: process.env.CUT0_NEXT_SHOTS ?? null });
 const corner = (p, label) => p.wait(`return (document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null) === ${JSON.stringify(label)}`);
-const LINES = "return { version: document.querySelector('.version-label.chosen .version-state')?.textContent ?? null, broke: !!document.querySelector('.version-label.chosen .version-state.broke') }";
+// What the card of the version in hand says waits there.
+const LINES = "const k = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none')?.dataset.key; return document.querySelector('.card.version[data-key=\"' + k + '\"] .card-end.waits')?.textContent ?? null";
 
 test('by the keys: after a question, what the new version lost, then what it changed, each in one press', { skip, timeout: 180000 }, async () => {
   const f = await madeFilm('next-broke');
@@ -46,7 +47,7 @@ test('by the keys: after a question, what the new version lost, then what it cha
     await f.own('keep', { version: f.v.harbour, shot: 2, text: 'the gull turns its head' });
     await f.own('lock', { version: f.v.harbour });
     const p = await open(chrome, f.d);
-    await p.wait("return document.querySelectorAll('.chapter-name').length === 2");
+    await p.wait("return document.querySelectorAll('.card.part').length === 2");
     await pause(600);
     assert.equal((await p.seen()).corner, null, 'nothing is broken: nothing is said');
 
@@ -67,10 +68,11 @@ test('by the keys: after a question, what the new version lost, then what it cha
     assert.match(s.question, /^A kept shot is gone: .+/);
     assert.equal(s.his, '“the gull turns its head”');
     assert.deepEqual(s.answers, ['1 Ask for it back', '2 Let it go']);
-    assert.ok(s.cmds.some((c) => c === 'Return Shots') && s.cmds.length <= 4, s.cmds.join(', '));
+    assert.ok(s.cmds.length <= 2, s.cmds.join(', '));
+    assert.ok(await p.ev("return !!document.querySelector('.film-known [data-command=\"shots\"]')"), 'its shots are one press away');
     assert.equal(s.corner, null, 'one thing a version: that it changes the locked part stands with it');
     assert.equal(await p.ev("return document.querySelector('.reading-context')?.textContent"), 'Engines first also changes the part you locked as Boats first.');
-    assert.deepEqual(await p.ev(LINES), { version: 'A kept shot is gone', broke: true });
+    assert.equal(await p.ev(LINES), 'Kept shot gone');
     await p.shot('kept-1-gone-to');
     await p.key('1', 700);
     s = await p.seen();
@@ -145,8 +147,11 @@ test('with the pointer alone, two kept shots gone: let go in one act; an ask of 
   } finally { await chrome.close(); await f.d.stop(); }
 });
 
-const SAID = `return { versions: Object.fromEntries([...document.querySelectorAll('.version-label')].map((e) => [e.querySelector('.version-label-text').textContent, e.querySelector('.version-state')?.textContent ?? ''])),
-  part: document.querySelector('.chapter-count[data-part="0"]')?.textContent ?? null, corner: document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null };`;
+// What each version's card says of his, the one in the film by its part's, and the corner.
+const SAID = `const said = (e) => e?.querySelector('.card-end.waits')?.textContent ?? '';
+  return { film: document.querySelector('.film-known .facts-small')?.textContent.split(',').slice(0, 2).join(',') ?? null, part: said(document.querySelector('.card.part')),
+    versions: Object.fromEntries([...document.querySelectorAll('.card.version')].map((e) => [[...e.querySelectorAll('.card-end')].at(-1)?.textContent ?? e.querySelector('.card-does').textContent, said(e)])),
+    corner: document.querySelector('.chapter-fixed .frame-command[data-command="next"] .frame-label')?.textContent ?? null };`;
 
 test('a version he picked plays in the film as he picked it: a kept shot only its file lost since is not called gone', { skip, timeout: 180000 }, async () => {
   const chrome = await launchChrome();
@@ -177,8 +182,10 @@ test('a version he picked plays in the film as he picked it: a kept shot only it
     await own('keep', { version: one, shot: 2 });
     const two = await save('harbour-v2', 'gull', 'boat', 'rope');
     const p = await open(chrome, d);
-    await p.wait("return document.querySelectorAll('.version-label').length === 3");
-    const quiet = { versions: { 'v1 ✓': '', v0: '', v2: '' }, part: '3 versions', corner: null };
+    await p.wait("return document.querySelectorAll('.card.part').length === 1");
+    await p.press('.card.part', 700);
+    await p.wait("return document.querySelectorAll('.card.version').length === 2");
+    const quiet = { film: 'In the film now, v1', part: '', versions: { v0: '', v2: '' }, corner: null };
     assert.deepEqual(await p.ev(SAID), quiet, 'both hold it: nothing is said');
 
     // The file of the one he picked loses the shot. The film still plays it.
@@ -192,17 +199,19 @@ test('a version he picked plays in the film as he picked it: a kept shot only it
     await save('harbour-v2', 'boat', 'rope');
     assert.deepEqual(await keep(), [[two], true]);
     await corner(p, 'Look at Harbour');
-    assert.deepEqual(await p.ev(SAID), { ...quiet, versions: { ...quiet.versions, v2: 'A kept shot is gone' }, corner: 'Look at Harbour' });
+    assert.deepEqual(await p.ev(SAID), { ...quiet, versions: { ...quiet.versions, v2: 'Kept shot gone' }, corner: 'Look at Harbour' });
     await p.key('j', 700);
     assert.match((await p.seen()).question, /^A kept shot is gone: /, 'read at that version');
-    assert.equal(await p.ev("return document.querySelector('.version-label.chosen .version-label-text').textContent"), 'v2');
+    assert.equal(await p.ev(LINES), 'Kept shot gone');
     await p.shot('kept-6-other');
 
     // He picks the first again, as its file is now: the film lost the shot, and it is said.
     await own('story_pick', { choice: `versions:${harbour}`, option: one });
     assert.deepEqual(await keep(), [[one, two], false]);
     await save('harbour-v0', 'net', 'rope');
-    await p.wait(`return (() => { ${SAID} })().versions['v1 ✓'] === 'A kept shot is gone'`);
+    await p.key('Up', 400);
+    await p.wait("return /^A kept shot is gone: /.test(document.querySelector('.film-known .reading-question')?.textContent ?? '')");
+    assert.match(await p.ev("return document.querySelector('.card.part.open .card-end').textContent;"), /^In the film now, v1$/);
     assert.deepEqual(p.errors, []);
     await p.close();
   } finally { await chrome.close(); await d.stop(); }

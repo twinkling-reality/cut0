@@ -50,25 +50,27 @@ test('a version with its own movie shows its first picture before it is played',
     const ev = (js) => tab.evaluate(`(() => { ${js} })()`);
     const until = async (js) => { for (let i = 0; i < 150; i++) { const v = await ev(js).catch(() => null); if (v) return v; await pause(100); } return null; };
     const picture = (sel) => `const i = [...document.querySelectorAll('${sel} img')].find((x) => x.naturalWidth > 0); return i ? i.src.split('/').pop().split('?')[0] : null;`;
-    assert.equal(await until(picture('.chapters .item[data-key="part:p4"]')), 'clean-6.png', 'on the film');
+    assert.equal(await until(picture('.card[data-key="part:p4"]')), 'clean-6.png', 'on the film');
     const at = (await ev("return document.querySelector('main').dataset.parts;")).split(' ').indexOf('p5');
     for (let k = 0; k < 20 && await ev("return document.querySelector('main').dataset.chosen;") !== String(at); k++) {
       for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: RIGHT[0], code: RIGHT[1], windowsVirtualKeyCode: RIGHT[2] });
       await pause(150);
     }
-    assert.equal(await until(picture('.chapter-versions .item.vrow[data-key$="own-1"]')), 'clean-2.png', 'one that plays');
-    assert.equal(await until(picture('.chapter-versions .item.vrow[data-key$="own-2"]')), 'clean-4.png', 'one whose movie cannot be played');
+    for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await pause(800);
+    assert.equal(await until(picture('.card.version[data-key$="own-1"]')), 'clean-2.png', 'one that plays');
+    assert.equal(await until(picture('.card.version[data-key$="own-2"]')), 'clean-4.png', 'one whose movie cannot be played');
     assert.equal(await ev("return document.querySelectorAll('video').length;"), 0, 'nothing was played for it');
     // Its picture is there once its movie is checked, and so is the movie: the film is read again by itself.
-    assert.equal(await until(picture('.chapter-versions .item.vrow[data-key$="own-3"]')), 'clean-3.png', 'one whose movie was being checked');
+    assert.equal(await until(picture('.card.version[data-key$="own-3"]')), 'clean-3.png', 'one whose movie was being checked');
     for (let i = 0; i < 30 && reads < 2; i++) await pause(100);
     assert.ok(reads > 1, 'read again, so that it plays');
     // Its picture stays until the other one is made, and then gives way to it.
     assert.ok(await until('return window.__slow;'), 'the shot where it differs is asked for');
     await pause(300);
-    assert.equal(await ev(picture('.chapter-versions .item.vrow[data-key$="own-1"]')), 'clean-2.png', 'no empty place in between');
+    assert.equal(await ev(picture('.card.version[data-key$="own-1"]')), 'clean-2.png', 'no empty place in between');
     await ev('window.__made = true;');
-    assert.equal(await until(`const n = (() => { ${picture('.chapter-versions .item.vrow[data-key$="own-1"]')} })(); return n === 'clean-5.png' && n;`), 'clean-5.png', 'the shot where it differs');
+    assert.equal(await until(`const n = (() => { ${picture('.card.version[data-key$="own-1"]')} })(); return n === 'clean-5.png' && n;`), 'clean-5.png', 'the shot where it differs');
     assert.deepEqual(errors, []);
   } finally {
     await chrome.close();

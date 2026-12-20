@@ -22,7 +22,7 @@ its preview are as long as each other. A preview is made at the same rate, above
 half of it.
 
 A file belongs to the version it is of. An agent names the version, or cut0 finds the one with the same
-ranges, and that version shows the file on the board, under "Export": a press downloads it. A person
+ranges, and that version has "Download" on the board. A person
 without an editor gets a movie instead ([Make the film file](../how-to/film-file.md)).
 
 A range may carry a **split edit**, where its sound starts or ends at another time than its

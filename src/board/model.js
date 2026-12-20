@@ -93,6 +93,8 @@ function versionOf(o, made) {
     line: ((t) => (t === HIDDEN ? null : t))(plain(obj(o.followed)?.line)),
     // Whether it is the version in the film now (on a part's Final Cut versions).
     current: o.current === true,
+    // The whole films it stood in, the newest first.
+    films: list(o.films).map(obj).filter((x) => str(x?.id)).map((x) => ({ id: x.id, name: plain(x.name) ?? null, at: str(x.at) })),
     // Where it stands: done, building, not built or superseded.
     state: str(o.state),
     // What it waits on from the owner, in the agent's words, when the read says.
@@ -185,9 +187,9 @@ function sceneOf(raw, parent, depth, ctx) {
   const id = str(raw?.id);
   if (!id || ctx.byId.has(id) || depth >= MAX_DEPTH) return null;
   const inS = num(raw.film_in_s);
-  const plays = str(obj(raw.plays)?.from) ?? 'nothing';
+  let plays = str(obj(raw.plays)?.from) ?? 'nothing';
   const choices = list(raw.choices).map((c) => choiceOf(c, ctx.made)).filter(Boolean);
-  const preview = plays === 'nothing' ? null : previewOf(raw.preview, ctx.made);
+  let preview = plays === 'nothing' ? null : previewOf(raw.preview, ctx.made);
   // The scene's versions, with those a run made on it waiting for the owner's pick, and the one he
   // picked of a run: a file, which is in the film only once it is put there in Final Cut Pro, so it stays
   // until what the film plays here is newer.
@@ -205,10 +207,16 @@ function sceneOf(raw, parent, depth, ctx) {
   const pick = plays === 'pick' ? raw.plays.version : null;
   const picked = pick == null ? null : typeof pick === 'string' ? pick
     : versions.find((v) => (str(pick.branch) && v.branch === pick.branch) || (str(pick.option) && v.id === pick.option))?.id ?? null;
+  // Which version cut0 says is in the film here: the one he picked, else the one in the newest whole film an
+  // agent saved ('film'), else the newest made ('newest'), which nobody has said is in the film. Where the film
+  const told = obj(raw.in_film);
+  const inIt = told && (told.by !== 'newest' || plays === 'nothing') ? versions.find((v) => !v.run && (v.id === told.version || v.branch === told.version)) ?? null : null;
+  const alone = !!inIt && plays === 'nothing' && inIt.state !== 'not built';
+  if (alone) { plays = 'film'; preview = inIt.preview; }
   const node = {
     id, name: depth === 0 ? (str(raw.name) ?? 'Film') : nameOf(raw), parent, depth, index: 0,
-    in: inS, out: Math.max(inS, num(raw.film_out_s)), plays,
-    playing: picked ?? versions.find((v) => v.current)?.id ?? versions.find((v) => v.owner)?.id ?? null,
+    in: inS, out: Math.max(inS, alone ? inS + inIt.duration : num(raw.film_out_s)), plays, told: inIt ? str(told.by) : null,
+    playing: inIt?.id ?? picked ?? versions.find((v) => v.current)?.id ?? versions.find((v) => v.owner)?.id ?? null,
     choices, versions, preview,
     suggested: list(raw.suggested).map(obj).filter(Boolean).map((s) => ({ at: num(s.at_s) })),
     children: [],
@@ -355,14 +363,16 @@ export function plansMade(film, asks) {
 
 // Whether a version in the story as read names a clip cut0 does not have.
 export const lacksClips = (n) => list(obj(n)?.choices).some((c) => list(c?.options).some((o) => o?.followed?.missing > 0)) || list(obj(n)?.children).some(lacksClips);
-export const inFilm = (node) => node.plays !== 'nothing' && node.out - node.in > 0;
+// Whether a part plays in the film now; not where cut0 only knows its newest version.
+export const inFilm = (node) => node.told === 'pick' || node.told === 'film' || (!node.told && node.plays !== 'nothing' && node.out - node.in > 0);
 
 // Each chat's name as the read says it, by its lane, from the versions it made; one that is only a
 // number is left to the chats' own titles (titleOf, chapters-agents.js), which may say more.
 export const makersOf = (film) => new Map([...(film?.byId.values() ?? [])].flatMap((n) => n.versions).filter((v) => v.lane && v.writer && !onlyNumber(v.writer)).map((v) => [v.lane, v.writer]));
 
+// The version in the film: the one cut0 says is, else the one the owner picked when the scene plays a pick, else the one the
 // film's parts name current; in a part that plays nothing, its plan not built yet; else what plays.
-export const currentOf = (n) => (n?.plays === 'pick' && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
+export const currentOf = (n) => ((n?.told || n?.plays === 'pick') && n.playing ? n.versions.find((v) => v.id === n.playing) : null) ?? n?.versions?.find((v) => v.current) ?? (n?.plays === 'nothing' ? n.versions.findLast((v) => v.state === 'not built') : null) ?? n?.versions?.find((v) => v.id === n.playing) ?? null;
 
 // The film's beats in film order: each scene of a part (or the part itself when it has none), a
 // scene cut0 suggests boundaries in as its would-be parts, one picture each; scenes that play

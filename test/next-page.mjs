@@ -15,12 +15,12 @@ export const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? 
   const cmds = [...document.querySelectorAll('.chapter-fixed .frame-commands .frame-command')];
   const mark = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none') ?? null;
   return { who: t('.chapter-reading .reading-who'), question: t('.chapter-reading .reading-question'), his: t('.chapter-reading .reading-his'), asked: t('.chapter-reading .reading-asked'), said: t('.chapter-reading .reading-said'), more: t('.chapter-reading .reading-context'),
-    answers: [...document.querySelectorAll('.reading-choice')].map((e) => [e.querySelector('.frame-key').textContent, e.querySelector('.reading-answer').textContent].join(' ')),
+    own: t('.reading-choice[data-answer="/"] .reading-answer'), answers: [...document.querySelectorAll('.reading-choice:not([data-answer="/"])')].map((e) => [e.querySelector('.frame-key').textContent, e.querySelector('.reading-answer').textContent].join(' ')),
     cmds: cmds.map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent), ids: cmds.map((c) => c.dataset.command),
-    corner: cmds.find((c) => c.dataset.command === 'next') ? cmds.at(-1).querySelector('.frame-label').textContent : null,
+    corner: cmds.find((c) => c.dataset.command === 'next')?.querySelector('.frame-label').textContent ?? null,
     chosen: main.dataset.chosen, focus: main.dataset.focus, marked: mark?.dataset.key ?? null, part: (main.dataset.parts ?? '').split(' ')[Number(main.dataset.chosen)],
-    words: box(document.querySelector('.chapter-reading')), room: box(document.querySelector('.chapter-chosen')), bar: box(document.querySelector('.chapter-fixed .frame-commands')), cmdBoxes: cmds.map(box), answerBoxes: [...document.querySelectorAll('.reading-choice')].map(box),
-    counts: [...document.querySelectorAll('.chapter-count')].map((e) => [e.dataset.part, e.textContent]), view: document.querySelector('.frame-views')?.dataset.here ?? null,
+    words: box(document.querySelector('.chapter-reading')), room: box(document.querySelector('.film-known')), bar: box(document.querySelector('.chapter-fixed .frame-commands')), cmdBoxes: cmds.map(box), answerBoxes: [...document.querySelectorAll('.reading-choice')].map(box),
+    counts: [...document.querySelectorAll('.card.part')].map((e) => [e.dataset.key.slice(5), e.querySelector('.card-end')?.textContent ?? '']), view: document.querySelector('.frame-views')?.dataset.here ?? null,
     panel: document.querySelector('.chapter-ask')?.dataset.open === '1' ? { mode: document.querySelector('.chapter-ask').dataset.mode, head: t('.ask-head-name'), place: document.querySelector('.chapter-ask-field').placeholder, line: t('.ask-by') } : null,
     only: t('.only') };`;
 
@@ -40,7 +40,7 @@ export async function openPage(chrome, url, { width = 1380, height = 800, shots 
       for (let i = 0; i < ms / 100; i++) { const v = await ev(js).catch(() => null); if (v) return v; await pause(100); }
       throw new Error(`timed out waiting for: ${js}; the page: ${errors.join(' | ')}`);
     },
-    async ready() { await p.wait("return document.querySelectorAll('.chapters .item img').length >= 2 && document.querySelector('.chapter-reading')"); await pause(700); },
+    async ready() { await p.wait("return document.querySelectorAll('.chapters .item img').length >= 2 && document.querySelector('.chapter-fixed .frame-line')"); await pause(700); },
     async key(k, settle = 250) {
       const [key, vk] = KEYS[k] ?? [k, k.toUpperCase().charCodeAt(0)];
       const code = KEYS[k] ? (k === 'Space' ? 'Space' : key) : /\d/.test(k) ? `Digit${k}` : k === '/' ? 'Slash' : `Key${k.toUpperCase()}`;

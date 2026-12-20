@@ -8,7 +8,8 @@
 // arrive (app.js reads them).
 import { h, fill } from './view.js';
 import { frameLine, frameBar, viewsRow, commandButton } from './frame.js';
-import { filmMap, chosenOf, readingOf } from './chapters.js';
+import { chosenOf, readingOf } from './chapters.js';
+import { bandOf } from './film-layout.js';
 import { renderAskPanel } from './chapters-ask.js';
 import { pictureCorner } from './picture.js';
 import { MOVE, calmNow } from './motion.js';
@@ -26,6 +27,9 @@ const several = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // that are there.
 const CLIP = { tall: 0.14, gap: 14, slot: 96, under: 8, label: 18 };
 const NAME = { under: 12, line: 14 };
+// The one place: 16% of the window high, or what a quarter of its width gives a 16 by 9 picture; his other
+// clips under its name.
+const PLACE = { tall: 0.16, wide: 0.25625, under: 112 };
 const MARK_OUT = 6;
 const WORDS_WIDE = 440;
 const PANEL = { w: 400, tall: 176, gap: 16, beside: 48 };
@@ -75,9 +79,9 @@ export function renderFirst(root, st, on, waiting = null) {
   const first = firstOf(f);
   const chosen = f.clips.length ? null : st.chosen;
   const part = { id: 'first', node: { id: 'first', name: chosen?.name ?? 'Your footage', versions: [], children: [], choices: [] }, pic: null };
-  const row = filmMap([part], W, H);
-  const band = row.band;
-  const r = row.items[0];
+  const band = bandOf(W, H);
+  const r = { x: band.left, y: band.top, h: Math.min(PLACE.tall * H, (PLACE.wide * W * 9) / 16) };
+  const vt = r.y + r.h + PLACE.under;
   root.classList.add('chapters');
   root.dataset.first = first.state;
   let top = root.querySelector(':scope > .plane.first');
@@ -125,9 +129,9 @@ export function renderFirst(root, st, on, waiting = null) {
   for (const { c, p } of shown.slice(1)) {
     const w = tall * shapeOf({ c, p });
     if (x + w > band.right + 0.5) break;
-    put(' clip', `clip:${c.id}`, x, row.vt, w, tall, p, library);
+    put(' clip', `clip:${c.id}`, x, vt, w, tall, p, library);
     const words = h('div', { class: 'chapter-count clip-words', text: clipWords(c) });
-    Object.assign(words.style, { left: `${x}px`, top: `${row.vt + tall + CLIP.under}px` });
+    Object.assign(words.style, { left: `${x}px`, top: `${vt + tall + CLIP.under}px` });
     kids.push(words);
     x += Math.max(w, CLIP.slot) + CLIP.gap;
   }

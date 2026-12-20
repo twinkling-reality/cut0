@@ -3,6 +3,8 @@
 // move can be interrupted, none with Reduce motion. The arrows never start one; opening something
 // (play, the Library, the ask) may grow from its source even from a key.
 export const MOVE = {
+  joins: 420, // the film's blue drawn down to a version just put in it
+  open: 260, // the rows under a part as it is opened, and back
   travel: 260, // the brackets to a new choice made with the pointer
   fork: 260, // the fork drawn on to a part chosen with the pointer
   rise: 180, // the versions row coming in under it

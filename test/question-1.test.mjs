@@ -52,12 +52,12 @@ test('a kept shot that is gone is shown, and a rule is asked as a question on th
   await p.wait("return !!document.querySelector('.question .reading-picture img');");
   await pause(300);
   const at = await p.ev(`const b = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, b: r.bottom }; };
-    const i = document.querySelector('.question .reading-picture img'); return { n: document.querySelectorAll('.question .reading-picture').length, pic: b(i.parentNode), own: i.naturalWidth > 0, q: b(document.querySelector('.reading-question')), row: Math.max(...[...document.querySelectorAll('.version-label')].map((e) => e.getBoundingClientRect().bottom)), words: b(document.querySelector('.chapter-chosen')) };`);
+    const i = document.querySelector('.question .reading-picture img'); return { n: document.querySelectorAll('.question .reading-picture').length, pic: b(i.parentNode), own: i.naturalWidth > 0, q: b(document.querySelector('.reading-question')), row: Math.max(...[...document.querySelectorAll('.card.part.open')].map((e) => e.getBoundingClientRect().bottom)), words: b(document.querySelector('.film-known')) };`);
   assert.equal(at.n, 1);
   assert.ok(at.own && at.pic.w > 30 && at.pic.h > 60, `the shot is seen: ${JSON.stringify(at)}`);
   assert.ok(at.pic.b <= at.q.y, 'over the question');
   assert.ok(Math.abs(at.pic.x - at.q.x) < 1, 'on its left edge');
-  assert.ok(at.pic.y >= at.row, 'under the names of the versions');
+  assert.ok(at.pic.y >= at.row, 'under its part');
   assert.deepEqual(p.errors, []);
   await p.close();
 

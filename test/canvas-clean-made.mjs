@@ -179,7 +179,15 @@ async function serveBoard({ story, answers, media = null, title = 'A made-up tri
     // Made-up clips (the chapters' preview), whole, from the same folder.
     if (p.startsWith('/media/fixture/') && media) {
       const f = path.join(media, path.basename(p));
-      if (fs.existsSync(f)) { res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': fs.statSync(f).size }); return res.end(fs.readFileSync(f)); }
+      if (fs.existsSync(f)) {
+        // A piece of it where the page asks for one, as cut0 answers, so that a press can go to a place in it.
+        const all = fs.readFileSync(f);
+        const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+        if (!m) { res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': all.length, 'accept-ranges': 'bytes' }); return res.end(all); }
+        const [from, to] = [Number(m[1]), Math.min(all.length - 1, m[2] ? Number(m[2]) : all.length - 1)];
+        res.writeHead(206, { 'content-type': 'video/mp4', 'content-length': to - from + 1, 'content-range': `bytes ${from}-${to}/${all.length}`, 'accept-ranges': 'bytes' });
+        return res.end(all.subarray(from, to + 1));
+      }
     }
     // A post's pictures: the made-up still its number names.
     if (/^\/media\/post\/p\d+\/\d+\/poster$/.test(p) && media) {

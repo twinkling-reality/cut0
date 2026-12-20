@@ -137,7 +137,7 @@
    grows upward. Top to bottom, each only when there is one: the heading with its place among those
    that wait, his line, who suggests it and when, the rule (the only ink block), what checks it, the
    answers, the field. */
-.techniques .tq-panel { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--page); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.08); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); }
+.techniques .tq-panel { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); }
 @supports (corner-shape: squircle) { .techniques .tq-panel { corner-shape: squircle; border-radius: 22px; } }
 .techniques .tq-panel p { margin: 0; }
 .techniques .tq-panel [hidden] { display: none; }

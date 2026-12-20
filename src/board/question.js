@@ -52,9 +52,10 @@ function picturesRow(asks, still, high) {
 // `inHand`   the answer whose picture he is on, by its words
 // `open`     whether the background is open; `read`, one he only reads: it stands whole, his words named
 // `high`     how high its pictures may be, where its view has less room
+// `own`      what a press on / opens, his own words, as the last row (its view's panel takes them)
 // `busy`     while an answer is on its way none can be pressed; `quiet`, while he types the number keys
 //            are the field's: their caps go pale, the words still take a press
-export function questionBlock(w, { press = null, still = null, inHand = null, open = false, read = false, high = PICTURE, busy = false, quiet = false } = {}) {
+export function questionBlock(w, { press = null, still = null, inHand = null, open = false, read = false, high = PICTURE, own = null, busy = false, quiet = false } = {}) {
   const answers = answersOf(w);
   return h('section', { class: 'question' },
     h('p', { class: 'reading-who', text: w.who }),
@@ -63,7 +64,7 @@ export function questionBlock(w, { press = null, still = null, inHand = null, op
     w.said ? h('p', { class: 'reading-his', text: read ? `You: ${w.said}` : w.said }) : null,
     w.lines.length ? h('ol', { class: 'reading-plan' }, ...w.lines.map((t) => h('li', { text: t }))) : null,
     ...(w.notes ?? []).map((t) => h('p', { class: 'reading-noted', text: t })),
-    answers.length ? answersList(answers, press, { inHand, busy, quiet }) : null,
+    answers.length || own ? answersList([...answers, ...(own ? [{ key: '/', id: 'words', label: own }] : [])], press, { inHand, busy, quiet }) : null,
     w.more ? h('p', { class: `reading-context${read ? ' whole' : ''}${open ? ' open' : ''}`, text: w.more }) : null);
 }
 

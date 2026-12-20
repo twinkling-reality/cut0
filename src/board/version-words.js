@@ -61,3 +61,18 @@ export function measuredWords(row) {
 // What a version does differently: its file's own line, else the way its maker says it takes the part,
 // else what cut0 measures, else why it was made.
 export const doesWords = (v, row) => v.line ?? v.direction ?? measuredWords(row) ?? v.reason ?? null;
+
+// What a version is called on its card: `does`, its maker's words for it, else the words of its own name ("v2 slower"
+// is "Slower"), else what cut0 measures of it; and `number`, small at the end, the rest of its name. With none of
+// these its name alone.
+const NUMBER = /^(?:(?:v|version|cut|take|draft)\s?\d+(?:\.\d+)*[a-z]{0,2}(?![a-z])|\d+$)/i;
+export function calledOf(v, part, row = null) {
+  const own = shortName(v, part);
+  const number = NUMBER.exec(own)?.[0] ?? null;
+  const rest = own.slice(number?.length ?? 0).replace(/^[\s,:\-\u2010-\u2015]+/, '');
+  const named = /\p{L}{2}/u.test(rest) ? rest[0].toUpperCase() + rest.slice(1) : null;
+  const said = v.line ?? v.direction ?? (named ? null : doesWords(v, row));
+  return said ? { does: said, number: number ?? own } : named ? { does: named, number } : { does: own, number: null };
+}
+// Its name at its shortest: its number where it has one.
+export const numberOf = (v, part) => NUMBER.exec(shortName(v, part))?.[0] ?? shortName(v, part);

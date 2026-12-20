@@ -22,11 +22,10 @@ const OF_PART = [
   { id: 'k5', how: 'ask', text: 'Can it end before the rain starts?', time: day(5), part: 'p1' },
 ];
 const OF_FILM = [{ id: 'w4', how: 'words', text: 'Nobody explains the plot.', time: day(4), part: 'film' }, { id: 'w3', how: 'words', text: 'The sea is heard before it is seen.', time: day(3), part: 'film' }];
-const PAGE = `const lines = (e) => [...e.querySelectorAll('.said-before, .said-of, .said-words, .said-more')].map((x) => x.textContent);
-  const open = document.querySelector('.chapter-said');
-  return { facts: Object.fromEntries([...document.querySelectorAll('.chapter-reading .reading-list dd')].filter((e) => !e.closest('.chapter-said')).map((e) => [e.previousElementSibling.textContent, e.matches('.reading-yours') ? lines(e) : e.textContent])),
-    open: open && { name: open.querySelector('.said-name').textContent, lines: lines(open), days: [...open.querySelectorAll('dt')].map((e) => e.textContent), cut: [...open.querySelectorAll('.said-words')].some((e) => e.scrollHeight > e.clientHeight + 1) },
-    esc: [...document.querySelectorAll('.chapter-fixed .frame-command')].filter((e) => e.querySelector('.frame-key').textContent === 'Esc').map((e) => e.querySelector('.frame-label').textContent) };`;
+// What he said as the card of what is known has it: its row, or all of it.
+const PAGE = `const k = document.querySelector('.film-known'); const row = k.querySelector('[data-row="You said"] dd'); const t = (e) => [...e.querySelectorAll('p, button')].map((x) => x.textContent);
+  return { row: row && t(row), all: [...k.querySelectorAll('[data-said]')].map((e) => [e.querySelector('dt').textContent, ...t(e)]), name: k.querySelector('.facts-name').textContent, cut: [...k.querySelectorAll('[data-said] dd')].some((e) => e.scrollHeight > e.clientHeight + 1),
+    inside: k.getBoundingClientRect().bottom <= document.querySelector('.chapter-fixed .frame-commands').getBoundingClientRect().top };`;
 
 test('what he said about a shot is found by its clip and where the two ranges share any of it', () => {
   const at = (id, clip, a, b) => ({ id, text: id, shot: { clip, in_s: a, out_s: b } });
@@ -39,53 +38,30 @@ test('an ask to an agent that names no part is not told as his word on the film'
   assert.deepEqual(saidOfFilm(list, { placed: (x) => x.part }).map((x) => x.id), ['w1']);
 });
 
-test('what he said of a part stands in its facts, three of them and how many more, and what he said of the film with the film', { skip, timeout: 240000 }, async (t) => {
+test('what he said of a part stands with its version in the film, the newest, and all of it one press away', { skip, timeout: 240000 }, async (t) => {
   const chrome = await launchChrome();
   const f = waitingFilm([]);
   f.answers['/api/board/said'] = { project: 'film', said: [...OF_PART, ...OF_FILM] };
   const d = await serveReal(f.story, { answers: f.answers });
   t.after(async () => { await chrome.close(); await d.close(); });
-  const p = await openPage(chrome, d.url, { width: 1380, height: 1000 });
-  await p.ready();
-  let s = await p.ev(PAGE);
-  assert.deepEqual(s.facts['You said'], ['Her laugh, not mine.', 'Who tells the story of the rain?', 'Nobody. We hear the wipers.', 'No music yet.', 'and 2 more'], 'the newest three, an answer under its question');
-  assert.ok(s.facts.Film.includes('You said \u201cNobody explains the plot.\u201d') && s.facts.Film.at(-1) === 'and 1 more', `with the film: ${s.facts.Film}`);
-  assert.equal(s.open, null);
-  await p.press('.reading-yours[data-of="part"] .said-more');
-  s = await p.ev(PAGE);
-  assert.match(s.open.name, /^You said of /);
-  assert.deepEqual(s.open.lines, ['Her laugh, not mine.', 'Who tells the story of the rain?', 'Nobody. We hear the wipers.', 'No music yet.', LONG, 'Can it end before the rain starts?']);
-  assert.deepEqual(s.open.days, ['9 Jan', '8 Jan', '7 Jan', '', '5 Jan']);
-  assert.equal(s.open.cut, false);
-  assert.equal(s.facts['You said'], undefined);
-  assert.deepEqual(s.esc, ['Close']);
-  await p.key('Esc');
-  s = await p.ev(PAGE);
-  assert.equal(s.open, null);
-  assert.equal(s.facts['You said'].length, 5);
-  await p.press('.reading-yours[data-of="film"] .said-more');
-  s = await p.ev(PAGE);
-  assert.deepEqual([s.open.name, s.open.lines], ['You said of the film', OF_FILM.map((x) => x.text)]);
-  await p.key('Right', 900);
-  s = await p.ev(PAGE);
-  assert.deepEqual([s.open, s.facts['You said']], [null, undefined]);
-  assert.deepEqual(p.errors, []);
-});
-
-test('in a low window his words give way before they reach the corner, and say how many are left out', { skip, timeout: 240000 }, async (t) => {
-  const chrome = await launchChrome();
-  const f = waitingFilm([]);
-  f.answers['/api/board/said'] = { project: 'film', said: [...OF_PART, ...OF_FILM] };
-  const d = await serveReal(f.story, { answers: f.answers });
-  t.after(async () => { await chrome.close(); await d.close(); });
-  for (const [width, height] of [[1380, 800], [1100, 700]]) {
+  for (const [width, height] of [[1380, 800], [1180, 700]]) {
     const p = await openPage(chrome, d.url, { width, height });
     await p.ready();
-    const at = await p.ev(`const c = document.querySelector('.chapter-reading').getBoundingClientRect(); const bar = document.querySelector('.chapter-fixed .frame-commands').getBoundingClientRect();
-      const rows = [...document.querySelectorAll('.chapter-reading dd')]; return { foot: Math.max(...rows.map((e) => e.getBoundingClientRect().bottom)), bar: bar.top, more: document.querySelector('.reading-yours[data-of="part"] .said-more')?.textContent ?? null, said: document.querySelectorAll('.reading-yours[data-of="part"] .said-one').length };`);
-    assert.ok(at.foot <= at.bar, `${width}: the facts end at ${at.foot}, the corner starts at ${at.bar}`);
-    assert.ok(at.said >= 1, `${width}: ${at.said}`);
-    assert.equal(at.more, `and ${5 - at.said} more`, `${width}`);
+    await p.press('.card[data-key="part:p1"]', 800);
+    let s = await p.ev(PAGE);
+    assert.deepEqual([s.row, s.all, s.inside], [['Her laugh, not mine.', 'and 4 more'], [], true], `${width}`);
+    await p.press('.film-known .said-more', 500);
+    s = await p.ev(PAGE);
+    assert.match(s.name, /^You said of /);
+    assert.deepEqual(s.all, [['9 Jan', 'Her laugh, not mine.'], ['8 Jan', 'Who tells the story of the rain?', 'Nobody. We hear the wipers.'], ['7 Jan', 'No music yet.'], ['7 Jan', LONG], ['5 Jan', 'Can it end before the rain starts?']], `${width}: an answer under its question`);
+    assert.ok(!s.cut && s.inside, `${width}: whole, and over the commands`);
+    await p.key('Esc', 500);
+    s = await p.ev(PAGE);
+    assert.deepEqual([s.row?.length, s.all], [2, []], `${width}: Escape goes back to what is known`);
+    // The next part has nothing of the first one's.
+    await p.press('.card[data-key="part:p2"]', 800);
+    assert.equal((await p.ev(PAGE)).row, null);
+    assert.deepEqual(p.errors, []);
     await p.close();
   }
 });

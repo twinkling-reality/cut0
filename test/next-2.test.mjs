@@ -19,7 +19,7 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 const SIZES = [[1380, 800], [1180, 700], [1728, 1000]];
 
 // Where everything on the film stands, but the words and the commands: nothing of it may move.
-const PLACES = `return [...document.querySelectorAll('.item, .chapter-name, .version-label, .chapter-mark')].filter((e) => e.offsetParent && e.style.display !== 'none').map((e) => { const r = e.getBoundingClientRect(); return [e.className.replace(/ ?(chosen|waits)/g, ''), e.dataset.key ?? e.dataset.ver ?? e.dataset.part ?? '', Math.round(r.left), Math.round(r.top), Math.round(r.width)].join(' '); });`;
+const PLACES = `return [...document.querySelectorAll('.card, .chapter-mark')].filter((e) => e.offsetParent && e.style.display !== 'none').map((e) => { const r = e.getBoundingClientRect(); return [e.className.replace(/ ?(chosen|waits)/g, ''), e.dataset.key ?? e.dataset.ver ?? e.dataset.part ?? '', Math.round(r.left), Math.round(r.top), Math.round(r.width)].join(' '); });`;
 // Words that are cut though nothing says so, and boxes past the window.
 const CUT = `return [...document.querySelectorAll('.reading-who, .reading-question, .reading-answer, .reading-plan li, .frame-command .frame-label')].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent.slice(0, 60));`;
 
@@ -51,7 +51,7 @@ test('what needs him next: the corner, the way there, one act, the next', { skip
       const { d, p, close } = await film(chrome, n, size);
       const rest = await p.seen();
       assert.equal(rest.chosen, '0', `${at}: it opens on the first part, and goes nowhere by itself`);
-      assert.ok(rest.ids.length <= 4, `${at}: at most four commands at rest`);
+      assert.ok(rest.ids.length <= 2, `${at}: at most two commands at rest`);
       if (!n) {
         assert.equal(rest.corner, null, `${at}: the corner is the ordinary commands`);
         assert.ok(!rest.counts.some(([, x]) => /waiting|confirm/i.test(x)), `${at}: nothing says it waits`);
@@ -60,7 +60,7 @@ test('what needs him next: the corner, the way there, one act, the next', { skip
         await close();
         continue;
       }
-      assert.ok(rest.corner && rest.ids.at(-1) === 'next', `${at}: the corner itself names the next (${rest.cmds})`);
+      assert.ok(rest.corner && rest.ids[0] === 'next' && !rest.ids.includes('escape'), `${at}: the corner itself names the next, and nothing is open to close (${rest.cmds})`);
       let label = rest.corner;
       // All twenty are answered at the first size; at the others seven of them, and the rest gone by.
       const to = size === SIZES[0] ? n : Math.min(n, 7);
@@ -152,7 +152,9 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       const { d, p, close } = await film(chrome, [3], SIZES[0], { change: (f) => { f.posts.push(note); f.answers['/api/board/post/p40'] = () => note; f.answers['/api/board/state'].posts = f.posts; } });
       const rest = await p.seen();
       assert.match(rest.corner, /^Answer /, 'a post that asks nothing is not in the corner');
-      await p.press('.reading-posted button');
+      // What asks nothing is opened by the link its agent gives.
+      await p.ev("location.hash = '#/p/p40';");
+      await p.wait("return document.querySelector('.reading-question')?.textContent === 'What the light does here'");
       assert.equal((await p.seen()).question, 'What the light does here');
       await p.key('/'); await p.type('Use it at the end too.'); await p.key('Return', 700);
       assert.deepEqual(d.acts.at(-1), { op: 'comment', post: 'p40', text: 'Use it at the end too.' });
@@ -171,7 +173,7 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       await p.wait("return document.querySelector('.reading-question')?.textContent === 'Which way into the market?'");
       const s = await p.seen();
       assert.equal(s.part, 'p7');
-      assert.equal(await p.ev('return location.hash'), '', 'and leaves the address clean');
+      assert.equal(await p.ev('return location.hash'), '#/part/p7', 'and the address names the part that is open');
       await close();
     }
     {

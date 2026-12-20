@@ -67,9 +67,14 @@ test('a question asked again opens as the newest, and one he answered with his a
 
 const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null;
   const main = document.querySelector('main');
-  return { film: t('.frame-title'), said: t('.reading-said'), focus: main?.dataset.focus, part: t('.chapter-name.chosen') , only: t('#board .only:not([data-opening])'),
-    rows: Object.fromEntries([...document.querySelectorAll('.chapter-reading dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])),
-    versions: [...document.querySelectorAll('.version-label')].filter((e) => e.offsetParent).map((e) => e.querySelector('.version-label-text').textContent), chosen: document.querySelector('.version-label.chosen .version-label-text')?.textContent ?? null, does: document.querySelector('.version-label.chosen .version-does')?.textContent ?? null,
+  const named = (e) => ([...e.querySelectorAll('.card-end')].at(-1) ?? e.querySelector('.card-does')).textContent;
+  const mark = [...document.querySelectorAll('.chapter-mark')].find((m) => m.style.display !== 'none' && /^vrow:/.test(m.dataset.key ?? ''));
+  const marked = mark ? document.querySelector(\`.card.version[data-key="\${mark.dataset.key}"]\`) : null;
+  return { film: t('.frame-title'), said: t('.reading-said') ?? t('.facts-said') ?? t('.film-says'), focus: main?.dataset.focus, part: t('.card.part.open .card-name'), only: t('#board .only:not([data-opening])'),
+    rows: Object.fromEntries([...document.querySelectorAll('.film-known .facts-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])),
+    // The others under the part, by their own short names; the one in hand, by its card or by what is known of it.
+    versions: [...document.querySelectorAll('.card.version')].map(named), small: t('.facts-small'), does: t('.facts-name'), use: !!document.querySelector('.film-known [data-command="use"]'),
+    chosen: marked ? named(marked) : t('.facts-small')?.replace(/^(In the film now|Newest|Was in the film|Not in the film), /, '').split(', ')[0] ?? null,
     question: t('.reading-question'), who: t('.reading-who'), corner: t('.chapter-fixed .frame-command[data-command="next"] .frame-label'), hash: location.hash, views: document.querySelectorAll('[data-view]').length };`;
 
 test('the page opens on what the address names, the newer one a press away, gone or not', { skip, timeout: 240000 }, async () => {
@@ -94,16 +99,16 @@ test('the page opens on what the address names, the newer one a press away, gone
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(f.d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
     // It goes on by itself: the two it compares, and no others, with what the first does and why.
     const two3 = await until('the comparison', (s) => s.chosen);
-    assert.deepEqual([two3.versions, two3.chosen, two3.focus], [['One', 'Three'], 'One', 'versions']);
+    assert.deepEqual([two3.versions, two3.chosen, two3.focus], [['Three', 'One'], 'One', 'versions'], 'the newest first, as under every part');
     assert.deepEqual([two3.does, two3.rows.Why], ['Opening one does', 'Opening one because']);
-    assert.equal(two3.hash, '', 'and leaves the address clean');
+    assert.match(two3.hash, /^#\/part\/[^/]+$/, 'and the address names the part that is open, no longer what it compared');
     assert.match(two3.said, /^A newer version has come since: Opening four, /);
     assert.equal(two3.corner, 'Look at Opening four');
-    await key('ArrowRight');
+    await key('ArrowLeft');
     assert.equal((await until('the second', (s) => s.chosen === 'Three')).said, null);
     await key('j', 'KeyJ');
     const newest = await until('the newer one', (s) => s.chosen === 'Four');
-    assert.equal(newest.versions.length, 4, 'among all of them');
+    assert.equal(newest.versions.length, 3, 'among all of them');
     assert.notEqual(newest.corner, 'Look at Opening four');
 
     // Signed in with the link of the terminal, in a tab of its own: that one goes on to it too.
@@ -130,7 +135,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     // words are on the one he used.
     await open([one, two, three]);
     await until('the three', (s) => s.chosen === 'One');
-    await key('ArrowRight');
+    await key('ArrowLeft');
     await until('the second of them', (s) => s.chosen === 'Two');
     const held = [];
     tab.on('Fetch.requestPaused', ({ requestId }) => held.push(requestId));
@@ -143,7 +148,7 @@ test('the page opens on what the address names, the newer one a press away, gone
     await key('u', 'KeyU');
     await waitFor(() => f.d.store.listPrecedents({ project: P }).some((p) => p.kind === 'pick' && JSON.stringify(p).includes(`"${two}"`)), { timeoutMs: 15000 });
     await go();
-    await until('the film as it was before, read', (s) => !/✓/.test(s.versions[0]));
+    await until('the film as it was before, read', (s) => !/^In the film now/.test(s.small));
     assert.equal((await ev(SEEN)).chosen, 'Two', 'still the one in his hand');
     await key('v', 'KeyV');
     await waitFor(() => ev('return document.querySelector(".chapter-ask-field")?.offsetParent != null'), { timeoutMs: 15000 });
@@ -152,13 +157,13 @@ test('the page opens on what the address names, the newer one a press away, gone
     await key('Enter');
     await waitFor(() => f.d.store.getBranch(two).verdict, { timeoutMs: 15000 });
     await tab.send('Fetch.disable');
-    const used = await until('it is the first of the row', (s) => /^Two/.test(s.versions[0]));
-    assert.match(used.chosen, /^Two/);
+    const used = await until('it is the one in the film', (s) => /^In the film now, Two/.test(s.small));
+    assert.equal(used.chosen, 'Two');
 
     // The first the address names is in hand, also when another stands before it in the row.
     await open([three, one, two]);
     const inOrder = await until('the first it names', (s) => s.chosen);
-    assert.deepEqual([inOrder.chosen, inOrder.versions.length], ['Three', 3]);
+    assert.deepEqual([inOrder.chosen, inOrder.versions], ['Three', ['Three', 'One']]);
 
     // Picked while its clips are still being read in: his pick, and in the film by itself once they are.
     const movie = (await makeMedia(tmpDir('links-movie'), ['clip30.mp4']))['clip30.mp4'];
@@ -168,10 +173,9 @@ test('the page opens on what the address names, the newer one a press away, gone
       await waitFor(async () => { await f.look(); return f.d.store.getBranch(f.branch(n)).state === 'done'; }, { timeoutMs: 20000 });
     }
     await open([f.branch('evening-v1'), f.branch('evening-v2')]);
-    assert.equal((await until('the two', (s) => s.chosen)).rows.State, 'Not in the film');
-    const named = () => ev("return [...document.querySelectorAll('.chapter-fixed .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + e.querySelector('.frame-label').textContent)");
-    assert.equal((await named())[0], '\u2190\u2192 Versions');
-    const plays = () => ev("const e = document.querySelector('video.chapter-play'); return e && !e.paused ? e.dataset.preview : null");
+    assert.doesNotMatch((await until('the two', (s) => s.chosen)).small, /^In the film/);
+    // An arrow while one plays plays the next at once.
+    const plays = () => ev("const e = document.querySelector('.film-player video'); return e && !e.paused ? e.dataset.preview : null");
     await key(' ', 'Space');
     const first = await waitFor(plays, { timeoutMs: 15000 });
     await key('ArrowRight');
@@ -181,24 +185,23 @@ test('the page opens on what the address names, the newer one a press away, gone
     await waitFor(async () => await plays() === first, { timeoutMs: 15000 });
     // With nothing to go to, it ends what plays.
     await key('ArrowLeft');
-    assert.equal(await ev("return document.querySelector('video.chapter-play')"), null);
+    assert.equal(await ev("return document.querySelector('.film-player video')"), null);
     await key('u', 'KeyU');
-    assert.equal((await until('his pick', (s) => /^Picked/.test(s.rows.State))).rows.State, 'Picked, cannot play in the film yet');
-    assert.doesNotMatch(await ev('return document.querySelector(".chapter-fixed").textContent'), /Use this version/i, 'used already');
+    await until('his pick', (s) => !s.use);
     f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), P, { id: 'a0000000000008810', path: '/made/late/tide.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: true } });
     f.d.store.db.prepare("INSERT INTO jobs (project, ref, kind, status, after, data, created) VALUES (?, '/made/late', 'scan', 'done', '[]', '{}', ?)").run(P, new Date().toISOString());
-    await until('in the film', (s) => s.rows.State === 'In the film');
+    await until('in the film', (s) => /^In the film now, /.test(s.small));
 
     // Made after the page has read the film and before its stream is open: it is there all the same.
     await tab.navigate('about:blank');
     held.length = 0;
     await tab.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/owner/stream', requestStage: 'Request' }] });
     await open([V['Market one']]);
-    assert.equal((await until('the only one of the market', (s) => s.chosen)).versions.length, 1);
+    assert.equal((await until('the only one of the market', (s) => s.chosen)).versions.length, 0);
     await waitFor(() => held.length, { timeoutMs: 15000 });
     await version('Market two', 'Market');
     await go();
-    await until('the one made in between', (s) => s.versions.length === 2);
+    await until('the one made in between', (s) => s.versions.length === 1);
     await tab.send('Fetch.disable');
 
     // Gone: the film, with one line that says so.

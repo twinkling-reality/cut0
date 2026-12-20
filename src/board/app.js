@@ -1,5 +1,6 @@
 // The board: one screen, the film's chapters (chapters.js). It signs in with the link's one-time code
 // or the owner's passkey (the session is a cookie the page never reads), reads the film's story and
+// what the daemon explains of it, draws the whole film as a row of cards, keeps it live from the stream, and
 // sends the owner's acts.
 import { createApi, Refused } from './api.js';
 import { opens, SIGNED_OUT, back, away, reloads, sheet, look, wayIn, signsIn, whyNot } from './live.js';
@@ -10,11 +11,11 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf } from './canvas.js';
-import { renderChapters, filmMap, moveMap, shapeKnown, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf } from './chapters.js';
 import { canChange } from './asking.js';
 import { answersOf } from './question.js';
 import { callChats } from './chat-words.js';
-import { createCamera } from './chapters-camera.js';
+import { filmMap } from './film-layout.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS, CHOOSE } from './chapters-ask.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
@@ -31,7 +32,7 @@ import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { openSetup, setupOpen, closeSetup } from './setup.js';
-import { cornersOf, travel } from './motion.js';
+import { cornersOf, travel, calmNow } from './motion.js';
 
 const root = document.getElementById('board');
 const api = createApi();
@@ -43,7 +44,6 @@ const st = {
   // Previews asked for since the read, by id, until the read catches up.
   made: new Map(),
   row: filmMap([], innerWidth, innerHeight),
-  cam: { x: 0, y: 0, k: 1 },
   // The chapters (chapters.js): the chosen part, the version chosen in it on level 2 (0: the first of
   // its versions), whether a question's whole background is open, what plays, what preview was asked
   // for, whether the part is opened (level 2), whether the agents' list is open, the commands shown.
@@ -62,7 +62,7 @@ const st = {
   against: new Map(),
   // What waits for him (next.js): `thing` the one he went to at a part, `loose` one about no part on the
   // line, `done` his answer standing where it was, `passed` those he went by with J in this walk.
-  chap: { chosen: 0, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
+  chap: { chosen: 0, open: false, keys: false, about: false, older: false, pick: 0, answer: 0, focus: 'film', why: false, play: null, want: null, agents: false, shown: new Set(), thing: null, loose: null, done: null, passed: new Set() },
   // The board's posts in this project by id, the pages cut0 may listen to once he says yes (the
   // stream's waiting state), all that waits in its one order, and what he has answered that the reads
   // do not say yet.
@@ -80,7 +80,7 @@ const st = {
 
 // A part has a picture to come when its preview names one that did not fail.
 const hasPic = (it) => { const p = previewOf(it); return !!p?.id && (p.status !== 'failed' || !!p.still); };
-const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)); rewait(parts); st.row = filmMap(parts, innerWidth, innerHeight, (it) => shapeKnown(st, it)); };
+const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPic, waitingParts(st.film, st.runs)); rewait(parts); st.row = layFilm(st, parts, innerWidth, innerHeight); };
 
 // What waits, from the reads as they stand, on the parts drawn.
 function rewait(parts = st.row.parts ?? []) {
@@ -143,6 +143,7 @@ function draw() {
   }
   root.querySelector(':scope > .plane.first')?.remove();
   renderChapters(root, st, on);
+  keepPlace();
   askStillsSoon();
   askShots();
   askAgainst();
@@ -212,13 +213,14 @@ const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) =
 async function reread() {
   lastRead = Date.now();
   try {
-    const [story, explain, asks, runs, sayings] = await Promise.all([
+    const [story, explain, asks, runs, sayings, learned] = await Promise.all([
       // Without what the film does not show: each version's checks, each part's clips (board-slim.mjs).
       api.read(`/api/board/story?project=${encodeURIComponent(st.project)}&without=checks`),
       api.read(`/api/board/explain?project=${encodeURIComponent(st.project)}&without=clips,alternatives`).catch(() => null),
       api.read(`/api/board/asks?project=${encodeURIComponent(st.project)}`).catch(() => null),
       api.read(`/api/board/runs?project=${encodeURIComponent(st.project)}&limit=100`).catch(() => null),
       api.read(`/api/board/said?project=${encodeURIComponent(st.project)}`).catch(() => null),
+      api.read(`/api/board/learned?project=${encodeURIComponent(st.project)}`).catch(() => null),
       readRule(),
       readMovie(api, st, draw),
     ]);
@@ -226,6 +228,8 @@ async function reread() {
     if (Array.isArray(runs?.runs)) st.runs = runs.runs;
     // What he said, at the part, the shot or the film it is about (said.js).
     if (Array.isArray(sayings?.said)) st.sayings = sayings.said;
+    // What he learned from his notes: a note stands at the version it was said of, and opens there.
+    if (Array.isArray(learned?.entries)) st.learned = learned;
     st.keeps = broke(story?.film) ? await api.read(`/api/board/keeps?project=${encodeURIComponent(st.project)}`).catch(() => null) : null;
     const waiting = st.runs.filter((r) => r.needs === 'plan' && typeof r.run === 'string');
     const plans = await Promise.all(waiting.map((r) => api.read(`/api/board/runs/${encodeURIComponent(r.run)}`).catch(() => null)));
@@ -494,7 +498,7 @@ const stillAsk = (p) => p.ask ?? p.still ?? null;
 function askStillsSoon() { clearTimeout(stillTimer); stillTimer = setTimeout(askStills, REST_MS); }
 function inView() {
   const ch = chosenOf(st);
-  const vrow = versionsRow(st, ch, innerWidth);
+  const vrow = versionsRow(st, ch);
   // The first picture of what he would play, for the shape of the movie.
   const own = ownStill(st, ch, vrow);
   return [...st.row.items.map((r) => previewOf(r.it)), ...vrow.filter((x) => !x.empty).map((x) => previewOf(x.it)), ...(own ? [previewOf(own.it)] : []), ...askedStills(st, ch)];
@@ -612,39 +616,44 @@ const on = {
   },
 };
 
-const camera = createCamera(st, {
-  root,
-  moved: () => moveMap(root, st),
-  rested: () => draw(),
-  choose(key) {
-    if (key.startsWith('vrow:')) {
-      const ch = chosenOf(st);
-      const k = ch ? ch.list.findIndex((v) => `vrow:${v.id}` === key) : -1;
-      if (k < 0) return;
-      if (ch.down && k === ch.pick) { chapterDo('shots'); return; }
-      goTo(inRow(ch, k), true);
-      pointerDraw();
-      return;
-    }
-    const r = st.row.byKey.get(key);
-    if (!r) return;
-    if (r.part !== st.chap.chosen || st.chap.focus !== 'film' || st.chap.loose) {
-      if (r.part !== st.chap.chosen) (st.motion ??= {}).forkAt = performance.now();
-      goTo({ chosen: r.part });
-      pointerDraw();
-    } else draw();
-  },
-});
+// A press on a part opens it, its other versions under it, in the place of one that was open; pressed again
+// it closes, or is in hand again where a version of it was. A press on the ground closes.
+on.part = (i) => {
+  const ch = chosenOf(st);
+  const here = st.chap.open && i === st.chap.chosen && !st.chap.loose;
+  if (here && !(ch?.down && !ch.inRow)) return openPart(false);
+  (st.motion ??= {}).forkAt = here ? null : performance.now();
+  goTo({ chosen: i, open: true, keys: false });
+  pointerDraw(!here);
+};
+on.version = (id) => {
+  const ch = chosenOf(st);
+  const k = ch ? ch.list.findIndex((v) => v.id === id) : -1;
+  if (k < 0) return;
+  // Pressed again, the version in hand opens its shots, as Return does.
+  if (ch.down && k === ch.pick) { chapterDo('shots'); return; }
+  goTo(inRow(ch, k), true);
+  pointerDraw();
+};
+on.ground = () => { if (st.chap.play) { stopChapterPlay(); draw(); } else if (st.chap.about) on.about(); else if (st.ask.on) on.askCancel(); else if (st.chap.open || st.chap.loose) openPart(false); };
+// The older versions of the open part, in their place.
+on.older = () => { st.chap.older = true; pointerDraw(); };
+// What is known of the whole film, behind its name.
+on.about = () => { st.chap.about = !st.chap.about; draw(); };
+// What he learned from a note, opened where it stands among all he learned (techniques.js).
+on.learned = (id) => goView('techniques', `learned:${id}`);
+function openPart(open) {
+  (st.motion ??= {}).forkAt = open ? performance.now() : null;
+  goTo({ open });
+  pointerDraw(true);
+}
 // A choice made with the pointer: drawn as the arrows draw it, then the brackets travel.
-function pointerDraw() {
+function pointerDraw(opened = false) {
   const from = cornersOf(root);
-  (st.motion ??= {}).pointer = true;
-  try { draw(); } finally { st.motion.pointer = false; }
+  Object.assign(st.motion ??= {}, { pointer: true, opened: opened && !calmNow() });
+  try { draw(); } finally { Object.assign(st.motion, { pointer: false, opened: false }); }
   travel(root, from);
 }
-on.panStart = (ev) => camera.panStart(ev);
-on.wheel = (ev) => camera.wheel(ev);
-
 addEventListener('keydown', (ev) => {
   if (st.gone || !st.read) return;
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
@@ -654,24 +663,24 @@ addEventListener('keydown', (ev) => {
   if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.library(); return; }
   // "/" gives the keys to the ask line.
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
-  if (ev.shiftKey && (ev.code === 'Digit1' || ev.key === '!')) { ev.preventDefault(); camera.fit(); return; }
-  if (ev.shiftKey && (ev.code === 'Digit2' || ev.key === '@')) { ev.preventDefault(); camera.toPart(st.chap.chosen); return; }
   // Return on the one place of a film with nothing in it does its act.
   if (ev.key === 'Enter' && firstMinute() && !chosenOf(st)) { ev.preventDefault(); on.first(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', p: 'post', P: 'post', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
 });
 // The chapters are laid out at the window's size, the same part chosen.
-addEventListener('resize', () => { if (!st.read) return; camera.hold(); st.cam = { x: 0, y: 0, k: 1 }; rowOut(); draw(); });
+addEventListener('resize', () => { if (!st.read) return; rowOut(); draw(); });
 // One place of the row he is in: a version, or what a held version's question plays.
 const inRow = (ch, i) => (ch.ofHeld ? { focus: 'answers', pick: st.chap.pick, answer: i } : { focus: 'versions', pick: i });
 // He goes somewhere on the film: what plays ends, and what he had open or had just answered stays
 // behind. `stay`: the same thing in hand (its versions, its pictures).
 function goTo(where, stay = false) {
   stopChapterPlay();
-  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, said: null, saidAt: 0, want: null, done: null, again: null, file: null }, stay ? {} : { thing: null, loose: null, only: null }, where);
+  if (!('open' in where) && ('chosen' in where || 'loose' in where)) where = { open: 'chosen' in where, ...where };
+  st.chap.about = false;
+  Object.assign(st.chap, { pick: 0, answer: 0, focus: 'film', why: false, said: null, want: null, done: null, again: null, file: null }, stay ? {} : { thing: null, loose: null, only: null, older: false }, where);
   st.said = '';
 }
 // The chapters' commands. On the film: Left and Right choose the part before or after; Down goes into
@@ -683,9 +692,10 @@ function chooseChapter(i) {
   const n = st.row.items.length;
   if (!n) return;
   const to = Math.min(n - 1, Math.max(0, i));
-  if (to !== st.chap.chosen || st.chap.loose) goTo({ chosen: to });
+  // At rest the keys go from card to card and open none; once one is open, the next opens in its place.
+  if (!st.chap.open) st.chap.keys = true;
+  if (to !== st.chap.chosen || st.chap.loose) goTo({ chosen: to, open: st.chap.open });
   draw();
-  camera.show(chosenOf(st)?.key);
 }
 function stopChapterPlay() {
   const p = st.chap.play;
@@ -736,10 +746,13 @@ function chapterDo(id) {
   }
   if (id === 'escape') {
     if (st.chap.play) stopChapterPlay();
+    else if (st.chap.about) st.chap.about = false;
+    else if (st.chap.older) st.chap.older = false;
     else if (st.chap.why) st.chap.why = false;
-    else if (st.chap.said) Object.assign(st.chap, { said: null, saidAt: 0 });
+    else if (st.chap.said) st.chap.said = null;
     // From a question he was answering again, back to the answer he gave.
     else if (st.chap.again) st.chap.again = null;
+    else if (st.chap.open || st.chap.loose) { st.chap.keys = true; openPart(false); return; }
     draw();
     return;
   }
@@ -750,8 +763,10 @@ function chapterDo(id) {
   // there comes back with the same part and version in hand. Where it does not, Return on a version
   // whose export has an address downloads it, as a click on its name does.
   if (id === 'shots') {
+    // At rest Return opens the part the keys are on.
+    if (!st.chap.open && ch.part) { openPart(true); return; }
     if (shown.has('shots')) goView('shots', ch.down && !ch.version.now ? { version: ch.version.branch } : { part: ch.part.id });
-    else if (ch.down && !st.ask.on) root.querySelector('.chapter-chosen .reading-download')?.click();
+    else if (ch.down && !st.ask.on) root.querySelector('.film-known a.act')?.click();
     return;
   }
   if (id === 'cancel') { if (shown.has('cancel')) on.askCancel(); return; }
@@ -769,7 +784,8 @@ function chapterDo(id) {
   }
   // Down goes into the chosen part's versions, at the one in the film; Up goes back to the film.
   // From a version that waits, Down goes on to what its question plays, and Up comes back to it.
-  if (id === 'down') { if (shown.has('down')) { goTo(ch.down ? { focus: 'answers', pick: st.chap.pick } : { focus: 'versions' }, true); draw(); } return; }
+  if (id === 'down' && !st.chap.open && ch.part) { openPart(true); return; }
+  if (id === 'down') { if (shown.has('down')) { goTo(ch.down ? { focus: 'answers', pick: st.chap.pick } : { focus: 'versions', pick: ch.row ? 1 : 0 }, true); draw(); } return; }
   if (id === 'up') { if (shown.has('up')) { goTo(ch.ofHeld ? { focus: 'versions', pick: st.chap.pick } : ofVersion(st.chap.thing) ? { thing: null, only: null } : { only: null }, true); draw(); } return; }
   if (id === 'play') { if (shown.has('play')) playChapter(); return; }
   // After a pick the version is the one in the film, the first of the list, and still in hand (keepInHand).
@@ -778,7 +794,7 @@ function chapterDo(id) {
   if (id === 'next') { goNext(); return; }
   if (id === 'words') { if (shown.has('words')) on.askOpen(); return; }
   // All he said of what is in hand, or of the film, beside the facts; pressed again, closed.
-  if (id === 'said' || id === 'film-said') { const of = id === 'said' ? 'part' : 'film'; Object.assign(st.chap, { said: st.chap.said === of ? null : of, saidAt: 0 }); draw(); return; }
+  if (id === 'said') { st.chap.said = st.chap.said ? null : 'part'; draw(); return; }
   // The newest thing an agent put on the board at this part, read here; or the one he pressed what he answered of.
   const post = /^post:(p\d+)$/.exec(id)?.[1] ?? null;
   if (post) { if (st.posts.has(post)) goThing(id, post); return; }
@@ -877,7 +893,6 @@ function toVersions(scene, ids) {
   if (k < 0) { if (i >= 0) goTo({ chosen: i }); draw(); return goView('shots', ids[0]); }
   st.chap.pick = k;
   draw();
-  camera.show(`part:${scene}`);
 }
 function seeThing({ key = null, kind = null, id = null, scene = null }) {
   const waits = key ?? ['question', 'hold', 'post', 'change', 'rule'].map((k) => `${k}:${id}`).find((k) => kind !== 'version' && st.waiting.some((y) => y.key === k));
@@ -914,7 +929,6 @@ function goThing(key, post = null, pointer = false) {
   if (ch?.below?.length) st.chap.focus = 'answers';
   else if (x?.kind === 'question' && ch?.list[0]?.asked) st.chap.focus = 'versions';
   if (pointer) pointerDraw(); else draw();
-  camera.show(`part:${at}`);
   // Its pictures' addresses run out: a post is read again as he comes to it.
   if (post) readPost(post);
 }
@@ -931,9 +945,8 @@ async function goFile(id) {
   goTo(i >= 0 ? { chosen: i, focus: 'versions' } : {});
   const k = i >= 0 ? chosenOf(st).list.findIndex(has) : -1;
   Object.assign(st.chap, k >= 0 ? { pick: k } : { focus: 'film' });
-  if (chosenOf(st)?.version?.file?.id !== id || k < 0) st.chap.file = file;
+  if (chosenOf(st)?.version?.file?.id !== id || k < 0) Object.assign(st.chap, { file, about: true });
   draw();
-  camera.show(chosenOf(st)?.key);
 }
 addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== 'j') return;
@@ -1273,6 +1286,7 @@ function typedBack() {
 const clean = () => history.replaceState(null, '', location.pathname + location.search);
 async function bootBoard() {
   await openFilm();
+  openNamed();
   if (linked.ids) clean();
   // An address an agent gave (linked.js) opens on what it names.
   if (linked.ids) {
@@ -1291,6 +1305,31 @@ async function bootBoard() {
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
   for (const name of ['library', 'breakdown', 'review', 'techniques', 'agents-view', 'settings', 'shots']) sheet(name);
 }
+// The part that is open stands in the address (#/part/<its id>), so that the page opened again, or the address
+// sent on, opens it too. `openAt`: the one the address named, till the film is read.
+const partIn = (hash) => { try { return decodeURIComponent(/^#\/part\/(.+)$/.exec(hash ?? '')?.[1] ?? '') || null; } catch { return null; } };
+let openAt = partIn(location.hash);
+function keepPlace() {
+  if (openAt || (location.hash && !partIn(location.hash))) return;
+  const id = st.chap.open ? st.row.parts[st.chap.chosen]?.id : null;
+  const hash = id ? `#/part/${encodeURIComponent(id)}` : '';
+  if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash);
+}
+function openNamed() {
+  const i = openAt ? (st.row.parts ?? []).findIndex((p) => p.id === openAt) : -1;
+  openAt = null;
+  if (i >= 0) { goTo({ chosen: i, open: true }); draw(); }
+}
+// When he last looked at this film, kept in this browser: a version made since then is New. It is the moment
+// the page went out of sight.
+const SEEN = 'cut0.seen';
+const seenAll = () => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? {}; } catch { return {}; } };
+addEventListener('visibilitychange', () => {
+  if (!st.project) return;
+  if (document.visibilityState === 'hidden') { try { localStorage.setItem(SEEN, JSON.stringify({ ...seenAll(), [st.project]: Date.now() })); } catch { /* nothing is New then */ } return; }
+  st.seen = seenAll()[st.project] ?? null;
+  if (st.read && !Object.values(VIEWS).some((v) => v.isOpen())) draw();
+});
 // The film on the screen: the one named (made here a moment ago), else the one that opens by itself.
 async function openFilm(made = null) {
   const state = await api.read('/api/board/state');
@@ -1305,6 +1344,7 @@ async function openFilm(made = null) {
   const holds = (p) => Object.values(p?.assets ?? {}).some((n) => n > 0);
   const newest = (a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''));
   st.project = list.find((p) => p.id === asked)?.id ?? [...list.filter(holds)].sort(newest)[0]?.id ?? list[0]?.id ?? null;
+  st.seen = st.project ? seenAll()[st.project] ?? null : null;
   // The film's name: its project's title in the state read (the story read gives only its id).
   st.title = String(list.find((p) => p.id === st.project)?.title ?? '').trim() || st.project;
   st.route = list.find((p) => p.id === st.project)?.settings?.['run.route'] ?? null;

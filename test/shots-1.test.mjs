@@ -264,7 +264,7 @@ test('the storyboard of a version: its shots in Review\'s grid, its movie, what 
       await pause(300);
       const faces = shots['version=market-b'];
       const holes = await p.ev("return [...document.querySelectorAll('.sv-tile')].filter((e) => !e.querySelector('img')).map((e) => { const pic = e.querySelector('.sv-pic'); return { i: Number(e.dataset.i), empty: pic.classList.contains('empty'), still: pic.dataset.still, fill: getComputedStyle(pic).backgroundColor, at: e.querySelector('.sv-tile-at').textContent }; });");
-      assert.deepEqual(holes, [1, 6].map((i) => ({ i, empty: true, still: 'none', fill: 'rgb(240, 241, 241)', at: tenth(faces[i].film_in_s) })), `${size}: the shots with no clip are the empty picture, their time under each`);
+      assert.deepEqual(holes, [1, 6].map((i) => ({ i, empty: true, still: 'none', fill: 'rgb(234, 235, 235)', at: tenth(faces[i].film_in_s) })), `${size}: the shots with no clip are the empty picture, their time under each`);
       await p.key('right');
       await p.key('right');
       assert.deepEqual(await p.ev("const l = document.querySelector('.sv-large'); return [getComputedStyle(l).display, l.classList.contains('empty'), !!l.querySelector('img, video')];"), ['block', true, false], `${size}: in hand, the empty picture large`);

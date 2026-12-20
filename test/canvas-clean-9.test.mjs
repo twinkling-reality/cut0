@@ -19,8 +19,8 @@ import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SHOTS = process.env.CUT0_CLEAN_SHOTS ?? null;
-const KEYS = { L: ['ArrowLeft', 'ArrowLeft', 37], R: ['ArrowRight', 'ArrowRight', 39], U: ['ArrowUp', 'ArrowUp', 38], X: ['Escape', 'Escape', 27], '/': ['/', 'Slash', 191], 1: ['1', 'Digit1', 49] };
-const SIZES = [[1100, 700], [1380, 800]];
+const KEYS = { L: ['ArrowLeft', 'ArrowLeft', 37], R: ['ArrowRight', 'ArrowRight', 39], U: ['ArrowUp', 'ArrowUp', 38], X: ['Escape', 'Escape', 27], E: ['Enter', 'Enter', 13], '/': ['/', 'Slash', 191], 1: ['1', 'Digit1', 49] };
+const SIZES = [[1180, 700], [1380, 800]];
 const LANE = 'claude-code:5e1f0a2c.a7d39b11';
 
 async function open(chrome, url, { width, height }) {
@@ -52,6 +52,7 @@ async function open(chrome, url, { width, height }) {
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
   const choose = async (i) => {
+    if (!(await ev("return !!document.querySelector('.card.part.open');"))) await key('E', 700);
     const now = Number(await ev("return document.querySelector('main').dataset.chosen ?? 0;"));
     for (let k = 0; k < Math.abs(i - now); k++) await key(i > now ? 'R' : 'L', 120);
     await wait(`return document.querySelector('main').dataset.chosen === '${i}' && document.querySelector('main').dataset.focus === 'film' && !document.getAnimations().length`);

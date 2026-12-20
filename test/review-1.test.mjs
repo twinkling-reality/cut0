@@ -596,7 +596,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       const bareBox = async (why) => {
         const e = await p.wait(emptyJs);
         sameBox(e.box, libWide.large, `${size}: the empty place in the Library's box (${why})`);
-        assert.equal(e.fill, 'rgb(240, 241, 241)', `${size}: in the tone of a picture not there (${why})`);
+        assert.equal(e.fill, 'rgb(234, 235, 235)', `${size}: in the tone of a picture not there (${why})`);
         near(e.words.y, e.box.y + e.box.h + 24, `${size}: the words 24 under it (${why})`);
       };
       await p.key('right');
@@ -790,8 +790,8 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       await s.wait("return document.querySelector('.rv-large.empty[data-still=waiting]') && document.querySelectorAll('.rv-pic.empty[data-still=waiting]').length === 2");
       const waiting = await s.ev(`${rectJs} return { box: rect('.rv-large'), fill: getComputedStyle(document.querySelector('.rv-large')).backgroundColor, row: rect('.rv-pic'), rowFill: getComputedStyle(document.querySelector('.rv-pic')).backgroundColor };`);
       sameBox(waiting.box, libWide.large, `${size}: a picture on its way holds the Library's box`);
-      assert.equal(waiting.fill, 'rgb(240, 241, 241)', `${size}: in the tone of a picture not there yet`);
-      assert.deepEqual([waiting.row.w, waiting.row.h, waiting.rowFill], [64, 36, 'rgb(240, 241, 241)'], `${size}: a row's picture on its way holds a wide one's room, in the same tone`);
+      assert.equal(waiting.fill, 'rgb(234, 235, 235)', `${size}: in the tone of a picture not there yet`);
+      assert.deepEqual([waiting.row.w, waiting.row.h, waiting.rowFill], [64, 36, 'rgb(234, 235, 235)'], `${size}: a row's picture on its way holds a wide one's room, in the same tone`);
       await s.shot(`${sz}-16-picture-on-its-way`);
       await s.wait(picJs);
       await rowsReady(s);

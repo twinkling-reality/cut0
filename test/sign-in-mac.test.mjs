@@ -263,11 +263,12 @@ test('on the page: one press, the number of the window, and on to the address it
 
   // Signed out in this browser while the film is on the page: the top line says it and has the way back in.
   await p.tab.navigate(`${f.d.origin}/`);
-  await p.wait("return document.querySelector('#board .chapter-name')");
+  await p.wait("return document.querySelector('#board .card.part')");
   const top = () => p.ev("return [...document.querySelectorAll('.frame-said')].at(-1)?.textContent ?? null");
   mac.quiet();
   await p.ev("await fetch('/api/session/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); dispatchEvent(new Event('focus'));");
   await p.ev("await fetch('/api/board/state').catch(() => null);");
+  await p.key('Return', 700);
   await p.key('/', 600);
   await p.type('Keep the quiet one');
   await p.key('Return', 600);
@@ -297,7 +298,7 @@ test('a page that opens while cut0 is not there, or is slow, says that and goes 
   // Never here before: how it was started is not known.
   assert.deepEqual(await p.wait(PAGE), { title: 'cut0 is not running', line: 'Open the cut0 app, or start it where you started it before.', button: null, more: null, copy: null });
   await p.ev('window.there = true');
-  await p.wait("return document.querySelector('#board .chapter-name')");
+  await p.wait("return document.querySelector('#board .card.part')");
   // Here before: the line that starts this one, whole. It names the port, the data folder and the keys.
   await p.wait("return localStorage.getItem('cut0.started')");
   const again = { title: 'cut0 is not running', line: 'Run this in Terminal and this page goes on by itself.', button: 'Copy', more: null };
