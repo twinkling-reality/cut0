@@ -12,6 +12,7 @@ import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
 import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
+import { finerFacesHere } from './faces.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
@@ -58,7 +59,9 @@ export function createMediaHandlers(ctx) {
       if (siglipLooks(defaultSiglipModelsDir(dataDir))) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [seen] });
     }
     if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, 'vision.faces') === true) {
-      store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id, first] });
+      const faces = store.enqueueJob({ project, ref, kind: 'faces', after: [proxyJob.id, first] }).id;
+      // Who is who is told by the finer reader, where its model is here.
+      if (finerFacesHere(dataDir)) store.enqueueJob({ project, ref, kind: 'faces-reid', after: [faces] });
     }
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
     if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxyJob.id] });

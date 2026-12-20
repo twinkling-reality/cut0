@@ -56,7 +56,7 @@ function buildPeopleMomentsSnapshot(store, project, reader) {
   const clusters = faceRes.enabled ? (faceRes.clusters ?? []) : [];
   const meCluster = clusters.find((c) => c.is_me) ?? null;
   const meKey = meCluster?.person_key ?? (meSetting || null);
-  const knownGroupKeys = new Set(clusters.filter((c) => c.recurring || c.is_me).map((c) => c.person_key));
+  const knownGroupKeys = new Set(clusters.filter((c) => (c.recurring && !c.passing) || c.is_me).map((c) => c.person_key));
 
   // Index cluster appearances by asset for O(1) lookup per moment (never storing private names!).
   const appsByAsset = new Map();

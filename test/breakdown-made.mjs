@@ -512,7 +512,7 @@ export async function serveBreakdown(presence, clipList = madeClips()) {
       if (twin) return json({ error: 'refused', problems: [{ field: 'same', fix: 'made up' }], line: 'made up' }, 409);
       for (const op of ops) if (op.op === 'name_person') { p.who_is = (p.who_is ?? []).filter((id) => id !== op.person); if (p.names_open) p.names_open = p.names_open.filter((x) => x !== op.name); }
       for (const op of ops) if (op.op === 'name_person' && !op.later) {
-        for (const side of [p.film, p.unused, ...p.parts]) for (const x of side.people) if (x.id === op.person) Object.assign(x, { name: op.name, named: !!op.name, label: op.name ?? x.id });
+        for (const side of [p.film, p.unused, ...p.parts]) for (const x of side.people) if (x.id === op.person) { Object.assign(x, { name: op.name, named: !!op.name, label: op.name ?? x.id }); if (op.name) delete x.passing; }
         p.named_people = p.named_people.filter((x) => x.person !== op.person).concat(op.name ? [{ person: op.person, name: op.name, class: 'P' }] : []);
       }
       return json({ challenge: 'made-up', events: [] });

@@ -174,6 +174,8 @@ export function createIngest({
       if (m) log(`queued the file details of ${m} files ingested before, behind all other work`);
       const fp = backfills.backfillPrints();
       if (fp) log(`queued the frame prints of ${fp} files ingested before`);
+      const ff = backfills.backfillFinerFaces();
+      if (ff) log(`queued ${ff} files ingested before for the finer look at who is in them`);
       const co = backfills.backfillCopies();
       if (co) log(`queued a look at ${co} videos ingested before: whether each is another file of one that is here`);
       const pi = backfills.backfillPictures();

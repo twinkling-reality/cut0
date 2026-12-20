@@ -38,7 +38,7 @@ test('in groups that hold two people, half and half or a few, no clip said to be
       for (const few of [a.length, Math.ceil(a.length / 5)]) {
         const mixed = [...a, ...b.slice(0, few)];
         for (const known of mixed.filter((t) => t.items.length >= 3).slice(0, 4)) {
-          const sure = sureTracks(mixed, others, rules.threshold, [known]);
+          const sure = sureTracks(mixed, others, rules.sure, [known]);
           for (const t of mixed) {
             if (t === known) continue;
             const same = most(t.items) === most(known.items);

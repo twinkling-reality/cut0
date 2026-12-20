@@ -7,6 +7,11 @@ import { extractorActor } from '../../store.mjs';
 import { round6 } from '../../records.mjs';
 import { HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE } from '../common.mjs';
 
+// The finer face reader's files, as the owner puts them in the data folder (cut0 doctor says which).
+export const finerFacesDir = (dataDir) => path.join(dataDir, 'models', 'auraface-v1');
+export const finerFacesHere = (dataDir) => !!dataDir && ['glintr100.onnx', 'scrfd_10g_bnkps.onnx'].every((f) => fs.existsSync(path.join(finerFacesDir(dataDir), f)));
+export const NO_FINER_FACES = 'no AuraFace v1 models in the data folder';
+
 export function createFaceHandlers(ctx) {
   const { store, extractor, dataDir, actor, progress, sourceFile } = ctx;
   let reidMeta = null;
@@ -50,10 +55,8 @@ export function createFaceHandlers(ctx) {
     if (store.settingOf(job.project, 'vision.faces') !== true) {
       return { status: 'skipped', note: 'vision.faces is off for this project' };
     }
-    const modelsDir = path.join(dataDir, 'models', 'auraface-v1');
-    if (!fs.existsSync(path.join(modelsDir, 'glintr100.onnx'))) {
-      return { status: 'skipped', note: 'no AuraFace v1 models in the data folder: cut0 doctor says which files go where' };
-    }
+    const modelsDir = finerFacesDir(dataDir);
+    if (!finerFacesHere(dataDir)) return { status: 'skipped', note: `${NO_FINER_FACES}: cut0 doctor says which files go where` };
     const asset = store.getAsset(job.ref);
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;

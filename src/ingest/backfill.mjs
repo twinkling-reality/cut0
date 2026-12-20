@@ -7,6 +7,7 @@ import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../visual-search.mjs';
 import { META_READER, META_TYPES, NO_PICTURE_MODEL } from './common.mjs';
+import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
 
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
 export const HANDLED = [
@@ -197,6 +198,33 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     return n;
   }
 
+  // Who is who is told by the finer face reader, and clips it has not read show nobody: those that came in
+  // before cut0 asked for it by itself, or before its model was here, or that were looked at while it was not, the
+  // newest first, once. project: one, or all where faces are looked for.
+  function backfillFinerFaces(only = null) {
+    if (!finerFacesHere(dataDir)) return 0;
+    const rows = store.db.prepare(`SELECT p.project, p.asset, max(p.event) AS came FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type IN ('video', 'image') AND (?1 IS NULL OR p.project = ?1)
+      AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'vision.faces_reid')
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'faces-reid' AND j.ref = p.asset AND j.project = p.project
+        AND NOT (j.status = 'skipped' AND coalesce(j.note, '') LIKE ?2))
+      GROUP BY p.project, p.asset ORDER BY came DESC`).all(only, `${NO_FINER_FACES}%`);
+    const seen = new Map();
+    const here = rows.filter((r) => {
+      if (store.settingOf(r.project, 'vision.faces') !== true) return false;
+      const file = localFile(r.project, r.asset, seen);
+      return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true;
+    });
+    store.atomic(() => {
+      for (const r of here) {
+        const before = ['proxy', 'vision', 'faces'].map((kind) => store.jobFor(kind, r.asset, r.project)?.id);
+        store.enqueueJob({ project: r.project, ref: r.asset, kind: 'faces-reid', after: before, later: true });
+        ctx.waitForSource?.(r.project, r.asset, 'faces-reid');
+      }
+    });
+    return here.length;
+  }
+
   function backfillFaces(project) {
     if (store.settingOf(project, 'vision.faces') !== true) return 0;
     const rows = store.db.prepare(`SELECT DISTINCT p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
@@ -211,7 +239,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       n++;
     }
     for (const r of rows) ctx.waitForSource?.(project, r.asset, 'faces');
-    if (n) wakeAll();
+    if (backfillFinerFaces(project) || n) wakeAll();
     return n;
   }
 
@@ -393,6 +421,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     takeUpUnknown,
     takeUpLate,
     backfillFaces,
+    backfillFinerFaces,
     retryFailed,
     reanalyseLayer,
   };

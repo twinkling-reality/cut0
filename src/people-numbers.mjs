@@ -101,20 +101,22 @@ export function numbersKept(store, project) {
 export const facesThen = (kept, asset, number, { event, from_s, to_s }) => kept.then(asset, event).filter((f) => f[0] === number).map((f) => faceOf(asset, f)).filter((f) => f.t >= from_s - SAME_FACE_S && f.t <= to_s + SAME_FACE_S);
 
 // The numbers of the groups as they are now. groups: [{ tracks, sure: Set of those cut0 is sure of, number }],
+// those seen most first; number is what a group has where nothing is kept yet. rest: stretches of somebody that are
+// nobody's: a number they have is out of sight, and theirs again when they are found to be somebody. Gives { numbers: one for each
 // group, now: Map of a number somebody else goes by now to theirs, add: what is to be kept, or null }.
-export function numberGroups(groups, was, canonical) {
+export function numberGroups(groups, was, canonical, rest = []) {
   const of = new Map(groups.flatMap((g, i) => g.tracks.map((t) => [t, i])));
   const faces = new Map(); // of each stretch, the kept faces that are in it
   const free = new Map(); // of each clip, the kept faces that are in none: held back, or not found by this reader
   const before = new Map(); // of each clip, the files of it that stood for it before
   if (was) {
-    const find = trackFinder([...of.keys()], canonical);
+    const find = trackFinder([...of.keys(), ...rest], canonical);
     for (const [asset, list] of was.clips) {
       const clip = canonical(asset);
       if (clip !== asset) before.set(clip, [...(before.get(clip) ?? []), asset]);
       for (const f of list) {
         const t = find(faceOf(asset, f));
-        const [into, key] = t ? [faces, t] : [free, clip];
+        const [into, key] = of.has(t) ? [faces, t] : [free, clip];
         if (!into.has(key)) into.set(key, []);
         into.get(key).push(f);
       }

@@ -53,6 +53,7 @@ import { fileLinks, found, keptTurn } from './newest.mjs';
 import { toldApart } from './board/clip-name.js';
 import { likeOf } from './held-copies.mjs';
 import { underHold } from './holds.mjs';
+import { dayOfClip } from './footage/common.mjs';
 import { peopleOf } from './people.mjs';
 import { rowsByRun } from './clips-out.mjs';
 
@@ -93,7 +94,6 @@ function activityQuery(q) {
 
 const FACETS = ['day', 'device', 'place', 'kind', 'held', 'used', 'film', 'sequence', 'has', 'folder', 'tag', 'seen', 'person', 'camera_motion', 'framing'];
 const SOURCES = new Set(['files', 'library', 'all']);
-const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
 // A place to a cell of a tenth of a degree (about 11 km), the facet's value.
 const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `${p.lat.toFixed(1)},${p.lon.toFixed(1)}` : null);
 // The clip another is held for looking like, by what the owner sees it called.
@@ -345,7 +345,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         return [{
           asset: a, library, file: fileId, name,
           label: labelInfo.label, label_source: labelInfo.label_source, label_parts: labelInfo.label_parts, file_name: labelInfo.file_name, owner_label: labelInfo.owner_label,
-          day: d.taken?.day ?? dayOf(d.taken?.time) ?? dayOf(a.taken) ?? dayOf(a.created), device,
+          day: dayOfClip(d.taken, a), device,
           place: d.place ?? null, cell: cellOf(d.place), kind: a.type, held: hold === true ? 'held' : Array.isArray(hold) && hold.length ? 'partly' : 'open', like: hold ? likeOf(store, a.id) : null,
           used: u.n ? 'used' : 'unused', uses: u.n, sequences: u.sequences, has: (names.get(a.id) ?? []).filter((n) => !away || n === 'meta.taken'), away,
           film: filmUse, filmState: filmUse ? 'in' : 'out',

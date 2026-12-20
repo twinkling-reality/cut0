@@ -275,8 +275,10 @@ export function checkOutsideGroupFace({ store, project, reader, preloaded, media
   if (visionFacesOn) {
     const clusters = preloaded ? preloaded.faceClusters : peopleOf(store, project).seenBy(reader);
     if (clusters.length) {
-      const recurring = clusters.filter((c) => c.asset_count >= 2);
-      const outliers = clusters.filter((c) => c.asset_count === 1);
+      // Who is only seen in passing (people.mjs), or in a film of few clips, who is in one alone.
+      const told = clusters.some((c) => c.passing);
+      const recurring = clusters.filter((c) => (told ? !c.passing : c.asset_count >= 2));
+      const outliers = clusters.filter((c) => (told ? c.passing : c.asset_count === 1));
       if (recurring.length >= 1 && outliers.length >= 1) {
         const seenOutlierOnClip = new Set();
         for (const it of mediaActive) {

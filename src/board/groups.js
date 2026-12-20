@@ -9,6 +9,7 @@
 //     head:     a pale line over the rows when open
 //     fold:     past this many rows, the rest folded behind one "and N more" row, unless unfolded
 //               or the chosen row or the keys are past the fold
+//     more:     { text, count }, what that row says instead where the rest has a name of its own
 //     extra:    elements after the rows when open
 //   loose:    rows under no heading, above the first section
 //   open:     the open section's key (or null)
@@ -95,7 +96,7 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
     const past = (k) => rows.findIndex((r) => r.key === k) >= s.fold;
     const shown = s.fold == null || s.unfolded || rows.length <= s.fold || [...chosen].some(past) || past(data.cur) ? rows.length : s.fold;
     kids.push(...rows.slice(0, shown).flatMap((r) => [...(r.over ? [h('p', { class: 'grp-over', text: r.over })] : []), row(r)]));
-    if (rows.length > shown) kids.push(h('button', { class: 'grp-row grp-more hover-band', type: 'button', 'data-more': s.key, onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ unfold: s.key }) }, h('span', { class: 'grp-text', text: `and ${rows.length - shown} more` })));
+    if (rows.length > shown) kids.push(h('button', { class: 'grp-row grp-more hover-band', type: 'button', 'data-more': s.key, onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ unfold: s.key }) }, h('span', { class: 'grp-text', text: s.more?.text ?? `and ${rows.length - shown} more` }), s.more ? tail(s.more) : null));
     kids.push(...(s.extra ?? []));
   }
   return h('nav', { class: 'grp-list', 'aria-label': label }, ...kids);

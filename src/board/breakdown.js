@@ -89,6 +89,8 @@ const shapeOf = (x) => (shaped(x) ? x[0] / x[1] : 16 / 9);
 const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not used' }];
 const KINDS = [
   { kind: 'people', title: 'People', many: 'people' },
+  // Who is seen, and does not come back (people.mjs): a list where there is anybody in it.
+  { list: 'passing', kind: 'people', title: 'Seen in passing', many: 'people' },
   { kind: 'objects', title: 'Things', many: 'things' },
   { kind: 'places', title: 'Places', many: 'places' },
 ];
@@ -241,12 +243,12 @@ const nameOf = (kind, item) => (kind === 'people' ? whoIs(item) ?? null : item.l
 // read. After the film's places, its songs in film order, when the daemon names any.
 function listsOf() {
   if (!B.sum) return [];
-  const lists = SIDES.flatMap(({ side }) => KINDS.map((k) => {
-    const key = `${side}:${k.kind}`;
+  const lists = SIDES.flatMap(({ side }) => KINDS.filter((k) => !k.list || B.sum.counts?.[`${side}:${k.list}`]).map((k) => {
+    const key = `${side}:${k.list ?? k.kind}`;
     const read = B.known.get(key);
     return { key, side, kind: k.kind, title: k.title, many: k.many, count: Number(B.sum.counts?.[key]) || 0, items: read?.items ?? [], pictures: read?.pictured === true, names: read?.names ?? [] };
   }));
-  if (B.songs?.length) lists.splice(KINDS.length, 0, { key: 'film:songs', side: 'film', kind: 'songs', title: 'Songs', many: 'songs', count: B.songs.length, items: B.songs, pictures: false, names: [] });
+  if (B.songs?.length) lists.splice(lists.filter((x) => x.side === 'film').length, 0, { key: 'film:songs', side: 'film', kind: 'songs', title: 'Songs', many: 'songs', count: B.songs.length, items: B.songs, pictures: false, names: [] });
   return lists;
 }
 // One's time as its picture or its line says it: none when it is not known (a place only the
@@ -395,6 +397,8 @@ function draw() {
   B.lists = B.reading ? [] : listsOf();
   const list = B.lists.find((x) => x.key === B.open) ?? null;
   B.list = list;
+  // The one he was in is gone, as the last of those in passing got a name: the people.
+  if (!list && B.lists.length && B.open.endsWith(':passing')) openList(B.open.replace('passing', 'people'));
   if (list) {
     B.chosen = clamp(B.chosen, 0, Math.max(0, list.items.length - 1));
     // Pictures when a member has one. Under them a line for the names only when one has a name
@@ -419,7 +423,7 @@ function draw() {
 // one he opened.
 function groupsData() {
   const sections = SIDES.map(({ side, title }) => ({ key: side, heading: title, lists: B.lists.filter((x) => x.side === side) })).filter((x) => x.lists.length)
-    .map(({ key, heading, lists }) => ({ key, heading, count: lists.reduce((n, l) => n + l.count, 0), rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
+    .map(({ key, heading, lists }) => ({ key, heading, head: B.sum?.to_read ?? null, count: lists.reduce((n, l) => n + l.count, 0), rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
   return { sections, open: B.side === undefined ? B.list?.side ?? null : B.side, chosen: B.list?.key ?? null };
 }
 function pressGroups(next) {
@@ -635,7 +639,8 @@ function drawChosen(lay, H) {
     // How much is in the film; one not in the film says nothing here (the list it stands in says it).
     if (inFilm) row('film', 'In the film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
     // A place's clips are those the places read puts there, when it has any.
-    row('clips', 'Seen in', plural(item.clips, 'clip'));
+    // Of a person only the clips that are surely theirs, unless there is none.
+    row('clips', 'Seen in', item.clips || !item.likely_clips ? plural(item.clips, 'clip') : `${plural(item.likely_clips, 'clip')}, likely`);
     if (fromOf(item.placed)) row('from', 'From', fromOf(item.placed));
     if (item.unused) row('unused', 'Not used', span(item.unused));
     // How often they are spoken of in what the film plays.
@@ -773,7 +778,7 @@ function putOff() {
   if (p?.who_is) say({ op: 'name_person', person: p.id, ...(p.face ? { face: p.face } : {}), later: true });
 }
 // The moment in hand shows somebody else than the chosen person, who is seen in other clips too.
-const elsewhere = (p) => p.clips > 1 || !!p.unused;
+const elsewhere = (p) => p.clips + (p.likely_clips ?? 0) > 1 || !!p.unused;
 function partMoment() {
   const p = chosenPerson();
   const at = p && B.moment >= 0 ? momentsOf(p)?.list[B.moment] : null;

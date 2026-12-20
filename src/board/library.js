@@ -31,6 +31,8 @@ const COLS = 5;
 const CELL_LEAST = 64;
 const GAP = 12;
 const ROWS_IN_GROUP = 6;
+// The people who come back all stand there up to so many of them; who is only seen in passing is behind one row.
+const PEOPLE_IN_GROUP = 12;
 const STILLS_ASKED = 24;
 // The boxes that show stills, in the order their stills are asked for: the large picture, the clips
 // or the results in view, the chosen clip's moments, the faces.
@@ -266,6 +268,7 @@ async function readSeen(me) {
 }
 // The first PEOPLE at once; the others when the list is unfolded or the keys go past its fold.
 const PEOPLE = 60;
+const PASSING = 'Seen in passing';
 async function readPeople(me, all = false) {
   const [sum, r] = await Promise.all([
     me.api.read(`/api/board/breakdown?${new URLSearchParams({ project: me.project })}`).catch(() => null),
@@ -325,11 +328,14 @@ function groupsOf() {
   // given); R names the one in hand. How many, and how many named, said once under the title.
   const people = L.people;
   const named = L.sum?.named ?? 0;
+  const { people: back = people.length, passing = 0 } = L.sum?.counts ?? {};
+  const all = back <= PEOPLE_IN_GROUP;
   groups.push({
-    key: 'people', title: 'People',
-    empty: !L.sum ? null : !L.sum.vision_faces_enabled ? 'Find faces is off' : people.length ? null : 'Not analysed yet',
-    head: people.length ? (named ? `${named} named` : 'None named yet') : null,
-    rows: Array.from(people, (p, i) => (p ? { key: p.id, person: p, text: whoIs(p) ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true })),
+    key: 'people', title: 'People', count: back || null,
+    empty: !L.sum ? null : !L.sum.vision_faces_enabled ? 'Find faces is off' : people.length ? null : L.sum.to_read ?? 'Not analysed yet',
+    head: L.sum?.to_read ?? (people.length ? (named ? `${named} named` : 'None named yet') : null),
+    ...(passing && all ? { fold: back, more: { text: PASSING, count: passing } } : all ? { fold: PEOPLE_IN_GROUP } : {}),
+    rows: Array.from(people, (p, i) => ({ ...(p ? { key: p.id, person: p, text: whoIs(p) ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true }), ...(passing && i === back ? { over: PASSING } : {}) })),
   });
   // SAID: clips with words said, and without; one held back whole is neither.
   const silent = (c) => !away(c) && !has(c, 'speech.text');
@@ -624,15 +630,17 @@ function groupsData() {
   const chosen = [];
   if (L.open !== L.unfolded) L.unfolded = null;
   const sections = groups.map((g) => ({
-    key: g.key, heading: g.title, empty: g.empty, head: g.head, fold: ROWS_IN_GROUP, unfolded: L.unfolded === g.key,
+    key: g.key, heading: g.title, count: g.count, empty: g.empty, head: g.head, fold: g.fold ?? ROWS_IN_GROUP, more: g.more, unfolded: L.unfolded === g.key,
+    // No number at its right but how many people there are: a clip can be in several of its rows, so they have no sum.
     rows: g.rows.map((r, i) => {
       const key = `${g.key}:${r.key}`;
       L.rowAt.set(key, { g, r });
       if (r.on) chosen.push(key);
       // A face is asked for only where it can be seen: the open group, above its fold.
-      const seen = g.key === L.open && (i < ROWS_IN_GROUP || L.unfolded === g.key);
-      if (g.key === 'people' && i === ROWS_IN_GROUP - 1 && (L.unfolded === g.key || L.gcur === key)) allPeople();
-      return { key, text: r.text, count: r.count, pale: r.pale, lead: r.person && seen ? faceOf(r.person) : null,
+      const fold = g.fold ?? ROWS_IN_GROUP;
+      const seen = g.key === L.open && (i < fold || L.unfolded === g.key);
+      if (g.key === 'people' && i === fold - 1 && (L.unfolded === g.key || L.gcur === key)) allPeople();
+      return { key, text: r.text, count: r.count, pale: r.pale, over: r.over, lead: r.person && seen ? faceOf(r.person) : null,
         node: L.renaming?.kind === 'person' && L.renaming.id === r.key ? renameBox(r.person.name ?? '') : null };
     }),
   }));
@@ -995,13 +1003,16 @@ function rowsOf(c, rec) {
   if (seen.length) rows.push(['Seen', seen.join(', '), null, 'seen']);
   const people = o.one('vision.people');
   const faces = o.one('vision.faces');
-  const who = (rec?.who ?? []).slice().sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
-  if (people || faces || who.length) {
+  // Who they are, by the word the Breakdown and an agent have for them, those cut0 is not sure of last, and how many are
+  // only seen in passing.
+  const passing = (rec?.who ?? []).filter((x) => x.passing).length;
+  const who = (rec?.who ?? []).filter((x) => !x.passing).sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
+  if (people || faces || who.length || passing) {
     const most = Number(people?.max) || 0;
     const fc = Number(faces?.count) || 0;
     const parts = [most ? `Up to ${plural(most, 'person', 'people')} at once` : 'No one seen'];
     if (fc) parts.push(`${plural(fc, 'face')}, unnamed`);
-    const said = [...who.slice(0, WHO_SAID), ...(who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : [])].join(', ');
+    const said = [...who.slice(0, WHO_SAID), ...(who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : []), ...(passing ? [`${passing} seen in passing`] : [])].join(', ');
     rows.push(['People', !said ? parts.join(', ') : most > 1 ? `${said}; up to ${most} at once` : said, null, 'people']);
   }
   const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);

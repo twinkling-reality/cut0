@@ -17,7 +17,7 @@ import { projectClipProfiles } from './profile-cache.mjs';
 import { among } from './among.mjs';
 import { playedIn } from '../moments.mjs';
 import { laughsView } from './laughs.mjs';
-import { peopleOf } from '../people.mjs';
+import { howMany, peopleOf } from '../people.mjs';
 import { measureConceptLinks } from './concept-links.mjs';
 import { anglesView, detectTakeGroups, retakesView } from './together.mjs';
 import { askedWords, describedIn, findWords, isAsked, namesPeople, PEOPLE_COUNTS } from './described.mjs';
@@ -167,10 +167,11 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
       view: 'people',
       vision_faces_enabled: prof.facesEnabled,
       clustering: prof.faceClustering,
-      total: filtered.length,
+      total: filtered.filter((p) => !p.passing).length,
+      seen_in_passing: filtered.filter((p) => p.passing).length,
       recurring: filtered.filter((p) => p.recurring).length,
       people: filtered.slice(0, opts.limit ?? DEFAULT_LIMIT),
-      line: `${filtered.length} ${filtered.length === 1 ? 'person' : 'people'} (${filtered.filter((p) => p.recurring).length} recurring) in ${project}.`,
+      line: `${howMany(filtered)} in ${project}.`,
     };
   }
 

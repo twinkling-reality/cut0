@@ -102,7 +102,7 @@ export function filmOf(store, project, versionRef, reader) {
   return {
     version: shotData.version,
     film: {
-      shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.is_me).map((c) => c.person_key), clock: formatClock,
+      shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
       get words() { return words === undefined ? (words = wordCutsOf(store, project, shotData.version, shots, reader)) : words; },
     },
   };

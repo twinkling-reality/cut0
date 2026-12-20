@@ -7,18 +7,24 @@
 //                                                                  names given, each list's count
 //   GET /api/board/breakdown?project=<id>&list=<list>[&offset][&limit]   a page of one list, most time
 //                                                                  first: film:people, film:objects,
+//                                                                  film:places, film:passing (who is only
+//                                                                  seen in passing, apart from the people),
+//                                                                  the same four of unused, or of both
+//                                                                  together: seen, people (those in passing last)
 //   GET /api/board/breakdown?project=<id>&person=<asset>@<s>@<box> the moments of the person whose
 //                                                                  picture that is, best first
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { presenceOfProject } from './presence.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { facesOfProject } from './faces.mjs';
+import { clipsToRead, toRead } from './people.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
 import { spaced as plain, whoIs } from './board/label-words.js';
 
 const KINDS = ['people', 'objects', 'places'];
 const SIDES = ['film', 'unused'];
-const LISTS = [...SIDES.flatMap((s) => KINDS.map((k) => `${s}:${k}`)), 'seen', 'people'];
+const PASSING = 'passing';
+const LISTS = [...SIDES.flatMap((s) => [...KINDS, PASSING].map((k) => `${s}:${k}`)), 'seen', 'people'];
 const PAGE = 500;
 const LONGEST = 24;
 const round3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
@@ -121,6 +127,11 @@ export function breakdownOf({ presence: p, clips, places }) {
   const most = (x, y) => (Number(y.seconds) || 0) - (Number(x.seconds) || 0);
   const sides = {};
   for (const side of SIDES) for (const kind of KINDS) sides[`${side}:${kind}`] = (p[side]?.[kind] ?? []).concat(side === 'unused' && kind === 'places' ? added() : []).sort(most);
+  for (const side of SIDES) {
+    const all = sides[`${side}:people`];
+    sides[`${side}:people`] = all.filter((o) => !o.passing);
+    sides[`${side}:${PASSING}`] = all.filter((o) => o.passing);
+  }
 
   // The names the owner gave, by person: one given in one place shows in every place.
   const called = new Map();
@@ -165,7 +176,7 @@ export function breakdownOf({ presence: p, clips, places }) {
     const gps = here.filter((e) => e.has_gps).length;
     const near = here.filter((e) => e.inferred).length;
     return {
-      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null } : { label: wordFor(o) }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0),
+      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null } : { label: wordFor(o) }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0), ...((inFilm ?? notUsed).only_likely_assets ? { likely_clips: (inFilm ?? notUsed).only_likely_assets } : {}),
       ...(inFilm ? { film: { seconds: inFilm.seconds, share: inFilm.share, parts: inParts.get(kind).get(inFilm.id) ?? [] } } : {}),
       ...(notUsed ? { unused: notUsed.seconds } : {}),
       ...(here.length ? { placed: [here.length, gps, near] } : {}),
@@ -190,32 +201,34 @@ export function breakdownOf({ presence: p, clips, places }) {
   const peopleAll = () => {
     const by = new Map();
     for (const side of [p.film, p.unused]) for (const o of side?.people ?? []) {
-      const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: null, box: null };
+      const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: null, box: null, ...(o.passing ? { passing: true } : {}) };
       e.seconds += Number(o.seconds) || 0;
       e.still ??= stillOf(o);
       e.box ??= o.sample_box ?? null;
       by.set(o.id, e);
     }
-    return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.id.localeCompare(b.id)).map((e) => ({ ...e, shape: shapeOf(byId.get(e.still?.[0])) }));
+    return [...by.values()].sort((a, b) => !!a.passing - !!b.passing || b.seconds - a.seconds || a.id.localeCompare(b.id)).map((e) => ({ ...e, shape: shapeOf(byId.get(e.still?.[0])) }));
   };
   const kept = new Map();
   const once = (k, f) => { if (!kept.has(k)) kept.set(k, f()); return kept.get(k); };
   return {
-    summary: () => once('summary', () => {
+    // left: how many clips are still to be read for who is in them, now.
+    summary: (left = p.clips_to_read ?? 0) => ({ ...(left ? { to_read: toRead(left) } : {}), ...once('summary', () => {
       const all = once('people', peopleAll);
       return {
         vision_faces_enabled: p.vision_faces_enabled, duration_s: p.film ? p.film.duration_s : null,
         parts: parts.map((pt) => ({ id: pt.id, name: pt.name })),
         // Whether anything is there at all, before the places only the places read names.
         any: SIDES.some((side) => KINDS.some((k) => (p[side]?.[k] ?? []).length)),
-        counts: { ...Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, v.length])), seen: once('seen', seenAll).length, people: all.length },
+        counts: { ...Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, v.length])), seen: once('seen', seenAll).length, people: all.filter((x) => !x.passing).length, [PASSING]: all.filter((x) => x.passing).length },
         named: all.filter((x) => x.name).length,
         ...(p.names_open?.length ? { names_open: p.names_open } : {}),
       };
-    }),
+    }) }),
     list: (name, offset, limit) => {
       const all = name === 'seen' ? once('seen', seenAll) : name === 'people' ? once('people', peopleAll) : sides[name];
-      const [side, kind] = name.split(':');
+      const [side, part] = name.split(':');
+      const kind = part === PASSING ? 'people' : part;
       const pictured = kind ? once(`pictured ${name}`, () => all.some((o) => Object.keys(pictureOf(side, kind, o)).length > 0)) : undefined;
       // The longest names of a list longer than one page: how high a page's rows stand goes by them.
       const names = kind && all.length > limit ? once(`names ${name}`, () => [...new Set(all.map((o) => (kind === 'people' ? whoIs({ id: o.id, name: called.get(o.id) }) : wordFor(o) && (plain(o.label) || o.id))).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, LONGEST)) : undefined;
@@ -278,7 +291,7 @@ export function createBreakdownViews({ store, clips }) {
         return { project, ...momentsOf(facesOfProject(store, project), q.get('person'), (key) => peoplePerMoment(store, project, { person: key, limit: 1000 }), at(project).clip) };
       }
       const list = q.get('list');
-      if (list === null) return { project, ...at(project).summary() };
+      if (list === null) return { project, ...at(project).summary(clipsToRead(store, project)) };
       if (!LISTS.includes(list)) throw new Refusal({ field: 'list', fix: `list is one of ${LISTS.join(', ')}.` });
       return { project, list, ...at(project).list(list, whole(q, 'offset', 0, 1e6, 0), whole(q, 'limit', 1, PAGE, PAGE)) };
     },

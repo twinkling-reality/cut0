@@ -113,7 +113,7 @@ const BUILT_IN = {
 const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread', prior_routes: 'prior_route' };
 const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
 // The layers a clip is read in, as the sentence of a layer read again names each.
-const LAYER = { speech: 'speech', sound: 'sound', vision: 'pictures', faces: 'faces', motion: 'motion', loudness: 'loudness', music: 'beats', segment: 'moments', meta: 'camera and date', prints: 'frames' };
+const LAYER = { speech: 'speech', sound: 'sound', vision: 'pictures', faces: 'faces', 'faces-reid': 'faces', motion: 'motion', loudness: 'loudness', music: 'beats', segment: 'moments', meta: 'camera and date', prints: 'frames' };
 const CUT0 = {
   find: (a) => {
     const said = quote(a.text) ?? quote(Array.isArray(a.phrasings) ? a.phrasings[0] : null);

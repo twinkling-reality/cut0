@@ -12,7 +12,7 @@ import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, filmParts, resolveRef } from './compare.mjs';
 import { sampleOf } from './faces.mjs';
 import { onScreen, onScreenOfList, seenIn, withPieces } from './on-screen.mjs';
-import { namesFor, openNames, peopleOf, shownFace } from './people.mjs';
+import { clipsToRead, howMany, namesFor, openNames, peopleOf, shownFace, toReadSaid } from './people.mjs';
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
 import { SUBJECT_LABELS, cleanLabel, labelKey } from './footage/common.mjs';
@@ -200,13 +200,14 @@ function buildAssetSignals(ctx) {
     for (const c of cl.clips) {
       for (const span of open(c.asset, c.ranges)) {
         addInterval(ensure(c.asset).people, cl.id, {
-          label: name ?? cl.id, name, named: !!name,
+          label: name ?? cl.id, name, named: !!name, ...(cl.passing ? { passing: true } : {}),
           ...(sample ? { sample_still: sample } : {}), ...(box ? { sample_box: box } : {}), ...(face ? { face } : {}),
           ...(c.likely ? { likely: true } : {}), sources: ['vision.faces'],
         }, span);
       }
     }
   }
+  for (const x of found.someone) if (isOwner || reader.seen(project, x.class)) ensure(x.asset).someone.push(...open(x.asset, x.ranges));
   // Of the people with a face, the one a word names: their name, when it is one person's alone.
   const calledBy = new Map();
   for (const cl of people) {
@@ -363,6 +364,7 @@ function buildAssetSignals(ctx) {
   for (const [asset, sig] of signals) {
     const film = assetById.get(asset)?.type === 'video';
     for (const e of sig.people.values()) {
+      if (e.passing) continue;
       const t = totals.get(e.id) ?? { id: e.id, label: e.label, name: e.name ?? null, seconds: 0 };
       if (film) t.seconds += sumIntervals(e.merged);
       totals.set(e.id, t);
@@ -401,6 +403,7 @@ function recordStretch(acc, x, sig) {
           id,
           label: e.label,
           ...(e.name !== undefined ? { name: e.name, named: !!e.named } : {}),
+          ...(e.passing ? { passing: true } : {}),
           ...(e.cell ? { cell: e.cell } : {}),
           ...(e.sample_still ? { sample_still: e.sample_still } : {}),
           ...(e.sample_box ? { sample_box: e.sample_box } : {}),
@@ -409,6 +412,7 @@ function recordStretch(acc, x, sig) {
           likely: [], // the stretches of clips where it is only likely that it is them
           clips: 0,
           assets: new Set(),
+          perhaps: new Set(), // the clips of them where that is only likely
           sources: new Set(),
         };
         acc[kind].set(id, target);
@@ -416,7 +420,7 @@ function recordStretch(acc, x, sig) {
       target.intervals.push(...at);
       if (e.likely) target.likely.push(...at);
       target.clips += 1;
-      target.assets.add(x.asset);
+      (e.likely ? target.perhaps : target.assets).add(x.asset);
       for (const s of e.sources) target.sources.add(s);
     }
   }
@@ -442,7 +446,7 @@ function finalizePresence(acc, durationS) {
       out.push({
         id: e.id,
         label: e.label,
-        ...(isPeople ? { name: e.name ?? null, named: !!e.named } : {}),
+        ...(isPeople ? { name: e.name ?? null, named: !!e.named, ...(e.passing ? { passing: true } : {}) } : {}),
         ...(e.cell ? { cell: e.cell } : {}),
         ...(e.sample_still ? { sample_still: e.sample_still } : {}),
         ...(e.sample_box ? { sample_box: e.sample_box } : {}),
@@ -451,11 +455,12 @@ function finalizePresence(acc, durationS) {
         ...(e.likely.length ? { only_likely_s: round2(sumIntervals(mergeIntervals(e.likely))) } : {}),
         share: durationS > 0 ? round3(Math.min(1, seconds / durationS)) : 0,
         clips: e.clips,
-        assets: e.assets.size,
+        // The clips they are surely in, and apart from them those where that is only likely.
+        assets: e.assets.size, ...(e.perhaps.size ? { only_likely_assets: e.perhaps.size } : {}),
         sources: [...e.sources].sort(),
       });
     }
-    out.sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label));
+    out.sort((a, b) => !!a.passing - !!b.passing || b.seconds - a.seconds || a.label.localeCompare(b.label));
     return out;
   };
   return {
@@ -632,7 +637,12 @@ export function presenceOfProject(store, project, { version = null, scene = null
   if (cache.head !== headHash || (cache.made.get(project) ?? made) !== made) { cache.head = headHash; cache.byKey.clear(); cache.made.clear(); }
   cache.made.set(project, made);
   const key = `${project}\0${version ?? ''}\0${scene ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${reader.seen(project, 'P') ? '1' : '0'}\0${maySpeech(reader, project) ? '1' : '0'}\0${versions ? '1' : '0'}`;
-  if (cache.byKey.has(key)) return cache.byKey.get(key);
+  // How many clips are still to be read changes also while nothing is written: said as it is now.
+  const told = (out) => {
+    const n = clipsToRead(store, project);
+    return n ? { ...out, clips_to_read: n, line: `${out.line} ${toReadSaid(n)}.` } : out;
+  };
+  if (cache.byKey.has(key)) return told(cache.byKey.get(key));
 
   const ctx = createProjectContext(store, project, reader);
   const film = filmForReader(ctx);
@@ -782,10 +792,10 @@ export function presenceOfProject(store, project, { version = null, scene = null
     versions: flatVersions,
     ...(requestedVersion ? { version: requestedVersion } : {}),
     unused: unusedPresence,
-    line: `Presence in ${project}: ${filmPresence.people.length} ${filmPresence.people.length === 1 ? 'person' : 'people'}, ${filmPresence.places.length} ${filmPresence.places.length === 1 ? 'place' : 'places'}, ${filmPresence.objects.length} ${filmPresence.objects.length === 1 ? 'object' : 'objects'} across ${parts.length} part${parts.length === 1 ? '' : 's'} (${filmPresence.duration_s} s film, ${unusedPresence.duration_s} s unused footage).`,
+    line: `Presence in ${project}: ${howMany(filmPresence.people)}, ${filmPresence.places.length} ${filmPresence.places.length === 1 ? 'place' : 'places'}, ${filmPresence.objects.length} ${filmPresence.objects.length === 1 ? 'object' : 'objects'} across ${parts.length} part${parts.length === 1 ? '' : 's'} (${filmPresence.duration_s} s film, ${unusedPresence.duration_s} s unused footage).`,
   };
   cache.byKey.set(key, out);
-  return out;
+  return told(out);
 }
 
 export function createPresenceViews({ store }) {

@@ -199,8 +199,8 @@ function seedDeepProject(store, project, { idA, idB, idC, idSong, media }) {
           {
             t: 5.5,
             faces: [
-              { box: [0.20, 0.40, 0.07, 0.07], print_b64: vecP1, capture_quality: 0.80 },
-              { box: [0.60, 0.40, 0.07, 0.07], print_b64: vecP2, capture_quality: 0.78 },
+              { box: [0.20, 0.40, 0.15, 0.25], print_b64: vecP1, capture_quality: 0.80 },
+              { box: [0.60, 0.40, 0.15, 0.25], print_b64: vecP2, capture_quality: 0.78 },
             ],
           },
         ],

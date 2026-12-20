@@ -12,7 +12,7 @@ import { round6 } from './records.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, expandSegments, resolveRef } from './compare.mjs';
 import { onScreen, seenIn } from './on-screen.mjs';
-import { peopleOf } from './people.mjs';
+import { clipsToRead, howMany, peopleOf, toReadSaid } from './people.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { keptTurn } from './newest.mjs';
@@ -129,7 +129,11 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   }
   const cacheKey = `${project}\0${version ?? ''}\0${endWindowS}\0${extractor ?? ''}\0${isOwner ? '1' : '0'}\0${reader.lane ?? ''}\0${isOwner ? '1' : (reader.seen?.(project, 'P') ? '1' : '0')}`;
   const prev = cache.byKey.get(cacheKey);
-  if (prev && prev.wm === wm) return prev.value;
+  const told = (out) => {
+    const n = clipsToRead(store, project);
+    return n ? { ...out, clips_to_read: n, line: `${out.line} ${toReadSaid(n)}.` } : out;
+  };
+  if (prev && prev.wm === wm) return told(prev.value);
 
   // The finer reader's faces where it ran, unless the caller asks for one of the two by name, which
   // keeps earlier Apple Vision runs intact for side-by-side comparison. Who is who is worked out once
@@ -180,15 +184,17 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
           appearancesInCut[pid] = (appearancesInCut[pid] ?? 0) + 1;
         }
       }
-      const present = clusters.map((c) => c.id).filter((id) => presentSet.has(id));
-      const missing = clusters.map((c) => c.id).filter((id) => !presentSet.has(id));
+      // Everyone: those who come back. Who is only seen in passing is missed by nobody.
+      const all = clusters.filter((c) => !c.passing).map((c) => c.id);
+      const present = all.filter((id) => presentSet.has(id));
+      const missing = all.filter((id) => !presentSet.has(id));
       everyone = {
         version: tl.ref,
-        everyone_in_it: clusters.length > 0 && missing.length === 0,
+        everyone_in_it: all.length > 0 && missing.length === 0,
         present,
         missing,
         present_count: present.length,
-        total_people: clusters.length,
+        total_people: all.length,
         appearances_in_cut: appearancesInCut,
       };
 
@@ -242,17 +248,18 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
       recurring_people: recurringCount,
       singleton_clusters: clusters.length - recurringCount,
     },
-    total_people: clusters.length,
+    total_people: clusters.filter((c) => !c.passing).length,
+    seen_in_passing: clusters.filter((c) => c.passing).length,
     clusters,
     ...(everyone ? { everyone } : {}),
     ...(ending ? { ending } : {}),
     line: clusters.length
-      ? `${clusters.length} unnamed ${clusters.length === 1 ? 'person' : 'people'} (${recurringCount} recurring) clustered locally in ${project}${everyone ? ` (${everyone.present_count}/${everyone.total_people} in ${everyone.version})` : ''}.`
+      ? `${howMany(clusters)} in the footage of ${project}${everyone ? ` (${everyone.present_count}/${everyone.total_people} in ${everyone.version})` : ''}.`
       : `No faces clustered yet in ${project} (vision.faces is on).`,
   };
   if (cache.byKey.size >= 32) cache.byKey.clear();
   cache.byKey.set(cacheKey, { wm, value: result });
-  return result;
+  return told(result);
 }
 
 export function createFaceViews({ store }) {

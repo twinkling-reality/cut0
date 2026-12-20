@@ -21,7 +21,8 @@ export function lasting(s) {
 const clock = (s) => `${Math.floor(Math.floor(s) / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
 // Words the picture reader has for nearly everything: true, and no news to anybody.
 const NO_NEWS = new Set([...GENERIC_VISION, 'clothing', 'land', 'liquid', 'material', 'wood_processed']);
-const news = (row) => !NO_NEWS.has(String(row.id).replaceAll('-', '_'));
+// Nor is who is only seen in passing (people.mjs).
+const news = (row) => !row.passing && !NO_NEWS.has(String(row.id).replaceAll('-', '_'));
 const called = (kind, row) => (kind === 'people' ? whoIs(row) : `"${row.label}"`);
 
 // How long somebody is seen, and how much of it is in clips where it is only likely that it is them, where
@@ -37,7 +38,7 @@ export function changesOf(now, was) {
     const here = new Set(now[kind].map((r) => r.id));
     const rows = [...now[kind].map((r) => [r, r.seconds, before.get(r.id)?.seconds ?? 0]), ...was[kind].filter((r) => !here.has(r.id)).map((r) => [r, 0, r.seconds])];
     return [kind, rows.filter(([, a, b]) => Math.abs(a - b) >= least || (!a !== !b && Math.abs(a - b) >= LEAST_S / 2))
-      .map(([r, seconds, b]) => ({ id: r.id, label: r.label, ...(r.name ? { name: r.name } : {}), seconds, was: b }))
+      .map(([r, seconds, b]) => ({ id: r.id, label: r.label, ...(r.name ? { name: r.name } : {}), ...(r.passing ? { passing: true } : {}), seconds, was: b }))
       .sort((x, y) => Math.abs(y.seconds - y.was) - Math.abs(x.seconds - x.was) || x.label.localeCompare(y.label))];
   }));
 }
@@ -79,7 +80,8 @@ export function filmLines(now, project, safe = (x) => x, { newest = [], all = fa
     const said = kinds.map(({ kind, one, many, rows }, i) => {
       const shown = rows.slice(0, most[i]).map((r) => `${kind === 'people' ? safe(whoIs(r)) : `"${safe(r.label)}"`} in ${seenFor(r)}`);
       const left = rows.length - shown.length;
-      return [...shown, ...(left ? [`${left} more ${left === 1 ? one : many}`] : [])].join(', ');
+      const passing = now[kind].filter((r) => r.passing).length;
+      return [...shown, ...(left ? [`${left} more ${left === 1 ? one : many}`] : []), ...(passing ? [`${passing}${shown.length ? '' : ` ${passing === 1 ? one : many}`} seen in passing`] : [])].join(', ');
     }).filter(Boolean);
     const where = !newest.length ? 'the film as it is cut' : !all ? 'the film as it is now, the newest version of a part where none is picked' : `${newest.length === 1 ? `${newest[0]}, the newest version` : 'the newest version of each part'}, since nothing is picked for the film yet`;
     return `Counted in ${where} (${lasting(now.duration_s)}${unknown}): ${said.join('; ')}. All of it: cut0://presence/${project}, and of one version with its id behind that.`;
@@ -109,7 +111,7 @@ export function standsOut(now, footage, film, safe = (x) => x) {
   const here = new Set(now.people.map((p) => p.id));
   const missing = footage.people.find((p) => p.seconds >= A_LOT_S && p.seconds >= A_LOT * all && !here.has(p.id) && !film.has(p.id));
   if (missing) out.push({ key: `missing ${missing.id}`, text: `${who(missing)} is in ${lasting(missing.seconds)} of the footage, and in neither this version nor the film.` });
-  const [first, next] = now.people;
+  const [first, next] = now.people.filter((p) => !p.passing);
   if (first && next && first.seconds >= FAR.share * now.duration_s && first.seconds >= FAR.times * next.seconds) {
     const total = now.people.reduce((n, p) => n + p.seconds, 0);
     const share = (footage.people.find((p) => p.id === first.id)?.seconds ?? 0) / (all || 1);

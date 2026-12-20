@@ -9,10 +9,26 @@ const TRACK_VEC_THRESHOLD = 0.70;
 const TRACK_SPATIAL_FALLBACK = 0.48;
 export const FACE_CLUSTERING_VERSION = 'track-first-v2';
 export const FACE_CLUSTERING_REID_VERSION = 'track-first-v2-auraface-512d';
-export const AURAFACE_THRESHOLD = 1.18;
+export const AURAFACE_THRESHOLD = 1.1; // how near two faces of one person lie with it, where the film itself does not say (limitOf)
 export const AURAFACE_TRACK_THRESHOLD = 1.24; // within-shot track continuity threshold on 512-d ArcFace vectors
 export const AURAFACE_MIN_DET_SCORE = 0.68; // reject low-confidence tiny background detections during clustering
 export const AURAFACE_MIN_BOX_H = 0.05; // minimum normalized face height (~36 px at 720p) for clean re-ID clusters
+// Who makes a person: somebody seen in three looks or more, or in fewer with a face that is so much larger (two
+// looks at a tenth of the picture, one at a fifth), and never smaller than this. Of a photo there is one look.
+const CLEAR_LOOKS = 3;
+const CLEAR_H = 0.08;
+const CLEAR_LOOKS_H = 0.2;
+const CLEAR_STILL_H = 0.1;
+// A track that makes nobody is somebody's when it is so much nearer to them than to the next.
+const CLEARLY = 0.85;
+// The film's own measure (limitOf): from so many pairs on, at most so many of them taken for one (or one alone), in
+// such steps.
+const PAIRS = 30;
+const PAIRS_WRONG = 0.01;
+const LIMIT_STEP = 0.04;
+// Two groups seen side by side in so few looks, of the smaller's, may still be one person: a mirror, a screen.
+const SLIVER_LOOKS = 3;
+const SLIVER = 0.05;
 
 const round2 = (x) => Math.round(x * 100) / 100;
 const round3 = (x) => Math.round(x * 1000) / 1000;
@@ -171,15 +187,24 @@ function untangle(items, trackThreshold) {
 // The tracks of one person in all clips. Each goes to the group it is nearest to, the longest first, and
 // makes one of its own where none is near enough. A group that has grown says better who is in it, so
 // then each is looked at again, and two groups that lie as near together as one person does are one. No
+// group has two people of one frame: two tracks seen side by side are never in one, unless they lie as near
+// to each other as one person does, who is then there twice, at a mirror or on a screen.
 //
 // average: how near a track is to a group is the mean over all in it, and not how near it is to their
 // middle. The middle of many faces lies nearer to everybody than any of them does, which with the loose
 // measure of the finer reader makes one person of two who look alike. The plain reader's measure is
 // tight, and there the middle is what keeps one person from falling into two.
+//
+// apart: false leaves that out, to see who would be taken for one (limitOf).
+// one: so near lies one person. same: so near lie the middles of two groups of one person, which are then one though
+// a few looks show them side by side.
 const ROUNDS = 3;
-function groupTracks(tracks, { threshold, average }) {
+function groupTracks(tracks, { threshold, average, one = 0, same = 0, apart = true }) {
   const limit = 1 - (threshold * threshold) / 2;
-  const keysOf = new Map(tracks.map((t) => [t, t.items.map((x) => `${x.asset}:${round3(x.t)}`)]));
+  // Of each track those that are somebody else's, with how many looks show both.
+  const others = new Map(tracks.map((t) => [t, new Map()]));
+  if (apart) for (const [a, b, both] of besideEachOther(tracks, one)) { others.get(a).set(b, both); others.get(b).set(a, both); }
+  const clash = (t, g) => { for (const x of others.get(t).keys()) if (g.tracks.has(x)) return true; return false; };
   const list = [];
   const home = new Map();
   const settle = (g) => {
@@ -194,12 +219,11 @@ function groupTracks(tracks, { threshold, average }) {
       const w = Math.sqrt(t.items.length) * sign;
       for (let k = 0; k < g.sum.length; k++) g.sum[k] += t.centroid[k] * w;
       g.weight += w;
-      for (const k of keysOf.get(t)) { const n = (g.frames.get(k) ?? 0) + sign; if (n > 0) g.frames.set(k, n); else g.frames.delete(k); }
       if (sign > 0) { g.tracks.add(t); home.set(t, g); } else g.tracks.delete(t);
     }
     settle(g);
   };
-  const start = (t) => { const n = t.centroid.length; const g = { tracks: new Set(), sum: new Float64Array(n), middle: new Float32Array(n), weight: 0, tight: 1, frames: new Map() }; list.push(g); return g; };
+  const start = (t) => { const n = t.centroid.length; const g = { tracks: new Set(), sum: new Float64Array(n), middle: new Float32Array(n), weight: 0, tight: 1 }; list.push(g); return g; };
   // How alike, from 1 down; below what is asked, -1.
   const alike = (g, middle, tight, least) => {
     const d = distanceWithin(middle, g.middle, Math.sqrt(Math.max(0, 2 - (2 * least) / (g.tight * tight))));
@@ -211,7 +235,7 @@ function groupTracks(tracks, { threshold, average }) {
     for (const g of among) {
       if (!g.tracks.size) continue;
       const c = alike(g, t.centroid, 1, least);
-      if (c < least || (best && c === least) || keysOf.get(t).some((k) => g.frames.has(k))) continue;
+      if (c < least || (best && c === least) || clash(t, g)) continue;
       best = g;
       least = c;
     }
@@ -241,7 +265,7 @@ function groupTracks(tracks, { threshold, average }) {
     }
     const touched = new Set();
     for (const { a, b } of pairs.sort((x, y) => y.c - x.c)) {
-      if (touched.has(a) || touched.has(b) || [...b.frames.keys()].some((k) => a.frames.has(k))) continue;
+      if (touched.has(a) || touched.has(b) || [...b.tracks].some((t) => clash(t, a))) continue;
       touched.add(a).add(b);
       const of = [...b.tracks];
       change(b, of, -1);
@@ -251,26 +275,122 @@ function groupTracks(tracks, { threshold, average }) {
     list.splice(0, list.length, ...list.filter((g) => g.tracks.size));
     if (!moved) break;
   }
+  for (let again = same > 0 && apart; again;) {
+    again = false;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = list.length - 1; j > i; j--) {
+        const [a, b] = [list[i], list[j]];
+        if (distanceWithin(a.middle, b.middle, same) === Infinity) continue;
+        let both = 0;
+        for (const t of b.tracks) for (const [x, n] of others.get(t)) if (a.tracks.has(x)) both += n;
+        const looks = (g) => [...g.tracks].reduce((n, t) => n + t.items.length, 0);
+        if (!both || (both >= SLIVER_LOOKS && both > SLIVER * Math.min(looks(a), looks(b)))) continue;
+        change(a, [...b.tracks], 1);
+        list.splice(j, 1);
+        again = true;
+      }
+    }
+  }
   return list.map((g) => [...g.tracks]);
 }
 
+const looksOf = (t) => t.items.map((x) => `${x.asset}:${round3(x.t)}`);
+// The pairs of tracks that some look shows side by side: [[track, track, how many looks]]. Two that lie as near as
+// one person does are one person twice in a picture, and no pair.
+function besideEachOther(tracks, one) {
+  const at = new Map();
+  for (const t of tracks) for (const k of looksOf(t)) { if (!at.has(k)) at.set(k, []); at.get(k).push(t); }
+  const pairs = new Map();
+  for (const side of at.values()) {
+    for (let i = 0; i < side.length; i++) for (let j = i + 1; j < side.length; j++) {
+      if (!pairs.has(side[i])) pairs.set(side[i], new Map());
+      const of = pairs.get(side[i]);
+      of.set(side[j], (of.get(side[j]) ?? 0) + 1);
+    }
+  }
+  return [...pairs].flatMap(([a, of]) => [...of].map(([b, n]) => [a, b, n])).filter(([a, b]) => !(one > 0) || distanceWithin(a.centroid, b.centroid, one) === Infinity);
+}
+// Whether a track is seen often and large enough to make a person.
+function isClear(t) {
+  const high = t.items.filter((x) => Array.isArray(x.box) && Number.isFinite(x.box[3])).map((x) => x.box[3]);
+  if (!high.length) return true;
+  const h = high.reduce((a, b) => a + b, 0) / high.length;
+  const n = t.items.length;
+  return t.items[0].is_still ? h >= CLEAR_STILL_H : h >= CLEAR_H && (n >= CLEAR_LOOKS || n * h >= CLEAR_LOOKS_H);
+}
+
+// How far apart two faces may lie and be one person, from the film itself: every look with two faces in it says
+// what two people look like. The loosest limit at which nearly none of those pairs would be taken for one, from
+// the highest down to the lowest; where a film has too few of them, the usual one.
+function limitOf(tracks, { threshold, lowest, highest, average, one }) {
+  if (!(highest > lowest)) return threshold;
+  const all = besideEachOther(tracks, one);
+  if (all.length < PAIRS) return threshold;
+  for (let limit = highest; limit > lowest; limit = round2(limit - LIMIT_STEP)) {
+    const home = new Map(groupTracks(tracks, { threshold: limit, average, apart: false }).flatMap((g, i) => g.map((t) => [t, i])));
+    if (all.filter(([a, b]) => home.get(a) === home.get(b)).length <= Math.max(1, PAIRS_WRONG * all.length)) return limit;
+  }
+  return lowest;
+}
+
+// The tracks that make nobody, each given to whoever it is clearly nearest to; gives those that are nobody's.
+function giveOut(rest, groups, { threshold, average }) {
+  const limit = 1 - (threshold * threshold) / 2;
+  const all = groups.map((of) => {
+    const sum = new Float64Array(of[0].centroid.length);
+    let weight = 0;
+    for (const t of of) { const w = Math.sqrt(t.items.length); weight += w; for (let k = 0; k < sum.length; k++) sum[k] += w * t.centroid[k]; }
+    const n = Math.sqrt(sum.reduce((s, x) => s + x * x, 0)) || 1;
+    return { of, by: average ? weight : n, sum, looks: new Set(of.flatMap(looksOf)) };
+  });
+  return rest.filter((t) => {
+    const near = all.map((g) => { let d = 0; for (let k = 0; k < g.sum.length; k++) d += g.sum[k] * t.centroid[k]; return { g, c: d / g.by }; }).sort((a, b) => b.c - a.c);
+    const [first, next] = near;
+    const away = (x) => Math.sqrt(Math.max(0, 2 - 2 * x.c));
+    const looks = looksOf(t);
+    if (!first || first.c < limit || (next && away(first) > CLEARLY * away(next)) || looks.some((k) => first.g.looks.has(k))) return true;
+    first.g.of.push(t);
+    for (const k of looks) first.g.looks.add(k);
+    return false;
+  });
+}
+
+// How the faces of each reader are told apart. sure: so near to the rest of a person it is them (people.mjs).
 export const faceRules = (finer) => (finer
-  ? { algorithm: FACE_CLUSTERING_REID_VERSION, source: 'cut0.faces-reid', dim: 512, how: { threshold: AURAFACE_THRESHOLD, trackThreshold: AURAFACE_TRACK_THRESHOLD, average: true } }
-  : { algorithm: FACE_CLUSTERING_VERSION, source: 'cut0.faces', dim: null, how: { threshold: DEFAULT_THRESHOLD, trackThreshold: TRACK_VEC_THRESHOLD, average: false } });
+  ? { algorithm: FACE_CLUSTERING_REID_VERSION, source: 'cut0.faces-reid', dim: 512, how: { threshold: AURAFACE_THRESHOLD, lowest: 1.06, highest: 1.14, one: 0.9, same: 0.75, sure: 0.9, trackThreshold: AURAFACE_TRACK_THRESHOLD, average: true } }
+  : { algorithm: FACE_CLUSTERING_VERSION, source: 'cut0.faces', dim: null, how: { threshold: DEFAULT_THRESHOLD, lowest: 0.57, highest: 0.73, one: 0.45, same: 0.35, sure: 0.49, trackThreshold: TRACK_VEC_THRESHOLD, average: false } });
+// The same as cut0 told people apart before only clear tracks made one: what a film was shown by until then.
+export const faceRulesBefore = (finer) => {
+  const { sure, trackThreshold, average } = faceRules(finer).how;
+  return { threshold: finer ? 1.18 : DEFAULT_THRESHOLD, sure, trackThreshold, average, all: true };
+};
 
 // Deterministic two-stage local clustering of normalized face embeddings into strictly unnamed
 // clusters (`person-1`, `person-2`, ...):
 // Stage 1 links temporally adjacent, spatially coherent detections within each clip into tracks
 // (using box-size and capture-quality weighting) so head turns do not shatter one shot into many
 // people. Stage 2 clusters tracks across clips with a same-frame cannot-link constraint so two
+// distinct people visible in the same frame cannot collapse into one cluster. Only tracks that show somebody
+// clearly make a person (isClear); of the others each goes to whoever it is clearly nearest to, or to nobody.
 // spansOf(asset, times): the seconds of a clip that looks at these times stand for (seen-spans.mjs).
+// known(tracks): those of the tracks that make a person however little they show, since the owner said who it is.
+// arrange(groups, { rest, threshold }): the same tracks in other groups ([{ tracks, number?, ...more }]), where
+// more is known than the faces say (people.mjs); more comes back on the cluster. It is given them the most seen
+// first, with the tracks that are nobody's and the limit the film was grouped by.
 // The number it gives a group is the cluster's; without one it is the cluster's place.
+// all: every track makes a person, as before clear ones alone did. lowest, highest, one, same: limitOf, groupTracks.
 export function clusterFaceDetections(detections, {
   threshold = DEFAULT_THRESHOLD,
   trackGapS = TRACK_GAP_S,
   trackThreshold = TRACK_VEC_THRESHOLD,
   average = false,
+  lowest = threshold,
+  highest = threshold,
+  one = 0,
+  same = 0,
+  all = false,
   spansOf = (asset, times) => seenSpans(times),
+  known = null,
   arrange = null,
 } = {}) {
   const valid = [];
@@ -325,9 +445,15 @@ export function clusterFaceDetections(detections, {
     || String(a.asset).localeCompare(String(b.asset))
     || ((a.items[0]?.t ?? 0) - (b.items[0]?.t ?? 0))
   ));
-  const groups = mostSeen(groupTracks(tracks, { threshold, average }), (of) => of.flatMap((tr) => tr.items));
+  const said = all ? null : known?.(tracks);
+  const clear = all ? tracks : tracks.filter((t) => isClear(t) || said?.has(t));
+  const makes = new Set(clear);
+  const limit = limitOf(clear, { threshold, lowest, highest, average, one });
+  const made = groupTracks(clear, { threshold: limit, average, one, same });
+  const rest = all ? [] : giveOut(tracks.filter((t) => !makes.has(t)), made, { threshold: limit, average });
+  const groups = mostSeen(made, (of) => of.flatMap((tr) => tr.items));
 
-  const enriched = (arrange?.(groups) ?? groups.map((of) => ({ tracks: of }))).map(({ tracks: of, ...more }) => {
+  const enriched = (arrange?.(groups, { rest, threshold: limit }) ?? groups.map((of) => ({ tracks: of }))).map(({ tracks: of, ...more }) => {
     const cl = { tracks: of, items: of.flatMap((tr) => tr.items), centroid: centroidOf(of) };
     cl.items.sort((a, b) => String(a.asset).localeCompare(String(b.asset)) || (a.t - b.t) || ((a.face_index ?? 0) - (b.face_index ?? 0)));
     const assets = [...new Set(cl.items.map((x) => x.asset))].sort();

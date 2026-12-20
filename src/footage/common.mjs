@@ -67,6 +67,8 @@ export function namesSaid(word, begins = false) {
   return [...LABEL_WORDS].filter(([name, said]) => wordsIn(said).some(is) && !wordsIn(spaced(name)).some(is)).map(([name]) => spaced(name));
 }
 export const dayOf = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null);
+// The day a clip was taken: as it says itself (meta.taken), else as its file does.
+export const dayOfClip = (taken, asset) => taken?.day ?? dayOf(taken?.time) ?? dayOf(asset?.taken) ?? dayOf(asset?.created);
 export const cellOf = (p) => (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? `${p.lat.toFixed(1)},${p.lon.toFixed(1)}` : null);
 
 export function canSeeSpeech(reader, project, cls = 'P') {
