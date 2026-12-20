@@ -55,14 +55,14 @@ export const MEASURES = {
     params: { max: [0, 1000] }, need: [], dflt: { max: 0 },
     says: (c) => (c.max === 0 ? 'no held frames' : `at most ${c.max} held frames a shot`),
   },
-  // Measured on exports only: the length of the whole programme.
+  // Measured on exports only (ofVersions): the length of the whole programme.
   'export.duration': {
     params: { min: [0, 86400], max: [0, 86400] }, need: [], dflt: {},
     says: (c) => [c.min !== undefined ? `exports ${c.min} s or longer` : null, c.max !== undefined ? `exports ${c.max} s or shorter` : null].filter(Boolean).join(' and '),
   },
   // One person (a face group, by its key, never a name) in more than max shots in a row.
   'person.run': {
-    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'person_streak', cuts: true,
+    params: { max: [1, 100] }, need: ['max'], dflt: {}, whole: ['max'], taste: 'person_streak', cuts: true, faces: true,
     says: (c) => `no one person in more than ${c.max} shot${c.max === 1 ? '' : 's'} in a row`,
     find(film, c, add) {
       const runs = new Map();
@@ -80,6 +80,8 @@ export const MEASURES = {
         }
       }
     },
+    // A version of no more than max shots holds nobody longer, whoever is in them.
+    unread: (film, c) => (film.shots.length + missingIn(film).length > c.max ? unseenIn(film) : []),
   },
   // A posed look (a shot described with one of words) inside a high-energy stretch of a song: a
   // full or chorus section, or window_s seconds from a drop or lift.
@@ -148,16 +150,21 @@ export const MEASURES = {
   // A recurring person (not the owner) who is in none of the shots, once the version has
   // min_shots shots.
   'person.introduced': {
-    params: { min_shots: [1, 10000] }, need: ['min_shots'], dflt: {}, whole: ['min_shots'], taste: 'missing_group_introduction',
+    params: { min_shots: [1, 10000] }, need: ['min_shots'], dflt: {}, whole: ['min_shots'], taste: 'missing_group_introduction', faces: true,
     says: (c) => `every recurring person is in the film, once it has ${c.min_shots} shots`,
     find(film, c, add) {
       const missing = notMet(film, c);
-      if (!missing.length || missingIn(film).length) return;
+      if (!missing.length || unseenIn(film).length) return;
       add(film.shots[0], `${missing.length} recurring ${missing.length === 1 ? 'person is' : 'people are'} not in this cut yet.`, {
         missing_person_keys: missing, introduced_count: film.recurring.length - missing.length, total_group: film.recurring.length,
       });
     },
-    unread: (film, c) => (missingIn(film).length && notMet(film, c).length ? [...film.shots, ...missingIn(film)].map((s) => s.index) : []),
+    // Who is in no shot that was read may be in one that was not, and where cut0 looked for nobody it knows of nobody
+    // who comes back: then nothing can be said of the version, once it has min_shots.
+    unread(film, c) {
+      const all = [...film.shots, ...missingIn(film)].map((s) => s.index);
+      return all.length >= c.min_shots && (film.recurring === null || (unseenIn(film).length && notMet(film, c).length)) ? all : [];
+    },
   },
   // A cut inside a spoken word (word-cuts.mjs): where a shot begins or ends while a word is being said.
   // `words`: it rests on what people say, so a reader that is not shared with is told nothing of it.
@@ -171,11 +178,15 @@ export const MEASURES = {
     looked: (film) => film.words?.looked ?? 0,
   },
 };
+// The shots of a version (taste-rules.mjs filmOf) that could not be read; the numbers of those of which it is not
+// known who is in them, as they were not read or nobody looked for faces in their clip; and the recurring people who
+// are in none of the others, once it has as many shots as the rule asks for.
 const missingIn = (film) => film.missing ?? [];
+const unseenIn = (film) => [...missingIn(film).map((s) => s.index), ...(film.faceless ?? [])];
 const notMet = (film, c) => {
   if (film.shots.length + missingIn(film).length < c.min_shots) return [];
   const met = new Set(film.shots.flatMap((s) => [...s.people]));
-  return film.recurring.filter((k) => !met.has(k));
+  return (film.recurring ?? []).filter((k) => !met.has(k));
 };
 
 // How much of a version a taste measure had to go by: { of, unmeasured }, its shots and how many of them could not be
@@ -204,6 +215,8 @@ export function readTogether(list) {
   for (const { unmeasured = 0, of = unmeasured } of list) { out.of += of; out.unmeasured += Math.min(of, unmeasured); }
   return out;
 }
+// Whether a rule is told of versions: how long an export is, is measured on exports alone.
+export const ofVersions = (c) => c.measure !== 'export.duration';
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
 // What the owner keeps, in the same records as his checks: a shot (the owner action keep) and a part
@@ -563,8 +576,9 @@ export function createChecks({ store }) {
   // item of its storyline) are what the length checks count, and unread ([{ what, count }], what
   // plays that cut0 cannot read) is listed in unchecked for each check that needs content.
   function run(project, ranges, { whole = false, only = null, length = null, shots = null, unread = null } = {}) {
+    // Taste measures read a whole version in the taste read, not ranges; the length of an export is one of exports.
     const checks = (only ? [].concat(only) : [...standing(project), ...facts(project).map((f) => ({ id: f.id, measure: f.measure, condition: f.condition, fact: f }))])
-      .filter((c) => !MEASURES[c.measure]?.taste);
+      .filter((c) => !MEASURES[c.measure]?.taste && (whole || ofVersions(c)));
     const out = { checks: checks.length, ranges: 0, failed: [], unmeasured: [], passed: 0 };
     if (!checks.length) return out;
     const shown = ranges.filter((r) => {

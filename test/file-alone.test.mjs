@@ -219,7 +219,9 @@ test('ten shots, one of them not in cut0: of a rule of each kind it is said in h
       run('motion', k, [{ name: 'motion.held', value: { frames: [] } }]);
       run('sound', k, [{ name: 'loudness.momentary', value: { t0: 0.4, step: 0.1, values: Array.from({ length: 590 }, () => -20) } }]);
       run('speech', k, k === 'boat' ? SAID : []);
+      run('faces', k, [{ name: 'vision.faces', value: { frames: [] } }]);
     }
+    ok(await ownerPost(d, 'setting', { project: P, name: 'vision.faces', value: true }), 201);
     const cut = (over = {}) => ['boat', 'gull', 'net', 'boat', 'drawn', 'gull', 'net', 'boat', 'gull', 'net'].map((k, i) => over[i + 1] ?? [k, i * 2, i * 2 + 2]).map(([k, a, b]) => [k, a, b, { sound_in: a, sound_out: b }]);
     const lacking = await save('harbour-v1', cut());
     const whole = await save('market-v1', cut({ 5: ['net', 30, 32] }));
@@ -306,12 +308,97 @@ test('ten shots, one of them not in cut0: of a rule of each kind it is said in h
   } finally { await d.stop(); }
 });
 
+test('who is in a shot is known only where faces were looked for in its clip', async () => {
+  const { d, checks, save, results, asked, board } = await film('file-alone-faces', { rules: [['shot.length', { max: 5 }, 'No shot longer than 5 s'], ['person.run', { max: 3 }, 'let the others have a turn'], ['person.introduced', { min_shots: 4 }, 'everybody is seen']] });
+  try {
+    const cut = (clips) => clips.split(' ').map((k, i) => [k, i * 2, i * 2 + 2]);
+    const ten = 'boat gull net boat boat gull net boat gull gull';
+    const told = (r) => Object.fromEntries(Object.entries(checks).map(([m, c]) => { const x = r.rules.find((y) => y.check === c.id); return [m, [x.breaks, x.of, x.unmeasured ?? 0]]; }));
+    const look = (clip, faces) => d.store.observe(d.store.startRun(extractorActor('faces', 'made', 'test'), P, { asset: C[clip], params: { every_s: 2 } }), [{ name: 'vision.faces', value: { frames: faces ? Array.from({ length: 20 }, (_, i) => ({ t: i * 2 + 1, faces: [{ print: Array.from({ length: 128 }, (_x, n) => Math.sin(n + 1)), box: [0.3, 0.2, 0.2, 0.3] }] })) : [] } }]);
+    const pageOf = async (m) => { const r = (await board(`/api/board/rules?project=${P}`)).rules.find((x) => x.id === checks[m].precedent); return [r.kept, r.unread, r.broken.length]; };
+    const overTime = async (id) => {
+      const entry = async () => (await board(`/api/board/learned?project=${P}`)).entries.find((e) => e.agents?.check?.measure === 'person.run').agents;
+      await until(async () => !(await entry()).measuring, 'every version measured');
+      const v = (await entry()).versions.find((x) => x.id === id);
+      return v && [v.broke, v.read];
+    };
+
+    // The owner has them off: of nobody is it said that they are in three shots in a row, or that they are not.
+    const off = await save('harbour-v1', cut(ten));
+    const first = results.measure(P, off);
+    assert.deepEqual(told(first), { 'shot.length': [0, 10, 0], 'person.run': [0, 9, 9], 'person.introduced': [0, 10, 10] });
+    assert.match(first.line, /could be measured \(1 of 3\)\. Not measured: .*in a row; .* \(cut0 has not looked for faces in its clips\)\.$/);
+    assert.deepEqual([await pageOf('person.run'), await pageOf('person.introduced'), await pageOf('shot.length')], [[0, 1, 0], [0, 1, 0], [1, 0, 0]]);
+    const taste = async (v) => Object.fromEntries((await asked(`cut0://taste/${P}/${v}`)).rules.map((r) => [r.measure, r.in_part]));
+    assert.deepEqual(await taste(off), { 'person.run': 'could not be measured', 'person.introduced': 'could not be measured' });
+    assert.notEqual((await overTime(off))?.[0], false, 'nor over time that it kept it');
+    // In three shots nobody is in more than three, whoever it is.
+    assert.match(results.measure(P, await save('market-v1', cut('boat gull net'))).line, KEEPS);
+
+    // Looked for in two of the three clips, with one person in both: what they are in is counted, and of the third clip
+    // it is not known.
+    look('boat', true); look('gull', true);
+    ok(await ownerPost(d, 'setting', { project: P, name: 'vision.faces', value: true }), 201);
+    const some = await save('harbour-v2', cut(ten.replace('gull gull', 'net gull')));
+    assert.deepEqual(told(results.measure(P, some)), { 'shot.length': [0, 10, 0], 'person.run': [0, 9, 6], 'person.introduced': [0, 10, 0] });
+    assert.deepEqual([(await taste(some))['person.run'], await overTime(some)], ['kept in 3 of 9 cuts, 6 not read', [false, '3 of 9 cuts, 6 not read']]);
+    assert.deepEqual(told(results.measure(P, await save('harbour-v3', cut('net boat gull boat gull net')))), { 'shot.length': [0, 6, 0], 'person.run': [1, 5, 2], 'person.introduced': [0, 6, 0] });
+    assert.deepEqual(told(results.measure(P, await save('harbour-v4', cut('net net net net net')))), { 'shot.length': [0, 5, 0], 'person.run': [0, 4, 4], 'person.introduced': [0, 5, 5] });
+
+    // Once the third was looked at too, and nobody is in it, all is known.
+    look('net', false);
+    assert.deepEqual(told(results.measure(P, await save('harbour-v5', cut('net net net boat net')))), { 'shot.length': [0, 5, 0], 'person.run': [0, 4, 0], 'person.introduced': [0, 5, 0] });
+    assert.deepEqual(told(results.measure(P, await save('harbour-v6', cut('net net net net net net')))), { 'shot.length': [0, 6, 0], 'person.run': [0, 5, 0], 'person.introduced': [1, 6, 0] });
+    assert.deepEqual([(await taste(some))['person.run'], await overTime(some)], [undefined, [false, undefined]], 'the versions from before are read again');
+  } finally { await d.stop(); }
+});
+
+test('how long an export is, is told of exports, and of no version', async () => {
+  const { d, token, checks, propose, save, results, asked, board } = await film('file-alone-length', { rules: [['shot.length', { max: 5 }, 'No shot longer than 5 s'], ['export.duration', { max: 3 }, 'No film longer than 3 seconds']] });
+  try {
+    const long = checks['export.duration'].id;
+    const lines = (v) => d.store.db.prepare('SELECT data FROM version_results WHERE branch = ? ORDER BY event').all(v).map((r) => JSON.parse(r.data));
+    const inLog = await propose('Opening', [['boat', 0, 4], ['gull', 2, 4]]);
+    const inFile = await save('harbour-v1', [['boat', 0, 4], ['net', 0, 2]]);
+    for (const v of [inLog, inFile]) {
+      const got = results.measure(P, v);
+      assert.deepEqual([got.rule_count, got.rules.map((r) => r.check)], [1, [checks['shot.length'].id]], v);
+      assert.match(got.line, /keeps all 1 standing rule /);
+    }
+    const reply = ok(await tool(d, token, 'propose', { project: P, branches: [{ label: 'Opening two', scene: 'Opening', rationale: 'made up', ranges: [{ asset: C.net, in: '0', out: '4' }] }] }));
+    assert.deepEqual([reply.measured[0].rule_count, reply.checks.checks], [1, 1]);
+
+    // One taken late is not written down of the versions there are, nor told of those it was written of before.
+    const was = lines(inFile).length;
+    const again = d.store.addPrecedent(OWNER, P, { kind: 'rule', scene: 'whole film', scope: 'rule', text: 'nor one under a second' }).id;
+    const late = ok(await ownerPost(d, 'check', { project: P, measure: 'export.duration', min: 1, precedent: again })).ref;
+    assert.equal(lines(inFile).length, was);
+    const old = { ...lines(inFile).at(-1), rule_count: 2 };
+    old.rules = [...old.rules, { check: long, measure: 'export.duration', level: 'work', says: 'exports 3 s or shorter', breaks: 0, shots: [], of: 2 }];
+    old.line = `${inFile} keeps all 2 standing rules of the owner's that reach this work.`;
+    d.store.appendEvents([{ env: { ...DAEMON, project: P, ref: (id) => `vr${id}`, class: 'D' }, kind: 'version_result', payload: old }]);
+    const now = results.measure(P, inFile);
+    assert.deepEqual([now.rule_count, now.rules.length, now.line], [1, 1, `${inFile} keeps all 1 standing rule of the owner's that reach this work.`]);
+    const agent = await asked(`cut0://history/${P}/Harbour`);
+    const learning = await board(`/api/board/learning?project=${P}`);
+    for (const x of [agent, await board(`/api/board/history?project=${P}&part=Harbour`), learning.rules, await asked(`cut0://learning/${P}`)]) assert.ok(![long, late].some((c) => JSON.stringify(x).includes(`"${c}"`)), 'told of no version');
+    const { rules } = await board(`/api/board/rules?project=${P}`);
+    const r = rules.find((x) => x.id === checks['export.duration'].precedent);
+    assert.deepEqual([r.checked[0].on, r.kept, r.unread, r.broken], ['exports', 0, 0, []]);
+
+    // An export is held to it.
+    const out = ok(await tool(d, token, 'export_fcpxml', { project: P, name: 'too long', version: inLog }));
+    assert.deepEqual(out.checks.failed.map((f) => f.check), [long]);
+  } finally { await d.stop(); }
+});
+
 test('two in a row, and who is in none of the shots that were read', () => {
   const shot = (index, ...people) => ({ index, duration_s: 2, people: new Set(people) });
   const made = (missing) => ({ shots: [1, 2, 3, 4, 5, 6].filter((n) => !missing.includes(n)).map((n) => shot(n, n < 4 ? 'a' : 'b')), missing: missing.map((index) => ({ index, duration_s: 2 })), recurring: ['a', 'b'] });
   assert.deepEqual(readIn('person.run', made([]), { max: 3 }), { of: 5, unmeasured: 0, cuts: true });
   assert.deepEqual(readIn('person.run', made([1]), { max: 3 }), { of: 5, unmeasured: 1, cuts: true });
   assert.deepEqual(readIn('person.run', made([2, 3]), { max: 3 }), { of: 5, unmeasured: 3, cuts: true });
+  assert.deepEqual(readIn('person.run', made([2, 3]), { max: 6 }), { of: 5, unmeasured: 0, cuts: true }, 'six shots hold nobody longer than six');
   assert.deepEqual(readIn('person.introduced', made([2]), { min_shots: 3 }), { of: 6, unmeasured: 0 }, 'both were seen');
   assert.deepEqual(readIn('person.introduced', made([4, 5, 6]), { min_shots: 3 }), { of: 6, unmeasured: 6 }, 'one may be in those that were not read');
 });

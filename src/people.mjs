@@ -328,7 +328,7 @@ export const toReadSaid = (n) => (n ? `${toRead(n)} for who is in ${n === 1 ? 'i
 // ---------- the people of a project ----------
 
 const kept = forgettable();
-const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), someone: Object.freeze([]), seenBy: () => [], named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], numbered: () => null, at: () => null });
+const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), someone: Object.freeze([]), seenBy: () => [], looked: () => null, named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], numbered: () => null, at: () => null });
 
 function mark(store, project) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
@@ -441,6 +441,12 @@ export function peopleOf(store, project, { extractor = null } = {}) {
       if (!closed.length) return people;
       const open = (asset) => !closed.includes(asset);
       return people.filter((p) => p.assets.some(open)).map((p) => inClips(p, open));
+    },
+    // Whether faces were looked for in a clip, as far as a reader may be told of them: (asset) => boolean, or null
+    // where that is so of no clip. One only the other face reader has read shows nobody.
+    looked(reader) {
+      const open = new Set([...found.clips].filter(([, c]) => reader.owner || reader.seen(project, c.class)).map(([a]) => a));
+      return open.size ? (asset) => open.has(ctx.canonicalAsset(asset)) : null;
     },
     named: (reader) => new Map(people.filter((p) => p.name && (reader.owner || reader.seen(project, p.name.class))).map((p) => [p.id, p.name])),
     // The person a key stands for: one the owner named, or the one whose face the key was made of.

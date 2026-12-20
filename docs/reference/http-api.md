@@ -260,6 +260,9 @@ shot is, counts for every one of them; a rule that needs the clip goes by those 
 meeting of two shots (`person.run`, `word.cut`) counts `cuts`, and one with a side that was not read is not read. With a break
 it is broken; with none it is kept, told as "kept in 9 of 10 shots, 1 not read" (`in_part`) where some were not read; and only where
 none was read is it neither. A record from before `of` that has `unmeasured` is measured once more.
+Who is in a shot is known only where faces were looked for in its clip: with `vision.faces` off, or while a clip is
+still to be read, `person.run` and `person.introduced` count its shots as not read. How long an export is
+(`export.duration`) is measured on exports and told of no version.
 The same state measured again writes nothing; a
 version no rule reaches gets a record with `rule_count: 0`, so "not measured" (no record) and
 "nothing to measure" differ. A rule taken later is measured as it is taken on the newest version of

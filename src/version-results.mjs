@@ -33,7 +33,7 @@ import { Refusal, checkProjectId, DAEMON } from './refusal.mjs';
 import { judgedOn, shotsOfVersion } from './shots.mjs';
 import { evaluateTasteRules } from './taste-rules.mjs';
 import { compareVersions } from './compare.mjs';
-import { MEASURES, RULES_ONLY, createChecks, inPart, keptWords, measurableIn, notMeasured } from './learning.mjs';
+import { MEASURES, RULES_ONLY, createChecks, inPart, keptWords, measurableIn, notMeasured, ofVersions } from './learning.mjs';
 import { keepsOf } from './keeps.mjs';
 import { marksOf } from './marks.mjs';
 import { sinceFor, sincePicked, versionShotsOf } from './version-shots.mjs';
@@ -70,6 +70,7 @@ export function resultLine(branch, rules, { shots = null, left = 0 } = {}) {
   const of = rules.length - untold.length;
   const unread = left + (shots?.length ? 0 : untold.length);
   const why = untold.every((r) => MEASURES[r.measure]?.words) ? 'cut0 does not know where the sound of every shot is cut, or what is said there'
+    : untold.every((r) => MEASURES[r.measure]?.faces) && !shots?.every((s) => s.missing) ? 'cut0 has not looked for faces in its clips'
     : shots?.some((s) => s.missing) ? `cut0 cannot read ${shots.filter((s) => s.missing).length} of its shots` : 'not everything in its clips is measured yet';
   const rest = (part.length ? ` ${part.map(partSaid).join('; ')}.` : '') + (unread ? ` ${plural(unread, 'rule')} could not be measured: cut0 could not read its shots.` : untold.length ? ` Not measured: ${untold.map((r) => `${r.check} ${r.says}`).join('; ')} (${why}).` : '');
   if (!rules.length && !left) return `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`;
@@ -80,7 +81,13 @@ export function resultLine(branch, rules, { shots = null, left = 0 } = {}) {
   return `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${rest}`;
 }
 // A record as it may be told: one written while cut0 had read no shot of the version says of no rule that it was kept.
+// One from before it was counted how much of a version a rule was measured on was measured on all its shots. One that
+// has the rule on how long an export is, which is told of exports alone, is told without it.
 export function asMeasured(data) {
+  if (data?.rules?.some((r) => !ofVersions(r))) {
+    const rules = data.rules.filter(ofVersions);
+    return asMeasured({ ...data, rules, rule_count: rules.length, line: resultLine(data.branch, rules, { shots: Array.from({ length: data.shots ?? 0 }, () => ({})) }) });
+  }
   if (data?.shots && data.rules?.some((r) => MEASURES[r.measure] && r.of === undefined && !r.unmeasured)) {
     const of = (r) => (MEASURES[r.measure].cuts && data.shots > 1 ? { of: data.shots - 1, cuts: true } : { of: data.shots });
     return { ...data, rules: data.rules.map((r) => (MEASURES[r.measure] && r.of === undefined && !r.unmeasured ? { ...r, ...of(r) } : r)) };
@@ -156,9 +163,10 @@ export function createVersionResults({ store }) {
   // The owner's standing rules measured on shots cut0 has laid out: those of a version, or those the
   // film plays in a part (`ref`, as shots.mjs shotsOfVersion takes it).
   const shotsOn = (project, ref) => shotsOfVersion(store, project, ref, { limit: 2000 }, OWNER_READER).shots.filter((x) => !x.withheld);
+  const standingOn = (project) => checks.standing(project).filter(ofVersions);
   function rulesOn(project, ref, shots = shotsOn(project, ref)) {
     const rules = [];
-    const standing = checks.standing(project);
+    const standing = standingOn(project);
     const other = standing.filter((c) => !MEASURES[c.measure]?.taste);
     if (other.length < standing.length) {
       const t = evaluateTasteRules(store, project, ref, OWNER_READER);
@@ -191,7 +199,7 @@ export function createVersionResults({ store }) {
     if (!b || b.project !== project) return null;
     const state = stateOf(project, branch);
     if (measuredAt(project, branch, state)) return null;
-    const standing = checks.standing(project);
+    const standing = standingOn(project);
     const rules = keeps.rulesFor(project, branch);
     let shots = null;
     if (standing.length) {
@@ -475,7 +483,7 @@ export function createVersionResults({ store }) {
     const byDay = new Map();
     for (const a of again) byDay.set(a.time.slice(0, 10), (byDay.get(a.time.slice(0, 10)) ?? 0) + 1);
 
-    const rules = all.filter((c) => c.status === 'standing').map((c) => {
+    const rules = all.filter((c) => c.status === 'standing' && ofVersions(c)).map((c) => {
       const series = records.map((r) => ({ r, x: r.rules.find((y) => y.check === c.id) })).filter(({ x }) => x && !notMeasured(x))
         .map(({ r, x }) => ({ version: r.branch, state: r.state, measured_at: r.measured_at, breaks: x.breaks, ...(inPart(x) ? { in_part: keptWords(x) } : {}) }));
       return {

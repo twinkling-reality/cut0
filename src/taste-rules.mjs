@@ -13,6 +13,7 @@ import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { facesOfProject } from './faces.mjs';
+import { peopleOf } from './people.mjs';
 import { rankMoments } from './moments.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
@@ -46,11 +47,14 @@ function rulesFor(store, project) {
 // The version as the measures read it: each shot with its people (face group keys), what the shot
 // is described as, whether a line is spoken, its moments, whether it is empty of people and its
 // place; the song's full sections and drops; the recurring people; missing: the shots that could not be read, their
+// numbers and lengths; faceless: the numbers of those that were read in whose clip nobody looked for faces, so that
+// it is not known who is in them. recurring is null where cut0 looked for faces in no clip.
 export function filmOf(store, project, versionRef, reader) {
   const shotData = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
   const shots = shotData.shots.filter((s) => !s.withheld && s.clip);
   const faceRes = facesOfProject(store, project, { reader });
   const clusters = faceRes.enabled ? (faceRes.clusters ?? []) : [];
+  const looked = peopleOf(store, project).looked(reader);
   const momentsRes = rankMoments(store, project, { limit: 10000 }, reader);
   const songMapsRes = projectSongMaps(store, project, {}, reader);
   const group = (map, k, v) => { let arr = map.get(k); if (!arr) { arr = []; map.set(k, arr); } arr.push(v); };
@@ -112,7 +116,8 @@ export function filmOf(store, project, versionRef, reader) {
   return {
     version: shotData.version,
     film: {
-      shots: read, missing: shotData.shots.filter((s) => s.missing).map((s) => ({ index: s.index, duration_s: s.duration_s })), song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
+      shots: read, missing: shotData.shots.filter((s) => s.missing).map((s) => ({ index: s.index, duration_s: s.duration_s })), song: { full, hits }, clock: formatClock,
+      recurring: looked && clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), faceless: shots.filter((s) => !looked?.(s.clip)).map((s) => s.index),
       get words() { return words === undefined ? (words = wordsIn()) : words; },
     },
   };

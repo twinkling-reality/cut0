@@ -105,6 +105,7 @@ function createOverTime({ store }) {
     subject: db.prepare('SELECT subject FROM owner_words WHERE id = ?'),
     fine: db.prepare("SELECT count(*) AS n, max(event) AS m FROM findings_fine WHERE project = ? AND check_name = 'mid_word_cut'"),
     asks: db.prepare("SELECT a.id, a.time, a.branch, a.text, e.payload FROM agent_asks a JOIN events e ON e.id = a.event WHERE a.project = ? AND a.status <> 'taken_back' AND a.shot_back IS NULL AND e.actor_type = 'owner' ORDER BY a.event"),
+    faces: db.prepare("SELECT max(event) AS n FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid')"),
     speech: db.prepare("SELECT max(event) AS n FROM observations WHERE project = ? AND name IN ('speech.text', 'sound.speech')"),
     hadWord: db.prepare("SELECT 1 FROM checks WHERE project = ? AND measure = 'word.cut' LIMIT 1"),
     declined: db.prepare("SELECT 1 FROM events WHERE project = ? AND kind = 'check' AND json_extract(payload, '$.decline') LIKE 'film:%' LIMIT 1"),
@@ -160,15 +161,19 @@ function createOverTime({ store }) {
   }
 
   // What was measured, by version: the same while the version plays the same, and, for a rule about what
+  // people say, while nothing more of it was written down and nothing more was said to be fine; for one about who
+  // is in it, while no more faces were looked for.
   const known = new Map();
   const keyOf = (c) => `${c.measure} ${JSON.stringify(c.condition)} ${c.asset ?? ''}`;
   const heardSince = (project) => once(`speech ${project}`, () => { const f = q.fine.get(project); return `${q.speech.get(project)?.n ?? 0} ${f.n} ${f.m ?? 0}`; });
+  const facesSince = (project) => once(`faces ${project}`, () => `${store.settingOf(project, 'vision.faces') === true} ${q.faces.get(project)?.n ?? 0}`);
+  const restsOn = (project, c) => (MEASURES[c.measure].words ? heardSince(project) : MEASURES[c.measure].faces ? facesSince(project) : null);
   const stateNow = (project, v) => once(`state ${v.id}`, () => results.stateOf(project, v.id));
   function measuredOf(project, v, c) {
     const had = known.get(`${project} ${v.id}`);
     if (!had || had.state !== stateNow(project, v)) return undefined;
     const got = had.by.get(keyOf(c));
-    return !got || (MEASURES[c.measure].words && got.heard !== heardSince(project)) ? undefined : got.is;
+    return !got || got.rests !== restsOn(project, c) ? undefined : got.is;
   }
   function measureNow(project, v, list) {
     const key = `${project} ${v.id}`;
@@ -177,7 +182,7 @@ function createOverTime({ store }) {
     const missing = list.filter((c) => measuredOf(project, v, c) === undefined);
     if (!missing.length) return;
     const got = measureOn(project, v.id, missing);
-    for (const c of missing) known.get(key).by.set(keyOf(c), { is: got?.get(c.id) ?? null, heard: MEASURES[c.measure].words ? heardSince(project) : null });
+    for (const c of missing) known.get(key).by.set(keyOf(c), { is: got?.get(c.id) ?? null, rests: restsOn(project, c) });
   }
 
   // What the log has of it until it is measured here: of the versions made since the rule, and the newest.

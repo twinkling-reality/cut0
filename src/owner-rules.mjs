@@ -45,7 +45,7 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
-import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, inPart, leastRead, notMeasured, readIn, readTogether, readWords, suggestionsOf } from './learning.mjs';
+import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, inPart, leastRead, notMeasured, ofVersions, readIn, readTogether, readWords, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
 import { keepsOf } from './keeps.mjs';
@@ -305,7 +305,7 @@ export function createOwnerRules({ store }) {
   // for the shots of a pick whose file changed since. That file as it is now is one of the other
   // versions, with `since`.
   const measuredIn = (project) => once(`results ${project}`, () => {
-    const now = checks.standing(project);
+    const now = checks.standing(project).filter(ofVersions);
     const film = inFilm(project);
     const asItIs = new Set(film.filter((x) => !x.since).map((x) => x.version.id));
     const since = new Map(film.filter((x) => x.since).map((x) => [x.version.id, x.since]));
@@ -741,7 +741,7 @@ export function createOwnerRules({ store }) {
   function measureLate(project, branch) {
     const r = results.measure(project, branch);
     if (!r) return;
-    const now = checks.standing(project);
+    const now = checks.standing(project).filter(ofVersions);
     const had = new Set(r.rules.map((x) => x.check));
     const missing = now.filter((c) => !had.has(c.id));
     const got = missing.length ? caught(project, branch, missing) : null;
