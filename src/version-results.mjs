@@ -69,7 +69,7 @@ export function resultLine(branch, rules, { shots = null, left = 0 } = {}) {
   if (!rules.length && !left) return `${branch}: no standing rule of the owner's reaches this work yet; nothing to measure.`;
   if (broke.length) return `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((r) => `${r.check} ${r.says}: ${plural(r.breaks, 'time')}`).join('; ')}), out of ${of} measured.${rest} Advisory: nothing is refused.`;
   if (!of) return `${branch}:${rest}`;
-  if (untold.length) return `${branch} breaks none of the owner's rules that could be measured (${of} of ${rules.length}).${rest}`;
+  if (untold.length || left) return `${branch} breaks none of the owner's rules that could be measured (${of} of ${rules.length + left}).${rest}`;
   return `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.${rest}`;
 }
 // A record as it may be told: one written while cut0 had read no shot of the version says of no rule that it was kept.

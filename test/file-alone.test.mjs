@@ -164,3 +164,24 @@ test('a version with no shot at all, and one whose lengths do not fit, are judge
     assert.match(results.measure(P, fast).line, KEEPS);
   } finally { await d.stop(); }
 });
+
+test('a version picked while cut0 lacked a clip of it, whose file went on, is read as it was picked', async () => {
+  const { d, checks, save, results, board, asked } = await film('file-alone-picked');
+  try {
+    const first = [['boat', 0, 3], ['drawn', 0, 2], ['gull', 2, 4]];
+    const picked = await save('harbour-v1', first);
+    const beside = await save('harbour-v2', [['boat', 0, 3], ['net', 0, 2]]);
+    const { scene } = d.store.getBranch(picked);
+    ok(await ownerPost(d, 'precedent', { project: P, kind: 'pick', scene, branches: [picked, beside], pick: picked, text: 'this one' }), 201);
+    await save('harbour-v1', [['boat', 0, 9], ['drawn', 0, 2], ['gull', 2, 4]]);
+    const lengths = (ref) => shotsOfVersion(d.store, P, ref).shots.map((s) => [s.index, s.clip, s.duration_s]);
+    assert.deepEqual(lengths(scene), [[1, C.boat, 3], [2, null, 2], [3, C.gull, 2]], 'the part as he picked it');
+    assert.deepEqual(lengths(picked), [[1, C.boat, 9], [2, null, 2], [3, C.gull, 2]], 'the version as its file is now');
+    assert.deepEqual((await asked(`cut0://shots/${P}/${scene}`)).shots.map((s) => [s.clip, !!s.missing]), [[C.boat, false], [null, true], [C.gull, false]]);
+    assert.equal(results.measure(P, picked).breaks, 2);
+    const { rules } = await board(`/api/board/rules?project=${P}`);
+    for (const r of rules.filter((x) => Object.values(checks).some((c) => x.id === c.precedent))) {
+      assert.deepEqual([r.kept, r.broken.map((x) => x.version)], [1, [picked]], 'only the one beside it keeps it');
+    }
+  } finally { await d.stop(); }
+});

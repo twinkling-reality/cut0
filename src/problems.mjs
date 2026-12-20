@@ -73,7 +73,10 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     return left ? `in part: ${left} of them could not be measured on every shot` : null;
   });
   ask('taste', () => {
-    for (const w of evaluateTasteRules(store, project, version, reader).warnings) add({ blocking: false, source: w.standing ? 'taste' : 'taste suggestion', check: w.measure, at_s: w.at_s, says: w.sentence });
+    const t = evaluateTasteRules(store, project, version, reader);
+    for (const w of t.warnings) add({ blocking: false, source: w.standing ? 'taste' : 'taste suggestion', check: w.measure, at_s: w.at_s, says: w.sentence });
+    const left = t.rules.filter((r) => r.unmeasured).length;
+    return left ? `in part: ${left} of them could not be measured on every shot` : null;
   });
 
   found.sort((a, b) => Number(b.blocking) - Number(a.blocking) || (a.at_s ?? Infinity) - (b.at_s ?? Infinity));

@@ -149,6 +149,7 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
   const counts = {};
   for (const w of warnings) counts[w.rule] = (counts[w.rule] ?? 0) + 1;
   const standing = rules.filter((r) => r.standing).length;
+  const untold = rules.filter((r) => r.unmeasured).length;
   const out = {
     project,
     version,
@@ -161,7 +162,7 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
     // and where he said them go to the owner's board only.
     rules: rules.map(({ quote, said, ...r }) => ({ ...r, says: MEASURES[r.measure].says(r.condition), ...(isOwner && !r.standing ? { quote, said } : {}) })),
     line: rules.length
-      ? `Taste for ${version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking) from ${standing} rule${standing === 1 ? '' : 's'} of the owner's and ${rules.length - standing} suggestion${rules.length - standing === 1 ? '' : 's'}.`
+      ? `Taste for ${version}: ${warnings.length} advisory warning${warnings.length === 1 ? '' : 's'} (never blocking) from ${standing} rule${standing === 1 ? '' : 's'} of the owner's and ${rules.length - standing} suggestion${rules.length - standing === 1 ? '' : 's'}.${untold ? ` ${untold} of them could not be measured on every shot.` : ''}`
       : `Taste for ${version}: no rule of the owner's and no suggestion reaches this work yet.`,
   };
   if (head) tasteCache.get(store)?.byKey.set(cacheKey, out);
