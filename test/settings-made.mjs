@@ -248,6 +248,11 @@ export async function serveSettings(m) {
       if (typeof op.all !== 'boolean') throw new Refusal({ field: 'all', fix: 'all is true or false.' });
       return () => { const c = m.chats.find((x) => x.lane === op.lane); c.hears = op.all ? null : [m.title]; };
     }
+    if (op.op === 'disconnect') {
+      const c = m.chats.find((x) => x.lane === op.lane);
+      if (!c?.live) throw new Refusal({ field: 'lane', fix: `made up: ${op.lane} is not connected.` }, 404);
+      return () => { c.live = false; };
+    }
     if (op.op === 'this_mac') {
       const { limit, value } = checkMacLimit(op, MAC);
       return () => { if (value === null) delete m.mac[limit]; else m.mac[limit] = value; };

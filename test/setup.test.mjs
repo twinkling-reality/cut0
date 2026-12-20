@@ -1,4 +1,8 @@
 // Turning cut0 on for a folder with one yes (src/setup/): the agent runs `cut0 use` in the folder it works
+// in and gets one line for the person; the panel it opens (src/board/one-place.js) says all cut0 would do; one
+// press says yes to what is left in, and the chat goes on with no key pasted and nothing restarted. Nothing
+// is on before that press, no agent can press it, and a no is remembered. A chat that was disconnected is
+// connected again by one press. Made-up films, in folders of their own; the real page in headless Chrome.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -301,7 +305,7 @@ test('footage that waits for a busy Mac is on: it says why it waits, and is no f
   }
 });
 
-test('the page: read it, leave one out, one press, and the film is there', { skip }, async () => {
+test('the panel: read it, leave one out, one press, and the film is there; disconnected, and connected again by one press', { skip }, async () => {
   const fourth = path.join(root, 'Night market');
   fs.mkdirSync(path.join(fourth, 'Sea'), { recursive: true });
   for (const n of fs.readdirSync(path.join(film, 'Clips'))) fs.copyFileSync(path.join(film, 'Clips', n), path.join(fourth, 'Sea', n));
@@ -320,40 +324,65 @@ test('the page: read it, leave one out, one press, and the film is there', { ski
     const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 }).catch(async () => { throw new Error(`timed out: ${code}; on the page: ${await ev('return document.body.innerText.slice(0, 600)')}; ${problems.join('; ')}`); });
     const shot = async (name) => { if (process.env.CUT0_SETUP_SHOTS) fs.writeFileSync(path.join(process.env.CUT0_SETUP_SHOTS, `${name}.png`), Buffer.from((await tab.send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
     const key = async (k, code = k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code }); };
-    const rows = 'return [...document.querySelectorAll("[data-view=setup] .st-row")].map((r) => [r.getAttribute("aria-checked"), r.querySelector(".st-name").textContent, r.querySelector(".st-value").textContent])';
+    const press = async (selector) => { const at = await ev(`const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];`); assert.ok(at, `nothing to press at ${selector}`);
+      for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); };
+    const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+    const lines = 'return [...document.querySelectorAll(".place-lines li")].map((e) => [e.classList.contains("out"), e.querySelector("span").textContent])';
     // Nobody is signed in: the page waits, and goes on by itself.
     await tab.navigate(another);
     await until('return /Sign in with a link/.test(document.body.textContent)');
     await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
-    await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 3');
+    const asked = (title) => until(`return document.querySelector(".place .place-question")?.textContent === "Start ${title} with this chat?"`);
+    await asked('Night market');
     await shot('asked');
-    assert.equal(await ev('return document.querySelector("[data-view=setup] .st-rows .st-d-name").textContent'), 'Use cut0 for Night market?');
-    assert.deepEqual((await ev(rows)).map((r) => r[0]), ['true', 'true', 'true']);
+    assert.match(await text('.place-who'), /^Claude Code in Night market, (?:now|\d+ min ago)$/);
+    const clipsIn = fs.readdirSync(path.join(fourth, 'Sea')).filter((n) => /\.(mov|mp4)$/i.test(n)).length;
+    assert.deepEqual(await ev(lines), [[false, 'It hears what you pick and say here.'], [false, 'Its versions appear here.'], [false, `${clipsIn} new clips are read in, on this Mac only.`]]);
     // Another folder's address opened in the same tab takes its place, and the first one comes back by its own.
-    const asked = (title) => until(`return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent === "Use cut0 for ${title}?"`);
     await ev(`location.hash = ${JSON.stringify(new URL(another).hash)}`);
     await asked('Winter light');
     await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
     await asked('Night market');
-    await until('return document.querySelectorAll("[data-view=setup] .st-row").length === 3');
-    assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to all 3NNo$/);
-    await key('ArrowDown');
-    await key(' ', 'Space');
-    assert.deepEqual((await ev(rows))[1], ['false', 'Show the versions it saves in this folder', 'Left out']);
+    await press('.place-lines li:nth-child(2) .place-leave');
+    await until('return document.querySelector(".place-lines li:nth-child(2)").classList.contains("out")');
     await shot('one left out');
-    assert.match(await ev('return document.querySelector("[data-view=setup] .st-answers").textContent'), /^ReturnYes to 2 of 3NNo$/);
-    await key('Enter');
-    await until('return document.querySelector("[data-view=setup] .st-rows .st-d-name")?.textContent === "cut0 is on for this film. Go back to your chat."');
+    await press('.place-act.first');
+    await until('return /^Connected\\./.test(document.querySelector(".place-answered")?.textContent ?? "")');
     await shot('on');
     assert.ok(d.store.getProject('night-market'));
     assert.equal((await follows()).includes(fourth), false, 'what was left out stays off');
-    await key('Enter');
-    await until('return !document.querySelector("[data-view=setup]") && document.querySelector(".frame-title")?.textContent === "Night market"');
+    // The film is there behind it.
+    await until('return document.querySelector(".frame-title")?.textContent === "Night market"');
+    const lane = async () => JSON.parse((await call(['lane_resume'], { cwd: fourth })).out).lane;
+    const chat = await lane();
     // His chat by its program, as he knows it, and never by cut0's own number for it.
-    await until('return /Claude Code, not heard from yet/.test(document.querySelector("main").textContent)');
+    await until('return /^Claude Code/.test(document.querySelector(".place-chat .place-name")?.textContent ?? "")');
     assert.doesNotMatch(await ev('return document.body.innerText'), /chat.?\d/i);
     await shot('the film');
+    // Disconnected in its settings, it cannot reach cut0; connected again in its row by one press, it can, as the
+    // same chat and with nothing pasted.
+    await press('.place-chat .place-row');
+    await until('return !!document.querySelector(".place-inside > .place-more")');
+    await press('.place-inside > .place-more');
+    await until('return document.querySelector(".settings .st-detail")?.dataset.row?.startsWith("chat:") && /cannot stop this chat/.test(document.querySelector(".st-detail").textContent)');
+    await key('Enter');
+    await until('return [...document.querySelectorAll(".st-choice")].some((e) => /Disconnect/.test(e.textContent))');
+    await ev('[...document.querySelectorAll(".st-choice")].find((e) => /Disconnect/.test(e.textContent)).click()');
+    await until('return document.querySelector(".st-d-value")?.textContent === "Not connected"');
+    await shot('disconnected in settings');
+    await key('a');
+    await until('return /Not connected/.test(document.querySelector(".place-chat .place-doing")?.textContent ?? "")');
+    assert.notEqual((await call(['lane_resume'], { cwd: fourth })).code, 0);
+    assert.equal(await ev('return [...document.querySelectorAll(".place-chat .place-act")].map((e) => e.textContent).includes("Connect")'), true);
+    await shot('disconnected');
+    await press('.place-chat.deaf > .place-act');
+    await until('return document.querySelector(".place-chat .place-doing").textContent === "Connected again. It hears you from its next step."');
+    assert.equal(await lane(), chat);
+    assert.doesNotMatch(await ev('return document.documentElement.outerHTML'), /cut0_[A-Za-z0-9_-]{8}/, 'no key on the page');
+    await shot('connected again');
+    await key('Escape');
+    await until('return !document.querySelector(".place")');
     assert.deepEqual(problems, []);
     const strays = await ev('return document.querySelectorAll("section[data-view]").length');
     assert.equal(strays, 0);

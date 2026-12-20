@@ -88,6 +88,7 @@ test('a chat and the key it calls with are one, its helpers a count', async () =
   programs[lane] = 'Claude Code';
   assert.equal(named(read(), 'Claude Code')?.id, c.id, 'by its program where that is known');
   assert.deepEqual([c.helpers, c.made.map((x) => x.id), c.working], [{ today: 2, working: 1 }, [v], true]);
+  assert.ok(c.keys.includes(lane), 'by the key its row of connected chats has, so one chat is one row');
   // Once its work has a title, that is the name, as everywhere else.
   d.store.joinRole({ role: lane, lane, source: 'mint', title: 'Spring film, first half', project: FILM });
   c = named(read(), 'Spring film, first half');

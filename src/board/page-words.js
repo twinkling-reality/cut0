@@ -26,6 +26,5 @@ export const PAGES = Object.freeze({
   notRead: { title: 'The film could not open', button: 'Try again' },
   // What an address names is not there.
   noPage: { title: 'There is no page here', button: 'Open cut0' },
-  questionGone: { title: 'This question is gone', line: 'Ask your agent for a new link.' },
   shownGone: { title: 'This is no longer here', line: 'Ask your agent to show it again.' },
 });

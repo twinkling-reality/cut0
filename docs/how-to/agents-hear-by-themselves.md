@@ -27,8 +27,8 @@ node bin/cut0.mjs hooks remove <chat>    # takes all of it out again, and the ke
 ```
 
 For a chat connected before, or connected before cut0 was last started, `hooks add` asks you to connect
-it again: in Settings, under Connections, Chats, choose the chat, press Return, then Connect again. Its old
-key ends, so paste the new line in its folder and restart it.
+it again: say "Use cut0 for this film" in it and press Connect at the link it gives, or run `cut0 connect
+--lane <name>`. Its old key ends, so paste the line that prints in its folder and restart it.
 
 | When | What the chat gets | The most it waits |
 | --- | --- | --- |
@@ -127,8 +127,8 @@ The three are also calls on the JSON API ([the calls](../reference/http-api.md#w
 ## Wake a chat that has finished
 
 A decision of yours reaches a chat at its next turn. To have it start a turn by itself, turn that on for
-the chat: in Settings, under Connections, Chats, choose the chat, press Return, and at "Let my decisions
-wake it" pick On. It is there once the chat hears cut0 by itself. A turn costs what a turn costs, so it is
+the chat: in Settings, under Chats, choose the chat, press Return, and at "Your answers start its next
+turn" pick On. It is there once the chat hears cut0 by itself. A turn costs what a turn costs, so it is
 off at first and holds to a number a day, 5 unless you set another in the same place. It is an owner action:
 
 ```json

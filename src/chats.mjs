@@ -5,6 +5,7 @@
 //   GET /api/board/chats?project=   { project, chats, everywhere, elsewhere, unknown_keys }
 //     chats         each chat that writes only in this film (the owner's connect, or cut0 connect
 //                   --project) and has a key that works, or whose ended key was refused since:
+//                   { lane, title, role, connected, live, heard, refused, agents, hears, folders }
 //       connected   when its newest key was made
 //       live        whether that key works
 //       heard       when a call last came with that key, or null
@@ -12,6 +13,8 @@
 //                   was last connected or disconnected; null when there were none
 //       agents      how many agents with a working key it connected in turn, which end with it
 //       hears       the titles of the films it hears of (own-film.mjs), or null for all of them
+//       folders     the folders cut0 knows it by, where a new key of it is put by cut0 itself: one
+//                   disconnected is still given while there is one, so that it can be connected again
 //     everywhere    the chats made for no film, which hear of all of them: the same of each
 //     elsewhere     the chats with a key that works that write only in another film: { lane, title,
 //                   role, film }, film its title
@@ -26,6 +29,7 @@ import { openRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
 import { createOwnFilm } from './own-film.mjs';
 import { writeScopeOf } from './scene-work.mjs';
 import { treesOf } from './trees.mjs';
+import { foldersOf } from './agent-loop/connection.mjs';
 
 export const FILE = 'chats.json';
 export const WRITE_MS = 5000;
@@ -41,7 +45,7 @@ const timeOf = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ?
 const isLane = (v) => { try { return checkLane(v) === v; } catch { return false; } };
 const timesOf = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 
-export function createChats({ store, dataDir, log = () => {}, now = () => Date.now(), writeMs = WRITE_MS, most = MOST }) {
+export function createChats({ store, dataDir, keyDir = null, log = () => {}, now = () => Date.now(), writeMs = WRITE_MS, most = MOST }) {
   const file = path.join(dataDir, FILE);
   const kept = new Map(); // lane: { heard, refused: { times, first, last } | null }
   const unknown = { times: 0, last: null };
@@ -112,7 +116,8 @@ export function createChats({ store, dataDir, log = () => {}, now = () => Date.n
       const k = kept.get(lane);
       const live = works(t);
       // A lane that a chat connected ends with that chat, so it is told of as that chat's.
-      if ((!live && !k?.refused) || trees.headOf(lane) !== lane) continue;
+      const folders = keyDir ? foldersOf(keyDir, lane).map((f) => f.folder) : [];
+      if ((!live && !k?.refused && !folders.length) || trees.headOf(lane) !== lane) continue;
       const films = filmsOf({ lane });
       const film = writeScopeOf(store, lane)?.project ?? (films ? films[0] : null);
       // Calls refused before an older backup was put back, with a key that works again since.
@@ -124,7 +129,7 @@ export function createChats({ store, dataDir, log = () => {}, now = () => Date.n
       const heard = [k?.heard, lastCall.get(lane)?.time].filter((x) => x && x >= t.time).sort().at(-1) ?? null;
       (film ? chats : everywhere).push({
         ...named, connected: t.time, live, heard, refused, hears: films && films.map(titleOf),
-        agents: trees.under(lane).filter((l) => !trees.revoked(l)).length,
+        agents: trees.under(lane).filter((l) => !trees.revoked(l)).length, folders,
       });
     }
     for (const list of [chats, everywhere]) list.sort((a, b) => b.connected.localeCompare(a.connected) || b.lane.localeCompare(a.lane, 'en', { numeric: true }));

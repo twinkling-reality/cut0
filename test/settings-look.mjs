@@ -146,6 +146,7 @@ const SHEET = `const root = document.querySelector('.settings');
   for (const e of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     if (r.width < 1 || r.height < 0.5 || cs.visibility === 'hidden') continue;
+    if (e.matches('.place-button')) continue; // the same on every page, held by one-place.test.mjs
     const c = e.className && typeof e.className === 'string' ? e.className : e.tagName.toLowerCase();
     if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || e.tagName === 'INPUT') {
       if (![11, 13].includes(parseFloat(cs.fontSize))) out.push('size ' + cs.fontSize + ' on ' + c);

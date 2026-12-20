@@ -39,6 +39,8 @@ import { createBusy } from './busy.mjs';
 export const SOURCE = 'setup';
 const MOST_FOLDERS = 60;
 const MOST_ITEMS = 6;
+// How long one that was said no to still stands beside the film's chats.
+const NO_MS = 7 * 24 * 3600 * 1000;
 // A place of mostly pictures is not ticked from the start when reading it in takes this long, or when it holds
 // this many: a shoot leaves hundreds on a card, thousands are an archive or something a program made.
 const LONG_S = 3600;
@@ -70,6 +72,8 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     waits: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ? ORDER BY n DESC LIMIT 1"),
     last: db.prepare('SELECT * FROM setup_offers WHERE folder = ? ORDER BY n DESC LIMIT 1'),
     answers: db.prepare("SELECT * FROM setup_offers WHERE state <> 'waiting' ORDER BY answered DESC LIMIT 500"),
+    // What stands unanswered, and what was said no to in the last days and not asked again since.
+    stands: db.prepare("SELECT * FROM setup_offers o WHERE state = 'waiting' OR (state = 'no' AND answered >= ? AND NOT EXISTS (SELECT 1 FROM setup_offers n WHERE n.folder = o.folder AND n.n > o.n)) ORDER BY state DESC, n DESC LIMIT 12"),
     heard: db.prepare("SELECT offer, answer FROM setup_offers WHERE state = 'yes' AND project = ?"),
     event: db.prepare('SELECT kind, project, payload FROM events WHERE id = ?'),
     clip: db.prepare("SELECT 1 FROM main.asset_paths WHERE project = ? AND (path = ? OR path LIKE ? ESCAPE '\\') LIMIT 1"),
@@ -267,7 +271,7 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     const off = asks && stills && f.by !== 'chat' && (f.stills >= MANY_STILLS || took >= LONG_S);
     return {
       key: `footage:${i}`, name: `Read in the ${stills ? 'pictures' : 'footage'} in ${many ? `${f.folders.length} folders` : nameOf(f.folders[0])}`,
-      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
+      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
       sentence: `${stills ? `This is mostly pictures: ${many ? 'these folders hold' : 'the folder holds'} ${listed(counts)}. ` : ''}cut0 looks at every ${stills ? 'one of them' : 'clip'} on this Mac, so that your agent can search them by what is in them. The files stay as they are.${off ? ' It is not ticked, since there are so many: tick it if the film is made of them.' : ''}`,
       facts: [
         // Every one of them: the yes is for what stands here.
@@ -285,12 +289,12 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
       ...(hear ? [{
         key: 'hear', name: 'Let this chat hear what you pick and write', value: hear.hooks ? 'Claude Code' : 'Your agent',
         sentence: 'Your agent can save versions here and ask you things, and it hears your answers by itself.',
-        facts: [['Folder', o.folder], ...(hear.hooks ? [['Writes', SETTINGS]] : []), ['Off again', 'Settings, Connections']],
+        facts: [['Folder', o.folder], ...(hear.hooks ? [['Writes', SETTINGS]] : []), ['Off again', 'Disconnect, in Your chats']],
       }] : []),
       ...(follow ? [{
-        key: 'follow', name: 'Show the versions it saves in this folder', value: follow.versions ? `${plural(follow.versions, 'version')} now` : 'None yet',
+        key: 'follow', name: 'Show the versions it saves in this folder', value: follow.versions ? `${plural(follow.versions, 'version')} now` : 'None yet', n: follow.versions ?? 0,
         sentence: 'Every version your agent saves in this folder appears here to look at. cut0 reads them and changes nothing.',
-        facts: [['Folder', follow.folder], ['Off again', 'Settings, Connections']],
+        facts: [['Folder', follow.folder], ['Off again', 'Settings, Chats']],
       }] : []),
       ...footage.map((f, i) => footageItem(f, i, took[i], o.state !== 'yes')),
     ];
@@ -314,7 +318,9 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
     const film = o.title ?? store.getProject(o.project)?.title ?? o.project;
     const items = itemsOf(o).map((x) => (o.state === 'yes' ? { ...x, done: done(o, x.key) } : x));
     return {
-      id: o.id, state: o.state, seen: stampOf(o), project: o.project, film, made: !made, items,
+      id: o.id, state: o.state, seen: stampOf(o), project: o.project, film, made: !made, items, time: o.time,
+      // Whose question it is: the folder's name, and the program where cut0 knows it.
+      folder: nameOf(o.folder), program: (o.offer.hear ?? chatIn(o.folder))?.hooks ? PROGRAM : null,
       question: o.title ? `Use cut0 for ${film}?` : `Add this to ${film}?`,
       line: o.state === 'no' ? `You said no to this, ${clock(o.answered, now())}. You can still say yes.`
         : o.state === 'waiting' && !o.offer.footage.length ? `No footage is read in with this. To add ${hasFootage(o.project) ? 'more' : 'some'}, tell your agent which folder it is in, or choose it in Settings, Footage.` : null,
@@ -424,9 +430,12 @@ export function createOffers({ store, signedIn = () => true, origin, dataDir, ke
       // The chat's key is in its own file: no line to paste goes back to the page.
       return { setup: view(o.id), ...(out.connect ? { connect: { lane: out.connect.lane, project: out.connect.project } } : {}) };
     },
+    // One question by its id; with no id, all that stand: those that wait for the person, the newest first,
+    // then those they said no to in the last days, which can still be a yes.
     route(p, params) {
       if (p !== '/api/board/setup') return undefined;
       for (const k of params.keys()) if (k !== 'id') throw new Refusal({ field: k, fix: 'the setup read takes id only.' });
+      if (!params.has('id')) return { offers: q.stands.all(new Date(now() - NO_MS).toISOString()).map((row) => view(`s${row.n}`)) };
       return view(params.get('id'));
     },
   };

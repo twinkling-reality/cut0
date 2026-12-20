@@ -220,6 +220,7 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       await close();
     }
     {
+      // From another view one press goes to it on the film; the panel of the one button has it first.
       const { p, close } = await film(chrome, 7);
       await p.key('l', 900);
       assert.ok(await p.ev("return !!document.querySelector('.library')"));
@@ -227,29 +228,32 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       assert.equal(await p.ev("return !!document.querySelector('.library')"), false);
       assert.equal((await p.seen()).question, 'Which song does the walk down end on?');
       await p.key('a', 1200);
-      const list = () => p.ev("return { head: document.querySelector('.agents-view .grp-strip .grp-heading')?.textContent ?? null, count: document.querySelector('.agents-view .grp-strip .grp-count')?.textContent ?? null, asked: [...document.querySelectorAll('.agents-view .agv-tile .agv-tile-text, .agents-view .agv-line-text')].map((e) => e.textContent), question: document.querySelector('.agents-view .reading-question')?.textContent ?? null }");
+      const list = () => p.ev("return { button: document.querySelector('.place-button').textContent, question: document.querySelector('.place [data-waits] .place-question')?.textContent ?? null, others: [...document.querySelectorAll('.place-row.one')].map((e) => e.textContent) }");
+      await p.ev("[...document.querySelectorAll('.place-more')].find((e) => /more$/.test(e.textContent))?.click()");
       const v = await list();
-      assert.deepEqual([v.head, v.count, v.asked.length], ['Waiting for you', '7', 7]);
-      assert.ok(v.asked.every(Boolean), 'each with what is asked');
+      assert.deepEqual([v.button, v.others.length], ['7 need you', 6]);
+      assert.ok(v.others.every(Boolean), 'each with what is asked');
       assert.equal(v.question, 'Which song does the walk down end on?', 'the first is in hand');
-      for (let i = 0; i < 6 && (await list()).question !== 'Should the music start before the first boat is seen?'; i++) await p.key('Right');
+      await p.ev("[...document.querySelectorAll('.place-row.one')].find((e) => /^Should the music start/.test(e.textContent)).click()");
       assert.equal((await list()).question, 'Should the music start before the first boat is seen?');
-      await p.key('Return', 700);
-      assert.equal(await p.ev("return !!document.querySelector('.agents-view')"), false);
+      await p.press('.place [data-act="Show it in the film"]', 700);
+      assert.equal(await p.ev("return !!document.querySelector('.place')"), false);
       assert.equal((await p.seen()).question, 'Should the music start before the first boat is seen?');
       await close();
     }
     {
+      // Twenty: every one of them there.
       const { p, close } = await film(chrome, 20);
       await p.key('a', 1200);
-      assert.equal(await p.ev("return document.querySelectorAll('.agents-view .agv-tile, .agents-view button.agv-line').length"), 20);
+      await p.ev("[...document.querySelectorAll('.place-more')].find((e) => /more$/.test(e.textContent)).click()");
+      assert.equal(await p.ev("return document.querySelectorAll('.place [data-card=needs] [data-waits]').length"), 20);
       await close();
     }
     {
       // Nothing waiting: no section at all.
       const { p, close } = await film(chrome, 0);
       await p.key('a', 1200);
-      assert.equal(await p.ev("return /Waiting for you/.test(document.querySelector('.agents-view').textContent)"), false);
+      assert.equal(await p.ev("return !!document.querySelector('.place [data-card=needs]')"), false);
       await close();
     }
   } finally { await chrome.close(); await closeAll(); }
@@ -290,7 +294,8 @@ test('a version held for him is answered four ways, all under its question; a su
       const { f, p, close } = await film(chrome, [0], SIZES[0], { change: (x) => { x.answers['/api/board/rules/waiting'] = () => rule; } });
       assert.equal((await p.seen()).corner, 'Answer Harbour');
       await p.key('a', 1200);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.agents-view .agv-tile, .agents-view .agv-line-text')].map((c) => c.getAttribute('aria-label') ?? c.textContent)"), ['Harbour: Should the music start before the first boat is seen?', `A suggested rule: ${rule.next.text}`]);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.place [data-waits] .place-question, .place .place-row.one')].map((c) => c.textContent)"), ['Should the music start before the first boat is seen?', `A suggested rule: ${rule.next.text}`]);
+      await p.key('Esc', 400);
       await p.key('j', 700);
       await p.key('1', 700);
       assert.equal((await p.seen()).corner, 'Look at a suggested rule');

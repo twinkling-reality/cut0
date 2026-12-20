@@ -12,7 +12,7 @@ for (const e of document.querySelectorAll('[data-token]')) {
 }
 
 // The row of pages, as the top line draws it; Q, E and a press move the bar.
-const PAGES = ['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Agents', 'Settings'].map((label) => ({ id: label.toLowerCase(), label }));
+const PAGES = ['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label }));
 const barBox = document.querySelector('[data-demo=bar]');
 let page = 'breakdown';
 function drawBar() {

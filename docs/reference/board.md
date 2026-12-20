@@ -1,15 +1,15 @@
 # The board
 
 The board is the owner's screen, served by the daemon on `http://localhost:<port>`. It shows one film
-in seven views and changes by itself as agents work. It reads the story (`/api/board/story`, see
+in six views and changes by itself as agents work. It reads the story (`/api/board/story`, see
 [HTTP API](http-api.md#board-routes-get-board-origin-session)) and the owner's live stream, and writes
 through the owner's begin and finish (a passkey signs when one is enrolled).
 
-The film's name stands top left, the names of the views top right, with the one in front on a filled
-bar. `Q` and `E` step to the view before and after it, and a press on a name opens it. The keys that
+The film's name stands top left, the names of the views beside it, with the one in front on a filled
+bar, and at the far right one button: [what your chats need and do](#the-button-at-the-top-right). `Q` and `E` step to the view before and after it, and a press on a name opens it. The keys that
 apply now stand bottom right, each with what it does, and each can be pressed there too.
 
-## The seven views
+## The six views
 
 | View | What it shows |
 | --- | --- |
@@ -18,8 +18,7 @@ apply now stand bottom right, each with what it does, and each can be pressed th
 | Breakdown | Who and what is in the film, and for how long: people, things and places, first those in the film, then those only in the footage. |
 | Review | What agents noted on the film, what the checks found, and how the film stands in Final Cut Pro. |
 | Techniques | Where each editing technique stands in the film, as the picture of the shot it stands on, with the number of places. Then those that only other versions have. The chosen one says what cut0 measured there and what it does to the viewer. And the film's own rules, with those agents suggest. |
-| Agents | What waits for the owner, answered there, then who works on what and what each chat made today. |
-| Settings | The film's title and premise, what agents may do, what runs may cost, the footage and the connections. |
+| Settings | The film's title and premise, what agents may do, what runs may cost, the footage, and what is set once for each chat. |
 
 ## Parts, versions and shots
 
@@ -190,8 +189,8 @@ about, the question, the owner's own words where it rests on them, the answers o
 reason, two lines of it until `W` opens the rest. A kept shot that is gone is shown over its question. A
 suggested rule is the rule, then the words it rests on. Wherever `Space` plays, the command row offers it.
 
-A part's card says at its end what waits there ("Question"). All of it stands in the
-[Agents view](#agents), under "Waiting for you". The same place says "Not in the film" of a part that plays nothing, while other parts are in the film.
+A part's card says at its end what waits there ("Question"). All of it stands behind
+[the button at the top right](#the-button-at-the-top-right), under "Needs you". The same place says "Not in the film" of a part that plays nothing, while other parts are in the film.
 
 | What waits | The read that gives it | What an answer sends |
 | --- | --- | --- |
@@ -206,7 +205,7 @@ A part's card says at its end what waits there ("Question"). All of it stands in
 | A page cut0 may listen to | the stream's `waiting`, `listens` | `listen_go`, or `POST /api/owner/listen/stop` |
 | The newest version of a part lost a shot the owner keeps, or cut it short | `/api/board/keeps`, `broken_in`; how, from the version's `keeps` | `ask_agent` with `shot_back` for each, or `keep` with `let_go` |
 | The newest version of a part changes one he locked | the same, `changed_in` | `lock` on that version, `lock` with `unlock`, or a `cut` verdict on it |
-| A rule an agent suggests | `/api/board/rules/waiting` | `rule`; read in Techniques, which opens at it, or in Agents |
+| A rule an agent suggests | `/api/board/rules/waiting` | `rule`; read in Techniques, which opens at it, or behind the button at the top right |
 
 What an agent has stopped for (a held version, a run at its plan or its pick) comes first, then the
 oldest, then what a new version broke, then a suggested rule, since nothing waits on one. A version is
@@ -218,21 +217,34 @@ in the film, or about a version since replaced, is read at its part and not offe
 no asker or no time on record is not shown. Other posts open by their address (`/#/p/<id>`) and take a
 `comment`.
 
-## Agents
+## The button at the top right
 
-The left list has three groups, each there only when it has something in it: "Waiting for you", with the
-number of things that wait, "Working" and "Done today", with the number of chats. A chat is one row with
-one name, also where it calls cut0 from a window and with a key; the agents it started are a count on its
-row. A chat with a question open stays under "Waiting for you" however long it has been quiet, and stands
-under one of the others too.
+Every page has it in the same place, and `A` presses it. It says the most important thing that is true:
 
-In "Waiting for you" the middle holds every question, chat by chat, each the picture of the shot or the
-part it is about with two lines of the question under it. The one in hand stands at the right as it does
-on the film, and is answered there on the same keys; the next one then stands in its place. In the others
-the middle holds what the chosen chat made today, newest first: its versions as pictures, then a
-question, a rule or a note as a line each, then one line of counts for what it only read. At the right is
-the one in hand, or the chat: what it works on in its own words, since when, how many agents it started
-and what it made.
+| It says | When |
+| --- | --- |
+| Connect your chat | A chat waits to be connected |
+| Reconnect your chat | One that was connected to this film does not hear you any more |
+| 2 need you | Questions, versions, plans and rules wait for an answer |
+| 3 working | Chats are at work |
+| Ask | None of these |
+
+It opens one panel over the page, and what is behind steps back. `Esc`, `A` or a press outside closes it, and
+the page is as it was.
+
+- **Needs you.** The first thing that waits stands in full: who asks and when, the picture it is about, the
+  question, and its answers as buttons that say what they mean. The others are one line each; a press opens one
+  and folds the last. A connection that waits stands first, and is answered here too.
+- **Your chats.** One row each, those at work first: the part it works on as a picture, its name, what it does in
+  its own words, and since when. A press opens the row: its last steps, then Show it in the film and Ask it, with Stop for
+  what cut0 started itself, and Settings for this chat, where its switches and Disconnect are. Two chats that ask
+  the same stand in one row, and the answer goes to both. One that does not hear you says Not connected and carries
+  Reconnect, or Connect when it never was.
+- **Done today.** One line of counts; a press opens what was made, newest first.
+- **The field** stays at the foot. `/` goes to it. It asks or says what to change, about the part that is open on
+  the film, and says at its right who gets it; a press there chooses another chat. What came back stands over it.
+
+With cut0 not answering, what stood there last stays, with the time it is from, and nothing can be pressed.
 
 `GET /api/board/agent-work` (see [HTTP API](http-api.md)) gives the chats, and whose question each thing
 that waits is. A chat's sentence is the step it marked in its own list or wrote down with
@@ -272,17 +284,16 @@ itself once that is done, in this tab or another.
 
 ## Turning cut0 on for a folder
 
-`/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the question, and one line for
-each thing cut0 would do in that folder, all ticked but for a place of very many pictures (1000 or more,
-or an hour of reading in on this Mac). Up and Down choose a line and the right side says what it means
-and names the folder. Space, or a press on the line, takes its tick off and puts it back. Return says
-yes to what is ticked, `N` says no, Esc leaves it waiting. The line below says how long reading in what
-is ticked keeps cut0 busy, worked out from the steps that finished on this Mac; where too little was
-read in to know, nothing is said. Without footage in the question it says how to add some. After the yes
-the same lines say how each stands, how far the footage is read in too, and Return goes to the film.
+`/#/see/s4` opens what an agent asked for with [`cut0 use`](cli.md#use): the film, with the panel of the button at
+the top right open on the question. It says who asks and from which folder, and in three lines at most what cut0
+would do: that the chat hears the owner, that its versions are shown, and how much footage is read in. A place of
+very many pictures (1000 or more, or an hour of reading in on this Mac) is left out until it is put back. Under
+them stands how long reading in keeps cut0 busy, worked out from the steps that finished on this Mac; where too
+little was read in to know, nothing is said. Connect says yes to what is left in, Not now says no. After the yes
+the same place says how it stands, how far the footage is read in too.
 
-`GET /api/board/setup?id=s4` (the owner's session) reads the same; the press is the owner action
-[`turn_on`](owner-actions.md).
+`GET /api/board/setup?id=s4` (the owner's session) reads the same, and without an `id` every question that waits,
+with those said no to in the last week; the press is the owner action [`turn_on`](owner-actions.md).
 
 ## A film with nothing in it
 
@@ -346,7 +357,7 @@ On the film:
 | `V` | | Verdict |
 | `N` | New version | New version |
 | `/` | Ask, with the part open | Ask |
-| `L`, `A` | Open Library, open Agents | The same |
+| `L`, `A` | Open Library, open your chats | The same |
 
 While a question waits on what is in hand, its own keys stand there instead (see [What waits for the
 owner](#what-waits-for-the-owner)). Everything a key does, a press with the pointer does too. While a field is open, `Return` sends what is typed and `Esc` closes it.

@@ -390,7 +390,7 @@ test('the app opens the storyboard by its id and a version from a link, outside 
     const p = await open(chrome, `${real.url}?view=shots&version=ferry-slow#code=made-up`, { width: 1380, height: 800 });
     await p.wait("return document.querySelectorAll('.shots-view .sv-tile').length >= 8");
     assert.equal(await p.ev("return document.querySelector('.sv-groups .grp-row.chosen-band')?.dataset.row;"), 'ferry-slow', 'the version the link names is in hand');
-    assert.deepEqual(await p.ev("return [...document.querySelectorAll('.shots-view .frame-view')].map((e) => e.dataset.view);"), ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'], 'the row of views as it was, without Shots');
+    assert.deepEqual(await p.ev("return [...document.querySelectorAll('.shots-view .frame-view')].map((e) => e.dataset.view);"), ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'], 'the row of views as it was, without Shots');
     await p.key('esc');
     await p.wait("return !document.querySelector('.shots-view') && document.querySelector('.chapters')");
     assert.deepEqual(p.errors, [], 'no page errors');

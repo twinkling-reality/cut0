@@ -1,4 +1,5 @@
 // What waits for the owner, as one list in one order. The film's corner names the first of it, a part with several reads the first of its
+// own, and the panel of the one button lists the same. Facts only, from the reads the board has already: a thing
 // with no asker or no time on record is left out, never guessed.
 //
 //   question   a decision an agent asked (story.mjs), open, or a ruling an agent passed on from his chat

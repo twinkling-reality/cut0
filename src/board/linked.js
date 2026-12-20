@@ -1,5 +1,7 @@
 // What an address an agent gave opens (#/see/b12, a comparison #/see/b3-b4, a question #/see/d7 or
 // #/see/p9; #/p/p9 for a post; #/x/x4 for the version a file is of; src/links.mjs): the thing itself in
+// hand on the film, its part chosen, the versions compared beside the one in the film; or a connection that
+// waits for his yes (#/see/s4, in the one panel, one-place.js), which comes before the rest. What else the address
 // names, and what has come since, comes first in the corner (J). The address holds ids alone; it waits in
 // this browser while he signs in, an hour at most, and nowhere else.
 const KEPT = 'cut0.linked';
@@ -76,8 +78,12 @@ export function createLinked({ read, ways }) {
       if (!x) return;
       stops = stopsOf(x.things);
       const first = stops[0];
+      // One whose connection is gone: the panel says how to ask for it again.
+      const lost = first ? null : x.gone.find((id) => id[0] === 's');
+      if (lost) return ways.setup(lost);
       for (const n of x.newer) stops.push({ kind: 'version', scene: n.scene, place: n.label, time: n.time, ids: [n.id] });
       if (first) await go(first);
+      // A connection stands in the panel, over what else the address names.
       if (first?.kind === 'setup' && stops[0]) await go(stops[0]);
       if (x.line) ways.say(x.line);
       ways.waits();

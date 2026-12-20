@@ -246,7 +246,7 @@ const REFUSED_STATUS = {
   403: 'That is not open to change here.',
   429: 'cut0 is busy. Try again in a moment.',
 };
-export function refusalWords(op, refused, film) {
+export function refusalWords(op, refused, film, plain = false) {
   const o = obj(op) ?? {};
   const n = (id) => (film?.byId?.has(id) ? `"${film.byId.get(id).name}"` : 'a scene');
   let what = 'do that';
@@ -254,7 +254,7 @@ export function refusalWords(op, refused, film) {
     what = o.action === 'merge' ? `merge ${names(list(o.scenes).map(n))}` : o.action === 'split' ? `split ${n(o.scene)}`
       : o.action === 'order' ? 'move the scene' : `change ${n(o.scene)}`;
   } else if (o.op === 'precedent') what = 'keep your note';
-  else if (o.op === 'story_pick') what = 'play that version';
+  else if (o.op === 'story_pick') what = plain ? 'take your answer' : 'play that version';
   else if (o.op === 'scene_answer') what = o.answer === 'accept' ? 'take the change' : 'decline the change';
   const codes = list(obj(refused)?.problems).map((p) => str(obj(p)?.why)).filter((w) => w && Object.hasOwn(REFUSED_WHY, w));
   const status = obj(refused)?.status;

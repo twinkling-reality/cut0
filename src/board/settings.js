@@ -1,4 +1,7 @@
 // Settings: the film's title and premise, what agents may read or change, how runs go, the folders of
+// footage and what of them is analysed, the folders cut0 follows for version files and the Claude Code
+// folders that are no chat's of the film, what he sets once for each of its chats, and how much of this Mac
+// heavy work may take. A full view in the
 // shared frame (frame.js), on the three boxes every view but the film uses
 // (style.html), as the Breakdown places them:
 //
@@ -25,12 +28,18 @@
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
 // /api/board/coverage (the share of clips each layer covers), /api/board/stills-sent (the stills of
 // clips that went to Claude), /api/board/frames-sent (the still pictures agents got), /api/board/run-cost (what runs cost), /api/board/claude-code, /api/board/work-folders (the folders followed
+// for version files, the versions found in each and what is wrong with one), /api/board/lanes (each
+// chat's model and work), /api/board/chats (the chats connected to the film, chats.js), /api/board/told
+// (what each of them hears, chats.js), and /api/board/this-mac (the
 // four limits of heavy work, what cut0 works out for each on this Mac, and its range).
 // Acts: setting, this_mac (a limit of heavy work), project_title, project_premise, ingest (a folder of footage added to the film),
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
+// version files), chat_hears and chat_wakes (a chat, chats.js) through the owner's begin and finish
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
+// value, or on a folder where something failed, which tries that
 // again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
+// chats while Chats is open (chats.js). Connecting a chat is not here: its row opens the one panel (one-place.js).
 import { h, fill, modelName as modelOf, wordsWhole } from './view.js';
 import { Refused } from './api.js';
 import { notSaving, sheet } from './live.js';
@@ -38,7 +47,7 @@ import { forgetSince, signedSince } from './sign-in.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
-import { chatsPart, chatsElsewhere, copyLine, followChats } from './chats.js';
+import { chatsPart, deafChat, followChats, READS as READS_CHAT, TYPED as TYPED_CHAT, VERSIONS as VERSIONS_CHAT } from './chats.js';
 import { chooseFolder, nameOfFolder, lookIn, leavingWords, saidOf, IN_FILM } from './choose-folder.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
@@ -82,7 +91,6 @@ const ACTIVE_MS = 10 * 60 * 1000;
 const FOLLOW_MS = 2000;
 const MOVING = new Set(['waiting', 'finding', 'reading']);
 // The clients an agent may say it is, as their makers write them; any other as it says it.
-const CLIENTS = { 'claude-code': 'Claude Code', 'claude-ai': 'Claude' };
 
 let S = null;
 export const settingsOpen = () => !!S;
@@ -168,7 +176,6 @@ const VERSIONS_LINE = 'Reads the version files agents save in this folder. cut0 
 // switched there: the whole of it while its chats are not read, its second half once they are.
 const NO_PATH_LINE = 'Turn on Read its chats first, or add the folder in Folders followed for versions.';
 const NO_PATH_ON_LINE = 'Add the folder in Folders followed for versions.';
-const ONLY_READ = 'cut0 only reads this chat, so there is nothing to disconnect.';
 
 // The daemon's reason for a refusal in the screen's own words: each setting by its name here, each
 // value as the screen shows it, the film's id as "this film".
@@ -193,10 +200,10 @@ function plain(line, project) {
 // its first part (film, when there is no such group). A host element may be given first.
 export async function openSettings(hostOrDeps, maybeDeps) {
   const host = hostOrDeps instanceof Element ? hostOrDeps : document.body;
-  const { api, project, title = null, closed = () => {}, open = null } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
+  const { api, project, title = null, closed = () => {}, open = null, connect = () => {} } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
   if (S || !project || !api) return;
   S = {
-    api, project, title, closed, host,
+    api, project, title, closed, connect, host,
     d: {}, failed: new Set(),
     open: 'film', start: open, at: {}, from: 0,
     editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
@@ -209,7 +216,7 @@ export async function openSettings(hostOrDeps, maybeDeps) {
   addEventListener('keydown', onKey, true);
   addEventListener('resize', draw);
   draw();
-  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), on: () => groupOf(me.open)?.key === 'connected', load, close: stopEditing, draw });
+  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), on: () => groupOf(me.open)?.key === 'chats', load, draw });
   await load();
 }
 
@@ -243,7 +250,6 @@ const READS = {
   cc: () => '/api/board/claude-code',
   wf: (p) => `/api/board/work-folders?${new URLSearchParams({ project: p })}`,
   lanes: () => '/api/board/lanes',
-  agents: () => '/api/board/agents',
   chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
   told: (p) => `/api/board/told?${new URLSearchParams({ project: p })}`,
   mac: () => '/api/board/this-mac',
@@ -638,8 +644,7 @@ function groupsOf() {
     return [f.on || n ? ['Versions', n ? String(n) : 'None yet', !n] : null, ...told.map((x) => ['Also', problemLine(x)]), also.length > told.length ? ['Also', `${also.length - told.length} more`] : null];
   };
   const folderOp = (folder) => (v) => ({ op: 'work_folder', project: S.project, ...folder, on: v });
-  const ccRow = (x) => {
-    const f = mine.get(x.name) ?? null;
+  const switchesOf = (x, f) => {
     // Its switches: its chats; what is typed in them, only while they are read; its version files,
     // by its path where the work folders read gives one, by its name where the Claude Code read
     // says cut0 has its path, and not at all where neither does.
@@ -648,6 +653,11 @@ function groupsOf() {
     if (f) switches.push({ name: VERSIONS, now: !!f.on, sentence: VERSIONS_LINE, op: folderOp({ folder: f.folder }), again: ['wf'] });
     else if (wf && x.has_path === true) switches.push({ name: VERSIONS, now: false, sentence: VERSIONS_LINE, op: folderOp({ claude_code_folder: x.name }), again: ['wf'] });
     else if (wf) switches.push({ name: VERSIONS, sentence: x.on ? NO_PATH_ON_LINE : NO_PATH_LINE });
+    return switches;
+  };
+  const ccRow = (x) => {
+    const f = mine.get(x.name) ?? null;
+    const switches = switchesOf(x, f);
     return {
       key: `cc:${x.name}`, name: folderName(x.name), value: wrongOf(f)?.[0] ?? (x.skipped ? 'Never read' : x.on ? 'Followed' : f?.on ? 'Versions only' : 'Not followed'), fault: !!wrongOf(f), word: wrongOf(f)?.[1], absent: !!x.skipped && !wrongOf(f),
       // Why a folder is never read: the read's own sentence. Else what is wrong in it for its version files.
@@ -666,27 +676,25 @@ function groupsOf() {
   });
   const addFolder = addRow('wf-add', 'Add a folder', (t) => folderOp({ folder: t })(true), ['wf'], aFolder('versions'));
   const byPath = (a, b) => Number(!a.on) - Number(!b.on) || String(a.folder).localeCompare(String(b.folder));
-  const ccRows = wrongFirst(ccAll.map(ccRow));
-  const wfRows = wrongFirst(loose.slice().sort(byPath).map(wfRow));
+  // What he sets for a chat is said of the chat: its folder's switches stand in its row, in the words for one.
   const lanes = S.d.lanes?.lanes;
   const now = Date.now();
-  const asChat = new Set([...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].map((c) => c.lane));
-  const elsewhere = chatsElsewhere(S);
-  const titles = new Map((S.d.agents?.agents ?? []).filter((a) => a?.lane && typeof a.title === 'string' && a.title.trim()).map((a) => [a.lane, a.title.trim()]));
-  const live = (lanes ?? []).filter((l) => !asChat.has(l.lane)).filter((l) => (l.tokens?.live ?? 0) > 0 || (l.last_call && now - Date.parse(l.last_call) < ACTIVE_MS))
-    .sort((a, b) => String(b.last_call ?? '').localeCompare(String(a.last_call ?? '')));
-  const clientOf = (l) => (l.client && typeof l.client === 'object' && typeof l.client.name === 'string' && l.client.name.trim() ? CLIENTS[l.client.name.trim()] ?? l.client.name.trim() : null);
-  const chats = chatsPart(S, { row: addRow, when: whenOf, none: noneOf('chats', ''), of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), client: clientOf(l), work: l.work?.scene_name } : {}; } });
-  const agentRow = (l) => {
-    const name = titles.get(l.lane) ?? (typeof l.work?.scene_name === 'string' && l.work.scene_name.trim() ? l.work.scene_name.trim() : null);
-    const model = modelOf(l.model);
-    const client = clientOf(l);
-    return {
-      key: `lane:${l.lane}`, name: name ?? elsewhere.get(l.lane)?.name ?? 'Untitled agent', value: model ?? 'Model not said', absent: !model,
-      sentence: l.tokens && !l.tokens.minted ? ONLY_READ : elsewhere.get(l.lane)?.sentence ?? null,
-      facts: [client ? ['Client', [client, l.client.version].filter(Boolean).join(' ')] : null, l.first_call ? ['First call', dayOf(l.first_call)] : null, l.last_call ? ['Last call', whenOf(l.last_call, now)] : null],
-    };
+  const folderAt = (c) => (deafChat(c) ? null : (c.folders ?? []).map((folder) => {
+    const f = (wf?.folders ?? []).find((y) => y.folder === folder) ?? null;
+    return { f, x: ccAll.find((y) => y.name === (f?.claude_code_folder ?? dashed(folder)) && !y.skipped) ?? null };
+  }).find((y) => y.x || y.f) ?? null);
+  const OF_A_CHAT = { [CHATS]: READS_CHAT, [TYPED]: TYPED_CHAT, [VERSIONS]: VERSIONS_CHAT };
+  const folderOf = (c) => {
+    const at = folderAt(c);
+    if (!at) return [];
+    const list = at.x ? switchesOf(at.x, at.f) : [{ name: VERSIONS, now: !!at.f.on, sentence: VERSIONS_LINE, op: folderOp({ folder: at.f.folder }), again: ['wf'] }];
+    return list.filter((sw) => sw.op).map((sw) => ({ ...sw, name: OF_A_CHAT[sw.name], word: SWITCH(sw.now) })).sort((a, b) => (b.name === VERSIONS_CHAT) - (a.name === VERSIONS_CHAT));
   };
+  const chats = chatsPart(S, { when: (t) => whenOf(t, now), none: noneOf('chats', ''), connect: () => S.connect(), folderOf, of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), work: l.work?.scene_name } : {}; } });
+  // The folders of no chat of the film stand with the footage.
+  const taken = [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].map(folderAt).filter(Boolean);
+  const ccRows = wrongFirst(ccAll.filter((x) => !taken.some((t) => t.x === x)).map(ccRow));
+  const wfRows = wrongFirst(loose.filter((f) => !taken.some((t) => t.f === f)).sort(byPath).map(wfRow));
   // Any setting the daemon holds that this screen does not name: its key in plain words and its
   // value, so nothing it can switch is hidden. A true or false is changed here; any other value is
   // shown only, since no read gives its choices.
@@ -706,13 +714,10 @@ function groupsOf() {
     { key: 'footage', title: 'Footage', parts: [
       { key: 'folders', name: 'Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
       { key: 'analysed', name: 'Analysed', uncounted: true, read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') },
-    ] },
-    { key: 'connected', title: 'Connections', parts: [
-      { key: 'chats', name: 'Chats', read: 'chats', ...chats },
       { key: 'versions', name: 'Folders followed for versions', read: 'wf', rows: wfRows, word: wordOf(wfRows), last: wf ? addFolder : null, none: noneOf('wf', '') },
       { key: 'claude-code', name: 'Claude Code folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
-      { key: 'connected-now', name: 'Agents connected now', read: 'lanes', rows: live.map(agentRow), none: noneOf('lanes', asChat.size ? 'No other agent is connected now' : 'No agent is connected now') },
     ] },
+    { key: 'chats', title: 'Chats', parts: [{ key: 'chats', read: 'chats', ...chats }] },
     { key: 'this-mac', title: 'This Mac', parts: [{ key: 'this-mac', read: 'mac', rows: macRows() }] },
     ...(others.length ? [alone('other', 'Other', others)] : []),
   ];
@@ -724,15 +729,17 @@ const groupOf = (key) => S.groups.find((g) => g.parts.some((x) => x.key === key)
 // in it yet to add to, on its row that adds one, by the reads that say so. Until they are in Return does
 // nothing, so that the first one does what the chosen row says; it is dropped once the owner moves.
 const STARTS = {
-  connected: { reads: ['chats'], row: () => (S.d.chats?.chats.some((c) => c.live) === false ? 'chat-add' : null) },
   footage: { reads: ['state', 'folders'], row: () => (S.d.folders?.folders?.length === 0 && !Object.values(projectOf()?.assets ?? {}).some(Boolean) ? 'folder-add' : null) },
+  // On his newest chat, once they are in.
+  chats: { reads: ['state', 'chats'], row: (groups) => groups.find((g) => g.key === 'chats')?.parts[0].rows[0]?.key ?? 'chat-add' },
 };
 function startAt(groups) {
   if (S.start === null) return;
-  const at = Object.hasOwn(STARTS, S.start) ? STARTS[S.start] : { reads: ['state'], row: () => null };
-  S.open = groups.find((g) => g.key === S.start)?.parts[0].key ?? S.open;
+  const one = String(S.start).startsWith('chat:') ? S.start : null;
+  const at = one ? { reads: ['chats'], row: () => one } : Object.hasOwn(STARTS, S.start) ? STARTS[S.start] : { reads: ['state'], row: () => null };
+  S.open = groups.find((g) => g.key === (one ? 'chats' : S.start))?.parts[0].key ?? S.open;
   if (at.reads.some(waiting)) return;
-  const key = at.row();
+  const key = at.row(groups);
   if (key) S.at[S.open] = { key, i: 0 };
   S.start = null;
 }
@@ -1127,7 +1134,6 @@ function pick(n) {
 function save() {
   const r = S.cur;
   const e = S.editing;
-  if (e?.kind === 'line') return copyLine(S.field);
   if (e?.kind === 'out') { stopEditing(); return send(r, { op: 'take_out', project: S.project, folder: r.out }, ['folders', 'state', 'analyzers', 'coverage']); }
   if (!e || e.kind === 'choice' || e.kind === 'switches' || !r?.change) return;
   if (e.kind === 'folder') {

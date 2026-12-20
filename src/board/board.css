@@ -103,6 +103,14 @@ p { margin: 0; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
+/* The one button (one-place.js), the same size whatever it says, so nothing beside it moves. 28 high on
+   letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. */
+.frame-line > .frame-views { margin-left: auto; }
+.place-button { flex: none; box-sizing: border-box; width: 152px; height: 28px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
+@supports (corner-shape: squircle) { .place-button { corner-shape: squircle; border-radius: 16px; } }
+.place-button:hover { box-shadow: var(--lift-over); }
+.place-button.connect { background: var(--here); color: var(--page); }
+.place-button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
 .frame-label { font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }

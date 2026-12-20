@@ -25,7 +25,7 @@ import { isKey } from './own-keys.mjs';
 import { workFor, writeScopeOf } from './scene-work.mjs';
 import { checkNotSaid, checkRole, checkTitle } from './roles.mjs';
 import { treesOf } from './trees.mjs';
-import { foldersOf } from './agent-loop/connection.mjs';
+import { foldersOf, readKey } from './agent-loop/connection.mjs';
 import { addLine, removeLine } from './agent-loop/lines.mjs';
 
 const PLAIN_ADDRESS = /^https?:\/\/(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d{1,5})?(?:\/[a-z0-9._~/-]*)?$/i;
@@ -200,6 +200,8 @@ export function createConnect({ store, door, chats, api, lead, keyDir = null, ch
             const url = `${String(api).replace(/\/+$/, '')}/mcp`;
             out.connect = {
               lane: p.lane, project: ev.project,
+              // cut0 has put the new key where the chat reads it: there is nothing to paste.
+              ...(keyDir && foldersOf(keyDir, p.lane).length && readKey(keyDir, p.lane)?.token === minted.token ? { kept: true } : {}),
               ...(p.scene ? { scene: p.scene } : {}),
               ...(p.thread ? { thread: p.thread } : {}),
               ...(p.role ? { role: p.role } : {}),

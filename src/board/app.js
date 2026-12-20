@@ -14,15 +14,18 @@ import { previewOf } from './canvas.js';
 import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf } from './chapters.js';
 import { canChange } from './asking.js';
 import { answersOf } from './question.js';
+import { shortName } from './version-words.js';
 import { callChats } from './chat-words.js';
+import { calledIn } from './agents-words.js';
 import { filmMap } from './film-layout.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS, CHOOSE } from './chapters-ask.js';
+import { modelName } from './view.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
 import { openLibrary, libraryOpen, closeLibrary } from './library.js';
 import { openReview, reviewOpen, closeReview } from './review.js';
 import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
 import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } from './techniques.js';
-import { openAgentsView, agentsViewOpen, closeAgentsView, agentsViewChanged } from './agents-view.js';
+import { startPlace, placeChanged, openPlace } from './one-place.js';
 import { openSettings, settingsOpen, closeSettings } from './settings.js';
 import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
 import { renderFirst } from './first.js';
@@ -32,7 +35,6 @@ import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
 import { readMovie, movieAct } from './movie.js';
 import { openShown, shownOpen, closeShown } from './shown.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
-import { openSetup, setupOpen, closeSetup } from './setup.js';
 import { cornersOf, travel, calmNow } from './motion.js';
 
 const root = document.getElementById('board');
@@ -87,7 +89,7 @@ const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPi
 function rewait(parts = st.row.parts ?? []) {
   for (const p of st.posts.values()) p.at = sceneOfPost(st.film, parts, p);
   st.waiting = linked.waiting(waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title }).filter((x) => !st.sent.has(x.key)));
-  agentsViewChanged();
+  placeChanged();
 }
 // A post as a read gives it: kept by its id, the one it replaces marked, its pictures ready to show.
 function keepPost(raw) {
@@ -191,7 +193,8 @@ function setRead(read) {
   const had = st.row?.parts ? chosenOf(st) : null;
   st.read = read;
   callChats(read?.called, read?.names);
-  if (firstRead) { st.agents = createAgents(api, () => { draw(); agentsViewChanged(); }); st.agents.start(); }
+  // The agents once after the first story read, so the button says who works before the stream speaks.
+  if (firstRead) { st.agents = createAgents(api, () => { draw(); placeChanged(); }); st.agents.start(); }
   st.film = normalize(read, st.made);
   plansMade(st.film, st.asks);
   asTheFilmPlays(st.film, read, st.keeps);
@@ -289,7 +292,7 @@ function firstAct(act = null) {
   if (st.gone || st.ask.on || !firstMinute()) return;
   if (st.chosen && !act) return chooseFootage();
   const first = { ...firstOf(st.first), ...(act ? { act } : {}) };
-  if (first.act === 'connect') return goView('settings', 'connected');
+  if (first.act === 'connect') return openPlace();
   if (first.act === 'again') return tryAgain(first.path);
   if (!first.act) return;
   if (first.act === 'add') return chooseFootage();
@@ -672,7 +675,7 @@ addEventListener('keydown', (ev) => {
   if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
   // Return on the one place of a film with nothing in it does its act.
   if (ev.key === 'Enter' && firstMinute() && !chosenOf(st)) { ev.preventDefault(); on.first(); return; }
-  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', a: 'agents', A: 'agents', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
+  const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
   if (!id) return;
   ev.preventDefault();
   chapterDo(id);
@@ -733,7 +736,6 @@ function playChapter() {
 function chapterDo(id) {
   // The ask box lies over all the rest: Esc closes it first, also when the keys are not in its field.
   if (id === 'escape' && st.ask.on) { on.askCancel(); return; }
-  if (id === 'agents') { if (st.ask.on) on.askCancel(); goView('agents'); return; }
   if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
   // Esc from a question of a film with nothing in it, back to its footage.
   if (id === 'undo') return takeOut();
@@ -826,6 +828,7 @@ function chapterDo(id) {
 }
 // One answer, sent once. At once it stands where the question was and the thing waits no more; a
 // refusal puts the question back with the daemon's words. Nothing else moves: the corner names the
+// next thing. Gives what it was refused with, or null. `here`: given on the film; one given in the panel
 // leaves the film as it is, and says there what it was refused with.
 async function answer(x, question, { send, done }, here = true) {
   if (st.opBusy) return null;
@@ -848,7 +851,7 @@ async function answer(x, question, { send, done }, here = true) {
     if (send.route) await api.post(send.route, send.body); else await api.act([send].flat());
   } catch (e) {
     if (gone(e)) { st.opBusy = false; return null; }
-    const line = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(send.op) ? refusalWords(send, e, st.film) : e.line;
+    const line = !(e instanceof Refused) ? 'cut0 could not be reached. Nothing was sent.' : ['scene_answer', 'story_pick'].includes(send.op) ? refusalWords(send, e, st.film, x.kind === 'question') : e.line;
     back(line);
     if (e instanceof Refused) reread();
     return line;
@@ -878,6 +881,7 @@ function goNext(pointer = false) {
   if (x.kind === 'rule') st.chap.passed.add(x.key);
   goThing(x.key, x.kind === 'post' ? x.of.id : null, pointer);
 }
+// What waits, as the panel has it.
 const waitingNow = () => st.waiting.filter((x) => !x.stale && x.kind !== 'link');
 // The stills that show what a thing that waits is about, first choice first: the shot it asks about, the
 // version it is about, the place it names, the part that is in.
@@ -901,6 +905,7 @@ function toVersions(scene, ids) {
   st.chap.pick = k;
   draw();
 }
+// From the panel to a thing: what waits, by its key; what a chat made, by what it is and its id.
 function seeThing({ key = null, kind = null, id = null, scene = null }) {
   const waits = key ?? ['question', 'hold', 'post', 'change', 'rule'].map((k) => `${k}:${id}`).find((k) => kind !== 'version' && st.waiting.some((y) => y.key === k));
   if (waits) return goKey(waits);
@@ -981,12 +986,10 @@ const linked = createLinked({
     },
     async post(id) { await readPost(id); goThing(`post:${id}`, id); },
     versionOfFile: goFile,
-    setup: setupPage,
+    // A connection that waits: the panel opens on it, over the film.
+    setup: (id) => { openPlace(id); },
   },
 });
-function setupPage(id) {
-  return new Promise((done) => { openSetup({ api, id, made: (project) => { if (project !== st.project) openFilm(project); else rereadSoon(); }, closed: () => { draw(); done(); } }); });
-}
 // The views in the top line's row, in its order; one is added here as each comes in and opens. One
 // view at a time over the film: going to another closes the one open, going to FILM closes it alone;
 // leaving FILM stops its play and sends its ask back.
@@ -996,18 +999,12 @@ const VIEWS = {
   // Return on a finding or a note goes to FILM with its part chosen.
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
   techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, nameOf: (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null, ...(rule ? { rule } : {}), closed: () => { draw(); readRule().then(() => { rowOut(); draw(); }); } }) },
-  agents: { label: 'Agents', isOpen: agentsViewOpen, close: closeAgentsView, open: () => openAgentsView({
-    api, project: st.project, title: st.title, film: () => st.film, waiting: waitingNow, words: (x) => wordsHere(st, x), pictures: picturesAbout,
-    answer: (x, question, a) => answer(x, question, a, false),
-    see: seeThing, write: (x) => { goKey(x.key); on.askOpen(); }, closed: draw,
-  }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); typedBack(); } }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace(), ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); typedBack(); } }) },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
   // (Return on the film); a place inside the film, not in the row of views.
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
   // What an agent showed in a chat, named by its id in the chat's address (?shown=<id>); not in the row.
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
-  setup: { label: 'Setup', isOpen: setupOpen, close: closeSetup, open: () => {} },
 };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
@@ -1028,7 +1025,40 @@ function goView(id, ref = null) {
   if (st.ask.on) on.askCancel();
   v.open(ref);
 }
-setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'agents', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
+// The one button of every top line, and the panel it opens (one-place.js).
+startPlace({
+  api, project: () => (st.gone || !st.read ? undefined : st.project), waiting: waitingNow, words: (x) => wordsHere(st, x),
+  answer: (x, question, a) => answer(x, question, a, false), see: seeThing,
+  nameOf: (m) => { const v = m.kind === 'version' && m.scene ? st.film.byId.get(m.scene)?.versions.find((y) => y.branch === m.id) : null; return v ? shortName(v, m.place) : null; },
+  pictures(x) { if (x.key) return picturesAbout(x); const p = st.film.byId.get(x.scene)?.versions.find((v) => v.branch === x.id)?.preview; return [p?.ask, p?.still].filter((a) => a?.of); },
+  receiver: () => agentFor(st, chosenOf(st)), modelOf: (lane) => modelName(st.agents?.lanes()?.find((l) => l.lane === lane)?.model), own: () => st.cost?.can_start === true,
+  about: aboutNow, asked: askedNow, ask: askFromPlace, opened: () => readCost().then(placeChanged), changed: () => { reread(); }, film: openFilm, settings: (lane) => goView('settings', `chat:${lane}`),
+});
+// What an ask is about when it is asked from the panel: the version or the part he has open on the film.
+function aboutNow() {
+  const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.focus !== 'film' ? chosenOf(st) : null;
+  const at = ch?.part && askTarget(st, ch);
+  if (!at) return null;
+  const { part, ...where } = at;
+  return { where, name: where.branch ? calledIn(ch.version.label, ch.part.node.name) : ch.part.node.name };
+}
+// What he asked of the film, the newest first, of the agents and of cut0's own (chapters-ask.js has the same at a part).
+function askedNow() {
+  const asks = st.asks.map((a) => ({ text: a.text, time: a.time, lane: a.lane ?? null, answer: a.answer_text ?? null, by: a.answered_by ?? null, when: a.answered_time ?? null }));
+  const runs = st.runs.filter((r) => r.mode === 'ask').map((r) => ({ text: r.request ?? '', time: r.time, own: true, answer: r.reply_line ?? null, when: r.ended ?? null, ended: !r.reply_line && r.status !== 'running' }));
+  return [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
+}
+// One ask from there, sent once; what it was refused with, or null.
+async function askFromPlace(text, to) {
+  const where = aboutNow()?.where ?? {};
+  try {
+    if (to.own) await api.post('/api/owner/run', { mode: 'ask', project: st.project, text, ...where });
+    else await api.act([{ op: 'ask_agent', project: st.project, text, ...(to.lane ? { lane: to.lane } : {}), ...where }]);
+  } catch (e) { if (gone(e)) return SIGNED_OUT; return e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.'; }
+  await reread();
+  return null;
+}
+setViews([{ id: 'film', label: 'Film' }, ...['library', 'breakdown', 'review', 'techniques', 'settings'].map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
 // The Library over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
 on.library = () => goView('library');
@@ -1112,7 +1142,7 @@ async function panelSend() {
     op = { op: 'version', project: st.project, scene, direction: text };
     // With nobody there it waits for the next chat that asks cut0.
     also = [{ op: 'ask_agent', project: st.project, text, ...(to.lane ? { lane: to.lane } : {}), ...where }];
-    said = to.lane ? `New version sent to ${to.name}.` : to.none ? 'New version planned. No chat is connected: Settings, Connections.' : 'New version planned.';
+    said = to.lane ? `New version sent to ${to.name}.` : to.none ? 'New version planned. No chat is connected yet.' : 'New version planned.';
   }
   if (st.ask.busy) return;
   st.ask.busy = true;
@@ -1164,6 +1194,7 @@ on.runAgain = (run) => {
 };
 // The newest step of the run the panel shows working: read only while the panel is open on it,
 // page by page from the last read (GET /api/board/runs/<run>), its call in flight first, as the
+// panel says what an agent is doing. When the run ends the reads are read again.
 const watched = { run: null, next: 0, line: null, busy: false, min: 0 };
 setInterval(async () => {
   const run = st.ask.on && !st.ask.stopped.has(st.ask.watch) ? st.ask.watch : null;
@@ -1293,24 +1324,26 @@ function typedBack() {
 const clean = () => history.replaceState(null, '', location.pathname + location.search);
 async function bootBoard() {
   await openFilm();
+  placeChanged();
   openNamed();
   if (linked.ids) clean();
   // An address an agent gave (linked.js) opens on what it names.
   if (linked.ids) {
     const to = await linked.read();
-    const asked = to?.gone.find((id) => id[0] === 's');
-    if (st.project || to?.things.some((x) => x.kind === 'setup')) linked.open();
-    else if (asked) setupPage(asked);
+    // With no film there is no top line to say a line in, and the panel is there.
+    if (st.project || [...(to?.things ?? []), ...(to?.gone ?? [])].some((x) => (x.id ?? x)[0] === 's')) linked.open();
   }
   // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
   const link = new URLSearchParams(location.search);
   if (link.get('shown')) goView('shown', link.get('shown'));
+  // The Agents page was one of them once.
+  else if (link.get('view') === 'agents') openPlace();
   else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
   else if (!linked.ids) typedBack();
   live();
   api.status().then(keepStarted, () => {});
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
-  for (const name of ['library', 'breakdown', 'review', 'techniques', 'agents-view', 'settings', 'shots']) sheet(name);
+  for (const name of ['library', 'breakdown', 'review', 'techniques', 'one-place', 'settings', 'shots']) sheet(name);
 }
 // The part that is open stands in the address (#/part/<its id>), so that the page opened again, or the address
 // sent on, opens it too. `openAt`: the one the address named, till the film is read.

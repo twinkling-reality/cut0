@@ -67,10 +67,15 @@ addEventListener('keydown', (ev) => {
   row.querySelector(`.frame-view-key[data-step="${k === 'q' ? -1 : 1}"]`)?.click();
 }, true);
 
+// What stands at the right end of every top line, after the views: the one button (one-place.js).
+let corner = () => null;
+export function setCorner(f) { corner = f; }
+
 // The top line on `el`: on the left what is shown, the film's name first; on the right the row of
+// views (none on the page without a session) and the one button.
 export function frameLine(el, fr, left, door = null) {
   el.classList.add('frame-line');
-  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), door]);
+  fill(el, [sayBeside(h('div', { class: 'frame-line-left' }, ...left)), door, corner()]);
   Object.assign(el.style, { left: `${fr.left}px`, top: `${fr.lineTop}px`, width: `${fr.right - fr.left}px`, height: `${fr.keys}px` });
   return el;
 }

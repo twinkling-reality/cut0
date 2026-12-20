@@ -18,7 +18,7 @@ import { DAEMON } from '../src/store.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_WHY_SHOTS ?? null;
 const SIZES = [[1380, 800], [1180, 700]];
-const VIEWS = ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'];
+const VIEWS = ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'];
 const KEYS = { e: ['e', 69, 'KeyE'], q: ['q', 81, 'KeyQ'], down: ['ArrowDown', 40], right: ['ArrowRight', 39], enter: ['Enter', 13], esc: ['Escape', 27] };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -1,4 +1,6 @@
 // The agents seen today, for the film's own screen: their names, who works now and the model each said,
+// which the ask names. From the daemon's GET reads only (owner-views.mjs); the panel of the one button has a read
+// of its own (one-place.js):
 //
 //   /api/board/agents          the roles (roles.mjs roleRoster): state, doing, title, works, lane
 //   /api/board/agents/<role>   one role whole: its works, one per lane join, newest first, with title

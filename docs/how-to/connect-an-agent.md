@@ -9,29 +9,31 @@ The short way, for any agent that runs commands on this Mac. In the folder of yo
 
 > Use cut0 for this film.
 
-The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The page it
-opens lists all that cut0 would do there, each with a tick that you can take off:
+The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The link opens
+the film with the question over it, and the same question stands behind the button at the top right of every
+page, which then says "Connect your chat". It says in three lines at most what cut0 would do:
 
-- **Hear this chat**: the chat gets a key of its own, and Claude Code gets the lines that let it [hear cut0
-  by itself](agents-hear-by-themselves.md).
-- **Show the versions it saves in this folder**: [the folder is followed](work-folders.md), read only.
-- **Read in the footage in ...**: one line for each folder of clips found there, with how many, how long and
-  how large, and how long cut0 will be busy with it once this Mac has read in some footage before. A folder of
-  mostly pictures says so, and a large one has no tick until you give it one.
+- **It hears what you pick and say here**: the chat gets a key of its own, and Claude Code gets the lines that
+  let it [hear cut0 by itself](agents-hear-by-themselves.md).
+- **Its versions appear here**: [the folder it saves them in is followed](work-folders.md), read only.
+- **263 new clips are read in, on this Mac only**: all the footage found there, with how long cut0 will be busy
+  with it once this Mac has read in some footage before. Pictures have a line of their own, and a large place of
+  them is left out until you put it back.
 
-Return says yes to what is ticked, `N` says no, Esc leaves it for later. Nothing is on before that press,
-and no agent can press it for you. The chat goes on by itself after it: there is no path to type, no line
-to paste and nothing to restart. What you left out, a no, and footage you took out of the film again are
-remembered: the agent is told so, and asks again only when you tell it to.
+Press Connect, and all of it is done. Leave out takes one line away first, and Not now leaves the chat as it
+is: its row under Your chats keeps a Connect. Nothing is on before that press, and no agent can press it for
+you. The chat goes on by itself after it: there is no path to type, no line to paste and nothing to restart.
+What you left out, a no, and footage you took out of the film again are remembered: the agent is told so, and
+asks again only when you tell it to.
 
 What an edit made is never asked for, wherever it lies in the folder: renders, exports, the pictures of an
 animation, contact sheets, rendered pieces, the movies of versions. How cut0 tells them is in [the command's
-page](../reference/cli.md#what-counts-as-footage). Where nothing is left that is sure to be footage, the page
-asks about the rest and says how to add some: tell the agent which folder it is in, or choose it yourself in
+page](../reference/cli.md#what-counts-as-footage). Where nothing is left that is sure to be footage, the question
+asks about the rest, and the agent says how to add some: tell the agent which folder it is in, or choose it yourself in
 Settings, Footage.
 
 When the chat later uses clips from a folder that cut0 has not read in, or saves versions in one that it
-does not follow, it gives you a link to the same page with only that on it, once.
+does not follow, it gives you a link to the same question with only that in it, once.
 
 If the agent does not know where cut0 is, say it once: "Use cut0 for this film, it is in <the folder you
 cloned it into>", or give it the address of the repository.
@@ -103,37 +105,34 @@ node bin/cut0.mjs disconnect --lane editor --data ../cut0-data
 It revokes the lane's token and prints `claude mcp remove --scope local cut0`, to paste in the
 same folder, with `hooks remove` behind it when the chat's hooks are on.
 
-## Connect a chat from the board
+## Your chats on the board
 
-In Settings, under Connections, Chats, choose Connect a chat and press Return, or press A from any
-chat. cut0 connects a chat to the open film and shows the same `claude mcp add` line once. Return
-copies it. Paste it in Terminal, in the chat's folder, then restart the chat.
+The button at the top right of every page opens them, as `A` does. Each chat is one row: its name, what it
+does now in its own words, and since when. Those at work stand first. Press a row for what it made today, to
+see that in the film, or to ask the chat something. Settings for this chat opens its switches, and Disconnect,
+which ends its token and those of the lanes it minted.
 
-The line holds the chat's token. The board keeps it in memory only, on the screen and nowhere else:
-it is gone when you press Esc, choose another row, leave Settings or load the page again, and by
-itself once the chat has called. If you lost it, choose the chat, press Return and pick Connect
-again: that makes a new line, and the old one stops working. What you copied stays on the clipboard
-until you copy something else.
+One that does not hear you says Not connected, and carries a button:
 
-The chats are named Chat 1, Chat 2 and so on (the lanes `chat-1`, `chat-2`), or by the title of their
-work. The list holds every chat with a token that works only in the open film, so one connected with
-`cut0 connect --project` is in it too, and every chat that hears of all films. Each says one of four things:
+- **Reconnect.** It was disconnected, or its key ended, and cut0 keeps its key for the folder it works in: the press makes it
+  a new key there, and it hears you from its next step. There is nothing to paste.
+- **Connect.** You said Not now to its question before: the press says yes to it.
+- cut0 does not know its folder: the row gives the line to say in that chat.
 
-- **Not heard from yet**: no call has come with its token since it was connected.
-- **Heard 3 min ago**: when its last call came.
-- **Key refused, connect again**: it calls with a token that has ended (below).
-- **Old key refused**: it was connected again and its newest call came with the token before. Paste the
-  new line if you have not, then restart the chat.
+### A key that has ended
 
-To disconnect one, choose it, press Return and pick Disconnect. Its token ends, and so do those of
-the lanes it minted. cut0 shows the `claude mcp remove` line, to paste in the same folder.
+A chat goes on calling with a token that was revoked or has expired when its folder still holds the
+old line. Every such call gets 401 with the same words as a token cut0 never made, so the chat cannot
+tell which it is. cut0 counts them for the owner: per chat how many and when the last one came,
+without the token or any part of it. The row then says Not connected and since when, and the button at the
+top right says Reconnect your chat. Reconnect ends the token it had, if one still worked, and makes a new one for
+the same lane with the same scopes, budget, scene, role and title.
 
-While a chat calls with a token that has ended, Connections says Fault and Chats says Refused in the
-list on the left, and that chat stands first.
-
+A chat that was connected with a line you pasted, and whose hooks were never added, keeps its key in Claude
+Code's own settings, where cut0 does not write. `cut0 connect --lane <name>` prints a new line for it.
 ### What a chat hears of
 
-Each chat says under Hears of which films it is told of: the film's name, or All films.
+In Settings, under Chats, each chat says at Hears of which films it is told of: the film's name, or All films.
 
 A chat connected to a film hears of that film alone. Whatever it reads, lists, searches or asks, no title, count, clip,
 person, folder or record of another film is in the answer, and it is not told that there are others: a film it names
@@ -144,35 +143,19 @@ the film it was first made in.
 A chat made for no film, by `cut0 connect` with no `--project`, hears of all of them, and the command says so. Where
 there is one film alone, the command connects it to that one.
 
-To change it, choose the chat, press Return, and at Hears of pick This film or All films. The chat keeps its key, so there
+To change it, choose the chat there, press Return, and at Hears of pick This film or All films. Whether your
+answers start its next turn, whether its versions are shown, and whether cut0 reads the chat and keeps what you
+type there are switches of the same row. The chat keeps its key, so there
 is nothing to paste again. With This film, the agents it connected itself are kept to the film too. What it read before stays in the chat.
 
-A Claude Code chat that cut0 only reads, from a folder followed under Connections, has no token, so
+A Claude Code chat that cut0 only reads, from a folder under Footage in Settings, has no token, so
 there is nothing to disconnect: turn its folder off instead. A chat connected to another film is
-disconnected in that film's Settings.
+disconnected in that film.
 
 These are owner actions, `connect`, `disconnect` and `chat_hears`
 (see [Owner actions](../reference/owner-actions.md)); `connect` can also name a scene, a role and a title.
 What they do is kept as the owner's: the token, and its end, name the owner's event, and the lead has
 no part in it.
-
-## A chat whose key is refused
-
-A chat goes on calling with a token that was revoked or has expired when its folder still holds the
-old line. Every such call gets 401 with the same words as a token cut0 never made, so the chat cannot
-tell which it is. cut0 counts them for the owner: per chat how many and when the last one came,
-without the token or any part of it. The chat is then marked Key refused under Connections.
-
-To fix it, choose the chat, press Return and pick Connect again. cut0 ends the token it had, if one
-still worked, makes a new one for the same lane with the same scopes, budget, scene, role and title,
-and shows one line that takes the old entry out of the folder and adds the new one:
-
-```sh
-claude mcp remove --scope local cut0; claude mcp add --transport http --scope local cut0 http://127.0.0.1:4756/mcp --header "Authorization: Bearer <token>"
-```
-
-To let the chat go instead, pick Disconnect: the count is put away, and cut0 shows the line that takes
-cut0 out of the folder. Calls with a token cut0 never made are only counted, all together.
 
 ## A chat that lost cut0
 
@@ -200,7 +183,7 @@ node <the cut0 folder>/bin/cut0.mjs hooks add chat-1 --tools
 ```
 
 Then restart the chat. cut0 keeps a chat's key only while its hooks are on. If they never were, it says so:
-then choose the chat in Settings, pick Connect again and paste the line that shows.
+then choose the chat in Settings, pick Reconnect and paste the line that shows.
 
 An agent whose program takes an address only keeps the address, and connects again in its own way.
 

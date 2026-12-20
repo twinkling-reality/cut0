@@ -1,4 +1,5 @@
 // The newcomer's path on the screen, in headless Chrome on a real test daemon, with no reload and no
+// guessing: a chat that is connected is known to the film, to the panel of the one button and to the ask; what he
 // asks of a version reaches it; a pick can be changed; a version's file is on the version. Every folder,
 // clip and chat is made up.
 import { test } from 'node:test';
@@ -6,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { tmpDir, startTestDaemon, makeMedia, tool, request, bearer, boardGet, BIN_DIR } from './helpers.mjs';
+import { tmpDir, startTestDaemon, makeMedia, tool, request, bearer, boardGet, ownerPost, BIN_DIR } from './helpers.mjs';
 import { openPage, pause } from './next-page.mjs';
 import { createDemo } from '../src/demo.mjs';
 
@@ -41,33 +42,29 @@ async function film(chrome, name) {
   // Right after the footage was added the act that takes it out again stands beside it.
   const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   const seen = () => p.ev(SEEN);
+  // Connected as an agent asks for it, with the yes given in the panel (setup.test.mjs goes that way whole); here the
+  // owner's act alone, with its key kept here. `byHand`: the page is not asked what it says first.
   const connect = async ({ byHand = false } = {}) => {
-    if (byHand) await p.press('.frame-view[data-view="settings"]');
-    else { await corner('Connect a chat'); await p.key('j', 600); }
-    await p.wait("return !!document.querySelector('.st-row')");
-    if (byHand) {
-      const row = "[...document.querySelectorAll('.st-row')].find((e) => /Connect a chat/.test(e.textContent))";
-      await p.ev(`if (!${row}) [...document.querySelectorAll('*')].find((e) => !e.children.length && /^Connections$/.test(e.textContent.trim()))?.click(); return true;`);
-      await p.wait(`const e = ${row}; e?.click(); return !!e;`);
+    if (!byHand) {
+      await corner('Connect a chat');
+      await p.key('j', 600);
+      assert.deepEqual(await p.ev("return [document.querySelector('.place .place-question')?.textContent, document.querySelector('.place-words p')?.textContent]"), ['No chat is connected to this film.', 'Use cut0 for this film.']);
+      await p.key('Esc', 400);
     }
-    await p.key('Return', 600);
-    const text = await p.wait("return document.querySelector('.st-detail .st-line')?.textContent");
-    await p.key('Esc');
-    await p.press('.frame-view[data-view="film"]');
-    return KEY.exec(text)[1];
+    const { json } = await ownerPost(d, 'connect', { project: PROJECT });
+    return KEY.exec(json.connect.line)[1];
   };
   const clips = async () => (await boardGet(d, `/api/board/media?project=${PROJECT}&kind=video&limit=10&offset=0`)).json.assets.map((a) => a.id);
   return { dir, d, p, corner, seen, connect, clips, async close() { assert.equal(await p.ev('return window.same'), true, 'the page was never loaded again'); assert.deepEqual(p.errors, []); await p.close(); left.delete(d); await d.stop(); } };
 }
 
-test('a chat connected in Settings moves the film on by itself: it is there at once, and heard from at its first call', { skip, timeout: 240000 }, async () => {
+test('a chat that is connected moves the film on by itself, at its first call', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   try {
     const f = await film(chrome, 'newcomer-connect');
     const key = await f.connect();
-    await f.corner('Say what the film is');
-    assert.match((await f.seen()).all, /not heard from yet/);
     assert.equal((await tool(f.d, key, 'lane_resume')).status, 200);
+    await f.corner('Say what the film is');
     await f.p.wait("return /heard from just now/.test(document.querySelector('.chapter-chosen')?.textContent ?? '')");
     await f.close();
     // One connected from a terminal, with no title and no role, says nothing until it calls.
@@ -99,7 +96,7 @@ async function take(f, words) {
   assert.ok((await f.seen()).known.includes(words), `${words}: ${JSON.stringify(await f.seen())}`);
 }
 
-test('a connected chat has one name on the film, in Agents and in the ask, the one Settings gives it', { skip, timeout: 240000 }, async () => {
+test('a connected chat has one name on the film, in the panel and in the ask, the one Settings gives it', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   try {
     const f = await film(chrome, 'newcomer-name');
@@ -114,9 +111,9 @@ test('a connected chat has one name on the film, in Agents and in the ask, the o
     for (let i = 0; i < 20 && !(await got()).length; i++) await pause(100);
     assert.deepEqual(await got(), ['Is the second clip sharp?']);
     await f.p.key('Esc');
-    await f.p.press('.frame-view[data-view="agents"]');
-    await f.p.wait("return document.querySelector('.agents-view .grp-text')?.textContent === 'Chat 1'");
-    assert.doesNotMatch((await f.seen()).all, /No agent has worked/);
+    await f.p.press('.place-button', 600);
+    await f.p.wait("return document.querySelector('.place-chat .place-name')?.textContent === 'Chat 1'");
+    assert.equal(await f.p.ev("return document.querySelector('.place-who-gets').textContent"), 'to Chat 1');
     await f.close();
   } finally { await chrome.close(); await stopAll(); }
 });
@@ -129,7 +126,7 @@ test('a new version goes to the chat that made the one in hand, else to the one 
     const say = async (text) => { await f.p.key('n', 500); await f.p.type(text); await f.p.key('Return'); await f.p.wait("return !!document.querySelector('.reading-said, .facts-said')"); return (await f.seen()).line; };
     // None is connected: the versions came another way.
     await twoVersions(f, f.d.leadToken);
-    assert.equal(await say('Shorter'), 'New version planned. No chat is connected: Settings, Connections.');
+    assert.equal(await say('Shorter'), 'New version planned. No chat is connected yet.');
     const one = await f.connect({ byHand: true });
     assert.equal((await tool(f.d, one, 'propose', { project: PROJECT, branches: [{ scene: 'Opening', label: 'By the first chat', why: 'It asks less.', ranges: [{ asset: (await f.clips())[0], in: 0, out: 1 }] }] })).status, 201);
     const two = await f.connect({ byHand: true });
@@ -216,7 +213,8 @@ test('the version he picks in the example stays, with its file and how it gets i
     assert.equal(file[0], 200);
     assert.match(file[1], /fcpxml/);
     assert.doesNotMatch(all, /\[demo/);
-    await p.press('.frame-view[data-view="agents"]');
+    await p.press('.place-button', 600);
+    await p.ev("document.querySelector('.place-chat .place-row')?.click()");
     await p.wait("return /Audition tighter L-cut pacing across the middle/.test(document.body.innerText)").catch(async (e) => { console.error(await p.ev('return document.body.innerText')); throw e; });
     assert.doesNotMatch((await seen()).all, /\[demo/);
     assert.deepEqual(p.errors, []);

@@ -4,10 +4,12 @@
 //   GET /api/board/agent-work?project=[&asks=]   { project, time, since, chats, asked }
 //     chats      each chat with a step, or with something it made, in the film since the day began,
 //                and each that asked one of `asks`; working ones first, then by their last step:
+//                { id, keys, name, working, since, last, helpers, doing, made, counts, read, notes }
 //                  (versions read from a folder whose writer cut0 does not know stand under one
 //                  entry of their own, FOLDER, that never works; and cut0 itself stands among them
 //                  while it looks at the pictures of new clips, or waits to: OWN)
 //       id         the same for the chat from one read to the next; it is no name
+//       keys       the lanes it calls with, its helpers' too
 //       since      when the stretch of work it is in began, no pause in it longer than ten minutes;
 //                  null when it does not work now
 //       helpers    { today, working }: the agents that worked under it, and those that do now
@@ -283,7 +285,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
       const counts = {};
       for (const x of made) counts[x.kind] = (counts[x.kind] ?? 0) + 1;
       out.push({
-        id: c.id, name: g.nameOf(c.id), working: c.working, since: c.working ? stretchOf([...c.lanes], since, c.last, t) : null, last: c.last,
+        id: c.id, keys: [...c.lanes], name: g.nameOf(c.id), working: c.working, since: c.working ? stretchOf([...c.lanes], since, c.last, t) : null, last: c.last,
         helpers: { today: c.helpers.size, working: c.helping.size }, doing: doingOf(c, since, (l) => last.get(l)),
         made: made.slice(0, MADE_MOST), counts, read: c.clips.size, notes: c.notes,
       });

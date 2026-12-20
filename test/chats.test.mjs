@@ -9,6 +9,7 @@ import path from 'node:path';
 import { tmpDir, startTestDaemon, request, bearer, ownerPost, boardGet, forged, waitFor } from './helpers.mjs';
 import { DAEMON, openStore } from '../src/store.mjs';
 import { createChats, FILE } from '../src/chats.mjs';
+import { keepFolders, readKey } from '../src/agent-loop/connection.mjs';
 
 const REMOVE = 'claude mcp remove --scope local cut0';
 const KEY = /Bearer (cut0_[A-Za-z0-9_-]+)"/;
@@ -204,6 +205,27 @@ test('a chat whose key has ended is disconnected once more, and its refusals are
   // It calls on: told again.
   await mcp(c.key);
   await refusedIs(c.lane, 1);
+});
+
+test('a chat whose folder cut0 knows stays there once it is disconnected, and gets its new key there by one act', async () => {
+  const c = await connect({ title: 'Made in a folder' });
+  const keyDir = `${options().dataDir}-keys`;
+  const folder = path.join(dir, 'A film');
+  assert.deepEqual((await chat(c.lane)).folders, []);
+  assert.equal(c.kept, undefined, 'one whose folder it does not know gets a line to paste');
+  keepFolders(keyDir, c.lane, [{ folder, made: null, by: 'use' }]);
+  assert.deepEqual((await chat(c.lane)).folders, [folder]);
+  assert.equal((await disconnect(c.lane)).status, 201);
+  const gone = await chat(c.lane);
+  assert.deepEqual([gone.live, gone.refused, gone.folders], [false, null, [folder]]);
+  assert.equal(readKey(keyDir, c.lane), null);
+  const again = await connect({ lane: c.lane, again: true });
+  assert.equal(again.kept, true);
+  assert.equal(readKey(keyDir, c.lane).token, again.key);
+  assert.deepEqual([(await chat(c.lane)).live, (await call(again.key, 'lane_resume')).status], [true, 200]);
+  keepFolders(keyDir, c.lane, []);
+  assert.equal((await disconnect(c.lane)).status, 201);
+  assert.equal(await chat(c.lane), null, 'one with no folder is gone with its key, as before');
 });
 
 test('what the owner connects and disconnects is kept as the owner\'s, and no token can claim it', async () => {

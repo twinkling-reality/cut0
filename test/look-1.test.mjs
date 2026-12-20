@@ -27,7 +27,7 @@ const INK3 = 'rgb(106, 107, 107)';
 const RULE = 'rgb(198, 198, 199)';
 const SIGN = 'rgb(140, 141, 141)';
 const EMPTY = 'rgb(234, 235, 235)';
-const PAGES = ['film', 'library', 'breakdown', 'review', 'techniques', 'agents', 'settings'];
+const PAGES = ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'];
 const KEYS = { q: ['q', 81, 'KeyQ'], e: ['e', 69, 'KeyE'], ArrowDown: ['ArrowDown', 40, 'ArrowDown'], ArrowUp: ['ArrowUp', 38, 'ArrowUp'], Tab: ['Tab', 9, 'Tab'] };
 
 // The page's own files from src/board on a port of its own, nothing else.
@@ -153,9 +153,9 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
       // Q and E step along the row, stopping at the ends.
       await p.key('e');
       assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'settings', `${size}: E on the last page stays`);
-      for (const want of ['agents', 'techniques']) { await p.key('q'); assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), want, `${size}: Q steps left to ${want}`); }
+      for (const want of ['techniques', 'review']) { await p.key('q'); assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), want, `${size}: Q steps left to ${want}`); }
       await p.key('e');
-      assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'agents', `${size}: E steps right`);
+      assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'techniques', `${size}: E steps right`);
       // Under the pointer another word goes to the second ink; the word on the bar stays.
       await p.mouse('[data-demo=bar] .frame-view[data-view=library]');
       assert.equal(await p.ev("return getComputedStyle(document.querySelector('[data-demo=bar] .frame-view[data-view=library]')).color;"), INK2, `${size}: the pointer over a page's word`);
@@ -324,5 +324,7 @@ test('the blue and its tint are named only on the parts that mark where he is', 
       if (sel !== ':root') assert.doesNotMatch(m[2], /#1e69fe|#ecf0f8/i, `${f}: ${sel} names the blue by value`);
     }
   }
-  assert.deepEqual(uses.sort(), ['board.css: :is(#chosen-band, .chosen-band) uses --here-tint', 'board.css: .frame-view-bar uses --here', 'board.css: .grp-strip.open .grp-bar.here uses --here'].sort());
+  assert.deepEqual(uses.sort(), ['board.css: :is(#chosen-band, .chosen-band) uses --here-tint', 'board.css: .frame-view-bar uses --here', 'board.css: .grp-strip.open .grp-bar.here uses --here',
+    // The one thing to do: the button that connects a chat, and the Connect in its panel.
+    'board.css: .place-button.connect uses --here', 'one-place.css: .place .place-act.first uses --here'].sort());
 });
