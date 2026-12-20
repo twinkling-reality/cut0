@@ -31,7 +31,7 @@
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
 // in a folder of footage. Nothing changes without Return and then a number key, or Return on a typed
 // again; A does what the row that adds one to a part does, from any row of it. Only the folders are read again by themselves while one is being read in (follow), and the
-import { h, modelName as modelOf } from './view.js';
+import { h, fill, modelName as modelOf } from './view.js';
 import { Refused } from './api.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
@@ -759,7 +759,7 @@ function draw() {
   drawGroups(lay);
   drawRows(lay, part, cur);
   drawDetail(lay, cur);
-  frameBar(P.commands, lay.fr, commandsOf(cur), command);
+  frameBar(P.commands, lay.fr, commandsOf(cur), command, inHandOf(cur));
 }
 
 // The groups as the left list takes them (groups.js): each a heading, its parts set in under it, each with
@@ -780,7 +780,7 @@ function groupsData() {
 }
 function drawGroups(lay) {
   const box = S.parts.groups;
-  box.replaceChildren(groupsList(groupsData(), (next) => openPart(next.row ?? firstOf(next.open)), { label: 'Groups' }));
+  fill(box, [groupsList(groupsData(), (next) => openPart(next.row ?? firstOf(next.open)), { label: 'Groups' })]);
   Object.assign(box.style, { left: `${lay.groups.x}px`, top: `${lay.top}px`, width: `${lay.groups.w}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
@@ -800,13 +800,13 @@ function drawRows(lay, part, cur) {
   else if (c >= 0) S.from = clamp(S.from, c - WINDOW + 1, c);
   const from = clamp(S.from, 0, Math.max(0, n - WINDOW));
   const to = n > WHOLE ? from + WINDOW : n;
-  box.replaceChildren(...[
+  fill(box, [
     from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
     ...part.rows.slice(from, to).map(rowEl),
     to < n ? rest(n - to, 'more', part.rows[to]) : null,
     !n && part.none ? h('p', { class: 'st-none', text: part.none }) : null,
     part.last ? rowEl(part.last) : null,
-  ].filter(Boolean));
+  ], part.key);
   // A row reaches 8 past its words on each side for its band; the words keep their place.
   box.style.setProperty('--w', `${lay.rows.w + 16}px`);
   Object.assign(box.style, { left: `${lay.rows.x - 8}px`, top: `${lay.top}px`, width: `${lay.rows.w + 30}px`, maxHeight: `${lay.end - lay.top}px` });
@@ -834,6 +834,8 @@ function ownAt(r, e, label) {
   return own.length ? h('dd', {}, h('div', { class: 'st-choices' }, ...own.map((o) => choiceEl(o.n, o.word, !o.number && o.v === o.now))), sentence ? h('p', { class: 'st-d-sentence', text: sentence }) : null) : null;
 }
 
+// What the chosen row and its commands are about: the row, and what of it he is changing.
+const inHandOf = (r) => `${r?.key} ${S.editing?.kind} ${S.editing?.number?.name}`;
 // The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
 // was said about the last change, a sentence only when a read gives one, then its facts.
 function drawDetail(lay, r) {
@@ -867,7 +869,7 @@ function drawDetail(lay, r) {
     const facts = (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
     if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
   }
-  box.replaceChildren(...kids);
+  fill(box, kids, inHandOf(r));
   box.dataset.row = r?.key ?? '';
   Object.assign(box.style, { left: `${lay.detail.x}px`, top: `${lay.top}px`, width: `${lay.detail.w}px`, maxHeight: `${lay.end - lay.top}px` });
   if (e && S.field && document.activeElement !== S.field) S.field.focus();

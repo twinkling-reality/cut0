@@ -1,6 +1,6 @@
 //
 //
-import { h, modelName } from './view.js';
+import { h, fill, modelName } from './view.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { still, stillUrl, previewOf } from './canvas.js';
 import { currentOf, inFilm, makersOf } from './model.js';
@@ -626,16 +626,17 @@ export function renderChapters(root, st, on) {
   const askedW = Math.min(WORDS.asked, room - colW - WORDS.beside);
   let column = top.querySelector(':scope > .chapter-chosen');
   let asked = top.querySelector(':scope > .chapter-asked-place');
+  const about = [ch?.key, ch?.thing?.key, ch?.done?.key].join(' ');
   if (ch) {
     const block = readingOf(st, ch, on, plays);
     if (!column) column = top.appendChild(h('div', { class: 'chapter-chosen' }));
-    column.replaceChildren(...(block ? [block] : []));
+    fill(column, [block], about);
     column.dataset.part = String(ch.index);
     Object.assign(column.style, { left: `${band.left}px`, width: `${colW}px`, maxHeight: 'none' });
     const block2 = !ch.part ? null : saidOpen(st, ch, on) ?? askedBlock(st, ch.part.node.id, askedBy(st));
     if (block2) {
       if (!asked) asked = top.appendChild(h('div', { class: 'chapter-asked-place' }));
-      asked.replaceChildren(block2);
+      fill(asked, [block2], about);
       Object.assign(asked.style, { left: `${band.left + colW + WORDS.beside}px`, width: `${askedW}px`, maxHeight: 'none' });
     } else if (asked) { asked.remove(); asked = null; }
   } else {
@@ -699,7 +700,7 @@ export function renderChapters(root, st, on) {
   let vmark = lower.querySelector(':scope > .chapter-mark');
   if (!vmark) vmark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x })));
   placeMark(vmark, ch?.down ? vrow.find((r) => r.key === ch.key) ?? null : null, ch?.key);
-  lower.replaceChildren(...kids, vmark);
+  fill(lower, [...kids, vmark]);
   carried(lower, [{ opacity: 0, transform: `translateY(${MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
   drawFork(top, st, ch, boxes, vrow);
   let large = top.querySelector(':scope > .chapter-large');
@@ -751,24 +752,24 @@ export function renderChapters(root, st, on) {
   const swapped = !!ch && st.chap.shownKey !== ch.key && st.chap.shownKey != null && !calm && !!st.motion?.pointer;
   st.chap.shownKey = ch ? ch.key : null;
   if (swapped) for (const x of [column, asked]) x?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.words, easing: 'ease-out' });
-  const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }));
+  const fixed = top.querySelector(':scope > .chapter-fixed') ?? top.appendChild(h('div', { class: 'chapter-fixed' }, h('div', {}), h('div', {})));
+  const [lineAt, barAt] = fixed.children;
   const context = column?.querySelector('.reading-context') ?? null;
   if (context && st.chap.why) {
     context.style.maxHeight = `${Math.max(3 * 20, band.wordsBottom - context.getBoundingClientRect().top)}px`;
     let t = 0;
-    context.addEventListener('scroll', () => { context.classList.add('scrolling'); clearTimeout(t); t = setTimeout(() => context.classList.remove('scrolling'), 700); }, { passive: true });
+    context.onscroll = () => { context.classList.add('scrolling'); clearTimeout(t); t = setTimeout(() => context.classList.remove('scrolling'), 700); };
   }
   const long = !!context && (st.chap.why || tooTall || context.scrollHeight > context.clientHeight + 1);
   const view = st.agents?.view() ?? null;
   st.agentsToday = view?.today ?? 0;
   const cmds = commandsOf(st, ch, long);
   st.chap.shown = new Set([...cmds.map((c) => c.id), ...(cmds.hidden ?? [])]);
-  const bar = frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter?.(id));
+  frameBar(barAt, band.fr, cmds, (id) => on.chapter?.(id), about);
   for (const x of [column, asked]) if (x) x.style.visibility = playing && !(beside.left && x === column) ? 'hidden' : '';
   if (beside.left) Object.assign(column.style, beside, { top: `${st.row.vt}px`, maxHeight: `${Math.max(0, band.wordsBottom - st.row.vt)}px` });
   const length = st.film ? st.film.root.out - st.film.root.in : 0;
-  const topLine = frameLine(h('div', {}), band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
-  fixed.replaceChildren(topLine, bar);
+  frameLine(lineAt, band.fr, [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow('film'));
   const askBottom = band.keysTop - LOWER.keysGap;
   const askTop = Math.min(wordsTop, namesBottom(top) ?? wordsTop);
   const spot = ch ? { x: spots.left ? spots.beside + spots.wide - Math.min(ASK_WIDE, spots.wide) : spots.beside, y: askTop, w: Math.min(ASK_WIDE, spots.wide), most: askBottom - askTop } : null;
@@ -819,22 +820,26 @@ function fitFacts(column, room, said = []) {
   if (!list) return;
   const order = [...list.querySelectorAll('dt')];
   const gone = [];
+  const shown = (x) => x.style.display !== 'none';
+  const show = (row, on) => row.forEach((x) => { x.style.display = on ? '' : 'none'; });
+  const leave = () => gone.flat().filter((x) => !shown(x)).forEach((x) => x.remove());
   for (const k of [...said, ...GIVES]) {
     if (!over()) break;
     if (typeof k === 'function') { k(list); continue; }
-    const dt = order.find((x) => x.isConnected && x.textContent === k);
+    const dt = order.find((x) => shown(x) && x.textContent === k);
     if (!dt) continue;
     gone.push([dt, dt.nextElementSibling]);
-    gone.at(-1).forEach((x) => x.remove());
+    show(gone.at(-1), false);
   }
   if (!over()) {
     for (const row of gone.filter(([dt]) => !said.includes(dt.textContent)).reverse()) {
-      const after = order.slice(order.indexOf(row[0]) + 1).find((x) => x.isConnected);
-      if (after) after.before(...row); else list.append(...row);
-      if (over()) row.forEach((x) => x.remove());
+      show(row, true);
+      if (over()) show(row, false);
     }
+    leave();
     return;
   }
+  leave();
   for (const most of [2, 1]) for (const dd of [...list.querySelectorAll('dd')].reverse()) { if (!over()) return; for (const x of dd.matches('.reading-yours') ? dd.querySelectorAll('.said-words, .said-before') : [dd]) x.style.webkitLineClamp = String(most); }
 }
 
@@ -1035,7 +1040,7 @@ function saidFoot(el, st) {
   el.style.maxHeight = el.parentNode.style.maxHeight;
   const mark = () => el.classList.toggle('more', el.scrollTop + el.clientHeight < el.scrollHeight - 1);
   el.scrollTop = st.chap.saidAt ?? 0;
-  el.addEventListener('scroll', () => { st.chap.saidAt = el.scrollTop; mark(); }, { passive: true });
+  el.onscroll = () => { st.chap.saidAt = el.scrollTop; mark(); };
   mark();
 }
 export function readingOf(st, ch, on = null, playing = false) {

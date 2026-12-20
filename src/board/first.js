@@ -6,7 +6,7 @@
 // are, and of one he is choosing under its name. Nothing here is a step, a welcome or a sample: each state
 // is one the reads tell apart (first-facts.js), and the screen goes on to the next by itself as the facts
 // arrive (app.js reads them).
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { frameLine, frameBar, viewsRow, commandButton } from './frame.js';
 import { filmMap, chosenOf, readingOf } from './chapters.js';
 import { renderAskPanel } from './chapters-ask.js';
@@ -96,6 +96,9 @@ export function renderFirst(root, st, on, waiting = null) {
   const lead = shown[0] ?? null;
   const w0 = r.h * shapeOf(lead);
   const library = () => on.library();
+  // What a press here is about: the folder chosen, the question in hand, or what the place asks for.
+  const ch = chosenOf(st);
+  const about = [chosen?.path, ch?.thing?.key, ch?.done?.key, first.act].join(' ');
   put('', 'first', r.x, r.y, w0, r.h, lead?.p ?? null, lead ? library : () => on.first());
   // Footage is added where it will stand: the command as the corner draws it, in the middle of the empty
   // place, and not a second time in the corner. The whole place takes the press.
@@ -104,6 +107,7 @@ export function renderFirst(root, st, on, waiting = null) {
   for (const c of here) {
     kids[0].append(commandButton(c, () => {}));
   }
+  if (!lead) kids[0].dataset.act = chosen ? 'add' : first.act ?? '';
   const mark = h('div', { class: 'chapter-mark' }, ...['tl', 'tr', 'bl', 'br'].map((x) => h('i', { class: x })));
   Object.assign(mark.style, { transform: `translate(${r.x - MARK_OUT}px, ${r.y - MARK_OUT}px)`, width: `${w0 + 2 * MARK_OUT}px`, height: `${r.h + 2 * MARK_OUT}px` });
   kids.push(mark);
@@ -129,9 +133,8 @@ export function renderFirst(root, st, on, waiting = null) {
   }
 
   // The words, bottom left: what waits for him, else what cut0 says of the folder and who is there.
-  const ch = chosenOf(st);
   const words = h('div', { class: 'chapter-chosen' });
-  if (ch && (ch.thing || ch.done)) { const block = readingOf(st, ch, on); if (block) words.append(block); }
+  if (ch && (ch.thing || ch.done)) fill(words, [readingOf(st, ch, on)], about);
   else {
     // What came of the last press, then what cut0 says of the folder.
     const said = [...(st.said ? [[st.said, true]] : []), ...(first.note && (!st.said || first.act === 'again') ? [[first.note, first.fault]] : [])];
@@ -154,12 +157,11 @@ export function renderFirst(root, st, on, waiting = null) {
   kids.push(h('div', { class: 'chapter-fixed' },
     frameLine(h('div', {}), band.fr, f.project ? [h('p', { class: 'frame-title', text: st.title ?? '' }), ...(count ? [h('span', { class: 'frame-count', text: several(count, f.total ? 'clip' : 'file') })] : [])]
       : [h('p', { class: 'frame-title own', text: 'cut0' }), h('p', { class: 'frame-about', text: ABOUT })], f.project ? viewsRow('film') : null),
-    frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id))));
+    frameBar(h('div', {}), band.fr, cmds, (id) => on.chapter(id), about)));
   // The one panel: for a folder under the empty place, where his eyes are; with his clips there, where
   // it always is, right of the words over the commands. Its foot stays, a refusal grows it up.
   const panel = top.querySelector(':scope > .chapter-ask');
-  for (const el of [...top.children]) if (el !== panel) el.remove();
-  top.prepend(...kids);
+  fill(top, [...kids, panel]);
   const left = lead ? band.left + WORDS_WIDE + PANEL.beside : r.x;
   const place = { x: left, y: lead ? band.lowEnd - PANEL.tall : r.y + r.h + NAME.under + NAME.line + PANEL.gap, w: Math.min(PANEL.w, band.right - left), most: PANEL.tall };
   renderAskPanel(top, st, on, FIELDS[st.ask.mode] ? { first: true } : null, { about: st.ask.mode !== 'add' ? st.title ?? '' : part.node.name, to: null, place, commands: inPanel ? all : [], placeholder: fieldOf(st.ask.mode, st.first), calm: calmNow() });

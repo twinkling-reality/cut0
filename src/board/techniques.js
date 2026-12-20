@@ -31,7 +31,7 @@
 // and /api/board/preview (what Space plays), /api/board/stills (pictures), /api/board/asks and
 // /api/board/lanes (what he asked for and who hears it). Its owner actions are `rule` (rules.js) and
 // `ask_agent`.
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -546,7 +546,7 @@ function drawGroups(lay) {
   for (const r of data.sections.flatMap((s) => s.rows ?? [])) if (r.broken || r.word) list.querySelector(`.grp-row[data-row="${CSS.escape(r.key)}"]`)?.append(h('span', { class: r.broken ? 'tq-broken' : 'tq-word', text: r.broken ?? r.word }));
   if (T.said) list.prepend(h('p', { class: 'tq-said', text: T.said }));
   const at = box.scrollTop;
-  box.replaceChildren(list);
+  fill(box, [list]);
   box.scrollTop = at;
   Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
   groupsReveal(box);
@@ -735,16 +735,16 @@ function drawWords(box, list) {
   }
   const chosen = list.items[T.chosen].id;
   const at = box.scrollTop;
-  const cols = split.map((bs) => h('div', { class: 'tq-col' }, ...bs.flatMap((b) => [
+  const columns = split.map((bs) => h('div', { class: 'tq-col' }, ...bs.flatMap((b) => [
     b.title ? h('p', { class: 'tq-kind', 'data-kind': b.kind, text: b.title }) : null,
     ...shownOf(b).map((c) => button({ class: `tq-line hover-band${c.id === chosen ? ' chosen chosen-band' : ''}`, 'data-id': c.id, onclick: () => choose(T.list.items.findIndex((x) => x.id === c.id)) }, h('span', { class: 'tq-line-name', text: labelFor(c) }), c.places ? h('span', { class: 'tq-line-count', text: standsIn(c) }) : null)),
     kindFolded(b) ? button({ class: 'tq-more', 'data-kind': b.kind, onclick: () => { T.open_kinds.add(b.kind); draw(); } }, `and ${num(b.items.length - KIND_SHOWN)} more`) : null,
   ])));
   // Measured as the page draws them, every name in the strong weight, so a column keeps its width
   // whichever name is chosen.
-  const both = h('div', { class: 'tq-cols tq-measuring' }, ...cols);
-  box.replaceChildren(both);
-  if (rest) box.append(button({ class: 'tq-more', onclick: () => { T.unfolded = true; draw(); } }, `and ${num(rest)} more`));
+  fill(box, [h('div', { class: 'tq-cols tq-measuring' }, ...columns), rest ? button({ class: 'tq-more', onclick: () => { T.unfolded = true; draw(); } }, `and ${num(rest)} more`) : null]);
+  const both = box.querySelector('.tq-cols');
+  const cols = [...both.children];
   if (!split[1].length || !split[1].some((b) => b.items.length)) { cols[0].style.width = `${T.lay.grid.w}px`; cols[1].remove(); both.classList.remove('tq-measuring'); box.scrollTop = at; return; }
   const room = T.lay.grid.w - COLUMN_GAP;
   const half = Math.floor(room / 2);
@@ -873,7 +873,7 @@ function drawRight(lay, H) {
     }
     if (dl.childElementCount) kids.push(dl);
   }
-  P.words.replaceChildren(...kids);
+  fill(P.words, kids, c?.id);
   P.words.dataset.id = c?.id ?? '';
   // No example with a picture: the words start at the top of the box.
   if (!ex) {
@@ -926,7 +926,7 @@ function drawRule(lay) {
     for (const [k, v, id, long] of T.rules.facts(r)) dl.append(h('dt', { text: k }), h('dd', { class: long ? 'tq-long' : '', 'data-row': id, text: v }));
     kids.push(h('p', { class: 'tq-name tq-long', text: r.text }), dl);
   }
-  P.words.replaceChildren(...kids);
+  fill(P.words, kids, T.open);
   P.words.dataset.id = T.open;
   Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px`, maxHeight: '' });
   const place = { x: lay.right.x, w: Math.min(PANEL_WIDE, rw), top: lay.top, bottom: lay.bottom, calm: calmNow() };
@@ -1247,7 +1247,7 @@ function ruleCommands() {
 // At most four and the way back: where what can be done makes five, the groups' arrows give way and keep
 // working, as on Shots.
 function drawCommands(lay) {
-  const bar = (cmds) => frameBar(T.parts.commands, lay.fr, cmds.filter(Boolean), command);
+  const bar = (cmds) => frameBar(T.parts.commands, lay.fr, cmds.filter(Boolean), command, `${T.open} ${chosenConcept()?.id} ${T.rules.panel?.mode}`);
   if (T.ask.on) return bar([{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'back', keys: ['Esc'], label: 'Close' }]);
   if (T.focus === 'search') return bar([T.list?.items.length && { id: 'results', keys: ['Return'], label: 'Techniques' }, { id: 'back', keys: ['Esc'], label: 'Back' }]);
   if (onRule()) return bar(ruleCommands());

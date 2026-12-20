@@ -82,7 +82,7 @@
 // An act is shown at once and sent; refused, the word goes away again and cut0's own line says why.
 // The live stream says nothing of a keep or a lock, so they are read again after each act, and when
 // the page comes back into view.
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -461,6 +461,8 @@ function readLanes() {
 const readOf = (row) => (row?.ask ? R.reads.get(row.ask) ?? null : null);
 const shotsHere = () => readOf(here())?.list ?? [];
 const goneHere = () => readOf(here())?.gone ?? [];
+// The version and the shot in hand, by what they are and not by their place: what the words and the commands act on.
+const inHandNow = () => { const s = goneHere()[R.goneAt] ?? shotsHere()[R.chosen]; return `${R.key} ${s ? `${s.clip} ${s.source_in_s} ${R.goneAt}` : ''}`; };
 
 // What an agent's file reports the owner said he liked about a shot (follower.mjs likedOut: said,
 // when or where he said it, quote, his own words, when the file gives them, and reported_by, who
@@ -1011,9 +1013,8 @@ function draw() {
   const since = read ? read.since : null;
   const worst = (row && worstOf(row, read) || []).map((t) => [{ text: t[0].toLowerCase() + t.slice(1), fault: true }]);
   const changes = read ? CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w]) => `${read.counts[k]} ${w.toLowerCase()}`) : [];
-  const title = h('span', { class: 'frame-title', text: R.title ?? '' });
-  const count = h('span', { class: 'sv-count' });
-  frameLine(P.top, lay.fr, [title, count], viewsRow('film'));
+  frameLine(P.top, lay.fr, [h('span', { class: 'frame-title', text: R.title ?? '' }), h('span', { class: 'sv-count' })], viewsRow('film'));
+  const [title, count] = ['.frame-title', '.sv-count'].map((k) => P.top.querySelector(k));
   const fits = (t) => {
     count.replaceChildren(...t.flatMap((x, i) => [i ? ', ' : '', ...pieces(x)]));
     return count.getBoundingClientRect().top <= title.getBoundingClientRect().top + 1;
@@ -1083,7 +1084,7 @@ function pressGroups(next) {
 }
 function drawGroups(lay) {
   const box = R.parts_.groups;
-  box.replaceChildren(groupsList(groupsData(), pressGroups, { label: 'Parts' }));
+  fill(box, [groupsList(groupsData(), pressGroups, { label: 'Parts' })]);
   Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
@@ -1238,7 +1239,7 @@ function sayTile(el, at, kept, name = null) {
   if (el.dataset.say === say) return;
   el.dataset.say = say;
   el.classList.toggle('long', !!kept?.short || !!name || at === ASKED_BACK);
-  el.replaceChildren(...[at, at && kept && ' ', kept && h('span', { class: 'sv-kept', text: 'Kept' }), kept?.short && ', ', kept?.short && h('span', { class: 'sv-fault', text: 'shorter' }), name && ' ', name && h('span', { class: 'sv-uses', text: name })].filter(Boolean));
+  fill(el, [at, at && kept && ' ', kept && h('span', { class: 'sv-kept', text: 'Kept' }), kept?.short && ', ', kept?.short && h('span', { class: 'sv-fault', text: 'shorter' }), name && ' ', name && h('span', { class: 'sv-uses', text: name })].filter(Boolean));
 }
 // Keeps the shot in hand in view, scrolling only as far as it must, to where a row of pictures
 // starts, so none is cut through at the top.
@@ -1416,7 +1417,7 @@ function drawChosen(lay, H) {
   const g = R.goneAt >= 0 ? goneHere()[R.goneAt] ?? null : null;
   const s = g ?? (R.chosen >= 0 ? list[R.chosen] : null);
   if (list.length) readLabels(list);
-  P.words.replaceChildren(...wordsOf(row));
+  fill(P.words, wordsOf(row), inHandNow());
   // The movie stands in the large place while it is on, and for the version in hand when ready.
   const movie = !g && (R.movie || R.chosen < 0) ? videoOf(row) : null;
   // A shot with no picture (a rendered piece, black, a clip cut0 does not hold) is the empty
@@ -1463,7 +1464,7 @@ function drawChosen(lay, H) {
 // one act on what is in hand, Esc. Where that makes five, the versions' arrows give way and keep
 // working. While the panel has the keys, only Return and Esc, as on the film.
 function drawCommands(lay) {
-  if (R.ask.on) return frameBar(R.parts_.commands, lay.fr, [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }], command);
+  if (R.ask.on) return frameBar(R.parts_.commands, lay.fr, [{ id: 'send', keys: ['Return'], label: 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }], command, 'ask');
   const own = actHere();
   const cmds = [
     R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Versions' },
@@ -1472,7 +1473,7 @@ function drawCommands(lay) {
     own && { id: own.id, keys: [own.key], label: own.label },
     { id: 'film', keys: ['Esc'], label: 'Film' },
   ].filter(Boolean);
-  frameBar(R.parts_.commands, lay.fr, cmds.length > 4 ? cmds.filter((c) => c.id !== 'rows') : cmds, command);
+  frameBar(R.parts_.commands, lay.fr, cmds.length > 4 ? cmds.filter((c) => c.id !== 'rows') : cmds, command, inHandNow());
 }
 function command(id) {
   if (id === 'lines') return move(1);
@@ -1541,7 +1542,7 @@ function onKey(ev) {
     if (!ev.repeat) own.run();
     return;
   }
-  const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), ' ': play, Escape: closeShots };
+  const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), ' ': play, Escape: () => (R.ask.on ? closePanel(true) : closeShots()) };
   if (!map[ev.key]) return;
   ev.preventDefault();
   map[ev.key]();

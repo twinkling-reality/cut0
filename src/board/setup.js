@@ -1,5 +1,5 @@
 //
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { frameBar, frameLine, commandButton, viewsRow } from './frame.js';
 import { layoutOf } from './grid.js';
 import { sheet } from './live.js';
@@ -94,7 +94,7 @@ function draw() {
   const n = taken().length;
   const busy = asks() ? list.reduce((s, x) => s + (S.off.has(x.key) ? 0 : x.busy ?? 0), 0) : 0;
   const said = r?.state === 'yes' ? (list.some((x) => x.done?.wrong) ? 'Not all of it is on.' : 'cut0 is on for this film. Go back to your chat.') : null;
-  ask.replaceChildren(...[
+  fill(ask, [
     r && r.state !== 'gone' ? h('p', { class: 'st-d-name', style: { marginTop: '3px' }, text: r.state === 'yes' ? said : r.question }) : null,
     !r || r.state === 'gone' ? h('p', { class: 'st-none', text: r?.line ?? S.line ?? '' }) : null,
     ...list.map((x, i) => {
@@ -112,14 +112,14 @@ function draw() {
       commandButton({ id: 'no', keys: ['N'], label: 'No' }, () => answer(null))) : null,
     S.line && r && r.state !== 'gone' ? h('p', { class: 'st-d-said refused', text: S.line }) : null,
     !S.line && asks() && (r.line || busy) ? h('p', { class: 'st-d-said', text: r.line ?? `Reading it in keeps cut0 busy for about ${roughly(busy)}. You can go on working.` }) : null,
-  ].filter(Boolean));
+  ], `${S.id} ${r?.seen}`);
   const x = list[S.at];
-  detail.replaceChildren(...(x ? [
+  fill(detail, x ? [
     h('p', { class: 'st-d-name', text: x.name }),
     h('p', { class: 'st-d-sentence', text: x.sentence }),
     ...(x.done?.wrong ? [h('p', { class: 'st-d-said refused', text: x.done.wrong })] : x.done?.waits ? [h('p', { class: 'st-d-said', text: x.done.waits })] : []),
     h('dl', { class: 'st-facts' }, ...x.facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
-  ] : []));
+  ] : []);
   Object.assign(detail.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px` });
   frameBar(commands, lay.fr, [
     list.length > 1 && { id: 'items', keys: ['\u2191', '\u2193'], label: 'Look' },

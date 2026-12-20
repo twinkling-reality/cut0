@@ -28,7 +28,7 @@
 // it would have added, and says nothing: /api/board/song-maps (the songs the film plays, which its
 // joins between parts name, each with its length, its tempo and where it gives way to the next; their
 // names from the media read's sound files).
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -431,7 +431,7 @@ function drawLists(lay) {
   const box = B.parts.groups;
   const list = groupsList(groupsData(), pressGroups, { label: 'Lists' });
   if (B.said) list.prepend(h('p', { class: 'bd-said', text: B.said }));
-  box.replaceChildren(list);
+  fill(box, [list]);
   Object.assign(box.style, { left: `${lay.fr.left}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
@@ -582,7 +582,7 @@ function drawChosen(lay, H) {
   if (!item) {
     P.large.style.display = 'none';
     P.face.style.display = 'none';
-    P.words.replaceChildren();
+    fill(P.words, []);
     delete P.words.dataset.id;
     return;
   }
@@ -657,7 +657,7 @@ function drawChosen(lay, H) {
       kids.push(pl);
     }
   }
-  P.words.replaceChildren(...kids);
+  fill(P.words, kids, `${list.key} ${item.id}`);
   P.words.dataset.id = item.id;
   const input = P.words.querySelector('.bd-rename');
   if (input && document.activeElement !== input) input.focus();
@@ -819,7 +819,7 @@ function drawCommands(lay) {
       p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not now' },
       p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody else' },
     ].filter(Boolean);
-  frameBar(B.parts.commands, lay.fr, cmds, command);
+  frameBar(B.parts.commands, lay.fr, cmds, command, `${B.list?.key} ${chosenItem()?.id} ${B.moment}`);
 }
 function command(id) {
   if (id === 'lists') return stepList(1);

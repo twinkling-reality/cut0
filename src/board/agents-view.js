@@ -1,6 +1,6 @@
 //
 //
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -174,12 +174,6 @@ function settle(now) {
 
 // ---------- drawing ----------
 
-function fill(el, ...kids) {
-  const next = h('div', {}, ...kids);
-  const same = next.childNodes.length === el.childNodes.length && [...next.childNodes].every((n, i) => n.isEqualNode(el.childNodes[i]));
-  if (!same) el.replaceChildren(...next.childNodes);
-}
-
 function draw() {
   if (!A?.el) return;
   const lay = A.lay = layoutOf(innerWidth, innerHeight);
@@ -192,7 +186,7 @@ function draw() {
   const sections = now.groups.map((g) => ({ key: g.key, heading: g.heading, count: g.count, rows: g.rows, fold: FOLD, unfolded: A.unfolded.has(g.key) }));
   A.data = { sections, open: A.group, chosen: A.group ? `${A.group} ${A.chat}` : null };
   const none = ready && !now.groups.length ? (A.failed ? 'The agents could not be read.' : 'No agent has worked on this film today.') : null;
-  fill(P.groups, none ? h('p', { class: 'agv-pale agv-none', text: none }) : groupsList(A.data, pressGroups, { label: 'Agents' }));
+  fill(P.groups, [none ? h('p', { class: 'agv-pale agv-none', text: none }) : groupsList(A.data, pressGroups, { label: 'Agents' })]);
   Object.assign(P.groups.style, { left: `${lay.fr.left}px`, top: `${lay.top}px`, width: `${none ? lay.right.r - lay.fr.left : lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(P.groups);
   fadeHead(P.groups);
@@ -237,7 +231,7 @@ function drawMade() {
     Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
     el.lastChild.style.top = `${cw + UNDER}px`;
     const of = `${t.label}|${cw}`;
-    if (el.dataset.of !== of) { el.lastChild.replaceChildren(...(two ? linesIn(t.label, cw, A.parts.measure.firstChild) : [t.label]).map((text) => h('span', { text }))); el.dataset.of = of; }
+    if (el.dataset.of !== of) { fill(el.lastChild, (two ? linesIn(t.label, cw, A.parts.measure.firstChild) : [t.label]).map((text) => h('span', { text }))); el.dataset.of = of; }
     el.setAttribute('aria-label', t.say);
     el.classList.toggle('chosen', i === A.at);
     if (i === A.at) size = { x: at.x + (cw - pw) / 2, y: at.y + cw - ph, w: pw, h: ph };
@@ -303,7 +297,7 @@ function drawOne(lay) {
   const t = A.thing;
   const c = A.now.known.get(A.chat);
   const rw = lay.right.r - lay.right.x;
-  fill(P.words, ...(t ? thingWords(t) : c && A.group !== 'waiting' ? chatWords(c) : []));
+  fill(P.words, t ? thingWords(t) : c && A.group !== 'waiting' ? chatWords(c) : [], t?.key ?? A.chat);
   const pic = t?.asks.length && !severalOf(t) ? A.k.pick(t.asks, 'large') : null;
   P.large.style.display = pic ? '' : 'none';
   Object.assign(P.words.style, { width: `${rw}px`, maxHeight: '' });
@@ -330,7 +324,7 @@ function drawCommands(lay) {
     w?.words ? { id: 'words', keys: ['/'], label: w.words === 'comment' ? 'Comment' : w.answers.length ? 'In your words' : 'Answer' } : w?.other.reasons ? { id: 'reasons', keys: ['R'], label: 'Reasons' } : long ? { id: 'why', keys: ['W'], label: A.why ? 'Close' : 'Why' } : null,
   ].filter(Boolean);
   A.cmds = new Set([...cmds.map((c) => c.id), ...(long ? ['why'] : [])]);
-  frameBar(A.parts.commands, lay.fr, cmds, command);
+  frameBar(A.parts.commands, lay.fr, cmds, command, t?.key ?? A.chat);
 }
 
 function pressGroups(next) {
@@ -395,7 +389,7 @@ function onKey(ev) {
   ev.stopPropagation();
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-  const run = { Escape: closeAgentsView, ArrowUp: () => stepRow(-1), ArrowDown: () => stepRow(1), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }[k]
+  const run = { Escape: () => (A.why ? command('why') : closeAgentsView()), ArrowUp: () => stepRow(-1), ArrowDown: () => stepRow(1), ArrowLeft: () => step(-1), ArrowRight: () => step(1) }[k]
     ?? (k === 'Enter' && A.cmds?.has('see') ? see : k === '/' && A.cmds?.has('words') ? () => command('words') : k === 'w' && A.cmds?.has('why') ? () => command('why')
       : k === 'r' && A.cmds?.has('reasons') ? () => press('reasons') : answerOn(k));
   if (!run) return;

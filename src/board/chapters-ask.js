@@ -5,7 +5,7 @@
 // step. The same places for an ask (the owner's op ask_agent, or a run of cut0's own agent,
 // POST /api/owner/run), a verdict, a new version, and his own words on a post. Asks come from /api/board/asks
 // (owner-views.mjs), runs from /api/board/runs (runner.mjs).
-import { h, modelName } from './view.js';
+import { h, fill, modelName } from './view.js';
 import { commandButton } from './frame.js';
 import { waitsWords } from './kept.js';
 
@@ -209,10 +209,10 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   if (stop) panel.dataset.stop = x.run; else delete panel.dataset.stop;
   const more = x?.state === 'limit' && x.most > 0 && mode === 'ask' && exchanges.slice(0, at).every((y) => ['refused', 'stopped', 'ended'].includes(y.state));
   if (more) panel.dataset.again = x.run; else delete panel.dataset.again;
-  choices.replaceChildren(...(mode === 'verdict' ? VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
+  fill(choices, mode === 'verdict' ? VERDICTS.map(([, label], i) => h('button', { class: `ask-choice${st.ask.pick === i + 1 ? ' on' : ''}`, type: 'button', 'data-pick': String(i + 1), onclick: () => on.verdictPick(i + 1) },
     h('span', { class: 'frame-key', text: String(i + 1) }), h('span', { class: 'frame-label', text: label })))
     : stop ? [commandButton({ id: 'stop', keys: ['1'], label: 'Stop' }, () => on.runStop(x.run))]
-      : more ? [commandButton({ id: 'again', keys: ['1'], label: `Ask again, at most $${x.most} more` }, () => on.runAgain(x.run))] : []));
+      : more ? [commandButton({ id: 'again', keys: ['1'], label: `Ask again, at most $${x.most} more` }, () => on.runAgain(x.run))] : [], x?.run);
   choices.style.display = mode === 'verdict' || stop || more ? '' : 'none';
   // Who answers, on whose account and up to how much, before he sends it (run-cost.mjs).
   set(paid, mode === 'ask' ? cost : null);
@@ -221,7 +221,7 @@ export function renderAskPanel(top, st, on, target, { about, to, place, calm, ex
   if (field.value !== st.ask.text) field.value = st.ask.text;
   model.textContent = mode === 'ask' ? to?.model ?? '' : mode === 'version' ? makesIt(to) : '';
   const own = panel.querySelector('.ask-commands');
-  own.replaceChildren(...commands.map((c) => commandButton(c, (id) => on.chapter(id))));
+  fill(own, commands.map((c) => commandButton(c, (id) => on.chapter(id))), mode);
   own.style.display = commands.length ? '' : 'none';
   const was = panel.dataset.open === '1' && panel.style.display !== 'none';
   panel.style.display = '';

@@ -14,7 +14,7 @@
 // /api/board/asset/<id>/record (what the right half shows of one clip), /api/board/search (what is seen
 // or said), /api/board/stills (pictures). Acts: asset_label and name_person. Search text goes nowhere but
 // this daemon.
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameOf, frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -653,7 +653,7 @@ function drawGroups(lay) {
   const box = L.parts.groups;
   const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
   if (L.said) list.prepend(h('p', { class: 'lib-said', text: L.said }));
-  box.replaceChildren(list);
+  fill(box, [list]);
   Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
   groupsReveal(box);
   fadeHead(box);
@@ -743,7 +743,7 @@ function drawGrid() {
     // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right).
     const name = el.lastChild;
     const lines = !c.told ? [] : heldBack(c) ? heldLines(c, cw) : calledOf(c) ? twoLines(nameIn(c, (t) => !twoLines(t, cw).at(-1)?.endsWith('…')), cw) : [];
-    if (name.dataset.text !== `${lines.join('|')}|${cw}`) { name.replaceChildren(...lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
+    if (name.dataset.text !== `${lines.join('|')}|${cw}`) { fill(name, lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
     el.classList.toggle('held', heldBack(c));
     el.classList.toggle('away', away(c));
     Object.assign(name.style, { top: `${away(c) ? cw - AWAY : cw + 6}px`, height: away(c) ? `${AWAY}px` : '' });
@@ -898,7 +898,7 @@ function drawResults() {
     setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under);
     // One held back since it was found no longer says what is in it.
     const why = away(c) && m?.kind !== 'name' ? null : m;
-    el.querySelector('.lib-why').replaceChildren(...whyOf(why));
+    fill(el.querySelector('.lib-why'), whyOf(why));
     el.querySelector('.lib-result-at').textContent = foundAt(c, why?.at);
     el.classList.toggle('away', away(c));
     el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
@@ -1051,7 +1051,7 @@ function drawChosen(lay, W, H) {
   const c = chosenClip();
   if (!c) {
     P.large.style.display = 'none';
-    P.words.replaceChildren(...(L.clips.length && !L.results ? [h('p', { class: 'lib-pale', text: 'No clip matches.' })] : []));
+    fill(P.words, L.clips.length && !L.results ? [h('p', { class: 'lib-pale', text: 'No clip matches.' })] : []);
     Object.assign(P.words.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px` });
     return;
   }
@@ -1105,7 +1105,7 @@ function drawChosen(lay, W, H) {
   if (rec === false) dl.append(h('dt', { text: '' }), h('dd', { class: 'lib-pale', text: 'Its analysis could not be read.' }));
   kids.push(dl);
   if (L.finder?.clip === c.id && L.finder.said) kids.push(h('p', { class: 'lib-finder', text: L.finder.said }));
-  P.words.replaceChildren(...kids);
+  fill(P.words, kids, c.id);
   P.words.dataset.clip = c.id;
   const focusInput = P.words.querySelector('.lib-rename');
   if (focusInput && document.activeElement !== focusInput) focusInput.focus();
@@ -1161,10 +1161,10 @@ function goTo(scene) {
 
 // ---------- rename ----------
 
+// What is typed is kept beside the field too, where a name in another place takes it over.
 function renameBox(value) {
   const it = L.renaming;
-  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value: it.text ?? value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name' });
-  input.addEventListener('input', () => { Object.assign(it, { text: input.value, at: input.selectionStart }); });
+  const input = h('input', { class: 'field in-row lib-rename', type: 'text', value: it.text ?? value, maxlength: '160', spellcheck: 'false', 'aria-label': 'New name', oninput: (ev) => { Object.assign(it, { text: ev.target.value, at: ev.target.selectionStart }); } });
   if (it.text != null) { const at = it.at ?? it.text.length; input.setSelectionRange(at, at); }
   return input;
 }
@@ -1331,7 +1331,7 @@ function drawCommands(lay) {
         (L.play || L.results) && { id: 'back', keys: ['Esc'], label: 'Back' },
       ].filter(Boolean);
   for (const id of ['groups', 'clips']) if (cmds.length > 4) cmds.splice(cmds.findIndex((c) => c.id === id), 1);
-  frameBar(L.parts.commands, lay.fr, cmds, command);
+  frameBar(L.parts.commands, lay.fr, cmds, command, `${chosenClip()?.id} ${person?.id}`);
 }
 function command(id) {
   if (id === 'search') { if (L.focus === 'search') runSearch(L.parts.search.value); else L.parts.search.focus(); return; }

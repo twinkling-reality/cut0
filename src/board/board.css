@@ -91,6 +91,9 @@ main[data-asking] .frame-command[data-command="next"] .frame-label { color: inhe
 .frame-label { transition: color 200ms ease-out; }
 .frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
+/* The pointer is on the button or the picture's place, never on the still inside it: a still comes, goes and
+   moves while he presses. */
+button img, .item img { pointer-events: none; }
 /* The row of views on the top line's right (frame.js viewsRow): the names as
    the command row's words, 28 px apart, a key cap at each end. Each word is as wide as it is in the
    strong weight (its own name drawn unseen in 600 under it), so the bar never moves a word. The one

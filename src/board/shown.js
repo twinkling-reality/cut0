@@ -9,7 +9,7 @@
 //
 // Read: /api/board/shown (the stretches, every word on them said by cut0), /api/board/stills and
 // /api/board/preview (the picture of each, and a small copy of the one in hand).
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { frameLine, frameBar, viewsRow } from './frame.js';
 import { setPicture } from './picture.js';
 import { layoutOf, tileLay, shapeOf, sizeIn, stillsKeeper, clipAsk, GAP, UNDER, FADE } from './grid.js';
@@ -182,12 +182,12 @@ function drawChosen(lay) {
   P.large.style.display = x ? '' : 'none';
   if (!x) { P.words.replaceChildren(); return; }
   const facts = [['Said', x.said], ['Loud', x.loud], x.sound === false && ['Sound', 'None'], !x.ask && ['Clip', 'Not in cut0'], copyOf(x)?.status === 'failed' && ['Copy', 'Could not be made']].filter((f) => f && f[1]);
-  P.words.replaceChildren(
+  fill(P.words, [
     h('p', { class: 'sv-name', text: x.name ?? x.number ?? '' }),
     h('p', { class: 'sv-sub', text: [x.name ? x.number : null, x.at].filter(Boolean).join(', ') }),
     ...(x.why ? [h('p', { class: 'sv-sentence', text: x.why })] : []),
     ...(facts.length ? [h('dl', { class: 'sv-rows' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))] : []),
-  );
+  ]);
   const el = x.ask ? videoOf(x) : null;
   // The still until the copy can be seen.
   const img = el?.readyState >= 2 ? el : pictureOf(x, 'large')?.img ?? null;

@@ -20,7 +20,7 @@
 //
 // The page follows the log (follow): what an agent suggests comes into the list as it is said. What
 // he stands on is as he read it until he goes elsewhere.
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { offFront } from './version-words.js';
 import { questionBlock } from './question.js';
 
@@ -537,13 +537,13 @@ export function createRules({ api, project, changed, went }) {
     };
     const block = questionBlock(words, { press: (id) => answer(Number(id.slice(7))), busy: p.busy, quiet: p.typing });
     if (p.line) block.prepend(h('p', { class: 'reading-said', text: p.line }));
-    el.replaceChild(block, el.firstChild);
     const field = el.lastChild;
+    fill(el, [block, field]);
     field.hidden = !p.typing;
     field.placeholder = 'Your rule, in your own words';
     fillField(field, p);
     Object.assign(el.style, { left: `${x}px`, top: `${top}px`, width: `${w}px`, maxHeight: `${bottom - top}px` });
-    const his = block.querySelector('.reading-his');
+    const his = el.querySelector('.reading-his');
     if (his) quote(his, s.quote ? tidy(s.quote) : null, youDid(s.acts, s.lengths), p);
     if (opened && !calm) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
     return el.offsetHeight;
@@ -578,8 +578,8 @@ export function createRules({ api, project, changed, went }) {
     checked.textContent = notes.how || '\u00a0';
     checked.hidden = !p.text;
     set(clash, notes.clash);
-    row.replaceChildren(...choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
-      h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))));
+    fill(row, choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
+      h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))), `${p.mode} ${p.text}`);
     row.hidden = !row.childElementCount;
     row.classList.toggle('typing', p.typing);
     field.placeholder = p.mode === 'new' ? 'Your rule, in your own words' : 'Other words';

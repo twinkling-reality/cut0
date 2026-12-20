@@ -701,6 +701,8 @@ function playChapter() {
   draw();
 }
 function chapterDo(id) {
+  // The ask box lies over all the rest: Esc closes it first, also when the keys are not in its field.
+  if (id === 'escape' && st.ask.on) { on.askCancel(); return; }
   if (id === 'agents') { if (st.ask.on) on.askCancel(); goView('agents'); return; }
   if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
   // Esc from a question of a film with nothing in it, back to its footage.

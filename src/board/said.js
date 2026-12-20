@@ -1,7 +1,7 @@
 // What he said in words, where it belongs (/api/board/said, src/said.mjs): in the facts of a part, at a shot
 // in Shots, and with the film. Each thing once on the screen: the ask that stands beside the facts with
 // Nothing here reads or sends: the view gives the list, and is told what was pressed.
-import { h } from './view.js';
+import { h, become } from './view.js';
 
 // The newest shown; what is past them opens beside the facts.
 export const SAID_MOST = 3;
@@ -35,7 +35,7 @@ export function saidCell(list, { press, of = 'part', most = SAID_MOST, before = 
   const rest = list.length - n;
   const cell = h('dd', { class: 'reading-yours', 'data-of': of }, before ? h('p', { class: 'said-before', text: before }) : null, ...list.slice(0, n).map((x) => oneOf(x, press, of === 'film')),
     rest > 0 ? h('button', { class: 'said-more', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => press(of === 'film' ? 'film-said' : 'said'), text: `and ${rest} more` }) : null);
-  const as = (more) => () => cell.replaceWith(saidCell(list, { press, of, most: n, before, ...more }));
+  const as = (more) => function less() { become(this, saidCell(list, { press, of, most: n, before, ...more })); };
   cell.fewer = n > 1 ? as({ most: n - 1 }) : null;
   cell.bare = before ? as({ before: null }) : null;
   return cell;

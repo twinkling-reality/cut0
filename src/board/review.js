@@ -32,7 +32,7 @@
 // pictures side by side (places.js), and Space plays the one, then the other; a cut from one shot to the next
 // has its two shots so. What he says is fine as it is leaves the lists until it changes, and stands under
 // FINE AS IT IS, from where he can bring it back.
-import { h } from './view.js';
+import { h, fill } from './view.js';
 import { sheet } from './live.js';
 import { frameBar, frameLine, viewsRow } from './frame.js';
 import { groupsList, groupsReveal, groupsStep } from './groups.js';
@@ -882,7 +882,7 @@ function drawGroups(lay) {
   const box = R.parts.groups;
   const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
   if (R.said) list.prepend(h('p', { class: 'rv-said', text: R.said }));
-  box.replaceChildren(list);
+  fill(box, [list]);
   Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
   groupsReveal(box);
   fadeHead(box);
@@ -1057,7 +1057,7 @@ function drawLine(el, i, inView) {
   const w = parseFloat(el.style.width) - 16 - (pic ? SLOT_W + 12 : 0);
   if (text.dataset.w !== String(w)) {
     const { lines, cut } = lines2(text, text.dataset.text, w);
-    text.replaceChildren(...lines.map((l, k) => h('span', { text: k < lines.length - 1 ? `${l} ` : l })));
+    fill(text, lines.map((l, k) => h('span', { text: k < lines.length - 1 ? `${l} ` : l })));
     text.dataset.w = String(w);
     if (cut) text.dataset.cut = ''; else delete text.dataset.cut;
   }
@@ -1088,6 +1088,8 @@ function reveal() {
 }
 
 function chosen() { return R.list[R.chosen] ?? null; }
+// Which one it is, for what its words and its commands act on.
+const whichOf = (x) => (x ? x.raw?.id ?? spot(x, R.chosen) : undefined);
 
 // The chosen one in words. A finding: its check's name, which of how many, one sentence (what the
 // check looks for, or the finding's own where its read gives one), then its facts. A note: who wrote it and when on one line, its words under
@@ -1146,7 +1148,7 @@ function drawChosen(lay, H) {
   const x = chosen();
   wantFinding(R.chosen);
   const rw = lay.right.r - lay.right.x;
-  P.words.replaceChildren(...(x ? wordsOf(x) : []));
+  fill(P.words, x ? wordsOf(x) : [], whichOf(x));
   const on = x ? R.play.of(x) : null;
   // Its places side by side, the words under them.
   const places = placesOf(x)?.slice(0, MOST_PLACES);
@@ -1231,7 +1233,7 @@ function drawCommands(lay) {
     canWave(x) && { id: 'fine', keys: ['F'], label: x.set === 'fine' ? 'Bring back' : 'Fine as it is' },
     ...noteActions(x),
   ].filter(Boolean);
-  frameBar(R.parts.commands, lay.fr, cmds, command);
+  frameBar(R.parts.commands, lay.fr, cmds, command, whichOf(x));
 }
 function command(id) {
   if (id === 'lines') return move(1);
