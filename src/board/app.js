@@ -11,7 +11,7 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf, still } from './canvas.js';
-import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays } from './chapters.js';
 import { canChange } from './asking.js';
 import { answersOf } from './question.js';
 import { shortName } from './version-words.js';
@@ -493,8 +493,10 @@ function remember(id, answer) {
 async function askPreviews() {
   clearTimeout(asking);
   if (st.gone || !st.project) return;
-  const chap = st.chap.want ? chosenOf(st)?.preview : null;
-  const wanted = [chap?.id === st.chap.want ? chap : null].filter((p) => p?.id);
+  const ch = st.chap.want ? chosenOf(st) : null;
+  // And while the film plays, each of its parts still to be made.
+  const film = st.chap.film ? filmPlays(st).map((x) => x.preview).filter((p) => p && !ready(p)) : [];
+  const wanted = [...[ch?.preview, ch?.part && partPlays(ch.part.node)].filter((p) => p?.id === st.chap.want).slice(0, 1), ...film.filter((p) => p.id !== st.chap.want)];
   const now = Date.now();
   const due = (p) => (later.get(p.id) ?? 0) <= now
     && (p.status === 'not made' || p.status === 'pending' || p.status === 'waiting' || (p.status === 'ready' && p.exp != null && p.exp * 1000 - now < 120000));
@@ -781,31 +783,129 @@ function chooseChapter(i) {
   if (to !== st.chap.chosen || st.chap.loose) goTo({ chosen: to, open: st.chap.open });
   draw();
 }
+// A movie loaded for a part that does not come next after all stops loading.
+const drop = (next) => { if (next) { next.el.removeAttribute('src'); next.el.load(); } };
 function stopChapterPlay() {
   const p = st.chap.play;
+  drop(st.chap.film?.next);
+  st.chap.film = null;
   if (!p) return;
-  p.el.pause();
-  p.el.remove();
+  p.el?.pause();
+  p.el?.remove();
   st.chap.play = null;
 }
-function playChapter() {
-  const ch = chosenOf(st);
-  if (!ch?.playable) return;
-  // Space pauses and plays on; Escape ends it, and an arrow ends it or goes on with the next (chapterDo).
-  if (st.chap.play) { const p = st.chap.play; p.paused = !p.paused; if (p.paused) p.el.pause(); else p.el.play().catch(() => {}); draw(); return; }
-  const pv = ch.preview;
-  if (pv.status !== 'ready' || !pv.url) { st.chap.want = pv.id; later.delete(pv.id); askPreviews(); draw(); return; }
-  st.chap.want = null;
+function movieOf(pv) {
   const el = document.createElement('video');
   Object.assign(el, { playsInline: true, preload: 'auto', muted: false, controls: false });
   el.className = 'chapter-play';
   el.dataset.preview = pv.id;
   el.src = pv.url;
-  el.addEventListener('ended', () => { stopChapterPlay(); draw(); });
   el.addEventListener('loadedmetadata', () => { if (st.chap.play?.el === el) draw(); });
-  st.chap.play = { key: ch.key, el, preview: pv.id, paused: false };
-  el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+  return el;
+}
+const go = (el) => el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
+// Space pauses and plays on; Escape ends it, and an arrow ends it or goes on with the next (chapterDo).
+function pauseOrGo() {
+  const p = st.chap.play;
+  if (!p?.el) return;
+  p.paused = !p.paused;
+  if (p.paused) p.el.pause(); else p.el.play().catch(() => {});
   draw();
+}
+function playChapter() {
+  const ch = chosenOf(st);
+  if (!ch?.playable) return;
+  if (st.chap.play) return pauseOrGo();
+  playPreview(ch.preview, ch.key);
+}
+// What plays, large; one still to be made is asked for, and plays once it is.
+function playPreview(pv, key) {
+  if (pv.status !== 'ready' || !pv.url) { st.chap.want = pv.id; later.delete(pv.id); askPreviews(); draw(); return; }
+  st.chap.want = null;
+  const el = movieOf(pv);
+  el.addEventListener('ended', () => { if (st.chap.play?.el === el) { stopChapterPlay(); draw(); } });
+  st.chap.play = { key, el, preview: pv.id, paused: false };
+  go(el);
+  draw();
+}
+// The Play on a part's card: what the part plays, with nothing opened, the card in hand once it ends.
+on.playPart = (i) => {
+  const p = st.row.parts[i];
+  const pv = p && partPlays(p.node);
+  if (!pv) return;
+  goTo({ chosen: i, open: false, keys: true });
+  playPreview(pv, `part:${p.id}`);
+};
+// Play film: the parts in the film's order, each as its card plays it, one after the other in the one player. The next
+// is loaded while one plays. One with nothing to play is passed over and named; those still to be made are asked for at
+// once, and the film waits at one that is not made by its turn. Esc leaves the part that played in hand.
+on.playFilm = () => {
+  const list = filmPlays(st);
+  if (!list.some((x) => x.preview)) return;
+  goTo({ open: false, keys: true });
+  st.chap.film = { id: null, next: null };
+  for (const x of list) if (x.preview && !ready(x.preview)) later.delete(x.preview.id);
+  askPreviews();
+  filmTo(0, 1);
+};
+const ready = (p) => p?.status === 'ready' && !!p.url;
+// To the part at `k` of the film, or the next in the way `d` that has something to play, `from` seconds into it.
+function filmTo(k, d, from = 0) {
+  const f = st.chap.film;
+  const list = filmPlays(st);
+  const passed = [];
+  for (; list[k] && !list[k].preview; k += d) passed.push(list[k].name);
+  st.said = passed.length ? `${passed.join(', ')}, nothing to play` : '';
+  if (!list[k]) { stopChapterPlay(); draw(); return; }
+  const x = list[k];
+  st.chap.chosen = st.row.parts.findIndex((p) => p.id === x.id);
+  f.id = x.id;
+  const was = st.chap.play?.el;
+  was?.pause();
+  was?.remove();
+  if (!ready(x.preview)) {
+    st.chap.want = x.preview.id;
+    st.chap.play = { key: `part:${x.id}`, el: null, preview: x.preview.id, paused: false, waits: true };
+    askPreviews();
+    draw();
+    return;
+  }
+  st.chap.want = null;
+  const el = f.next?.id === x.id ? f.next.el : (drop(f.next), movieOf(x.preview));
+  f.next = null;
+  el.addEventListener('ended', () => { if (st.chap.play?.el === el) filmTo(filmPlays(st).findIndex((y) => y.id === x.id) + 1, 1); });
+  if (from > 0) el.currentTime = from;
+  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false };
+  go(el);
+  draw();
+  filmNext();
+}
+// The next part with something made to play, loaded while this one plays.
+function filmNext() {
+  const f = st.chap.film;
+  const list = filmPlays(st);
+  const x = list.slice(list.findIndex((y) => y.id === f.id) + 1).find((y) => y.preview);
+  if (!x || !ready(x.preview) || f.next?.id === x.id) return;
+  f.next = { id: x.id, el: movieOf(x.preview) };
+}
+// A place in the whole film, as a press on the player's line gives it.
+on.filmAt = (s) => {
+  if (!st.chap.film) return;
+  const list = filmPlays(st);
+  const k = list.findLastIndex((x) => x.preview && x.at <= s);
+  if (k < 0) return;
+  if (list[k].id === st.chap.film.id && st.chap.play?.el) { st.chap.play.el.currentTime = s - list[k].at; return; }
+  filmTo(k, 1, s - list[k].at);
+};
+// The keys while the film plays: Space stands still and goes on, Left and Right go to the part before and after, Esc ends
+// it on the part that played.
+function filmDo(id) {
+  const list = filmPlays(st);
+  const k = list.findIndex((x) => x.id === st.chap.film.id);
+  if (id === 'play') return pauseOrGo();
+  if (id === 'left') { if (list.slice(0, k).some((x) => x.preview)) filmTo(k - 1, -1); else if (st.chap.play?.el) st.chap.play.el.currentTime = 0; return; }
+  if (id === 'right') return filmTo(k + 1, 1);
+  if (id === 'escape') { stopChapterPlay(); st.said = ''; draw(); }
 }
 function chapterDo(id) {
   // The ask box lies over all the rest: Esc closes it first, also when the keys are not in its field.
@@ -816,6 +916,7 @@ function chapterDo(id) {
   if (st.chap.about && (id === 'undo' || films.key(id))) return;
   if (id === 'undo') return takeOut();
   if (firstMinute() && id === 'escape') { if (st.chosen) return leaveChosen(); if (st.from) return leaveNew(); goTo({}); draw(); return; }
+  if (st.chap.film) return filmDo(id);
   const ch = chosenOf(st);
   if (!ch) return;
   const shown = st.chap.shown;
@@ -1177,7 +1278,7 @@ on.panelOpen = (mode) => {
   if (st.gone || !st.read || !ok) return;
   // An ask made while a version plays or stands still is about that place in it.
   const p = st.chap.play;
-  const t = mode === 'ask' && p && p.key === ch.key ? p.el.currentTime : 0;
+  const t = mode === 'ask' && p?.el && p.key === ch.key ? p.el.currentTime : 0;
   const played = [ch?.version?.branch, ch?.version?.id].find((x) => typeof x === 'string' && /^b\d+$/.test(x)) ?? null;
   const stood = t > 0 ? { s: Math.round(t * 1000) / 1000, ...(played ? { version: played } : {}), ...(p.preview ? { preview: p.preview } : {}) } : null;
   stopChapterPlay();
@@ -1366,8 +1467,18 @@ async function send(part, text, own, body, more = {}) {
   }
   reread();
 }
-// A preview asked for and now made plays at once.
-const chapterReady = () => { if (!st.chap.want) return; const ch = chosenOf(st); if (ch?.preview?.id === st.chap.want && ch.preview.status === 'ready' && ch.preview.url) playChapter(); };
+// A preview asked for and now made plays at once; in the film, the part it waits at, else the next is loaded.
+function chapterReady() {
+  if (st.chap.film) {
+    const k = filmPlays(st).findIndex((y) => y.id === st.chap.film.id);
+    if (st.chap.play?.waits && ready(filmPlays(st)[k]?.preview)) filmTo(k, 1); else if (!st.chap.play?.waits) filmNext();
+    return;
+  }
+  if (!st.chap.want) return;
+  const ch = chosenOf(st);
+  const pv = [ch?.preview, ch?.part && partPlays(ch.part.node)].find((p) => p?.id === st.chap.want);
+  if (ready(pv)) playPreview(pv, ch.key);
+}
 // The chapters: when a picture's shape becomes known (or the face the names are measured in has
 // loaded) the row is laid out again. Once per frame, however many shapes arrive in it.
 let reshaping = 0;

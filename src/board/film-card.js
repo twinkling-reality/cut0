@@ -56,8 +56,9 @@ export const newCard = (key) => h('button', { type: 'button', 'data-key': key },
 
 // Draws a card anew, the same element for as long as its thing is there. `r`: where it stands {x, y, w, h,
 // folded}; `size`: cardAt's of its width; `fold`: how a folded one stands; `img`: its picture, null while there
-// is none, `tint` its colourOf; `under`: its words stand under the picture; `moves`: it goes in one movement from where it was.
-export function drawCard(el, { r, size, fold = null, cls = '', words, img = null, tint = null, under = false, press, about = null, moves = false }) {
+// is none, `tint` its colourOf; `over`: what stands on the picture; `under`: its words stand under the picture; `moves`: it
+// goes in one movement from where it was.
+export function drawCard(el, { r, size, fold = null, cls = '', words, img = null, over = null, tint = null, under = false, press, about = null, moves = false }) {
   // Whole: the name on the strip over the picture. Folded: a small picture, the name beside it.
   const now = r.folded ? { y: r.y, h: r.h, fold: true, px: size.inset, py: size.inset, pw: fold.pw, ph: fold.ph, name: fold.name, mid: r.h / 2 }
     : { y: r.y, h: r.h, fold: false, px: size.inset, py: under ? size.inset : size.strip, pw: size.pw, ph: size.ph, name: 0, mid: size.strip / 2 };
@@ -71,7 +72,8 @@ export function drawCard(el, { r, size, fold = null, cls = '', words, img = null
   fill(strip, words);
   coloured(el, img ? tint : null);
   pic.classList.toggle('empty', !img);
-  if (img ? pic.firstChild !== img || pic.children.length !== 1 : pic.firstChild) pic.replaceChildren(...(img ? [img] : []));
+  const kids = [img, over].filter(Boolean);
+  if (kids.length !== pic.children.length || kids.some((k, i) => pic.children[i] !== k)) pic.replaceChildren(...kids);
   // As a part is opened or closed every card goes in one movement from where it was to where it stands, its
   // picture growing or shrinking with it.
   const was = el._at;

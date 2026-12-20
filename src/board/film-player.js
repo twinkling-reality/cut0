@@ -14,9 +14,11 @@ export function playerAt(box, a) {
   return { x: box.x + (box.w - w) / 2, y: box.y, w, h: ph + PLAYER.strip + PLAYER.foot, pw: ph * a, ph };
 }
 
-// `play`: app.js st.chap.play ({ key, el, paused }), null when nothing does. `words`: { part, does, end }.
-// `from`: the card it grows out of, in the window; `still`: the picture that stands until the film does.
-export function drawPlayer(top, play, { box, shape, words, from, still, press }) {
+// `play`: app.js st.chap.play ({ key, el, paused }), null when nothing does; `el` null while what plays is being made.
+// `words`: { part, does, end }. `film`: while the whole film plays, where this part begins in it, its length, and `go`
+// to a place in it; the foot is then the film's. `from`: the card it grows out of, in the window; `still`: the picture
+// that stands until the film does.
+export function drawPlayer(top, play, { box, shape, words, film = null, from, still, press }) {
   let el = top.querySelector(':scope > .film-player');
   if (!play) { el?.remove(); return null; }
   const { el: video } = play;
@@ -27,11 +29,12 @@ export function drawPlayer(top, play, { box, shape, words, from, still, press })
     top.append(el);
   }
   const [strip, picture, foot] = el.children;
-  const at = playerAt(box, video.videoWidth > 0 ? video.videoWidth / video.videoHeight : shape ?? 16 / 9);
+  const at = playerAt(box, video?.videoWidth > 0 ? video.videoWidth / video.videoHeight : shape ?? 16 / 9);
   Object.assign(el.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` });
   Object.assign(picture.style, { left: `${PLAYER.inset}px`, top: `${PLAYER.strip}px`, width: `${at.pw}px`, height: `${at.ph}px`, backgroundImage: still ? `url("${still}")` : '' });
   fill(strip, [h('span', { class: 'player-part', text: words.part }), h('span', { class: 'player-does', text: words.does ?? '' }), h('span', { class: 'card-end', text: words.end ?? '' })]);
-  if (video.parentNode !== picture) {
+  if (!video) picture.replaceChildren();
+  else if (video.parentNode !== picture) {
     picture.replaceChildren(video);
     // Put into the page it stops of itself; it goes on unless he stopped it.
     if (!play.paused) video.play().catch(() => {});
@@ -39,16 +42,19 @@ export function drawPlayer(top, play, { box, shape, words, from, still, press })
   picture.onclick = () => press('play');
   const [now, line, long] = foot.children;
   const tick = () => {
-    const d = video.duration;
+    const d = film ? film.long : video?.duration;
     const known = Number.isFinite(d) && d > 0;
-    now.textContent = clock(video.currentTime);
+    const t = (film?.at ?? 0) + (video?.currentTime ?? 0);
+    now.textContent = clock(t);
     long.textContent = known ? clock(d) : '';
-    line.firstChild.style.transform = `scaleX(${known ? Math.min(1, video.currentTime / d) : 0})`;
+    line.firstChild.style.transform = `scaleX(${known ? Math.min(1, t / d) : 0})`;
   };
-  video.ontimeupdate = tick;
+  if (video) video.ontimeupdate = tick;
   line.onclick = (ev) => {
     const r = line.getBoundingClientRect();
-    if (Number.isFinite(video.duration) && r.width) { video.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * video.duration; tick(); }
+    const share = r.width ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : NaN;
+    if (film && Number.isFinite(share)) film.go(share * film.long);
+    else if (video && Number.isFinite(video.duration) && r.width) { video.currentTime = share * video.duration; tick(); }
   };
   tick();
   if (fresh && from && !calmNow()) el.animate([{ transform: `translate(${from.x - at.x}px, ${from.y - at.y}px) scale(${from.w / at.w})`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: MOVE.open, easing: OUT });

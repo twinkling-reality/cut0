@@ -209,8 +209,7 @@ export function chosenOf(st) {
   const thing = done || !c.open ? null : heldPlays.length ? held : down ? (pictures.length ? asked : holdThing(st, version, p)) : asked ?? (inRow ? holdThing(st, version, p) : null);
   // What plays: the part as it plays in the film, else a version's own preview once built.
   // On the part itself, over the answers of a question, still the part.
-  const partPlays = inFilm(node) || node.told ? node.preview ?? own.row?.preview ?? null : null;
-  const preview = inRow || (!down && version?.asked) ? partPlays : version && version.state !== 'not built' ? version.preview ?? null : null;
+  const preview = inRow || (!down && version?.asked) ? asItPlays(node, own.row) : builtPreview(version);
   const playable = canPlay(preview);
   const versionsChoice = node.choices.find((c2) => c2.kind === 'versions');
   // Any version but the one that is in the film; where none is, also the newest, which the part stands as.
@@ -220,6 +219,21 @@ export function chosenOf(st) {
   const below = down && !pictures.length && thing ? picturesOf(thing) : [];
   return { part: p, index: c.chosen, row, others, list, down, pick, version, inRow, thing, done, preview, playable, canUse, key, below, ofHeld: heldPlays.length > 0 };
 }
+const asItPlays = (node, row) => (inFilm(node) || node.told ? node.preview ?? row?.preview ?? null : null);
+const builtPreview = (v) => (v && v.state !== 'not built' ? v.preview ?? null : null);
+// What a part's card plays: the part as it plays in the film, else its newest version's own preview; null for nothing.
+export function partPlays(node) {
+  const { row, list } = versionsOf(node);
+  const p = row ? asItPlays(node, row) : builtPreview(list[0]);
+  return canPlay(p) ? p : null;
+}
+// The film as Play film plays it: the parts in the film, in its order, each with what its card plays and where in the
+// film it begins.
+export function filmPlays(st) {
+  let t = 0;
+  return (st.row.parts ?? []).filter((p) => inFilm(p.node) || p.node.told).map((p) => { const at = t; t += p.length; return { id: p.id, name: p.node.name, preview: partPlays(p.node), at, length: p.length }; });
+}
+const ready = (p) => p?.status === 'ready' && !!p.url;
 // Whether a thing in hand is of one version (next.js), by its key.
 export const ofVersion = (key) => /^(hold|kept|lock):/.test(key ?? '');
 // What waits at a version he is on: what it is held on, as it waits or as the version itself says; else
@@ -307,8 +321,11 @@ function commandsOf(st, ch, long) {
     return show([{ id: 'send', keys: ['Return'], label: st.ask.mode === 'version' && agentFor(st, ch).lane ? 'Send' : SEND[st.ask.mode] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Close' }],
       [panelOf(st, ch).exchanges.length > 1 && 'earlier', agents && otherOf(st, ch) && 'to']);
   }
-  // While something plays: to stand still or go on, and to close it; / asks about the place it stands at.
-  if (st.chap.play) return show([{ id: 'play', keys: ['Space'], label: st.chap.play.paused ? 'Play' : 'Pause' }, { id: 'escape', keys: ['Esc'], label: 'Close' }], [ch?.part && askTarget(st, ch) && 'ask']);
+  // While something plays: to stand still or go on, and to close it; / asks about the place it stands at. In the film
+  // the arrows go to the part before and after; where it waits for a part to be made, they are what goes on.
+  const film = st.chap.film ? ['left', 'right'] : [];
+  if (st.chap.play?.waits) return show([{ id: 'right', keys: ['←', '→'], label: 'Parts' }, { id: 'escape', keys: ['Esc'], label: 'Close' }], film);
+  if (st.chap.play) return show([{ id: 'play', keys: ['Space'], label: st.chap.play.paused ? 'Play' : 'Pause' }, { id: 'escape', keys: ['Esc'], label: 'Close' }], [ch?.part && askTarget(st, ch) && 'ask', ...film]);
   const x = nextOf(st.waiting ?? [], { inHand: ch?.thing?.key ?? null, passed: st.chap.passed });
   const next = x && { id: 'next', keys: ['J'], label: nextLabel(x) };
   // At rest nothing is listed but what waits for him; once he goes by the keys, what opens the part he is on.
@@ -340,7 +357,7 @@ function linesIn(top, cls, before) {
 
 // One card (film-card.js), the same element for as long as its part or version is there; its still comes by
 // itself once it is decoded (canvas.js still).
-function cardIn(st, r, size, words, { cls = '', press, about = null }) {
+function cardIn(st, r, size, words, { cls = '', press, about = null, over = null }) {
   const key = `card:${r.key}`;
   let el = st.media.get(key);
   if (!el) {
@@ -350,7 +367,18 @@ function cardIn(st, r, size, words, { cls = '', press, about = null }) {
   }
   const img = r.empty ? null : still(st, r);
   if (!r.empty) shapeOf(st.media.get(`still:${r.key}`));
-  return drawCard(el, { r, size, fold: st.row.fold, cls, words, img, tint: img && known(tints, st, r.it), under: cls.startsWith('version'), press, about, moves: !!st.motion?.opened });
+  return drawCard(el, { r, size, fold: st.row.fold, cls, words, img, over, tint: img && known(tints, st, r.it), under: cls.startsWith('version'), press, about, moves: !!st.motion?.opened });
+}
+// The Play on a whole part's picture, where it has something to play and is not the open one, whose card of what is
+// known has it. Inside the card, which is a button itself, it is no button of its own.
+function playOn(st, on, i, r) {
+  const pv = !r.folded && st.row.open !== i ? partPlays(st.row.parts[i].node) : null;
+  if (!pv) return null;
+  let el = st.media.get(`play:${r.key}`);
+  if (!el) st.media.set(`play:${r.key}`, el = h('span', { class: 'frame-act picture-play' }));
+  el.textContent = st.chap.want === pv.id && !ready(pv) ? 'Plays once it is made' : 'Play';
+  el.onclick = (ev) => { ev.stopPropagation(); on.playPart(i); };
+  return el;
 }
 
 // What stands at the end of a part's strip: what waits there for him, in ink; else how long it plays, where
@@ -385,7 +413,7 @@ function drawFilm(st, on, ch, layer, svg) {
   const row = st.row;
   const { card } = row;
   const cards = row.items.map((r, i) => cardIn(st, r, card, stripOf(st, row.parts[i], r.w - (r.folded ? row.fold.name : 0), row.open === i), {
-    cls: `part${outOf(st, row.parts[i].node) ? ' out' : ''}${row.open === i ? ' open' : ''}${card.strip > 40 && !r.folded ? ' two' : ''}`, press: () => on.part(i), about: row.parts[i].node.name }));
+    cls: `part${outOf(st, row.parts[i].node) ? ' out' : ''}${row.open === i ? ' open' : ''}${card.strip > 40 && !r.folded ? ' two' : ''}`, press: () => on.part(i), about: row.parts[i].node.name, over: playOn(st, on, i, r) }));
   // At the height of the pictures' middle.
   const mid = (r) => r.y + (r.folded ? r.h / 2 : card.strip + card.ph / 2);
   // Each row's pieces together, so that they go down with its cards.
@@ -526,7 +554,7 @@ export function renderChapters(root, st, on) {
   if (box) cards.push(box);
   fill(layer, cards);
   const kept = new Set([...cards, ...olders]);
-  for (const [k, el] of st.media) if (k.startsWith('card:') && !kept.has(el)) { st.media.delete(k); st.media.delete(`pic:${k.slice(5)}`); el.remove(); }
+  for (const [k, el] of st.media) if (k.startsWith('card:') && !kept.has(el)) { st.media.delete(k); st.media.delete(`pic:${k.slice(5)}`); st.media.delete(`play:${k.slice(5)}`); el.remove(); }
   if (under) for (const el of cards.slice(row.items.length)) carried(el, [{ opacity: 0, transform: `translateY(${-MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
   const tops = under?.grid ? under.list.slice(0, SHOWN).map((r) => ({ ...r, x: r.x + under.grid.box.x })) : under?.list ?? [];
   const inTheFilm = !!ch?.part && inFilm(ch.part.node) && ch.version === ch.row;
@@ -550,7 +578,8 @@ export function renderChapters(root, st, on) {
   Object.assign(saysAt.style, { left: `${f2(band.left)}px`, top: `${f2(band.keysTop)}px` });
   const length = st.film ? filmLength(st.film) : 0;
   const about = aboutRows(st, placedIn(st), on);
-  frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : [])], viewsRow(on.over?.() ?? 'film'));
+  const whole = filmPlays(st).some((x) => x.preview) && h('button', { class: 'frame-act', type: 'button', text: 'Play film', onmousedown: (ev) => ev.preventDefault(), onclick: () => on.playFilm() });
+  frameLine(lineAt, band.fr, [filmName(st, about, on), ...(length > 0 ? [h('span', { class: 'frame-count', text: lengthWords(length) })] : []), ...(whole ? [whole] : [])], viewsRow(on.over?.() ?? 'film'));
   st.agentsToday = st.agents?.view()?.today ?? 0;
   const context = facts?.querySelector('.reading-context') ?? null;
   const cmds = st.chap.about && on.films ? on.films.commands() : commandsOf(st, ch, !!context && (st.chap.why || !context.offsetHeight || context.scrollHeight > context.clientHeight + 1));
@@ -592,8 +621,14 @@ function playerOf(top, st, ch, on, r) {
   const { band, card } = st.row;
   const v = ch?.version;
   const own = !!ch?.part && (ch.inRow || v === ch.row);
+  // In the film: where this part stands in it, and the film's own clock.
+  const film = st.chap.film && ch?.part ? filmPlays(st) : null;
+  const k = film ? film.findIndex((x) => x.id === ch.part.id) : -1;
+  const end = k < 0 ? [own && inFilm(ch.part.node) ? 'In the film now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ')
+    : st.chap.play?.waits ? 'Plays once it is made' : `${k + 1} of ${film.length}`;
   return drawPlayer(top, st.chap.play, { box: { x: band.left, y: band.top, w: band.right - band.left - (ch?.thing || ch?.done ? ASIDE + 24 : 0), h: band.keysTop - 16 - band.top }, shape: (r && shapeKnown(st, r.it)) ?? card.pw / card.ph,
-    words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end: [own && inFilm(ch.part.node) ? 'In the film now' : null, v && ch.part && !v.post ? numberOf(v, ch.part.node.name) : null].filter(Boolean).join(', ') },
+    words: { part: ch?.part?.node.name ?? ch?.thing?.place ?? '', does: v && !v.post && ch.part ? calledOf(v, ch.part.node.name, own ? null : againstOf(st, ch, v)).does : v?.label, end },
+    film: k < 0 ? null : { at: film[k].at, long: film.at(-1).at + film.at(-1).length, go: (s) => on.filmAt?.(s) },
     from: r, still: r ? st.media.get(`still:${r.key}`)?.src ?? null : null, press: (id) => on.chapter?.(id) });
 }
 // The part a saying falls in: 'film' for the whole of it.

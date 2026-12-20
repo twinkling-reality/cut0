@@ -17,6 +17,10 @@
 .chapters .card:hover { box-shadow: var(--lift-over); }
 .chapters .card:active { scale: 0.985; }
 .chapters .card:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* Its Play (board.css .picture-play) takes the pointer for itself: the card neither lifts nor gives under it. */
+.chapters .card .picture-play { pointer-events: auto; }
+.chapters .card:has(.picture-play:hover) { box-shadow: var(--lift); }
+.chapters .card:has(.picture-play:active) { scale: none; }
 .chapters .card.held:focus-visible { outline: none; }
 .chapters .card-strip { position: absolute; left: calc(var(--name, 0px) + 10px); right: 10px; top: 0; height: var(--strip); display: flex; align-items: center; gap: var(--gap); }
 .chapters .card-name { flex: 1; min-width: 0; font-weight: var(--name-weight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
