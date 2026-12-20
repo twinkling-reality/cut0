@@ -11,7 +11,7 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf, still } from './canvas.js';
-import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready, playsAsk, shotNow } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready, playsOf, shotNow } from './chapters.js';
 import { shotsRead, shotAt } from './shot-at.js';
 import { clipLabels } from './clips.js';
 import { canChange } from './asking.js';
@@ -801,8 +801,9 @@ function stopChapterPlay() {
 // What plays is read as the Shots page reads it (shot-at.js shotsRead), once when it starts and kept while anything
 // plays: its shots, and where each is in its movie (`at`, where its part starts in the film; `made`, a movie cut0
 // makes on request). The names of their clips are asked for with it.
-function playsShots(ask, node, pv) {
+function playsShots(ask, node, pv, version = null) {
   if (!ask || !node) return null;
+  playsRules(ask, [version?.id, version?.branch].filter((x) => typeof x === 'string' && x));
   if (!st.chap.reads.has(ask)) {
     const reads = st.chap.reads;
     reads.set(ask, null);
@@ -814,6 +815,29 @@ function playsShots(ask, node, pv) {
     });
   }
   return { ask, at: node.in ?? 0, made: !!pv?.ask };
+}
+// His standing rules that the version that plays breaks, and at which of its shots (/api/board/rules, then
+// /api/board/rules/one of each such rule, by the version's id and the shot's number): read with its shots, kept while
+// anything plays, by shot the rules' own words. Never what an agent only suggests.
+function playsRules(ask, ids) {
+  const key = `rules ${ask}`;
+  const reads = st.chap.reads;
+  if (reads.has(key) || !ids.length) return;
+  reads.set(key, null);
+  const q = (more = {}) => new URLSearchParams({ project: st.project, ...more });
+  const words = (r) => (typeof r?.text === 'string' && r.text.trim() ? r.text.replace(/\s+/g, ' ').trim() : null);
+  api.read(`/api/board/rules?${q()}`).then((all) => {
+    const mine = (Array.isArray(all?.rules) ? all.rules : []).filter((r) => typeof r?.id === 'string' && words(r) && (Array.isArray(r.broken) ? r.broken : []).some((b) => ids.includes(b?.version)));
+    return Promise.all(mine.map((r) => api.read(`/api/board/rules/one?${q({ rule: r.id })}`).then((one) => [words(r), Array.isArray(one?.shots) ? one.shots : []], () => [words(r), []])));
+  }).then((found) => {
+    const at = new Map();
+    for (const [text, shots] of found) for (const s of shots) if (ids.includes(s?.version) && Number.isInteger(s.shot) && !at.get(s.shot)?.includes(text)) at.set(s.shot, [...(at.get(s.shot) ?? []), text]);
+    return at;
+  }, () => new Map()).then((at) => {
+    if (reads !== st.chap.reads) return;
+    reads.set(key, at);
+    if (st.chap.play) draw();
+  });
 }
 function labelsOf() {
   if (st.labels?.project !== st.project) st.labels = Object.assign(clipLabels({ api, project: st.project, changed: () => { if (st.chap.play) draw(); } }), { project: st.project });
@@ -861,7 +885,7 @@ function playChapter() {
   const ch = chosenOf(st);
   if (!ch?.playable) return;
   if (st.chap.play) return pauseOrGo();
-  playPreview(ch.preview, ch.key, ch.thing || ch.done || ch.ofHeld ? null : { ask: shotsAsk(st, ch), node: ch.part?.node });
+  playPreview(ch.preview, ch.key, ch.thing || ch.done || ch.ofHeld ? null : { ask: shotsAsk(st, ch), node: ch.part?.node, version: ch.version });
 }
 // What plays, large; one still to be made is asked for, and plays once it is. `of`: its shots read and its part.
 function playPreview(pv, key, of = null) {
@@ -869,7 +893,7 @@ function playPreview(pv, key, of = null) {
   st.chap.want = null;
   const el = movieOf(pv);
   el.addEventListener('ended', () => { if (st.chap.play?.el === el) { stopChapterPlay(); draw(); } });
-  st.chap.play = { key, el, preview: pv.id, paused: false, shots: playsShots(of?.ask, of?.node, pv) };
+  st.chap.play = { key, el, preview: pv.id, paused: false, shots: playsShots(of?.ask, of?.node, pv, of?.version) };
   go(el);
   follow();
   draw();
@@ -880,7 +904,7 @@ on.playPart = (i) => {
   const pv = p && partPlays(p.node);
   if (!pv) return;
   goTo({ chosen: i, open: false, keys: true });
-  playPreview(pv, `part:${p.id}`, { ask: playsAsk(st, p), node: p.node });
+  playPreview(pv, `part:${p.id}`, { ...playsOf(st, p), node: p.node });
 };
 // Play film: the parts in the film's order, each as its card plays it, one after the other in the one player. The next
 // is loaded while one plays. One with nothing to play is passed over and named; those still to be made are asked for at
@@ -921,7 +945,7 @@ function filmTo(k, d, from = 0) {
   el.addEventListener('ended', () => { if (st.chap.play?.el === el) filmTo(filmPlays(st).findIndex((y) => y.id === x.id) + 1, 1); });
   if (from > 0) el.currentTime = from;
   const part = st.row.parts.find((p) => p.id === x.id);
-  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false, shots: part ? playsShots(playsAsk(st, part), part.node, x.preview) : null };
+  st.chap.play = { key: `part:${x.id}`, el, preview: x.preview.id, paused: false, shots: part ? playsShots(playsOf(st, part).ask, part.node, x.preview, playsOf(st, part).version) : null };
   go(el);
   follow();
   draw();

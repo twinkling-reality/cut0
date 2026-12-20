@@ -4,7 +4,8 @@
 // which the agent names a method for. While Ferry plays from its card the place beside the player says the shot on
 // screen and goes to the next after its cut, only with the rows the shot has; the player takes the room for it as it
 // does for a question; Shots beside Pause opens the Shots page at that shot. Nothing of it at rest, and a question in
-// hand keeps its place. Play film carries the place across the switch to the next part. Skipped with a reason when Chrome is not installed, or with CUT0_TEST_CHROME=0.
+// hand keeps its place. A standing rule of his that a shot breaks says so in its own words, in the fault colour; what is
+// only suggested never does. Play film carries the place across the switch to the next part. Skipped with a reason when Chrome is not installed, or with CUT0_TEST_CHROME=0.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +20,7 @@ import { cardsFilm, painted } from './film-cards-made.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 
 const MATCH = { concept: 'match-cut', label: 'Match cut', line: 'The rail lines up with the horizon of the shot before.' };
-function film({ question = false } = {}) {
+function film({ question = false, rules = false } = {}) {
   const f = cardsFilm({ n: 6, counts: [1, 1, 1, 1, 1, 1], plays: true });
   const parts = f.story.film.children;
   for (const p of parts) p.preview.url = `/media/fixture/clip.mp4?part=${p.id}`;
@@ -37,7 +38,17 @@ function film({ question = false } = {}) {
   const asked = [];
   const of = (q, id) => q.get('part') === id || (q.get('version') ?? '').startsWith(`${id}-`);
   f.answers['/api/board/shots'] = (q) => { if (!q.get('without')) asked.push(Object.fromEntries(q)); return of(q, 'p2') ? ferry : of(q, 'p1') ? dawn : { project: 'film', shots: [] }; };
-  return { ...f, asked };
+  // His rules: one Ferry's second shot breaks (and a shot of another version), one nothing breaks, one only suggested.
+  const ruled = [];
+  if (rules) {
+    const in2 = parts[1].choices[0].options[0].id;
+    f.answers['/api/board/rules'] = { project: 'film', rules: [
+      { id: 'r1', text: 'No shot shorter than two seconds', reach: { level: 'work' }, broken: [{ version: in2, label: 'Ferry v1', part: 'p2', in_film: true, breaks: 1, shots: 1 }] },
+      { id: 'r2', text: 'Hold on a face before a cut', reach: { level: 'work' }, broken: [] },
+    ], suggested: [{ id: 's1', text: 'Cut on the beat of the song', reach: { level: 'work' } }], broken_in_film: [] };
+    f.answers['/api/board/rules/one'] = (q) => { ruled.push(q.get('rule')); return q.get('rule') === 'r1' ? { project: 'film', shots: [{ version: in2, label: 'Ferry v1', part: 'p2', in_film: true, shot: 2 }, { version: 'p5-v1', shot: 1 }] } : { project: 'film', shots: [] }; };
+  }
+  return { ...f, asked, ruled };
 }
 const SEEN = `const now = document.querySelector('.film-now'); const pl = document.querySelector('.film-player'); const v = pl?.querySelector('video'); const r = (e) => e && e.getBoundingClientRect();
   return { now: now && getComputedStyle(now).display !== 'none' ? { head: now.querySelector('.facts-name')?.textContent ?? null, small: now.querySelector('.facts-small')?.textContent ?? null,
@@ -111,6 +122,23 @@ test('beside the playing part, the shot on screen now', { skip, timeout: 300000 
         await p.key('Return', 300);
         const s = await p.wait(`const s = (() => { ${SEEN} })(); return s.shots?.sub && s;`, 8000);
         assert.deepEqual(s.shots, { what: 'Gulls over the wake', sub: '2 of 3' });
+      } finally { await p.close(); await d.close(); }
+    });
+
+    await t.test('a standing rule of his the shot breaks, in its own words in the fault colour; never a suggestion', async () => {
+      const f = film({ rules: true });
+      const d = await serveReal(f.story, { answers: f.answers, clip: movie });
+      const p = await page(d, f);
+      try {
+        await p.press('.card[data-key="part:p2"] .picture-play', 200);
+        let s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.small?.startsWith('Shot 1') && s;`);
+        assert.deepEqual(s.now.rows.map((r) => r[0]), ['technique', 'why'], 'the first shot breaks none');
+        s = await p.wait(`const s = (() => { ${SEEN} })(); return s.now?.small?.startsWith('Shot 2') && s.now.rows.length && s;`, 8000);
+        assert.deepEqual(s.now.rows, [['breaks', 'Breaks', 'No shot shorter than two seconds', null]], 'the second breaks the rule, in its own words');
+        const [colour, fault] = await p.ev("return [getComputedStyle(document.querySelector('.film-now [data-row=breaks] dd .fault')).color, getComputedStyle(document.documentElement).getPropertyValue('--fault').trim()];");
+        assert.equal(fault, '#c2410c');
+        assert.equal(colour, 'rgb(194, 65, 12)', 'in the fault colour');
+        assert.deepEqual(f.ruled, ['r1'], 'only the standing rule that version breaks is read, once; never the suggestion');
       } finally { await p.close(); await d.close(); }
     });
 

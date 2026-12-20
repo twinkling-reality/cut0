@@ -235,8 +235,8 @@ export function filmPlays(st) {
   return (st.row.parts ?? []).filter((p) => inFilm(p.node) || p.node.told).map((p) => { const at = t; t += p.length; return { id: p.id, name: p.node.name, preview: partPlays(p.node), at, length: p.length }; });
 }
 export const ready = (p) => p?.status === 'ready' && !!p.url;
-// The shots read of what a part's card plays (shotsAsk), as the Shots page asks it: the version in the film, else its newest.
-export const playsAsk = (st, part) => { const { row, list } = versionsOf(part.node); return shotsAsk(st, { version: row ?? list[0] ?? null, part }); };
+// The version a part's card plays, the one in the film else its newest, and its shots read (shotsAsk) as the Shots page asks it.
+export const playsOf = (st, part) => { const { row, list } = versionsOf(part.node); const version = row ?? list[0] ?? null; return { version, ask: shotsAsk(st, { version, part }) }; };
 // While something plays: its shots read (app.js st.chap.play.shots, shot-at.js shotsRead), null while it is read,
 // false where it could not be, undefined where nothing of it is asked.
 const playRead = (st) => (st.chap.play?.shots ? st.chap.reads.get(st.chap.play.shots.ask) : undefined);
@@ -643,11 +643,12 @@ function olderBox(layer, { box, high }, cards) {
 }
 // The shot on screen as the Shots page reads it (shots.js wordsOf): what it is as the heading, else its clip's name,
 // else its number; which of how many and where it starts in what plays; then its rows, each only where the shot has
-// it: its techniques, why it is there, the rules of his it breaks.
+// it: its techniques, why it is there, each standing rule of his it breaks, in the rule's own words (app.js playsRules).
 function nowOf(st, { read, i, s, at }) {
   const name = said(s.what) ?? (typeof s.clip === 'string' ? plain(st.labels?.get(s.clip)) : null) ?? `Shot ${i + 1}`;
   const why = toldOf(s.why) ?? (keptBack(s.why) ? [{ text: KEPT_BACK, pale: true }] : null);
-  const rows = [...techniquesOf(read, s), ['Why', why, 'why'], ...(st.chap.breaks?.(s) ?? [])].filter(([, v]) => v?.length);
+  const broke = st.chap.reads.get(`rules ${st.chap.play.shots.ask}`)?.get(s.index) ?? [];
+  const rows = [...techniquesOf(read, s), ['Why', why, 'why'], ...broke.map((text) => ['Breaks', [{ text, fault: true }], 'breaks'])].filter(([, v]) => v?.length);
   const piece = (x) => (typeof x === 'string' ? x : h(x.name ? 'b' : 'span', { class: x.name ? 'named' : x.fault ? 'fault' : 'pale', text: x.text }));
   return [
     h('header', { class: 'facts-head' }, h('p', { class: 'facts-name', text: name }), h('p', { class: 'facts-small', text: [`Shot ${i + 1} of ${read.total}`, at ? stamp(at[0], read.fine) : null].filter(Boolean).join(', ') })),
