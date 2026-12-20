@@ -1,3 +1,4 @@
+// A version's state (state, built_s, row, held), not-built parts and versions, live
 // version_state updates via owner op and agent propose (HTTP + MCP), owner authority locks,
 // scene scope, class P withholding, old-DB upgrade, and deterministic log replay.
 import { test } from 'node:test';

@@ -1,3 +1,4 @@
+// The read that explains a film (/api/board/explain, /api/board/explain/clip,
 // cut0://explain/<project>[/<version>]), strict provenance, blind audition reason_status
 // (stated | hidden | missing), craft method definitions, changed_since_last diff, on-demand clip
 // detail, additive premise/methods/references/answers_notes writes, and privacy/bound isolation.

@@ -1,5 +1,5 @@
 // Copy a Final Cut library bundle's database and plist files into a scratch folder, read only.
-// As the Python reader's copy_library, with a stronger torn-copy check.
+// A bundle that changes while it is copied is found out and copied again, or flagged.
 //
 // Rules:
 // - Copies only .flexolibrary, .fcpevent and .plist files, each at most 64 MB.

@@ -1,3 +1,4 @@
+// Music structure (music.phrase, music.ending, music.entry) in Swift + ingest +
 // hold clipping, and local on-demand lyric alignment (POST /api/board/lyrics) with a direct
 // forensic audit proving raw lyric text NEVER lands in cut0.db, WAL, FTS, calls, or logs.
 import test from 'node:test';
@@ -234,6 +235,7 @@ test('Zero-log local lyric alignment: aligns speech & music phrases, enforces ho
       assert.equal(overlapsHold, false, `lyric slot ${ln.from_s}-${ln.to_s} overlapped hold [10, 14]`);
     }
 
+    // Found by the one read of facts (both board and agent door).
     const factBoard = await boardGet(d, `/api/board/facts?project=mv&asset=${idSong1}&kind=lyric_line`);
     assert.equal(factBoard.status, 200, factBoard.text);
     assert.ok(factBoard.json.facts.length >= 2);

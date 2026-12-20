@@ -1,3 +1,4 @@
+// Atomic multi-event hash-chain commits (appendEvents), non-chain live_progress
 // state on jobs and batch_tasks surviving restarts and rebuildViews(), concurrency stress tests,
 // throttled SSE broadcast on /api/board/events, and progress summaries on /api/status and /api/board/batches.
 import { test } from 'node:test';

@@ -1,0 +1,1988 @@
+{
+  "project": "film",
+  "film": {
+    "id": "film",
+    "key": "film",
+    "name": "Film",
+    "parent": null,
+    "depth": 0,
+    "film_in_s": 0,
+    "film_out_s": 184.4,
+    "duration_s": 184.4,
+    "plays": {
+      "from": "scenes"
+    },
+    "cut": null,
+    "choices": [],
+    "threads": [],
+    "working": [],
+    "suggested": [],
+    "children": [
+      {
+        "id": "sc2",
+        "key": "opening",
+        "name": "Opening",
+        "parent": "film",
+        "depth": 1,
+        "film_in_s": 0,
+        "film_out_s": 28.6,
+        "duration_s": 28.6,
+        "plays": {
+          "from": "scenes"
+        },
+        "cut": null,
+        "choices": [],
+        "threads": [],
+        "working": [],
+        "suggested": [],
+        "children": [
+          {
+            "id": "sc5",
+            "key": "the-oven",
+            "name": "The oven",
+            "parent": "sc2",
+            "depth": 2,
+            "film_in_s": 0,
+            "film_out_s": 7.4,
+            "duration_s": 7.4,
+            "plays": {
+              "from": "scenes"
+            },
+            "cut": null,
+            "choices": [
+              {
+                "id": "versions:sc5",
+                "kind": "versions",
+                "question": null,
+                "context": null,
+                "status": "open",
+                "ruling": null,
+                "options": [
+                  {
+                    "id": "b-ov-1",
+                    "label": "b-ov-1",
+                    "by": {
+                      "owner": true
+                    },
+                    "branch": null,
+                    "parent": null,
+                    "side": {
+                      "branch": "b-ov-1"
+                    },
+                    "duration_s": 7.4,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-ov-1"
+                        }
+                      },
+                      "id": "pv-c1",
+                      "status": "ready",
+                      "url": "/media/fixture/c1.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-ov-2",
+                    "label": "Cuts the flour short so the dough starts sooner",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-ov-2",
+                    "parent": "b-ov-1",
+                    "side": {
+                      "branch": "b-ov-2"
+                    },
+                    "duration_s": 6.8,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-ov-2"
+                        }
+                      },
+                      "id": "pv-c2",
+                      "status": "ready",
+                      "url": "/media/fixture/c2.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-ov-3",
+                    "label": "Starts on the dough, no flour at all",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-ov-3",
+                    "parent": "b-ov-2",
+                    "side": {
+                      "branch": "b-ov-3"
+                    },
+                    "duration_s": 6,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-ov-3"
+                        }
+                      },
+                      "id": "pv-c3",
+                      "status": "ready",
+                      "url": "/media/fixture/c3.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  }
+                ],
+                "compare": null
+              }
+            ],
+            "threads": [
+              "th8"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [
+              {
+                "id": "sc11",
+                "key": "flour",
+                "name": "Flour",
+                "parent": "sc5",
+                "depth": 3,
+                "film_in_s": 0,
+                "film_out_s": 2.4,
+                "duration_s": 2.4,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a0f3c9e21b7d4a10",
+                      "run": "r3",
+                      "in_s": 0,
+                      "out_s": 2.4,
+                      "in": {
+                        "item": "i0",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i2400",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 2.4,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c1",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c1",
+                  "status": "ready",
+                  "url": "/media/fixture/c1.mp4"
+                }
+              },
+              {
+                "id": "sc11-2",
+                "key": "the-dough",
+                "name": "The dough",
+                "parent": "sc5",
+                "depth": 3,
+                "film_in_s": 2.4,
+                "film_out_s": 5.6,
+                "duration_s": 3.2,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a0f3c9e21b7d4a10",
+                      "run": "r3",
+                      "in_s": 2.4,
+                      "out_s": 5.6,
+                      "in": {
+                        "item": "i2400",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i5600",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 3.2,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c1",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c1",
+                  "status": "ready",
+                  "url": "/media/fixture/c1.mp4"
+                }
+              },
+              {
+                "id": "sc11-3",
+                "key": "oven-door",
+                "name": "Oven door",
+                "parent": "sc5",
+                "depth": 3,
+                "film_in_s": 5.6,
+                "film_out_s": 7.4,
+                "duration_s": 1.8,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a0f3c9e21b7d4a10",
+                      "run": "r3",
+                      "in_s": 5.6,
+                      "out_s": 7.4,
+                      "in": {
+                        "item": "i5600",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i7400",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 1.8,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c1",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c1",
+                  "status": "ready",
+                  "url": "/media/fixture/c1.mp4"
+                }
+              }
+            ],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c1",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c1",
+              "status": "ready",
+              "url": "/media/fixture/c1.mp4"
+            }
+          },
+          {
+            "id": "sc6",
+            "key": "the-square",
+            "name": "The square",
+            "parent": "sc2",
+            "depth": 2,
+            "film_in_s": 7.4,
+            "film_out_s": 12.6,
+            "duration_s": 5.2,
+            "plays": {
+              "from": "pick",
+              "version": {
+                "branch": "b-sq-1"
+              },
+              "ruling": "k40"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a0f3c9e21b7d4a10",
+                  "run": "r3",
+                  "in_s": 7.4,
+                  "out_s": 12.6,
+                  "in": {
+                    "item": "i7400",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i12600",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 5.2,
+              "made": "split"
+            },
+            "choices": [
+              {
+                "id": "versions:sc6",
+                "kind": "versions",
+                "question": null,
+                "context": null,
+                "status": "picked",
+                "ruling": "k40",
+                "options": [
+                  {
+                    "id": "b-sq-1",
+                    "label": "b-sq-1",
+                    "by": {
+                      "owner": true
+                    },
+                    "branch": null,
+                    "parent": null,
+                    "side": {
+                      "branch": "b-sq-1"
+                    },
+                    "duration_s": 5.2,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-sq-1"
+                        }
+                      },
+                      "id": "pv-c4",
+                      "status": "ready",
+                      "url": "/media/fixture/c4.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "picked"
+                  },
+                  {
+                    "id": "b-sq-2",
+                    "label": "The song swells as the square comes in",
+                    "by": {
+                      "lane": "lane-music",
+                      "role": "music",
+                      "name": "Music",
+                      "mark": {
+                        "shape": 5,
+                        "colour": 3
+                      }
+                    },
+                    "branch": "b-sq-2",
+                    "parent": "b-sq-1",
+                    "side": {
+                      "branch": "b-sq-2"
+                    },
+                    "duration_s": 5.2,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-sq-2"
+                        }
+                      },
+                      "id": "pv-c5",
+                      "status": "ready",
+                      "url": "/media/fixture/c5.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "not picked"
+                  }
+                ],
+                "compare": null
+              }
+            ],
+            "threads": [
+              "th8"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c4",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c4",
+              "status": "ready",
+              "url": "/media/fixture/c4.mp4"
+            }
+          },
+          {
+            "id": "sc7",
+            "key": "three-bakers",
+            "name": "Three bakers",
+            "parent": "sc2",
+            "depth": 2,
+            "film_in_s": 12.6,
+            "film_out_s": 22.4,
+            "duration_s": 9.8,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a0f3c9e21b7d4a10",
+                  "run": "r3",
+                  "in_s": 12.6,
+                  "out_s": 22.4,
+                  "in": {
+                    "item": "i12600",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i22400",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 9.8,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [
+              "th8"
+            ],
+            "working": [],
+            "suggested": [
+              {
+                "at_s": 4.6,
+                "film_s": 17.2,
+                "basis": [
+                  "marker"
+                ],
+                "op": {
+                  "op": "scene",
+                  "project": "film",
+                  "action": "split",
+                  "scene": "sc7",
+                  "at_s": 4.6
+                }
+              }
+            ],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c6",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c6",
+              "status": "ready",
+              "url": "/media/fixture/c6.mp4"
+            }
+          },
+          {
+            "id": "sc7-2",
+            "key": "title",
+            "name": "Title",
+            "parent": "sc2",
+            "depth": 2,
+            "film_in_s": 22.4,
+            "film_out_s": 22.4,
+            "duration_s": 0,
+            "plays": {
+              "from": "nothing"
+            },
+            "cut": {
+              "pieces": [],
+              "duration_s": 0,
+              "made": "empty"
+            },
+            "choices": [],
+            "threads": [
+              "th8"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": null
+          },
+          {
+            "id": "sc7-3",
+            "key": "the-walk-with-the-handcart-all-the-way-up-to-the-square",
+            "name": "The walk with the handcart, all the way up to the square",
+            "parent": "sc2",
+            "depth": 2,
+            "film_in_s": 22.4,
+            "film_out_s": 28.6,
+            "duration_s": 6.2,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a0f3c9e21b7d4a10",
+                  "run": "r3",
+                  "in_s": 22.4,
+                  "out_s": 28.6,
+                  "in": {
+                    "item": "i22400",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i28600",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 6.2,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [
+              "th8"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c3",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c3",
+              "status": "ready",
+              "url": "/media/fixture/c3.mp4"
+            }
+          }
+        ],
+        "notes": [],
+        "preview": {
+          "request": {
+            "project": "film",
+            "recipe": "range",
+            "of": {
+              "asset": "a00000000000000c1",
+              "in": "0",
+              "out": "8"
+            }
+          },
+          "id": "pv-c1",
+          "status": "ready",
+          "url": "/media/fixture/c1.mp4"
+        }
+      },
+      {
+        "id": "sc3",
+        "key": "middle",
+        "name": "Middle",
+        "parent": "film",
+        "depth": 1,
+        "film_in_s": 28.6,
+        "film_out_s": 143.2,
+        "duration_s": 114.6,
+        "plays": {
+          "from": "scenes"
+        },
+        "cut": null,
+        "choices": [
+          {
+            "id": "versions:sc3",
+            "kind": "versions",
+            "question": null,
+            "context": null,
+            "status": "open",
+            "ruling": null,
+            "options": [
+              {
+                "id": "b-mid-1",
+                "label": "b-mid-1",
+                "by": {
+                  "owner": true
+                },
+                "branch": null,
+                "parent": null,
+                "side": {
+                  "branch": "b-mid-1"
+                },
+                "duration_s": 114.6,
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "branch": "b-mid-1"
+                    }
+                  },
+                  "id": "pv-c3",
+                  "status": "ready",
+                  "url": "/media/fixture/c3.mp4"
+                },
+                "reasons": {
+                  "withheld": "hidden until you pick"
+                },
+                "status": "open"
+              },
+              {
+                "id": "b-mid-2",
+                "label": "A tighter middle, twelve seconds shorter",
+                "by": {
+                  "lane": "lane-pacing",
+                  "role": "pacing",
+                  "name": "Pacing",
+                  "mark": {
+                    "shape": 2,
+                    "colour": 1
+                  }
+                },
+                "branch": "b-mid-2",
+                "parent": "b-mid-1",
+                "side": {
+                  "branch": "b-mid-2"
+                },
+                "duration_s": 102.6,
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "branch": "b-mid-2"
+                    }
+                  },
+                  "id": "pv-c1",
+                  "status": "ready",
+                  "url": "/media/fixture/c1.mp4"
+                },
+                "reasons": {
+                  "withheld": "hidden until you pick"
+                },
+                "status": "open"
+              }
+            ],
+            "compare": null
+          }
+        ],
+        "threads": [
+          "th10"
+        ],
+        "working": [],
+        "suggested": [],
+        "children": [
+          {
+            "id": "sc12",
+            "key": "setting-up",
+            "name": "Setting up",
+            "parent": "sc3",
+            "depth": 2,
+            "film_in_s": 28.6,
+            "film_out_s": 55.4,
+            "duration_s": 26.8,
+            "plays": {
+              "from": "scenes"
+            },
+            "cut": null,
+            "choices": [
+              {
+                "id": "versions:sc12",
+                "kind": "versions",
+                "question": null,
+                "context": null,
+                "status": "open",
+                "ruling": null,
+                "options": [
+                  {
+                    "id": "b-set-1",
+                    "label": "b-set-1",
+                    "by": {
+                      "owner": true
+                    },
+                    "branch": null,
+                    "parent": null,
+                    "side": {
+                      "branch": "b-set-1"
+                    },
+                    "duration_s": 26.8,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-set-1"
+                        }
+                      },
+                      "id": "pv-c4",
+                      "status": "ready",
+                      "url": "/media/fixture/c4.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-set-2",
+                    "label": "A quicker set-up: off the cart and straight to the stall",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-set-2",
+                    "parent": "b-set-1",
+                    "side": {
+                      "branch": "b-set-2"
+                    },
+                    "duration_s": 23.6,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-set-2"
+                        }
+                      },
+                      "id": "pv-c5",
+                      "status": "ready",
+                      "url": "/media/fixture/c5.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-set-3",
+                    "label": "A slow set-up that ends on the full stall",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-set-3",
+                    "parent": "b-set-1",
+                    "side": {
+                      "branch": "b-set-3"
+                    },
+                    "duration_s": 20.4,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-set-3"
+                        }
+                      },
+                      "id": "pv-c6",
+                      "status": "ready",
+                      "url": "/media/fixture/c6.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-set-4",
+                    "label": "Cut to the song: every change on a downbeat",
+                    "by": {
+                      "lane": "lane-music",
+                      "role": "music",
+                      "name": "Music",
+                      "mark": {
+                        "shape": 5,
+                        "colour": 3
+                      }
+                    },
+                    "branch": "b-set-4",
+                    "parent": "b-set-2",
+                    "side": {
+                      "branch": "b-set-4"
+                    },
+                    "duration_s": 23.6,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-set-4"
+                        }
+                      },
+                      "id": "pv-c1",
+                      "status": "ready",
+                      "url": "/media/fixture/c1.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  }
+                ],
+                "compare": null
+              }
+            ],
+            "threads": [
+              "th9",
+              "th10"
+            ],
+            "working": [
+              {
+                "lane": "lane-pacing",
+                "by": {
+                  "lane": "lane-pacing",
+                  "role": "pacing",
+                  "name": "Pacing",
+                  "mark": {
+                    "shape": 2,
+                    "colour": 1
+                  }
+                },
+                "scene": "sc12",
+                "thread": null,
+                "run": null,
+                "since": "2025-06-11T07:40:00Z"
+              }
+            ],
+            "suggested": [],
+            "children": [
+              {
+                "id": "sc14",
+                "key": "cart",
+                "name": "Cart",
+                "parent": "sc12",
+                "depth": 3,
+                "film_in_s": 28.6,
+                "film_out_s": 35.2,
+                "duration_s": 6.6,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a1c4d8e09f2b3c55",
+                      "run": "r3",
+                      "in_s": 0,
+                      "out_s": 6.6,
+                      "in": {
+                        "item": "i0",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i6600",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 6.6,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c4",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c4",
+                  "status": "ready",
+                  "url": "/media/fixture/c4.mp4"
+                }
+              },
+              {
+                "id": "sc14-2",
+                "key": "baskets",
+                "name": "Baskets",
+                "parent": "sc12",
+                "depth": 3,
+                "film_in_s": 35.2,
+                "film_out_s": 48,
+                "duration_s": 12.8,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a1c4d8e09f2b3c55",
+                      "run": "r3",
+                      "in_s": 6.6,
+                      "out_s": 19.4,
+                      "in": {
+                        "item": "i6600",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i19400",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 12.8,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c5",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c5",
+                  "status": "pending"
+                }
+              },
+              {
+                "id": "sc14-3",
+                "key": "stall",
+                "name": "Stall",
+                "parent": "sc12",
+                "depth": 3,
+                "film_in_s": 48,
+                "film_out_s": 55.4,
+                "duration_s": 7.4,
+                "plays": {
+                  "from": "cut"
+                },
+                "cut": {
+                  "pieces": [
+                    {
+                      "kind": "final-cut",
+                      "sequence": "a1c4d8e09f2b3c55",
+                      "run": "r3",
+                      "in_s": 19.4,
+                      "out_s": 26.8,
+                      "in": {
+                        "item": "i19400",
+                        "offset_s": 0
+                      },
+                      "out": {
+                        "item": "i26800",
+                        "offset_s": 0
+                      }
+                    }
+                  ],
+                  "duration_s": 7.4,
+                  "made": "split"
+                },
+                "choices": [],
+                "threads": [],
+                "working": [],
+                "suggested": [],
+                "children": [],
+                "notes": [],
+                "preview": {
+                  "request": {
+                    "project": "film",
+                    "recipe": "range",
+                    "of": {
+                      "asset": "a00000000000000c6",
+                      "in": "0",
+                      "out": "8"
+                    }
+                  },
+                  "id": "pv-c6",
+                  "status": "ready",
+                  "url": "/media/fixture/c6.mp4"
+                }
+              }
+            ],
+            "notes": [
+              {
+                "id": "k31",
+                "text": "Keep the slow walk in. It is the first time we see the square.",
+                "time": "2025-06-10T21:10:00Z",
+                "by": {
+                  "owner": true
+                }
+              }
+            ],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c4",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c4",
+              "status": "ready",
+              "url": "/media/fixture/c4.mp4"
+            }
+          },
+          {
+            "id": "sc12-2",
+            "key": "first-customers",
+            "name": "First customers",
+            "parent": "sc3",
+            "depth": 2,
+            "film_in_s": 55.4,
+            "film_out_s": 95.2,
+            "duration_s": 39.8,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a1c4d8e09f2b3c55",
+                  "run": "r3",
+                  "in_s": 26.8,
+                  "out_s": 66.6,
+                  "in": {
+                    "item": "i26800",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i66600",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 39.8,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [
+              "th9",
+              "th10"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c5",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c5",
+              "status": "ready",
+              "url": "/media/fixture/c5.mp4"
+            }
+          },
+          {
+            "id": "sc12-3",
+            "key": "the-lull",
+            "name": "The lull",
+            "parent": "sc3",
+            "depth": 2,
+            "film_in_s": 95.2,
+            "film_out_s": 112.4,
+            "duration_s": 17.2,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a1c4d8e09f2b3c55",
+                  "run": "r3",
+                  "in_s": 66.6,
+                  "out_s": 83.8,
+                  "in": {
+                    "item": "i66600",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i83800",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 17.2,
+              "made": "split"
+            },
+            "choices": [
+              {
+                "id": "versions:sc12-3",
+                "kind": "versions",
+                "question": null,
+                "context": null,
+                "status": "open",
+                "ruling": null,
+                "options": [
+                  {
+                    "id": "b-lull-1",
+                    "label": "b-lull-1",
+                    "by": {
+                      "owner": true
+                    },
+                    "branch": null,
+                    "parent": null,
+                    "side": {
+                      "branch": "b-lull-1"
+                    },
+                    "duration_s": 17.2,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-lull-1"
+                        }
+                      },
+                      "id": "pv-c2",
+                      "status": "ready",
+                      "url": "/media/fixture/c2.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-lull-2",
+                    "label": "Shorter, so the middle keeps moving",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-lull-2",
+                    "parent": "b-lull-1",
+                    "side": {
+                      "branch": "b-lull-2"
+                    },
+                    "duration_s": 14.8,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-lull-2"
+                        }
+                      },
+                      "id": "pv-b-lull-2",
+                      "status": "not made"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-lull-3",
+                    "label": "Held on the quiet, the song drops out",
+                    "by": {
+                      "lane": "lane-music",
+                      "role": "music",
+                      "name": "Music",
+                      "mark": {
+                        "shape": 5,
+                        "colour": 3
+                      }
+                    },
+                    "branch": "b-lull-3",
+                    "parent": "b-lull-1",
+                    "side": {
+                      "branch": "b-lull-3"
+                    },
+                    "duration_s": 15.6,
+                    "preview": null,
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  }
+                ],
+                "compare": null
+              }
+            ],
+            "threads": [
+              "th10"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c2",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c2",
+              "status": "ready",
+              "url": "/media/fixture/c2.mp4"
+            }
+          },
+          {
+            "id": "sc12-4",
+            "key": "rush-hour",
+            "name": "Rush hour",
+            "parent": "sc3",
+            "depth": 2,
+            "film_in_s": 112.4,
+            "film_out_s": 135,
+            "duration_s": 22.6,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a1c4d8e09f2b3c55",
+                  "run": "r3",
+                  "in_s": 83.8,
+                  "out_s": 106.4,
+                  "in": {
+                    "item": "i83800",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i106400",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 22.6,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [
+              "th8",
+              "th10"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c6",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c6",
+              "status": "ready",
+              "url": "/media/fixture/c6.mp4"
+            }
+          },
+          {
+            "id": "sc12-5",
+            "key": "sweeping-up",
+            "name": "Sweeping up",
+            "parent": "sc3",
+            "depth": 2,
+            "film_in_s": 135,
+            "film_out_s": 143.2,
+            "duration_s": 8.2,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a1c4d8e09f2b3c55",
+                  "run": "r3",
+                  "in_s": 106.4,
+                  "out_s": 114.6,
+                  "in": {
+                    "item": "i106400",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i114600",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 8.2,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [
+              "th8",
+              "th10"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c1",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c1",
+              "status": "ready",
+              "url": "/media/fixture/c1.mp4"
+            }
+          }
+        ],
+        "notes": [],
+        "preview": {
+          "request": {
+            "project": "film",
+            "recipe": "range",
+            "of": {
+              "asset": "a00000000000000c3",
+              "in": "0",
+              "out": "8"
+            }
+          },
+          "id": "pv-c3",
+          "status": "ready",
+          "url": "/media/fixture/c3.mp4"
+        }
+      },
+      {
+        "id": "sc4",
+        "key": "ending",
+        "name": "Ending",
+        "parent": "film",
+        "depth": 1,
+        "film_in_s": 143.2,
+        "film_out_s": 184.4,
+        "duration_s": 41.2,
+        "plays": {
+          "from": "scenes"
+        },
+        "cut": null,
+        "choices": [],
+        "threads": [],
+        "working": [],
+        "suggested": [],
+        "children": [
+          {
+            "id": "sc15",
+            "key": "the-last-loaf",
+            "name": "The last loaf",
+            "parent": "sc4",
+            "depth": 2,
+            "film_in_s": 143.2,
+            "film_out_s": 164.6,
+            "duration_s": 21.4,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a27e6b1d0c9f8a33",
+                  "run": "r3",
+                  "in_s": 0,
+                  "out_s": 21.4,
+                  "in": {
+                    "item": "i0",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i21400",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 21.4,
+              "made": "split"
+            },
+            "choices": [
+              {
+                "id": "versions:sc15",
+                "kind": "versions",
+                "question": null,
+                "context": null,
+                "status": "open",
+                "ruling": null,
+                "options": [
+                  {
+                    "id": "b-loaf-1",
+                    "label": "b-loaf-1",
+                    "by": {
+                      "owner": true
+                    },
+                    "branch": null,
+                    "parent": null,
+                    "side": {
+                      "branch": "b-loaf-1"
+                    },
+                    "duration_s": 21.4,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-loaf-1"
+                        }
+                      },
+                      "id": "pv-c5",
+                      "status": "ready",
+                      "url": "/media/fixture/c5.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-loaf-2",
+                    "label": "The last loaf heard before it is seen",
+                    "by": {
+                      "lane": "lane-music",
+                      "role": "music",
+                      "name": "Music",
+                      "mark": {
+                        "shape": 5,
+                        "colour": 3
+                      }
+                    },
+                    "branch": "b-loaf-2",
+                    "parent": "b-loaf-1",
+                    "side": {
+                      "branch": "b-loaf-2"
+                    },
+                    "duration_s": 21.4,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-loaf-2"
+                        }
+                      },
+                      "id": "pv-c6",
+                      "status": "ready",
+                      "url": "/media/fixture/c6.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  },
+                  {
+                    "id": "b-loaf-3",
+                    "label": "A longer last loaf, held on the hands",
+                    "by": {
+                      "lane": "lane-pacing",
+                      "role": "pacing",
+                      "name": "Pacing",
+                      "mark": {
+                        "shape": 2,
+                        "colour": 1
+                      }
+                    },
+                    "branch": "b-loaf-3",
+                    "parent": "b-loaf-1",
+                    "side": {
+                      "branch": "b-loaf-3"
+                    },
+                    "duration_s": 21.4,
+                    "preview": {
+                      "request": {
+                        "project": "film",
+                        "recipe": "range",
+                        "of": {
+                          "branch": "b-loaf-2"
+                        }
+                      },
+                      "id": "pv-c6-x",
+                      "status": "ready",
+                      "url": "/media/fixture/c6.mp4"
+                    },
+                    "reasons": {
+                      "withheld": "hidden until you pick"
+                    },
+                    "status": "open"
+                  }
+                ],
+                "compare": null
+              }
+            ],
+            "threads": [
+              "th9"
+            ],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c5",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c5",
+              "status": "ready",
+              "url": "/media/fixture/c5.mp4"
+            }
+          },
+          {
+            "id": "sc15-2",
+            "key": "the-square-at-night",
+            "name": "The square at night",
+            "parent": "sc4",
+            "depth": 2,
+            "film_in_s": 164.6,
+            "film_out_s": 172.4,
+            "duration_s": 7.8,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a27e6b1d0c9f8a33",
+                  "run": "r3",
+                  "in_s": 21.4,
+                  "out_s": 29.2,
+                  "in": {
+                    "item": "i21400",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i29200",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 7.8,
+              "made": "split"
+            },
+            "choices": [],
+            "threads": [],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c3",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c3",
+              "status": "ready",
+              "url": "/media/fixture/c3.mp4"
+            }
+          },
+          {
+            "id": "sc15-3",
+            "key": "credits",
+            "name": "Credits",
+            "parent": "sc4",
+            "depth": 2,
+            "film_in_s": 172.4,
+            "film_out_s": 184.4,
+            "duration_s": 12,
+            "plays": {
+              "from": "cut"
+            },
+            "cut": {
+              "pieces": [
+                {
+                  "kind": "final-cut",
+                  "sequence": "a27e6b1d0c9f8a33",
+                  "run": "r3",
+                  "in_s": 29.2,
+                  "out_s": 41.2,
+                  "in": {
+                    "item": "i29200",
+                    "offset_s": 0
+                  },
+                  "out": {
+                    "item": "i41200",
+                    "offset_s": 0
+                  }
+                }
+              ],
+              "duration_s": 12,
+              "made": "final-cut"
+            },
+            "choices": [],
+            "threads": [],
+            "working": [],
+            "suggested": [],
+            "children": [],
+            "notes": [],
+            "preview": {
+              "request": {
+                "project": "film",
+                "recipe": "range",
+                "of": {
+                  "asset": "a00000000000000c2",
+                  "in": "0",
+                  "out": "8"
+                }
+              },
+              "id": "pv-c2",
+              "status": "failed"
+            }
+          }
+        ],
+        "notes": [],
+        "preview": {
+          "request": {
+            "project": "film",
+            "recipe": "range",
+            "of": {
+              "asset": "a00000000000000c5",
+              "in": "0",
+              "out": "8"
+            }
+          },
+          "id": "pv-c5",
+          "status": "ready",
+          "url": "/media/fixture/c5.mp4"
+        }
+      }
+    ],
+    "notes": [],
+    "preview": {
+      "request": {
+        "project": "film",
+        "recipe": "range",
+        "of": {
+          "asset": "a00000000000000c1",
+          "in": "0",
+          "out": "8"
+        }
+      },
+      "id": "pv-c1",
+      "status": "ready",
+      "url": "/media/fixture/c1.mp4"
+    }
+  },
+  "threads": [
+    {
+      "id": "th8",
+      "name": "The music",
+      "purpose": "One song from the oven to the square, back for the rush",
+      "by": {
+        "owner": true
+      },
+      "status": "live",
+      "spans": [
+        {
+          "scene": "sc2",
+          "line": "The song starts on the oven and carries to the square"
+        },
+        {
+          "scene": "sc12-4",
+          "line": "The chorus comes back"
+        },
+        {
+          "scene": "sc12-5",
+          "line": "It fades under the sweeping"
+        }
+      ],
+      "film": [
+        [
+          0,
+          28.6
+        ],
+        [
+          112.4,
+          143.2
+        ]
+      ],
+      "working": [
+        {
+          "lane": "lane-music",
+          "by": {
+            "lane": "lane-music",
+            "role": "music",
+            "name": "Music",
+            "mark": {
+              "shape": 5,
+              "colour": 3
+            }
+          },
+          "scene": null,
+          "thread": "th8",
+          "run": null,
+          "since": "2025-06-11T07:41:00Z"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "th9",
+      "name": "The baker",
+      "purpose": "From the cart to the last loaf",
+      "by": {
+        "lane": "lane-music",
+        "role": "music",
+        "name": "Music",
+        "mark": {
+          "shape": 5,
+          "colour": 3
+        }
+      },
+      "status": "live",
+      "spans": [
+        {
+          "scene": "sc12",
+          "line": "Works alone"
+        },
+        {
+          "scene": "sc12-2",
+          "line": "Gets help"
+        },
+        {
+          "scene": "sc15",
+          "line": "Shuts the door"
+        }
+      ],
+      "film": [
+        [
+          28.6,
+          95.2
+        ],
+        [
+          143.2,
+          164.6
+        ]
+      ],
+      "working": [],
+      "notes": [
+        {
+          "id": "k35",
+          "text": "Less of the cart in the middle.",
+          "time": "2025-06-11T06:02:00Z",
+          "by": {
+            "relayed": true,
+            "lane": "lane-music"
+          }
+        }
+      ]
+    },
+    {
+      "id": "th10",
+      "name": "The pacing",
+      "purpose": "Faster through the middle, slower at the end",
+      "by": {
+        "owner": true
+      },
+      "status": "live",
+      "spans": [
+        {
+          "scene": "sc3",
+          "line": null
+        }
+      ],
+      "film": [
+        [
+          28.6,
+          143.2
+        ]
+      ],
+      "working": [],
+      "notes": [
+        {
+          "id": "k33",
+          "text": "Faster in the middle, slower at the end.",
+          "time": "2025-06-10T21:12:00Z",
+          "by": {
+            "owner": true
+          }
+        }
+      ]
+    }
+  ],
+  "proposals": [
+    {
+      "id": "sp44",
+      "action": "split",
+      "by": {
+        "lane": "lane-pacing",
+        "role": "pacing",
+        "name": "Pacing",
+        "mark": {
+          "shape": 2,
+          "colour": 1
+        }
+      },
+      "time": "2025-06-11T07:45:00Z",
+      "reasons": {
+        "reason": "hidden until you pick"
+      },
+      "status": "open",
+      "scene": "sc12-2",
+      "at_s": 13.6
+    }
+  ],
+  "earlier": [],
+  "working": [
+    {
+      "lane": "lane-pacing",
+      "by": {
+        "lane": "lane-pacing",
+        "role": "pacing",
+        "name": "Pacing",
+        "mark": {
+          "shape": 2,
+          "colour": 1
+        }
+      },
+      "scene": "sc12",
+      "thread": null,
+      "run": null,
+      "since": "2025-06-11T07:40:00Z"
+    },
+    {
+      "lane": "lane-music",
+      "by": {
+        "lane": "lane-music",
+        "role": "music",
+        "name": "Music",
+        "mark": {
+          "shape": 5,
+          "colour": 3
+        }
+      },
+      "scene": null,
+      "thread": "th8",
+      "run": null,
+      "since": "2025-06-11T07:41:00Z"
+    }
+  ],
+  "unplaced": [],
+  "line": "3 sections, 13 scenes and 6 moments; 3 threads; 6 choices, 5 wait for the owner."
+}

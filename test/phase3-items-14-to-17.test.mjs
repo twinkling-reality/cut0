@@ -32,9 +32,10 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
     const c3 = 'a0000000000000143';
     const c4 = 'a0000000000000144';
     const c5 = 'a0000000000000145';
+    const c6 = 'a0000000000000146';
 
     store.recordAsset(probe, 'reel', { id: songId, path: '/media/song.m4a', type: 'audio', probe: { duration: 120, audio: 'aac' } });
-    for (const cid of [c1, c2, c3, c4, c5]) {
+    for (const cid of [c1, c2, c3, c4, c5, c6]) {
       store.recordAsset(probe, 'reel', { id: cid, path: `/media/${cid}.mov`, type: 'video', probe: { duration: 15, width: 1920, height: 1080, fps: 23.976, rate: '24000/1001', audio: 'aac' } });
     }
 
@@ -60,7 +61,8 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
         { name: 'vlm.shot', about: { asset: cid, in: '0', out: '10' }, value: { shot_description: cid === c2 ? 'Baker posed, waving at the lens' : 'Baker carrying a tray', place_setting: 'Bakery kitchen' } },
       ]);
     }
-    for (const cid of [c4, c5]) {
+    // c4 to c6: three empty views of the same setting ("Shop front") + Person B appears in them outside shot range to make Person B recurring!
+    for (const cid of [c4, c5, c6]) {
       const r = store.startRun(extractorActor('ex', 'test', '6'), 'reel', { asset: cid });
       store.observe(r, [
         { name: 'vision.faces', about: { asset: cid }, value: { dims: 128, frames: [{ t: 12, faces: [{ box: [0.3, 0.2, 0.2, 0.28], print_b64: vecB, capture_quality: 0.9 }] }] } },
@@ -85,6 +87,7 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
             { asset: c3, in: 1, out: 3 }, // 3rd consecutive shot of Person A
             { asset: c4, in: 1, out: 3 }, // empty view 1 of the shop front
             { asset: c5, in: 1, out: 3 }, // empty view 2 of the shop front
+            { asset: c6, in: 1, out: 3 }, // empty view 3 of the shop front
           ],
         },
         { scene: scId, label: 'Intro alt', rationale: 'alt', ranges: [{ asset: c1, in: 5, out: 7 }] },
@@ -94,6 +97,7 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
     const b1Id = br.json.records.branches[0];
     assert.equal((await ownerPost(d, 'story_pick', { project: 'reel', choice: `versions:${scId}`, option: b1Id })).status, 201);
 
+    // Song maps board & door read
     const smBoard = await boardGet(d, '/api/board/song-maps?project=reel');
     assert.equal(smBoard.status, 200, smBoard.text);
     assert.equal(smBoard.json.song_count, 1);
@@ -103,9 +107,10 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
     assert.ok(smBoard.json.songs[0].real_starts.some((r) => Math.abs(r.at_s - 4) < 0.2));
     assert.ok(smBoard.json.songs[0].vocal_entries.length >= 1);
 
+    // Edit table read + pre-FCP checker catches overlaps, gaps, duplicates, real starts, boundary continuity, speech fades, duplicate sound beds
     const etBoard = await boardGet(d, `/api/board/edit-table?project=reel&version=${b1Id}`);
     assert.equal(etBoard.status, 200, etBoard.text);
-    assert.equal(etBoard.json.row_count, 5);
+    assert.equal(etBoard.json.row_count, 6);
     assert.equal(etBoard.json.checks.ok, true);
 
     const syntheticTsv = [
@@ -129,6 +134,7 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
     assert.ok(chk.warnings.some((w) => w.check === 'speech_fade'), 'warns on 0f dialogue fade');
     assert.ok(chk.warnings.some((w) => w.check === 'duplicate_sound_bed'), 'warns on duplicate effects bed');
 
+    // The owner's taste rules (advisory only, never blocking): none until he records them.
     const none = await boardGet(d, `/api/board/taste?project=reel&version=${b1Id}`);
     assert.deepEqual([none.status, none.json.warnings], [200, []]);
     const words = await ownerPost(d, 'precedent', { project: 'reel', kind: 'rule', topics: ['pace'], text: 'six made-up rules for the bakery film' });
@@ -144,9 +150,10 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
     assert.ok(tasteRes.json.counts.person_streak >= 1, 'catches the same person in too many shots in a row');
     assert.ok(tasteRes.json.counts.posed_smile_on_drop >= 1, 'catches a posed look in a high-energy section');
     assert.ok(tasteRes.json.counts.long_hold_no_payoff >= 1, 'catches a long hold without a payoff');
-    assert.ok(tasteRes.json.counts.duplicate_scenery_reveal >= 1, 'catches a second empty view');
+    assert.ok(tasteRes.json.counts.duplicate_scenery_reveal >= 1, 'catches one empty view too many');
     assert.ok(tasteRes.json.counts.missing_group_introduction >= 1, 'catches a recurring person who is missing');
 
+    // FCP readback comparison catches 1-frame early anchor drift, speed mismatch, and level mismatch!
     const rbCmp = compareIntendedVsStored(
       [
         { row: 'A1', clip: c1, film_in_frame: 100, film_frames: 48, speed: 100, level_db: -6.0 },

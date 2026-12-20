@@ -1,4 +1,4 @@
-// NSKeyedArchiver archives to plain values, decoded as the Python reader fcplib_read 0.1 decodes them.
+// NSKeyedArchiver archives to plain values: numbers, strings, dates, data, lists and dictionaries.
 //
 // Format: a binary plist dict with "$archiver", "$version" (100000), "$top" and "$objects".
 // "$objects" starts with the string "$null" at index 0; references between objects are UIDs

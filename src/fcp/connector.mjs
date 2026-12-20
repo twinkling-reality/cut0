@@ -650,6 +650,7 @@ export async function readSide({
       automaticBackup: !!doc.library.isAutomaticBackup,
     });
     const playedUids = playedAssetUids(doc);
+    // Auto-ingest not only played clips, but also every library still and audio file
     // found on disk so photos and songs are ingested and analysed without an extra owner step.
     const autoUids = new Set(playedUids);
     for (const a of doc.assets || []) {

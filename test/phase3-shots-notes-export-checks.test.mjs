@@ -66,6 +66,7 @@ test('ordered shots storyboard with portrait 16:9 crop + verbatim timecode note 
     const b1Id = br.json.records.branches[0];
     assert.equal((await ownerPost(d, 'story_pick', { project: 'reel', choice: `versions:${partTwoId}`, option: b1Id })).status, 201);
 
+    // Board + door shots read
     const shBoard = await boardGet(d, `/api/board/shots?project=reel&version=${b1Id}`);
     assert.equal(shBoard.status, 200, shBoard.text);
     assert.equal(shBoard.json.total_shots, 2);
@@ -96,6 +97,7 @@ test('ordered shots storyboard with portrait 16:9 crop + verbatim timecode note 
     assert.equal(shDoor.status, 200, shDoor.text);
     assert.equal(shDoor.json.total_shots, 2);
 
+    // Resolve timecode by part name "Part Two" & store verbatim owner note against that version
     const resPart = await boardGet(d, '/api/board/resolve?project=reel&part=Part%20Two&t=0:02');
     assert.equal(resPart.status, 200, resPart.text);
     assert.equal(resPart.json.clip, vertId);

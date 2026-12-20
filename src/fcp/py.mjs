@@ -1,4 +1,4 @@
-// Python-compatible numbers and values, so the Node port gives the same output as fcplib_read.py.
+// Numbers and values as Python has them, in which the reader of Final Cut libraries gives its output.
 // Fractions are exact (BigInt), float rounding is Python's round() (half to even on the exact
 // binary value), and truthiness follows Python's rules. Node 24 built-ins only.
 

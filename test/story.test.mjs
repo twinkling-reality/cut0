@@ -945,6 +945,7 @@ test('every tool and every route of the agents\' API is a read or a write, and a
     }
     const lane = `probe-${kind}`;
     const t = await laneOn(lane, work);
+    // What once got through: words on another project's post, a placement, an identity, an
     // outlet and an arc (no project's), concepts, a precedent on another scene, a post carrying a
     // preview of another scene's version, a mint with no work, and one wider than the lane's.
     const found = [

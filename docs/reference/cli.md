@@ -91,6 +91,7 @@ has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). Exit code 2 
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |
 | `--agent <program>` | The program that runs Ask and Agent requests, and that the stills of clips go through where you let them leave and there is no `ANTHROPIC_API_KEY`. `claude` by default; a run can cost money ([up to its limit](runs.md#the-money-limit-of-a-run)), and cut0 says at its start which program it uses. With the data folder in a temp folder, or started by a test, there is no default: no run starts and no still leaves until a program is named here. |
 | `--agent-model <name>` | The model it runs with. |
+| `--max-runs <n>` | How many runs may go at the same time, 1 by default and 32 at most. A batch that asks for several at once gets up to 4 without this option, and up to this number with it. |
 | `--separate <dir>` | The local model that splits sound into speech, music and effects for `listen`: a folder holding `.venv/bin/python`, the model code in `code/` and `weights/checkpoint-multi.ckpt`. Without it, `listen` is refused. |
 | `--separate-device mps\|cpu` | Where the model runs, `mps` (the Mac's GPU) by default. |
 

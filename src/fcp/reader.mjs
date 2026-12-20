@@ -1,5 +1,5 @@
 // Read a copied Final Cut Pro library (10.8 to 13.0) as JSON, read only, with Node 24 built-ins.
-// Its compat mode gives exactly the output of the Python reader fcplib_read 0.1.
+// Its compat mode gives the output in the form of version 0.1, number for number.
 //
 // Safety: it opens only copies, with SQLite URI flags mode=ro&immutable=1 (no locks, no journal),
 // refuses any folder under ~/Movies, and never contacts Final Cut Pro. Output is redacted by

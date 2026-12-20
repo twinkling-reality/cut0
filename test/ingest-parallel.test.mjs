@@ -1,3 +1,4 @@
+// Several clips read in at once: multi-slot resource pools (encode, decode, cpu, gpu, cloud, light),
 // persistent cut0-extract --batch Swift workers with fallback, auto-managed llama-server fallback,
 // and live non-chain progress streaming for multi-clip layer runs and vlm-batch.
 import { test } from 'node:test';

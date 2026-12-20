@@ -74,6 +74,7 @@ test('people-moments, word-free speech-meta, flag proposals, and GPS-free place 
       { name: 'segment.moment', about: { asset: a3, in: '1', out: '5' }, value: { why: ['moving'], motion: 4, loudness: -20 } },
     ]);
 
+    // Faces return stable person_key; mark me via faces.me setting!
     const faces0 = (await boardGet(d, '/api/board/faces?project=reel')).json;
     assert.ok(faces0.clusters.length >= 2);
     const meCluster = faces0.clusters.find((c) => (c.clip_count ?? c.appearances?.length) === 2);
@@ -90,6 +91,7 @@ test('people-moments, word-free speech-meta, flag proposals, and GPS-free place 
     assert.ok(pmAfter.moments.some((m) => m.asset === a2 && m.me_alone === true), 'clip 2 flagged as me_alone once faces.me is set');
     assert.ok(!JSON.stringify(pmAfter).includes('Alice'), 'people-moments must never leak private names');
 
+    // Speech timings & flags with share.speech still OFF (agent token!)
     const laneTok = await mint(d, 'editor', ['read', 'propose']);
     const spDoor = await tool(d, laneTok, 'read', { uri: 'cut0://speech-meta/reel' });
     assert.equal(spDoor.status, 200, spDoor.text);
@@ -104,6 +106,7 @@ test('people-moments, word-free speech-meta, flag proposals, and GPS-free place 
     assert.ok(!spDoor.text.includes('Alice') && !spDoor.text.includes('test results') && !spDoor.text.includes('wind is really'), 'ZERO transcript words may leak while share.speech is off');
     assert.equal(detectNameMentionLocal('Hey Bob look at the lake', new Set()), true);
 
+    // Proposed flags (proposals only, never auto-holds!)
     const flDoor = await tool(d, laneTok, 'read', { uri: 'cut0://flags/reel' });
     assert.equal(flDoor.status, 200, flDoor.text);
     assert.equal(flDoor.json.proposals_only, true);
@@ -115,6 +118,7 @@ test('people-moments, word-free speech-meta, flag proposals, and GPS-free place 
     assert.ok(flDoor.json.flags.every((f) => f.proposal === true && f.held === false));
     assert.ok(!flDoor.text.includes('test results') && !flDoor.text.includes('Alice'), 'private_talk proposal must never leak transcript words');
 
+    // Place without GPS inferred chronologically from Clip 1!
     const plBoard = (await boardGet(d, '/api/board/places?project=reel')).json;
     const p1 = plBoard.places.find((x) => x.asset === a1);
     const p2 = plBoard.places.find((x) => x.asset === a2);
@@ -134,6 +138,7 @@ test('Live Photo motion detection and >300 picks + overlapping ranges on one cli
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-lp-'));
   const d = await startTestDaemon('p3-12-13');
   try {
+    // Live Photo detection (paired .HEIC + .MOV and short <= 3.6 s video)
     const mov = path.join(tmp, 'IMG_1001.MOV');
     const heic = path.join(tmp, 'IMG_1001.HEIC');
     fs.writeFileSync(mov, '');
@@ -142,6 +147,7 @@ test('Live Photo motion detection and >300 picks + overlapping ranges on one cli
     assert.equal(isLivePhotoClip({ type: 'video', duration: 2.8 }, path.join(tmp, 'short.mov')), true, 'short <= 3.6s clip preserves full motion');
     assert.equal(isLivePhotoClip({ type: 'video', duration: 12.0 }, path.join(tmp, 'long.mov')), false);
 
+    // Cut0 accepts > 300 ranges (320 picks) AND two overlapping ranges on one clip in a branch!
     const store = d.store;
     store.createProject(DAEMON, { id: 'big', title: 'Big' });
     const clipId = 'a0000000000000099';

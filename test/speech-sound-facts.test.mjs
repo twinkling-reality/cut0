@@ -1,5 +1,7 @@
+// Speech: unnamed speaker turn clustering (Swift), structured catalogue-wide
 // speech search (/api/board/speech and cut0://speech/<project>), strict Class P / share.speech /
 // D-only cap / hold / bound-token isolation, and merged SoundAnalysis sound.windows events under
+// the one search of facts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -236,6 +238,7 @@ test('Catalogue-wide speech search and merged sound.windows facts enforce word t
     assert.equal(agHold.json.total, 1);
     assert.equal(agHold.json.hits[0].asset, idB);
 
+    // Sound events from sound.windows under the one search of facts:
     // Board sees merged wind [0, 2], crowd [0, 1.5], applause [1, 2.5], music [8, 9.5].
     const sndBoard = await boardGet(d, '/api/board/facts?project=doc&kind=sound_event');
     assert.equal(sndBoard.status, 200, sndBoard.text);

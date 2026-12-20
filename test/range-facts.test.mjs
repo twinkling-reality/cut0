@@ -1,3 +1,4 @@
+// Facts about a range of a clip, kept in one place.
 // Covers open-vocabulary range facts, backward compatibility with platform facts in propose.facts,
 // peer/critic/owner verification and anti-self-confirm/owner-protection rules, unified query API
 // (/api/board/facts, cut0://facts/<project>, cut0://fact/rf<n>, MCP find) across both stored facts

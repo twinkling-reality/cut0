@@ -6,7 +6,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { startTestDaemon, boardGet, ownerPost, mint, tool, tmpDir, request, bearer, waitFor } from './helpers.mjs';
 import { DAEMON, OWNER, extractorActor } from '../src/store.mjs';
@@ -54,31 +53,19 @@ const story = async (id, of = P) => {
   return null;
 };
 
-let nextPort = 4951;
-async function freePort() {
-  for (let port = nextPort; port < 4999; port++) {
-    const free = await new Promise((resolve) => {
-      const s = net.createServer();
-      s.once('error', () => resolve(false));
-      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
-    });
-    if (free) { nextPort = port + 1; return port; }
-  }
-  throw new Error('no free port from 4951 to 4998');
-}
 const OPTS = { workFolders: false, workFoldersSettleMs: 0, claudeCode: false, fcpWatch: false };
 const DATA = tmpDir('follow-data');
 
 before(async () => {
   work = path.join(tmpDir('follow-work'), 'versions');
   fs.mkdirSync(work);
-  d = await startTestDaemon('follow', { ...OPTS, dataDir: path.join(DATA, 'data'), keyDir: path.join(DATA, 'keys'), port: await freePort(), claudeProjects: tmpDir('follow-claude') });
+  d = await startTestDaemon('follow', { ...OPTS, dataDir: path.join(DATA, 'data'), keyDir: path.join(DATA, 'keys'), claudeProjects: tmpDir('follow-claude') });
   maker = await mint(d, 'lane-maker', ['read', 'propose']);
   d.store.createProject(DAEMON, { id: P, title: 'Harbour morning' });
   d.store.createProject(DAEMON, { id: 'library', title: 'Harbour in the library' });
   const probe = extractorActor('probe', 'ffprobe', 'test');
   for (const [name, id] of Object.entries(C)) for (const p of [P, 'library']) d.store.recordAsset(probe, p, { id, path: `/made/${p}/${name}.mov`, type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
-  for (const name of ['Opening', 'Market', 'Evening', 'Night', 'Dawn', 'Pier', 'Hill', 'Dock', 'Yard', 'Cut one', 'Cut two', 'Cut three']) {
+  for (const name of ['Opening', 'Market', 'Evening', 'Night', 'Dawn', 'Pier', 'Hill', 'Dock', 'Yard', 'Cove', 'Reef', 'Bay', 'Cut one', 'Cut two', 'Cut three']) {
     await owned('scene', { action: 'add', name });
     S[name] = d.store.sceneRows(P).find((r) => r.name === name).id;
   }
@@ -214,6 +201,9 @@ test('every standing rule is run on a file saved again, and a file put back is j
 
 const YOU = 'changed since you said this';
 const HIM = 'changed since the owner said this';
+// The same of the version he picked, beside his rules.
+const YOU_PICKED = 'changed since you picked it';
+const HE_PICKED = 'changed since the owner picked it';
 
 test('a verdict on a version whose file changed since says so in every read that shows it', async () => {
   const a = cut(['gull', 0, 3], ['net', 0, 2]);
@@ -254,6 +244,30 @@ test('a verdict on a version whose file changed since says so in every read that
   await save('evening-v1', cut(['net', 0, 2]));
   await owned('version_state', { branch: id, verdict: { status: 'keep', text: 'better' } });
   assert.deepEqual([(await story(id)).option.verdict.status, (await story(id)).option.verdict.changed_since], ['keep', undefined]);
+});
+
+test('a note he wrote on a version, and an answer he checked or opened again, say the version changed since', async () => {
+  const a = cut(['gull', 0, 3], ['net', 0, 2]);
+  const id = await save('evening-v2', a);
+  await owned('note', { sequence: id, t: 1, text: 'Hold this one longer.' });
+  await owned('precedent', { kind: 'note', text: 'End on the net.', scene: S.Evening });
+  const notes = async () => ok(await boardGet(d, `/api/board/notes?project=${P}&scene=${S.Evening}`)).notes;
+  const one = async (text) => (await notes()).find((n) => n.text === text);
+  const [on, of] = [await one('Hold this one longer.'), await one('End on the net.')];
+  assert.equal(on.sequence, id);
+  await owned('note_verify', { note: of.id, version: id });
+  const said = async () => { const [x, y] = [await one(on.text), await one(of.text)]; return [x.changed_since, x.owner_state, y.changed_since, y.verified, y.owner_state.changed_since]; };
+  assert.deepEqual(await said(), [undefined, null, undefined, true, undefined]);
+  await save('evening-v2', cut(['net', 0, 2], ['gull', 0, 3]));
+  const at = versionAt('evening-v2.json').changed;
+  assert.deepEqual(await said(), [{ at, line: YOU }, null, undefined, true, { at, line: YOU }], 'the note said of the version, the answer he checked; a note on the part is of no version');
+  const agent = (await read(`cut0://notes/${P}/${S.Evening}`)).notes;
+  assert.deepEqual([agent.find((n) => n.id === on.id).changed_since, agent.find((n) => n.id === of.id).owner_state.changed_since], [{ at, line: HIM }, { at, line: HIM }], 'an agent is told it of the owner');
+  // Opened again with no version named: said of the answer there was, as it is now.
+  await owned('note_reopen', { note: of.id, version: id });
+  assert.deepEqual((await said()).slice(3), [false, undefined]);
+  await save('evening-v2', a);
+  assert.deepEqual(await said(), [undefined, null, undefined, false, { at: versionAt('evening-v2.json').changed, line: YOU }], 'put back to what he wrote of, and changed since he opened it again');
 });
 
 test('the owner\'s verdict on a lane\'s own version that cannot change says nothing of a change', async () => {
@@ -297,6 +311,84 @@ test('a picked version goes on playing the shots he picked, says that it changed
   assert.deepEqual([d.store.getPrecedent(first).status, d.store.getPrecedent(first).superseded_by], ['superseded', second]);
   const no = await refused('story_pick', { choice: `versions:${S.Night}`, option: b });
   assert.match(no.text, /is picked already/);
+});
+
+test('his rules are read on the shots the film plays, and the file of a picked version saved again stands beside them', async () => {
+  await save('cove-v1', cut(['boat', 0, 2]));
+  const b = await save('cove-v2', cut(['boat', 0, 4], ['gull', 1, 5]));
+  const write = async (text) => { await owned('rule', { text, level: 'work' }); return (await board(`/api/board/rules?project=${P}`)).rules.find((r) => r.text === text).id; };
+  const drop = (id) => owned('rule', { rule: id, drop: true });
+  const long = await write('No shots longer than 3.5 s');
+  const faces = await write('Nobody in more than 4 shots in a row');
+  const pick = async () => owned('story_pick', { choice: `versions:${S.Cove}`, option: b });
+  // What the page says of this version, how much of the film breaks his rules, and what words he
+  // types would catch.
+  const page = async (id = long) => {
+    const read = await board(`/api/board/rules?project=${P}`);
+    const rule = read.rules.find((r) => r.id === id);
+    const of = (list) => list.filter((x) => x.version === b).map((x) => [x.in_film ? 'film' : 'other', x.shots, x.changed_since?.line ?? null]);
+    const { shots } = await board(`/api/board/rules/one?project=${P}&rule=${id}`);
+    const { would, shots: caught } = await board(`/api/board/rules/reading?project=${P}&text=${encodeURIComponent('No shot longer than 3 s')}`);
+    return {
+      broken: of(rule.broken), kept: rule.kept, film: read.broken_in_film.find((x) => x.reach.level === 'work') ?? null,
+      pictures: shots.filter((s) => s.version === b).map((s) => [s.in_film ? 'film' : 'other', s.shot, s.clip, s.in_s, s.out_s]),
+      would: of(would), caught: caught.filter((s) => s.version === b).map((s) => [s.clip, s.in_s, s.out_s]),
+    };
+  };
+  const newest = async () => (await call('brief', { scene: S.Cove })).newest_version;
+  const told = async () => {
+    const now = await newest();
+    const history = (await read(`cut0://history/${P}/${S.Cove}`)).versions.find((v) => v.id === b);
+    assert.equal(now.id, b);
+    assert.deepEqual(history.as_picked, now.as_picked, 'a brief and the history say the same');
+    assert.equal(history.result.breaks, now.breaks);
+    return [now.breaks, now.as_picked?.breaks ?? null];
+  };
+  const again = async (shots) => { const n = results(b).length; await save('cove-v2', shots); await measured(b, n + 1); };
+  await pick();
+  const first = await page();
+  const two = [['film', 1, C.boat, 0, 4], ['film', 2, C.gull, 1, 5]];
+  assert.deepEqual([first.broken, first.pictures, first.would], [[['film', 2, null]], two, [['film', 2, null]]]);
+  assert.deepEqual(await told(), [2, null], 'nothing more to say while the film plays the file');
+
+  // The file keeps the rule now; the film goes on playing two shots that break it.
+  await again(cut(['net', 0, 1]));
+  assert.deepEqual(await page(), first, 'the page says what the film plays, as before');
+  assert.deepEqual(await told(), [0, 2]);
+  const picked = (await newest()).as_picked;
+  assert.equal(picked.changed_since.line, HE_PICKED);
+  assert.deepEqual(picked.broke.map((x) => [x.says, x.breaks]), [['shots 3.5 s or shorter', 2]]);
+  assert.match(picked.line, /^The film plays the shots of b\d+ as the owner picked them, not its file as it is now\. Those shots break the owner's rules 2 times\.$/);
+  assert.equal((await board(`/api/board/history?project=${P}&part=${S.Cove}`)).versions.find((v) => v.id === b).as_picked.changed_since.line, YOU_PICKED);
+  assert.deepEqual((await page(faces)).broken, []);
+
+  // The other way round: he picks the short one, and a long shot comes into the file after it.
+  await pick();
+  const kept = await page();
+  assert.deepEqual([kept.broken, kept.pictures, kept.would, kept.caught], [[], [], [], []]);
+  assert.deepEqual([kept.kept, kept.film?.shots ?? 0], [first.kept + 1, first.film.shots - 2]);
+  assert.deepEqual(await told(), [0, null]);
+  await again(cut(['net', 0, 1], ['boat', 2, 7]));
+  const now = await page();
+  assert.deepEqual([now.broken, now.pictures], [[['other', 1, YOU_PICKED]], [['other', 2, C.boat, 2, 7]]], 'the long shot is in the file, not in the film');
+  assert.deepEqual([now.kept, now.film, now.would], [kept.kept, kept.film, []], 'and nothing of the film is said to break it');
+  assert.deepEqual(await told(), [1, 0]);
+  // What nothing could measure is said, never taken for kept: nothing is known of the net's sound.
+  const loud = await write('-14 LUFS');
+  assert.match((await newest()).as_picked.line, /Those shots break none of the owner's rules, and 1 rule could not be measured on them\.$/);
+  await drop(loud);
+
+  // Both: the film's shots with no word, the file's beside them with the words.
+  await pick();
+  assert.deepEqual((await page()).broken, [['film', 1, null]]);
+  await again(cut(['lamp', 0, 6], ['lamp', 8, 14]));
+  const both = await page();
+  assert.deepEqual(both.broken, [['film', 1, null], ['other', 2, YOU_PICKED]]);
+  assert.deepEqual(both.pictures, [['film', 2, C.boat, 2, 7], ['other', 1, C.lamp, 0, 6], ['other', 2, C.lamp, 8, 14]]);
+  // A rule he takes now is read on both too.
+  const short = await write('No shot longer than 5.5 s');
+  assert.deepEqual((await page(short)).broken, [['other', 2, YOU_PICKED]]);
+  for (const id of [long, faces, short]) await drop(id);
 });
 
 test('a version he turned down is known by the shots it had then, and an option of a decision says it changed', async () => {
@@ -353,6 +445,81 @@ test('a kept shot and a locked part hold a file saved again to what he kept, and
   await waitFor(() => !open(), { timeoutMs: 10000 });
   assert.equal((await kept())[0].broken_in.length, 0);
   for (const [what, body] of [['keep', { let_go: keep }], ['lock', { unlock: lock }]]) await owned(what, body);
+});
+
+// What he keeps as the reads give it: for a keep or a lock, the versions that break it and whether the
+// film holds it; and what a version is told of it, on its own page.
+const keptNow = async (id) => {
+  const mine = (k) => { const x = [...k.kept_shots, ...k.locked_parts].find((y) => y.id === id); return x && [x.broken_in ?? x.changed_in, x.in_film]; };
+  const own = mine(await board(`/api/board/keeps?project=${P}`));
+  assert.deepEqual(mine(await call('brief', {})), own, 'an agent is told the same');
+  return own;
+};
+const toldOf = async (version, id) => {
+  const { keeps } = await board(`/api/board/shots?project=${P}&version=${version}`);
+  assert.deepEqual((await story(version)).option.keeps ?? null, keeps, 'the film read says the same');
+  return [...(keeps?.broken ?? []).map((b) => [b.check, b.state]), ...(keeps?.locked ?? []).map((l) => [l.check, l.changes])].find(([check]) => check === id)?.[1] ?? null;
+};
+// Picks a version of a part; an earlier pick of another one is taken back first.
+const pickOf = (part) => {
+  let last = null;
+  return async (option) => {
+    if (last && last.option !== option) await owned('precedent', { kind: 'reversal', supersedes: [last.ref] });
+    last = { option, ref: (await owned('story_pick', { choice: `versions:${S[part]}`, option })).ref };
+  };
+};
+
+test('a kept shot is safe only where the film plays it: not in the file of a version he picked before it was saved again', async () => {
+  const pick = pickOf('Reef');
+  const bay = await save('bay-v1', cut(['gull', 10, 13], ['net', 0, 1]));
+  const keep = (await owned('keep', { version: bay, shot: 1 })).ref;
+  await save('reef-v1', cut(['boat', 0, 2]));
+  const reef = await save('reef-v2', cut(['net', 3, 4]));
+  await pick(reef);
+  // The shot comes into the file he picked before, so no film plays it there; and the bay loses it.
+  await save('reef-v2', cut(['gull', 10, 13]));
+  const lost = await save('bay-v2', cut(['net', 0, 1]));
+  assert.deepEqual((await measured(lost)).rules.filter((r) => r.check === keep).map((r) => [r.breaks, r.kept.state]), [[1, 'gone']], 'and its record says it, so its maker is told');
+  assert.equal(await toldOf(lost, keep), 'gone');
+  assert.deepEqual(await keptNow(keep), [[lost], false]);
+  // He picks it as it is now: the film has the shot, and nothing is missing.
+  await pick(reef);
+  assert.deepEqual([await toldOf(lost, keep), await keptNow(keep)], [null, [[], true]]);
+  // The other way round: the file loses it again, and the film goes on playing it.
+  await save('reef-v2', cut(['net', 3, 4]));
+  assert.equal(await toldOf(lost, keep), null, 'the film still plays it in the reef');
+  assert.equal(await toldOf(reef, keep), 'gone', 'the version itself plays its file');
+  assert.deepEqual(await keptNow(keep), [[reef], true]);
+  await owned('keep', { let_go: keep });
+});
+
+test('an older version he picked is the film: it is asked for what he keeps, and a newer one for what it would lose', async () => {
+  const pick = pickOf('Bay');
+  const b3 = await save('bay-v3', cut(['rope', 14, 17], ['net', 0, 1]));
+  const b4 = await save('bay-v4', cut(['net', 0, 1]));
+  await pick(b3);
+  // Kept by its clip, with no version named: the film has it in the version he picked, not the newest.
+  const rope = (await owned('keep', { asset: C.rope, in: 14, out: 17 })).ref;
+  assert.deepEqual(await keptNow(rope), [[b4], true], 'the film has it, and the newest version would lose it');
+  const b5 = await save('bay-v5', cut(['boat', 0, 1]));
+  assert.equal(await toldOf(b5, rope), 'gone', 'it would take the shot out of the film');
+  assert.equal(await toldOf(b4, rope), null, 'an old version that is neither the newest nor in the film is left alone');
+  await owned('keep', { let_go: rope });
+
+  // A shot he keeps, and a part he locks, as they stand in the newest: the film plays an older one.
+  const b6 = await save('bay-v6', cut(['lamp', 15, 18], ['net', 0, 1]));
+  await pick(b4);
+  const lamp = (await owned('keep', { version: b6, shot: 1, scene: S.Bay })).ref;
+  const lock = (await owned('lock', { version: b6 })).ref;
+  assert.deepEqual([await toldOf(b4, lamp), await toldOf(b4, lock), await toldOf(b5, lamp), await toldOf(b5, lock)], ['gone', 1, null, null]);
+  assert.deepEqual([await keptNow(lamp), await keptNow(lock)], [[[b4], false], [[b4], false]]);
+  // He picks the newest, and its file is saved again: the film plays what he locked, the file does not.
+  await pick(b6);
+  assert.deepEqual([await keptNow(lamp), await keptNow(lock)], [[[], true], [[], true]]);
+  await save('bay-v6', cut(['net', 0, 1]));
+  assert.deepEqual([await keptNow(lamp), await keptNow(lock)], [[[b6], true], [[b6], true]]);
+  await owned('keep', { let_go: lamp });
+  await owned('lock', { unlock: lock });
 });
 
 test('a range he keeps anywhere in the film is missed when the file that held it loses it, with no version named', async () => {
@@ -428,7 +595,7 @@ test('a file half written, emptied of shots or saved empty leaves its version as
 test('a file is not read while it is still being written', async () => {
   const slow = path.join(tmpDir('follow-slow'), 'versions');
   fs.mkdirSync(slow);
-  const e = await startTestDaemon('follow-slow', { ...OPTS, workFoldersSettleMs: 400, port: await freePort(), claudeProjects: tmpDir('follow-slow-claude') });
+  const e = await startTestDaemon('follow-slow', { ...OPTS, workFoldersSettleMs: 400, claudeProjects: tmpDir('follow-slow-claude') });
   try {
     e.store.createProject(DAEMON, { id: P, title: 'Harbour morning' });
     ok(await ownerPost(e, 'scene', { project: P, action: 'add', name: 'Opening' }), 201);
@@ -562,7 +729,7 @@ test('a write that is undone leaves no trace in what a version plays', async () 
 
 // ---------- a version of a Final Cut project ----------
 
-const LIB = { libraryID: 'LIB-MADE', storeUUID: 'LIB-MADE-STORE', name: 'Made Library', backupDate: '2026-12-17T10:00:00Z' };
+const LIB = { libraryID: 'LIB-MADE', storeUUID: 'LIB-MADE-STORE', name: 'Made Library', backupDate: '2026-03-17T10:00:00Z' };
 // A made-up project: clips one after the other, [media, in, out], saved at a time.
 const project = (id, name, clips, saved, extra = {}) => {
   let at = 0;
@@ -578,7 +745,7 @@ const media = { 'M-BOAT': C.boat, 'M-GULL': C.gull, 'M-NET': C.net };
 // One read of the library, as the Final Cut connector keeps it.
 function readLibrary(projects) {
   const doc = {
-    library: LIB, projects, references: [], reader: { read_at: '2026-12-17T10:00:00Z', copy: 'c1', copyFolder: 'c1', portVersion: 1 },
+    library: LIB, projects, references: [], reader: { read_at: '2026-03-17T10:00:00Z', copy: 'c1', copyFolder: 'c1', portVersion: 1 },
     assets: Object.keys(media).map((uid) => ({ uid, ref: `${uid}.mov`, uttype: 'public.mpeg-4', video: true, audio: true, duration: 20, durationR: '20s', startR: '0s', fps: 25, audioRate: 48000, audioChannels: 2 })),
   };
   const files = Object.fromEntries(Object.entries(media).map(([uid, id]) => [uid, { content_id: id, size: 1 }]));
@@ -590,9 +757,9 @@ function readLibrary(projects) {
 }
 
 test('a version of a Final Cut project: a keep, a lock, a verdict, a pick and a compare, and the project changed by hand and read again', async () => {
-  const film = (one, saved) => [project('PROJ-ONE', 'Harbour cut', one, saved), project('PROJ-TWO', 'Harbour other', [['M-NET', 0, 5]], '2026-12-17 09:00:00 +0000')];
+  const film = (one, saved) => [project('PROJ-ONE', 'Harbour cut', one, saved), project('PROJ-TWO', 'Harbour other', [['M-NET', 0, 5]], '2026-03-17 09:00:00 +0000')];
   const A = [['M-BOAT', 0, 4], ['M-GULL', 2, 5], ['M-NET', 0, 2]];
-  readLibrary(film(A, '2026-12-17 10:00:00 +0000'));
+  readLibrary(film(A, '2026-03-17 10:00:00 +0000'));
   const [one, two] = ['PROJ-ONE', 'PROJ-TWO'].map(sequenceAssetId);
   ok(await tool(d, maker, 'film_parts', { project: F, parts: [{ name: 'Edited part', current: one, versions: [{ sequence: one, label: 'edit one' }, { sequence: two, label: 'edit two' }] }] }), 201);
   const by = (label) => d.store.listBranches({ project: F }).find((b) => b.label === label);
@@ -613,13 +780,13 @@ test('a version of a Final Cut project: a keep, a lock, a verdict, a pick and a 
   assert.deepEqual([k.kept, k.broken, k.locked], [2, [], []]);
 
   // Read again with nothing changed in it: nothing to say.
-  readLibrary(film(A, '2026-12-17 10:00:00 +0000'));
+  readLibrary(film(A, '2026-03-17 10:00:00 +0000'));
   assert.equal(d.store.getBranch(id).verdict.changed_since, undefined);
   const states_ = results(id).length;
 
   // Changed by hand: the gull is gone, the boat is cut short, and the project is a second longer.
   const B = [['M-BOAT', 0, 2], ['M-NET', 0, 8]];
-  readLibrary(film(B, '2026-12-17 11:00:00 +0000'));
+  readLibrary(film(B, '2026-03-17 11:00:00 +0000'));
   const now = d.store.getBranch(id);
   assert.deepEqual([await shots(), now.duration_s, now.ranges.map((r) => [r.asset, r.in, r.out])], [plain(B), 10, [[one, '0', '10']]], 'the whole project as it is now, to its end');
   assert.equal(by('edit two').duration_s, 5);
@@ -640,11 +807,11 @@ test('a version of a Final Cut project: a keep, a lock, a verdict, a pick and a 
   assert.deepEqual([c.a.duration_s, c.b.duration_s, c.shot_count.b], [5, 10, 2]);
   // An edit of another project says nothing of this one, and neither does a change of a later range he did not judge.
   await owned('verdict', { project: F, target: id, verdict: 'keep', note: 'as it is now' });
-  readLibrary([project('PROJ-ONE', 'Harbour cut', B, '2026-12-17 11:00:00 +0000'), project('PROJ-TWO', 'Harbour other', [['M-NET', 0, 6]], '2026-12-17 12:00:00 +0000')]);
+  readLibrary([project('PROJ-ONE', 'Harbour cut', B, '2026-03-17 11:00:00 +0000'), project('PROJ-TWO', 'Harbour other', [['M-NET', 0, 6]], '2026-03-17 12:00:00 +0000')]);
   assert.equal(d.store.getBranch(id).verdict.changed_since, undefined);
   assert.equal(by('edit two').duration_s, 6);
   // Put back by hand: the lock holds again.
-  readLibrary(film(A, '2026-12-17 13:00:00 +0000'));
+  readLibrary(film(A, '2026-03-17 13:00:00 +0000'));
   k = await broken();
   assert.deepEqual([k.kept, k.broken, k.locked], [2, [], []]);
   assert.equal(d.store.getPrecedent(t).pick.changed_since, undefined, 'the cut he picked');
@@ -655,13 +822,13 @@ test('a no to a version of a Final Cut project is not held against the project o
   const two = d.store.listBranches({ project: F }).find((b) => b.label === 'edit two').id;
   const t = (await owned('precedent', { project: F, kind: 'rejection', scope: 'item', branches: [id, two], rejected: [{ option: two }], text: 'not the other one' })).ref;
   assert.equal(d.store.getPrecedent(t).rejected[0].changed_since, undefined);
-  readLibrary([project('PROJ-ONE', 'Harbour cut', [['M-BOAT', 0, 4], ['M-GULL', 2, 5], ['M-NET', 0, 2]], '2026-12-17 13:00:00 +0000'), project('PROJ-TWO', 'Harbour other', [['M-GULL', 0, 6]], '2026-12-17 14:00:00 +0000')]);
+  readLibrary([project('PROJ-ONE', 'Harbour cut', [['M-BOAT', 0, 4], ['M-GULL', 2, 5], ['M-NET', 0, 2]], '2026-03-17 13:00:00 +0000'), project('PROJ-TWO', 'Harbour other', [['M-GULL', 0, 6]], '2026-03-17 14:00:00 +0000')]);
   assert.equal(d.store.getPrecedent(t).rejected[0].changed_since.line, HIM, 'the same length, other shots');
 });
 
 test('a followed file that names its Final Cut project plays the project: both its own saves and a change by hand are a change', async () => {
   const other = (clips, saved) => readLibrary([project('PROJ-THREE', 'Harbour third', clips, saved)]);
-  other([['M-NET', 0, 5]], '2026-12-17 15:00:00 +0000');
+  other([['M-NET', 0, 5]], '2026-03-17 15:00:00 +0000');
   const folder = path.join(tmpDir('follow-tied'), 'versions');
   fs.mkdirSync(folder);
   await owned('work_folder', { project: F, folder, on: true });
@@ -674,7 +841,7 @@ test('a followed file that names its Final Cut project plays the project: both i
   const say = async () => owned('verdict', { project: F, target: id, verdict: 'keep', note: 'yes' });
   const changed = () => d.store.getBranch(id).verdict.changed_since?.line;
   await say();
-  other([['M-NET', 0, 5], ['M-GULL', 0, 2]], '2026-12-17 16:00:00 +0000');
+  other([['M-NET', 0, 5], ['M-GULL', 0, 2]], '2026-03-17 16:00:00 +0000');
   assert.deepEqual([ranges(id), changed()], [[[three, 0, 7]], HIM]);
   await say();
   assert.equal(changed(), undefined);
@@ -694,14 +861,14 @@ test('cut0 started again between two saves: the version goes on, and what change
   const was = d.store.listBranches({ project: P }).map((b) => [b.id, b.ranges.map((r) => r.uri), b.verdict?.changed_since ?? null]);
   const opts = { ...OPTS, dataDir: path.join(DATA, 'data'), keyDir: path.join(DATA, 'keys'), claudeProjects: tmpDir('follow-claude-2') };
   await d.stop();
-  d = await startTestDaemon('follow', { ...opts, port: await freePort() });
+  d = await startTestDaemon('follow', opts);
   maker = await mint(d, 'lane-maker-2', ['read', 'propose']);
   assert.deepEqual(d.store.listBranches({ project: P }).map((b) => [b.id, b.ranges.map((r) => r.uri), b.verdict?.changed_since ?? null]), was);
   await d.stop();
   // Saved while cut0 was off, and one put back to what he judged.
   write('cut-one-v9', cut(['boat', 0, 4]));
   write('draft-b', cut(['rope', 0, 2]), { part: 'Cut two', version: 'v1' });
-  d = await startTestDaemon('follow', { ...opts, port: await freePort() });
+  d = await startTestDaemon('follow', opts);
   maker = await mint(d, 'lane-maker-3', ['read', 'propose']);
   const n = d.store.listBranches({ project: P }).length;
   await look();

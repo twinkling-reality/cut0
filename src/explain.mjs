@@ -198,6 +198,7 @@ function loadProjectNotes(store, project, { reader, byOf }) {
     }
   }
 
+  // Apply explicit owner note_status events when the note_states table exists.
   if (hasTable(store.db, 'note_states')) {
     for (const st of store.db.prepare('SELECT note, status, version, verified, by, time, event, reason FROM note_states WHERE project = ? ORDER BY event').all(project)) {
       const n = byId.get(st.note);
@@ -396,6 +397,7 @@ function criticDeltaOf(prev, cur) {
   };
 }
 
+// Compute clip role from explicit range metadata, range_facts, or live claims.
 function clipRoleOf({ store, project, item, branchRange, reader, sentence }) {
   const isOwner = !!reader.owner;
   if (branchRange?.role) {
@@ -406,6 +408,7 @@ function clipRoleOf({ store, project, item, branchRange, reader, sentence }) {
   const inS = item.sourceIn !== null && item.sourceIn !== undefined ? item.sourceIn.toNumber() : 0;
   const outS = item.sourceOut !== null && item.sourceOut !== undefined ? item.sourceOut.toNumber() : (inS + item.duration.toNumber());
 
+  // 1) Canonical range facts, when table exists. Prefer confirmed/owner > measured > unverified agent.
   if (hasTable(store.db, 'range_facts')) {
     const rows = store.db.prepare(
       `SELECT id, asset, from_s, to_s, kind, label, value, source, checked, author, actor_type, time, class, note
@@ -1294,6 +1297,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, r
       }
     }
 
+    // 5. Overlapping range facts when present.
     const facts = [];
     if (asset && sIn !== null && sOut !== null && hasTable(store.db, 'range_facts')) {
       const fRows = store.db.prepare(

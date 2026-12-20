@@ -581,6 +581,7 @@ test('random versions of random timelines at every rate: the file plays the vers
 
 // ---------- the hold rule, footage kept, sound files, and what a call may carry ----------
 
+// Two clips of one file, the first with a colour effect and a marker, playing
 // 10 to 12 s and 11 to 13 s; the version plays them the other way round.
 const SWAP = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>

@@ -59,12 +59,12 @@ test('a new item in a removed one\'s place is a replacement: on the same frame o
 
 test('Position X shows inspector pixels from the stored frame size', () => {
   const fx = (x) => [{ effect: 'Transform', params: [{ param: 'Transform/Position/X', value: x }] }];
-  const a = project([clip('a', 0, 1, { adjusted: fx(-22.3148) })], { frameSize: [1440, 1080] });
-  const b = project([clip('a', 0, 1, { adjusted: fx(11.875) })], { frameSize: [1440, 1080] });
+  const a = project([clip('a', 0, 1, { adjusted: fx(-18.5185) })], { frameSize: [1440, 1080] });
+  const b = project([clip('a', 0, 1, { adjusted: fx(7.625) })], { frameSize: [1440, 1080] });
   const [s] = diffProjects(a, b).steps;
   assert.equal(s.step, 'parameter.changed');
   assert.equal(s.action, 'c2pa.orientation');
-  assert.deepEqual(s.display, { from: -241, to: 128.25 });
+  assert.deepEqual(s.display, { from: -200, to: 82.35 });
   const unknown = diffProjects({ ...a, frameSize: null }, { ...b, frameSize: null }).steps[0];
   assert.equal(unknown.display, undefined, 'no pixels when the frame height is unknown');
 });
