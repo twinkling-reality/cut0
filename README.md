@@ -14,7 +14,7 @@ browser, and the film goes on to Final Cut Pro.
 - **Your rule, held against every version after it.** Where a rule can be measured, cut0 checks each new version,
   and tells you in how many of its shots it could: "Kept in 7 of 9 shots, 2 not read".
 
-![The Film page: the two parts of a film as cards. The first, "Opening", is open, and its two other versions stand under it, each with a line on what it does: "Starts with the sparks. Loud, with nothing left to wait for." and "Starts with the morning. Calm, but nothing happens yet." Beside them a card tells of the version in the film: "Starts with him going up. We hear the sparks before we see them.", what its maker said of it, its technique, J-cut, and the buttons Play, Shots and Download.](docs/images/film.webp)
+![The Film page: the two parts of a film as cards. The first, "Opening", is open, and its two other versions stand under it, each with a line on what it does: "Starts with the sparks. Loud, with nothing left to wait for." and "Starts with the morning. Calm, but nothing happens yet." Beside them a card tells of the version in the film: "Starts with him going up. We hear the sparks before we see them.", what the person said of it, "Keep. We climb with him.", its technique, J-cut, and the buttons Play, Shots and Download.](docs/images/film.webp)
 
 Footage: "Sparks", [Netflix Open Content](https://opencontent.netflix.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), recut.
 
