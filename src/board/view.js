@@ -48,7 +48,9 @@ const called = (n) => (n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.classList[
 export function become(o, n) {
   if (n.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; return o; }
   for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
-  for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+  // Where it stands and how it looks go in by its style itself: the page takes none from an attribute
+  // (content-security-policy, daemon.mjs), and it would stay where it was.
+  for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) { if (name === 'style') o.style.cssText = n.style.cssText; else o.setAttribute(name, value); }
   fill(o, [...n.childNodes], n.filled);
   for (const k of Object.keys(o)) if (!Object.hasOwn(n, k)) delete o[k];
   Object.assign(o, n);
