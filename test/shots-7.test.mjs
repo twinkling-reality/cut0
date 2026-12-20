@@ -150,7 +150,7 @@ test('K with no shot in hand locks the part as it stands here; locking another v
     const s = await stage(chrome, movie, size, 'b14');
     await s.p.key('k', 200);
     const locked = await s.until('locked', (x) => x.facts.Locked && s.keeper.checks.length === 1);
-    assert.deepEqual([locked.rows, locked.commands.at(-2), locked.topFault], [['As it plays | 20', 'Slower crossing | Locked', 'First crossing | 15'], 'K Unlock', [size[0] === 1100 ? 'liked shot gone' : 'a liked shot is gone']], `${s.size}: the word beside its name, on one line`);
+    assert.deepEqual([locked.rows, locked.commands.at(-2), locked.topFault], [['As it plays | 20', 'Slower crossing | Locked', 'First crossing | 15'], 'K Unlock', ['a liked shot is gone']], `${s.size}: the word beside its name, on one line`);
     assert.match(locked.facts.Locked, CLOCK);
     assert.deepEqual(s.d.acts, [{ op: 'lock', project: 'film', version: 'b14' }]);
     assert.deepEqual(await s.p.ev("const e = document.querySelector('.sv-locked'); const cs = getComputedStyle(e); const r = e.closest('.grp-row').getBoundingClientRect(); return [cs.fontSize, cs.color, Math.round(r.height)];"), ['11px', 'rgb(69, 71, 71)', 24], 'label size, the second ink, its row as high as any');
@@ -186,8 +186,9 @@ test('a new version loses one kept shot, cuts another short and changes the lock
     await s.p.key('up', 300);
     const v = await s.until('the new version', (x) => x.name === 'Tighter crossing' && x.gone.length > 1);
     // The top line: one thing in the fault colour, the worst, and the counts after it as the rest of
-    assert.match(v.top, size[0] === 1100 ? /^Tighter [a-z]+…?, 19 s, kept shot gone$/ : /^Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone, 4 new, 3 changed$/);
-    assert.deepEqual(v.topFault, [size[0] === 1100 ? 'kept shot gone' : 'a kept shot is gone'], `${s.size}: the worst, once`);
+    // the line; where there is less room the part's name goes first, then the counts from the last one back.
+    assert.match(v.top, size[0] === 1100 ? /^Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone$/ : /^Ferry to the island Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone, 4 new, 3 changed$/);
+    assert.deepEqual(v.topFault, ['a kept shot is gone'], `${s.size}: the worst, once`);
     assert.deepEqual(v.gone.slice(0, 2), ['Gone, kept', 'Gone, liked'], 'the kept one first, then the one he liked');
     assert.deepEqual([v.facts.Gone, v.facts.New, v.facts.Changed, v.facts.Locked], ['5, 1 you kept, 1 liked', '4', '3, 1 you kept is shorter', 'Changed here']);
     assert.deepEqual(v.faults, [['Gone', 'you kept'], ['Changed', 'you kept is shorter'], ['Locked', 'Changed here']], 'one thing a fact, and no number');
@@ -242,7 +243,7 @@ test('a version of cut0\'s own, with no version before it to count against: what
   // Smoke first (b7) and Faces first (b8) share no shot, so the one kept from the first is gone.
   const s = await stage(chrome, movie, SIZES[1], 'b8', { with: () => ({ kept: [{ version: 'b7', shot: 2, event: 7 }] }) });
   const v = await s.says();
-  assert.deepEqual([v.gone, v.topFault, v.facts.Gone, v.facts.New, v.facts.After], [['Gone, kept'], ['kept shot gone'], '1, you kept it', undefined, undefined]);
+  assert.deepEqual([v.gone, v.topFault, v.facts.Gone, v.facts.New, v.facts.After], [['Gone, kept'], ['a kept shot is gone'], '1, you kept it', undefined, undefined]);
   await s.picture('f-own-version');
   await s.p.key('left', 200);
   const g = await s.until('where it stood', (x) => x.facts['Was at']);

@@ -82,6 +82,7 @@ const IN_JOB = {
   'src/movie-compare.mjs': 'the checks of a movie (work-folders/follower.mjs)',
   'src/preview-stills.mjs': 'its own heavy.run',
   'src/previews.mjs': 'its own heavy.run',
+  'src/sound-picture.mjs': 'none: 20 seconds of the sound of one file at most, to draw what he looks at',
   'src/vlm.mjs': 'ingest jobs',
 };
 test('every file that asks for ffmpeg is known with the job it works in', () => {
