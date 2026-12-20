@@ -68,7 +68,8 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     const list = versionResultsOf(store).warnings(project, version, reader);
     if (!list) return 'not checked yet';
     for (const w of list.filter((x) => !x.taste)) add({ blocking: true, source: w.kept ? 'kept shot' : w.locked ? 'locked part' : 'owner rule', check: w.measure ?? w.check, says: w.line, id: w.check });
-    return null;
+    const left = versionResultsOf(store).unmeasuredIn(project, version, reader);
+    return left ? `in part: ${left} of them could not be measured on every shot` : null;
   });
   ask('taste', () => {
     for (const w of evaluateTasteRules(store, project, version, reader).warnings) add({ blocking: false, source: w.standing ? 'taste' : 'taste suggestion', check: w.measure, at_s: w.at_s, says: w.sentence });

@@ -350,7 +350,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     speed: 100,
     trans_out: 'cut',
     role: 'video',
-    note: null,
+    note: s.missing ? 'cut0 cannot read this shot: it does not have the piece, or the file does not say enough of it' : null,
   }));
 
   // The version's rate, else the project's (shotsOfVersion takes it so); with none there are no
@@ -373,7 +373,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     row_count: rows.length,
     rows,
     checks,
-    line: `Edit table for ${shotData.version}: ${rows.length} rows, ${checks.fault_count} fault${checks.fault_count === 1 ? '' : 's'}, ${checks.warning_count} warning${checks.warning_count === 1 ? '' : 's'}.`,
+    line: `Edit table for ${shotData.version}: ${rows.length} rows, ${checks.fault_count} fault${checks.fault_count === 1 ? '' : 's'}, ${checks.warning_count} warning${checks.warning_count === 1 ? '' : 's'}.${shotData.missing_shots ? ` cut0 cannot read ${shotData.missing_shots} of them, so nothing of what they play is checked.` : ''}`,
   };
   if (head) editTableCache.get(store)?.byKey.set(cacheKey, out);
   return out;

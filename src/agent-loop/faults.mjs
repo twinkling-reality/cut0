@@ -170,7 +170,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
       branch, scene: b.scene, state: file?.state ?? record?.state ?? null, time: file?.time ?? b.time, faults: out,
       // The version named once, above what is wrong with it.
       head: `${branch}${b.label ? ` (${b.author === 'owner' ? '' : "an agent's title: "}${quoted(b.label, MOST_TITLE)}${b.scene && b.scene !== FILM ? `, part ${b.scene}` : ''})` : ''}, saved ${clock(file?.time ?? b.time)}`,
-      rules: record?.rule_count ?? 0,
+      rules: (record?.rules ?? []).filter((r) => r.breaks || !r.unmeasured).length, unmeasured: (record?.rules ?? []).filter((r) => !r.breaks && r.unmeasured).length,
     };
   }
 

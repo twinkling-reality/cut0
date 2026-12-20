@@ -25,7 +25,7 @@ import { reaches } from './levels.mjs';
 import { asTyped, hears } from './own-film.mjs';
 import { PRIVATE } from './graph/schema.mjs';
 import { FILM } from './scenes.mjs';
-import { versionResultsOf } from './version-results.mjs';
+import { asMeasured, versionResultsOf } from './version-results.mjs';
 import { heardTexts } from './claude-code/heard.mjs';
 import { eventClass } from './private-source.mjs';
 import { hearsWords } from './word-cuts.mjs';
@@ -80,7 +80,7 @@ function createRuleHistory({ store }) {
   const measured = (project) => once(`measured ${project}`, () => {
     const names = new Map(q.scenes.all(project).map((s) => [s.id, s]));
     const made = new Map(q.branches.all(project).map((b) => [b.id, { part: b.scene ?? FILM, part_name: b.scene && b.scene !== FILM ? names.get(b.scene)?.name ?? null : null, name_class: names.get(b.scene)?.class ?? 'D', class: b.class, label: b.label ?? null }]));
-    return q.results.all(project).filter((r) => made.has(r.branch)).map((r) => ({ event: r.event, time: r.time, version: r.branch, state: r.state, at: made.get(r.branch), data: parse(r.data) ?? {} }));
+    return q.results.all(project).filter((r) => made.has(r.branch)).map((r) => ({ event: r.event, time: r.time, version: r.branch, state: r.state, at: made.get(r.branch), data: asMeasured(parse(r.data)) ?? {} }));
   });
   // What a version breaks as it plays now, of those of its states that hold the rule.
   const asItPlays = (project, version, states) => {

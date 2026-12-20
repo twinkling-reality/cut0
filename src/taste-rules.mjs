@@ -17,10 +17,10 @@ import { rankMoments } from './moments.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { formatClock } from './export-checks.mjs';
 import { FILM } from './scenes.mjs';
-import { MEASURES } from './learning.mjs';
+import { MEASURES, unreadIn } from './learning.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
-import { wordCutsOf } from './word-cuts.mjs';
+import { hearsWords, wordCutsOf } from './word-cuts.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const tasteCache = forgettable();
@@ -99,11 +99,12 @@ export function filmOf(store, project, versionRef, reader) {
   });
   // Where it cuts inside a spoken word, worked out only when a rule asks; null when what is said is not
   let words;
+  const wordsIn = () => (shotData.from_file && hearsWords(reader, project) ? { cuts: [], unread: shots.map((s) => s.index), unsaid: [], looked: 0 } : wordCutsOf(store, project, shotData.version, shots, reader));
   return {
     version: shotData.version,
     film: {
-      shots: read, song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
-      get words() { return words === undefined ? (words = wordCutsOf(store, project, shotData.version, shots, reader)) : words; },
+      shots: read, missing: shotData.shots.filter((s) => s.missing).map((s) => s.index), song: { full, hits }, recurring: clusters.filter((c) => c.recurring && !c.passing && !c.is_me).map((c) => c.person_key), clock: formatClock,
+      get words() { return words === undefined ? (words = wordsIn()) : words; },
     },
   };
 }
@@ -139,7 +140,7 @@ export function evaluateTasteRules(store, project, versionRef = FILM, reader = O
       sentence, detail, ...(r.standing ? { check: r.check } : { proposal: r.proposal }), measure: r.measure, level: r.level, standing: r.standing, condition: r.condition,
     });
     m.find(film, r.condition, add);
-    const unread = m.unread?.(film).length ?? 0;
+    const unread = unreadIn(r.measure, film);
     if (unread) r.unmeasured = unread;
     if (m.words && film.words === null) r.left_out = 'what people say is not shared with agents, so nothing is said of this one';
   }

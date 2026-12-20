@@ -184,7 +184,7 @@ export function createKeeps({ store }) {
   // shotsOfVersion takes it).
   function laidOut(project, ref) {
     try {
-      const v = shotsOfVersion(store, project, ref, { limit: MOST_SHOTS }, OWNER_READER);
+      const v = shotsOfVersion(store, project, ref, { limit: MOST_SHOTS, cut: true }, OWNER_READER);
       const shots = v.shots.filter((s) => s.clip).map((s) => ({ index: s.index, asset: s.clip, in: s.source_in_s, out: s.source_out_s }));
       return shots.length ? { shots, frame: v.fps ? 1 / v.fps : 0 } : null;
     } catch (e) { if (e instanceof Refusal) return null; throw e; }

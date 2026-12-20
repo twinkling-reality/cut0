@@ -38,11 +38,11 @@
 // resting between two, so that whatever else cut0 does goes first.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { MEASURES, createChecks, measurableIn } from './learning.mjs';
+import { MEASURES, createChecks, measurableIn, unreadIn } from './learning.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
 import { versionResultsOf } from './version-results.mjs';
-import { shotsOfVersion } from './shots.mjs';
+import { rangesOf, shotsOfVersion, unreadOf } from './shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { techniquesNamed } from './technique-names.mjs';
 import { didOf } from './learned-did.mjs';
@@ -134,7 +134,8 @@ function createOverTime({ store }) {
   function measureOn(project, ref, list) {
     const out = new Map();
     try {
-      const shots = shotsOfVersion(store, project, ref, { limit: 2000 }, READER).shots.filter((s) => !s.withheld && s.clip);
+      const all = shotsOfVersion(store, project, ref, { limit: 2000 }, READER).shots;
+      const shots = all.filter((s) => !s.withheld && s.clip);
       const at = new Map(shots.map((s) => [s.index, s]));
       const place = (s, more = {}) => ({ shot: s.index, clip: more.clip ?? s.clip, film_in_s: s.film_in_s, film_out_s: s.film_out_s, source_in_s: s.source_in_s, source_out_s: s.source_out_s, at_s: more.at_s ?? s.film_in_s, source_at_s: more.source_at_s ?? s.source_in_s, ...(more.edge ? { edge: more.edge, word_in_s: more.word_in_s, word_out_s: more.word_out_s } : {}) });
       const taste = list.filter((c) => MEASURES[c.measure].taste);
@@ -145,16 +146,16 @@ function createOverTime({ store }) {
           const places = [];
           let breaks = 0;
           m.find(film, c.condition, (shot, _line, more) => { breaks++; const s = shot ? at.get(shot.index) : null; if (s && places.length < MOST_PLACES) places.push(place(s, m.words ? more : {})); });
-          out.set(c.id, { breaks, places, unread: m.unread?.(film).length ?? 0, unsaid: m.words ? film.words?.unsaid?.length ?? 0 : 0, looked: m.looked?.(film) ?? shots.length });
+          out.set(c.id, { breaks, places, unread: unreadIn(c.measure, film), unsaid: m.words ? film.words?.unsaid?.length ?? 0 : 0, looked: m.looked?.(film) ?? shots.length });
         }
       }
       const other = list.filter((c) => !MEASURES[c.measure].taste);
       if (other.length) {
-        const run = checks.run(project, shots.map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` })), { only: other });
+        const run = checks.run(project, rangesOf(shots), { only: other });
         for (const c of other) {
           const failed = run.failed.filter((f) => f.check === c.id);
           const places = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])))].map((n) => at.get(n)).filter(Boolean).slice(0, MOST_PLACES).map((s) => place(s));
-          out.set(c.id, { breaks: failed.length, places, unread: run.unmeasured.filter((u) => u.check === c.id).length, looked: c.asset ? shots.filter((s) => s.clip === c.asset).length : shots.length });
+          out.set(c.id, { breaks: failed.length, places, unread: run.unmeasured.filter((u) => u.check === c.id).length + unreadOf(all), looked: c.asset ? shots.filter((s) => s.clip === c.asset).length : shots.length });
         }
       }
     } catch (e) { if (e instanceof Refusal) return null; throw e; }

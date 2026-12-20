@@ -185,7 +185,7 @@ export function readbackProjectVersion(store, project, opts = {}, reader = OWNER
     if (hit) return hit;
   }
 
-  const intendedShots = shotsOfVersion(store, project, versionRef, { limit: 2000 }, reader);
+  const intendedShots = shotsOfVersion(store, project, versionRef, { limit: 2000, cut: true }, reader);
   let storedSeq = seqRef;
   if (!storedSeq && /^b\d+$/.test(versionRef)) {
     const b = store.getBranch(versionRef);

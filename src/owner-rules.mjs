@@ -45,13 +45,13 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
-import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, suggestionsOf } from './learning.mjs';
+import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, suggestionsOf, unreadIn } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
 import { keepsOf } from './keeps.mjs';
-import { RESULT, versionResultsOf } from './version-results.mjs';
+import { RESULT, resultLine, versionResultsOf } from './version-results.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
-import { shotsOfVersion } from './shots.mjs';
+import { rangesOf, shotsOfVersion, unreadOf } from './shots.mjs';
 import { sincePicked, versionShotsOf } from './version-shots.mjs';
 import { filmOf } from './taste-rules.mjs';
 import { FILM } from './scenes.mjs';
@@ -390,18 +390,18 @@ export function createOwnerRules({ store }) {
           const at = [];
           let breaks = 0;
           MEASURES[c.measure].find(film, c.condition, (shot) => { breaks++; if (shot) at.push(shot.index); });
-          const unread = MEASURES[c.measure].unread?.(film).length ?? 0;
+          const unread = unreadIn(c.measure, film);
           out.set(c.id, { breaks, shots: [...new Set(at)].slice(0, MAX_SHOTS), ...(unread ? { unmeasured: unread } : {}) });
         }
       }
       const other = list.filter((c) => !MEASURES[c.measure].taste);
       if (other.length) {
-        const shots = shotsOfVersion(store, project, ref, { limit: 2000 }, READER).shots.filter((x) => !x.withheld && x.clip);
-        const run = checks.run(project, shots.map((x) => ({ asset: x.clip, in_s: x.source_in_s, out_s: x.source_out_s, ref: `shot:${x.index}` })), { only: other });
+        const { shots } = shotsOfVersion(store, project, ref, { limit: 2000 }, READER);
+        const run = checks.run(project, rangesOf(shots), { only: other });
         for (const c of other) {
           const failed = run.failed.filter((f) => f.check === c.id);
           const at = [...new Set(failed.map((f) => Number(String(f.range?.ref ?? '').split(':')[1])).filter(Number.isInteger))];
-          out.set(c.id, { breaks: failed.length, shots: at.slice(0, MAX_SHOTS), unmeasured: run.unmeasured.filter((u) => u.check === c.id).length });
+          out.set(c.id, { breaks: failed.length, shots: at.slice(0, MAX_SHOTS), unmeasured: run.unmeasured.filter((u) => u.check === c.id).length + unreadOf(shots) });
         }
       }
     } catch (e) { if (e instanceof Refusal) return null; throw e; }
@@ -731,8 +731,9 @@ export function createOwnerRules({ store }) {
 
   // ---------- a rule taken late ----------
 
+  // The shots of a version; a record made while no rule stood does not say how many there are.
   function shotsIn(project, branch) {
-    try { return shotsOfVersion(store, project, branch, { limit: 2000 }, READER).shots.filter((x) => !x.withheld).length; } catch (e) { if (e instanceof Refusal) return null; throw e; }
+    try { return shotsOfVersion(store, project, branch, { limit: 2000 }, READER).shots.filter((x) => !x.withheld); } catch (e) { if (e instanceof Refusal) return null; throw e; }
   }
   // The newest version of a part measured against the rules it was never measured against: a newer
   // record of the same state, holding what it had and them. Nothing when there are none.
@@ -747,14 +748,13 @@ export function createOwnerRules({ store }) {
     const stands = new Set(now.map((c) => c.id));
     const rules = [...r.rules.filter((x) => !MEASURES[x.measure] || stands.has(x.check)),
       ...missing.map((c) => ({ check: c.id, measure: c.measure, level: c.level ?? 'work', says: c.says, ...got.get(c.id) }))];
-    const broke = rules.filter((x) => x.breaks);
+    const all = shotsIn(project, branch);
     const { id: _i, measured_at: _m, ...was } = r;
     store.appendEvents([{
       env: { ...DAEMON, project, ref: (id) => `vr${id}`, class: 'D' }, kind: RESULT,
       payload: {
-        ...was, shots: was.shots ?? shotsIn(project, branch), rules, rule_count: rules.length, breaks: rules.reduce((n, x) => n + x.breaks, 0), late: missing.map((c) => c.id),
-        line: broke.length ? `${branch} breaks ${plural(broke.length, 'rule')} of the owner's (${broke.map((x) => `${x.check} ${x.says}: ${plural(x.breaks, 'time')}`).join('; ')}), out of ${rules.length} measured. Advisory: nothing is refused.`
-          : `${branch} keeps all ${plural(rules.length, 'standing rule')} of the owner's that reach this work.`,
+        ...was, shots: was.shots ?? all?.length ?? null, rules, rule_count: rules.length, breaks: rules.reduce((n, x) => n + x.breaks, 0), late: missing.map((c) => c.id),
+        line: resultLine(branch, rules, { shots: all }),
       },
     }]);
   }

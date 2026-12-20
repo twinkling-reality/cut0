@@ -66,7 +66,11 @@ export const MEASURES = {
     says: (c) => `no one person in more than ${c.max} shot${c.max === 1 ? '' : 's'} in a row`,
     find(film, c, add) {
       const runs = new Map();
+      let last = 0;
       for (const s of film.shots) {
+        // Who is in a shot that could not be read is not known: what comes after it starts anew.
+        if (s.index !== last + 1) runs.clear();
+        last = s.index;
         for (const k of [...runs.keys()]) if (!s.people.has(k)) runs.delete(k);
         for (const k of s.people) {
           const r = runs.get(k) ?? { count: 0, start: s.index };
@@ -145,7 +149,7 @@ export const MEASURES = {
     params: { min_shots: [1, 10000] }, need: ['min_shots'], dflt: {}, whole: ['min_shots'], taste: 'missing_group_introduction',
     says: (c) => `every recurring person is in the film, once it has ${c.min_shots} shots`,
     find(film, c, add) {
-      if (film.shots.length < c.min_shots) return;
+      if (film.shots.length < c.min_shots || film.missing?.length) return;
       const met = new Set(film.shots.flatMap((s) => [...s.people]));
       const missing = film.recurring.filter((k) => !met.has(k));
       if (!missing.length) return;
@@ -166,6 +170,7 @@ export const MEASURES = {
     looked: (film) => film.words?.looked ?? 0,
   },
 };
+export const unreadIn = (measure, film) => (film.missing?.length ?? 0) + (MEASURES[measure].unread?.(film).length ?? 0) || (film.shots.length ? 0 : 1);
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
 // What the owner keeps, in the same records as his checks: a shot (the owner action keep) and a part
@@ -561,7 +566,7 @@ export function createChecks({ store }) {
       }
       if (c.measure === 'shot.length' && (!shots || c.asset)) {
         for (const r of mine) {
-          const d = r.out_s - r.in_s;
+          const d = r.length_s ?? r.out_s - r.in_s;
           if (c.condition.min !== undefined && d < c.condition.min - 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the shortest allowed is ${c.condition.min} s`);
           else if (c.condition.max !== undefined && d > c.condition.max + 1e-6) failed(r, r2(d), `the shot at ${where(r)} is ${r2(d)} s; the longest allowed is ${c.condition.max} s`);
           else out.passed++;

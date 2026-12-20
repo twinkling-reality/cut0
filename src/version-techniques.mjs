@@ -110,7 +110,7 @@ function withHeard(read, heard, numbers, at) {
 }
 
 // The newest state of the file a version is followed from, or null.
-function fileOf(store, branch) {
+export function fileOf(store, branch) {
   const plays = versionShotsOf(store);
   plays.sync();
   for (const v of plays.versions.values()) if (v.branch === branch) return v;

@@ -23,7 +23,8 @@ import { forgettable } from './newest.mjs';
 import { facesOfFrame, saliencyOfFrame } from './face-box.mjs';
 import { loadShotSignals } from './shot-signals.mjs';
 import { byShot, ofWhole, countsOf, differences } from './techniques.mjs';
-import { techniquesIn } from './version-techniques.mjs';
+import { fileOf, filmTimes, techniquesIn, techniquesInFile } from './version-techniques.mjs';
+import { versionShotsOf } from './version-shots.mjs';
 import { seconds } from './time.mjs';
 
 export { loadShotSignals };
@@ -199,8 +200,11 @@ export function parseShotsQuery(q) {
 
 // opts.techniques: also what cut0 finds of the editing techniques in it (techniques.mjs), on the shots
 // and for the version as a whole.
+// A followed version cut0 has no cut of to play (it lacks a clip, or the lengths do not fit) is read from its
+// file: from_file, and missing_shots when some of them cannot be read, each there with missing and no clip.
+// opts.cut: only what cut0 has a cut of, for who builds from it or holds it against Final Cut.
 export function shotsOfVersion(store, project, versionRaw = FILM, opts = {}, reader = OWNER_READER) {
-  const entry = versionEntry(store, project, versionRaw, reader, !!opts.techniques);
+  const entry = versionEntry(store, project, versionRaw, reader, !!opts.techniques, !!opts.cut);
   const full = opts.techniques ? (entry.told ??= { ...withTechniques(entry.full, entry.read), ...againstBefore(store, project, entry, reader) }) : entry.full;
   const limit = opts.limit ?? 1000;
   if (full.shots.length <= limit) return full;
@@ -222,12 +226,37 @@ function againstBefore(store, project, entry, reader) {
 }
 // A change as it stands with the shots of the newer version.
 export const changeSaid = ({ shot_a: was, shot_b: shot, in_a: before, in_b: now, a: _a, b: _b, ...x }) => ({ ...x, shot, was, before, now });
+export const rangesOf = (shots) => shots.filter((s) => s.clip && !s.withheld)
+  .map((s) => ({ asset: s.clip, in_s: s.source_in_s, out_s: s.source_out_s, ...(Math.abs(s.source_out_s - s.source_in_s - s.duration_s) > 1e-4 ? { length_s: s.duration_s } : {}), ref: `shot:${s.index}` }));
+export const unreadOf = (shots) => (shots.length ? shots.filter((s) => s.missing).length : 1);
 export function withTechniques(full, read) {
   const on = byShot(read);
   return { ...full, techniques: { counts: countsOf(read), whole: ofWhole(read) }, shots: full.shots.map((s) => (on.has(s.index) && !s.withheld ? { ...s, techniques: on.get(s.index) } : s)) };
 }
 
-function versionEntry(store, project, versionRaw, reader, techniques) {
+// What a followed version's file gives, as the items of a cut: a shot whose piece cut0 does not have, or of which
+// the file does not say enough, stands in its place with no clip. at and end are null where they are not known.
+function itemsInFile(store, ctx, state) {
+  const plays = versionShotsOf(store);
+  const list = plays.matched(state);
+  const place = plays.placeOf(state.project, list, state.fps ?? null, state.fcp?.sequence ?? null);
+  const { times, length } = filmTimes(list, place);
+  const exact = (x) => (typeof x === 'number' ? seconds(x) : null);
+  // As long as its range in the clip, as in a cut cut0 plays, unless its place in the film is another length.
+  const lasting = (inFilm, inClip) => (!inFilm || (inClip && Math.abs(inFilm.sub(inClip).toNumber()) <= (place.placed ? 1 / place.fps : 0) + 1e-6) ? inClip : inFilm);
+  const items = list.map((s, i) => {
+    const [at, end] = times[i].map(exact);
+    const [sourceIn, sourceOut] = [exact(s.in), exact(s.out)];
+    const missing = !s.asset || !!s.unusable || !sourceIn || !sourceOut;
+    return {
+      kind: 'clip', item: null, missing, asset: missing ? null : s.asset, sourceIn, sourceOut, at, end, duration: lasting(at && end && end.sub(at), sourceIn && sourceOut && sourceOut.sub(sourceIn)) ?? ZERO,
+      held: !ctx.reader.owner && !!s.asset && ctx.isAssetRangeHeld(s.asset, sourceIn, sourceOut),
+    };
+  });
+  return { state, items, duration: exact(length) };
+}
+
+function versionEntry(store, project, versionRaw, reader, techniques, cut = false) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -238,7 +267,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
 
   const ref = resolvePartOrVersionRef(store, project, versionRaw);
   const head = store.head?.()?.hash ?? null;
-  const visKey = `${project}\0${ref}\0${isOwner ? 'owner' : `agent:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;
+  const visKey = `${project}\0${ref}\0${cut ? 'cut' : ''}\0${isOwner ? 'owner' : `agent:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;
 
   let result = null;
   if (head) {
@@ -267,6 +296,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
     let tl = null;
     let parts = null;
     const opsCounter = { count: 0 };
+    let state = null;
 
     if (ref === FILM || /^sc\d+(?:-\d+)?$/.test(ref)) {
       const s = store.sceneFor(project, ref, 'version');
@@ -304,6 +334,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
       totalDur = cursor;
       tl.duration = totalDur;
       resolvedScene = top.id === FILM ? null : top.id;
+      if (!items.length && top.chosen) state = top.chosen.pinned ? versionShotsOf(store).stateOf(top.chosen.pinned) : fileOf(store, top.chosen.branch);
     } else {
       const resolved = resolveRef(ctx, film, ref, 'version', { scope });
       items = resolved.items;
@@ -312,6 +343,12 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
       tl = resolved;
       resolvedScene = resolved.scene ?? null;
       resolvedVersion = resolved.kind === 'branch' ? resolved.ref : null;
+      if (!items.length && resolvedVersion) state = fileOf(store, resolvedVersion);
+    }
+    const filed = state?.shots?.length && !cut ? itemsInFile(store, ctx, state) : null;
+    if (filed) {
+      items = filed.items;
+      totalDur = filed.duration ?? totalDur;
     }
 
     // The version's rate, else the project's; none in a project with no video (frames are null).
@@ -320,7 +357,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
     const fps = exactRate ? round3(exactRate) : null;
     const frameAt = (sec) => (exactRate ? Math.round(sec * exactRate) : null);
 
-    const active = items
+    const active = filed ? items : items
       .filter((it) => it.enabled !== false && it.kind !== 'transition' && it.kind !== 'gap')
       .sort((a, b) => a.at.cmp(b.at) || a.end.cmp(b.end));
 
@@ -335,10 +372,12 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
     const shots = [];
     for (let i = 0; i < active.length; i++) {
       const it = active[i];
-      const filmInS = round6(it.at.toNumber());
-      const filmOutS = round6(it.end.toNumber());
-      const filmInFrame = frameAt(filmInS);
-      const filmOutFrame = frameAt(filmOutS);
+      const filmInS = it.at ? round6(it.at.toNumber()) : null;
+      const filmOutS = it.end ? round6(it.end.toNumber()) : null;
+      const placed = filmInS !== null && filmOutS !== null;
+      const filmInFrame = placed ? frameAt(filmInS) : null;
+      const filmOutFrame = placed ? frameAt(filmOutS) : null;
+      const filmFrames = exactRate && placed ? Math.max(0, filmOutFrame - filmInFrame) : null;
       const shotScene = it.scene ?? resolvedScene ?? null;
       const shotVersion = it._version ?? resolvedVersion ?? null;
 
@@ -352,10 +391,19 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
           version: shotVersion,
           film_in_frame: filmInFrame,
           film_out_frame: filmOutFrame,
-          film_frames: exactRate ? Math.max(0, filmOutFrame - filmInFrame) : null,
+          film_frames: filmFrames,
           film_in_s: filmInS,
           film_out_s: filmOutS,
           fps,
+        });
+        continue;
+      }
+      if (it.missing) {
+        shots.push({
+          index: i + 1, row: String(i + 1), kind: it.kind, scene: shotScene, scene_name: shotScene ? (sceneNames.get(shotScene) ?? shotScene) : null, version: shotVersion,
+          clip: null, missing: true, source_in_s: it.sourceIn ? round6(it.sourceIn.toNumber()) : null, source_out_s: it.sourceOut ? round6(it.sourceOut.toNumber()) : null,
+          duration_s: placed || (it.sourceIn && it.sourceOut) ? round6(it.duration.toNumber()) : null,
+          film_in_frame: filmInFrame, film_out_frame: filmOutFrame, film_frames: filmFrames, film_in_s: filmInS, film_out_s: filmOutS, fps,
         });
         continue;
       }
@@ -369,7 +417,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
       const sigs = clip ? sigMap.get(clip) : null;
       const actionFrameS = computeActionFrame(srcIn, srcOut, sigs, hold);
       const actionOffsetS = Math.max(0, actionFrameS - srcIn);
-      const actionFilmFrame = exactRate ? Math.min(filmOutFrame, Math.max(filmInFrame, frameAt(filmInS + actionOffsetS))) : null;
+      const actionFilmFrame = exactRate && placed ? Math.min(filmOutFrame, Math.max(filmInFrame, frameAt(filmInS + actionOffsetS))) : null;
       const crop = computeShotCrop(assetObj, srcIn, srcOut, sigs, hold, it.effects ?? null);
 
       shots.push({
@@ -383,10 +431,10 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
         ...(canonical && canonical !== clip ? { canonical_asset: canonical } : {}),
         source_in_s: srcIn,
         source_out_s: srcOut,
-        duration_s: round6(Math.max(0, srcOut - srcIn)),
+        duration_s: filed ? round6(it.duration.toNumber()) : round6(Math.max(0, srcOut - srcIn)),
         film_in_frame: filmInFrame,
         film_out_frame: filmOutFrame,
-        film_frames: exactRate ? Math.max(0, filmOutFrame - filmInFrame) : null,
+        film_frames: filmFrames,
         film_in_s: filmInS,
         film_out_s: filmOutS,
         fps,
@@ -404,6 +452,7 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
       });
     }
 
+    const missing = filed ? shots.filter((s) => s.missing).length : 0;
     const fullResult = {
       project,
       version: ref,
@@ -415,11 +464,12 @@ function versionEntry(store, project, versionRaw, reader, techniques) {
       total_frames: frameAt(totalDur.toNumber()),
       total_shots: shots.length,
       portrait_shots: shots.filter((s) => s.crop?.portrait).length,
+      ...(filed ? { from_file: true } : {}), ...(missing ? { missing_shots: missing } : {}),
       shots,
-      line: `${shots.length} shot${shots.length === 1 ? '' : 's'} in film order for ${ref} (${round6(totalDur.toNumber())} s${fps ? ` at ${fps} fps` : ', no frame rate'}).`,
+      line: `${shots.length} shot${shots.length === 1 ? '' : 's'} in film order for ${ref} (${round6(totalDur.toNumber())} s${fps ? ` at ${fps} fps` : ', no frame rate'}).${missing ? ` cut0 cannot read ${missing} of them: it does not have the piece, or the file does not say enough of it.` : ''}`,
     };
 
-    const read = techniques ? techniquesIn({ store, project, ctx, film, ref, scene: resolvedScene, tl, active, sigMap, copies: copyIdx, fps: exactRate, parts }) : null;
+    const read = !techniques ? null : filed ? techniquesInFile({ store, ctx, film, v: filed.state, signals: sigMap, movieFps: exactRate }) : techniquesIn({ store, project, ctx, film, ref, scene: resolvedScene, tl, active, sigMap, copies: copyIdx, fps: exactRate, parts });
     result = { full: fullResult, read, active: read ? active : null, told: null };
     if (head) shotsCache.get(store)?.byKey.set(visKey, result);
   }
