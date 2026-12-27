@@ -88,7 +88,7 @@ test('who and what is spoken of is counted where it plays; an agent is told only
   // All that is said in the film's own answer is the film's: that of its newest version, while none is picked.
   assert.deepEqual(presenceOfProject(f.store, 'film').film.spoken, of(f, id).spoken);
   const closed = of(f, id, agent());
-  assert.deepEqual([closed.spoken, closed.spoken_left_out], [undefined, 'How often somebody or something is spoken of is left out: the owner has not shared what people say for this film.']);
+  assert.deepEqual([closed.spoken, closed.spoken_left_out], [undefined, 'How often somebody or something is spoken of is left out: the owner has not shared what people say for this film. The owner can share what people say in cut0: Settings, Permissions, "Read what people say".']);
   // Shared speech does not share the name.
   assert.deepEqual(of(f, id, agent(['D'], true)).spoken.map((x) => x.label), ['dog']);
   assert.deepEqual(of(f, id, agent(['D', 'P'], true)).spoken.map((x) => [x.label, x.times]), [['Ann Lee', 2], ['dog', 2]]);
@@ -109,6 +109,8 @@ test('an agent that saved a version hears of who is missing, who is far above th
   for (let i = 0; i < 12; i++) f.clip(looks(4), { labels: looks(4, 'sky') });
   const hut = f.clip(looks(30), { labels: Array.from({ length: 30 }, (_, i) => (i % 10 < 2 ? ['lantern'] : [])) });
   const some = f.version('One', [[a, 0, 20], [ab, 0, 5], [shore, 0, 8]]);
+  assert.deepEqual(outstanding(f.store, 'film', some, agent()), [], 'presence.say is off by default');
+  f.do('setting', { name: 'presence.say', value: true });
   assert.deepEqual(outstanding(f.store, 'film', some, agent()).map((x) => x.text), [
     'Person 2 is in 1 min of the footage, and in neither this version nor the film.',
     'Person 1 is in 25 s of its 33 s; the next one, Person 3, is in 5 s.',

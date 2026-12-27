@@ -1,0 +1,153 @@
+/* 20-card Face Precision Eye-Check screen (desktop + 390x844 phone). */
+.fc-view {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: var(--page);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+}
+
+.fc-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 64px 16px 32px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fc-wrap {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fc-head,
+.fc-card-head,
+.fc-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fc-h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.fc-sub,
+.fc-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ink-2);
+}
+
+.fc-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fault);
+}
+
+.fc-banner {
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.fc-banner.ok {
+  background: var(--button);
+  border-color: var(--film-line);
+}
+
+.fc-card {
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fc-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #111212;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fc-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.fc-placeholder {
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.fc-box {
+  position: absolute;
+  border: 2px solid var(--film-line);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.fc-votes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fc-btn {
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--button);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fc-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fc-vote.on,
+.fc-btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+}
+
+@media (max-width: 520px) {
+  .fc-scroll {
+    padding: 58px 10px 24px;
+  }
+  .fc-votes {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,5 +1,5 @@
-// The Library's large picture plays and pauses on a press, and its Play, always there, says Pause while it plays
-// (src/board/library.js), in headless Chrome on the Library's stand-in with made-up clips and one short made-up movie.
+// Footage's large picture plays and pauses on a press, and its Play, always there, says Pause while it plays
+// (src/board/library.js), in headless Chrome on its stand-in with made-up clips and one short made-up movie.
 // Skipped with a reason when Chrome is not installed, or with CUT0_TEST_CHROME=0.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,12 +14,12 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SEEN = `const v = document.querySelector('.lib-large video'); const b = document.querySelector('.lib-large .picture-play'); const r = (e) => e && e.getBoundingClientRect();
   const [pic, at] = [r(document.querySelector('.lib-large')), r(b)];
-  return { play: b?.textContent ?? null, video: !!v, t: v?.currentTime ?? null, paused: v?.paused ?? null, corner: at && pic ? [Math.round(at.left - pic.left), Math.round(pic.bottom - at.bottom)] : null };`;
-// How the Ask button and the Play look, as the page draws them.
-const LOOK = `const keys = ['backgroundColor', 'height', 'borderTopLeftRadius', 'boxShadow', 'fontSize', 'fontWeight', 'paddingLeft', 'paddingRight', 'color', 'letterSpacing'];
-  return ['.library .place-button', '.lib-large .picture-play'].map((s) => { const e = document.querySelector(s); return e && Object.fromEntries(keys.map((k) => [k, getComputedStyle(e)[k]])); });`;
+  return { play: b?.getAttribute('aria-label') ?? null, video: !!v, t: v?.currentTime ?? null, paused: v?.paused ?? null, corner: at && pic ? [Math.round(at.left - pic.left), Math.round(pic.bottom - at.bottom)] : null };`;
+// How the Play looks, as the page draws it.
+const LOOK = `const e = document.querySelector('.lib-large .picture-play'); const s = getComputedStyle(e);
+  return { size: [s.width, s.height], round: parseFloat(s.borderTopLeftRadius) >= 20, color: s.color, glass: s.backgroundColor, sign: e.querySelector('.icon')?.dataset.icon };`;
 
-test('a press on the Library\'s large picture plays and pauses it; its Play is always there and says Pause while it plays', { skip, timeout: 120000 }, async () => {
+test('a press on Footage\'s large picture plays and pauses it; its Play is always there and says Pause while it plays', { skip, timeout: 120000 }, async () => {
   const clipDir = tmpDir('play-3-clip');
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(clipDir, 'c1.mp4')]);
   const d = await serveLibrary(madeLibrary(), { clipDir });
@@ -43,14 +43,12 @@ test('a press on the Library\'s large picture plays and pauses it; its Play is a
       await pause(800);
       await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76, text: 'l' });
       await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76 });
-      if (await wait("return !!document.querySelector('.library')", 3000).catch(() => false)) break;
+      if (await wait("return !!document.querySelector('.footage-page')", 3000).catch(() => false)) break;
     }
-    await wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-rows dd')");
+    await wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-facts [data-row]')");
     let s = await seen();
     assert.deepEqual([s.play, s.video, s.corner], ['Play', false, [12, 12]], 'at rest: Play at the picture\'s lower left, inside it');
-    const [ask, play] = await ev(LOOK);
-    assert.ok(ask && ask.height === '28px' && ask.backgroundColor === 'rgb(255, 255, 255)' && ask.boxShadow !== 'none', `the Ask button, as it is: ${JSON.stringify(ask)}`);
-    assert.deepEqual(play, ask, 'the Play looks as the Ask button does');
+    assert.deepEqual(await ev(LOOK), { size: ['40px', '40px'], round: true, color: 'rgb(255, 255, 255)', glass: 'rgba(22, 24, 26, 0.62)', sign: 'play' }, 'the Play is the film player\'s own');
     // The picture itself, away from its Play.
     await press('.lib-large', 0.75, 0.3);
     s = await wait(`const s = (() => { ${SEEN} })(); return s.t > 0.3 && s;`);

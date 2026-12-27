@@ -21,6 +21,7 @@ import { ffmpeg, inputOf, nicedCmd, tookTooLong } from './media.mjs';
 import { adopt } from './heavy/job.mjs';
 import { overlaps } from './holds.mjs';
 import { round6 } from './records.mjs';
+import { readClip, stretchesOf } from './clip-seconds.mjs';
 import { addressHere, postHere } from './this-mac.mjs';
 import { agentCommand, trialOf } from './agent-program.mjs';
 import { MANAGED_SETTINGS, providerOf } from './runner-route.mjs';
@@ -29,7 +30,6 @@ import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered,
 
 export const VLM_CLOUD_MODEL = 'claude-sonnet-4-6';
 export const VLM_CLOUD_TOOL = 'Anthropic Claude Sonnet Vision';
-export const VLM_CLOUD_VERSION = `${VLM_CLOUD_MODEL}; cloud-vlm-1`;
 export const VLM_LOCAL_MODEL = 'Qwen3-VL-8B-Instruct-Q4_K_M';
 export const VLM_LOCAL_TOOL = 'Qwen3-VL-8B-Instruct (llama-mtmd-cli)';
 export const VLM_LOCAL_VERSION = 'qwen3-vl-8b-q4_k_m; local-vlm-1';
@@ -53,6 +53,16 @@ const VLM_PROMPT_MOMENT = (inS, outS, timestamps) => [
   'Do NOT guess private personal names or specific proper place names unless printed directly on a visible sign.',
   'Return ONLY a single valid JSON object (no markdown fences, no commentary):',
   '{"shot_description":"<1-2 vivid, concrete sentences of what happens in this moment>","action":"<specific physical action/interaction>","framing":"<extreme_closeup|closeup|medium_closeup|medium|medium_wide|wide|extreme_wide|aerial|pov|insert>","camera_motion":"<locked|handheld|pan|tilt|push_in|pull_back|tracking|orbit|whip_pan|drone_glide>","place_setting":"<visual environment/setting>","ocr_signs":["<exact readable text on signs, empty array if none>"],"lighting":"<lighting quality & mood>","expression":"<visible facial expressions/energy or none>","wardrobe":"<visible clothing/gear/colors or none>","quality_notes":"<focus, sharpness, exposure, shake, composition notes>"}',
+].join('\n');
+
+// A stretch whose edges were measured (clip-seconds.mjs): what lies between them is asked for, in few words, and no second. A
+// model of this size tells the seconds of a clip wrong more often than not, and tells well what somebody does.
+const VLM_PROMPT_BETWEEN = (n, long) => [
+  `You are given ${n} picture${n === 1 ? '' : 's'} of ONE stretch of ${long.toFixed(1)} seconds of a video, in the order of time.${n === 3 ? ' The first is as it begins, the second where the most moves, the last as it ends.' : ''}`,
+  'Say what happens between the first picture and the last: who does what. Say only what can be seen. If nobody does anything, say what moves. If only the light, the focus or the camera changes, or if it cannot be told from the pictures, leave action empty.',
+  'Do NOT guess names of people or places, and do NOT name any times.',
+  'Return ONLY one JSON object (no markdown fences, no commentary):',
+  '{"action":"<at most ten words with a verb, as: a man pulls a boat onto the beach>","shot_description":"<one plain sentence of what is seen>","expression":"<the look on a face, or none>"}',
 ].join('\n');
 
 function cleanStr(v, maxLen = 400) {
@@ -236,6 +246,8 @@ export function selectUnheldTimestamps({ durationS, moments = [], hold = null, r
 }
 
 // Extract downscaled max-768px JPEGs ONLY for unheld timestamps; never decodes held assets or ranges.
+// Pictures of one clip that lie within so many seconds are taken in one pass.
+const CLOSE_S = 4;
 export async function extractUnheldKeyframes({ file, hold = null, timestamps = [], maxPx = VLM_MAX_PX, workDir = os.tmpdir() }) {
   if (hold === true) return { frames: [], cleanup: async () => {} };
   const safeTs = (timestamps ?? []).filter((t) => {
@@ -252,6 +264,24 @@ export async function extractUnheldKeyframes({ file, hold = null, timestamps = [
   const frames = [];
   const scaleExpr = `scale='min(${maxPx},iw)':'min(${maxPx},ih)':force_original_aspect_ratio=decrease`;
   try {
+    // Pictures that lie close together are taken in one pass: each by itself is read again from the last whole picture before it, which
+    // in many files is seconds back. Where one is missing then, all are taken one by one.
+    const [first, last] = [safeTs[0], safeTs.at(-1)];
+    if (safeTs.length > 1 && last - first <= CLOSE_S && safeTs.every((t, i) => !i || t > safeTs[i - 1])) {
+      const since = safeTs.map((t) => Math.max(0, t - first - 0.0005).toFixed(4));
+      const pick = ['isnan(prev_selected_t)', ...since.slice(1).map((s) => `gte(t,${s})*lt(prev_selected_t,${s})`)].join('+');
+      await ffmpeg([
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+        '-ss', String(first),
+        ...inputOf(file),
+        '-t', String(Math.round((last - first + 1) * 1000) / 1000), '-vf', `select='${pick}',${scaleExpr}`, '-fps_mode', 'passthrough',
+        '-frames:v', String(safeTs.length), '-q:v', '4',
+        path.join(dir, 'f%d.jpg'),
+      ]);
+      for (const [i, t] of safeTs.entries()) { const p = path.join(dir, `f${i + 1}.jpg`); const st = await fsp.stat(p).catch(() => null); if (st?.size > 0) frames.push({ t, path: p, bytes: st.size }); }
+      if (frames.length === safeTs.length) return { frames, cleanup };
+      frames.length = 0;
+    }
     for (let i = 0; i < safeTs.length; i++) {
       const t = safeTs[i];
       const outPath = path.join(dir, `f${i}.jpg`);
@@ -559,7 +589,8 @@ export async function callLocalQwenVlm({
   maxTokens = 1024,
   timeoutMs = 180000,
 }) {
-  if (!Array.isArray(frames) || !frames.length) throw new Error('no keyframes to analyze');
+  // Words alone, about what it wrote itself (happenings/by-mac.mjs), are asked of the server.
+  if (!Array.isArray(frames) || (!frames.length && !localServerUrl)) throw new Error('no keyframes to analyze');
 
   // Optional fast path: a llama-server on this Mac, kept up for a bulk batch. The stills go to it alone
   // (this-mac.mjs), whoever named it.
@@ -584,7 +615,7 @@ export async function callLocalQwenVlm({
       const text = data.choices?.[0]?.message?.content ?? '';
       return { text, model: VLM_LOCAL_MODEL, cost_usd: 0, input_tokens: data.usage?.prompt_tokens ?? 0, output_tokens: data.usage?.completion_tokens ?? 0 };
     } catch (e) {
-      const canFallback = fallbackToCli && modelsDir
+      const canFallback = fallbackToCli && frames.length && modelsDir
         && fs.existsSync(path.join(modelsDir, 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf'))
         && fs.existsSync(path.join(modelsDir, 'mmproj-F16.gguf'));
       if (!canFallback) throw e;
@@ -628,6 +659,13 @@ export async function callLocalQwenVlm({
   });
 }
 
+// As a stretch begins, where it is strongest, and as it ends; none within half a second of what is held back.
+function threeOf({ from_s, to_s, at_s }, hold) {
+  const long = to_s - from_s; const [a, z] = [from_s + long * 0.06, to_s - long * 0.06];
+  const mid = at_s - a > long * 0.15 && z - at_s > long * 0.15 ? at_s : (a + z) / 2;
+  return [a, mid, z].map((t) => Math.round(t * 100) / 100).filter((t) => !Array.isArray(hold) || !overlaps(Math.max(0, t - 0.5), t + 0.5, hold));
+}
+
 // Run one non-destructive VLM analysis pass on ONE unheld clip (or one specific moment range) and
 // append the run + time-ranged vlm.shot observations to the cut0 event log.
 export async function analyseAssetVlm({
@@ -648,6 +686,7 @@ export async function analyseAssetVlm({
   agent = null,
   callLocal = callLocalQwenVlm,
   waitMs = 1500,
+  edges = null,
 }) {
   if (backend !== 'cloud' && backend !== 'local') {
     throw new Refusal({ field: 'backend', fix: 'backend is "cloud" or "local".' }, 422);
@@ -670,6 +709,20 @@ export async function analyseAssetVlm({
   const mergedHold = Array.isArray(hold) || Array.isArray(pathHold)
     ? [...(Array.isArray(hold) ? hold : []), ...(Array.isArray(pathHold) ? pathHold : [])]
     : null;
+
+  // Moments with no range named: the stretches in which something happens by what was measured of the clip, each asked about
+  // by itself. Only by the model on this Mac: whoever sends pictures away says which.
+  if (backend === 'local' && pass === 'moment' && !Array.isArray(momentRange)) {
+    const clip = readClip(store, project, assetId); const list = clip ? stretchesOf(clip, maxFrames ? { most: Math.max(1, Math.floor(maxFrames / 3)) } : {}) : [];
+    if (!list.length) return { status: 'skipped', reason: 'nothing_measured', asset: assetId };
+    const all = { status: 'skipped', reason: 'already_done', asset: assetId, backend, pass, model: VLM_LOCAL_MODEL, stretches: list.length, segments: 0, keyframes: 0, cost_usd: 0, wall_ms: 0 };
+    for (const s of list) {
+      const r = await analyseAssetVlm({ store, project, assetId, file, backend, pass, momentRange: [s.from_s, s.to_s], edges: s, workDir, modelsDir, localServerUrl, force, callLocal });
+      if (r.status !== 'done') { if (r.reason !== 'already_done' && all.status !== 'done') all.reason = r.reason; continue; }
+      Object.assign(all, { status: 'done', run: r.run, segments: all.segments + r.segments, keyframes: all.keyframes + r.keyframes, wall_ms: all.wall_ms + r.wall_ms }); delete all.reason;
+    }
+    return all;
+  }
 
   const targetModel = backend === 'cloud' ? VLM_CLOUD_MODEL : VLM_LOCAL_MODEL;
   if (!force) {
@@ -697,7 +750,7 @@ export async function analyseAssetVlm({
     .map((o) => ({ in_s: o.about.in_s, out_s: o.about.out_s }));
 
   const most = Math.floor(backend === 'cloud' ? mostStills() : Number(maxFrames) >= 1 ? Number(maxFrames) : 6);
-  const timestamps = selectUnheldTimestamps({
+  const timestamps = edges ? threeOf(edges, mergedHold) : selectUnheldTimestamps({
     durationS: dur,
     moments,
     hold: mergedHold,
@@ -716,7 +769,7 @@ export async function analyseAssetVlm({
   }
 
   try {
-    const prompt = pass === 'moment' && Array.isArray(momentRange)
+    const prompt = edges ? VLM_PROMPT_BETWEEN(extracted.frames.length, momentRange[1] - momentRange[0]) : pass === 'moment' && Array.isArray(momentRange)
       ? VLM_PROMPT_MOMENT(momentRange[0], momentRange[1], extracted.frames.map((f) => f.t))
       : VLM_PROMPT_CLIP(extracted.frames.map((f) => f.t), dur);
 
@@ -735,7 +788,8 @@ export async function analyseAssetVlm({
       for (let i = 0; i < rawSegs.length; i++) {
         const defFrom = rawSegs.length === 1 ? rangeLo : round6(rangeLo + ((rangeHi - rangeLo) * i) / rawSegs.length);
         const defTo = rawSegs.length === 1 ? rangeHi : round6(rangeLo + ((rangeHi - rangeLo) * (i + 1)) / rawSegs.length);
-        const seg = normalizeVlmShot(rawSegs[i], {
+        // Its seconds are the measured ones, whatever the model says.
+        const seg = normalizeVlmShot(edges ? { ...rawSegs[i], from_s: momentRange[0], to_s: momentRange[1] } : rawSegs[i], {
           fromS: defFrom,
           toS: defTo,
           keyframesS: frames.map((f) => f.t),
@@ -748,7 +802,8 @@ export async function analyseAssetVlm({
         seg.from_s = round6(Math.max(0, Math.min(dur - 0.05, seg.from_s)));
         seg.to_s = round6(Math.max(seg.from_s + 0.05, Math.min(dur, seg.to_s)));
         if (Array.isArray(mergedHold) && overlaps(seg.from_s, seg.to_s, mergedHold)) continue;
-        normSegs.push(seg);
+        normSegs.push(edges ? { ...seg, at_s: edges.at_s } : seg);
+        if (edges) break;
       }
       return normSegs;
     };
@@ -765,7 +820,7 @@ export async function analyseAssetVlm({
           provider: backend === 'cloud' ? 'anthropic' : 'local',
           model: res.model ?? targetModel,
           pass,
-          ...(momentRange ? { moment_range: momentRange } : {}),
+          ...(momentRange ? { moment_range: momentRange } : {}), ...(edges ? { edges: 'measured', at_s: edges.at_s } : {}),
           max_px: VLM_MAX_PX,
           keyframes: frames.length,
           keyframes_s: frames.map((f) => f.t),

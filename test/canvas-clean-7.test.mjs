@@ -13,13 +13,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { realFilm, PICS } from './canvas-clean-real.mjs';
 import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,7 +101,7 @@ function fair(ms, label) {
 }
 
 test('motion and hover: the pointer moves things, the arrows do not, Reduce motion stops all of it', { skip, timeout: 900000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-motion-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('motion-clip'));
   const film = await serveReal(realFilm({ six: true }), { clip: path.join(clipDir, 'c1.mp4') });
   const library = await serveLibrary(madeLibrary(), { clipDir });
   const chrome = await launchChrome();
@@ -137,25 +137,25 @@ test('motion and hover: the pointer moves things, the arrows do not, Reduce moti
       assert.deepEqual(p.errors, [], `${size}: no page errors on the film`);
       await p.close();
 
-      // ---- The Library ----
+      // ---- Footage ----
       const q = await open(chrome, `${library.url}#code=made-up`, { width: w, height: h, pics: false });
       await q.wait("return document.querySelectorAll('.chapters .item').length >= 1");
       await pause(900);
       await q.moves();
-      const frameAt = () => q.ev("const s = document.querySelector('body > .library:not(.leaving)') ?? document.getElementById('board'); const r = s.querySelector('.frame-line').getBoundingClientRect(); const c = s.querySelector('.frame-commands').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left), Math.round(c.top), Math.round(c.right)];");
+      const frameAt = () => q.ev("const s = document.querySelector('body > .page:not(.leaving)') ?? document.getElementById('board'); const r = s.querySelector('.frame-line').getBoundingClientRect(); const c = s.querySelector('.frame-commands').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left), Math.round(c.top), Math.round(c.right)];");
       const frameFilm = await frameAt();
       await q.key('l', 60);
-      await q.shot(`${sz}-6-library-crossfade`);
+      await q.shot(`${sz}-6-footage-crossfade`);
       await q.wait("return document.querySelectorAll('.lib-cell img').length >= 6");
       await pause(500);
       const opened = await q.moves();
-      const fadeIn = has(opened, /^library$/, 'opacity');
-      assert.ok(fadeIn.length === 1 && fadeIn[0].duration === 180, `${size}: the Library cross-fades in over the film in 180 ms`);
+      const fadeIn = has(opened, /^page footage-page/, 'opacity');
+      assert.ok(fadeIn.length === 1 && fadeIn[0].duration === 180, `${size}: Footage cross-fades in over the film in 180 ms`);
       assert.deepEqual(await frameAt(), frameFilm, `${size}: the frame stays still`);
       const pics = has(opened, /lib-img/, 'opacity');
       assert.ok(pics.length >= 6 && pics.every((m) => m.duration === 140), `${size}: the clips' pictures fade in as they arrive (${pics.length})`);
-      fair(opened, `${size}, the Library`);
-      if (w === 1380) report.push(`film and Library cross-fade (L, Esc): ${fadeIn[0].duration} ms`, `Library picture fades in when it arrives: ${pics[0].duration} ms`);
+      fair(opened, `${size}, Footage`);
+      if (w === 1380) report.push(`film and Footage cross-fade (L, Esc): ${fadeIn[0].duration} ms`, `Footage picture fades in when it arrives: ${pics[0].duration} ms`);
       // The pointer over a clip not in hand, and over a moment not chosen.
       const [lx, ly] = await q.centre('.lib-cell:not(.chosen) .lib-pic');
       await q.move(lx, ly);
@@ -174,17 +174,17 @@ test('motion and hover: the pointer moves things, the arrows do not, Reduce moti
         await pause(100);
         assert.equal(await q.ev("const e = document.querySelector('.lib-moment:not(.on):hover'); return e ? getComputedStyle(e, '::after').opacity : null;"), '0.3', `${size}: the underline at low strength over a moment`);
       }
-      assert.deepEqual(await q.ev(SIZED), [], `${size}: nothing in the Library transitions width, height, top or left`);
+      assert.deepEqual(await q.ev(SIZED), [], `${size}: nothing on Footage transitions width, height, top or left`);
       await q.moves();
       await q.key('ArrowRight', 300);
-      assert.deepEqual((await q.moves()).filter((m) => !/lib-img/.test(m.cls)).map((m) => m.cls), [], `${size}: an arrow in the Library starts no move (a picture arriving aside)`);
+      assert.deepEqual((await q.moves()).filter((m) => !/lib-img/.test(m.cls)).map((m) => m.cls), [], `${size}: an arrow on Footage starts no move (a picture arriving aside)`);
       await q.key('Escape', 60);
       await q.shot(`${sz}-8-film-crossfade`);
-      await q.wait("return !document.querySelector('body > .library')", 3000);
-      const closed = has(await q.moves(), /library/, 'opacity');
-      assert.ok(closed.length === 1 && closed[0].duration === 180, `${size}: the Library cross-fades off the film in 180 ms`);
+      await q.wait("return !document.querySelector('body > .page')", 3000);
+      const closed = has(await q.moves(), /^page /, 'opacity');
+      assert.ok(closed.length === 1 && closed[0].duration === 180, `${size}: Footage cross-fades off the film in 180 ms`);
       assert.deepEqual(await frameAt(), frameFilm, `${size}: the frame still after`);
-      assert.deepEqual(q.errors, [], `${size}: no page errors in the Library`);
+      assert.deepEqual(q.errors, [], `${size}: no page errors on Footage`);
       await q.close();
 
       // ---- Reduce motion: none of it ----
@@ -207,11 +207,11 @@ test('motion and hover: the pointer moves things, the arrows do not, Reduce moti
       await cl.move(mx, my);
       await cl.down(mx, my);
       await pause(150);
-      assert.equal(await cl.ev("return getComputedStyle(document.querySelector('.lib-cell:hover .lib-pic')).transform;"), 'none', `${size}, calm: no press scale in the Library`);
+      assert.equal(await cl.ev("return getComputedStyle(document.querySelector('.lib-cell:hover .lib-pic')).transform;"), 'none', `${size}, calm: no press scale on Footage`);
       await cl.up(mx, my);
       await cl.key('Escape', 0);
-      assert.ok(!(await cl.ev("return document.querySelector('body > .library');")), `${size}, calm: the Library goes at once`);
-      assert.deepEqual(await cl.moves(), [], `${size}, calm: nothing moved in the Library`);
+      assert.ok(!(await cl.ev("return document.querySelector('body > .page');")), `${size}, calm: Footage goes at once`);
+      assert.deepEqual(await cl.moves(), [], `${size}, calm: nothing moved on Footage`);
       await cl.close();
     }
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'moves.txt'), `${report.join('\n')}\n`);

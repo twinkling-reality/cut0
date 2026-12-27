@@ -11,6 +11,7 @@
 // held only for looking like it goes with it. When he lets go what looked like another, that one alone goes, and
 // the two are not held for each other again (apart).
 import { linkedTo, looksOf, pairsOf } from './copies.mjs';
+import { onlySoundParts } from './copy-look.mjs';
 import { mergeHolds, round6 } from './records.mjs';
 
 // What files are told to be one clip by.
@@ -67,7 +68,8 @@ export function leftOpen(store, one, other, x) {
   const [a, b] = [recorded(store, one), recorded(store, other)];
   return a === null || b === null || Math.abs(a - b) <= SAME_TIME;
 }
-const openIn = (store, asset, value) => (value.looked ?? []).filter((x) => x.asset !== value.undone?.of && leftOpen(store, asset, x.asset, x)).map((x) => x.asset);
+// Where a link was undone for the sound alone, the two still show the same.
+const openIn = (store, asset, value) => (value.looked ?? []).filter((x) => (x.asset === value.undone?.of ? onlySoundParts(value.undone) : leftOpen(store, asset, x.asset, x))).map((x) => x.asset);
 
 // The files that may be this recording too, for all a look could say, whichever of the two was looked at.
 function maybes(store, asset) {

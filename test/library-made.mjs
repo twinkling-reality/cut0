@@ -5,18 +5,17 @@
 // picture here is made up; nothing reaches a model or the network. A stand-in daemon answers the
 // Library's reads from it.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import http from 'node:http';
-import { ROOT } from './helpers.mjs';
+import { ROOT, tmpDir } from './helpers.mjs';
 import { breakdownPart, findingsPart, mediaPart } from './stand-in-reads.mjs';
 import { emptyRead } from './stand-in-empty.mjs';
 import { madeFilm } from './canvas-clean-made.mjs';
 import { madeReview } from './review-made.mjs';
 import { withoutEnding } from '../src/board/clip-name.js';
 import { madeTechniques } from './techniques-made.mjs';
-import { MAC, madeSettings } from './settings-made.mjs';
+import { MAC, SPACE, madeSettings } from './settings-made.mjs';
 import { limitsView } from '../src/heavy/setting.mjs';
 
 export const COUNTS = { clips: 900, seen: 890, faces: 880, moments: 6500, momentClips: 885, motion: 885, sound: 880, speech: 500, lines: 4100, taken: 300, used: 400, people: 40 };
@@ -186,6 +185,14 @@ function presenceOf(lib) {
   return { ...lib.presence, unused: { ...lib.presence.unused, objects: lib.presence.unused.objects.map((o) => ({ ...o, seconds: Math.max(1, o.seconds - (gone.get(o.label) ?? 0)) })) } };
 }
 
+// What a sentence finds in the library (src/footage/query.mjs, a line a clip): any of its words in what is said, seen
+// and heard, those with most of them first, each at its best line's seconds.
+function foundOf(lib, q) {
+  const words = String(q.get('q') ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  const { groups } = searchOf(lib, new URLSearchParams([['q', q.get('q') ?? ''], ['kind', 'speech,vision,sound'], ['limit', '100'], ['per', '1']]));
+  const say = { speech: (t) => `"${t}" is said`, sound: (t) => `${t} is heard`, vision: (t) => t };
+  return { project: PROJECT, asked: { read_as: words, pieces: { words } }, looked: `Looked through ${lib.clips.length} clips.`, matches: groups.map(({ asset, moments: [m] }) => ({ asset: asset.id, from_s: m.at.in_s, to_s: m.at.out_s, why: say[m.kind](m.text) })), line: 'made up' };
+}
 // The library's search: words in what is said, seen and heard, and in what a clip is called, each clip's best line first.
 function searchOf(lib, q) {
   const words = [...new Set(String(q.get('q') ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2))];
@@ -264,7 +271,8 @@ async function listen(server) {
 // in `calls`, as the clip and second of each still in it.
 // A clip held whole has no poster and no still, as cut0 answers for it. `finder`: how the press that shows its
 // file in Finder is answered ('shown', 'none' where no window can open, 'gone'); `found` is what it asked for.
-// `lib.search`: (q, offset, limit) to the search's answer, in place of the library's own words.
+// `lib.found`: (q) to what a sentence finds in the footage, and `lib.search`: (q, offset, limit) to what a search by name
+// and by his words does, in place of the library's own words.
 export async function serveLibrary(lib, { clipDir = null, title = 'A made-up reel', late = 0, none = [], refuse = [], say = null, refuseActs = false, finder = 'shown' } = {}) {
   const found = [];
   const asked = new Map();
@@ -275,7 +283,7 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
   const acts = [];
   const refused = [];
   const streams = new Set();
-  const media = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-library-stills-'));
+  const media = tmpDir('library-stills');
   madePictures(media);
   const board = path.join(ROOT, 'src', 'board');
   const byId = new Map(lib.clips.map((c) => [c.id, c]));
@@ -295,9 +303,13 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
     if (p === '/api/board/state') return json({ projects: [{ id: PROJECT, title, assets: { video: lib.clips.length } }] });
     if (p === '/api/board/story') return json(lib.film);
     if (p === '/api/board/explain') return json({ film: { arc: [] } });
+    // How far the scenes are looked through, where a test makes some: what it gives, or a wait and then what it gives.
+    if (p === '/api/board/story/happenings') return json({ project: PROJECT, happenings: [], ...(await lib.happenings?.() ?? {}) });
+    if (p === '/api/board/story/stories') return json({ project: PROJECT, stories: [] });
+    if (p === '/api/board/film-cut/agent') return json({ there: false });
     if (p === '/api/board/agents') return json({ time: new Date().toISOString(), agents: [] });
-    if (p === '/api/board/lanes') return json({ lanes: [] });
-    if (p === '/api/board/asks') return json({ project: 'film', asks: [] });
+    if (p === '/api/board/lanes') return json({ lanes: lib.lanes ?? [] });
+    if (p === '/api/board/asks') return json({ project: 'film', asks: lib.asks ?? [] });
     if (p === '/api/board/runs') return json({ runs: [] });
     // What is unused and how lines are said (ledger.mjs, speech-meta.mjs), when the made-up library holds them.
     if (p === '/api/board/ledger' && lib.morning) { const lim = Number(url.searchParams.get('limit') ?? 100); const free = lib.morning.best.filter((x) => !away(byId.get(x.asset))); return json({ project: PROJECT, view: 'unused', min_score: 4, summary: { unused_high_score_total: free.length }, unused_moments: free.slice(0, lim) }); }
@@ -322,6 +334,7 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
     if (p === '/api/board/claude-code') return json(se().cc);
     if (p === '/api/board/folders') return json({ project: PROJECT, folders: se().folders });
     if (p === '/api/board/this-mac') return json(limitsView(MAC, se().mac ?? {}));
+    if (p === '/api/board/space') return json(SPACE);
     if (p === '/api/board/analyzers') return json({ project: PROJECT, analyzers: se().analyzers, range_fact_analyzers: [], multi_run_count: 0, multi_run_assets: [], line: 'made up' });
     // Techniques' reads, for the row of views: its own made-up techniques.
     const tq = () => (lib.techniques ??= madeTechniques());
@@ -330,6 +343,7 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
     // Review's reads, for the row of views: nothing found, no notes.
     if (p === '/api/board/findings') return json(findingsPart(q, (lib.review ??= madeReview({ checks: 'none', notes: 'none' })).continuity));
     if (p === '/api/board/notes') { const n = (lib.review ??= madeReview({ checks: 'none', notes: 'none' })); return json({ project: PROJECT, scene: null, status_filter: 'all', counts: { open: 0, answered: 0, verified: 0, total: 0 }, parts: [], notes: n.notes, line: 'made up' }); }
+    if (p === '/api/board/footage') return json(lib.found ? lib.found(q.get('q')) : foundOf(lib, q));
     if (p === '/api/board/search') return json(lib.search ? lib.search(q.get('q'), Number(q.get('offset') ?? 0), Number(q.get('limit') ?? 20)) : searchOf(lib, q));
     const rec = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(p);
     if (rec) {
@@ -431,6 +445,7 @@ export async function serveLibrary(lib, { clipDir = null, title = 'A made-up ree
   const port = await listen(server);
   return {
     url: `http://localhost:${port}/`, acts, found, refused, stillAsks, refusedStills, posterAsks, asked, calls,
+    tell: (msg) => { for (const s of streams) s.write(`event: ${msg.event}\ndata: ${JSON.stringify(msg.data)}\n\n`); },
     close: () => new Promise((r) => { for (const s of streams) s.end(); server.closeAllConnections?.(); server.close(() => { fs.rmSync(media, { recursive: true, force: true }); r(); }); }),
   };
 }

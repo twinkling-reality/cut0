@@ -22,6 +22,8 @@
 //   read("cut0://learning/<project>?rule=")      an agent's read; with rule, each version of that one
 //   GET /api/board/learning?project=&rule=       the owner's, the same with all in it
 import { Refusal, checkProjectId } from './refusal.mjs';
+import { plain as said1, quoted } from './agent-loop/words.mjs';
+import { outgrown, toldBefore } from './learned.mjs';
 import { MEASURES, RULES_ONLY, inPart, leastRead, measurableIn, notMeasured, readTogether } from './learning.mjs';
 import { reaches } from './levels.mjs';
 import { asTyped, hears } from './own-film.mjs';
@@ -258,10 +260,15 @@ function createRuleHistory({ store }) {
       };
     });
     const again = rule === null ? notesAgain(project, e, rules) : null;
+    // What they ask for again and again without a rule for it, and the rules they went against since (learned.mjs).
+    const leans = rule === null ? toldBefore(store, project, reader, { plain: said1, quoted, most: MOST_NOTES }) : null;
+    const against = rule === null ? outgrown(store, project, reader, { plain: said1, quoted, who: 'they' }) : [];
     const few = rules.filter((r) => r.parts?.length && r.parts.every((p) => p.too_few)).length;
     return {
       project, rules: rule === null ? rules : rules.filter((r) => r.check === rule),
       ...(again ? { notes_again: again.list, ...(again.more ? { notes_more: again.more } : {}) } : {}),
+      ...(leans?.lines.length ? { asks_again_for: leans.lines.map((l) => l.text.slice(2)), ...(leans.ask ? { ask: leans.ask } : {}) } : {}),
+      ...(against.length ? { went_against: against.map((x) => ({ rule: x.rule, text: said1(x.text), times: x.times, line: x.line })) } : {}),
       left_out: left,
       line: `${plural(rules.length, 'standing rule')} measured here${few ? `; for ${few} of them there are too few versions to say more than what each was` : ''}.${again ? ` ${again.list.length ? `${plural(again.list.length + again.more, 'note')} he gave more than once` : 'No note he gave more than once'}.` : ''}${left ? ' Something was left out: it rests on what the owner does not share.' : ''}`,
       use: 'Counts as they were measured, oldest first: no trend and no score. Versions differ in length, so read the numbers of one rule with its versions (?rule=<check>).',

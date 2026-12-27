@@ -6,7 +6,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { realFilm } from './canvas-clean-real.mjs';
@@ -14,6 +13,7 @@ import { serveReal } from './canvas-clean-made.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, pause } from './next-page.mjs';
 import { cardsFilm, painted } from './film-cards-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 globalThis.addEventListener ??= () => {};
 const { normalize, currentOf, inFilm } = await import('../src/board/model.js');
@@ -161,7 +161,7 @@ test('what waits for him at the film\'s parts, and what he says of a version', {
 });
 
 test('a version plays large over the film, and goes back; what moves, and nothing with less motion', { skip, timeout: 600000 }, async (t) => {
-  const clip = path.join(await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-cards-'))), 'c1.mp4');
+  const clip = path.join(await makeCanvasMedia(tmpDir('cards')), 'c1.mp4');
   const film = cardsFilm({ plays: true });
   const d = await serveReal(film.story, { answers: film.answers, clip });
   const chrome = await launchChrome();

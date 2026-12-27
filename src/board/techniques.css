@@ -1,19 +1,9 @@
-/* Techniques (techniques.js) on the tokens of board.css, in the Library's three boxes with the
-   Library's and the Breakdown's own values (library.css, breakdown.css): the same ground, greys,
-   two type sizes, squircles, corner marks and key caps. Everything is placed by techniques.js in
-   window pixels. */
-.techniques { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+/* Techniques and rules (techniques.js) on the tokens of board.css, in the page's own boxes (page.css).
+   Everything is placed by techniques.js in window pixels. */
+.techniques { display: contents; }
 .techniques > * { position: absolute; }
 
-/* The top line is the frame's (frame.js): the film's name, how many techniques pale. */
-.techniques .tq-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* The one field, as the Library's, its key at its end until he is in it. */
-.techniques .tq-search > .field { width: 100%; }
-.techniques .tq-search > .frame-key { position: absolute; right: 5px; top: 5px; background: var(--page); color: var(--ink-3); pointer-events: none; }
-.techniques .tq-search > .field:focus + .frame-key, .techniques .tq-search > .field:not(:placeholder-shown) + .frame-key { display: none; }
-
-/* The left list is groups.js's (board.css). A technique with no picture is a line in the middle,
+/* A technique with no picture is a line in the middle,
    under the heading of its kind: the label style; a line one row, its band reaching 8 past its words
    on each side (board.css .chosen-band). */
 .techniques .tq-kind { display: flex; align-items: center; flex: none; height: 22px; margin: 10px 0 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; color: var(--ink-3); }
@@ -22,7 +12,6 @@
 .techniques .tq-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .techniques .tq-line-count { flex: none; color: var(--ink-3); font-size: var(--label-size); font-weight: 400; font-variant-numeric: tabular-nums; }
 .techniques .tq-uncounted .tq-line-count { display: none; }
-.techniques .tq-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
 /* The middle: the open group's techniques, each picture a squircle at its clip's shape with its
    name under it; or their names in two columns; or the rules, one line each. Longer
@@ -82,6 +71,18 @@
 .techniques .tq-more { display: block; height: 24px; margin: 0 8px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; white-space: nowrap; cursor: pointer; }
 /* Under a kind, the line with the count of the rest stands on the names' left edge. */
 .techniques .tq-col .tq-more { margin: 0; }
+/* Over the large picture: the two that are switched between, in its shape, and the switch beside the sign that plays. */
+.techniques .tq-over { position: absolute; overflow: hidden; border-radius: var(--r, 0); pointer-events: none; }
+@supports (corner-shape: squircle) { .techniques .tq-over { corner-shape: squircle; } }
+.techniques .tq-over[hidden] { display: none; }
+.techniques .tq-over > * { pointer-events: auto; }
+.techniques .tq-over > .craft-switch { position: absolute; left: 50%; bottom: var(--gap); transform: translateX(-50%); color: #fff; }
+.techniques .craft-side:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
+.techniques .tq-craft { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; margin-top: 2px; font-size: var(--text-size); line-height: var(--text-line); }
+.techniques .tq-craft p { user-select: text; -webkit-user-select: text; }
+.techniques .cut-still { position: relative; }
+.techniques .tq-tried { position: absolute; inset: 0; }
+.techniques .tq-craft .story-places { max-width: 420px; }
 /* What a group with nothing in it says, in the grey of a value that is absent. */
 .techniques .tq-plain { margin: 8px 22px 0 8px; font-size: var(--text-size); line-height: 24px; color: var(--ink-3); }
 /* What a rule's shots are, over them: the label style of a kind's heading, on the pictures' edge. */
@@ -91,10 +92,10 @@
 /* In the left list: at the end of a rule, how many shots break it as the film stands, in the colour
    of a fault, or the word for one he dropped, in the style of a version's "Locked"; and the row that
    writes a rule, its key at its end where a count stands. */
-.techniques .tq-broken, .techniques .tq-word { flex: none; margin-left: var(--row); font-size: var(--label-size); line-height: var(--text-line); font-weight: 400; color: var(--ink-2); }
-.techniques .tq-broken { color: var(--fault); }
-.techniques .tq-new { flex: 1; display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); }
-.techniques .grp-row:has(> .tq-new) { align-items: center; min-height: 28px; padding: 0 8px 0 16px; }
+.pg-groups .tq-broken, .pg-groups .tq-word { flex: none; margin-left: var(--row); font-size: var(--label-size); line-height: var(--text-line); font-weight: 400; color: var(--ink-2); }
+.pg-groups .tq-broken { color: var(--fault); }
+.pg-groups .tq-new { flex: 1; display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); }
+.pg-groups .grp-row:has(> .tq-new) { align-items: center; min-height: 28px; padding: 0 8px 0 16px; }
 
 /* The right box: the example in hand large at its own shape; under it (beside it when upright) the
    technique's name in the Library's name style, its one sentence, its examples as the Library's
@@ -163,3 +164,6 @@
 /* While he types the number keys are the field's: their caps go quiet, the words still take a press. */
 .techniques .tq-choices.typing .frame-key { color: var(--ink-3); }
 .techniques .tq-field { flex: none; width: 100%; }
+/* On a phone a line takes a finger. */
+.page.small :is(.tq-line, .tq-more, .tq-choice, .craft-more, .craft-try) { height: 44px; }
+.page.small .craft-try { border-radius: 22px; }

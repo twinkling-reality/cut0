@@ -2,11 +2,11 @@
 // rows are chosen and where the keys are, and is told what a press or a key reached.
 //
 // What it is given:
-//   sections: [{ key, heading, count, fault, rows, alone, empty, head, fold, unfolded, extra }]
+//   sections: [{ key, heading, count, fault, rows, alone, empty, fold, unfolded, extra }]
 //     rows:     [{ key, text, count, fault, lead, node, pale, skip, over }]
-//     alone:    nothing is set in under it: the heading itself is what is chosen, by the section's key
+//     alone:    nothing is set in under it: the heading itself is what is chosen, by the section's key;
+//               `skip` on it is the same as on a row
 //     empty:    a pale line shown, when open, in place of rows that cannot be listed
-//     head:     a pale line over the rows when open
 //     fold:     past this many rows, the rest folded behind one "and N more" row, unless unfolded
 //               or the chosen row or the keys are past the fold
 //     more:     { text, count }, what that row says instead where the rest has a name of its own
@@ -29,7 +29,7 @@
 import { h } from './view.js';
 
 const chosenOf = (data) => new Set([data.chosen ?? []].flat().filter((x) => x != null));
-const rowsOf = (s) => (s.alone ? [{ key: s.key }] : s.rows ?? []);
+const rowsOf = (s) => (s.alone ? [{ key: s.key, skip: s.skip }] : s.rows ?? []);
 const sectionOf = (data, row) => (data.sections ?? []).find((s) => rowsOf(s).some((r) => r.key === row)) ?? null;
 const single = (data) => (data.sections ?? []).length === 1;
 // The open section's key as drawn: the only section is always open.
@@ -91,7 +91,6 @@ export function groupsList(data, press, { label = 'Groups' } = {}) {
       : h('button', { class: `grp-strip${on ? ' open' : ''}${still ? ' still' : ''}`, type: 'button', 'data-section': s.key, ...(s.alone ? { 'aria-current': on ? 'true' : null } : { 'aria-expanded': on ? 'true' : 'false' }), onmousedown: (ev) => ev.preventDefault(), onclick: () => go({ strip: s.key }) }, ...parts));
     if (!on || s.alone) continue;
     if (s.empty) { kids.push(pale(s.empty, { 'data-empty': s.key })); continue; }
-    if (s.head) kids.push(pale(s.head, { 'data-head': s.key }));
     const rows = s.rows ?? [];
     const past = (k) => rows.findIndex((r) => r.key === k) >= s.fold;
     const shown = s.fold == null || s.unfolded || rows.length <= s.fold || [...chosen].some(past) || past(data.cur) ? rows.length : s.fold;

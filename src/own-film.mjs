@@ -62,7 +62,7 @@ export function createOwnFilm({ store }) {
 
 // Words people and agents write, which name no record: they are never looked up by an id, so one that
 // happens to read like an id stays as it is.
-const WORDS = new Set(['text', 'phrasings', 'q', 'speech_q', 'vlm_q', 'visual_q', 'seen', 'sound', 'not_seen', 'place', 'label', 'labels', 'name', 'names', 'title', 'question', 'note', 'why', 'reason', 'rationale',
+const WORDS = new Set(['text', 'phrasings', 'pieces', 'q', 'speech_q', 'vlm_q', 'visual_q', 'seen', 'sound', 'not_seen', 'place', 'label', 'labels', 'name', 'names', 'title', 'question', 'note', 'why', 'reason', 'rationale',
   'do', 'check', 'goal', 'value', 'words', 'quote', 'camera', 'device', 'person', 'speaker', 'topics', 'session', 'helper', 'heard', 'model', 'said', 'done', 'next', 'open_questions', 'body', 'line', 'premise', 'event', 'raw', 'key', 'choice', 'cwd']);
 const ID = /(?<![A-Za-z0-9])(?:[a-z]{1,2}\d{1,15}|[av][0-9a-f]{16})(?![A-Za-z0-9])/g;
 const one = /^(?:[a-z]{1,2}\d{1,15}(?:-\d{1,3})?|[av][0-9a-f]{16})$/;

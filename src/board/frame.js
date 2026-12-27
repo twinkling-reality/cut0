@@ -38,17 +38,18 @@ export function frameBar(el, fr, cmds, run, of) {
 // one row on the top line's right, the one he is in on a filled bar in the colour that marks where he
 // is, the chosen mark's four corners outside the bar; the others plain words; one key cap at each end
 // stepping to the neighbour (Q left, E right). Each word keeps the room it needs in the strong weight
-// whichever page is current, and the bar and its marks are drawn round it, so no word ever moves.
+// whichever page is current, and the bar and its marks are drawn round it, so no word ever moves. `under`: what
+// is in front belongs to that page and is not the page itself, so that its word goes back to it.
 let views = [];
 let goView = () => {};
 export function setViews(list, go) { views = list; goView = go; }
-export function viewsRow(here) {
+export function viewsRow(here, under = false) {
   if (views.length < 2) return null;
   const at = views.findIndex((v) => v.id === here);
   const step = (d) => { const v = views[at + d]; if (v) goView(v.id); };
   const cap = (k, d) => h('button', { class: 'frame-view-key frame-key', type: 'button', 'data-step': String(d), text: k, onmousedown: (ev) => ev.preventDefault(), onclick: () => step(d) });
   return h('nav', { class: 'frame-views', 'data-here': here, 'aria-label': 'Views' }, cap('Q', -1),
-    ...views.map((v) => h('button', { class: `frame-view${v.id === here ? ' here' : ''}`, type: 'button', 'data-view': v.id, 'data-label': v.label, 'aria-current': v.id === here ? 'page' : null, text: v.label, onmousedown: (ev) => ev.preventDefault(), onclick: () => { if (v.id !== here) goView(v.id); } })),
+    ...views.map((v) => h('button', { class: `frame-view${v.id === here ? ' here' : ''}`, type: 'button', 'data-view': v.id, 'data-label': v.label, 'aria-current': v.id !== here ? null : under ? 'true' : 'page', onmousedown: (ev) => ev.preventDefault(), onclick: () => { if (v.id !== here || under) goView(v.id); }, text: v.label })),
     cap('E', 1),
     // The bar and its mark, out of the row's flow, placed on the word he is on (board.css).
     at < 0 ? null : h('i', { class: 'frame-view-bar', 'aria-hidden': 'true' }),
@@ -56,7 +57,7 @@ export function viewsRow(here) {
 }
 // Q and E step along the row from the view in front (the last row in the page that is not going),
 // whatever view takes the other keys; not while typing.
-addEventListener('keydown', (ev) => {
+if (typeof addEventListener === 'function') addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
   const k = ev.key.toLowerCase();
   if ((k !== 'q' && k !== 'e') || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target?.isContentEditable) return;
@@ -130,7 +131,7 @@ export function only(root, { film = null, action = null, more = null, ...said })
   el.is = is;
   fill(root, [...(film === null ? [] : [frameLine(h('div', {}), frameOf(), [h('p', { class: 'frame-title', text: film })], viewsRow('film'))]), el], said.title);
 }
-addEventListener('keydown', (ev) => {
+if (typeof addEventListener === 'function') addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLButtonElement) return;
   const b = [...document.querySelectorAll('.only-action')].at(-1);
   if (b) { ev.preventDefault(); b.click(); }

@@ -2,7 +2,7 @@
 // same-moment.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clocksOf } from '../src/footage/clocks.mjs';
+import { clocksOf, differenceOf } from '../src/footage/clocks.mjs';
 import { buildAudioEnvelope } from '../src/footage/derived-audio.mjs';
 import { curveOf, dice, heardBy, place } from './two-cameras-made.mjs';
 
@@ -44,4 +44,14 @@ test('a clock hours off, that drifts, of a camera that writes when a clip ended:
     assert.ok(Math.abs(of.D.settings[0].add_s + 400) <= 1.6 && of.D.pairs >= 4, said);
     assert.deepEqual([of.E.state, of.E.why, timeOf(clips.at(-1))], ['unplaced', 'nothing_shared', null], said);
   }
+});
+
+// Two days in half seconds are 374,400 places. Going through all of them at every asking took a film of 31 cameras and 22 days 46 s.
+test('asking which difference two clocks have costs what there is to hear, not how far it is looked for', () => {
+  const curve = (seed) => buildAudioEnvelope(curveOf(heardBy(place(20, seed, {}), { seconds: 18, mic: 'phone', hum: 0.01, seed })));
+  const mine = [{ start: 1000, env: curve(1) }]; const others = [{ start: 1003, env: curve(1) }, { start: 9000, env: curve(2) }];
+  const first = differenceOf(mine, others); const began = process.cpuUsage();
+  for (let i = 0; i < 1500; i += 1) assert.deepEqual(differenceOf(mine, others), first);
+  const { user, system } = process.cpuUsage(began); assert.ok((user + system) / 1e6 < 3, `${(user + system) / 1e6} s of the processor`);
+  assert.ok(Math.abs(first.add - 3) < 1 && first.score > first.next, JSON.stringify(first));
 });

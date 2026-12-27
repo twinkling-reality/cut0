@@ -48,7 +48,6 @@ const PLAY = `(() => { const v = document.querySelector('video'); if (!v) return
 // What the player's own error means for a browser of cut0's own: YouTube stops playback this way,
 // after about 45 s, in a fresh browser it takes for an automated client.
 export const PLAYER_ERROR = 'the player\'s own error (a site stops playback this way for a browser it takes for automated)';
-export const OWNER_WAY = 'cut0 asks the owner whether to play it in their own browser instead.';
 const blockedBy = (what, url) => new Refusal({ field: 'url', fix: `${what} blocks playback of ${hostOf(url)}. cut0 never signs in, accepts terms or works around a bot check: pick a page that plays without them.` }, 409);
 
 const GUARD = fileURLToPath(new URL('./listen-guard.mjs', import.meta.url));
@@ -58,27 +57,9 @@ const PRIME = 'data:text/html,<title>cut0</title><script>new AudioContext()</scr
 const PROFILE_PREFIX = 'cut0-listen-chrome-';
 
 // Profile folders of cut0's own Chrome left by a crash: removed once their Chrome is gone (the
-// pid in Chrome's own SingletonLock) and they are older than olderMs.
-export function sweepProfiles(dir = os.tmpdir(), olderMs = 60000) {
-  let n = 0;
-  const running = (p) => {
-    try {
-      const pid = Number(/-(\d+)$/.exec(fs.readlinkSync(path.join(p, 'SingletonLock')))?.[1]);
-      if (!pid) return false;
-      process.kill(pid, 0);
-      return true;
-    } catch (e) { return e.code === 'EPERM'; }
-  };
-  for (const f of fs.readdirSync(dir)) {
-    if (!f.startsWith(PROFILE_PREFIX)) continue;
-    const p = path.join(dir, f);
-    try { if (Date.now() - fs.statSync(p).mtimeMs > olderMs && !running(p)) { fs.rmSync(p, { recursive: true, force: true }); n++; } } catch { /* gone */ }
-  }
-  return n;
-}
-
-// Non-blocking background version of sweepProfiles so daemon startup never stalls on large temp directories.
-export async function sweepProfilesAsync(dir = os.tmpdir(), olderMs = 60000) {
+// pid in Chrome's own SingletonLock) and they are older than olderMs. In the background, so that a start of
+// cut0 never waits for a large temp folder.
+export async function sweepProfiles(dir = os.tmpdir(), olderMs = 60000) {
   let n = 0;
   let names;
   try { names = await fs.promises.readdir(dir); } catch { return 0; }

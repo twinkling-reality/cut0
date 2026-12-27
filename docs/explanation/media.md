@@ -12,13 +12,28 @@ Ingest runs as background jobs, in this order:
 2. **Analysis**:
    - loudness: EBU R128 and a 50 ms momentary curve;
    - motion and held frames;
-   - sound events (SoundAnalysis, also exposed as merged `[from_s, to_s]` measured facts under unified range fact search);
-   - speech to text (SpeechTranscriber), only where speech was heard, with word-level `[in_s, out_s, word]` timings and local unnamed acoustic speaker turns (`speaker-1`, `speaker-2`, ..., `speech.turn`, zero cloud, zero names, strict hold muting), searchable catalogue-wide via `/api/board/speech` and `cut0://speech/<project>`;
+   - sound events (SoundAnalysis, also exposed as merged `[from_s, to_s]` measured facts under unified range fact search). Listened to three times: as
+     it is, as loud as somebody near by, and the voice alone, so that a quiet or far voice and a laugh are heard too (see
+     [A quiet voice](#a-quiet-voice));
+   - speech to text (SpeechTranscriber), only where speech was heard, with word-level `[in_s, out_s, word]` timings and local unnamed acoustic speaker turns (`speaker-1`, `speaker-2`, ..., `speech.turn`, see [Who is speaking](#who-is-speaking), zero cloud, zero names, strict hold muting), searchable catalogue-wide via `/api/board/speech` and `cut0://speech/<project>`;
+   - who says it, where the owner has faces looked for (`vision.faces`): the lips of every face in a turn of speech are
+     measured 15 times a second, and set against how loud the voice is (`speech.face`). The turn is a face's only where
+     its lips follow the words for 4 seconds or more of that voice, closer than on any other place of the turn, and no
+     other mouth does. Each turn has to go with that mouth by itself too, as one number may be given to two voices. Else it is not known, with why: no face is seen, the mouth does not move with the words, more than
+     one moves, too short. It needs about half as long as the speech it looks at, at most 90 seconds of a clip. For
+     clips taken in before, run the layer `faces` again. Measured on made-up mouths and four voices: of 13,500 turns said by
+     a face in the picture 12,594 were given to it and none to another, of 4,500 said by nobody in it 3 were given to a
+     face, of 4,500 that two said together 22 were given to one of the two. A face that says other words than those heard (dubbed, or a voice laid over a talk) is taken for the
+     speaker in up to 3 of 100 turns of 5 to 8 seconds. On real people it is not measured yet;
    - Vision labels once a second, read from the proxy for sources above 2560 px;
    - Vision feature prints for frame lookup;
    - the shape of each song (sound files): tempo, beats, sections, stops, lifts and drops (see
      [Music](#music));
-   - moments: each asset cut where speech, sound, loudness or motion changes.
+   - moments: each asset cut where speech, sound, loudness or motion changes;
+   - what moves in each video ten times a second, and where people, faces and their joints are five times a second
+     (see [What happens when in a clip](#what-happens-when-in-a-clip));
+   - the shots inside each clip, for footage that is edited already (see [Shots inside a clip](#shots-inside-a-clip));
+   - what was put on it before: words, a logo, bars (see [What was put on a clip](#what-was-put-on-a-clip)).
 3. **File details**: what each file says about itself, such as the camera's make and model, when it
    was taken, and where. The place is class N: only the owner's own views show it. When a camera
    writes no make tag, DJI cameras are named from their encoder tag and stream handlers.
@@ -36,20 +51,28 @@ memory carry, niced, plus light jobs (file details, library reads) that need not
 Each then asks the gate that all heavy work on this Mac goes through: previews, exports, finished films and
 what agents run with `cut0 run` ask it too, so together they keep to the jobs at once, the memory and the
 time [you allow](../how-to/limit-heavy-work.md). Nothing new starts while the load is high or less memory is
-free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis. Proxies run at
-utility QoS and the analysis at background QoS; the first look at new footage, and the one that makes its
-pictures searchable, are only niced, as a busy Mac gives either QoS few cores even while others are free. The
+free than you keep. A job over a limit is stopped with every program it started. Every proxy comes before any analysis, but for a song, which is listened to right away. Proxies run at
+utility QoS and the analysis at background QoS; the first look at new footage, what else a first cut is made from, the look that makes its
+pictures searchable, and every movie somebody waits for (`cut0 kit`, a version made to play, a cut with and without a
+technique, the film file, a preview that an agent asks for) are only niced, as a busy Mac gives either QoS few cores even while others are free. The
 job picker reads an index, not the whole queue.
 
-Over the load limit what you wait for after adding footage still starts, while under 90 percent of the cores'
-time was in use over the last seconds: its clips are found, the small copies made and the frames looked at,
-two at a time, and then its pictures are made searchable, one clip at a time. The other steps wait for the
+Over the load limit what you wait for after adding footage still starts: its clips are found, the small copies
+made and the frames looked at, two at a time, and then its pictures are made searchable, one clip at a time.
+While 90 percent of the cores' time or more was in use over the last seconds, each of these steps goes on one
+clip at a time, so that a Mac that others keep full for hours reads your footage too; one that ran out of time is
+tried again when there is room. Over the load limit all of them are only niced:
+at utility QoS a full Mac gave a small copy so little that one of 10 s took 109 s, and 11 s niced. The other steps wait for the
 load, and so does all that is caught up on for footage from before. The load counts every thread that waits
 for something, and can stand far over the number of cores while many of them are free. The memory is looked
 at first and can always say no. A limit given with `--load-limit` holds all of this back too.
 
 Where the SigLIP 2 files are in the data folder, each clip and photo is made searchable by what is in
-the picture (`visual-embed`) once its frames have been looked at. The ones that came in before are
+the picture (`visual-embed`) once its frames have been looked at. While more new clips wait for this, each
+has the frame in its middle looked at, and the rest when all have had their turn: on a busy Mac a
+frame can take ten seconds, and so the whole of a film can be searched early. A search of the pictures says in
+`looked` how many clips it looked through, of how many of them only the first frames, and how many it could not
+search yet. The ones that came in before are
 queued at the next start, behind everything else: one at a time, and only while no other job is queued or
 running and no preview you asked for waits. Of all that waits there, whatever it is, the quick ones go
 first, then the shorter clips, and of two that are alike the newer one. A folder counts as read in
@@ -59,6 +82,63 @@ A clip is looked at in lots of 4 to 32 frames, each of about half a minute at th
 before, and each lot is kept. Between two lots the job stops, and goes on from there later, when the Mac
 is short of memory or, for clips from before, when newer work waits. A step that ran out of time, as on
 a Mac that is very busy, is tried again by itself up to three times before it counts as failed.
+
+## Asking the footage
+
+One sentence asks for what is seen, said and heard, who, where, when, how it moves and feels, and what
+the film does not use yet, all together: "quiet moments by the water with two people, not used yet".
+`find` takes it in `phrasings`, `cut0://footage/<project>` in `q`, and the field of Footage as it is
+typed. It is read on this Mac by written rules (`src/footage/sentence.mjs`), without a model:
+
+| Piece | Said as | Held against |
+| --- | --- | --- |
+| used | "not used yet", "already in the film" | the film as it plays |
+| people | "nobody", "two people", "a crowd", "Mia", "without Jon" | the people counted in the pictures, and the names the owner gave |
+| place, day, time | "at Alder Lake", "the second day", "in the evening", "the last evening", "on 14 June" | the names of the places, and the camera's clock. The last evening is that of the last day that has clips in the evening |
+| sound, feel, light | "quiet", "loud", "calm", "wild", "golden light", "dark" | the rest of this footage: more than most is on that side of three fifths of its seconds. Under 3 LUFS tells nothing apart, and where nearly all of it is alike, what is as quiet as any is what is quiet |
+| camera, framing | "the camera pans left", "shaky", "from a drone", "close up" | how the camera moves and how near it is |
+| shape | "upright", "horizontal" | how high and how wide the clip is |
+| speech | "nobody talking", "somebody says cherries" | what people say, where that is shared |
+| the most | "the loudest moment", "the longest clip" | one measure of the whole footage, the first five |
+| words | everything that is left, "the sound of bells", "no rain" | what every shot is described as and what is recognised, heard and said in it, under other names for the same thing too: a couch is a sofa, and cherries are fruit (`src/footage/meanings.mjs`) |
+
+Where somebody looked at the footage and wrote down what happens in each clip ([Happenings](happenings.md)), that answers first:
+"who falls into the water", "the kite finally flies", in the words one would type. The words count by how few clips have them,
+everyday words for the same doing stand for each other (`src/happenings/deeds.mjs`), the second it happens at comes with the clip, and
+of several takes of one happening the best stands first. The pieces above still hold beside it: "Teo falls into the water,
+not used yet". What was only labelled comes after.
+
+A clip fits when every piece is there, and its seconds are those at which they are there together. `why` says
+each in plain words: "two people, water, quieter than most, not in the film". The description of a shot that says
+"the camera pans" is enough for that too, whatever the measures say, and a shot described with every word of the question
+fits. One word alone, that a street is "quiet", does not make it quieter. Where fewer than five fit, up to five that have at least half of it are given under them (`near`), each with what
+it lacks, and where none fits the answer says which piece left nothing (`emptied_by`): one that no clip has, or one
+without which some would fit.
+Some things macOS has a name for in a sound and none in a picture; rain is one. Where such a word leaves nothing and not every
+clip is described, it is never said that no clip has it: a clip may show it (`only_heard`), and the clips in which it is perhaps
+heard are named to look at (`may_have_it`).
+
+What fits stands in the order of the words as they were typed: all of them in the description of one shot before some of
+them, a word that stands in few shots before one that stands in most, and the word itself before another name for it. The
+seconds are those of that shot. Small words ("camera", "behind", "background") stand in so many descriptions that they
+choose this order and not what fits; the answer names them (`order_only`).
+
+A guess never fits, it only comes near: a sound that was not sure (under 0.6, or under 0.5 where it goes on for three
+seconds, for noise alone sounds as much like rain or the sea), a word that is only spoken where the thing is seen, heard or
+described elsewhere in the film, and the first half of a name for something else, as in a rain jacket or a water bottle.
+
+A thing cut0 could not look at (no clock, nobody counted) is never said to be missing: those clips are counted apart. A
+word that is not there makes the answer empty where macOS has a name for the thing; any other word nobody knows
+here narrows nothing, and the answer says that it was left out. Of a picture the five surest names are
+kept, and every other of which macOS is at least 0.4 sure (of clips read before that only the five, and they are not read
+again for it), so it is never said that a thing is not in it, only that nothing is recognised as it, and what is known by
+its kind comes near: asked for a lake, the clips with water, "but nothing says lake".
+
+Where the files that search pictures by words are on this Mac, a word that nothing here is known by is looked
+for in the pictures themselves too: a clip with a picture that stands far out of all the film's own for it comes
+before those as good, its `why` says "a picture in it looks like kiosk", and it is never said that the thing is
+there. The first such word waits up to six seconds for the program that reads it. A typing mistake is mended by
+the words of this film, and said.
 
 ## Search
 
@@ -188,6 +268,22 @@ with a bell playing three against four, downbeats when the chords are pushed ahe
 bars of five, and a stretch in another meter shorter than 8 bars. Under noise 12 dB louder
 than the music it finds no steady beat, nor in a band 10 dB or more under a voice.
 
+Twice and half a tempo are one tempo counted in two ways, so a song that is counted at one pace in some part and at twice
+or half of it in another is given one tempo, the one that weighs most: a start of plucked eighths under a band that comes
+later is no change of tempo. A pace over 185 BPM is counted in half where the beats of half of it stand as firm. A change to
+another pace, such as 100 to 130 or 120 to 180, stays one. Where the whole song counts as well at twice its tempo, it may
+still be told so (`half_bpm`, `double_bpm`). A song is at its biggest (`biggest` in a song map) where it steps up and
+stays about as loud as it ever is for eight seconds; where its loudness was not measured, where the first of its loudest sections
+starts, or steps up soon after that. Ten whole songs with one tempo each (`--set songs`): one tempo in 9
+before and in all 10 now, the right one in 7 and in 9, and the biggest moment within 0.1 s in 9 and in 10. The same ten made
+slower and faster, not looked at before: one tempo in 17 of 20 before and in 20 now, the right one in 14 and in 17, the biggest
+moment in 19 and in 19.
+
+Whole made songs with a voice, quiet parts and an ending are harder. Of 28 on which the loudness's part in it was chosen it finds
+the biggest place within 0.3 s in 19, where the sections alone found 9; of 16 in styles kept aside in 9, where they found 4. The sections said
+nothing at all of 6 of 13 recordings. Now each has a place, and none is more than 1.5 dB under the loudest eight seconds
+of its song. `cut0 kit song` listens to the sound itself and finds 34 of the same 44: where the two differ, go by that one.
+
 These sets were written with the analysis and used to check changes to it. An independent
 held-out set of 16 songs, written by someone who did not build the analysis and never used while it
 was designed, shows how it does on songs it has not met:
@@ -205,6 +301,49 @@ songs it has not met, and how clearly the cue picks a place in the bar does not 
 correlation with downbeat F is 0.28, and the songs where it is clearest average about half
 right), so no number for it is given out. The tempo is off by an octave at 60 and 200 BPM, 7/8
 and sparse acoustic music give no beats, and meter changes and tempo jumps are often missed.
+
+### A song at another length
+
+`cut0 kit song` (`src/song-cut.mjs`) makes a song shorter or longer by joining pieces of it. `cut0 kit lay` and `lay_shots` do the same where a
+story says that the film ends with the song and the song is longer than the film, or shorter than the length that was said. It looks for two stretches of the
+song that are alike, not for two beats that are: what comes before the place where the song is left has to be alike to what
+comes before the place where it comes back in, or what comes after, over bars, and both have to be alike close to the join. The same place in
+the bar, the same harmony, the same instruments and the same loudness come out of that one measure, taken from the sound, so
+nothing hangs on which beat was taken for the first of a bar. What is struck low, in the middle and high in each quarter of a beat
+is held side by side too. A join counts only where it fits better than one a beat or two beside it: where that one fits
+better, this one would lose or double beats, however alike it sounds. The two sides are then laid over each other, to the thousandth of
+a second where their waves are alike enough, and the join goes where they differ least, just before something is struck: with
+other words over the same music, that is mostly the breath between two of them. One side goes into the other over 22 ms, longer where the sound is held,
+up to a quarter of a second.
+
+Of all such joins it takes one to three (two on each side of a big moment) whose lengths add up to what was asked for, the
+least likely to be heard first, and says of each how likely that is. One that may be heard is given only where there is no better.
+A song begins where it begins; where a length can not be had so and nothing was said of the beginning, it begins at another part of
+it, or on a bar in the middle of one, and the answer says so. Where it can be had from its own beginning only with a join that
+may be heard, one that begins elsewhere and is heard less is offered beside it. The song ends on its own last chord, also where that is soft or only swells, whose ring may be faded earlier to meet the length, or with its own fade. It is big where it steps up and stays up, by its loudness and by how much of
+what can be heard is filled; of a song that does so nowhere by 1.5 dB it says that there is no such place, and asks for the second. A piece is 4 s at least, and a join goes 2.5 s at least, so nothing is heard as an echo. What is
+played more than once is said, and nothing is played three times where there is another way. What can not be had with nothing to
+hear is not made: it says so, and gives the nearest that can be, first as long and as big as asked but faded, then others. A part
+that is held back is heard by nothing here, and is in no way and in no file. A song has 15 minutes at most.
+
+How often a join is heard is measured by a program that listens (`scripts/song-cut-eval.mjs`), on songs made for it, of which every bar,
+chord and sung word is known, and on recordings under free licences. Of 100 lengths that were given, it found a join in so many:
+
+| | plain cut at the nearest beat | at the nearest bar | `cut0 kit song` | `cut0 kit lay` |
+|---|---|---|---|---|
+| 16 made songs of 8 styles that nothing was built on | 68 | 59 | 0 | 4 |
+| 13 recordings: songs with a voice, piano pieces in free time | 71 | 68 | 2 | 4 |
+| 7 other recordings, kept aside until the end | 54 | 49 | 2 | 2 |
+
+By what is known of the made songs, 93 of 100 joins lose no beat, go into no other harmony and cut no sung word; of the joins of the plain cuts, 8 and 26. It
+costs something: of the lengths that were asked for, 154 of 176 were given on the made songs and 160 of 204 on the recordings, and something near was
+offered for the others. The big moment was about 0.7 s from where it was asked for on the made songs, 2.3 s at nine in ten; on the recordings only
+half of the big moments could be had, about 0.9 s from there. A song that has to begin in the middle of a part begins on the first beat of a bar six times in ten. `cut0 kit lay` gives one way only, big
+to a third of a second where it can, so it takes a join that is heard more often.
+
+The program that listens is no ear. Of joins made badly on purpose it finds 52 of 100 in made songs and about 40 in recordings it was not taught with,
+of those made as cut0 makes them none in the seven, and almost none in the middle of a word. What it finds goes with what is said of a join: of those said to be heard less than once in ten times it
+found 1 of 51 on the recordings. Listen to a join before a film goes out.
 
 ## Media views
 
@@ -231,6 +370,286 @@ all agents; one more is refused with 429 until an answer comes. The owner has 2 
 picture is read, and written to the work folder, only when its turn comes. A picture given by path
 is answered alike when the file is missing, outside the project's folders, not media, unreadable
 or held, so an answer tells no file apart.
+
+## Shots inside a clip
+
+A clip somebody edited before holds many shots. Every clip is read for the frames where one shot ends and
+the next begins, but for those [straight from a camera](#clips-straight-from-a-camera), and one that is a single shot
+says so. The record is `clip.shots`: the clip's frames and
+rate, and its `changes`, each `{kind, from, to, from_s, to_s}`. Frames are counted from 0. `from` is the
+first frame that is no longer the shot before alone, `to` the first that is the next shot alone, so a shot
+runs from the `to` of one change up to the `from` of the next; for a hard cut the two are the same frame. A
+`dissolve` is one picture that turns into the next, a `fade` goes through black, white or one plain colour
+(`plain`: the frames of it alone), at the start or the end of the clip too. `flashes` are the first or last
+few frames of a shot that are far brighter or darker than the rest of it.
+
+The frames are made 96 pixels wide and held against each other block by block, so a camera that moves, a
+flash, a strobing light, somebody who walks past and words that come and go are not taken for a new shot.
+What is asked of a cut is that the picture after it is another one, not that much changed. None of these is a new shot
+either: a hand right before the lens (it covers the picture from one side, where a fade takes all of it alike), a white
+page or the dark (a fade leaves nothing of a picture), a place that flies past behind something held, and a quick turn in
+which the camera wrote no frames for a moment. It runs behind all
+other analysis of new footage and nothing waits for it. Clips that came in before are read when nothing else
+is to be done, those that play in a cut first. Another file of the same recording is read by itself, since
+its frames may be others.
+
+A cut that plays a piece of such a clip is held against them: the check `shot_ends`. A piece that runs up to half
+a second into another shot, or as far as 15% of a long piece, has that many frames of another shot in it, and is
+said with the time to use instead and, where the shot is long enough, with a stretch as long as the piece was. One
+that has more on both sides plays over the cut on purpose, and so does one that plays the other shot whole. It is
+counted and no rule is needed for it to be told, and it is never a finding that holds a version back. `cut0 kit
+inspect`, `cut0 kit preview` and `cut0 kit send` say the same of a film made from lists.
+
+`node scripts/shots-eval.mjs` measures it on clips drawn by a program (`test/cut-clips-made.mjs`), of which
+every change is known to the frame. A dissolve of 48 frames is found, but its ends lie a frame or two off
+as a rule and up to nine at the most, since its first and last frames hardly show the other picture. What is
+missed now and then is a cut inside one view that stays as it is, where only somebody small has moved.
+
+### Clips straight from a camera
+
+A clip that its camera wrote is one shot with nothing put on it, and is not searched for either: only what the file says of
+itself is read. That it names a camera is not enough for that. ffmpeg keeps the plain `make` and `model` of a `.mov` when it
+cuts, converts or joins, and always what stands in the streams, where DJI writes its name; Apple's export keeps the plain
+names of a single file, also where words were laid over its picture. (The names a phone writes are lost in ffmpeg unless it is
+told to keep them, and a join of two clips made with Apple's frameworks keeps none.) So the file has to name its camera and
+show no trace of another program: no other name where the program that wrote it stands, no x264 or ffmpeg in its streams, no
+program as its software but a version number or the maker's own, no Apple writer in the file of another maker, and no file made
+minutes after the filming ended. A clip that fails any of these is searched like every other, which costs time and nothing
+else. Two things are not told of a file its camera wrote: that the recording was paused and went on in the same file, and a
+date or a mark that the camera itself burns into the picture.
+
+## What happens when in a clip
+
+`cut0://seconds/<project>/<clip>?long=3` says which few seconds of a clip one would take for a place so long, each with why, and what
+happens in the clip at which second. Nothing of it is a taste: each reason was measured, and says of what.
+
+**From what every clip has.** The look of once a second (where people and faces are, how the camera moves), how much each picture
+differs from the one before, the loudness every 50 ms, what is heard in each half second, and where somebody speaks, laid side by
+side ten times a second. The once a second says what changed, the change from picture to picture or the loudness says when in between.
+Such a second is right to about half of one.
+
+**Closer, from having followed the clip.** A new video is followed once behind all other work: the camera's own movement ten times a
+second, how much moves besides it and where, and people, faces and the joints of a body five times a second (`clip.follow`; the
+layer `follow`). No picture is kept, and it does not say who anybody is. With it, edges are known to about 0.2 s, and it tells apart what the
+camera does and what somebody does. It takes about 0.6 s of computing for 10 s of footage. **A clip that came in before keeps what it has
+until somebody asks**, `ingest` with `layer: "follow"` and the clips: those of the cut and those that are weighed for it first, then those
+with people. The answer to `cut0://seconds` for a clip that was not followed carries that call as `closer`.
+
+**What it is that moves** the measures cannot say. `ingest` with `layer: "vlm"`, `pass: "moment"` and the clips has the model on this Mac
+([check your Mac](../how-to/check-your-mac.md)) say it: for each stretch in which something was measured it gets three pictures, as it
+begins, where it is strongest and as it ends, and answers in a few words who does what. It is never asked for a second and none is taken from it, since
+models of this size are mostly wrong about them. A stretch that was named is not asked about again. The words stand in `cut0://seconds`, are searched with
+all other descriptions, and are gone where the stretch is held back.
+
+The words are a help to look, not a fact. In 52 clips of drawn footage it named what they were filmed for in 24. Of 24 stretches held
+against their pictures 17 were named rightly and 6 wrongly, so the answer says that about one in four is wrong. Where only the light, the focus or the camera
+changes it is told to leave the act empty. A clip of 10 s has about two such stretches. The model takes 3 to 4 s for each, and with the pictures taken behind other
+work about 7 s pass: 2 and a half hours of the model for 1,100 clips, and 4 to 5 on a Mac that is busy with other things.
+
+**Which seconds one would take** follows what an editor cuts for: an action whole, from just before it begins until it is over, its
+height near the middle; a sentence whole, and no word cut into; a laugh with what it was about; somebody who comes in or goes out; a camera that has settled, or
+is led from its start to its end. Against a piece speak a camera that shakes or is still being led at an end, a soft or dark picture, nothing that begins in it. A piece
+never runs over a cut inside the clip or into what is held back, and what the film has already comes last.
+
+**Several pieces, and none called the best.** Held against a film that was cut by hand, the first piece was hardly better than a guess, while one of three
+was the one that was taken clearly more often than of three spread evenly. So the pieces are chosen together: each lies where most of what is likely is not
+covered by the ones before it, `only_here` says what each has that the others have not (what happens in it, else what it has most or least of), and the answer says to look at each. `sure` is how sure the reason is, not the choice.
+
+**Learned from this film.** What is taken of a clip is up to who cuts, and no taste of anybody is in the program. As soon as a film has shots, cut0 looks at what the
+seconds that were taken have more of than the rest of their own clips, and orders the pieces by it: people, a camera that stands, a sound, whatever it is in this film. `learned` says so
+in words, or that nothing stands apart. It is worked out anew from the shots of the film as it stands, for each film alone, without the clip that is asked about, and for an agent only from
+what it may have. `node scripts/seconds-eval/persons.mjs --data <data of made trips>` shows with made-up persons that it helps from about ten shots on,
+and that somebody who takes by nothing that is measured is offered no worse pieces than without it.
+
+**How sure** each of these is told means how often such a thing was right to half a second on made clips. Somebody who comes in over an edge of the picture is
+told as that; one who is first found in the middle of it is told as `seen from here on`, with little certainty, since they may only not have been found before. That somebody looks at the
+camera was so in 96, 61 and 42 of 100 of the seconds it was told for on three made trips, the last one of few clips: look before you rely on it. When the look began was right for 5 of 91, so it is told as what is so from then on.
+
+`node scripts/seconds-eval/run.mjs --film <made film> --data <its data folder>` measures all of this on footage drawn by a program of
+which every second is known: how many of the things that happen are found within half a second, how many are told that do not happen, and
+how often one of the pieces lies over the true one. Drawn people move plainly before plain places. How a real hand shakes, crowds, leaves and water,
+a look that lasts a moment and a face half turned away are not in it, so the numbers are the upper end.
+
+## When a word is said
+
+The recogniser of macOS that knows the words best gives only roughly when each is said: it is a tenth or two off, and the
+first word of a line takes in the silence before it, often a second of it. The Mac's recogniser of dictation mishears more
+of the words and has their times nearly to the hundredth of a second. So cut0 asks both. The words are those of the first; each takes the
+time of the same word in the second, and where a pause is right beside it, the word ends and begins where the sound does. Where
+two talk at once dictation leaves out whole lines, so a line it did not hear is given to it once more by itself. A word for
+which neither of the two has a time is named in the record of the line (`rough`, by its place), and is held to be a tenth
+less sure. Nothing leaves the Mac for this, and a stretch you hold back is silent in what both are given.
+
+Without a model of dictation for the language on this Mac (System Settings, Keyboard, Dictation; cut0 installs none), the
+sound alone gives the times: a line starts at its first sound and ends at its last, and two words part at the pause nearest
+to where the recogniser parts them, or at the quietest moment there. What the times went by is in the run of the clip
+(`times`: "dictation and sound" or "sound"). Lines that were written down before cut0 took any time from the sound are
+mended when they are read, from the loudness that is kept of the clip. Clips heard before cut0 asked dictation, and their
+voices, stay as they are until they are heard again: the layer `sound` of `POST /api/owner/reanalyse`, and when that is done `speech` with `downstream`.
+
+In wind, in traffic or in a hall a pause is not quiet. So the edges are told from the voice alone, which the Mac takes out of
+the rest (AUSoundIsolation), and from the sound itself where the voice stands 35 dB or more over what is around it, since
+the taken-out voice loses the softest ends of a word. Where that voice alone sounds is kept with the clip, in stretches
+(`speech.voice`, private like the words): there somebody speaks, laughs or sings, also where no word was understood.
+Each has how many dB the voice stands over the rest there. In a crowd somebody always sounds, so where it is more than 3 dB under
+the rest it is taken for the murmur of a crowd, and a cut may go through it. Of 100 cuts at random in a crowd of twelve in which nobody
+is near, 10 are then called one through a word or a voice, and 44 without that. It costs some that are true: on made talks that were used to try
+it, 3 of 100 in loud wind, 5 in a loud street and 6 among loud people. The numbers below were taken before it.
+
+By this cut0 says that a cut goes through a word (`mid_word_cut`): more than 0.06 s of it on both sides (a tenth
+where only the recogniser gives the time), where the sound is cut there and does not come up or go down over a tenth of a
+second or more. Where the voice is still for 0.03 s before and after the cut it says nothing, whatever was written down there. Where
+it sounds for more than 0.06 s on both sides and no known word begins or ends within 0.1 s, the cut goes through a voice of
+which no word was understood, and the finding says that (`voice: true`, with no `word`; `word_in_s` and `word_out_s` are then where
+that part of the voice begins and ends). `node scripts/words-eval.mjs` measures it on speech made by the voices of the Mac, with 40 cuts through
+words and 40 in the pauses. On three sets of clips, two of which were not used to set it, 109 of 120 cuts through words
+were found, and none of 120 in a pause was called one; by the recogniser's own times it was 64, and 97. A clip read before
+cut0 took the times from the sound: 98, and none. With dictation and the voice alone, as it is now, on two more sets of 40 that nobody
+used: 74 of 80, and none of 80, where the sound alone finds 70.
+
+The cuts of a first cut that cut0 suggests are laid by the same: where the voice is still, and not only where no word is written.
+Words that are quoted in a story for `cut0 kit lay` are played from the first sound of their voice to the last, and where somebody
+speaks right beside them, understood or not, the list stops short of it. The murmur of a crowd is nobody.
+
+A cut between two words can still take the beginning or the end of a line away ("Run, Ida," gone, "run!" heard). That is
+said too (`line_cut` in `cut0://problems`), with the words that are not heard, where the sound tells when they are said, five
+letters or more are lost and no other shot of the version has them. It is no fault where it is meant, and it says so.
+
+That is a voice in a quiet room, which is easy. With such voices in echoes that were recorded in real rooms, near and far, and under
+wind, traffic, talk and music, soft and loud, none of them used to set anything, the middle word began 0.079 s from the truth by the
+way before and 0.037 s now, and of the cuts through words 40 of 100 were found and now 62, with 7 and now 1 of 100 in the
+pauses called one. The rest is mostly words the recogniser did not hear at all in loud noise: it loses 46 of 100 there, and
+hearing the voice alone as well would bring back one of a hundred.
+In two recorded meetings, people in a room who cut each other short, 55 and 47 of 100 cuts through words were found by the way before
+and now 83 and 58, and in the pauses 9 and 4 of 100 were called one and now none. When those words were said is known only
+roughly, so of their edges this proves nothing.
+
+## Who is speaking
+
+The voices of a clip are told apart and never named: `speaker-1` is the first that is heard in it, and the same number in
+another clip is somebody else. Each line of the recogniser is one voice. Two lines are of one voice when what they sound
+like, in the sound as it is and in the voice alone, is no farther apart than two halves of one person are on most
+recordings; the nearest are put together first, until none are near enough. A "yes" of a fraction of a second is too short
+to be a voice of its own and goes with the nearest, and so does who says less than two of a hundred words of a long talk, up to
+12 seconds of it: that is mostly somebody who talks elsewhere too, laughing or away from the microphone. Under music, which is another thing at every line, only the voice alone
+counts. It is wrong where two talk in one line, and more often the farther the
+microphone is away.
+
+One number is seldom two people, and one person often has two numbers in a long talk. In two recorded meetings of four that were not
+used to set anything, 91 and 90 of 100 words were of the person their number mostly stood for, by the way before 72 and 60; but the
+four had eight numbers in the one and ten in the other.
+So two numbers in one clip are not yet two people: what is seen, or what they say, tells that.
+
+## How clear a line is said
+
+Each line has `clear`, in the words of `cut0://speech/<project>`, for lines heard since cut0 measures it:
+
+- `over_db`: how many dB the voice stands over all else that sounds while it speaks, its own echo too. The voice alone, as macOS
+  takes it out, is held against the sound as it is, and the pauses beside the line are a second witness: the smaller of
+  the two counts. A clean voice near the microphone has 15 or more, one under loud wind or far away in a hall less than 3.
+- `alike`: the share of its words that both recognisers of the Mac hear as the same word. A low share is a line that is hard to
+  understand.
+- `full_ms`: for how long the sound is at the top of what the file can hold, which is how a voice that was too loud sounds torn.
+
+`cut0://speech/<project>?takes=1` gives what is said more than once in the footage, five words or more nearly alike or a whole line of
+four, each time as a take with these beside it, and `runs_on` where there is no pause before or after it. `clearest` is the
+number, from 0, of the take that is heard clearer than each other one by 6 dB or more, and null where there is none. It says nothing of
+how the line is said: that is for ears. In made talks with one line under other noises, the clearer of two was
+told right in 88 of 100 pairs, in 96 where the noise differed by 9 dB or more, and in 93 of those 6 dB or more apart by this
+measure. Two cameras that hear one sentence are two takes here too; the copy of a clip is not.
+
+## A quiet voice
+
+Only what is heard as speech is written down. A voice far from the microphone or under wind is often not heard as one, so
+each clip is listened to again as loud as somebody near by, and once more with the voice alone, as macOS takes it out of what is
+around it. The two can only add: more speech, a laugh, a cough, a sigh. Where there is music nothing is added, as a singer is
+no talk. What is written down is still heard in the sound as it is: with the voice alone the recogniser gets more words
+wrong, not fewer.
+
+A laugh is found where it is a clear one. In two recorded meetings not used to set anything 47 of 57 laughs of half a second or more were told,
+and in two others, where people laugh quietly, 15 of 55. So that no laugh is told does not mean that nobody laughs.
+
+A clip that came in while this Mac named no model of speech, because none was there yet or nobody was logged in, has no words. At
+the next start of cut0 where one is there it is heard.
+
+## A voice without what is around it
+
+`cut0 kit helpers voice-clean --in <clip> --out <file> --much 60` writes a copy of a clip with less of what is around the voice in
+it. macOS takes the voice out, on this Mac, and `--much` says how much of the rest goes: 0 leaves all of it, 100 leaves the
+voice alone. The picture is copied as it is, and the voice stays where it was. The clip itself is never written over: name the one
+or the other in the list of the film. It says how much quieter the pauses became, and how much quieter the voice.
+`--loudnorm` brings the level to -16 LUFS besides.
+
+How much is for the ear to say. On made voices in real rooms, wind, traffic and talk, none of them used to set anything, 60 puts the
+pauses 5 dB further under the voice and leaves the voice as near to what was said as it was; the recogniser loses 50 of 100 words of it,
+and 48 of the sound as it came. At 100 the pauses are nearly silent and parts of the voice are gone with the rest: 67 words lost.
+
+## What was put on a clip
+
+Footage that somebody edited before often has things on it: subtitles, a title, a name, a logo in a corner, black bars, or
+the picture as a window in a blurred copy of itself. After the shots inside it, each clip is looked at for these, at up to
+110 places, two frames at each. The record is `clip.marks`: `text`, `logos` and `pictures` (the bars, with the picture's true
+rectangle), each with its place in the frame (0 to 1, from the top left) and the seconds between which it was seen. A thing
+may have been there for up to half the step (`every_s`) before and after. What the words say is a record of its own,
+`clip.words`, which is private to you until you share it. The words are read by macOS itself, on this Mac.
+
+Words on a sign, a shop or a shirt are not something that was put on. The two are told apart by what moves: words that
+were put on stay where they are while the picture under them moves, stand on through a cut, or come and go while all
+around them stays; words in the scene go with the camera, or with who wears them, and grow as the camera comes nearer.
+Most clips were never edited, so what is not sure is not told as put on. Words count as put on only when
+
+- they are there for about a second, or at three looks; a shorter line only as one of three or more in the very same place,
+  one after another, as subtitles are;
+- they stand still all the while. What is held, worn or passed moves a little against the frame, and what was put on does
+  not; a title that slides or rolls may be missed for it;
+- the picture goes on right around them when the camera moves. Words on a phone in the hand, a watch or a car's panel stay too, but so does the
+  thing they are on;
+- they are not cut off by the edge of the frame, and are no number of a few digits, as a clock or a speed is;
+- no words of the scene are right beside them that stay beside them: those are on the same thing.
+
+Where nothing moves and nothing comes or goes it cannot be told, and that is what is said (`not told`). A logo is told only
+where it stays through a camera that moves or through three cuts, and nothing ever passes before it. Bars are told of a shot when they come in pairs, as wide at one
+side as at the other, and end in a straight line; never of a dark shot. A window is told only where the frame around it is
+blurred and not black.
+
+None of this is a fault. It is told with the clip in the Library and in `cut0://asset/<id>`, and an agent that uses such a
+clip hears of it once as it saves the cut. It runs behind the look for the shots, and of clips that came in before, those
+that play in a cut come first.
+
+`node scripts/marks-eval.mjs` measures it on clips drawn by a program (`test/marked-clips-made.mjs`), of which every word,
+logo and bar is known. On 140 clips that were not used to set it (`--from 500 --rounds 4`) 166 of 172 words were told
+right, as put on or as in the scene; four, each there for less than a look, were not read, one title that slides in was not told,
+and one subtitle was taken for a part of the scene. 10 of 12 logos were found and none was told that is none, and all 24
+pictures inside bars or a blurred frame had the right rectangle. `node scripts/filmed-eval.mjs` measures the other side, on
+clips as a camera writes them (`test/filmed-clips-made.mjs`). Of 56 that were not used to set it (`--from 200 --rounds 4`) no
+words, logo or bars were told, and of two another shot. These are drawn places, seen by drawn cameras: of filmed footage it says
+less. A clip of 10 seconds in full HD takes about 4 seconds, one of a minute in 4K about 23, and one that its camera wrote a
+twentieth of a second.
+
+## Somebody asks that it stays out
+
+Now and then somebody says it on camera: do not put this in the video, stop filming, delete that, keep this between us.
+cut0 looks for such sentences in what was written down of each clip, in English, German, French, Spanish, Italian,
+Portuguese, Japanese, Korean and Chinese, on this Mac and with nothing sent anywhere. It leaves nothing out by itself.
+It tells the agent that somebody asks for it and at which seconds, and to ask you first: before it uses the clip, with every
+version that has the clip, and at a preview and a send. The agent passes your answer on, and then it is not asked again
+([how](../how-to/notes-from-chat.md#when-somebody-in-a-clip-asks-to-stay-out)).
+
+In a hall, in wind or in a crowd the recogniser gets such a sentence wrong. So for this alone what it understands of the voice without what is
+around it is read as well (`speech.also`, private like the words; no search and no line of the clip has it, only the `words` of such a
+sentence), and "fill me" or "feel me" is taken for the "film me" it sounds like. The recogniser has up to four other guesses for every few words.
+Where a sentence is a request only with one or two of those, the agent is told that somebody may ask for it (`perhaps: true`), and that it
+is not understood for certain. It asks you all the same.
+
+It goes by the words of one sentence, so it misses a hint ("you never saw this") and what the recogniser hears wrongly. Of
+111 such sentences written after the rules, 81 were found at the first try, and 105 after the rules were widened. None of
+the 166 harmless ones written with them ("do not put it in the water", "do not forget the video", "don't stop filming")
+was taken for one. All were made up (`test/asks-out-sentences.mjs`): of real talk it says less.
+
+Out loud it is harder. Six talks nobody used to set anything were said by made voices and put into a far room, wind, a crowd, a street,
+music and a cheap microphone: of 126 times somebody asked, cut0 told 47 by the way before and 56 now, with 210 harmless sentences between
+them and 2 wrong tellings both times. In the quiet it told 14 of 18, in the far room 4 of 18. So where nothing is told, nobody may
+rely on it that nobody asked.
 
 ## Previews
 

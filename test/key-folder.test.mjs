@@ -49,7 +49,6 @@ const message = async (p) => { try { const d = await p; await d.stop(); } catch 
 test('a moved data folder finds its own key folder: two starts there, the second one fast, and the old folder left as it was', async () => {
   const w = place('moved');
   const first = await w.run('one', { add: 3 });
-  fs.writeFileSync(path.join(w.own('one'), 'fireworks.key'), 'a made-up model key\n', { mode: 0o600 });
   const before = treeOf(w.own('one'));
   fs.renameSync(w.at('one'), w.at('two'));
   const second = await w.run('two', { add: 2, look: (d) => { assert.equal(d.chain.ok, true); assert.equal(d.store.fastPath, false, 'the first start in a new place reads the whole log'); assert.equal(d.keyDir, w.own('two')); } });
@@ -57,8 +56,7 @@ test('a moved data folder finds its own key folder: two starts there, the second
   await w.run('two', { look: (d) => { assert.equal(d.store.fastPath, true); assert.equal(d.views.changed.length, 0); } });
   assert.deepEqual(treeOf(w.own('one')), before, 'nothing in the old key folder was changed');
   assert.ok(readKey(w.own('two')).equals(readKey(w.own('one'))));
-  assert.equal(fs.readFileSync(path.join(w.own('two'), 'fireworks.key'), 'utf8'), 'a made-up model key\n');
-  for (const f of ['log.key', 'head.json', 'fireworks.key', 'data-folder.json']) assert.equal(fs.statSync(path.join(w.own('two'), f)).mode & 0o777, 0o600, f);
+  for (const f of ['log.key', 'head.json', 'data-folder.json']) assert.equal(fs.statSync(path.join(w.own('two'), f)).mode & 0o777, 0o600, f);
   assert.deepEqual([readRecord(w.own('two')).data, readRecord(w.own('two')).clone, readRecord(w.own('two')).moved], [w.at('two'), CLONE, true]);
   // Never in the data folder: not the key, not its folder's name.
   const key = fs.readFileSync(path.join(w.own('two'), 'log.key'), 'utf8').trim();
@@ -151,7 +149,7 @@ test('one key folder named for a data folder and for its copy, one after the oth
     const keyDir = w.at(keys);
     const lost = (data, more) => lostKey({ dataDir: w.at(data), root: w.root, ...more });
     await w.run('one', { keyDir, add: 2 });
-    const backup = await w.run('one', { keyDir, look: (d) => { w.backup = d.backup().name; } });
+    const backup = await w.run('one', { keyDir, look: async (d) => { w.backup = (await d.backup()).name; } });
     fs.cpSync(w.at('one'), w.at('copy'), { recursive: true });
     const kept = treeOf(keyDir);
     const bytes = fs.readFileSync(w.at('copy', 'cut0.db'));

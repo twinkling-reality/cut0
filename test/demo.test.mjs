@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, board, boardGet, request, waitFor, BIN_DIR } from './helpers.mjs';
 import { createDemo, demoPort, FORBIDDEN_DEMO_PORTS } from '../src/demo.mjs';
+import { plainError } from '../src/cli-said.mjs';
+import { holdFolder } from '../src/folder-lock.mjs';
 
 test('createDemo refuses reserved ports and non-empty data folders without touching existing files', async () => {
   for (const port of FORBIDDEN_DEMO_PORTS) {
@@ -252,4 +254,15 @@ test('the example film becomes a file: its parts play Final Cut projects, and cu
     assert.equal(v.film.seconds, 12.5);
     assert.equal(v.film.there, true);
   } finally { await demo.stop(); }
+});
+
+test('on a Mac too busy to read the clips in, the example film says so in plain words and leaves nothing running', { timeout: 120000 }, async () => {
+  const dataDir = path.join(tmpDir('demo-late'), 'data');
+  await assert.rejects(createDemo({ port: 0, dataDir, binDir: BIN_DIR, quiet: true, readMs: 0 }), (e) => {
+    assert.equal(plainError(e)?.line, 'the clips of the example film were not read in: this Mac is busy now. Run cut0 demo again when it is less so.');
+    return true;
+  });
+  // The folder is let go: another cut0 may hold it.
+  const held = await holdFolder(dataDir, { what: 'a test' });
+  held.release();
 });

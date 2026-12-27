@@ -60,10 +60,36 @@ export function rateFor(store, project, versionRate = null) {
   return { fps: null, rate: null, source: null };
 }
 
+export const DEFAULT_FPS_RATE = '24000/1001';
+export const DEFAULT_FPS = 24000 / 1001;
+
 // The exact frames a second of a rate string ("24000/1001", "25"), or null.
 export function fpsOfRate(rate) {
   if (rate === null || rate === undefined || rate === '') return null;
   const [n, d = '1'] = String(rate).split('/');
   const f = Number(n) / Number(d);
   return Number.isFinite(f) && f > 0 ? f : null;
+}
+
+// Parse a frame rate (number or rational string) into { rate, fps }, falling back cleanly.
+export function parseRate(v, fallback = { rate: DEFAULT_FPS_RATE, fps: DEFAULT_FPS }) {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 240) {
+    if (Math.abs(v - 23.976) < 0.02) return { rate: '24000/1001', fps: 24000 / 1001 };
+    if (Math.abs(v - 29.97) < 0.02) return { rate: '30000/1001', fps: 30000 / 1001 };
+    if (Math.abs(v - 59.94) < 0.02) return { rate: '60000/1001', fps: 60000 / 1001 };
+    return { rate: String(v), fps: v };
+  }
+  if (typeof v === 'string' && v.trim()) {
+    const s = v.trim();
+    const fps = fpsOfRate(s);
+    if (fps && Number.isFinite(fps) && fps > 0 && fps <= 240) {
+      if (!s.includes('/')) {
+        if (Math.abs(fps - 23.976) < 0.02) return { rate: '24000/1001', fps: 24000 / 1001 };
+        if (Math.abs(fps - 29.97) < 0.02) return { rate: '30000/1001', fps: 30000 / 1001 };
+        if (Math.abs(fps - 59.94) < 0.02) return { rate: '60000/1001', fps: 60000 / 1001 };
+      }
+      return { rate: s, fps };
+    }
+  }
+  return fallback;
 }

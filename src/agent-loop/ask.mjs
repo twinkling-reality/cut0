@@ -15,7 +15,7 @@ export const LIMIT = { turn: 1500, step: 1500, start: 3000 };
 // What did not fit in an answer about a version, and how a heavy command is run, as cut0 says them: no
 // path leaves the door, so the command the chat's own program prints is put in here, on this Mac.
 export const moreLine = (left, version) => `- ${left} more: cut0 check ${version} says them all.`;
-export const RUN_LINE = 'Put `cut0 run` before ffmpeg and any other heavy command: it waits for its turn and stops at the limits of this Mac. Often none is needed: show_footage plays clips, preview plays an edit, find gives the words said in a clip.';
+export const RUN_LINE = 'Put `cut0 run` before ffmpeg and any other heavy command. Often none is needed: show_footage plays clips, preview plays an edit, find gives the words said in a clip.';
 const MORE = /^(- \d+ more: )cut0 check (b\d+) says them all\.$/gm;
 const USE = /\bcut0 use(?= --footage )/g;
 async function runnable(text, lane, keyDir) {

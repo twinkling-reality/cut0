@@ -54,7 +54,7 @@ before(async () => {
 after(async () => { await d?.stop(); });
 
 test('a version no rule reaches is measured once, with zero rules', async () => {
-  const r = await propose({ label: 'Opening v1', rationale: 'first try', ranges: [{ asset: C[0], in: 0, out: 4 }, { asset: C[1], in: 0, out: 2 }] });
+  const r = await propose({ label: 'Opening v1', rationale: 'first try, for the light', ranges: [{ asset: C[0], in: 0, out: 4 }, { asset: C[1], in: 0, out: 2 }] });
   v.v1 = r.json.records.branches[0];
   assert.equal(r.json.warnings, undefined);
   assert.equal(r.json.measured, undefined, 'nothing to tell');

@@ -67,7 +67,7 @@ export const TOOL_SCOPES = {
   find: 'read', read: 'read', read_many: 'read', brief: 'read', board_inbox: 'read', lane_resume: 'read', frame_lookup: 'read',
   propose: 'propose', propose_many: 'propose', board_post: 'post', lane_checkpoint: 'post',
   ingest: 'ingest', export_fcpxml: 'export', relay: 'relay',
-  preview: 'read', listen: 'propose', film_parts: 'propose', deliver: 'export',
+  preview: 'read', lay_shots: 'read', look_at_happenings: 'propose', listen: 'propose', film_parts: 'propose', deliver: 'export',
   // What the program an agent runs in asks for by itself (agent-loop/).
   turn_news: 'read', version_faults: 'read', session_brief: 'read',
   show_footage: 'read', open_shown: 'read', look_at_frames: 'read',
@@ -110,7 +110,7 @@ export function createDoor({
   // A timeline worked on for an export or a base, on a thread of its own.
   thread = (job) => heavy.answer({ kind: 'a timeline' }, () => onThread(job)),
   previews = null, remakeFor, exportStep = () => {}, bases = createBases({ store, dataDir, keyDir, log, thread }), listener = null,
-  workFolders = null, loopTiming = {}, deliver = null, chatView = null, frames = null,
+  workFolders = null, loopTiming = {}, deliver = null, chatView = null, frames = null, filmShape = null, filmCut = null,
 }) {
   const exportDir = path.join(dataDir, 'exports');
   // An export's file while it is written and recorded: hidden beside where it goes.
@@ -135,7 +135,7 @@ export function createDoor({
   sweepExports();
   const calls = new Map();
   const { nValues, carries, blank, guard, markClean, scrub, redact } = createOutputFilter({ store, dataDir, keyDir, footage, notes, log });
-  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders, heavy });
+  const graph = createGraphDoor({ store, notes, guard, markClean, previews, dataDir, workFolders, heavy, filmShape, filmCut });
   const checks = createChecks({ store });
   const rulings = createRulings({ store, checks });
   // The project a run's token is bound to, or null for a token of no run.
@@ -403,7 +403,7 @@ export function createDoor({
   const byItself = new Map();
   function admitItself(ctx) {
     if (!ctx?.lane) return;
-    const now = Date.now();
+    const now = performance.now();
     const recent = (byItself.get(ctx.lane) ?? []).filter((t) => now - t < 60000);
     byItself.set(ctx.lane, recent);
     const most = LOOP_PER_CALL * budgetOf(ctx.budget).calls_per_minute;
@@ -412,7 +412,7 @@ export function createDoor({
   }
   function admit(ctx) {
     if (!ctx?.lane) return;
-    const now = Date.now();
+    const now = performance.now();
     const trees = treesOf(store);
     const head = trees.headOf(ctx.lane);
     const own = budgetOf(ctx.budget).calls_per_minute;
@@ -424,7 +424,7 @@ export function createDoor({
     const fix = recent.length >= own ? `${ctx.lane} made ${recent.length} calls in the last minute; the budget is ${own}. Wait a minute.`
       : tree.length >= shared ? `the lanes minted from ${head}, and ${head}, made ${tree.length} calls in the last minute; ${head}'s budget is ${shared}. Wait a minute.` : null;
     if (fix) {
-      store.activity.overBudget(ctx.lane, now);
+      store.activity.overBudget(ctx.lane);
       throw new Refusal({ field: 'budget', fix }, 429);
     }
     recent.push(now);
@@ -476,7 +476,7 @@ export function createDoor({
   const { tools, readUri, loop } = createDoorTools({
     store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver, chatView, frames,
     graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
-    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, loopTiming, log,
+    exportDir, partOf, withHolds, wholly, baseShown, guard, carries, markClean, redact, workFolders, filmCut, loopTiming, log,
   });
 
   // ---------- lane tokens ----------

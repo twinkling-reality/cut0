@@ -1,6 +1,7 @@
 // cut0's side of the watcher (watch.js): starts it when the first program of a heavy job runs, ends
-// it when none has run for a while, and starts it again if it ended by itself. Where it cannot run,
-// a job is still held to its time, and is stopped by its own programs' ids alone.
+// it when none has run for a while, and starts it again if it ended by itself, also in the middle of
+// stopping a job. Where it cannot run, a job is still held to its time, and is stopped by its own
+// programs' ids and groups alone.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -11,14 +12,18 @@ export function createWatch({ every = 1000, onLook = () => {}, log = () => {}, i
   let helper = null;
   let starts = 0;
   let idle = null;
-  const jobs = new Map(); // name -> Map of pid -> { group }, the programs of a job that run as far as cut0 knows
-  const stops = new Map(); // name -> { done, pids }
+  // name -> Map of pid -> { group, gone }, the programs of a job that run as far as cut0 knows. One that
+  // led a group stays when it is gone: others may still be in it.
+  const jobs = new Map();
+  const stops = new Map(); // name -> { done, end, pids, grace, asked }
   const first = new Set(); // who waits for its first look
 
   const tell = (o) => { try { helper?.stdin.write(`${JSON.stringify(o)}\n`); } catch { /* it ended: see close */ } };
-  const alone = (name, pids) => {
-    for (const p of pids.keys()) try { process.kill(p, 'SIGKILL'); } catch { /* ended */ }
-    return { stopped: name, found: pids.size, left: 0 };
+  const tellOf = (job, pids) => { for (const [on, { group, gone }] of pids) tell(gone ? { in: on, job } : { on, job, ...(group ? { group } : {}) }); };
+  const alone = (pids) => {
+    let found = 0;
+    for (const [pid, { group }] of pids) try { process.kill(group ? -pid : pid, 'SIGKILL'); found++; } catch { /* ended */ }
+    return { found, left: 0 };
   };
   const looking = () => { for (const go of [...first]) go(); };
   function heard(line) {
@@ -41,16 +46,18 @@ export function createWatch({ every = 1000, onLook = () => {}, log = () => {}, i
       over = true;
       if (helper === child) helper = null;
       looking();
-      for (const [name, s] of [...stops]) { stops.delete(name); s.done(alone(name, s.pids)); }
-      if (!jobs.size) return;
+      for (const [job, s] of [...stops]) if (starts >= STARTS || s.asked >= STARTS) { stops.delete(job); s.done(alone(s.pids)); }
+      if (!jobs.size && !stops.size) return;
       if (starts >= STARTS) { log('heavy work: the watcher does not run on this Mac, so memory and programs are not held to a limit, only time'); return; }
       start();
     };
     child.on('error', ended);
     child.on('close', ended);
     awaited();
-    for (const [job, pids] of jobs) for (const [on, how] of pids) tell({ on, job, ...how });
+    for (const [job, pids] of jobs) tellOf(job, pids);
+    for (const [job, s] of stops) { tellOf(job, s.pids); ask(job, s); }
   }
+  function ask(job, s) { s.asked++; tell({ stop: job, grace: s.grace }); }
   // Nothing waits for the watcher, so a cut0 that is done may end, except for the answer to a stop.
   function awaited() {
     const how = stops.size ? 'ref' : 'unref';
@@ -83,21 +90,33 @@ export function createWatch({ every = 1000, onLook = () => {}, log = () => {}, i
     },
     on(job, pid, { group = false } = {}) {
       clearTimeout(idle);
-      const how = group ? { group } : {};
       if (!jobs.has(job)) jobs.set(job, new Map());
-      jobs.get(job).set(pid, how);
-      if (helper) tell({ on: pid, job, ...how }); else start();
+      jobs.get(job).set(pid, { group });
+      if (helper) tellOf(job, new Map([[pid, { group }]])); else start();
     },
-    off(job, pid) { if (jobs.get(job)?.delete(pid)) tell({ off: pid, job }); },
+    off(job, pid) {
+      const pids = jobs.get(job) ?? stops.get(job)?.pids;
+      const how = pids?.get(pid);
+      if (!how || how.gone) return;
+      if (how.group) how.gone = true; else pids.delete(pid);
+      tell({ off: pid, job });
+    },
     end(job) { if (jobs.delete(job)) tell({ end: job }); rest(); },
     // Stops all of a job: resolves to { found, left } once nothing of it runs.
     stop(job, grace = 0) {
       const pids = jobs.get(job);
       jobs.delete(job);
-      // Nothing was ever started, or it was stopped already.
+      // Being stopped already: it is over for both when it is over.
+      if (stops.has(job)) return stops.get(job).end;
+      // Nothing was ever started, or it was stopped before.
       if (!pids) return Promise.resolve({ found: 0, left: 0 });
-      if (!helper) return Promise.resolve(alone(job, pids));
-      return new Promise((done) => { stops.set(job, { done: (r) => { done(r); rest(); }, pids }); awaited(); tell({ stop: job, grace }); });
+      if (!helper) return Promise.resolve(alone(pids));
+      const s = { pids, grace, asked: 0 };
+      s.end = new Promise((done) => { s.done = (r) => { done(r); rest(); }; });
+      stops.set(job, s);
+      awaited();
+      ask(job, s);
+      return s.end;
     },
     running: () => !!helper,
     close,

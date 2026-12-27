@@ -10,7 +10,9 @@
 //                        not read)
 //   a limit of this Mac  job-memory, job-time, job-programs: the step took more than a job may
 //                        (Settings, This Mac) and was stopped; mac-memory: the Mac as a whole ran
-//                        short, and it was the biggest job (heavy/gate.mjs)
+//                        short, and it was the biggest job (heavy/gate.mjs); mac-pictures: it could not
+//                        decode or make pictures just then, which says nothing of the clip: cut0 tries
+//                        again by itself (backfill.mjs takeUpUndecoded)
 //   empty                a folder with nothing in it that cut0 reads
 //   other                cut0 does not know: the tool's own words are kept with it
 // It is kept on the job as `data.why`. What is true is looked at again each time it is said: a tool
@@ -27,7 +29,7 @@ import { stillAt } from './place.mjs';
 
 export const isNeed = (why) => typeof why === 'string' && Object.hasOwn(NEEDS, why);
 export const FILE_WHYS = Object.freeze(['denied', 'closed', 'gone', 'link', 'damaged', 'kind']);
-export const LIMIT_WHYS = Object.freeze(['job-memory', 'job-time', 'job-programs', 'mac-memory']);
+export const LIMIT_WHYS = Object.freeze(['job-memory', 'job-time', 'job-programs', 'mac-memory', 'mac-pictures']);
 export const WHYS = Object.freeze([...STEP_NEEDS, ...FILE_WHYS, ...LIMIT_WHYS, 'other']);
 // At most this many files are kept by name with a scan, and looked at again when it is told.
 export const NAMES_MAX = 200;
@@ -75,6 +77,9 @@ export function scrub(text, names = []) {
 }
 
 const DAMAGED = /Invalid data found when processing input|moov atom not found|media may be damaged|a damaged index|file is damaged/i;
+// What AVFoundation and ffmpeg say where the Mac's decoder or encoder refuses. A clip that is not to be decoded at all says the
+// same: which of the two it is shows when it is tried again.
+export const UNDECODED = /no frame of this movie could be decoded|\bcannot decode\b|could not open encoder|error while opening encoder|cannot (?:create (?:de)?compression session|prepare encoder)/i;
 // Why a step failed: { why, error, saw }. `error` is the plain reason the job keeps, with no path;
 // `saw` is the size and time of a damaged file, so that a good copy in its place is known as one.
 // needs is what is asked about this Mac (ingest/needs.mjs), file the file the step read. A step that
@@ -108,7 +113,10 @@ export async function explain(e, { needs = null, file = null } = {}) {
   if (tool) return { why: 'other', error: `${tool} ${e.missing ? 'is missing' : 'does not run'}. Fix: ${DOCTOR}` };
   let why = FILE_WHYS.includes(e?.why) ? e.why : (file ? shutWhy(file) : null) ?? (typeof e?.syscall === 'string' && !e.syscall.startsWith('spawn') ? codeWhy(e.code) : null);
   if (!why && DAMAGED.test(said)) why = 'damaged';
-  if (!why) return { why: 'other', error: scrub(e?.stderr || e?.problems?.map((p) => p.fix).join(' ') || e?.message, file ? [file, path.basename(file)] : []) };
+  if (!why) {
+    const words = scrub(e?.stderr || e?.problems?.map((p) => p.fix).join(' ') || e?.message, file ? [file, path.basename(file)] : []);
+    return UNDECODED.test(said) ? { why: 'mac-pictures', error: `This Mac could not decode or make its pictures just then: ${words}` } : { why: 'other', error: words };
+  }
   let saw = null;
   if (why === 'damaged' && file) { try { const st = fs.statSync(file); saw = { size: st.size, at: st.mtimeMs }; } catch { /* gone since */ } }
   return { why, error: `${ONE[why].line} Fix: ${ONE[why].fix}`, ...(saw ? { saw } : {}) };
@@ -137,7 +145,8 @@ const LIMIT = {
   'job-memory': { because: 'took too much memory', fix: change(SET_IN.memory), now: 'A job may take more memory now' },
   'job-time': { because: 'took too long', fix: change(SET_IN.time), now: 'A job may run longer now' },
   'job-programs': { because: 'ran too many programs at once', fix: null, now: null },
-  'mac-memory': { because: null, fix: null, now: 'This Mac was running out of memory then' },
+  'mac-memory': { because: null, mac: 'was running out of memory', fix: null, now: 'This Mac was running out of memory then' },
+  'mac-pictures': { because: null, mac: 'could not decode or make pictures just then', fix: null, now: 'This Mac could not decode or make pictures then' },
 };
 // Of a folder as a whole.
 const FOLDER = {
@@ -196,7 +205,7 @@ function otherSaid(error) {
 //   names   the files, relative to the folder: for the owner only, never through the door
 const ORDER = [...STEP_NEEDS, ...LIMIT_WHYS, 'denied', 'closed', 'gone', 'link', 'damaged', 'empty', 'other', 'kind'];
 const NO_FAULT = new Set(['kind', 'empty']);
-const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty', 'job-programs']);
+const ALWAYS = new Set(['disk', 'other', 'kind', 'damaged', 'empty', 'job-programs', 'mac-pictures']);
 export function createTally({ needs = null } = {}) {
   const groups = new Map();
   const at = (why, ready) => {
@@ -244,10 +253,10 @@ function told(g, needs) {
     return { row, say, line: `${cap(what)} ${g.steps ? 'failed' : g.files === 1 ? 'was not read' : 'were not read'}: ${lower(say)}.`, fix };
   }
   if (Object.hasOwn(LIMIT, g.why)) {
-    const { because, fix, now } = LIMIT[g.why];
+    const { because, mac, fix, now } = LIMIT[g.why];
     const [be, they] = g.steps === 1 ? ['was', 'it'] : ['were', 'they'];
     if (g.ready) return { row: `${steps} can run again`, line: `${steps} can run again.`, now };
-    return { row: `${steps} stopped`, line: `${steps} ${be} stopped because ${because ? `${they} ${because}` : 'this Mac was running out of memory'}.`, fix };
+    return { row: `${steps} stopped`, line: `${steps} ${be} stopped because ${because ? `${they} ${because}` : `this Mac ${mac}`}.`, fix };
   }
   if (g.why === 'other') {
     // The words said most often; the others stand on each clip's record.

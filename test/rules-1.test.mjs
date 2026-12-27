@@ -48,16 +48,13 @@ test('his rules at every count and size: by reach, in a window when many, calm a
           const p = await open(chrome, s.url, size);
           await p.shot(`${sz}-1-open`);
           await fine(p, `${at}: at rest`);
-          // It opens on where the techniques stand in his film; what waits is under it with its count.
-          const list = await p.ev(LIST);
-          assert.deepEqual(list.slice(0, 2).map((r) => [r[0], r[3]]), [['#film', true], ['#other', false]], at);
-          const strips = list.slice(2).filter((r) => r[0].startsWith('#'));
+          // Under what he can set: what waits first, with its count, and the first of them open.
+          const strips = (await p.ev(LIST)).filter((r) => /^#(suggested|person|work)/.test(r[0]));
           const all = m.data && (await rulesOf(m.d));
           const person = all.rules.filter((r) => r.reach.level === 'person').length;
           const work = all.rules.length - person;
-          assert.deepEqual(strips, [...(suggested ? [['#suggested', 'Suggested', String(suggested), false]] : []), ...(person ? [['#person', 'My rules', rules > 2 ? '1 shot' : String(person), false]] : []), ['#work', 'Film rules', rules > 3 ? '31 shots' : work ? String(work) : '', false]], `${at}: the sections that hold something, by reach, a closed one with how many shots break its rules`);
+          assert.deepEqual(strips, [...(suggested ? [['#suggested', 'Suggested', String(suggested)]] : []), ...(person ? [['#person', 'My rules', rules > 2 ? '1 shot' : String(person)]] : []), ['#work', 'Film rules', rules > 3 ? '31 shots' : work ? String(work) : '']].map((x, i) => [...x, i === 0]), `${at}: the sections that hold something, by reach, with how many shots break its rules, the first of them open`);
           if (!rules) {
-            await p.press('.grp-strip[data-section=work]');
             assert.deepEqual((await p.ev(LIST)).at(-1), ['new', 'New rule', '', false], `${at}: the row that writes one`);
             await p.press('.grp-row[data-row=new]');
             await panelIs(p, 'New rule');
@@ -142,8 +139,9 @@ test('his rules at every count and size: by reach, in a window when many, calm a
             await p.shot(`${sz}-7-window`);
             await fine(p, `${at}: the window moved on`);
             await p.press('.grp-row[data-row="up:work"]');
-            for (let i = 0; i < work + 3; i++) await p.key('down');
-            const end = (await p.ev(LIST)).filter((r) => /^(r|on|up):/.test(r[0]));
+            const inSight = async () => (await p.ev(LIST)).filter((r) => /^(r|on|up):/.test(r[0]));
+            let end = await inSight();
+            for (let i = 0; i < work + 3 && !end.at(-1)[3]; i++) { await p.key('down'); end = await inSight(); }
             assert.deepEqual([end[0][1], end.at(-1)[3], end.length], [`${work - 6} before`, true, 7], `${at}: Down goes through every rule, six at a time in sight`);
             await fine(p, `${at}: the last rule`);
           }
@@ -187,8 +185,8 @@ for (const by of ['keys', 'pointer']) {
       const texts = async (project) => (await rulesOf(m.d, project)).rules.map((r) => `${r.reach.level}: ${r.text}`).sort();
       const before = await texts();
 
-      // A suggestion taken for this film: one press; the next one waiting comes forward.
-      if (keys) for (let i = 0; i < 2; i++) await p.key('down'); else await p.waiting();
+      // A suggestion taken for this film: one press; the next one waiting comes forward. The first is in hand as the rules open.
+      if (!keys) await p.waiting();
       await panelIs(p, 'Suggested rule', 'Shots 5 s or shorter');
       await pictured(p, 1);
       assert.deepEqual(await p.ev(COMMANDS), ['\u2191\u2193 Rules', '\u2190\u2192 Shots', '/ In your words']);
@@ -305,7 +303,7 @@ for (const by of ['keys', 'pointer']) {
       await p.type('not this');
       await p.key('esc');
       assert.equal((await p.ev(PANEL)).name, 'Dropped rule', 'back on the one he was on');
-      assert.equal(await p.ev("return document.querySelectorAll('.techniques').length;"), 1, 'the view stays');
+      assert.equal(await p.ev("return document.querySelectorAll('.settings-page').length;"), 1, 'the view stays');
       assert.equal(s.acts.length, n);
       if (keys) assert.equal(p.pointer, 0); else assert.ok(p.pressed <= 2, 'no key but the two of the last check');
       assert.deepEqual([p.errors, s.refused], [[], []]);
@@ -474,16 +472,15 @@ test('the open page follows the log: a suggestion comes in by itself, and what h
   const key = async (k) => { const [kk, vk] = KEYS[k] ?? [k, k.toUpperCase().charCodeAt(0)]; for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: kk, code: kk, windowsVirtualKeyCode: vk }); await pause(60); };
   const press = async (sel, n = 0) => { const [x, y] = await ev(`const r = [...document.querySelectorAll(${JSON.stringify(sel)})][${n}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];`); for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); await pause(80); };
   // Where everything he can read stands, less the counts and rows that came in.
-  const places = () => ev(`const out = {}; for (const e of document.querySelectorAll('.tq-groups .grp-strip, .tq-groups .grp-row, .tq-cell, .tq-of, .tq-words dd, .tq-panel, .tq-asked, .tq-field, .tq-large')) { const r = e.getBoundingClientRect(); out[(e.dataset.section ?? e.dataset.row ?? e.dataset.id ?? e.className) + ' ' + (e.matches('.grp-strip, .tq-panel, .tq-asked') ? '' : e.textContent)] = [Math.round(r.left), Math.round(r.top)].join(); } const i = document.querySelector('.tq-field'); return { out, scroll: document.querySelector('.tq-centre').scrollTop, field: i && [i.value, i.selectionStart, i.selectionEnd, document.activeElement === i] };`);
+  const places = () => ev(`const out = {}; for (const e of document.querySelectorAll('.pg-groups .grp-strip, .pg-groups .grp-row, .tq-cell, .tq-of, .tq-words dd, .tq-panel, .tq-asked, .tq-field, .tq-large')) { const r = e.getBoundingClientRect(); out[(e.dataset.section ?? e.dataset.row ?? e.dataset.id ?? e.className) + ' ' + (e.matches('.grp-strip, .tq-panel, .tq-asked') ? '' : e.textContent)] = [Math.round(r.left), Math.round(r.top)].join(); } const i = document.querySelector('.tq-field'); return { out, scroll: document.querySelector('.tq-centre').scrollTop, field: i && [i.value, i.selectionStart, i.selectionEnd, document.activeElement === i] };`);
   const same = (was, now, what) => { assert.deepEqual([now.scroll, now.field], [was.scroll, was.field], what); for (const [k, v] of Object.entries(was.out)) assert.equal(now.out[k], v, `${what}: ${k}`); };
   try {
     // The real board, signed in, on its own live stream.
     await tab.navigate(m.d.bootstrap);
     await wait('return (await (await fetch("/api/session/status")).json()).signed_in;');
-    await tab.navigate(`${m.d.origin}/?project=${FILM}&view=techniques`);
-    await wait("return !!document.querySelector('.tq-groups .grp-strip[data-section=work]') && !!document.querySelector('.tq-groups .grp-strip[data-section=learned]');");
-    // Less what cut0 found by itself and what came of his notes, which is read by itself and stands first.
-    const strips = () => ev("return [...document.querySelectorAll('.tq-groups .grp-strip:not([data-section=film]):not([data-section=learned])')].map((e) => e.querySelector('.grp-heading').textContent + ' ' + (e.querySelector('.grp-count')?.textContent.replace(/\\u00a0/g, ' ') ?? ''));");
+    await tab.navigate(`${m.d.origin}/?project=${FILM}&view=settings`);
+    await wait("return !!document.querySelector('.pg-groups .grp-strip[data-section=work]') && !!document.querySelector('.pg-groups .grp-strip[data-section=learned]');");
+    const strips = () => ev("return [...document.querySelectorAll('.pg-groups .grp-strip:is([data-section=suggested], [data-section=person], [data-section=work])')].map((e) => e.querySelector('.grp-heading').textContent + ' ' + (e.querySelector('.grp-count')?.textContent.replace(/\\u00a0/g, ' ') ?? ''));");
     const all = (await rulesOf(m.d)).rules;
     const [mine, here] = [all.filter((r) => r.reach.level === 'person').length, all.filter((r) => r.reach.level === 'work').length];
     assert.deepEqual(await strips(), ['My rules 1 shot', 'Film rules 31 shots']);

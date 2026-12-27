@@ -126,7 +126,7 @@ test('a version shows the whole of it, then the shots that changed, in film orde
   let r = await plain.call('show_footage', q);
   assert.deepEqual(r.structuredContent.items, []);
   assert.equal(r.structuredContent.unsearched, 'speech');
-  assert.match(r.content[0].text, /was not searched: the owner has share\.speech off/);
+  assert.match(r.content[0].text, /was not searched: the owner has not shared it\. The owner can share what people say in cut0: Settings, Permissions, "Read/);
   await set('share.speech', true);
   try {
     r = await plain.call('show_footage', q);

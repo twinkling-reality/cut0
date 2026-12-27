@@ -10,11 +10,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { startTestDaemon, boardGet, ownerPost, request, board, ROOT } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, request, board, ROOT, tmpDir } from './helpers.mjs';
 import { realFilm, PROJECT } from './canvas-real.mjs';
 import { open, pause } from './settings-look.mjs';
 import { markOf } from '../src/board-mark.mjs';
@@ -105,16 +104,16 @@ test('cut0 stops and starts again: said once beside the name, nothing typed is l
     for (const [width, height] of [[1380, 800], [1100, 700]]) {
       const p = await open(chrome, asks ? `${f.d.origin}/` : f.d.bootstrap, { width, height });
       await ready(p);
-      // On the second page the Breakdown's own sheet did not come, and it is opened for the first time
+      // On the second page the Settings' own sheet did not come, and it is opened for the first time
       // while cut0 is stopped.
       const unsheeted = !!asks;
       if (unsheeted) {
         await p.tab.send('Network.enable');
-        await p.tab.send('Network.setBlockedURLs', { urls: ['*breakdown.css*'] });
+        await p.tab.send('Network.setBlockedURLs', { urls: ['*settings.css*'] });
         await p.tab.navigate(`${f.d.origin}/`);
         await ready(p);
       }
-      await p.wait("return document.querySelector('link[data-shots]')?.sheet && document.querySelector('link[data-settings]')?.sheet;");
+      await p.wait(`return document.querySelector('link[data-shots]')?.sheet && document.querySelector('link[data-${unsheeted ? 'review' : 'settings'}]')?.sheet;`);
       await pause(800);
       const rest = await line(p);
       assert.deepEqual([rest.said, rest.fault], [0, []], 'nothing is said while nothing is wrong');
@@ -154,7 +153,7 @@ test('cut0 stops and starts again: said once beside the name, nothing typed is l
       await f.stop();
       await says(p, STOPPED);
       await press(p, 'l', 'KeyL', 76);
-      await p.wait("return document.querySelector('.lib-top .frame-said');");
+      await p.wait("return document.querySelector('.pg-top .frame-said');");
       await tell(p, STOPPED);
       await pause(1500);
       assert.doesNotMatch(await p.ev('return document.body.innerText;'), /could not be read|did not answer|could not be reached/);
@@ -167,12 +166,12 @@ test('cut0 stops and starts again: said once beside the name, nothing typed is l
         await p.tab.send('Network.setBlockedURLs', { urls: [] });
         await f.stop();
         await says(p, STOPPED);
-        await p.ev("[...document.querySelectorAll('.frame-views button')].find((b) => /breakdown/i.test(b.textContent)).click(); return true;");
+        await p.ev("document.querySelector('.frame-view[data-view=settings]').click(); return true;");
         await pause(2500);
-        assert.equal(await p.ev("return document.querySelector('.bd-top');"), null, 'no view stands without its sheet');
+        assert.equal(await p.ev("return document.querySelector('.pg-top');"), null, 'no view stands without its sheet');
         assert.deepEqual((await line(p)).seen.at(-1), STOPPED);
         await f.start();
-        await p.wait("return document.querySelector('.bd-top') && document.querySelector('link[data-breakdown]').sheet;");
+        await p.wait("return document.querySelector('.settings-page .pg-top') && document.querySelector('link[data-settings]').sheet;");
         await says(p, null);
       }
       clean(p);
@@ -353,13 +352,13 @@ test('a log that does not hold together is said before anything else, until it i
     await shot(p, '7-cut0-cannot-save');
     // Why, in Settings: the reason, what puts it right, and last the whole line for Terminal.
     await p.ev("[...document.querySelectorAll('.frame-act')].at(-1).click();");
-    const why = await p.wait("const t = (s) => document.querySelector('.settings .st-detail ' + s)?.textContent ?? null; return t('.st-d-name') === 'Saving' && [t('.st-d-value'), [...document.querySelectorAll('.settings .st-d-sentence')].map((e) => e.textContent)];");
+    const why = await p.wait("const t = (s) => document.querySelector('.settings-page .st-detail ' + s)?.textContent ?? null; return t('.st-d-name') === 'Saving' && [document.querySelector('.settings-page .st-row.chosen .st-value')?.textContent ?? null, [...document.querySelectorAll('.settings-page .st-d-sentence')].map((e) => e.textContent)];");
     assert.equal(why[0], 'cut0 cannot save');
     assert.deepEqual(why[1].slice(0, 2), ['cut0\'s record of your films is damaged, so cut0 writes nothing more to it. What is in it stays as it is.', 'Stop cut0, then run this in Terminal. It says how to put it right.']);
     assert.match(why[1][2], /node \S*bin\/cut0\.mjs doctor --data \S+$/);
     await shot(p, '7b-why');
     await escape(p);
-    await p.wait("return !document.querySelector('.settings')");
+    await p.wait("return !document.querySelector('.settings-page')");
     assert.equal((await field(p)).text, words, 'and the words are still his');
     // He stops it, as it says: starting it again would not help, so that is not what it says.
     await f.stop();
@@ -413,7 +412,7 @@ test('an act refused for a full disk says why, and what he typed is in its field
     await p.ev("document.activeElement.select(); return true;");
     await p.type('The walk to the boat');
     await enter(p);
-    await p.wait(`return ${FULL}.test(document.querySelector('.lib-said')?.textContent ?? '');`);
+    await p.wait(`return ${FULL}.test(document.querySelector('.pg-said')?.textContent ?? '');`);
     assert.deepEqual(await p.ev("const e = document.querySelector('.lib-rename'); return e && [e.value, document.activeElement === e];"), ['The walk to the boat', true]);
     await shot(p, '11-the-disk-is-full-in-the-library');
     full(false);
@@ -424,7 +423,7 @@ test('an act refused for a full disk says why, and what he typed is in its field
 });
 
 test('the mark of the page is of what its files hold', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-mark-'));
+  const dir = tmpDir('mark');
   try {
     fs.mkdirSync(path.join(dir, 'fonts'));
     fs.writeFileSync(path.join(dir, 'a.js'), 'one');

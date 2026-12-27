@@ -133,7 +133,7 @@ function draw() {
   if (!S?.el) return;
   const lay = layoutOf(innerWidth, innerHeight);
   lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
-  frameLine(S.parts.top, lay.fr, [filmTitle(S.title), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film'));
+  frameLine(S.parts.top, lay.fr, [filmTitle(S.title), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film', true));
   if (S.gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.shownGone));
   S.k.wants.clear();
   want(here());

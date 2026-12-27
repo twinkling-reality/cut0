@@ -147,7 +147,7 @@ const WAYS = {
   },
   async 'a private ask, answered by an agent'(w, x) {
     const k = (await x.owned('ask_agent', { text: `Where did the ${w} boat go?`, class: 'P' })).ref;
-    await x.shared(() => x.propose({ branches: [{ scene: x.m.S[FILM].Opening, label: 'Boat back', rationale: 'asked for', ranges: [{ asset: x.m.C[FILM].boat, in: 5, out: 8 }] }], answers_asks: [k] }));
+    await x.shared(() => x.propose({ branches: [{ scene: x.m.S[FILM].Opening, label: 'Boat back', rationale: 'asked for, for the light', ranges: [{ asset: x.m.C[FILM].boat, in: 5, out: 8 }] }], answers_asks: [k] }));
     await x.owned('ask_agent', { take_back: (await x.owned('ask_agent', { text: `And the ${w} net?`, class: 'P' })).ref });
   },
 };

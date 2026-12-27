@@ -18,14 +18,17 @@
 // A version made of a list carries, beside what any version of a file does (version-shots.mjs): from "list",
 // saved (when its first list was saved), and where they apply working, tried, weak (its name is only that of
 // the folder a copy lies in), sent, rejected, old (it was there before cut0 looked) and sounds.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { openRegularNoFollow } from '../io-safe.mjs';
-import { LIST_EXT, TABLE_EXT, nameKey, namedPreview, MAX_FILE_BYTES, MAX_SHOTS } from './version-file.mjs';
+import { LIST_EXT, TABLE_EXT, listKey, nameKey, namedPreview, MAX_FILE_BYTES, MAX_SHOTS } from './version-file.mjs';
 import { readEditTable } from './edit-rows.mjs';
-import { nameOfList, placesOf, versionName } from './edit-names.mjs';
+import { inPlay, nameOfList, placesOf, versionName } from './edit-names.mjs';
 import { goesOver } from './extras.mjs';
 import { FILM_STATE, filmId, createFilms } from './films.mjs';
-import { pairUp, soundOf, soundsAlike } from './edit-pairs.mjs';
+import { filmFolder, readFilmManifest, readProjectFormat, sentOrder } from './project-format.mjs';
+import { pairUp, soundOf } from './edit-pairs.mjs';
 
 // Of the fields of a version made of a list, those that are its own.
 export const LIST_FIELDS = ['from', 'saved', 'working', 'tried', 'weak', 'sent', 'rejected', 'old', 'sounds'];
@@ -36,9 +39,16 @@ const round2 = (x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : null)
 const baseOf = (media) => { const b = path.basename(String(media ?? '')).toLowerCase().normalize('NFC'); return b.slice(0, b.length - path.extname(b).length); };
 const stemOf = (rel) => path.basename(rel, path.extname(rel));
 const dirOf = (rel) => { const d = path.dirname(rel); return d === '.' ? '' : d; };
+// One tried from another version, with a list of its own (src/kit/try.mjs). It is that list to the letter and no other that
+// shows the same pictures: a try may be of the sound alone.
+const isTry = (v) => !!(v.from_version || v.from_list);
 const marked = (name) => /\d/.test(name) || /^[a-z]$/i.test(name);
 
-export function createEditLists({ store, states, parts, filesNow, record, observe, now = () => Date.now() }) {
+// What is said of how a shot's own sound is heard, beside where it is cut.
+const HEARD = ['own_sound', 'sound_fade_in', 'sound_fade_out'];
+
+// filmIn(root, project): the folder in a followed one in which the film is made (filmFolder).
+export function createEditLists({ store, states, parts, filesNow, record, observe, now = () => Date.now(), filmIn = (root, project) => filmFolder(store, project, root) }) {
   const { versions, clipOf, matched } = states;
   const films = createFilms({ db: store.db });
 
@@ -77,7 +87,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   // The version of a version file that a list is of, or null. me: the list, as parsed gives it.
   function fileFor(list, project, me, ctx) {
     const scene = parts.partOf(project, me.named).id ?? null;
-    const files = list.filter((x) => x.from !== 'list' && plainlySame(project, x, me.shots)).map(asFile);
+    const files = list.filter((x) => x.from !== 'list' && !isTry(x) && plainlySame(project, x, me.shots)).map(asFile);
     if (!files.length) return null;
     if (me.sound === null) return versions.get(pairUp([{ ...me, key: '' }], files).get('')?.key) ?? null;
     const cuts = new Map([[me.sound, { ...me, key: me.sound }]]);
@@ -113,26 +123,59 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
 
   // ---------- what is known around a list ----------
 
+  // The parts as the film's own list of parts names them, in its order; none where it has no such list or it is not to be read now.
+  const calledIn = (root, project) => { try { const at = filmIn(root, project); return (readFilmManifest(at, readProjectFormat(at, store, project))?.parts ?? []).map((p) => p.name); } catch { return []; } };
+
   // rels: the paths of every list in the folder. What stands beside each, which folders hold folders of
   // versions, and which hold a whole film.
-  function around(project, root, rels) {
+  function around(project, root, rels, theirs = () => false) {
     const beside = new Map();
     const files = filesNow();
     for (const rel of rels) { if (!files[path.join(root, rel)]?.no) { const d = dirOf(rel); beside.set(d, [...(beside.get(d) ?? []), stemOf(rel)]); } }
     const names = parts.names(project);
     const places = placesOf(rels);
-    const nameOf = (rel) => nameOfList({ rel, root: path.basename(root), beside: beside.get(dirOf(rel)) ?? [], parts: names, places });
-    const inFilm = new Set(names.map(nameKey));
+    const called = calledIn(root, project);
+    // A cut that was sent says which parts it is made of, and calls them so.
+    const orders = new Map();
+    const sentIn = (dir) => { if (!orders.has(dir)) orders.set(dir, sentOrder(path.join(root, dir)) ?? []); return orders.get(dir); };
+    const nameOf = (rel) => nameOfList({ rel, root: path.basename(root), beside: beside.get(dirOf(rel)) ?? [], parts: names, called: [...sentIn(dirOf(rel)), ...called], places });
+    const inFilm = new Set(names.map(listKey));
     const whole = new Set();
+    // Those that were sent: whole, whatever the parts of the film were called before. The lists of parts it does not name lie
+    // in it too (`cut0 kit send` takes along all that lie beside each other, those of a story told before as well) and are not
+    // in that cut.
+    const said = new Set();
+    const inCut = (rel, n) => { const sent = new Set(sentIn(dirOf(rel)).map(listKey)); return [stemOf(rel), n.part].map(listKey).some((k) => sent.has(k) || (k === 'outtakes' && sent.has('credits'))); };
     for (const [dir, stems] of beside) {
-      const of = stems.map((s) => nameOf(path.join(dir, `${s}.tsv`))).filter((n) => !n.tried && !n.named.against && n.from === 'folder');
-      const known = of.filter((n) => inFilm.has(nameKey(n.part)));
-      if (of.length > 1 && (names.length ? known.length * 2 >= of.length : marked(of[0].version))) whole.add(dir);
+      const all = stems.map((s) => { const rel = path.join(dir, `${s}.tsv`); return { rel, n: nameOf(rel) }; }).filter(({ n }) => !n.tried && !n.named.against && n.from === 'folder');
+      const of = all.map((x) => x.n);
+      const known = of.filter((n) => inFilm.has(listKey(n.part)));
+      if (of.length < 2) continue;
+      if (names.length ? known.length * 2 >= of.length : marked(of[0].version)) whole.add(dir);
+      if (all.filter((x) => inCut(x.rel, x.n)).length > 1) { whole.add(dir); said.add(dir); }
     }
     // The tables version files name as their own: each is that version, whatever the checks find in it.
     const named = new Map();
     for (const v of versions.values()) if (v.project === project && v.folder === root && v.edit_table_named) { const file = namedPreview(root, path.join(root, v.file), v.edit_table_named, TABLE_EXT); if (file) named.set(file, v); }
-    return { nameOf, whole, names, named, parsed: new Map(), waiting: new Map() };
+    // The same by their rows: a copy of such a table, as the next cut is made of, is that version too.
+    const byRows = new Map();
+    for (const [file, v] of named) { const k = rowsIn(file); if (k && v.branch && !gone(v) && !byRows.has(k)) byRows.set(k, v); }
+    // Whether a list lies in the folder of a cut that was sent and is of no part of it.
+    const besideCut = (rel, n) => said.has(dirOf(rel)) && !inCut(rel, n);
+    return { byRows, nameOf, whole, said, besideCut, names, named, theirs, parsed: new Map(), waiting: new Map() };
+  }
+  // What a list holds, whatever is said over its rows; and of a file, kept while the file stays as it is.
+  const rowsKey = (text) => { const t = text.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).map((l) => l.trimEnd()).join('\n'); return t ? crypto.createHash('sha256').update(t).digest('hex') : null; };
+  const rowsKept = new Map();
+  function rowsIn(file) {
+    let st;
+    try { st = fs.statSync(file); } catch { return null; }
+    const was = rowsKept.get(file);
+    if (was?.size === st.size && was.mtime === st.mtimeMs) return was.key;
+    let key = null;
+    try { key = rowsKey(openRegularNoFollow(file, { maxBytes: MAX_FILE_BYTES, encoding: 'utf8' })); } catch { /* it is read as any list is */ }
+    rowsKept.set(file, { size: st.size, mtime: st.mtimeMs, key });
+    return key;
   }
   const clipIn = (project) => (name) => {
     const key = `${project}\0${name}`;
@@ -197,7 +240,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const base = { ...st, hash };
     const had = files[f.file]?.id ?? [...versions.values()].filter((v) => v.project === project && v.folder === root && v.file === f.rel && v.from === 'list').sort((a, b) => b.event - a.event)[0]?.id ?? null;
     // A version file's own table is checked as such, and says nothing more of itself.
-    const own = ctx.named.get(f.file) ?? null;
+    const own = ctx.named.get(f.file) ?? (got.edit ? ctx.byRows?.get(rowsKey(raw)) : null) ?? null;
     if (own && !got.edit) return { ...base, id: own.id };
     if (got.no) return { ...base, no: true, ...(versions.get(had)?.file === f.rel ? { id: had, problem: 'the file holds no edit now: the version stays as it was last read' } : {}) };
     if (got.unsure) return { ...base, unsure: got.unsure, name: stemOf(f.rel), ...(had ? { id: had } : {}) };
@@ -211,6 +254,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     // It goes from one version file to another: what it leaves may now be nearer to another list.
     if (same && had && same.id !== had && same.from !== 'list' && versions.has(had) && versions.get(had).from !== 'list') for (const x of besideOf(same.id)) files[x] = { ...files[x], r: 0 };
     const strong = !!n.version && !n.tried && (n.from === 'file' || marked(n.version));
+    const apart = ctx.besideCut(f.rel, n);
     const others = (id) => Object.entries(files).filter(([file, x]) => file !== f.file && x.id === id && !x.no && !x.unsure && file.startsWith(root + path.sep));
     // The one being worked on in this file, whatever the file has stood for since.
     const worked = n.version ? null : list.find((v) => v.working && v.folder === root && v.file === f.rel && !gone(v)) ?? null;
@@ -218,13 +262,14 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     const inPlace = !same && mine?.from === 'list' && mine.folder === root && !others(mine.id).length && (mine.file === f.rel || nameKey(mine.version) === nameKey(versionName(n, WORKING)));
     const entry = (id) => ({
       ...base, id, part: me.part, sound: me.sound, ...(n.tried ? { tried: true } : {}), ...(n.sent ? { sent: true } : {}), ...(n.rejected ? { rejected: true } : {}),
-      ...(n.from !== 'file' && !n.tried ? { film: { dir: n.dir, name: n.version, named: strong } } : {}),
+      ...(n.from !== 'file' && !n.tried && !apart ? { film: { dir: n.dir, name: n.version, named: strong } } : {}),
     });
     const shape = (v) => ({ title: null, after: null, fcp: null, preview: null, fps: null, preview_from_s: null, left_out: [], ...v });
 
-    // A part the film lacks is made for a part of a whole film that has a name; where no folder holds a whole
-    // film, for a list that says its version itself, and while the film has no part at all.
-    const make = !scene && !n.tried && parts.may(project, st.mtime) && (ctx.whole.has(n.dir) ? strong : !ctx.whole.size && (n.from === 'file' || !ctx.names.length));
+    // A part the film lacks is made for a part of a whole film that has a name, or was sent; where no folder holds a whole
+    // film, for a list that says its version itself, and while the film has no part at all. A film that says where its
+    // parts lie has them there: a list beside its movies is the person's.
+    const make = !scene && !n.tried && !apart && parts.may(project, st.mtime, ctx.said.has(n.dir)) && (ctx.whole.has(n.dir) ? strong || ctx.said.has(n.dir) : !ctx.whole.size && !ctx.theirs(f.file) && (n.from === 'file' || !ctx.names.length));
 
     if (same) {
       // A version file may cut the names of its clips short: the list that stands for its version keeps them
@@ -240,9 +285,12 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
       const newer = same.from === 'list' && (st.mtime >= (files[path.join(same.folder, same.file)]?.mtime ?? 0) || same.shots.every((s) => !s.why));
       const told = (n.sent && !same.sent) || (n.rejected && !same.rejected);
       const reasons = same.from === 'list' && ((words && newer && e.shots.some((s) => s.why)) || (e.line && e.line !== same.line && newer));
-      if (better || taken || told || reasons || (make && !same.branch)) {
+      // How loud its pictures are is no part of what tells two cuts apart: the list a version is of says it anew.
+      const sounds = own || (same.from === 'list' && path.join(same.folder, same.file) === f.file) ? soundsAnew(same, e.shots) : null;
+      if (better || taken || told || reasons || sounds || (make && !same.branch)) {
         const v = versions.get(same.id);
-        const says = reasons ? v.shots.map((s, i) => ({ ...s, ...Object.fromEntries(['why', 'what', 'method', 'join'].filter((k) => e.shots[i]?.[k]).map((k) => [k, e.shots[i][k]])) })) : v.shots;
+        const said = reasons ? v.shots.map((s, i) => ({ ...s, ...Object.fromEntries(['why', 'what', 'method', 'join'].filter((k) => e.shots[i]?.[k]).map((k) => [k, e.shots[i][k]])) })) : v.shots;
+        const says = sounds ? said.map((s, i) => ({ ...Object.fromEntries(Object.entries(s).filter(([k]) => !HEARD.includes(k))), ...sounds[i] })) : said;
         const { working: _w, weak: _k, ...was } = facts(v);
         record(sw, v.folder, v.file, v.id, {
           ...again(v), version: better || taken ? freeName(list, n, f.rel, v.id) : v.version, line: (reasons && e.line) || v.line, shots: says,
@@ -271,35 +319,53 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
     }), hash, make);
     return { ...entry(id), ...(problem ? { problem } : {}) };
   }
+  // How the own sound of each shot is heard as its list says it now, where that is not what was read before; else null.
+  function soundsAnew(v, now) {
+    if (v.shots.length !== now.length) return null;
+    const of = (s) => Object.fromEntries(HEARD.filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
+    const cut = (s) => [s.sound_in ?? null, s.sound_out ?? null].join();
+    // Where a version file says where the sound of a shot is cut, it says how it fades there too.
+    const list = v.shots.map((s, i) => of(cut(s) === cut(now[i]) && (v.from === 'list' || cut(s) === ',') ? now[i] : s));
+    return list.some((x, i) => JSON.stringify(x) !== JSON.stringify(of(v.shots[i]))) ? list : null;
+  }
   const facts = (v) => Object.fromEntries(LIST_FIELDS.filter((k) => v[k] !== undefined).map((k) => [k, v[k]]));
   // A version as it was last read, to be written once more.
   const again = (v) => ({
-    part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null,
+    part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, ...Object.fromEntries(['from_version', 'from_list', 'asked'].filter((k) => v[k]).map((k) => [k, v[k]])), fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null,
     left_out: v.left_out ?? [], shots: v.shots, ...Object.fromEntries(['titles', 'pieces', 'meant'].filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table_named ? { edit_table: v.edit_table_named } : {}), list: facts(v),
   });
 
   // ---------- the whole films ----------
 
-  // What each film of the folder is made of now, written where that changed. root: the folder.
+  // What each film of the folder is made of now, written where that changed: its parts in the order they play (in_order),
+  // as it was sent or as the film's own list of parts has them; where neither says it, as they most likely play. root: the folder.
   function keepFilms(sw, root) {
+    let called = null;
+    const placesIn = (dir) => {
+      const said = sentOrder(path.join(root, dir)) ?? (called ??= calledIn(root, sw.project));
+      return new Map(said.map((name, i) => [listKey(name), i]));
+    };
     const by = new Map();
     for (const [file, x] of Object.entries(filesNow())) {
       if (!x.film || !x.id || x.problem || !file.startsWith(root + path.sep)) continue;
       const key = filmId(root, x.film.dir, x.film.name ?? '');
       const of = by.get(key) ?? { ...x.film, files: [] };
-      of.files.push(x);
+      of.files.push({ ...x, stem: stemOf(file) });
       by.set(key, of);
     }
     films.sync();
     for (const [id, f] of by) {
       const was = films.get(id);
-      const of = f.files.filter((x) => versions.get(x.id)?.branch).sort((a, b) => (a.part < b.part ? -1 : 1)).map((x) => [x.part, x.id]);
+      const at = placesIn(f.dir);
+      const place = (x) => at.get(listKey(x.part)) ?? at.get(listKey(x.stem)) ?? at.size;
+      const of = f.files.filter((x) => versions.get(x.id)?.branch).sort((a, b) => place(a) - place(b) || inPlay(a.part, b.part)).map((x) => [x.part, x.id]);
+      const inOrder = of.some(([part]) => at.has(listKey(part)));
       const sent = f.files.some((x) => x.sent);
       const rejected = f.files.every((x) => x.rejected);
-      if (of.length < 2 || (was && JSON.stringify(was.parts) === JSON.stringify(of) && was.sent === sent)) continue;
+      if (of.length < 2 || (was && JSON.stringify(was.parts) === JSON.stringify(of) && was.sent === sent && !!was.in_order === inOrder)) continue;
       const added = f.files.filter((x) => !was?.parts.some(([p]) => p === x.part)).map((x) => x.mtime);
       const made = was && !added.length ? was.made : Math.max(was?.made ?? 0, ...added);
-      observe(sw.project, { id, folder: root, dir: f.dir, name: f.name ?? WORKING, named: f.named, working: f.name === null, made, sent, rejected, parts: of }, FILM_STATE);
+      observe(sw.project, { id, folder: root, dir: f.dir, name: f.name ?? WORKING, named: f.named, working: f.name === null, made, sent, rejected, parts: of, ...(inOrder ? { in_order: true } : {}) }, FILM_STATE);
     }
     films.sync();
   }
@@ -323,6 +389,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   // says its reasons: its id, or null. at: when the file was saved; others: gives the new files that are still to
   // be read, [{ v, at }], of which one may be nearer.
   function playedBy(project, v, at, others = () => []) {
+    if (isTry(v)) return null;
     const withClips = (x) => x.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
     const scene = parts.partOf(project, v.part).id ?? null;
     const shots = withClips(v);
@@ -339,7 +406,7 @@ export function createEditLists({ store, states, parts, filesNow, record, observ
   // version against every other takes minutes where there are a thousand.
   function besideOf(id) {
     const v = versions.get(id);
-    if (!v) return [];
+    if (!v || isTry(v)) return [];
     const lists = new Map();
     for (const [file, x] of Object.entries(filesNow())) if (x.id && x.id !== id && !x.no && !x.unsure && LIST_EXT.has(path.extname(file).toLowerCase())) lists.set(x.id, [...(lists.get(x.id) ?? []), file]);
     if (!lists.size) return [];

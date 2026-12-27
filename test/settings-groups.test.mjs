@@ -24,9 +24,33 @@ const chatsOf = (n, ended = -1) => Array.from({ length: n }, (_, i) => ({ lane: 
 // The made-up film with nothing wrong in it: the folder that is gone is there again.
 const well = (over = {}) => { const m = madeSettings({ coverage: madeCoverage(), ...over }); m.wf.problems = m.wf.problems.filter((x) => x.file !== null); return m; };
 const click = async (p, sel) => { await p.ev(`document.querySelector(${JSON.stringify(sel)}).click();`); await pause(80); };
-const heading = (key) => `.st-groups .grp-strip[data-section="${key}"]`;
-const part = (key) => `.st-groups .grp-row[data-row="${key}"]`;
+const heading = (key) => `.pg-groups .grp-strip[data-section="${key}"]`;
+const part = (key) => `.pg-groups .grp-row[data-row="${key}"]`;
 const reopen = async (p, at = null) => { while (await p.ev('return window.__settingsOpen();')) await p.key('esc'); await p.ev(`window.__open(${JSON.stringify(at)}); return true;`); await ready(p); };
+
+test('the strangers stand under Faces once there are some: how right cut0 is about them, and Check opens the few he looks at', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  try {
+    for (const [strangers, value] of [[null, null], [{ reviewed: 0 }, 'Not checked yet'], [{ reviewed: 20, precision: 0.85 }, '85 percent right of 20']]) {
+      const d = await serveSettings(well({ strangers }));
+      try {
+        const p = await open(chrome, d.url, { width: 1380, height: 800 });
+        await ready(p);
+        await click(p, heading('analysed'));
+        const names = (await lines(p)).filter((l) => l.row).map((l) => l.row);
+        assert.equal(names[names.indexOf('layer:faces') + 1] === 'strangers', !!strangers, `${value}: ${names}`);
+        if (strangers) {
+          assert.equal(await p.ev("return document.querySelector('.st-row[data-row=strangers] .st-value').textContent;"), value);
+          await toRow(p, 'strangers');
+          assert.ok((await commands(p)).some((c) => /Check/.test(JSON.stringify(c))));
+          await p.key('enter');
+          assert.equal(await p.ev('return window.__checked === true;'), true, 'Return opens the check');
+        }
+        await p.close();
+      } finally { await d.close(); }
+    }
+  } finally { await chrome.close(); }
+});
 
 test('Settings: one group open, its parts set in, the chosen part alone in the middle', { skip, timeout: 600000 }, async () => {
   const chrome = await launchChrome();
@@ -37,19 +61,19 @@ test('Settings: one group open, its parts set in, the chosen part alone in the m
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
       // A heading has no number: how many settings are under it tells nobody anything.
-      const COUNTED = [['film', 'Film', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Footage', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null]];
+      const COUNTED = [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', null], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film rules', null]];
       const heads = (at) => COUNTED.map((x) => [...x, x[0] === at]);
-      const PARTS = { footage: [['folders', 'Folders', '4'], ['analysed', 'Analysed', null], ['versions', 'Folders followed for versions', '2'], ['claude-code', 'Claude Code folders', '12']] };
+      const PARTS = { footage: [['folders', 'Footage folders', '4'], ['versions', 'Folders followed for versions', '2'], ['claude-code', 'Claude Code folders', '12']] };
       // A group of one part: its heading open and its bar blue, nothing set in, and pressing it changes nothing.
       const strip = (key) => p.ev(`const e = document.querySelector('${heading(key)}'); const b = getComputedStyle(e.querySelector('.grp-bar')); return [e.classList.contains('open'), e.classList.contains('still'), getComputedStyle(e).cursor, b.width, b.backgroundColor, e.getAttribute('aria-expanded'), e.getAttribute('aria-current')];`);
-      for (const [key] of [...COUNTED.slice(0, 3), ...COUNTED.slice(-2)]) {
+      for (const [key] of COUNTED.filter(([k]) => k !== 'footage' && k !== 'work')) {
         await click(p, heading(key));
         assert.deepEqual([await groups(p), await parts(p), await openPart(p)], [heads(key), [], key], `${size}: ${key} opens straight onto its rows`);
         assert.deepEqual(await strip(key), [true, true, 'default', '8px', 'rgb(30, 105, 254)', null, 'true'], `${size}: ${key} reads as open`);
         const before = await lines(p);
         await click(p, heading(key));
         assert.deepEqual([await openPart(p), await lines(p)], [key, before], `${size}: pressed again it stays`);
-        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), key === 'chats' ? 1 : 0, `${size}: ${key}, rows and no small heading: of fourteen chats, how many more there are`);
+        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), ['chats', 'analysed'].includes(key) ? 1 : 0, `${size}: ${key}, rows and no small heading: of fourteen chats and ten layers, how many more there are`);
         await look(p, `groups-${key}`);
       }
       assert.deepEqual(await strip('footage'), [false, false, 'pointer', '8px', 'rgb(140, 141, 141)', 'false', null], `${size}: a closed one reads as one that opens`);
@@ -272,7 +296,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         const p = await open(chrome, d.url, { width: w, height: h });
         await ready(p);
         await toPart(p, 'this-mac');
-        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Jobs at once', '10'], ['job_memory_gb', 'Memory per job', '8 GB'], ['job_minutes', 'Time per job', '120 min'], ['free_memory_gb', 'Memory kept free', '6 GB'], ['browser', 'This browser', 'Signed in']], size);
+        assert.deepEqual(await rowsOf(p), [['jobs_at_once', 'Jobs at once', '10'], ['job_memory_gb', 'Memory per job', '8 GB'], ['job_minutes', 'Time per job', '120 min'], ['free_memory_gb', 'Memory kept free', '6 GB'], ['space', 'Space cut0 uses', '41 GB'], ['look.here', 'Describe clips by itself', 'Off'], ['browser', 'This browser', 'Signed in']], size);
         const of = ['This Mac', '12 cores, 32 GB'];
         assert.deepEqual((await right(p)).facts, [['Covers', 'Analysis, previews, exports and cut0 run'], ['Default', '10'], of]);
         await look(p, 'mac-1-jobs');
@@ -282,6 +306,27 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         assert.deepEqual((await right(p)).facts, [['Under it', 'No new job starts'], ['Default', '6 GB'], of]);
         await toRow(p, 'job_memory_gb');
         assert.deepEqual((await right(p)).facts, [['Over it', 'The job is stopped'], ['Default', '8 GB'], of]);
+        // What takes the room, largest kinds by name, and one press that gives back what cut0 can make again.
+        await toRow(p, 'space');
+        assert.deepEqual((await right(p)).facts, [['Playback copies', '22 GB'], ['Models', '8.3 GB'], ['Backups', '6.3 GB'], ['Record of your films', '1.6 GB'], ['Everything else', '2.1 GB'], ['Free on this Mac', '120 GB']], size);
+        await look(p, 'mac-5-space');
+        // The button beside the facts, and Return, do the same.
+        assert.equal(await p.ev("return document.querySelector('.st-detail .st-do')?.textContent"), 'Free 21 GB');
+        await p.ev("document.querySelector('.st-detail .st-do').click();");
+        await p.wait("return document.querySelector('.st-row[data-row=\"space\"] .st-value')?.textContent === '19 GB'");
+        assert.deepEqual(d.acts.at(-1), { op: 'free_space' });
+        assert.ok((await right(p)).facts.some(([k, v]) => k === 'Playback copies' && v === '900 MB'));
+        assert.equal(await p.ev("return !!document.querySelector('.st-detail .st-do')"), false, 'nothing is left to free, so no button');
+        await look(p, 'mac-6-space-freed');
+        // The model on this Mac describes the clips of this film only where the person turned it on.
+        await toRow(p, 'look.here');
+        assert.deepEqual((await right(p)).facts.map(([k]) => k), ['Which', 'Where', 'When', 'What it writes', 'Comes first']);
+        await look(p, 'mac-4-describe');
+        await p.key('enter');
+        await p.key(1);
+        await p.wait("return document.querySelector('.st-row[data-row=\"look.here\"] .st-value')?.textContent === 'On'");
+        assert.deepEqual(d.acts.at(-1), { op: 'setting', project: 'film', name: 'look.here', value: true });
+        await toRow(p, 'job_memory_gb');
         const type = async (t) => { await p.key('enter'); await p.ev("document.querySelector('.st-field').select();"); if (t) await p.type(t); else await p.key('backspace'); await p.key('enter'); };
         const shows = (v) => p.wait(`return document.querySelector('.st-row[data-row="job_memory_gb"] .st-value')?.textContent === '${v}'`);
         await type('64');
@@ -309,7 +354,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         await type('12');
         await shows('12 GB');
         await toPart(p, 'folders');
-        await p.wait("return document.querySelector('.st-d-value')?.textContent === '3 tasks can run again'");
+        await p.wait("return document.querySelector('.st-row.chosen .st-value')?.textContent === '3 tasks can run again'");
         assert.deepEqual((await right(p)).facts, [['Failed', '3 of 240 tasks'], ['Now', 'A job may take more memory now'], path], size);
         assert.deepEqual(p.errors, [], `${size}: no console error`);
         await p.close();
@@ -429,7 +474,7 @@ test('Settings: the keys walk the parts and come round, and Settings opens where
       const size = `${w} by ${h}`;
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
-      const ORDER = ['film', 'permissions', 'runs', 'folders', 'analysed', 'versions', 'claude-code', 'chats', 'this-mac'];
+      const ORDER = ['film', 'permissions', 'runs', 'folders', 'versions', 'claude-code', 'analysed', 'chats', 'this-mac'];
       const walk = async (k, n) => { const got = []; for (let i = 0; i < n; i++) { got.push(await openPart(p)); await p.key(k, { settle: 50 }); } return got; };
       assert.deepEqual(await walk('down', 10), [...ORDER, 'film'], `${size}: Down, and past the last the first`);
       await toPart(p, 'film');
@@ -445,7 +490,7 @@ test('Settings: the keys walk the parts and come round, and Settings opens where
       for (let i = 0; i < 6; i++) await p.key('right', { settle: 20 });
       assert.deepEqual([await openPart(p), await chosen(p)], ['versions', 'wf-add'], `${size}: Right ends at the part's last row`);
       await p.key('up');
-      assert.equal(await openPart(p), 'analysed');
+      assert.equal(await openPart(p), 'folders');
       await toPart(p, 'chats');
       // A Return held from before starts nothing, on a row with choices or on the one that connects a chat.
       const held = async () => { await p.tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: true }); await pause(120); };
@@ -461,7 +506,7 @@ test('Settings: the keys walk the parts and come round, and Settings opens where
       assert.equal(await p.ev('return window.__settingsOpen();'), false);
 
       // Asked to open at a group: at its first part, on a row that is there already.
-      for (const [at, want, row] of [['chats', 'chats', 'chat:chat-1'], ['chat:chat-2', 'chats', 'chat:chat-2'], ['footage', 'folders', 'folder:f1'], ['permissions', 'permissions', 'share.speech'], ['runs', 'runs', 'run.route'], ['no-such-group', 'film', 'title']]) {
+      for (const [at, want, row] of [['chats', 'chats', 'chat:chat-1'], ['chat:chat-2', 'chats', 'chat:chat-2'], ['footage', 'folders', 'folder:f1'], ['permissions', 'permissions', 'share.speech'], ['runs', 'runs', 'run.provider'], ['no-such-group', 'film', 'title']]) {
         await reopen(p, at);
         assert.deepEqual([await openPart(p), await chosen(p)], [want, row], `${size}: asked to open at ${at}`);
       }
@@ -496,13 +541,13 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
   const none = () => { const m = madeSettings({ empty: true, settings: {} }); m.assets = {}; return m; };
   const keys = [
     // what, the film, up or down and how often, the row, then the keys that do it
-    ['add a folder for versions', full(0), ['up', 4], 'wf-add', ['a'], 18],
-    ['add a folder for versions, with Right and Return', full(0), ['up', 4], 'wf-add', ['enter'], 18],
+    ['add a folder for versions', full(0), ['up', 5], 'wf-add', ['a'], 18],
+    ['add a folder for versions, with Right and Return', full(0), ['up', 5], 'wf-add', ['enter'], 18],
     ['add a folder for versions on an empty film', none(), ['up', 3], 'wf-add', ['enter'], 5],
     ['add footage', full(0), ['down', 3], 'folder-add', ['a'], 8],
     ['add footage, with Right and Return', full(0), ['down', 3], 'folder-add', ['enter'], 8],
     ['add footage on an empty film', none(), ['down', 3], 'folder-add', ['enter'], 4],
-    ['keep what I type', full(0), ['up', 3], FIRST_CC, ['enter', 3], 6],
+    ['keep what I type', full(0), ['up', 4], FIRST_CC, ['enter', 3], 6],
     ['find faces', full(0), ['down', 1], 'vision.faces', ['enter', 1], 4],
     ['read what is said', full(0), ['down', 1], 'share.speech', ['enter', 1], 4],
     ['change the film\'s parts', full(0), ['down', 1], 'agent.film_parts', ['enter', 1], 6],
@@ -535,7 +580,7 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
       ['add a folder for versions', full(0), [heading('footage'), part('versions'), '.st-row[data-row=wf-add]'], 3],
       ['add footage', full(0), [heading('footage'), '.st-row[data-row=folder-add]'], 3],
       // The one act that takes a press more: its part is not the first of its group.
-      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '.settings [data-command=change]', '.st-choice[data-pick="3"]'], 3, 1],
+      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '.page [data-command=change]', '.st-choice[data-pick="3"]'], 3, 1],
     ];
     for (const [what, m, road, was, more = 0] of pointer) {
       const d = await serveSettings(m);
@@ -570,7 +615,7 @@ test('Settings: no part is longer than ten lines however much there is', { skip,
     for (const [w, h] of SIZES) {
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
-      for (const key of ['film', 'permissions', 'runs', 'folders', 'analysed', 'versions', 'claude-code', 'chats', 'this-mac', 'other']) {
+      for (const key of ['film', 'permissions', 'runs', 'folders', 'versions', 'claude-code', 'analysed', 'chats', 'this-mac', 'other']) {
         await toPart(p, key);
         let most = 0;
         let wall = 0;
@@ -613,4 +658,33 @@ test('Settings: what the film holds, each thing called what it is', { skip, time
     await chrome.close();
     await d.close();
   }
+});
+
+test('Settings on a phone: it opens on its groups, a switch is two presses from there, and back is back to the rows', { skip, timeout: 120000 }, async () => {
+  const chrome = await launchChrome();
+  const d = await serveSettings(well({ settings: {} }));
+  try {
+    const p = await open(chrome, d.url, { width: 390, height: 844, mobile: true });
+    await ready(p);
+    const seen = (sel) => p.ev(`return [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => e.innerText.trim());`);
+    assert.ok((await seen('.grp-strip')).length > 5, 'its groups are what it opens on');
+    assert.deepEqual(await seen('.st-row'), []);
+    await p.shot('phone-1-groups');
+    await click(p, heading('permissions'));
+    assert.ok((await seen('.st-row')).length > 5);
+    await click(p, '.st-row[data-row="share.frames"]');
+    assert.deepEqual([await seen('.st-choice'), await seen('.st-choice .frame-key'), await seen('.pg-commands .frame-command')], [['On', 'Off'], [], []], 'the choices stand there, with no number to press and no other button');
+    await p.shot('phone-2-choices');
+    await click(p, '.st-choice[data-pick="1"]');
+    await p.wait("return !document.querySelector('.st-choices, .st-row.busy')");
+    assert.deepEqual(d.acts.map((a) => [a.name, a.value]), [['share.frames', true]]);
+    await p.shot('phone-3-on');
+    await click(p, '.pg-at');
+    assert.ok((await seen('.st-row')).length > 5, 'back at the rows');
+    await click(p, '.st-row[data-row="share.frames"]');
+    await click(p, '.pg-at');
+    assert.ok((await seen('.st-row')).length > 5, 'and from its choices too, with one press');
+    assert.equal(d.acts.length, 1);
+    await p.close();
+  } finally { await d.close(); await chrome.close(); }
 });

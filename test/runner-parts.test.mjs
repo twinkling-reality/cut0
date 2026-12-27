@@ -132,7 +132,7 @@ test('where a run\'s model calls would go: managed settings, then the environmen
 test('run.provider is an owner setting of two values', () => {
   assert.deepEqual(validateSetting({ name: 'run.provider', value: 'anthropic' }), { name: 'run.provider', value: 'anthropic' });
   assert.deepEqual(validateSetting({ name: 'run.provider', value: 'any' }), { name: 'run.provider', value: 'any' });
-  assert.throws(() => validateSetting({ name: 'run.provider', value: 'fireworks' }), /run.provider is "anthropic" or "any"/);
+  assert.throws(() => validateSetting({ name: 'run.provider', value: 'other' }), /run.provider is "anthropic" or "any"/);
   assert.throws(() => validateSetting({ name: 'run.provider', value: true }), /run.provider is/);
   assert.deepEqual(validateSetting({ name: 'share.speech', value: false }), { name: 'share.speech', value: false });
   assert.equal(lineFor('run_end', { mode: 'ask', status: 'failed', reason: 'provider', steps: 0 }), 'Failed: the agent would not use Anthropic, and run.provider is anthropic');

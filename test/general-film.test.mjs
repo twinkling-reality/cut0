@@ -3,7 +3,7 @@
 // of a proposal stated once and readable, and the first test of song joins.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestDaemon, boardGet, ownerPost, mint, tool } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, mint, tool, tmpDir } from './helpers.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import { parseEditTableTsv, checkEditTables } from '../src/edit-table.mjs';
 import { compareIntendedVsStored } from '../src/fcp/readback.mjs';
@@ -13,7 +13,6 @@ import { TOOLS } from '../src/mcp.mjs';
 import { openStore } from '../src/store.mjs';
 import { projectClipProfiles } from '../src/footage-analysis.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 const HEAD = 'kind\trow\tmedia\tfile\tsrc_in\tsrc_out\trec_in\trec_out\tlane\tlevel_db\tkeys\tfade_in\tfade_out\tchannels\tframing\tscale\tpos_x\tpos_y\tcrop_l\tcrop_r\tcrop_t\tcrop_b\tspeed\ttrans_out\trole\tnote';
@@ -72,8 +71,8 @@ async function songJoinOf(d, project, rate, deltaS) {
     branches: [
       { scene: kids[0].id, label: 'First v1', rationale: 'the song', ranges: [{ asset: songId, in: 0, out: 10 }] },
       { scene: kids[1].id, label: 'Second v1', rationale: 'the song again', ranges: [{ asset: songId, in: 10 + deltaS, out: 20 }] },
-      { scene: kids[0].id, label: 'First alt', rationale: 'another', ranges: [{ asset: clipId, in: 0, out: 2 }] },
-      { scene: kids[1].id, label: 'Second alt', rationale: 'another', ranges: [{ asset: clipId, in: 2, out: 4 }] },
+      { scene: kids[0].id, label: 'First alt', rationale: 'another song under it', ranges: [{ asset: clipId, in: 0, out: 2 }] },
+      { scene: kids[1].id, label: 'Second alt', rationale: 'another song under it', ranges: [{ asset: clipId, in: 2, out: 4 }] },
     ],
   });
   assert.equal(br.status, 201, br.text);
@@ -151,7 +150,7 @@ test('the ranges a version carries: one limit, the server\'s, in the schema and 
 });
 
 test('a clip with no camera named is described by what its file says, never guessed as one camera', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-general-'));
+  const dir = tmpDir('general');
   const store = openStore(path.join(dir, 'cut0.db'));
   try {
     store.createProject(DAEMON, { id: 'tapes', title: 'Made up' });

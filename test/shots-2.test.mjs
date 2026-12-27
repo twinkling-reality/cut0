@@ -19,13 +19,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { serveReal } from './canvas-clean-made.mjs';
 import { mediaPart } from './stand-in-reads.mjs';
 import { openPage, serveShots, madeShots, madeStory, madePlainStory, madeFolderStory, madeFolderShots, shotsRead, madeMedia, TITLE, FOLDER_ID, FOLDER_PART, MISSING_LINE, SONG_LINE, FERRY_LINE, FERRY_BEFORE } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +43,7 @@ const rowsJs = "return [...document.querySelectorAll('.sv-groups .grp-row:not(.g
 const badJs = "const t = (document.querySelector('.shots-view') ?? document.body).innerText; return ['null', 'undefined', 'NaN', '[object'].filter((w) => t.includes(w));";
 
 test('the film screen: Return SHOTS opens the storyboard of the part or version in hand, Esc comes back to it', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots2-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots2-clip'));
   const shots = madeFolderShots();
   const media = madeMedia(shots);
   const answers = {

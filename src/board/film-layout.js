@@ -18,8 +18,8 @@ const ROWS = { gain: 1.1 };
 // to the row after it.
 const OPEN = { lines: 36, content: 260, most: 340 };
 // The versions: `gap` apart, the card of what is known `beside` them; a step smaller than the parts, as
-// long as two lines of words stand under a picture.
-const VERS = { gap: 14, beside: 28, facts: 400, factsLeast: 320, share: 0.35, least: 112, reads: 176, step: 0.75 };
+// long as two lines of words stand under a picture. `known`: what that card needs to be read under them.
+const VERS = { gap: 14, beside: 28, facts: 400, factsLeast: 320, share: 0.35, least: 112, reads: 176, step: 0.75, known: 170 };
 
 export const cornerOf = (w) => Math.max(CARD.cornerLeast, CARD.corner * w);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -109,22 +109,33 @@ export function openRow(map, i, { under = false, need = Infinity } = {}) {
 }
 
 // All the others of a part that has many, four to a row in the place of the first four: where they scroll,
-// and each one's place in that. `at`: what lowAt gave for four.
+// and each one's place in that. `at`: what lowAt gave for those of the first row. Where the card of what is known stands under
+// them, one row and a piece of the next are seen, so that it is seen too.
 export function olderAt(map, at, n) {
   const { places } = at;
   const [first] = places;
   const step = first.h + VERS.gap;
-  return { box: { x: first.x, y: map.low.top, w: places[places.length - 1].x + first.w - first.x, h: map.low.high }, high: Math.ceil(n / places.length) * step - VERS.gap,
+  return { box: { x: first.x, y: map.low.top, w: places[places.length - 1].x + first.w - first.x, h: at.under ? at.over : map.low.high }, high: Math.ceil(n / places.length) * step - VERS.gap,
     places: Array.from({ length: n }, (_, i) => ({ x: places[i % places.length].x - first.x, y: Math.floor(i / places.length) * step, w: first.w, h: first.h })) };
 }
 
 // The open part's versions and the card of what is known of the one in hand: the versions stand under
-// their part, as near as the margins let them, that card on the side with more room. `n` places, of the
-// pictures' shape `a`; `words`: the height of a version's words under its picture.
-export function lowAt(map, n, a, words) {
+// their part, as near as the margins let them, that card on the side with more room, and on a phone, where there
+// is room for one of the two alone, under them. `n` places, of the pictures' shape `a`; `words`: the height of a
+// version's words under its picture; `more`: whether rows of others stand under these.
+export const firstOf = (map) => (map.band.right - map.band.left < VERS.least + VERS.beside + VERS.factsLeast ? 2 : 4);
+export function lowAt(map, n, a, words, { more = false } = {}) {
   const { band, low, card } = map;
   const room = band.right - band.left;
   const facts = clamp(VERS.share * room, VERS.factsLeast, VERS.facts);
+  if (n && n * VERS.least + (n - 1) * VERS.gap + VERS.beside + VERS.factsLeast > room) {
+    const wide = Math.min((room - (n - 1) * VERS.gap) / n, VERS.reads, card.w, Math.max(VERS.least, wideAt(low.high - VERS.gap - VERS.known, a, words)));
+    const c = cardAt(wide, a, words);
+    const over = c.h * (more ? 1.4 : 1);
+    const y = low.top + over + VERS.gap;
+    return { places: Array.from({ length: n }, (_, i) => ({ x: band.left + i * (wide + VERS.gap), y: low.top, w: wide, h: c.h })), card: c, under: true, over,
+      facts: { x: band.left, y, w: Math.min(room, VERS.facts), most: Math.max(96, map.band.lowEnd - y) } };
+  }
   const free = room - facts - VERS.beside;
   const w = n ? Math.max(VERS.least, Math.min(card.w, Math.max(VERS.reads, VERS.step * card.w), (free - (n - 1) * VERS.gap) / n, wideAt(low.high, a, words))) : 0;
   const c = n ? cardAt(w, a, words) : null;

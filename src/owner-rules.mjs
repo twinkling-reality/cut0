@@ -45,6 +45,8 @@
 // A rule taken late reaches the versions that are there already: the newest version of each part is
 // measured against it as it is taken (written, below); older ones are left as they were.
 import { Refusal, checkProjectId, unknownFields, DAEMON, OWNER } from './refusal.mjs';
+import { outgrown, suggestionsIn } from './learned.mjs';
+import { AS_ASKED, ORIGIN, partNamed, ruleAsked } from './learned-yes.mjs';
 import { MEASURES, ONE_PRESS, checkDraft, checkWordsClass, conditionOf, createChecks, cutsAWord, droppedOf, inPart, leastRead, notMeasured, ofVersions, readIn, readTogether, readWords, suggestionsOf } from './learning.mjs';
 import { LEVELS, reaches } from './levels.mjs';
 import { ACT_KINDS, FEWEST_ACTS, lengthsOf, standingActs } from './act-records.mjs';
@@ -174,6 +176,7 @@ export function createOwnerRules({ store }) {
     outlet: db.prepare('SELECT title FROM outlets WHERE id = ?'),
     scenes: db.prepare('SELECT id, name FROM scenes WHERE project = ?'),
     projects: db.prepare('SELECT id FROM projects ORDER BY event'),
+    declined: db.prepare("SELECT class FROM events WHERE project = ? AND kind = 'check' AND json_extract(payload, '$.decline') = ? ORDER BY id DESC LIMIT 1"),
     born: db.prepare('SELECT id, event, title FROM projects WHERE event < (SELECT event FROM projects WHERE id = ?) ORDER BY event DESC'),
     bornAt: db.prepare('SELECT event FROM projects WHERE id = ?'),
     madeFrom: db.prepare("SELECT DISTINCT json_extract(data, '$.origin') AS id FROM precedents WHERE project = ? AND json_extract(data, '$.origin') IS NOT NULL"),
@@ -196,7 +199,10 @@ export function createOwnerRules({ store }) {
   // A precedent's words: his own when he wrote them or they were passed on exactly.
   function wordsOf(row) {
     const p = parse(row.data);
-    if (p.text) return { text: p.text, exact: (p.words_kind ?? 'verbatim') === 'verbatim' };
+    const asked = ruleAsked(p);
+    const named1 = (text) => partNamed(text, p.origin, (id) => (store.seesPrivateNames(row.project) ? store.sceneRow(row.project, id)?.name : null));
+    if (asked) return { text: named1(asked.text), exact: false };
+    if (p.text) return { text: named1(p.text), exact: (p.words_kind ?? 'verbatim') === 'verbatim' };
     const named = p.kind_of ? (p.kind === 'rejection' ? `No ${p.kind_of}` : p.kind_of) : null;
     return named ? { text: cap(named), exact: false } : null;
   }
@@ -549,8 +555,54 @@ export function createOwnerRules({ store }) {
         const other = own.find((x) => plainWords(x.words.text) !== plainWords(own[0].words.text));
         out.push({ id: s.key, from: 'said', time: list[2].row.time, text: own[0].words.text, base, quote: other?.words.text ?? null, by: null, times: s.count, last: own[0].row.time, why: null, level: 'person', cites: s.precedents.map((x) => x.id), topic: s.topic });
       }
-      return [...out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)), ...fromBefore(project)];
+      // What came back in what he said, kept and threw out, with no word for it and nobody who proposed it (learned.mjs): one at a time.
+      const seen = suggestionsIn(store, project).find((s) => !taken.some((ids) => s.cites.filter((id) => ids.has(id)).length > 1));
+      if (seen) out.push({ id: seen.id, from: 'seen', time: seen.way.on[FEWEST_ACTS - 1]?.time ?? seen.last, text: seen.text, kept: seen.kept, base: [], quote: null, quotes: seen.quotes, line: seen.line, by: null, times: seen.times, last: seen.last, why: null, level: 'person', cites: seen.cites, private: seen.private });
+      return [...out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)), ...crossFilmLifts(project), ...fromBefore(project)];
     });
+  }
+  // Rules or corrections that appeared independently in two or more films of the same identity:
+  // suggest lifting them up to the identity so future films inherit them automatically.
+  function crossFilmLifts(project) {
+    const myId = store.placementOf(project)?.identity;
+    if (!myId) return [];
+    const siblings = db.prepare('SELECT p.project AS id, pr.title FROM placements p LEFT JOIN projects pr ON pr.id = p.project WHERE p.identity = ? AND p.project <> ? ORDER BY p.event').all(myId, project);
+    if (!siblings.length) return [];
+    const dismissed = new Set(droppedOf(db, project).filter((d) => d.id.startsWith('auto-lift:')).map((d) => d.id.slice('auto-lift:'.length)));
+    const existingLifts = new Set(db.prepare("SELECT target FROM level_records WHERE kind = 'lift_proposal' AND status IN ('open', 'lifted', 'declined')").all().map((r) => r.target));
+    const higher = standing(project).filter((r) => rank(r.level) >= rank('identity'));
+    const higherWords = new Set(higher.map((r) => plainWords(textOf(r))));
+    const higherChecks = new Set(higher.flatMap((r) => r.qs.map((c) => `${c.measure}:${JSON.stringify(c.condition)}`)));
+    const siblingRules = siblings.map((s) => ({ ...s, rules: standing(s.id).filter((r) => r.level === 'work' && homeOf(r) === s.id) }));
+    const myTitle = q.title.get(project)?.title ?? project;
+    const seenKeys = new Set();
+    const out = [];
+    for (const r of standing(project)) {
+      if (r.level !== 'work' || homeOf(r) !== project || !r.t || !['rule', 'correction'].includes(r.t.kind)) continue;
+      if (dismissed.has(r.id) || existingLifts.has(r.id)) continue;
+      const words = plainWords(textOf(r));
+      const checkKeys = r.qs.map((c) => `${c.measure}:${JSON.stringify(c.condition)}`);
+      if ((words && higherWords.has(words)) || (checkKeys.length && checkKeys.every((k) => higherChecks.has(k)))) continue;
+      const key = words || checkKeys.sort().join('|');
+      if (!key || seenKeys.has(key)) continue;
+      const matched = [];
+      for (const sib of siblingRules) {
+        const hit = sib.rules.some((r2) => {
+          const w2 = plainWords(textOf(r2));
+          if (words.length >= 10 && w2 === words) return true;
+          return r.qs.some((c) => r2.qs.some((c2) => c.measure === c2.measure && same(c.condition, c2.condition)));
+        });
+        if (hit) matched.push(sib.title ?? sib.id);
+      }
+      if (!matched.length) continue;
+      seenKeys.add(key);
+      out.push({
+        id: `auto-lift:${r.id}`, from: 'lift', auto: true, time: rowOf(r).time, text: textOf(r),
+        base: r.qs.map((c) => ({ measure: c.measure, condition: c.condition })), quote: null, by: 'cut0', why: null,
+        level: 'identity', identity: myId, precedent: r.id, works: [myTitle, ...matched],
+      });
+    }
+    return out;
   }
   // The rules he gave the films before this one, each for that film alone, that stand there and had been
   // given when this one was made: the newest film's first. Not one that stands here already, that he
@@ -566,6 +618,8 @@ export function createOwnerRules({ store }) {
       const aside = store.overridesIn(film.id);
       for (const r of standing(film.id)) {
         const words = plainWords(textOf(r));
+        // One about a part of its film (learned.mjs).
+        if (String(parse(r.t?.data)?.origin ?? '').startsWith(ORIGIN) && /:in-[^:]+(?::not)?$/.test(parse(r.t.data).origin)) continue;
         if (homeOf(r) !== film.id || r.level !== 'work' || rowOf(r).event > at || here.has(words) || answered.has(r.id)) continue;
         if (r.qs.some((c) => c.data.asset) || (r.t && (r.t.decision || (r.t.scene && r.t.scene !== FILM) || parse(r.t.data).thread)) || [r.t?.id, ...r.qs.map((c) => c.row.id)].some((id) => aside.has(id))) continue;
         here.add(words);
@@ -608,7 +662,7 @@ export function createOwnerRules({ store }) {
   }
   function takenBack(project, id) {
     const { t, qs, suggestion } = droppedBy(project, id);
-    const back = (on, what) => ({ kind: 'check', project: on, ref_prefix: 'q', about: null, class: what.startsWith('film:') ? 'N' : 'D', payload: { take_back: what } });
+    const back = (on, what) => ({ kind: 'check', project: on, ref_prefix: 'q', about: null, class: q.declined.get(on, what)?.class ?? 'D', payload: { take_back: what } });
     if (suggestion) return [back(project, suggestion)];
     const text = t ? wordsOf(t)?.text : textOf({ t: null, qs: qs.map(measured) });
     if (standing(project).some((x) => plainWords(textOf(x)) === plainWords(text))) throw new Refusal({ field: 'take_back', fix: 'The same rule stands already.' }, 409);
@@ -657,8 +711,9 @@ export function createOwnerRules({ store }) {
       // Nothing of the other film goes to an agent of this one.
       if (s.from === 'film') return [{ kind: 'check', project, ref_prefix: 'q', about: null, class: 'N', payload: { decline: s.id, cites: [] } }];
       if (s.from === 'check') return [check(project, { decline: s.id })];
-      if (s.from === 'lift') return [store.levelDraft(OWNER, 'lift', { decline: s.id })];
-      return [{ kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { decline: s.id, cites: s.cites } }];
+      if (s.from === 'lift') return s.auto ? [{ kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { decline: s.id, cites: [s.precedent] } }] : [store.levelDraft(OWNER, 'lift', { decline: s.id })];
+      // A word of theirs or a topic can stand in its id: of what they said in private it is private too.
+      return [{ kind: 'check', project, ref_prefix: 'q', about: null, class: s.private || s.cites.some((id) => q.precedent.get(id)?.class === 'P') ? 'P' : 'D', payload: { decline: s.id, cites: s.cites } }];
     }
     const words = text !== undefined && plainWords(text) !== plainWords(s.text) ? text : null;
     const list = words === null ? s.base : readRule(words, s.base);
@@ -671,6 +726,12 @@ export function createOwnerRules({ store }) {
     if (s.from === 'lift') {
       const r = standing(project).find((x) => x.id === s.precedent) ?? { id: s.precedent, t: q.precedent.get(s.precedent), qs: [], level: q.precedent.get(s.precedent).level ?? 'work' };
       const stays = level === r.level;
+      const declineAuto = { kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { decline: s.id, cites: [s.precedent] } };
+      if (s.auto) {
+        if (words !== null) return [declineAuto, ...change(project, r, { text, level })];
+        if (stays) return [declineAuto];
+        return change(project, r, { level });
+      }
       if (words !== null) return [store.levelDraft(OWNER, 'lift', { decline: s.id }), ...change(project, r, { text, level })];
       if (stays) return [store.levelDraft(OWNER, 'lift', { decline: s.id })];
       const [first, ...rest] = change(project, r, { level });
@@ -686,6 +747,8 @@ export function createOwnerRules({ store }) {
       const [first, ...rest] = written(project, text, level, list);
       return [first, check(project, kept ? { proposal: s.id, ...kept.condition, level, text } : { decline: s.id }), ...rest];
     }
+    // Taken as it was asked it stands as cut0 worded it (learned-yes.mjs), and in other words as his own.
+    if (s.from === 'seen') return written(project, words ?? s.kept, level, list, { cites: s.cites, origin: `${ORIGIN}${s.id}`, ...(words === null ? { context: AS_ASKED } : {}), ...(s.private ? { class: 'P' } : {}) });
     const { cites } = s;
     // Made of rulings of his, one of them private: private too, as offered and in other words.
     const kept = cites.some((id) => q.precedent.get(id)?.class === 'P') ? { class: 'P' } : {};
@@ -796,6 +859,8 @@ export function createOwnerRules({ store }) {
   };
   // How a rule is measured, in plain words; a length of the whole film is read on exports alone.
   const checkedBy = (list) => list.map((c) => ({ measure: c.measure, says: says(c), on: c.measure === 'export.duration' ? 'exports' : 'versions' }));
+  // The rules he went against two times and more since he gave them, with what he said: { rule's id: line }.
+  const against = (project) => once(`against ${project}`, () => new Map(outgrown(store, project, undefined, { quoted: (q) => `\u201c${q}\u201d` }).map((x) => [x.rule, x.line.replace(/^Since then you/, 'You')])));
   function ruleOut(project, r) {
     const row = rowOf(r);
     const words = r.t ? wordsOf(r.t) : null;
@@ -815,7 +880,8 @@ export function createOwnerRules({ store }) {
       return null;
     };
     const suggestion = r.t ? null : offered();
-    const said = r.t ? cited : quoted();
+    // To a rule cut0 worded, passed on from the chat: what he said to it.
+    const said = r.t ? ruleAsked(p)?.yes ?? cited : quoted();
     const text = textOf(r);
     const aside = [r.t?.id, ...r.qs.map((c) => c.row.id)].map((id) => store.overridesIn(project).get(id)).find(Boolean);
     const relayed = r.t && r.t.author !== 'owner';
@@ -827,13 +893,14 @@ export function createOwnerRules({ store }) {
       ...(suggestion?.acts && homeOf(r) === project ? { acts: suggestion.acts, ...(suggestion.lengths ? { lengths: suggestion.lengths } : {}) } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], broken: brokenOut(broken), kept, unread, ...(part ? { read: part } : {}), ...(film ? { film_read: film } : {}), over_versions: overVersions(project, r),
+      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], ...(against(project).has(r.id) ? { against: against(project).get(r.id) } : {}), broken: brokenOut(broken), kept, unread, ...(part ? { read: part } : {}), ...(film ? { film_read: film } : {}), over_versions: overVersions(project, r),
       ...(aside ? { aside: aside.reason } : {}),
     };
   }
-  const suggestionOut = (project, { base, cites: _c, topic: _t, precedent, level, acts = [], ...s }) => ({ ...s, ...actsOut(project, acts, base[0]?.measure), checked: checkedBy(base), clashes: wouldClash(project, base, precedent), reach: ['person', 'work'].includes(level) ? { level } : placeName({ level, ...placed(s, level) }) });
+  const suggestionOut = (project, { base, cites: _c, topic: _t, private: _v, kept: _k, precedent, level, acts = [], ...s }) => ({ ...s, ...actsOut(project, acts, base[0]?.measure), checked: checkedBy(base), clashes: wouldClash(project, base, precedent), reach: ['person', 'work'].includes(level) ? { level } : placeName({ level, ...placed(s, level) }) });
   // Where a lift would put a rule: the identity or outlet of the work it was made in.
   function placed(s, level) {
+    if (s.auto) return level === 'identity' ? { identity: s.identity } : { outlet: s.outlet };
     const at = store.placementOf(q.precedent.get(parse(q.record.get(s.id).data).precedent).project);
     return level === 'identity' ? { identity: at?.identity } : { outlet: at?.outlet };
   }

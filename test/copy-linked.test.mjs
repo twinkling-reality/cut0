@@ -12,6 +12,7 @@ import { createExtractor } from '../src/extract.mjs';
 import { createIngest } from '../src/ingest.mjs';
 import { contentId } from '../src/media.mjs';
 import { copyIndexOf } from '../src/copies.mjs';
+import { timesOf } from '../src/ingest/handlers/copy.mjs';
 
 const dir = tmpDir('copy-linked');
 const f = { read: [] };
@@ -122,6 +123,13 @@ test('another file of a clip is linked before its analysis, and takes over what 
   assert.deepEqual(f.read, ['vision boat']);
   assert.equal(m.store.getRun(m.of(b, 'vision.frames')[0].run).params.carried_from.run, m.of(a, 'vision.frames')[0].run);
   await m.close();
+});
+
+test('where a voice sounds in a file that sounds a little later is as much later as its words are', () => {
+  const { value } = timesOf({ id: 'a', type: 'video', duration: 20, rate: '25' }, 0.12);
+  assert.deepEqual(value({ words: [[1, 1.8, 'the'], [2, 3, 'harbour']] }).words, [[1.12, 1.92, 'the'], [2.12, 3.12, 'harbour']]);
+  assert.deepEqual(value({ stretches: [[1, 1.8, 7.7], [2, 3]] }).stretches, [[1.12, 1.92, 7.7], [2.12, 3.12]], 'and stands as far over the rest');
+  assert.deepEqual(value({ lines: [[1, 3, 'the harbour']], perhaps: [[5, 6, 'a harbour']] }), { lines: [[1.12, 3.12, 'the harbour']], perhaps: [[5.12, 6.12, 'a harbour']] });
 });
 
 test('both files in one folder: one is analysed', async () => {

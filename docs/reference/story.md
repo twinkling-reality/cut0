@@ -183,10 +183,11 @@ a note on a scene reaches the scenes inside it, and a note on a thread every sce
 Time-anchored notes carry an explicit open-until-answered lifecycle read via
 `GET /api/board/notes?project=<id>[&scene=<id>][&status=open|answered|all]` and
 `cut0://notes/<project>[/<scene>]`: a note remains `status: "open"` until a subsequent branch or
-export declares `answers_notes: [noteId, ...]` (and the owner can verify or reopen it via
-`note_verify` / `note_reopen`). A note on a version that plays something else since the owner wrote it
-carries `changed_since: {at, line}`, and so does its `owner_state` when the answer the owner checked
-or opened again changed since.
+export declares `answers_notes: [noteId, ...]`, or a cut is sent with a reply to it (`cut0 kit send
+--replies`, kept in the cut's `SENT.json`; `latest_answer` is then `{id, kind: "cut", text, ...}`),
+and the owner can verify or reopen it via `note_verify` / `note_reopen`. A note on a version that
+plays something else since the owner wrote it carries `changed_since: {at, line}`, and so does its
+`owner_state` when the answer the owner checked or opened again changed since.
 A note on a scene a split, merge, unnest or boundary change ended stays with it in `earlier`, shows
 on the live scenes its material went to, and still reaches the lanes that work there.
 

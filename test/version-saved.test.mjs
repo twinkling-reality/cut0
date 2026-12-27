@@ -57,6 +57,9 @@ test('a version from a folder is of the time its file was saved, in the order th
 
     // The page, last looked at an hour ago: none of them is new.
     const p = await openPage(chrome, f.d.bootstrap, { hash: '', pictures: false, clock: `try { localStorage.setItem('cut0.seen', JSON.stringify({ ${P}: Date.now() - 3600e3 })); } catch { /* none yet */ }` });
+    // Before the first cut the page is that of the footage, and the parts are behind their button.
+    await p.wait("return !!document.querySelector('.cut.before')", 30000);
+    await p.key('p', 700);
     await p.wait("return document.querySelectorAll('.card.part').length === 3", 30000);
     assert.equal(await p.ev('return Intl.DateTimeFormat().resolvedOptions().timeZone'), 'America/New_York');
     await pause(500);

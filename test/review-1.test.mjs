@@ -1,6 +1,6 @@
 // Review (src/board/review.js), in headless Chrome on a stand-in daemon with a made-up film of
 // 120 findings (test/review-made.mjs), beside the real Library on its own made-up library
-// (test/library-made.mjs). The top line says how many findings and notes; the three boxes are the
+// (test/library-made.mjs). The top line is the film's name; the three boxes are the
 // Library's (the list, the middle, the large picture, for a wide and an upright picture) and so are
 // the styles of the name and the facts; the chosen finding or note shows the film's picture there,
 // the most exact the reads give (the clip at the time inside it, else the frame of the film at that
@@ -26,12 +26,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { madeReview, madeMorning, serveReview, COUNTS, MORNING, PARTS, SHAPES, shapeOf, lengthOf, fileOf, labelOf, LONG_LABEL, FILM } from './review-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +76,7 @@ const overlap = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y 
 // Every visible text on Review as its own box, clipped to the list it scrolls in (a text held to
 // two lines, to its own box), and every picture, small and large.
 const TEXTS = `${rectJs}
-  const sel = '.rv-top span, .review .frame-view, .rv-groups .grp-heading, .rv-groups .grp-text, .rv-groups .grp-count, .review p, .rv-at, .rv-text, .rv-tile-at, .rv-place-line, .rv-rows dt, .rv-rows dd, .review .frame-key, .review .frame-label';
+  const sel = '.pg-top span, .page .frame-view, .pg-groups .grp-heading, .pg-groups .grp-text, .pg-groups .grp-count, .review p, .rv-at, .rv-text, .rv-tile-at, .rv-place-line, .rv-rows dt, .rv-rows dd, .review .frame-key, .page .frame-label';
   const clip = (r, e) => { const sc = e.closest('.rv-list'); if (!sc) return r; const s = rect(sc); if (r.y + r.h <= s.y + 0.5 || r.y >= s.y + s.h - 0.5) return null; const y = Math.max(r.y, s.y); const b = Math.min(r.y + r.h, s.y + s.h); return { ...r, y, h: b - y }; };
   const box = (e) => { const g = document.createRange(); g.selectNodeContents(e); let r = g.getBoundingClientRect(); r = { x: r.left, y: r.top, w: r.width, h: r.height }; const own = rect(e); r.w = Math.min(r.w, own.w); if (getComputedStyle(e).overflowY === 'hidden') r.h = Math.min(r.h, own.y + own.h - r.y); return clip(r, e); };
   const out = [...document.querySelectorAll(sel)].filter((e) => e.textContent.trim() && getComputedStyle(e).display !== 'none').map((e) => ({ e: e.className + ':' + e.textContent.trim().slice(0, 24), r: box(e), kids: [...document.querySelectorAll(sel)].filter((k) => k !== e && e.contains(k)).length })).filter((x) => x.r && x.r.w > 0 && x.r.h > 0);
@@ -95,8 +95,8 @@ function noOverlap(boxes, W, H, size) {
 // finding under a heading of those reads, are held to two lines on purpose: they are whole on the right),
 // the words fit their box, and no label of a fact wraps.
 const UNCUT = `const cut = (e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
-  const notes = !!document.querySelector('.rv-by') || !['note', 'check'].includes((document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row ?? 'note:').split(':')[0]);
-  const out = [...document.querySelectorAll('.rv-name, .rv-sub, .rv-by, .rv-sentence, .rv-can, .rv-place-line, .rv-rows dd, .rv-rows dt, .rv-groups .grp-text, .rv-groups .grp-count, .rv-groups .grp-heading, .rv-top span, .review .frame-label, .rv-none, .rv-pale, .rv-part, .rv-words' + (notes ? '' : ', .rv-text'))].filter(cut).map((e) => e.className + ':' + e.textContent.slice(0, 30));
+  const notes = !!document.querySelector('.rv-by') || !['note', 'check'].includes((document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row ?? 'note:').split(':')[0]);
+  const out = [...document.querySelectorAll('.rv-name, .rv-sub, .rv-by, .rv-sentence, .rv-can, .rv-place-line, .rv-rows dd, .rv-rows dt, .pg-groups .grp-text, .pg-groups .grp-count, .pg-groups .grp-heading, .pg-top span, .page .frame-label, .rv-none, .rv-pale, .rv-part, .rv-words' + (notes ? '' : ', .rv-text'))].filter(cut).map((e) => e.className + ':' + e.textContent.slice(0, 30));
   for (const e of document.querySelectorAll('.rv-rows dt')) { const g = document.createRange(); g.selectNodeContents(e); if (g.getBoundingClientRect().height > 19) out.push('a label on two lines: ' + e.textContent); }
   return out;`;
 // The middle list as drawn now: the parts' names and the rows on the page (in list order), each by
@@ -111,9 +111,9 @@ const SEEN = `${rectJs} const box = document.querySelector('.rv-list'); const b 
 // one under another, none further under the last than half its own height again (so with no
 // picture, row or other text between them), the top line and the command row aside.
 const RUNS = `${rectJs} const list = rect('.rv-list'); const lines = [];
-  for (const e of document.querySelectorAll('.review *')) {
+  for (const e of document.querySelectorAll('.review-page *')) {
     const cs = getComputedStyle(e);
-    if (cs.display === 'none' || e.closest('.rv-top, .rv-commands')) continue;
+    if (cs.display === 'none' || e.closest('.pg-top, .pg-commands')) continue;
     const own = rect(e); const inList = !!e.closest('.rv-list'); const g = document.createRange();
     for (const t of e.childNodes) {
       if (t.nodeType !== 3 || !t.textContent.trim()) continue;
@@ -133,20 +133,20 @@ const RUNS = `${rectJs} const list = rect('.rv-list'); const lines = [];
   const out = [];
   for (const [x, ls] of cols) { ls.sort((a, b) => a.y - b.y); let n = 0; let was = null; let most = { n: 0 }; for (const l of ls) { n = was && l.key === was.key && l.y - was.b <= 0.5 * (was.b - was.y) ? n + 1 : 1; was = l; if (n > most.n) most = { n, x, last: l.text }; } out.push(most); }
   return out;`;
-const rowsJs = "return [...document.querySelectorAll('.rv-groups .grp-row:not(.grp-more)')].map((e) => [e.querySelector('.grp-text').textContent, Number(e.querySelector('.grp-count').textContent)]);";
+const rowsJs = "return [...document.querySelectorAll('.pg-groups .grp-row:not(.grp-more)')].map((e) => [e.querySelector('.grp-text').textContent, Number(e.querySelector('.grp-count').textContent)]);";
 const chosenJs = "const t = (s) => document.querySelector(s)?.textContent ?? null; return { name: t('.rv-name'), sub: t('.rv-sub'), by: t('.rv-by'), sentence: t('.rv-sentence'), rows: Object.fromEntries([...document.querySelectorAll('.rv-rows dd')].map((d) => [d.previousSibling.textContent, d.textContent])), i: document.querySelector('.rv-line.chosen')?.dataset.i, order: [...document.querySelector('.rv-words').children].map((e) => e.className) };";
-const cmdsJs = "return [...document.querySelectorAll('.review .frame-command')].map((e) => e.dataset.command);";
+const cmdsJs = "return [...document.querySelectorAll('.page .frame-command')].map((e) => e.dataset.command);";
 // The picture once it is there and loaded; `none` when the chosen one has no picture.
 const picJs = `${rectJs} const el = document.querySelector('.rv-large'); if (getComputedStyle(el).display === 'none') return { none: true, words: rect('.rv-words') };
-  const img = el.querySelector('img'); if (!img || !img.complete || !img.naturalWidth || el.dataset.still !== 'ready' || el.childElementCount !== 1) return null;
+  const img = el.querySelector('img'); if (!img || !img.complete || !img.naturalWidth || el.dataset.still !== 'ready' || el.querySelectorAll('img, video').length !== 1) return null;
   return { box: rect(el), img: rect(img), file: new URL(img.src).pathname, trim: img.dataset.trim ?? null, r: el.style.getPropertyValue('--r'), words: rect('.rv-words') };`;
 const noPicJs = `${rectJs} return getComputedStyle(document.querySelector('.rv-large')).display === 'none' && document.querySelector('.rv-rows') ? { words: rect('.rv-words') } : null;`;
 // The place of the large picture when no picture is of the chosen one's moment: empty, its words under it.
-const emptyJs = `${rectJs} const el = document.querySelector('.rv-large'); return getComputedStyle(el).display !== 'none' && el.dataset.still === 'none' && !el.childElementCount ? { box: rect(el), fill: getComputedStyle(el).backgroundColor, words: rect('.rv-words') } : null;`;
+const emptyJs = `${rectJs} const el = document.querySelector('.rv-large'); return getComputedStyle(el).display !== 'none' && el.dataset.still === 'none' && !el.querySelector('img, video') ? { box: rect(el), fill: getComputedStyle(el).backgroundColor, words: rect('.rv-words') } : null;`;
 const half = (t) => Math.round(t * 1000) / 1000;
 // The reads about the cut and the footage that Review asks for.
 const MORNING_READS = ['/api/board/edit-table', '/api/board/export-checks', '/api/board/flags', '/api/board/readback', '/api/board/shots', '/api/board/taste'];
-const headsJs = "return [...document.querySelectorAll('.rv-groups .grp-strip')].map((g) => [g.querySelector('.grp-heading').textContent, g.querySelector('.grp-count')?.textContent ?? null]);";
+const headsJs = "return [...document.querySelectorAll('.pg-groups .grp-strip')].map((g) => [g.querySelector('.grp-heading').textContent, g.querySelector('.grp-count')?.textContent ?? null]);";
 // The rows' lines as drawn, by row; and whether the chosen row's lines each fit, in the strong weight.
 const linesJs = "return { by: Object.fromEntries([...document.querySelectorAll('.rv-line')].map((e) => [e.dataset.i, [...e.querySelector('.rv-text').children].map((s) => s.textContent)])), fit: [...document.querySelectorAll('.rv-line.chosen .rv-text > span')].every((s) => s.scrollWidth <= s.clientWidth + 1 && getComputedStyle(s).fontWeight === '600') };";
 // A row is drawn on the same lines whether it is the chosen one or not: the lines before and after
@@ -169,28 +169,44 @@ const TILES = `${rectJs} const box = document.querySelector('.rv-list'); const b
     return { i: Number(e.dataset.i), x: r.x - b.x, y: r.y - b.y + box.scrollTop, abs: r, w: r.w, inView: r.y < b.y + b.h && r.y + r.h > b.y, at: at.textContent, atBox: rect(at), atCss: [getComputedStyle(at).fontSize, getComputedStyle(at).color], lines: e.querySelectorAll('.rv-tile-at').length + e.querySelectorAll('.rv-text, .rv-at, p').length,
       pic: { ...rect(p), still: p.dataset.still, r: parseFloat(p.style.getPropertyValue('--r')), file: img && img.complete && img.naturalWidth && p.childElementCount === 1 ? new URL(img.src).pathname : null }, chosen: e.classList.contains('chosen') }; };
   const m = document.querySelector('.rv-list .rv-mark');
-  return { grid: box.classList.contains('tiles'), box: rect(box), top: box.scrollTop, h: box.clientHeight, full: box.scrollHeight, rows: box.querySelectorAll('.rv-line').length, tiles: [...box.querySelectorAll('.rv-tile')].map(tile).sort((a, c) => a.i - c.i), mark: m ? rect(m) : null };`;
+  return { grid: !!box.querySelector('.rv-tile'), box: rect(box), top: box.scrollTop, h: box.clientHeight, full: box.scrollHeight, rows: box.querySelectorAll('.rv-line').length, tiles: [...box.querySelectorAll('.rv-tile')].map(tile).sort((a, c) => a.i - c.i), mark: m ? rect(m) : null };`;
 // The Breakdown's measures for its pictures (breakdown.js layoutOf and drawGrid), from the box's
 // width: as many across as fit 64 wide and 12 apart, three to four; the picture's square side; a
-// row: the square, 6, one line of 14, 12 to the next.
-const tileMeasures = (boxW) => { const w = boxW - 30; const cols = Math.min(4, Math.max(3, Math.floor((w + 12) / 76))); const cw = Math.floor((w - (cols - 1) * 12) / cols); return { cols, cw, rowH: cw + 12 + 6 + 14 }; };
+// row: as high as its highest picture, 6, one line of 14, 12 to the next; one not seen yet is taken for a wide one.
+const tileMeasures = (boxW) => { const w = boxW - 30; const cols = Math.min(4, Math.max(3, Math.floor((w + 12) / 76))); const cw = Math.floor((w - (cols - 1) * 12) / cols); return { cols, cw, wide: (cw * 9) / 16, under: 6 + 14 + 12 }; };
+// The most pictures the box has room for before any has come, while each is taken for a wide one.
+const mostIn = (tl) => { const { cols, wide, under } = tileMeasures(tl.box.w); return cols * (Math.ceil(tl.h / (wide + under)) + 1); };
+// Room for n pictures: from the last row drawn on, those under it each between a wide one's height (not seen yet) and a square's.
+const roomFor = (tl, n, why) => {
+  const { cols, cw, wide, under } = tileMeasures(tl.box.w);
+  const last = tl.tiles.at(-1);
+  const more = Math.ceil(n / cols) - 1 - Math.floor(last.i / cols);
+  const at = (high) => Math.max(tl.box.h, last.y + last.abs.h + 12 + more * (high + under) + 32 - 12);
+  assert.ok(tl.full >= at(wide) - 1 && tl.full <= at(cw) + 1, `${why}: ${tl.full}, between ${at(wide)} and ${at(cw)}`);
+};
 
 // Pictures in the Breakdown's measures: each in its place, at its own shape inside its square
 // with its foot on the row's line, ONE line under it in the label size, the chosen mark round
 // the chosen one; no row beside them.
 const tilesAre = (tl, w, size, why) => {
-  const { cols, cw, rowH } = tileMeasures(tl.box.w);
+  const { cols, cw, under } = tileMeasures(tl.box.w);
+  const rowOf = (x) => Math.floor(x.i / cols);
+  // Where each row begins and how high its highest picture is; the first begins at the top, each next one under the last.
+  const rows = new Map();
+  for (const x of tl.tiles) { const r = rows.get(rowOf(x)) ?? { y: x.y, tall: 0 }; r.tall = Math.max(r.tall, x.pic.h); rows.set(rowOf(x), r); }
+  for (const [r, { y }] of rows) if (!r) near(y, 8, `${size}: the first row at the top (${why})`, 0.6); else if (rows.has(r - 1)) near(y, rows.get(r - 1).y + rows.get(r - 1).tall + under, `${size}: row ${r} under the one before it (${why})`, 0.6);
   assert.deepEqual([cols, cw], w === 1380 ? [4, 86] : [3, 77], `${size}: as many across and as large as the Breakdown's (${why})`);
   assert.equal(tl.rows, 0, `${size}: no rows beside the pictures (${why})`);
   for (const x of tl.tiles) {
     near(x.x, 8 + (x.i % cols) * (cw + 12), `${size}: picture ${x.i} across (${why})`, 0.6);
-    near(x.y, 8 + Math.floor(x.i / cols) * rowH, `${size}: picture ${x.i} down (${why})`, 0.6);
+    const { y, tall } = rows.get(rowOf(x));
+    near(x.y, y, `${size}: picture ${x.i} down (${why})`, 0.6);
     near(x.w, cw, `${size}: picture ${x.i}'s place (${why})`, 0.6);
     assert.equal(x.lines, 1, `${size}: one line under picture ${x.i} (${why})`);
     assert.deepEqual(x.atCss, ['11px', x.chosen ? INKS[0] : INKS[1]], `${size}: its line in the label size (${why})`);
     assert.ok(x.atBox.h <= 15, `${size}: its line is one line (${why})`);
-    near(x.atBox.y, x.abs.y + cw + 6, `${size}: its line 6 under the square (${why})`, 0.6);
-    near(x.pic.y + x.pic.h, x.abs.y + cw, `${size}: picture ${x.i}'s foot on the row's line (${why})`, 0.6);
+    near(x.atBox.y, x.abs.y + tall + 6, `${size}: its line 6 under the pictures (${why})`, 0.6);
+    near(x.pic.y + x.pic.h, x.abs.y + tall, `${size}: picture ${x.i}'s foot on the row's line (${why})`, 0.6);
     near(x.pic.x + x.pic.w / 2, x.abs.x + cw / 2, `${size}: picture ${x.i} in the middle of its place (${why})`, 0.6);
     assert.ok(x.pic.w <= cw + 0.5 && x.pic.h <= cw + 0.5 && (Math.abs(x.pic.w - cw) < 0.6 || Math.abs(x.pic.h - cw) < 0.6), `${size}: picture ${x.i} as large as its square lets it (${why})`);
     near(x.pic.r, Math.min(0.35 * Math.min(x.pic.w, x.pic.h), 28), `${size}: picture ${x.i}'s corner (${why})`, 0.1);
@@ -229,7 +245,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       const lib = await open(chrome, L.url, { width: w, height: hgt });
       await lib.wait("return document.querySelectorAll('.chapters .item').length >= 1");
       await lib.key('l');
-      await lib.wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-rows dd')");
+      await lib.wait("return document.querySelector('.lib-large img') && document.querySelector('.lib-facts [data-row]')");
       const pickLib = async (upright) => {
         await lib.ev(`const up = (c) => { const r = c.querySelector('.lib-pic').getBoundingClientRect(); return r.height > r.width; }; [...document.querySelectorAll('.lib-cell')].find((c) => up(c) === ${upright}).click();`);
         await lib.wait(`const r = document.querySelector('.lib-large').getBoundingClientRect(); return (r.height > r.width) === ${upright} && document.querySelector('.lib-large img');`);
@@ -237,11 +253,9 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       };
       const libUp = await pickLib(true);
       const libWide = await pickLib(false);
-      const libBox = await lib.ev(`${rectJs} ${cssJs} return { top: rect('.lib-top'), bar: rect('.library .frame-commands'), name: rect('.lib-top .frame-title'), views: rect('.lib-top .frame-views'), groups: rect('.lib-groups'), grid: rect('.lib-grid'),
-        resultCss: (() => { const e = document.createElement('div'); e.className = 'lib-result'; const sl = e.appendChild(document.createElement('div')); sl.className = 'lib-slot'; document.querySelector('.library').append(e); const out = { height: getComputedStyle(e).height, gap: getComputedStyle(e).columnGap, slot: getComputedStyle(sl).height }; e.remove(); return out; })(),
+      const libBox = await lib.ev(`${rectJs} ${cssJs} return { top: rect('.pg-top'), bar: rect('.page .frame-commands'), name: rect('.pg-top .frame-title'), views: rect('.pg-top .frame-views'), groups: rect('.pg-groups'), grid: rect('.lib-grid'),
         nameCss: css('.lib-clip-name', ['fontSize', 'fontWeight', 'lineHeight', 'color']), subCss: css('.lib-clip-sub', ['fontSize', 'lineHeight', 'color', 'marginTop']),
-        rowsCss: css('.lib-rows', ['columnGap', 'rowGap', 'marginTop', 'fontSize', 'lineHeight']), dtCss: css('.lib-rows dt', ['color', 'width']), ddCss: css('.lib-rows dd', ['color']),
-        groupCss: css('.lib-groups .grp-strip', ['fontSize', 'letterSpacing', 'textTransform', 'height']), rowCss: css('.lib-groups .grp-row', ['fontSize', 'lineHeight', 'height']) };`);
+        groupCss: css('.pg-groups .grp-strip', ['fontSize', 'letterSpacing', 'textTransform', 'height']), rowCss: css('.pg-groups .grp-row', ['fontSize', 'lineHeight', 'height']) };`);
       await lib.close();
 
       const p = await open(chrome, `${d.url}review-test.html`, { width: w, height: hgt });
@@ -365,17 +379,17 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       small(seen.rows[1], m.filmAt(openNotes[1].pin.film_s), 'the note on a part');
       assert.equal(seen.rows[1].y - seen.rows[0].y, 56 + 8 + 10 + 22, `${size}: a part's name between two rows: 22 high, 10 clear above it`);
       const rowCss = await p.ev(`${cssJs} return { line: css('.rv-line', ['height', 'columnGap']), slot: css('.rv-slot', ['height']), at: css('.rv-line .rv-at', ['fontSize', 'color']), text: css('.rv-line:not(.chosen) .rv-text', ['fontSize', 'color', 'fontWeight']), on: css('.rv-line.chosen .rv-text', ['fontSize', 'color', 'fontWeight']), part: css('.rv-part', ['fontSize', 'color', 'textTransform']) };`);
-      assert.deepEqual({ height: rowCss.line.height, gap: rowCss.line.columnGap, slot: rowCss.slot.height }, libBox.resultCss, `${size}: a row in the measures of the Library's row of a search result`);
+      assert.deepEqual({ height: rowCss.line.height, gap: rowCss.line.columnGap, slot: rowCss.slot.height }, { height: '56px', gap: '12px', slot: '48px' }, `${size}: a row's measures`);
       assert.deepEqual(rowCss.at, { fontSize: '11px', color: INKS[2] }, `${size}: a row's time in the label size, grey`);
       assert.deepEqual(rowCss.text, { fontSize: '13px', color: INKS[0], fontWeight: '400' }, `${size}: what was found in the text size, ink`);
       assert.deepEqual(rowCss.on, { fontSize: '13px', color: INKS[0], fontWeight: '600' }, `${size}: the chosen row in the strong weight`);
       assert.deepEqual(rowCss.part, { fontSize: '11px', color: INKS[2], textTransform: 'uppercase' }, `${size}: a part's name as a heading: label, capitals, grey`);
 
       // The frame and the three boxes: exactly where the Library has them.
-      const mine = await p.ev(`${rectJs} return { top: rect('.rv-top'), bar: rect('.review .frame-commands'), name: rect('.rv-top .frame-title'), views: rect('.rv-top .frame-views'), groups: rect('.rv-groups'), list: rect('.rv-list'), line: rect('.rv-line') };`);
+      const mine = await p.ev(`${rectJs} return { top: rect('.pg-top'), bar: rect('.page .frame-commands'), name: rect('.pg-top .frame-title'), views: rect('.pg-top .frame-views'), groups: rect('.pg-groups'), list: rect('.rv-list'), line: rect('.rv-line') };`);
       assert.deepEqual(mine.top, libBox.top, `${size}: the top line where the Library's is`);
       assert.deepEqual(mine.views, libBox.views, `${size}: the row of views where the Library's is`);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.rv-top .frame-view')].map((e) => e.textContent + (e.classList.contains('here') ? ' (here)' : ''));"), ['Film', 'Library', 'Breakdown', 'Review (here)', 'Techniques', 'Settings'], `${size}: the row of views, REVIEW the one he is in`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top .frame-view')].map((e) => e.textContent + (e.classList.contains('here') ? ' (here)' : ''));"), ['Story', 'Film (here)', 'Footage', 'Settings'], `${size}: the row of views, FILM the one he is in`);
       assert.equal(mine.bar.x + mine.bar.w, libBox.bar.x + libBox.bar.w, `${size}: the command row ends where the Library's does`);
       assert.equal(mine.bar.y, libBox.bar.y, `${size}: the command row at the Library's height`);
       assert.equal(mine.bar.h, libBox.bar.h);
@@ -391,12 +405,12 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       near(pic.words.x, libWide.words.x, `${size}: the words where the Library's are`);
       near(pic.words.y, libWide.words.y, `${size}: the words at the Library's height`);
       near(pic.words.w, libWide.words.w, `${size}: the words as wide as the Library's`);
-      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.line.x + 8, Math.round(pic.box.x), Math.round(pic.box.x + pic.box.w), pic.box.y], [69, 245, 273, 710, 1311, 60], 'the boxes of the brief at 1380 by 800');
+      if (w === 1380) assert.deepEqual([mine.groups.x, mine.groups.x + mine.groups.w, mine.line.x + 8, Math.round(pic.box.x), Math.round(pic.box.x + pic.box.w), pic.box.y], [69, 257, 273, 710, 1311, 60], 'the boxes at 1380 by 800, 12 beside the list for its scroll bar');
 
-      // The top line: the film's name, the counts in plain words, as the reads give them.
+      // The top line: the film's name alone. What was found is counted under its headings on the left.
       const total = expected.findings.length + expected.gaps.length + expected.beat_sync.off_beat_cuts.length;
       assert.equal(total, COUNTS.findings);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.rv-top span')].map((e) => e.textContent);"), ['A made-up trip', `${total} findings`], `${size}: the top line, the film's name and one count`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top span')].map((e) => e.textContent);"), ['A made-up trip', ''], `${size}: the top line, the film's name`);
       // This daemon is older than the newer reads: each was asked once and is not there, so
       // the view is as it was, with no heading but NOTES and CHECKS and nothing said about it.
       assert.deepEqual([...d.missing].sort(), MORNING_READS, `${size}: each of those reads asked once`);
@@ -417,10 +431,10 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       assert.ok(note.by.h <= 15 && note.by.y + note.by.h <= note.words.y, `${size}: who and when on one line above the words`);
       assert.deepEqual(note.byCss, { fontSize: '11px', color: INKS[2] }, `${size}: who and when in the label size, grey`);
       assert.deepEqual(note.wordsCss, { fontSize: '13px', color: INKS[0] }, `${size}: the words in the text size, ink`);
-      await commands(['rows', 'goto', 'answered', 'verify'], 'an open note');
+      await commands(['groups', 'goto', 'answered', 'verify'], 'an open note');
       await good('at rest');
       // No lane names, ids or tool names anywhere.
-      assert.doesNotMatch(await p.ev("return document.querySelector('.review').textContent;"), /film-v4|\bt1\d\b|\bsc\d\b|a[0-9a-f]{16}|LUFS|note_status|continuity/, `${size}: no ids or tool words`);
+      assert.doesNotMatch(await p.ev("return document.querySelector('.review-page').textContent;"), /film-v4|\bt1\d\b|\bsc\d\b|a[0-9a-f]{16}|LUFS|note_status|continuity/, `${size}: no ids or tool words`);
 
       await keepsLines(p, `${size}: the open notes`);
       // Right, though not listed for a note: the critic's note of 240 characters, on a part alone, so
@@ -439,15 +453,15 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       await p.key('left');
 
       // CHECKS: one row per check with findings, its count as the read has it; the rest one line.
-      await p.ev("document.querySelector('.rv-groups .grp-strip[data-section=checks]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=checks]').click();");
       await pause(150);
       const want = [['Cuts off the beat', expected.beat_sync.off_beat_cuts.length], ['Level jumps', expected.counts.join_level_jump], ['Cut mid-word', expected.counts.mid_word_cut], ['Music over speech', expected.counts.unducked_music], ['Gaps', expected.gaps.length],
         ['Music cut mid-phrase', expected.counts.song_mid_phrase_cut], ['Cut before the payoff', expected.counts.clipped_before_payoff], ['Footage used twice', expected.counts.duplicate_footage], ['Same moment twice', expected.counts.adjacent_same_moment], ['Camera jump', expected.counts.camera_clash]];
       assert.deepEqual(await p.ev(rowsJs), want.slice(0, 8), `${size}: the check rows at rest, the eight that found the most`);
-      { const heads = await p.ev("return [...document.querySelectorAll('.rv-groups .grp-strip')].map((g) => { const c = g.querySelector('.grp-count'); return [g.dataset.section, c?.textContent ?? null, c ? getComputedStyle(c).fontSize : null, c ? Math.round(g.getBoundingClientRect().right - c.getBoundingClientRect().right) : null]; });");
+      { const heads = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip')].map((g) => { const c = g.querySelector('.grp-count'); return [g.dataset.section, c?.textContent ?? null, c ? getComputedStyle(c).fontSize : null, c ? Math.round(g.getBoundingClientRect().right - c.getBoundingClientRect().right) : null]; });");
         assert.deepEqual(heads.map((x) => [x[0], /^\d+$/.test(x[1] ?? ''), x[2], x[3]]), [['notes', true, '11px', 8], ['checks', true, '11px', 8]], `${size}: NOTES folded and CHECKS open, each with its count at its right, 8 in as a row's`);
         assert.deepEqual(heads.map((x) => x[1]), [String(COUNTS.notes), String(COUNTS.findings)], `${size}: each the sum of its rows`); }
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-more:not(.rv-nothing)').textContent;"), `and ${want.length - 8} more`, `${size}: the rest folded into one row with their count`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-more:not(.rv-nothing)').textContent;"), `and ${want.length - 8} more`, `${size}: the rest folded into one row with their count`);
       assert.deepEqual(want.map((x) => x[1]), [COUNTS.offBeat, COUNTS.levelJumps, COUNTS.midWord, COUNTS.overSpeech, COUNTS.gaps, COUNTS.midPhrase, COUNTS.payoff, COUNTS.usedTwice, COUNTS.sameMoment, COUNTS.camera]);
       assert.equal(await p.ev("return document.querySelector('.rv-nothing').textContent;"), `${COUNTS.nothing} checks found nothing`, `${size}: the checks that found nothing, counted`);
       await p.ev("document.querySelector('.rv-nothing').click();");
@@ -462,13 +476,13 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       // under each, and the sentence is said once, on the right. A cut names the clips it joins and no
       // time inside them, so its picture is the frame of the film there; where the film's own preview
       // ends before that time, none. Stills are asked for the pictures in view and no other.
-      const pickCheck = async (kind) => { await p.ev(`document.querySelector('.rv-groups .grp-row[data-row="check:${kind}"]').click();`); await pause(200); };
+      const pickCheck = async (kind) => { await p.ev(`document.querySelector('.pg-groups .grp-row[data-row="check:${kind}"]').click();`); await pause(200); };
       const tile = (x, clip, why) => assert.equal(x.pic.file, clip ? fileOf(clip) : null, `${size}: the picture of the clip it should be (${why}, ${x.i})`);
       const tiles = async (why, n) => {
         const tl = await tilesIn(p, size);
         assert.ok(tl.grid, `${size}: pictures, for a row would say the same of each (${why})`);
         tilesAre(tl, w, size, why);
-        assert.equal(tl.full, Math.max(tl.box.h, 8 + Math.ceil(n / tileMeasures(tl.box.w).cols) * tileMeasures(tl.box.w).rowH + 32 - 12), `${size}: room for all ${n} (${why})`);
+        roomFor(tl, n, `${size}: room for all ${n} (${why})`);
         return tl.tiles;
       };
       await pickCheck('off_beat_cuts');
@@ -479,7 +493,8 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       assert.equal(sent(offAsk(offs[0])), 1, `${size}: the film where the cut is`);
       let tl = await tiles('off beat', COUNTS.offBeat);
       assert.ok(tl.length >= 12, `${size}: the pictures in view (${tl.length})`);
-      assert.deepEqual(offAsked(), tl.map((x) => x.i), `${size}: stills asked for the pictures in view and no other`);
+      assert.deepEqual(offAsked().slice(0, tl.length), tl.map((x) => x.i), `${size}: stills asked for the pictures in view`);
+      assert.ok(offAsked().length <= mostIn(await p.ev(TILES)), `${size}: and for no more than the box has room for (${offAsked().length})`);
       for (const x of tl) { assert.equal(x.at, time(offs[x.i].film_at_s)); tile(x, m.shows(offAsk(offs[x.i])), 'a cut off the beat'); }
       c = await p.ev(chosenJs);
       assert.deepEqual(c.order, ['rv-name', 'rv-sub', 'rv-sentence', 'rv-can', 'rv-rows'], `${size}: the name, which of how many, what it is, what can be done, the facts`);
@@ -489,17 +504,16 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
         assert.equal(c.sentence, `This cut comes ${n} frames ${early ? 'before' : 'after'} the beat.`, `${size}: what was found, in one sentence`);
         assert.equal(await p.ev("return document.querySelector('.rv-can').textContent;"), `Move the cut ${n} frames ${early ? 'later' : 'earlier'}.`, `${size}: and what can be done`); }
       assert.deepEqual(c.rows, { Where: time(offs[0].film_at_s), Part: offs[0].scene_name, 'In the film': `${expected.beat_sync.aligned} of ${COUNTS.cuts} cuts on the beat` });
-      await commands(['rows', 'play', 'goto', 'fine'], 'a finding');
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.review .frame-command')].map((e) => e.textContent);"), ['↑↓Groups', 'SpacePlay', 'ReturnGo to', 'FFine as it is'], `${size}: the commands in the order of every view: the groups, the chosen one's own`);
+      await commands(['groups', 'play', 'goto', 'fine'], 'a finding');
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.page .frame-command')].map((e) => e.textContent);"), ['↑↓Groups', 'SpacePlay', 'ReturnGo to', 'FFine as it is'], `${size}: the commands in the order of every view: the groups, the chosen one's own`);
       await p.shot(`${sz}-04-off-beat`);
       await good('off beat');
       // The name and the facts in the Library's own styles, and the two lists in its row styles.
       const styles = await p.ev(`${cssJs} return { nameCss: css('.rv-name', ['fontSize', 'fontWeight', 'lineHeight', 'color']), subCss: css('.rv-sub', ['fontSize', 'lineHeight', 'color', 'marginTop']),
-        rowsCss: css('.rv-rows', ['columnGap', 'rowGap', 'marginTop', 'fontSize', 'lineHeight']), dtCss: css('.rv-rows dt', ['color', 'width']), ddCss: css('.rv-rows dd', ['color']),
-        groupCss: css('.rv-groups .grp-strip', ['fontSize', 'letterSpacing', 'textTransform', 'height']), rowCss: css('.rv-groups .grp-row', ['fontSize', 'lineHeight', 'height']) };`);
-      for (const k of ['nameCss', 'subCss', 'rowsCss', 'dtCss', 'ddCss', 'groupCss', 'rowCss']) assert.deepEqual(styles[k], libBox[k], `${size}: ${k} as the Library's`);
+        groupCss: css('.pg-groups .grp-strip', ['fontSize', 'letterSpacing', 'textTransform', 'height']), rowCss: css('.pg-groups .grp-row', ['fontSize', 'lineHeight', 'height']) };`);
+      for (const k of ['nameCss', 'subCss', 'groupCss', 'rowCss']) assert.deepEqual(styles[k], libBox[k], `${size}: ${k} as the Library's`);
       // One type scale: the two sizes, the three weights and the three inks of the sheet, no other.
-      const scale = await p.ev("const own = [...document.querySelectorAll('.review *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())); const set = (list, k) => [...new Set(list.map((e) => getComputedStyle(e)[k]))].sort(); return { sizes: set(own, 'fontSize'), weights: set(own, 'fontWeight'), colours: set(own.filter((e) => /(^| )rv-/.test(e.className)), 'color') };");
+      const scale = await p.ev("const own = [...document.querySelectorAll('.review-page *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())); const set = (list, k) => [...new Set(list.map((e) => getComputedStyle(e)[k]))].sort(); return { sizes: set(own, 'fontSize'), weights: set(own, 'fontWeight'), colours: set(own.filter((e) => /(^| )rv-/.test(e.className)), 'color') };");
       assert.deepEqual(scale.sizes, ['11px', '13px'], `${size}: the two text sizes`);
       assert.ok(scale.weights.every((x) => ['400', '500', '600'].includes(x)), `${size}: the weights of the sheet (${scale.weights})`);
       assert.ok(scale.colours.every((x) => INKS.includes(x)), `${size}: the three inks (${scale.colours})`);
@@ -515,7 +529,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       assert.equal(sent(offAsk(offs[40])), 1);
       tl = await tiles('off beat, scrolled', COUNTS.offBeat);
       for (const x of tl) tile(x, m.shows(offAsk(offs[x.i])), 'a cut off the beat, scrolled to');
-      assert.ok(Math.max(...offAsked()) <= Math.max(...tl.map((x) => x.i)), `${size}: no still asked for a picture further down than those seen`);
+      assert.ok(Math.max(...offAsked()) < Math.max(...tl.map((x) => x.i)) + mostIn(await p.ev(TILES)) / 2, `${size}: no still asked for a picture further down than there is room for`);
       assert.ok(offAsked().length < COUNTS.offBeat, `${size}: not every still asked (${offAsked().length} of ${COUNTS.offBeat})`);
       assert.ok(d.stillCalls.every((k) => k >= 1 && k <= 24), `${size}: at most 24 stills in a call (${d.stillCalls})`);
       assert.equal(d.most(), 1, `${size}: one call for stills at a time`);
@@ -659,7 +673,7 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       assert.deepEqual(two.map((x) => [x.line, x.file]), fs1[0].ranges.map((r) => [inPart(r), fileOf(r.asset)]), `${size}: both places, as pictures, with where`);
       c = await p.ev(chosenJs);
       assert.deepEqual([c.name, c.sub, c.sentence, await can(), c.rows], ['Footage used twice', '1 of 2', 'The same 2.5 s of one clip is in the film twice.', 'Keep one, and use another stretch of the clip for the other.', {}], `${size}: what it is, what can be done, and nothing the pictures say already`);
-      await commands(['rows', 'play', 'goto', 'fine'], 'footage used twice');
+      await commands(['groups', 'play', 'goto', 'fine'], 'footage used twice');
       await p.shot(`${sz}-12-used-twice`);
       await good('footage used twice');
       // Chosen, each place of the second is the film's own picture there, where it has one; asked for once.
@@ -681,10 +695,10 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       { const [a1, b1] = fs1[0].ranges; assert.deepEqual([sent({ asset: a1.asset, in: half(a1.source_out_s - 0.5), out: a1.source_out_s }), sent({ asset: b1.asset, in: b1.source_in_s, out: half(b1.source_in_s + 0.5) })], [1, 1], `${size}: the end of the one, the start of the other`); }
       // It is the ninth check: moving onto it unfolded the rest.
       assert.deepEqual(await p.ev(rowsJs), want, `${size}: past the eighth, every check row, most findings first`);
-      assert.ok(await p.ev("return !document.querySelector('.rv-groups .grp-more:not(.rv-nothing)');"), `${size}: nothing left folded`);
+      assert.ok(await p.ev("return !document.querySelector('.pg-groups .grp-more:not(.rv-nothing)');"), `${size}: nothing left folded`);
       c = await p.ev(chosenJs);
       assert.deepEqual([c.name, c.sentence, await can()], ['Same moment twice', 'These two shots show the same stretch of one clip, one after the other.', 'Keep one of the two, or put another shot between them.']);
-      await commands(['rows', 'play', 'goto', 'fine'], 'the only finding of its check');
+      await commands(['groups', 'play', 'goto', 'fine'], 'the only finding of its check');
       await good('the same moment twice');
       // The camera jump is on a clip no picture can be made of, and its read names no two shots: an empty
       // place, the cameras as facts.
@@ -701,77 +715,77 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       assert.equal((await p.ev(chosenJs)).name, 'Camera jump', `${size}: Down stops at the last check`);
       // Up back across the checks into NOTES.
       for (let k = 0; k < 10; k++) await p.key('up', 120);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'note:answered', `${size}: Up crosses into the notes`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'note:answered', `${size}: Up crosses into the notes`);
       // The agent's answered note, on the part with the longest name, where the film shows an upright
       // clip: who wrote it by role, never its lane; what answered it.
       await picture(m.filmAt(455), 'the answered note');
       c = await p.ev(chosenJs);
       assert.match(c.by, /^Film lead, 1[78] Dec, \d\d:\d\d$/);
       assert.deepEqual(c.rows, { Where: '7:35', Part: 'The ridge walk over the lake', State: 'Answered', Answer: 'v4, by Film lead' });
-      await commands(['rows', 'goto', 'verify', 'reopen'], 'an answered note');
+      await commands(['groups', 'goto', 'verify', 'reopen'], 'an answered note');
       await p.shot(`${sz}-14-note-answered-upright`);
       await good('the answered note');
       await p.key('up', 150);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'note:open');
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'note:open');
 
       // The note actions: each sends exactly one op, and the note moves.
       const first = openNotes[0].id;
       let before = d.acts.length;
       await p.key('a', 600);
       assert.deepEqual(d.acts.slice(before), [{ op: 'note_status', project: 'film', note: first, status: 'answered', verified: false }], `${size}: A sends one note_status`);
-      await p.wait(`return document.querySelector('.rv-groups .grp-row[data-row="note:answered"] .grp-count').textContent === '2'`);
+      await p.wait(`return document.querySelector('.pg-groups .grp-row[data-row="note:answered"] .grp-count').textContent === '2'`);
       assert.deepEqual(await p.ev(rowsJs), [['Open', 1], ['Answered', 2], ['Verified', 0]], `${size}: the note moved to Answered`);
-      await p.ev("document.querySelector('.rv-groups .grp-row[data-row=\"note:answered\"]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"note:answered\"]').click();");
       await pause(150);
       const ans = await p.ev(`return [...document.querySelectorAll('.rv-line')].findIndex((e) => e.querySelector('.rv-text').textContent.startsWith(${JSON.stringify(openNotes[0].text.slice(0, 20))}));`);
       await p.ev(`document.querySelectorAll('.rv-line')[${ans}].click();`);
       await pause(150);
-      await commands(['rows', 'goto', 'verify', 'reopen'], 'his note, answered');
+      await commands(['groups', 'goto', 'verify', 'reopen'], 'his note, answered');
       before = d.acts.length;
       await p.key('v', 600);
       assert.deepEqual(d.acts.slice(before), [{ op: 'note_verify', project: 'film', note: first }], `${size}: V sends one note_verify`);
-      await p.wait(`return document.querySelector('.rv-groups .grp-row[data-row="note:verified"] .grp-count').textContent === '1'`);
-      await p.ev("document.querySelector('.rv-groups .grp-row[data-row=\"note:verified\"]').click();");
+      await p.wait(`return document.querySelector('.pg-groups .grp-row[data-row="note:verified"] .grp-count').textContent === '1'`);
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"note:verified\"]').click();");
       await pause(150);
       await picture(openNotes[0].pin.clip.asset, 'the verified note');
       c = await p.ev(chosenJs);
       assert.equal(c.rows.State, 'Answered, and you checked it');
-      await commands(['rows', 'goto', 'reopen'], 'a verified note');
+      await commands(['groups', 'goto', 'reopen'], 'a verified note');
       await p.shot(`${sz}-15-note-verified`);
       await good('the verified note');
       before = d.acts.length;
       await p.key('o', 600);
       assert.deepEqual(d.acts.slice(before), [{ op: 'note_reopen', project: 'film', note: first }], `${size}: O sends one note_reopen`);
-      await p.wait(`return document.querySelector('.rv-groups .grp-row[data-row="note:open"] .grp-count').textContent === '2'`);
+      await p.wait(`return document.querySelector('.pg-groups .grp-row[data-row="note:open"] .grp-count').textContent === '2'`);
       assert.equal(await p.ev("return document.querySelector('[data-empty=list]')?.textContent;"), 'No verified notes.', `${size}: an empty row says so`);
       assert.ok(await p.ev("return getComputedStyle(document.querySelector('.rv-large')).display === 'none' && !document.querySelector('.rv-words').childElementCount;"), `${size}: nothing chosen, no picture and no words`);
-      await commands(['rows'], 'an empty row');
+      await commands(['groups'], 'an empty row');
       // A key that does not apply sends nothing.
       before = d.acts.length;
       await p.key('o', 300);
       assert.equal(d.acts.length, before, `${size}: nothing sent with no note chosen`);
 
       // Every command in the row does what it says, by click.
-      await p.ev("document.querySelector('.rv-groups .grp-strip[data-section=checks]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=checks]').click();");
       await pause(100);
       // Closed and opened again, the checks are folded again; the row with their count unfolds them.
       assert.equal((await p.ev(rowsJs)).length, 8, `${size}: folded again`);
-      await p.ev("document.querySelector('.rv-groups .grp-more:not(.rv-nothing)').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-more:not(.rv-nothing)').click();");
       await pause(100);
       assert.equal((await p.ev(rowsJs)).length, want.length, `${size}: a click on the row unfolds the rest`);
-      await p.ev("document.querySelector('.rv-groups .grp-row[data-row=\"check:gaps\"]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"check:gaps\"]').click();");
       await pause(150);
       await p.key('right');
       assert.equal((await p.ev(chosenJs)).sub, '2 of 5', `${size}: Right moves to the next finding, though not listed`);
-      await p.ev("document.querySelector('.review .frame-command[data-command=rows]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=groups]').click();");
       await pause(150);
       assert.equal((await p.ev(chosenJs)).name, 'Music cut mid-phrase', `${size}: the Checks command moves to the next row`);
       const n = await p.ev('return window.gotos.length;');
-      await p.ev("document.querySelector('.review .frame-command[data-command=goto]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=goto]').click();");
       assert.equal(await p.ev('return window.gotos.length;'), n + 1, `${size}: Go to calls back`);
-      assert.equal(await p.ev("return [...document.querySelectorAll('.review .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc FILM shown; Escape still closes`);
+      assert.equal(await p.ev("return [...document.querySelectorAll('.page .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc FILM shown; Escape still closes`);
       await p.key('esc', 200);
-      assert.equal(await p.ev("return document.querySelectorAll('.review, [class^=rv-]').length;"), 0, `${size}: Escape closes Review, nothing left`);
+      assert.equal(await p.ev("return document.querySelectorAll('.review-page, [class^=rv-]').length;"), 0, `${size}: Escape closes Review, nothing left`);
       assert.equal(await p.ev('return window.reviewClosed === true;'), true);
       assert.deepEqual(p.errors, [], `${size}: no page errors`);
       assert.deepEqual(d.refused, ['400 /api/board/stills', '400 /api/board/stills'], `${size}: no answer of 400 or more but for the one clip the daemon refused, never asked again`);
@@ -838,11 +852,12 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       servers.push(cs);
       const c1 = await open(chrome, `${cs.url}review-test.html`, { width: w, height: hgt });
       await c1.wait(picJs);
+      await c1.wait("return document.querySelector('.rv-by')?.textContent");
       const inks = "const g = (s) => { const c = getComputedStyle(document.querySelector(s)); return [c.fontSize, c.color]; };";
       assert.match((await c1.ev(chosenJs)).by, /^You, 1[5-8] Dec, \d\d:\d\d, changed since you said this$/, `${size}: his note on a version that changed since`);
       assert.deepEqual(await c1.ev(`${inks} return g('.rv-by');`), ['11px', INKS[2]], `${size}: in the line's own grey`);
       await c1.shot(`${sz}-15b-note-changed-since`);
-      await c1.ev("document.querySelector('.rv-groups .grp-row[data-row=\"note:verified\"]').click();");
+      await c1.ev("document.querySelector('.pg-groups .grp-row[data-row=\"note:verified\"]').click();");
       await pause(200);
       assert.deepEqual((({ State, Answer }) => [State, Answer])((await c1.ev(chosenJs)).rows), ['Answered, and you checked it, changed since you said this', 'Slower crossing, by Film lead'], `${size}: the answer he checked changed since`);
       assert.deepEqual(await c1.ev(`${inks} return g('.rv-rows [data-row=state]');`), ['13px', INKS[0]], `${size}: in ink, as every fact`);
@@ -859,11 +874,11 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
       await q.wait("return document.querySelector('[data-empty=notes]')");
       assert.equal(await q.ev("return document.querySelector('[data-empty=notes]').textContent;"), 'No notes.');
       assert.equal(await q.ev("return document.querySelectorAll('[data-empty=list]').length;"), 0, 'said once');
-      assert.deepEqual(await q.ev("return [...document.querySelectorAll('.rv-top span')].map((x) => x.textContent);"), ['A made-up trip', '']);
+      assert.deepEqual(await q.ev("return [...document.querySelectorAll('.pg-top span')].map((x) => x.textContent);"), ['A made-up trip', '']);
       await q.shot(`${sz}-17-empty-notes`);
-      await q.ev("document.querySelector('.rv-groups .grp-strip[data-section=checks]').click();");
+      await q.ev("document.querySelector('.pg-groups .grp-strip[data-section=checks]').click();");
       await pause(150);
-      assert.equal(await q.ev("return document.querySelector('[data-empty=checks]').textContent;"), 'No checks have run on this film yet.');
+      assert.equal(await q.ev("return document.querySelector('[data-empty=checks]').textContent;"), 'No owner rules have run on this film yet.');
       await q.shot(`${sz}-18-empty-checks`);
       noOverlap(await q.ev(TEXTS), w, hgt, `${size} empty`);
       assert.deepEqual(await q.ev(cmdsJs), [], `${size}: no command on an empty film`);
@@ -880,9 +895,102 @@ test('Review: what the checks found in the cut, the notes, and the film\'s pictu
   }
 });
 
+test('Review opens at the heading the Film page names, and what he presses while it is read stays', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  const d = await serveReview({ ...madeReview(), morning: madeMorning() });
+  try {
+    const holds = [];
+    for (const at of ['notes', 'checks', 'export', 'cut', null]) {
+      const p = await open(chrome, `${d.url}review-test.html${at ? `?at=${at}` : ''}`, { width: 1380, height: 800 });
+      await p.wait("return document.querySelectorAll('.pg-groups .grp-strip').length === 6 && document.querySelector('.rv-line, .rv-tile')");
+      if (at) await p.wait(`return document.querySelector('.pg-groups .grp-strip.open')?.dataset.section === '${at}'`);
+      const heads = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip')].map((e) => e.dataset.section);");
+      // What the Film page is told is there is what stands here, each by the same key.
+      if (!at) holds.push(...await p.ev("const { reviewHolds } = await import('/review.js'); const { createApi } = await import('/api.js'); return (await reviewHolds({ api: createApi(), project: 'film' })).map((x) => x.key);"), heads);
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    }
+    const heads = holds.pop();
+    assert.ok(holds.length > 2 && holds.every((k) => heads.includes(k)), `${holds} in ${heads}`);
+  } finally { await chrome.close(); await d.close(); }
+});
+
+// On a phone one box stands at a time: the findings, over them the one he pressed, and the list in their place.
+test('Review on a phone: the findings, the one he pressed over them, and the list, each as wide as the screen', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  const m = { ...madeReview(), morning: madeMorning() };
+  const d = await serveReview(m);
+  try {
+    const p = await open(chrome, `${d.url}review-test.html`, { width: 390, height: 844 });
+    await p.wait("return document.querySelector('.rv-line .rv-pic[data-still=ready]')");
+    const press = async (sel, settle = 250) => { await p.ev(`document.querySelector(${JSON.stringify(sel)}).click();`); await pause(settle); };
+    // What is in sight and can be pressed, with its place; and the words of the one in hand.
+    const seen = () => p.ev(`${rectJs} const on = (e) => { const r = rect(e); return r.w && r.h && getComputedStyle(e).visibility !== 'hidden'; };
+      return { at: document.querySelector('.pg-at').hidden ? null : document.querySelector('.pg-at').innerText.replace(/\\s*\\n\\s*/g, ' '), press: [...document.querySelectorAll('.review-page button')].filter(on).filter((e) => !e.closest('.pg-top')).map((e) => ({ e: e.className, text: e.innerText, ...rect(e) })),
+        words: on(document.querySelector('.rv-words')) ? rect('.rv-words') : null, large: on(document.querySelector('.rv-large')) ? rect('.rv-large') : null, places: [...document.querySelectorAll('.rv-place')].filter(on).map(rect), said: [...document.querySelectorAll('.pg-commands .frame-label')].filter(on).map((e) => e.textContent), list: on(document.querySelector('.pg-groups')), lines: [...document.querySelectorAll('.rv-line')].filter(on).length };`);
+    const fits = (x, why) => { for (const b of x.press.filter((e) => !/picture-play/.test(e.e))) assert.ok(b.h >= 43.5 && b.x >= 0 && b.x + b.w <= 390.5, `${why}: ${JSON.stringify(b)}`); };
+    let x = await seen();
+    fits(x, 'the open notes');
+    assert.deepEqual([x.at, x.lines, x.words, x.list], ['NOTES Open', COUNTS.openNotes, null, false]);
+    assert.ok(x.press.filter((b) => /rv-line/.test(b.e)).every((b) => b.w >= 370), 'a row as wide as the screen');
+    // A note, over them: its picture, its words under it as wide as the screen, and what can be done.
+    await press('.rv-line');
+    x = await seen();
+    fits(x, 'a note');
+    assert.deepEqual([x.at, x.lines, x.said], ['NOTES', 0, ['Go to', 'Answered', 'Verify']]);
+    assert.ok(x.words.w >= 350 && x.large.w >= 350 && x.words.y >= x.large.y + x.large.h + 20, JSON.stringify(x));
+    await press('[data-command=answered]', 500);
+    assert.deepEqual(d.acts.map((a) => [a.op, a.status]), [['note_status', 'answered']]);
+    // The last one answered, the list is there again, with nothing over it.
+    await press('[data-command=answered]', 500);
+    x = await seen();
+    assert.deepEqual([x.at, x.lines, x.words], ['NOTES Open', 0, null]);
+    // The list, its rows as high as a finger; a kind pressed shows its findings, one of them its places.
+    await press('.pg-at');
+    x = await seen();
+    fits(x, 'the list');
+    assert.ok(x.list && x.at === null);
+    await press('.grp-strip[data-section=checks]');
+    await press('.pg-at');
+    fits(await seen(), 'the checks');
+    await press('.grp-row[data-row="check:duplicate_footage"]', 600);
+    assert.equal((await seen()).at, 'CHECKS Footage used twice');
+    await press('.rv-line', 600);
+    x = await seen();
+    fits(x, 'footage used twice');
+    assert.deepEqual([x.places.length, x.large, x.said], [2, null, ['Go to', 'Fine as it is']]);
+    assert.ok(x.places.every((r) => r.y + r.h <= x.words.y) && x.places[1].x + x.places[1].w <= 390, JSON.stringify(x));
+    // It plays by the sign on its picture, not by a word along the foot; the same where it has one picture.
+    const signs = () => p.ev(`${rectJs} return [...document.querySelectorAll('.review .picture-play')].filter((e) => rect(e).w).map((e) => { const a = rect(e); const b = rect(e.parentNode); return [e.closest('.rv-place, .rv-large').className, e.getAttribute('aria-label'), a.x - b.x, b.y + b.h - a.y - a.h]; });`);
+    assert.deepEqual(await signs(), [['rv-place', null, 8, 8]]);
+    // Back to them, and to the film at one.
+    await press('[data-command=goto]');
+    assert.equal((await p.ev('return window.gotos;')).length, 1);
+    await p.key('esc', 200);
+    assert.deepEqual([(await seen()).at, (await seen()).words], ['CHECKS Footage used twice', null]);
+    await press('.pg-at');
+    await press('.grp-row[data-row="check:join_level_jump"]', 600);
+    await press('.rv-tile', 600);
+    assert.deepEqual((await signs()).map((x) => x.slice(1)), [['Play', 12, 12]]);
+    await p.key('esc', 200);
+    await p.key('esc', 600);
+    assert.equal(await p.ev("return document.querySelector('.review-page') === null && window.reviewClosed;"), true);
+    assert.deepEqual(p.errors, []);
+    // On a low screen the words scroll under the picture, and fade there.
+    const low = await open(chrome, `${d.url}review-test.html`, { width: 390, height: 440 });
+    await low.wait("return document.querySelector('.pg-at')");
+    for (const sel of ['.pg-at', '.grp-strip[data-section=checks]', '.pg-at', '.grp-row[data-row="check:duplicate_footage"]', '.rv-line']) { await low.wait(`return document.querySelector(${JSON.stringify(sel)})`); await low.ev(`document.querySelector(${JSON.stringify(sel)}).click();`); await pause(300); }
+    await low.ev("document.querySelector('.rv-words').scrollTop = 40;");
+    await pause(200);
+    assert.deepEqual(await low.ev("const w = document.querySelector('.rv-words'); return [w.scrollTop > 0, w.hasAttribute('data-scrolled'), getComputedStyle(w).maskImage.startsWith('linear-gradient')];"), [true, true, true]);
+    assert.deepEqual(low.errors, []);
+    assert.deepEqual(chrome.outside, [], 'nothing sent outside this Mac');
+  } finally { await chrome.close(); await d.close(); }
+});
+
 // Space plays a finding's places one after the other; F says it is fine as it is, and brings it back.
 test('Review: the places of a finding play one after the other, and what is fine as it is leaves until it is brought back', { skip, timeout: 300000 }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-review-'));
+  const dir = tmpDir('review');
   const movie = path.join(dir, 'movie.mp4');
   execFileSync('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '2', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', movie]);
   const chrome = await launchChrome();
@@ -895,9 +1003,9 @@ test('Review: the places of a finding play one after the other, and what is fine
   try {
     const p = await open(chrome, `${d.url}review-test.html`, { width: 1380, height: 800 });
     await p.wait("return document.querySelectorAll('.rv-line').length >= 1");
-    const pickCheck = (kind) => p.ev(`if (!document.querySelector('.rv-groups .grp-row[data-row^="check:"]')) document.querySelector('.rv-groups .grp-strip[data-section=checks]').click(); await new Promise((r) => setTimeout(r, 200));
-      document.querySelector('.rv-groups .grp-more:not(.rv-nothing)')?.click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.rv-groups .grp-row[data-row="check:${kind}"]').click();`);
-    const playing = "const v = document.querySelector('.review video'); return { at: document.querySelector('.rv-place.playing')?.dataset.i ?? null, in: v?.closest('.rv-place')?.dataset.i ?? null, paused: v?.paused ?? null, label: document.querySelector('.review .frame-command[data-command=play]').textContent, t: v?.currentTime ?? null };";
+    const pickCheck = (kind) => p.ev(`if (!document.querySelector('.pg-groups .grp-row[data-row^="check:"]')) document.querySelector('.pg-groups .grp-strip[data-section=checks]').click(); await new Promise((r) => setTimeout(r, 200));
+      document.querySelector('.pg-groups .grp-more:not(.rv-nothing)')?.click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.pg-groups .grp-row[data-row="check:${kind}"]').click();`);
+    const playing = "const v = document.querySelector('.review video'); return { at: document.querySelector('.rv-place.playing')?.dataset.i ?? null, in: v?.closest('.rv-place')?.dataset.i ?? null, paused: v?.paused ?? null, label: document.querySelector('.page .frame-command[data-command=play]').textContent, t: v?.currentTime ?? null };";
     const twice = m.continuity.findings.filter((f) => f.check === 'duplicate_footage').sort((a, b) => a.pin.film_s - b.pin.film_s)[0];
 
     await pickCheck('duplicate_footage');
@@ -910,7 +1018,11 @@ test('Review: the places of a finding play one after the other, and what is fine
     await p.key('space', 150);
     const held = await p.ev(playing);
     assert.deepEqual([held.in, held.paused, held.label], ['0', true, 'SpacePlay'], 'Space again holds it where it is');
-    await p.key('space', 0);
+    // The sign on the picture does as Space does, and stands on the one that plays.
+    const sign = () => p.ev("return [...document.querySelectorAll('.rv-place .picture-play')].map((e) => [e.closest('.rv-place').dataset.i, String(e.dataset.sign !== 'Play')]);");
+    assert.deepEqual(await sign(), [['0', 'false']]);
+    await p.ev("document.querySelector('.rv-place .picture-play').click();");
+    assert.deepEqual(await sign(), [['0', 'true']]);
     const second = await p.wait(`const x = await (async () => { ${playing} })(); return x.in === '1' && x.paused === false && x.t > 0 && x;`);
     assert.equal(second.at, '1');
     const after = await p.wait(`const x = await (async () => { ${playing} })(); return x.at === null && x;`);
@@ -926,7 +1038,7 @@ test('Review: the places of a finding play one after the other, and what is fine
     // That one is a clip in eight places: its row says the times, six are pictures, all inside the box, and
     // the other two are said; nothing of it is cut.
     assert.equal(await p.ev("return document.querySelector('.rv-line.chosen .rv-text').dataset.text;"), 'Again at 15:40, 15:50, 16:00, 16:10, 16:20 and in 2 more places');
-    const eight = await p.ev(`${rectJs} return { places: [...document.querySelectorAll('.rv-place')].map(rect), lines: [...document.querySelectorAll('.rv-place-line')].map((e) => [e.textContent, e.scrollWidth <= e.clientWidth]), words: rect('.rv-words'), bar: rect('.review .frame-commands'), rows: Object.fromEntries([...document.querySelectorAll('.rv-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])) };`);
+    const eight = await p.ev(`${rectJs} return { places: [...document.querySelectorAll('.rv-place')].map(rect), lines: [...document.querySelectorAll('.rv-place-line')].map((e) => [e.textContent, e.scrollWidth <= e.clientWidth]), words: rect('.rv-words'), bar: rect('.page .frame-commands'), rows: Object.fromEntries([...document.querySelectorAll('.rv-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])) };`);
     assert.equal(eight.places.length, 6);
     assert.ok(eight.lines.every((x) => x[1]), JSON.stringify(eight.lines));
     assert.match(eight.rows['Also at'], /^16:30 in .+ and 16:40 in .+$/);
@@ -940,17 +1052,17 @@ test('Review: the places of a finding play one after the other, and what is fine
     const was = await headsOf();
     await p.key('f', 0);
     await p.wait("return document.querySelector('.rv-sub')?.textContent === '1 of 1'");
-    await p.wait("return document.querySelector('.rv-groups .grp-strip[data-section=fine]')");
+    await p.wait("return document.querySelector('.pg-groups .grp-strip[data-section=fine]')");
     assert.deepEqual(d.acts.filter((x) => x.op === 'finding_fine'), [{ op: 'finding_fine', project: 'film', check: 'duplicate_footage', mark: twice.mark }]);
     const now = await headsOf();
     assert.equal(now['Fine as it is'], '1');
     assert.equal(Number(now.Checks), Number(was.Checks) - 1);
-    await p.ev("document.querySelector('.rv-groups .grp-strip[data-section=fine]').click();");
-    await p.wait("const r = document.querySelector('.rv-groups .grp-row[data-row=\"fine:duplicate_footage\"]'); r?.click(); return r;");
-    await p.wait("return document.querySelector('.review .frame-command[data-command=fine]')?.textContent === 'FBring back'");
+    await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=fine]').click();");
+    await p.wait("const r = document.querySelector('.pg-groups .grp-row[data-row=\"fine:duplicate_footage\"]'); r?.click(); return r;");
+    await p.wait("return document.querySelector('.page .frame-command[data-command=fine]')?.textContent === 'FBring back'");
     assert.equal((await p.ev(chosenJs)).name, 'Footage used twice');
     await p.key('f', 0);
-    await p.wait("return !document.querySelector('.rv-groups .grp-strip[data-section=fine]')");
+    await p.wait("return !document.querySelector('.pg-groups .grp-strip[data-section=fine]')");
     assert.deepEqual(await headsOf(), was, 'brought back, all stands as it stood');
     assert.equal(d.acts.at(-1).fine, false);
     // Refused: it is there again, with the daemon's own line.
@@ -958,7 +1070,7 @@ test('Review: the places of a finding play one after the other, and what is fine
     await pickCheck('duplicate_footage');
     await p.wait("return document.querySelectorAll('.rv-place').length === 2");
     await p.key('f', 0);
-    await p.wait("return /^Nothing was changed\\./.test(document.querySelector('.review').innerText.match(/Nothing was changed[^\\n]*/)?.[0] ?? '') && document.querySelector('.rv-sub')?.textContent === '1 of 2'");
+    await p.wait("return /^Nothing was changed\\./.test(document.querySelector('.review-page').innerText.match(/Nothing was changed[^\\n]*/)?.[0] ?? '') && document.querySelector('.rv-sub')?.textContent === '1 of 2'");
     assert.deepEqual(await headsOf(), was);
     assert.deepEqual(p.errors.filter((x) => !/409/.test(x)), []);
     assert.deepEqual(chrome.outside, [], 'nothing sent outside this Mac');
@@ -981,7 +1093,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       const d = await serveReview(m);
       servers.push(d);
       const p = await open(chrome, `${d.url}review-test.html`, { width: w, height: hgt });
-      await p.wait("return document.querySelectorAll('.rv-groups .grp-strip').length === 6 && document.querySelector('.rv-line')");
+      await p.wait("return document.querySelectorAll('.pg-groups .grp-strip').length === 6 && document.querySelector('.rv-line')");
       const columns = [];
       // Every state: nothing overlaps or is cut, at most eight facts and four commands plus Esc, no
       // more than ten lines alike standing together in a column, and the word advisory nowhere.
@@ -992,8 +1104,8 @@ test("Review: what the reads about the cut and the footage found, each under its
         assert.ok((await p.ev("return document.querySelectorAll('.rv-rows dd').length;")) <= 8, `${size}: at most eight facts (${why})`);
         const cmds = await p.ev(cmdsJs);
         assert.ok(cmds.length <= 4 && !cmds.includes('back'), `${size}: at most four commands, no Esc FILM (${why}: ${cmds})`);
-        assert.ok(!/advisory/i.test(await p.ev("return document.querySelector('.review').textContent;")), `${size}: nothing says advisory (${why})`);
-        assert.doesNotMatch(await p.ev("return document.querySelector('.review').textContent;"), /\bnull\b|\bundefined\b|NaN/, `${size}: no empty value said as a word (${why})`);
+        assert.ok(!/advisory/i.test(await p.ev("return document.querySelector('.review-page').textContent;")), `${size}: nothing says advisory (${why})`);
+        assert.doesNotMatch(await p.ev("return document.querySelector('.review-page').textContent;"), /\bnull\b|\bundefined\b|NaN/, `${size}: no empty value said as a word (${why})`);
         const edge = await p.ev(`${rectJs} return [rect('.rv-list').x, Math.round(innerWidth / 2) + 20];`);
         const per = { left: 0, middle: 0, right: 0 };
         for (const r of await p.ev(RUNS)) {
@@ -1009,8 +1121,8 @@ test("Review: what the reads about the cut and the footage found, each under its
       const tilesGood = (tl, why) => tilesAre(tl, w, size, why);
       const tilesReady = () => tilesIn(p, size);
       // Nothing on the screen says row or table.
-      const noRowWords = async (why) => assert.doesNotMatch(await p.ev("return document.querySelector('.review').innerText;"), /\brows?\b|\btable\b/i, `${size}: no row or table on the screen (${why})`);
-      const pick = async (row) => { await p.ev(`document.querySelector('.rv-groups .grp-row[data-row="${row}"]').click();`); await pause(200); };
+      const noRowWords = async (why) => assert.doesNotMatch(await p.ev("return document.querySelector('.review-page').innerText;"), /\brows?\b|\btable\b/i, `${size}: no row or table on the screen (${why})`);
+      const pick = async (row) => { await p.ev(`document.querySelector('.pg-groups .grp-row[data-row="${row}"]').click();`); await pause(200); };
       // The rows once every one in view has its small picture, or has none.
       const rowsReadyM = async () => {
         let v = null;
@@ -1021,7 +1133,7 @@ test("Review: what the reads about the cut and the footage found, each under its
         }
         throw new Error(`${size}: the rows' pictures did not load`);
       };
-      const head = async (g) => { await p.ev(`document.querySelector('.rv-groups .grp-strip[data-section=${g}]').click();`); await pause(150); };
+      const head = async (g) => { await p.ev(`document.querySelector('.pg-groups .grp-strip[data-section=${g}]').click();`); await pause(150); };
       const parts = () => p.ev("return [...document.querySelectorAll('.rv-part')].map((e) => e.textContent);");
       const partAt = (t0) => PARTS.find((x) => t0 >= x.from && t0 < x.to) ?? PARTS.at(-1);
       // The exact picture of a time in the film: the clip of the shot that holds it, as far into
@@ -1076,7 +1188,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       assert.ok(tl.grid, `${size}: black frames as pictures`);
       assert.deepEqual(tl.tiles.map((x) => x.at), blacks.map((x) => time(x.at_s)), `${size}: in film order, the time in the film under each`);
       assert.deepEqual(await parts(), [], `${size}: no part's name over pictures`);
-      assert.deepEqual(await p.ev(cmdsJs), ['rows', 'lines', 'play', 'goto']);
+      assert.deepEqual(await p.ev(cmdsJs), ['groups', 'lines', 'play', 'goto']);
       await exactly(blacks[lasting].at_s, 'export, black frames');
       tl = await tilesReady();
       assert.deepEqual(tl.tiles.map((x) => x.pic.file), blacks.map((x) => fileOf(shotAt(x.at_s).clip)), `${size}: each picture of the clip of its own shot`);
@@ -1129,7 +1241,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       await p.key('enter');
       assert.deepEqual((await p.ev('return window.gotos;')).at(-1), { part: { id: partAt(fades[0].at_s).id, name: partAt(fades[0].at_s).name }, film_s: fades[0].at_s }, `${size}: Return gives the finding's place and part`);
       await p.key('up', 200);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'check:camera_clash', `${size}: Up from the first export row goes to the last check`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'check:camera_clash', `${size}: Up from the first export row goes to the last check`);
 
       // TASTE: a row a rule with its count from the read, the most first.
       const taste = m.morning.taste.warnings;
@@ -1152,7 +1264,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       assert.deepEqual(tl.tiles.slice(0, 8).map((x) => x.at), holds.slice(0, 8).map((x) => time(x.at_s)), `${size}: the time in the film under each, in film order`);
       assert.deepEqual(await parts(), [], `${size}: no part's name over pictures`);
       assert.ok(!(await p.ev("return document.querySelector('.rv-list').innerText;")).includes('without a clear payoff'), `${size}: the sentence is not in the middle`);
-      assert.deepEqual(await p.ev(cmdsJs), ['rows', 'lines', 'play', 'goto'], `${size}: a warning's commands`);
+      assert.deepEqual(await p.ev(cmdsJs), ['groups', 'lines', 'play', 'goto'], `${size}: a warning's commands`);
       await exactly(holds[0].at_s, 'taste, a long hold');
       await tilesReady();
       await good('taste, long holds as pictures');
@@ -1207,14 +1319,14 @@ test("Review: what the reads about the cut and the footage found, each under its
       assert.equal(c.sentence, '2 recurring group members do not appear yet in this cut.');
       tl = await p.ev(TILES);
       assert.deepEqual([tl.grid, tl.tiles.map((x) => x.at)], [true, ['0:00']], `${size}: one warning, one picture`);
-      assert.deepEqual(await p.ev(cmdsJs), ['rows', 'play', 'goto'], `${size}: the only warning of its rule`);
+      assert.deepEqual(await p.ev(cmdsJs), ['groups', 'play', 'goto'], `${size}: the only warning of its rule`);
       await good('taste, not introduced yet');
       // Up and Down cross from CHECKS into TASTE and back, as between NOTES and CHECKS.
       await pick('taste:long_hold_no_payoff');
       await p.key('up', 200);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'export:silent_stretch', `${size}: Up from the first taste rule goes to the last export row`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'export:silent_stretch', `${size}: Up from the first taste rule goes to the last export row`);
       await p.key('down', 200);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'taste:long_hold_no_payoff', `${size}: Down comes back into TASTE`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'taste:long_hold_no_payoff', `${size}: Down comes back into TASTE`);
       await good('taste, back from the checks');
       // A cut off the beat among the checks names the clips it joins and no time inside them:
       // with the shots read its picture is the shot the cut goes to, where that shot starts.
@@ -1234,17 +1346,20 @@ test("Review: what the reads about the cut and the footage found, each under its
       const flagReads = () => d.reads.filter((x) => x.startsWith('flags') && x !== 'flags?limit=1');
       await head('flags');
       assert.deepEqual(await p.ev(rowsJs), [['Strangers', 260], ['Food', 120], ['Readable signs', 60], ['Number plates', 14], ['Private talk', 6]], `${size}: the kinds of flag, each with the read's count`);
-      assert.deepEqual(flagReads(), [], `${size}: no stretch read before a kind is chosen`);
-      assert.ok(!d.reads.some((x) => x.startsWith('media')), `${size}: no clip read before a kind is chosen`);
+      // The heading pressed shows its first kind, and only that one is read, with the clips of its stretches.
+      assert.deepEqual(flagReads(), ['flags?kind=strangers&limit=200'], `${size}: the first kind's first page, and no other`);
+      const clipReads = () => d.reads.filter((x) => x.startsWith('media'));
+      for (let k = 0; k < 100 && !clipReads().length; k++) await pause(100);
+      await pause(200);
+      const others = clipReads().length;
       await pick('flags:number_plate');
       await p.wait("return document.querySelectorAll('.rv-tile').length > 3 && document.querySelector('.rv-rows dd[data-row=stretch]')");
       const plates = flags.filter((x) => x.kind === 'number_plate');
-      assert.deepEqual(flagReads(), ['flags?kind=number_plate&limit=200'], `${size}: the chosen kind's first page`);
-      for (let k = 0; k < 100 && !d.reads.some((x) => x.startsWith('media')); k++) await pause(100);
-      await pause(200);
-      const asked = d.reads.filter((x) => x.startsWith('media'));
-      assert.deepEqual(asked.map((x) => x.split('ids=')[0]), ['media?kind=video&'], `${size}: the clips read once`);
-      assert.deepEqual(asked[0].split('ids=')[1].split(',').sort(), [...new Set(plates.map((x) => x.asset))].sort(), `${size}: only the clips of the stretches shown`);
+      assert.deepEqual(flagReads().slice(1), ['flags?kind=number_plate&limit=200'], `${size}: the chosen kind's first page`);
+      await pause(400);
+      const idsOf = (list) => list.flatMap((x) => x.split('ids=')[1].split(','));
+      const [before, asked] = [idsOf(clipReads().slice(0, others)), idsOf(clipReads().slice(others))];
+      assert.deepEqual(asked.sort(), [...new Set(plates.map((x) => x.asset))].filter((x) => !before.includes(x)).sort(), `${size}: only the clips of the stretches shown, each read once`);
       c = await p.ev(chosenJs);
       assert.equal(c.name, 'Number plates');
       assert.equal(c.sub, '1 of 14');
@@ -1256,11 +1371,11 @@ test("Review: what the reads about the cut and the footage found, each under its
       assert.ok(tl.grid, `${size}: flags as pictures`);
       assert.deepEqual(tl.tiles.map((x) => x.at), plates.slice(0, tl.tiles.length).map((x) => clock(x.in_s, x.out_s)), `${size}: under each picture its stretch, in the read's order`);
       assert.deepEqual(await parts(), [], `${size}: no part's name over the footage`);
-      assert.doesNotMatch(await p.ev("return document.querySelector('.review').innerText;"), /number plate visible|detected|group person key|in frame/i, `${size}: no reason of the read on the screen`);
-      assert.deepEqual(await p.ev(cmdsJs), ['rows', 'lines', 'play'], `${size}: a stretch of the footage has no place in the film to go to`);
+      assert.doesNotMatch(await p.ev("return document.querySelector('.review-page').innerText;"), /number plate visible|detected|group person key|in frame/i, `${size}: no reason of the read on the screen`);
+      assert.deepEqual(await p.ev(cmdsJs), ['groups', 'lines', 'play'], `${size}: a stretch of the footage has no place in the film to go to`);
       let pic = await p.wait(picJs);
       assert.equal(pic.file, fileOf(plates[0].asset), `${size}: the clip's own picture`);
-      assert.deepEqual(d.stillAsks.filter((x) => x.asset === plates[0].asset)[0], { asset: plates[0].asset, in: plates[0].in_s, out: plates[0].in_s + 0.5 }, `${size}: the clip's still where the stretch starts`);
+      assert.equal(sentTo({ asset: plates[0].asset, in: plates[0].in_s, out: plates[0].in_s + 0.5 }), 1, `${size}: the clip's still where the stretch starts`);
       tl = await tilesReady();
       assert.deepEqual(tl.tiles.filter((x) => x.inView).map((x) => x.pic.file), plates.slice(0, tl.tiles.filter((x) => x.inView).length).map((x) => fileOf(x.asset)), `${size}: each picture its own clip's`);
       await good('flags, number plates, a clip with no label');
@@ -1282,21 +1397,19 @@ test("Review: what the reads about the cut and the footage found, each under its
       // last row in hand comes into view.
       await pick('flags:strangers');
       await p.wait("return document.querySelectorAll('.rv-tile').length > 3");
-      assert.deepEqual(flagReads().slice(1), ['flags?kind=strangers&limit=200']);
+      assert.equal(flagReads().length, 2, `${size}: what was read of it stands`);
       assert.equal((await p.ev(chosenJs)).sub, '1 of 260', `${size}: which of all the read counts, not of those in hand`);
       tl = await p.ev(TILES);
-      const tm = tileMeasures(tl.box.w);
-      const fullOf = (n) => 8 + Math.ceil(n / tm.cols) * tm.rowH + 32 - 12;
-      assert.equal(tl.full, fullOf(200), `${size}: 200 pictures in hand`);
+      roomFor(tl, 200, `${size}: 200 pictures in hand`);
       await pause(400);
       const strangers = flags.filter((x) => x.kind === 'strangers');
       const inView = tl.tiles.filter((x) => x.inView).length;
       const sentOf = strangers.filter((x) => sentTo({ asset: x.asset, in: x.in_s, out: x.in_s + 0.5 })).length;
-      assert.ok(inView <= tm.cols * (Math.ceil(tl.h / tm.rowH) + 1) && sentOf >= 1 && sentOf <= inView, `${size}: stills only for the pictures in view (${sentOf} asked, ${inView} in view)`);
+      assert.ok(inView <= mostIn(tl) && sentOf >= 1 && sentOf <= mostIn(tl), `${size}: stills only for the pictures in view (${sentOf} asked, ${inView} in view)`);
       await p.ev("document.querySelector('.rv-list').scrollTop = 1e6;");
-      await p.wait(`return document.querySelector('.rv-list').scrollHeight > ${fullOf(200) + 100}`);
-      assert.deepEqual(flagReads().slice(1), ['flags?kind=strangers&limit=200', 'flags?kind=strangers&limit=400'], `${size}: the next page when the end comes into view`);
-      assert.equal((await p.ev(TILES)).full, fullOf(260), `${size}: all 260 in hand`);
+      await p.wait(`return document.querySelector('.rv-list').scrollHeight > ${tl.full + 400}`);
+      assert.deepEqual(flagReads().slice(2), ['flags?kind=strangers&limit=400'], `${size}: the next page when the end comes into view`);
+      roomFor(await p.ev(TILES), 260, `${size}: all 260 in hand`);
       await p.ev("document.querySelector('.rv-list').scrollTop = 1e6;");
       await pause(400);
       assert.equal(flagReads().length, 3, `${size}: no read past the last page`);
@@ -1307,7 +1420,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       await p.ev("document.querySelector('.rv-list').scrollTop = 0;");
       await pause(200);
       await p.key('up', 250);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'taste:missing_group_introduction', `${size}: Up from the first kind of flag goes to the last taste rule`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'taste:missing_group_introduction', `${size}: Up from the first kind of flag goes to the last taste rule`);
 
       // FINAL CUT: Final Cut stored what the cut holds, and the edit table
       // has one fault. A row only for the list that holds something.
@@ -1326,13 +1439,13 @@ test("Review: what the reads about the cut and the footage found, each under its
       assert.deepEqual([seen.rows[0].at, seen.rows[0].text], [time(s45.film_in_s), c.sentence]);
       assert.deepEqual(await parts(), [partAt(s45.film_in_s).name]);
       await exactly(s45.film_in_s, 'final cut, the fault on row 45', s45);
-      assert.deepEqual(await p.ev(cmdsJs), ['rows', 'play', 'goto']);
+      assert.deepEqual(await p.ev(cmdsJs), ['groups', 'play', 'goto']);
       await p.key('enter');
       assert.deepEqual((await p.ev('return window.gotos;')).at(-1), { part: { id: partAt(s45.film_in_s).id, name: partAt(s45.film_in_s).name }, film_s: s45.film_in_s }, `${size}: Return goes to the part of its shot`);
       await good('final cut, the one fault');
       await p.shot(`${sz}-24-final-cut-fault`);
       await p.key('up', 250);
-      assert.equal(await p.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'flags:private_talk', `${size}: Up from Final Cut goes to the last kind of flag`);
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'flags:private_talk', `${size}: Up from Final Cut goes to the last kind of flag`);
 
       assert.deepEqual(d.refused.filter((x) => !x.endsWith('/api/board/stills')), [], `${size}: no read refused`);
       assert.deepEqual(d.refusedStills, [], `${size}: no still the daemon would refuse`);
@@ -1345,8 +1458,8 @@ test("Review: what the reads about the cut and the footage found, each under its
       const dd = await serveReview({ ...madeReview(), morning: madeMorning({ cut: 'differs' }) });
       servers.push(dd);
       const q = await open(chrome, `${dd.url}review-test.html`, { width: w, height: hgt });
-      await q.wait("return document.querySelector('.rv-groups .grp-strip[data-section=cut] .grp-count')?.textContent === '10' && document.querySelector('.rv-line')");
-      await q.ev("document.querySelector('.rv-groups .grp-strip[data-section=cut]').click();");
+      await q.wait("return document.querySelector('.pg-groups .grp-strip[data-section=cut] .grp-count')?.textContent === '10' && document.querySelector('.rv-line')");
+      await q.ev("document.querySelector('.pg-groups .grp-strip[data-section=cut]').click();");
       await pause(150);
       assert.deepEqual(await q.ev(rowsJs), [['Frame drifts', 3], ['Level mismatches', 2], ['Cut list faults', 2], ['Missing in Final Cut', 1], ['Extra in Final Cut', 1], ['Speed mismatches', 1]], `${size}: Final Cut's rows, the most first`);
       // Pressed on a slow Mac, before the checks and the notes are read: it stays open when they come.
@@ -1354,9 +1467,9 @@ test("Review: what the reads about the cut and the footage found, each under its
       const ds = await serveReview({ ...madeReview(), morning: madeMorning({ cut: 'differs' }), held: new Promise((r) => { come = r; }) });
       servers.push(ds);
       const s = await open(chrome, `${ds.url}review-test.html`, { width: w, height: hgt });
-      await s.wait("return document.querySelector('.rv-groups .grp-strip[data-section=cut] .grp-count')?.textContent === '10'");
+      await s.wait("return document.querySelector('.pg-groups .grp-strip[data-section=cut] .grp-count')?.textContent === '10'");
       assert.equal(await s.ev("return document.querySelectorAll('.rv-line').length;"), 0, `${size}: the notes are not read yet`);
-      await s.ev("document.querySelector('.rv-groups .grp-strip[data-section=cut]').click();");
+      await s.ev("document.querySelector('.pg-groups .grp-strip[data-section=cut]').click();");
       come();
       await s.wait("return document.querySelector('.rv-line')");
       assert.deepEqual((await s.ev(rowsJs)).map((x) => x[0]), ['Frame drifts', 'Level mismatches', 'Cut list faults', 'Missing in Final Cut', 'Extra in Final Cut', 'Speed mismatches'], `${size}: what he opened stays open when the rest is read`);
@@ -1364,7 +1477,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       await s.close();
       const told = {};
       for (const kind of ['frame_drifts', 'level_mismatches', 'faults', 'missing_in_fcp', 'speed_mismatches', 'extra_in_fcp']) {
-        await q.ev(`document.querySelector('.rv-groups .grp-row[data-row="cut:${kind}"]').click();`);
+        await q.ev(`document.querySelector('.pg-groups .grp-row[data-row="cut:${kind}"]').click();`);
         await pause(200);
         const x = await q.ev(chosenJs);
         const texts = (await q.ev(SEEN)).rows.map((r) => r.text);
@@ -1382,18 +1495,18 @@ test("Review: what the reads about the cut and the footage found, each under its
       // up, nowhere to go to.
       assert.deepEqual(told.extra_in_fcp, { texts: ['Shot 151 is in Final Cut and not in the cut.'], rows: {}, where: null });
       assert.ok(await q.wait(noPicJs), `${size}: no picture for what is no shot of the cut`);
-      assert.deepEqual(await q.ev(cmdsJs), ['rows']);
+      assert.deepEqual(await q.ev(cmdsJs), ['groups']);
       assert.deepEqual(dd.stillAsks.filter((x) => x.asset === shots[149].clip), [{ asset: shots[149].clip, in: shots[149].source_in_s, out: half(shots[149].source_in_s + 0.5) }], `${size}: the missing shot's own clip where the shot starts`);
       // The fault on a piece that is no shot: its time says where, from the cut list itself.
-      await q.ev("document.querySelector('.rv-groups .grp-row[data-row=\"cut:faults\"]').click();");
+      await q.ev("document.querySelector('.pg-groups .grp-row[data-row=\"cut:faults\"]').click();");
       await pause(200);
       await q.key('right');
       const g1 = await q.ev(chosenJs);
       assert.deepEqual([g1.sentence, g1.rows.Where, g1.rows.Part], ['The piece here overlaps the piece before it.', '8:20', 'The ridge walk over the lake'], `${size}: a fault on no shot, placed by its own time`);
-      assert.doesNotMatch(await q.ev("return document.querySelector('.review').innerText;"), /\brows?\b|\btable\b/i, `${size}: no row or table on the screen (final cut differs)`);
+      assert.doesNotMatch(await q.ev("return document.querySelector('.review-page').innerText;"), /\brows?\b|\btable\b/i, `${size}: no row or table on the screen (final cut differs)`);
       await keepsLines(q, `${size}: final cut rows`);
       await q.shot(`${sz}-25b-final-cut-fault-on-no-shot`);
-      await q.ev("document.querySelector('.rv-groups .grp-row[data-row=\"cut:frame_drifts\"]').click();");
+      await q.ev("document.querySelector('.pg-groups .grp-row[data-row=\"cut:frame_drifts\"]').click();");
       await pause(250);
       await q.shot(`${sz}-25-final-cut-differs`);
       assert.deepEqual(q.errors, []);
@@ -1404,21 +1517,21 @@ test("Review: what the reads about the cut and the footage found, each under its
       const dm = await serveReview({ ...madeReview(), morning: madeMorning({ cut: 'matches' }) });
       servers.push(dm);
       const u = await open(chrome, `${dm.url}review-test.html`, { width: w, height: hgt });
-      await u.wait("return document.querySelector('.rv-groups .grp-strip[data-section=cut]') && document.querySelector('.rv-line')");
+      await u.wait("return document.querySelector('.pg-groups .grp-strip[data-section=cut]') && document.querySelector('.rv-line')");
       assert.deepEqual((await u.ev(headsJs)).at(-1), ['Final Cut', 'Matches'], `${size}: Final Cut matches`);
-      assert.deepEqual(await u.ev("const c = document.querySelector('.rv-groups .grp-strip[data-section=cut] .grp-count'); const s = getComputedStyle(c); return [s.fontSize, s.color, s.textTransform];"), ['11px', INKS[2], 'none'], `${size}: said as a count is: label size, grey, not in capitals`);
-      await u.ev("document.querySelector('.rv-groups .grp-strip[data-section=cut]').click();");
+      assert.deepEqual(await u.ev("const c = document.querySelector('.pg-groups .grp-strip[data-section=cut] .grp-count'); const s = getComputedStyle(c); return [s.fontSize, s.color, s.textTransform];"), ['11px', INKS[2], 'none'], `${size}: said as a count is: label size, grey, not in capitals`);
+      await u.ev("document.querySelector('.pg-groups .grp-strip[data-section=cut]').click();");
       await pause(150);
       assert.deepEqual((await u.ev(rowsJs)).filter((x) => /Final Cut|drift|mismatch|fault/i.test(x[0])), [], `${size}: no row under it`);
       noOverlap(await u.ev(TEXTS), w, hgt, `${size} final cut matches`);
       assert.deepEqual(await u.ev(UNCUT), [], `${size}: nothing cut (final cut matches)`);
       await u.shot(`${sz}-26-final-cut-matches`);
-      await u.ev("document.querySelector('.rv-groups .grp-strip[data-section=flags]').click();");
+      await u.ev("document.querySelector('.pg-groups .grp-strip[data-section=flags]').click();");
       await pause(150);
-      await u.ev("document.querySelector('.rv-groups .grp-row[data-row=\"flags:private_talk\"]').click();");
+      await u.ev("document.querySelector('.pg-groups .grp-row[data-row=\"flags:private_talk\"]').click();");
       await pause(250);
       await u.key('down', 250);
-      assert.equal(await u.ev("return document.querySelector('.rv-groups .grp-row.chosen-band')?.dataset.row;"), 'flags:private_talk', `${size}: Down stops at the last row: a heading with no row is not moved onto`);
+      assert.equal(await u.ev("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row;"), 'flags:private_talk', `${size}: Down stops at the last row: a heading with no row is not moved onto`);
       assert.deepEqual(u.errors, []);
       await u.close();
 
@@ -1426,7 +1539,7 @@ test("Review: what the reads about the cut and the footage found, each under its
       const dt = await serveReview({ ...madeReview(), morning: madeMorning({ cut: 'table' }) });
       servers.push(dt);
       const v = await open(chrome, `${dt.url}review-test.html`, { width: w, height: hgt });
-      await v.wait("return document.querySelector('.rv-groups .grp-strip[data-section=flags]') && document.querySelector('.rv-groups .grp-strip[data-section=taste]') && document.querySelector('.rv-groups .grp-strip[data-section=export]') && document.querySelector('.rv-line')");
+      await v.wait("return document.querySelector('.pg-groups .grp-strip[data-section=flags]') && document.querySelector('.pg-groups .grp-strip[data-section=taste]') && document.querySelector('.pg-groups .grp-strip[data-section=export]') && document.querySelector('.rv-line')");
       await pause(400);
       assert.deepEqual(dt.missing, ['/api/board/readback']);
       assert.ok(dt.reads.includes('edit-table'));

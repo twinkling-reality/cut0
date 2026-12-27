@@ -7,8 +7,7 @@
 .once .once-more { margin-top: var(--row); }
 .once .once-fault { margin-top: var(--row); color: var(--fault); }
 .once-acts { display: flex; flex-wrap: wrap; gap: var(--row); margin-top: 14px; }
-.once-acts button { box-sizing: border-box; min-height: 32px; padding: 7px 14px; border: 0; border-radius: 10px; background: var(--button); font: inherit; font-weight: 500; letter-spacing: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-.once-acts button.quiet { background: none; color: var(--ink-3); }
+.once-acts button { box-sizing: border-box; min-height: 32px; padding: 7px 16px; border: 0; border-radius: 16px; background: var(--button); font: inherit; font-weight: 500; letter-spacing: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .once-acts button:is(:hover, :focus-visible) { background: var(--hair); color: var(--ink); }
 .once-acts button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .once.busy .once-acts button { pointer-events: none; color: var(--ink-3); }

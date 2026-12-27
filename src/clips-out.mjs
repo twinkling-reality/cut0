@@ -40,6 +40,7 @@ export const KEEPS_ALL = Object.freeze({
   events: 'the log: what happened stays written',
   clips_out: 'says which clips are out',
   search: 'the words of the clips: a word search asks STAYS itself',
+  search_private: 'the same',
   moment_search: 'the words of the clips: a word search asks STAYS itself',
   owner_words: 'what he said stays said, also of a clip that is out',
   level_records: 'his rules, arcs and references reach other films too; a setup and its payoff ask STAYS where they are listed',

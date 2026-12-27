@@ -8,7 +8,7 @@ import { lengthNamed } from '../question-media.mjs';
 import { rangeOf } from '../preview-plan.mjs';
 import {
   LINK_RELATIONS, PRACTICE_STATES, FADES,
-  sha, json, SLUG, REF, ISO, check, timeOn,
+  sha, json, SLUG, check, timeOn,
 } from './schema.mjs';
 import { hears, hearsMaker } from '../own-film.mjs';
 import { createPrecedentStore } from './precedents.mjs';
@@ -627,8 +627,6 @@ export function graphStore(ctx) {
       .map((r) => ({ event: r.event, time: r.time, choice: r.choice, options: JSON.parse(r.options), branches: JSON.parse(r.branches) })),
     getConcept: (id) => conceptOut(conceptRow(id)),
     listConcepts: () => conceptRows().map(conceptOut),
-    conceptDigest: (id) => conceptRow(id)?.digest ?? null,
-    linksFrom: (uri) => all('SELECT * FROM concept_links WHERE from_uri = ? AND retracted_by IS NULL ORDER BY event', uri).map(linkOut),
     getStep: (id) => stepOut(get('SELECT * FROM steps WHERE id = ?', id)),
     listSteps({ project, decision, branch } = {}) {
       return all(`SELECT * FROM steps WHERE project = ? ${decision ? 'AND decision = ?' : ''} ${branch ? 'AND branch = ?' : ''} ORDER BY event`, project, ...(decision ? [decision] : []), ...(branch ? [branch] : [])).map(stepOut);
@@ -662,10 +660,6 @@ export function graphStore(ctx) {
         return { id: c.id, label: c.prefLabel, aliases: c.altLabel, ...(c.feels_like?.length ? { feels_like: c.feels_like.map((f) => f.word) } : {}) };
       });
       return { feeling_words: [...feeling].sort(), topics: [...topics].sort(), concepts };
-    },
-    graphCounts(project) {
-      const n = (t) => get(`SELECT count(*) AS n FROM ${t} WHERE project = ?`, project).n;
-      return { decisions: n('decisions'), precedents: n('precedents'), branches: n('branches'), steps: n('steps'), actions: n('actions'), guides: n('guides') };
     },
   };
 }

@@ -87,5 +87,4 @@ the key folder and the log stay. An agent file that cut0 did not write is left a
 The agent file holds paths and options only. A key in your shell's environment is not copied into
 it, and `install` names the ones it left out:
 
-- The Fireworks key goes in `fireworks.key` in the key folder ([Runs](../reference/runs.md#route)).
 - Runs on Anthropic use Claude Code's own sign-in, not an `ANTHROPIC_API_KEY` from your shell.

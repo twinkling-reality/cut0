@@ -7,9 +7,11 @@
 // missing is said instead. A list of something else is nothing to cut0.
 //
 // What is seen: where a picture lies over another on an upper lane, the shot below is split around it. A title
-// is a title of the version, and the sound of a clip tells where the shot's own sound starts and ends. Seconds
+// is a title of the version, and the sound of a clip tells where the shot's own sound starts and ends; where a list
+// says how loud its pictures are, their own sound plays with them, or is off. Seconds
 // and frames are told apart by what the header says, by their shape, or by the one table's own numbers: the
 // rate of the film is worked out from seconds in the clip against frames in the film, never assumed.
+import { EDIT_TABLE_COLUMNS } from '../edit-table-parse.mjs';
 import { cellsOf, columnsOf, namesMedia, namesSound, timeOf } from './table-words.mjs';
 import { transitionOf } from './extras.mjs';
 import { isForm } from '../says-why.mjs';
@@ -64,12 +66,28 @@ function wholeNumbers(ends) {
 
 // ---------- the rows ----------
 
+// How loud a row is: { off } where nobody hears it, else { up, down }, the frames its loudness takes to come up and to
+// go down by its keys, which count from the start of the list as from, where the row begins, does. Null for a cell that is
+// no loudness.
+const OFF_DB = -45; const EASED_DB = 12; const NEARLY_DB = 6;
+function levelOf(cell, keys, from) {
+  const base = /^\s*(?:mute|muted|off|none)\s*$/i.test(cell) ? -Infinity : cell === '' ? 0 : numberOf(cell.replace(/\s*dB\s*$/i, ''));
+  if (base === null) return null;
+  const list = String(keys ?? '').split(';').map((k) => /^\s*(\d+(?:\.\d+)?)\s*:\s*(-?\d+(?:\.\d+)?)\s*$/.exec(k)).filter(Boolean).map((m) => [Math.max(0, Number(m[1]) - from), base + Number(m[2])]);
+  const top = list.length ? Math.max(...list.map((k) => k[1])) : base;
+  if (top <= OFF_DB) return { off: true };
+  const loud = list.filter((k) => k[1] >= top - NEARLY_DB);
+  return { up: list.length && top - list[0][1] >= EASED_DB ? loud[0][0] : 0, down: list.length && top - list.at(-1)[1] >= EASED_DB ? { from: loud.at(-1)[0] } : 0 };
+}
+
 // A table's cells as rows: { kind, lane, media, names, from, to, at, till, speed, ... } with times as they are
 // written; how they are counted is worked out over all of them at once.
 function rowsOf(table, cols) {
   const at = (r, i) => (i === undefined ? '' : r[i] ?? '');
   const o = cols.other;
   const known = o.kind !== undefined && table.rows.some((r) => kindOf(r[o.kind]) === 'pic');
+  // cut0's own table counts its fades in whole frames, though its header does not say so.
+  const inFrames = o.level !== undefined && o.keys !== undefined;
   return table.rows.map((r) => {
     const names = cols.clip.map((i) => words(r[i], 500)).filter(Boolean);
     const track = /^\s*([va])\D*(\d+)\s*$/i.exec(at(r, o.lane));
@@ -80,15 +98,17 @@ function rowsOf(table, cols) {
       ...cells, kind, names, lane: track ? Number(track[2]) : numberOf(at(r, o.lane)) ?? 0,
       from: time(cols.src.in), to: time(cols.src.out), lasts: time(cols.src.len), at: time(cols.rec.in), till: time(cols.rec.out), runs: time(cols.rec.len),
       speed: percent(at(r, o.speed)), scale: percent(at(r, o.scale)), opacity: percent(at(r, o.opacity)), trans: at(r, o.trans_out) || null, peak: time(o.peak === undefined ? null : { i: o.peak, unit: null }),
-      fades: [o.fade_in, o.fade_out].map((i) => timeOf(at(r, i), ['f', 'frames'].includes(table.header[i]?.toLowerCase().split(/[^a-z]+/).at(-1)) ? 'f' : null)),
+      fades: [o.fade_in, o.fade_out].map((i) => timeOf(at(r, i), (inFrames && /^\d+$/.test(at(r, i))) || ['f', 'frames'].includes(table.header[i]?.toLowerCase().split(/[^a-z]+/).at(-1)) ? 'f' : null)),
+      ...(o.level === undefined ? {} : { level: levelOf(at(r, o.level), at(r, o.keys), (cols.rec.in && numberOf(at(r, cols.rec.in.i))) || 0) }),
       moved: [o.pos_x, o.pos_y].some((i) => Math.abs(numberOf(at(r, i)) ?? 0) > 0), cropped: (o.crop ?? []).some((i) => Math.abs(numberOf(at(r, i)) ?? 0) > 0),
     };
   });
 }
 
 // Every time of the rows in seconds of its clip (in, out) and in the film (a, b), counted in frames at fps or
-// else in seconds: { fps, inFrames, why }. why says what is missing when the ranges cannot be told.
-function settle(rows, { fps, ctx }) {
+// else in seconds: { fps, inFrames, why }. why says what is missing when the ranges cannot be told. ours: the list has
+// the columns of cut0's own, which count seconds in a clip and frames in the part, also where all are whole numbers.
+function settle(rows, { fps, ctx, ours = false }) {
   const shown = rows.filter((r) => r.kind === 'pic' || r.kind === 'snd');
   const clips = new Map();
   for (const r of shown) {
@@ -106,6 +126,9 @@ function settle(rows, { fps, ctx }) {
   if (src === 's' && (rec === 'whole' || rec === 'f')) {
     if (same && rec === 'whole') rec = 's';
     else { const r = rateBetween(both, fps ?? ctx.rate ?? null); if (r) { fps ??= r; rec = 'f'; } else if (rec === 'whole') rec = null; }
+  } else if (ours && src === 'whole' && rec === 'whole' && !same && rateBetween(both, fps ?? ctx.rate ?? null)) {
+    [src, rec] = ['s', 'f'];
+    fps ??= rateBetween(both, ctx.rate ?? null);
   } else if (src === 'whole' && rec === 's') src = same ? 's' : ratio && ratio < 0.1 ? 'f' : null;
   if (src === 'whole') {
     src = rec === 'f' && same ? 'f' : wholeNumbers(shown.filter((r) => r.from?.n !== undefined).map((r) => [r.from.n, r.from.n + (span(r.from, r.to, r.lasts) ?? 0), r.clip?.length ?? null]));
@@ -206,6 +229,21 @@ function soundsOf(shots, sounds, fps, near) {
   }
 }
 
+// Where the own sound of a picture is heard, where the list says how loud its pictures are and has no sound row of the
+// clip beside it: with the picture, or 'off'. Of a picture that is split around another, it runs on under that one.
+function ownSounds(shots, sounds, fps) {
+  if (!fps) return;
+  for (const [i, s] of shots.entries()) {
+    if (!s.level || s.sound_in !== undefined || s.a === null || s.in === null || s.out === null || s.clip?.sound) continue;
+    if (s.level.off) { if (!sounds.some((x) => x.name === s.name && (x.a === null || (x.b > s.a && x.a < s.b)))) s.own_sound = 'off'; continue; }
+    if ((s.speed ?? 100) !== 100) continue;
+    const next = shots.slice(i + 1).find((x) => x.of && x.of === s.of); const first = !s.of || !shots.slice(0, i).some((x) => x.of === s.of);
+    const up = first ? Math.max(lasting(s.fades?.[0], fps), s.level.up / fps) : 0;
+    const down = next ? 0 : Math.max(lasting(s.fades?.[1], fps), s.level.down ? ((s.of ?? s).b - (s.of ?? s).a - s.level.down.from) / fps : 0);
+    s.own_sound = { in: s.in, out: next ? next.in : s.out, ...(up > 0 ? { fade_in: round6(up) } : {}), ...(down > 0 ? { fade_out: round6(down) } : {}) };
+  }
+}
+
 // ---------- whether it is an edit ----------
 
 // Whether the pictures follow one another in the film: nearly every one starts where something before it ended.
@@ -242,9 +280,13 @@ export function readEditTable(text, named = {}, ctx = {}) {
   const placed = !!cols.rec.in;
   const could = own || (placed && (cols.edit.length > 0 || !!cols.rec.out || !!cols.rec.len));
   const lacks = [!cols.clip.length && 'names the clip of a shot', !cols.src.in && 'says where a shot starts in its clip', !cols.src.out && !cols.src.len && !(cols.rec.in && (cols.rec.out || cols.rec.len)) && 'says where a shot ends in its clip'].filter(Boolean);
-  // A table of the tables of a film, not of its shots.
+  // A table of the tables or preview movies of a film (e.g. FILM.tsv: part | file | frames | starts),
+  // not a shot edit list.
   const ofLists = cols.clip.some((i) => table.rows.filter((r) => /\.(?:tsv|csv|json|otio|edl|fcpxml)$/i.test(r[i] ?? '')).length * 2 > table.rows.length);
-  if (named.against || ofLists) return { no: true };
+  const headerKeys = new Set(table.header.map((h) => String(h ?? '').trim().toLowerCase()));
+  const ofPartManifest = headerKeys.has('part') && (headerKeys.has('frames') || headerKeys.has('starts')) && !cols.src.out && !cols.rec.out;
+  const ofPreviews = !cols.src.out && cols.clip.some((i) => table.rows.filter((r) => /-preview\.(?:mp4|mov|m4v|mkv)$/i.test(r[i] ?? '')).length * 2 > table.rows.length);
+  if (named.against || ofLists || ofPartManifest || ofPreviews) return { no: true };
   if (lacks.length) return could && lacks.length < 3 && table.rows.length > 1 ? { unsure: `no column ${lacks[0]}` } : { no: true };
   if (table.rows.length > MOST_ROWS) return could ? { unsure: `it has ${table.rows.length} rows, more than the ${MOST_ROWS} one version may have` } : { no: true };
   const o = cols.other;
@@ -255,7 +297,7 @@ export function readEditTable(text, named = {}, ctx = {}) {
 export function readRows(rows, { named = {}, ctx = {}, fps = null, proof = false, sure = false, measured = false, left = [], table = null, cols = null } = {}) {
   const own = named.part || named.version || named.word;
   const pics = rows.filter((r) => r.kind === 'pic' && r.names.length);
-  const set = settle(rows, { fps, ctx });
+  const set = settle(rows, { fps, ctx, ours: !!table && EDIT_TABLE_COLUMNS.every((c, i) => c === table.header[i]) });
   if (!pics.length || pics.every((r) => r.clip?.sound || namesSound(r.name))) return { no: true };
   const silent = measured && !own && !sure;
   if (set.why) return silent || !(own || proof || sure) ? { no: true } : { unsure: set.why };
@@ -276,6 +318,7 @@ export function readRows(rows, { named = {}, ctx = {}, fps = null, proof = false
   const rate = set.fps ?? ctx.rate ?? null;
   const sounds = rows.filter((r) => r.kind === 'snd' && r.name);
   soundsOf(list, sounds, set.inFrames ? rate : null, near);
+  ownSounds(list, sounds, set.inFrames ? rate : null);
   const left_out = new Set(left);
   if (corner || unplaced) left_out.add('shots.lane');
   const whole = list.every((r) => r.a !== null) && set.inFrames;
@@ -289,6 +332,7 @@ export function readRows(rows, { named = {}, ctx = {}, fps = null, proof = false
       ...(r.row ? { row: r.row } : {}), ...Object.fromEntries(['what', 'why', 'method', 'join'].filter((k) => r[k] && !(k === 'why' && isForm(r[k]))).map((k) => [k, r[k]])),
       ...(trans ? { transition_out: trans } : {}), ...(r.scale > 0 ? { scale: r.scale } : {}), ...(r.speed !== null ? { speed: r.speed } : {}),
       ...(times && r.sound_in !== undefined ? Object.fromEntries(['sound_in', 'sound_out', 'sound_fade_in', 'sound_fade_out'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) : {}),
+      ...(times && r.own_sound ? { own_sound: r.own_sound } : {}),
     };
   });
   const secs = (t) => round6(set.inFrames ? t / rate : t);

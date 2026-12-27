@@ -34,6 +34,9 @@
 import { Refusal, checkProjectId, singleLine } from './refusal.mjs';
 import { UNTITLED, chatName } from './board/chat-words.js';
 import { foldPlan } from './claude-code/connector.mjs';
+import { OWNER_READER } from './footage/common.mjs';
+import { lookedAt, readHappenings } from './happenings.mjs';
+import { allLooking } from './happenings/working.mjs';
 import { MEASURES } from './learning.mjs';
 import { treesOf } from './trees.mjs';
 import { takesBack } from './graph/withdraw.mjs';
@@ -51,18 +54,19 @@ const NOTES = ['claim', 'range_fact'];
 const FOLLOWED = /^work-folder-\d+$/;
 export const FOLDER = 'Versions from a folder';
 // cut0's own work that takes long and that somebody waits for (ingest/scheduler.mjs pictures()): `clips` how many
-// are left, `waits` why it does not go on now.
+// are left, `rest` whether each of them had its first turn, so that some of its pictures can be searched, `finding` whether a folder is still gone through, `waits` why it does not go on now, `slow` whether other programs leave it little of this Mac.
 export const OWN = 'cut0';
 const WAITS = {
-  memory: (n) => `${n} to be looked at: this Mac is short of memory now`,
-  cores: (n) => `${n} to be looked at: other programs use nearly all of this Mac now`,
-  limit: (n) => `${n} to be looked at: this Mac is busier than the limit you gave cut0`,
+  memory: (n) => `${n} to be measured: this Mac is short of memory now`,
+  limit: (n) => `${n} to be measured: this Mac is busier than the limit you gave cut0`,
 };
 export function ownWork(p) {
   if (!p) return null;
-  const clips = `${p.clips} new ${p.clips === 1 ? 'clip' : 'clips'}`;
+  const clips = p.clips ? `${p.clips} new ${p.clips === 1 ? 'clip' : 'clips'}` : 'New clips';
   if (p.waits) return `${WAITS[p.waits](`${clips} ${p.clips === 1 ? 'waits' : 'wait'}`)}. It goes on by itself.`;
-  return p.first ? `Reads in ${clips}, then looks at the pictures, so that they can be searched.` : `Looks at the pictures of ${clips}, so that they can be searched.`;
+  const slow = p.slow ? ' It takes longer: other programs use nearly all of this Mac now.' : '';
+  if (!p.clips) return `Finds the clips in a new folder, then reads them in.${slow}`;
+  return `${p.first ? `Reads in ${clips}, then measures picture and sound, so that they can be searched.` : `Measures picture and sound for ${p.rest ? 'the rest of ' : ''}${clips}, so that they can be searched.`}${p.finding ? ' More may come: it still goes through a folder.' : ''}${slow}`;
 }
 const ASK = /^(?:(?:sp|[a-z])(\d{1,15})(?:-\d+)?|run-[a-z0-9-]{1,80})$/;
 const json = (s) => { try { return s == null ? null : JSON.parse(s); } catch { return null; } };
@@ -91,6 +95,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
   // `+`: the day's calls are gone through by their time, not every call the film ever had.
   const q = {
     calls: db.prepare('SELECT lane, max(time) AS last FROM calls WHERE time >= ? AND +project = ? AND lane IS NOT NULL GROUP BY lane'),
+    lastCallTool: db.prepare('SELECT tool, time FROM calls WHERE time >= ? AND +project = ? AND lane = ? ORDER BY id DESC LIMIT 1'),
     recent: db.prepare('SELECT DISTINCT project, lane FROM calls WHERE time >= ? AND project IS NOT NULL AND lane IS NOT NULL'),
     lastCall: db.prepare('SELECT time FROM calls WHERE lane = ? ORDER BY id DESC LIMIT 1'),
     links: db.prepare('SELECT DISTINCT c.lane AS a, o.lane AS b FROM call_links l JOIN calls c ON c.id = l.call JOIN calls o ON o.id = l.other WHERE c.lane IS NOT NULL AND o.lane IS NOT NULL'),
@@ -109,7 +114,7 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     made: db.prepare(`SELECT id, time, kind, ref, actor, payload FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(MAKES)}) ORDER BY id DESC`),
     notes: db.prepare(`SELECT actor, count(*) AS n FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(NOTES)}) GROUP BY actor`),
     read: db.prepare(`SELECT DISTINCT c.lane, r.record FROM calls c JOIN call_records r ON r.call = c.id WHERE c.time >= ? AND +c.project = ? AND c.lane IS NOT NULL AND r.change = 'read' AND r.record GLOB '${CLIP}'`),
-    makers: db.prepare(`SELECT DISTINCT actor AS lane FROM events WHERE project = ? AND class <> 'N' AND id > ? AND actor_type = 'agent' AND kind IN (${list([...MAKES, ...NOTES])})`),
+    makers: db.prepare(`SELECT DISTINCT actor AS lane FROM events WHERE project = ? AND class <> 'N' AND id > ? AND actor_type = 'agent' AND +kind IN (${list([...MAKES, ...NOTES])})`), // + : in the order they came, not kind by kind
     heldBy: db.prepare('SELECT held_by AS lane FROM branch_states WHERE branch = ? AND held IS NOT NULL'),
   };
 
@@ -244,6 +249,24 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     };
     const saw = (lane, time) => { if (time > (last.get(lane) ?? '')) last.set(lane, time); };
     for (const r of q.calls.all(since, project)) { saw(r.lane, r.last); put(r.lane, r.last); }
+    const lookingNow = allLooking(store, project, { now: () => t });
+    const lookingByLane = new Map();
+    for (const w of lookingNow.values()) {
+      saw(w.name, w.time);
+      put(w.name, w.time);
+      if (!lookingByLane.has(w.name) || w.time > lookingByLane.get(w.name)) lookingByLane.set(w.name, w.time);
+    }
+    let scenes = null;
+    const sceneProgress = () => {
+      if (scenes === null) {
+        try {
+          const { happenings } = readHappenings(store, project, OWNER_READER);
+          scenes = { done: happenings.filter(lookedAt).length, total: happenings.length };
+        } catch { scenes = { done: 0, total: 0 }; }
+      }
+      return scenes;
+    };
+    const sceneWord = (n) => (n === 1 ? 'scene' : 'scenes');
     // A call in flight is a step that goes on now.
     const busy = new Set();
     for (const r of store.activity.running()) {
@@ -286,9 +309,32 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
       const made = c.made.sort((a, b) => b.time.localeCompare(a.time));
       const counts = {};
       for (const x of made) counts[x.kind] = (counts[x.kind] ?? 0) + 1;
+      let doing = doingOf(c, since, (l) => last.get(l));
+      let progress = null;
+      if (c.working) {
+        const activeLook = [...c.lanes].map((l) => lookingByLane.get(l)).filter(Boolean).sort().at(-1) ?? null;
+        let recentLook = null;
+        if (!activeLook) {
+          for (const lane of c.lanes) {
+            const lc = q.lastCallTool.get(since, project, lane);
+            if (lc && /(^|__)look_at_happenings$/.test(lc.tool ?? '') && (!recentLook || lc.time > recentLook)) recentLook = lc.time;
+          }
+        }
+        if (activeLook || recentLook) {
+          const sp = sceneProgress();
+          if (sp.total > 0 && (activeLook || sp.done < sp.total)) {
+            const text = sp.done < sp.total
+              ? `Looks through your footage, ${sp.done} of ${sp.total} ${sceneWord(sp.total)}`
+              : `Looked through all ${sp.total} ${sceneWord(sp.total)}`;
+            const lookTime = activeLook ?? recentLook;
+            if (activeLook || !doing || lookTime >= doing.time) doing = { text, time: lookTime };
+            progress = sp;
+          }
+        }
+      }
       out.push({
         id: c.id, keys: [...c.lanes], name: g.nameOf(c.id), working: c.working, since: c.working ? stretchOf([...c.lanes], since, c.last, t) : null, last: c.last,
-        helpers: { today: c.helpers.size, working: c.helping.size }, doing: doingOf(c, since, (l) => last.get(l)),
+        helpers: { today: c.helpers.size, working: c.helping.size }, doing, ...(progress ? { progress } : {}),
         made: made.slice(0, MADE_MOST), counts, read: c.clips.size, notes: c.notes,
       });
     }

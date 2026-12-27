@@ -102,7 +102,7 @@ export async function madeFilm(name, { parts = ['Opening', 'Market', 'Evening'],
 export const HOME = tmpDir('loop-home');
 export const cut0 = (args, { input = '', cwd = HOME, env = {} } = {}) => new Promise((resolve) => {
   const t = performance.now();
-  const p = spawn(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), ...args], { cwd, env: { PATH: process.env.PATH, HOME, TMPDIR: process.env.TMPDIR, ...env } });
+  const p = spawn(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), ...args], { cwd, env: { PATH: process.env.PATH, HOME, TMPDIR: process.env.TMPDIR, CUT0_PROGRAM: 'none', ...env } });
   let out = '';
   let err = '';
   p.stdout.on('data', (c) => { out += c; });

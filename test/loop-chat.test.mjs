@@ -189,10 +189,10 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
     return { ...out, token: /Bearer (\S+?)"/.exec(out.line)[1], cc: claudeCode({ settings: path.join(work, '.claude', 'settings.local.json'), cwd: work, session }) };
   };
   const names = { [long]: 'clip30.mp4', [short]: 'clip25.mov' };
-  const write = (n, shots) => {
+  const write = (n, line, shots) => {
     let at = 0;
     const list = shots.map(([id, from, to, why], i) => { const len = Math.round((to - from) * 25); const s = { num: String(i + 1), rec: [at, at + len], media: names[id], in: from, out: to, what: 'made up', why }; at += len; return s; });
-    fs.writeFileSync(path.join(work, `${n}.json`), JSON.stringify({ fps: 25, line: 'made up', shots: list }));
+    fs.writeFileSync(path.join(work, `${n}.json`), JSON.stringify({ fps: 25, line, shots: list }));
     return path.join(work, `${n}.json`);
   };
 
@@ -202,11 +202,13 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   assert.match(await one.cc.start(), /"Shots 2 s or shorter"/);
   assert.ok(JSON.stringify(ok(await tool(d, one.token, 'find', { project: FILM, type: 'asset' }))).includes(long));
   // 3 and 4. cut0 checks it as it is saved, and the chat that made it hears it.
-  const bad = await one.cc.wrote(write('meadow-v1', [[long, 0, 3, 'the wide one'], [short, 0, 1.5, '']]));
+  const bad = await one.cc.wrote(write('meadow-v1', 'the whole meadow before anybody is in it', [[long, 0, 3, 'the wide one'], [short, 0, 1.5, '']]));
   assert.match(bad, /"Shots 2 s or shorter" is broken at shot 1 \(0:00\.0\)/);
   assert.match(bad, /Shot 2 gives no reason\. Write it in the file/);
   // 5. The next version is better.
-  assert.equal(await one.cc.wrote(write('meadow-v2', [[long, 0, 2, 'the wide one'], [short, 0, 1.5, 'the turn']])), '');
+  // Until where their shots end is read, that is said of the clips a version uses (shot-ends.test.mjs).
+  await waitFor(() => d.store.listObservations({ project: FILM, name: 'clip.shots' }).length === 2, { timeoutMs: 60000 });
+  assert.equal(await one.cc.wrote(write('meadow-v2', 'the wide one is shorter, so the turn comes sooner', [[long, 0, 2, 'the wide one'], [short, 0, 1.5, 'the turn']])), '');
   // 6. The person says no, three times, about the same thing. Pressed: each of them.
   const nos = [];
   for (const text of ['not the slow pan', 'no slow pans here', 'drop the slow pan']) nos.push((await owned('precedent', { kind: 'rejection', scene: part, topics: ['pace', 'pan'], text })).ref);
@@ -222,7 +224,7 @@ test('the circle: footage in, searched, cut, checked, put right, refused, ruled,
   const brief = await two.cc.start();
   assert.match(brief, new RegExp(`- ${rule} \\(a rule\\): "drop the slow pan"`));
   assert.match(brief, /"Shots 2 s or shorter"/);
-  assert.equal(await two.cc.wrote(write('meadow-v3', [[long, 1, 3, 'the turn alone']])), '');
+  assert.equal(await two.cc.wrote(write('meadow-v3', 'only the turn, without the wide one before it', [[long, 1, 3, 'the turn alone']])), '');
   for (const n of ['meadow-v1', 'meadow-v2', 'meadow-v3']) assert.ok(d.workFolders.status().versions.find((v) => v.file === `${n}.json`)?.branch, n);
   // And a helper of it, with nobody passing it on.
   assert.match(await two.cc.helperStart('helper-z'), /"drop the slow pan"/);

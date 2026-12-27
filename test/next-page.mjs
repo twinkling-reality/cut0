@@ -33,6 +33,17 @@ export async function openPage(chrome, url, { width = 1380, height = 800, shots 
   if (clock) await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: clock });
   await tab.navigate(`${url}${hash}`);
   const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
+  // A press with the pointer at the middle of what an expression gives, found and measured in one step, as the page may
+  // draw itself again between two.
+  const pressOn = async (expression, settle = 500) => {
+    const at = await ev(`const e = ${expression}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];`);
+    if (!at) throw new Error(`nothing to press at ${expression}`);
+    const [x, y] = at;
+    await tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await tab.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+    await tab.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    await pause(settle);
+  };
   const p = {
     tab, errors, ev,
     seen: () => ev(SEEN),
@@ -51,15 +62,8 @@ export async function openPage(chrome, url, { width = 1380, height = 800, shots 
     },
     async type(text) { await tab.send('Input.insertText', { text }); await pause(100); },
     // A press with the pointer at the middle of what a selector names, where it shows.
-    async press(selector, settle = 500) {
-      const at = await ev(`const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];`);
-      if (!at) throw new Error(`nothing to press at ${selector}`);
-      const [x, y] = at;
-      await tab.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      await tab.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-      await tab.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-      await pause(settle);
-    },
+    press: (selector, settle) => pressOn(`document.querySelector(${JSON.stringify(selector)})`, settle),
+    pressOn,
     async shot(name) {
       if (!shots) return;
       fs.mkdirSync(shots, { recursive: true });

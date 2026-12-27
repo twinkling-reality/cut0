@@ -171,6 +171,27 @@ test('his films behind the name, and from one to another', { skip, timeout: 6000
       }, { answers: { ...answers(name), '/api/board/agent-work': work } });
     });
 
+    await t.test('the cut of the film he left is not shown on another, also where that one\u2019s could not be read; and the parts he had open there are not', async () => {
+      const cut = { project: 'f1', newest: 'cut-1', cuts: [{ name: 'cut-1', told: 'All of it.', date: null, newest: true, changed: { first: true, shots: 0, parts: [] }, picture: null }],
+        cut: { name: 'cut-1', told: 'All of it.', date: null, duration_s: 4, video_url: null, small_url: null, parts: [{ name: 'Coast', start_s: 0, end_s: 4 }], shots: [{ index: 1, part: 'Coast', kind: 'pic', media: 'a', asset: null, in_s: 0, out_s: 4, src_in_s: null, src_out_s: null, picture: null }], said: [], kept: [], lost: [] } };
+      await onFilms(chrome, three, async ({ p }) => {
+        const shown = () => p.ev("const e = document.querySelector('.cut'); return e && !e.hidden ? e.querySelector('.cut-part-name').textContent : null;");
+        const go = async (id, title) => { await p.ev(`history.pushState({}, '', '/?project=${id}'); dispatchEvent(new PopStateEvent('popstate'))`); await p.wait(`return document.querySelector('.film-name')?.textContent === ${JSON.stringify(title)}`); await pause(400); };
+        await p.wait("return !!document.querySelector('.cut:not([hidden])')");
+        assert.equal(await shown(), 'Coast');
+        await go('f2', 'Harbour in winter');
+        assert.equal(await shown(), null);
+        assert.equal(await p.ev("return document.querySelectorAll('.cut').length"), 0, 'and it is gone from the page');
+        // P brings the parts in front of the cut. Another film, and this one again, open on their cut.
+        await go('f1', 'The north coast');
+        await p.key('p');
+        assert.equal(await shown(), null);
+        await go('f3', 'Ten years of the bakery');
+        await go('f1', 'The north coast');
+        assert.equal(await shown(), 'Coast');
+      }, { answers: { '/api/board/film-cut': (q) => (q.get('project') === 'f1' ? cut : null) } });
+    });
+
     await t.test('an address with no film opens the one he last looked at here, else the newest worked on', async () => {
       await onFilms(chrome, three, async ({ seen }) => assert.equal((await seen()).title, 'The north coast'));
       await onFilms(chrome, three, async ({ seen }) => assert.equal((await seen()).title, 'Ten years of the bakery'), { before: "localStorage.setItem('cut0.film', 'f3');" });

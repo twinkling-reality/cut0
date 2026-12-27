@@ -257,3 +257,25 @@ test('a clock set far back does not put off the daily comparison', async () => {
     assert.equal(times, 2);
   } finally { Date.now = real; u.stop(); s.close(); }
 });
+
+test('what a cut0 that was ended in the middle of a write left behind goes at the next start, and nothing else does', async () => {
+  const dir = tempDir('upkeep-cut');
+  const o = { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys') };
+  await (await startTestDaemon('upkeep', o)).stop();
+  const gone = spawn(process.execPath, ['-e', '']);
+  await new Promise((r) => { gone.on('exit', r); });
+  const put = (at, f) => { fs.writeFileSync(path.join(at, f), 'half'); return path.join(at, f); };
+  const left = [
+    put(o.dataDir, `.running.json.tmp-${gone.pid}-0a3ce2614347`), put(o.keyDir, `.head.json.tmp-${gone.pid}-0a3ce2614347`), put(o.keyDir, 'head.before.json.tmp'),
+    put(o.dataDir, `.cut0.db.restore-${gone.pid}-1f79bf0a`), put(o.dataDir, `.cut0.db.restore-${gone.pid}-1f79bf0a-wal`), put(o.dataDir, 'cut0.db-made'), put(o.dataDir, 'cut0.db-made-3'), put(o.dataDir, 'cut0.db-made-3-journal'),
+  ];
+  const stay = [
+    put(o.dataDir, `.running.json.tmp-${process.pid}-0a3ce2614347`), put(o.dataDir, `.cut0.db.restore-${process.pid}-1f79bf0a`), put(o.dataDir, 'cut0.db.replaced-20260102T030405Z'), put(o.dataDir, 'cut0.db-made-by-me'),
+    put(o.dataDir, '.notes.tmp-1'), put(o.keyDir, 'head.json.replaced-20260102T030405Z'), put(o.keyDir, '.my-file'),
+  ];
+  const d = await startTestDaemon('upkeep', o);
+  try {
+    assert.deepEqual(left.filter((f) => fs.existsSync(f)), []);
+    assert.deepEqual(stay.filter((f) => !fs.existsSync(f)), []);
+  } finally { await d.stop(); }
+});

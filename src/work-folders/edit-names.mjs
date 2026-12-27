@@ -11,9 +11,10 @@
 //
 // A name that begins or ends with a part the film has, or with the name of another list in the same folder, is
 // of that part: what else it says tells which version. Of the folders the nearest that says something names
-// the version; one that holds the folders of versions is a place, and names none.
+// the version; one that holds the folders of versions is a place, and names none. Where it is none of these, the film's own
+// list of its parts says what it is called: THE_LAKE.tsv is "The lake" there, and not "LAKE".
 import path from 'node:path';
-import { nameKey } from './version-file.mjs';
+import { listKey } from './version-file.mjs';
 
 const set = (s) => new Set(s.split(' '));
 // Words that say what a file or a folder is and nothing of which version it holds.
@@ -51,24 +52,34 @@ function partIn(stem, known) {
   const all = tokens(stem);
   const ends = [];
   for (const t of all) { const m = /^(\D+)\d+[a-z]?$/i.exec(t.w); if (m) ends.push(t.at + m[1].length); ends.push(t.end); }
-  for (const to of ends.sort((a, b) => b - a)) if (known.has(nameKey(stem.slice(0, to)))) return { from: 0, to };
-  for (const t of all.slice(1)) if (known.has(nameKey(stem.slice(t.at)))) return { from: t.at, to: stem.length };
+  for (const to of ends.sort((a, b) => b - a)) if (known.has(listKey(stem.slice(0, to)))) return { from: 0, to };
+  for (const t of all.slice(1)) if (known.has(listKey(stem.slice(t.at)))) return { from: t.at, to: stem.length };
   return null;
 }
 
 // rel: the file's path in the followed folder, whose own name is root. beside: the names (without ending) of
-// the other lists in its folder. parts: the names of the film's parts. places: the folders (by their paths in
+// the other lists in its folder. parts: the names of the film's parts; called: those its own list of parts (FILM.tsv) has. places: the folders (by their paths in
 // it) that hold folders of versions. Gives { part, version (null for the one being worked on), from: 'file',
 // 'folder' or null, tried (what else its name says, or null), own (the version in all the words the file
 // says it in, or null), dir, sent, rejected, named: { part, version, word, against } }.
-export function nameOfList({ rel, root = '', beside = [], parts = [], places = null }) {
+export function nameOfList({ rel, root = '', beside = [], parts = [], called = [], places = null }) {
   const base = path.basename(rel, path.extname(rel));
   const dirs = path.dirname(rel).split(path.sep).filter((d) => d && d !== '.');
   const here = tokens(base);
-  const elsewhere = (name) => { const t = tokens(name); return t.some((x) => OF_ELSE.has(x.key)) || (t.length > 0 && t.every((x) => ALONE.has(x.key))); };
-  const inFilm = new Set(parts.map(nameKey).filter(Boolean));
-  const hit = partIn(base, new Set([...inFilm, ...beside.filter((b) => b !== base && !elsewhere(b)).map(nameKey)]));
-  const ofFilm = !!hit && inFilm.has(nameKey(base.slice(hit.from, hit.to)));
+  const elsewhere = (name) => {
+    const t = tokens(name);
+    if (t.some((x) => OF_ELSE.has(x.key))) return true;
+    // Strip version / copy suffixes so e.g. "PIECES-v7j", "LIKED-old", "CREDIT-NAMES" are recognized as non-edit lists.
+    const core = t.filter((x) => !isVersion(x) && !COPY.has(x.key));
+    return core.length > 0 && core.every((x) => ALONE.has(x.key));
+  };
+  const [inFilm, inList] = [parts, called].map((names) => new Set(names.map(listKey).filter(Boolean)));
+  const near = partIn(base, new Set([...inFilm, ...beside.filter((b) => b !== base && !elsewhere(b)).map(listKey)]));
+  // "The kite goes up" is a part of its own beside "The kite" where the list of parts has it, and no try of that one.
+  const whole = near && inList.has(listKey(base)) && tokens(`${base.slice(0, near.from)} ${base.slice(near.to)}`).some((t) => t.key !== 'the');
+  const known = whole ? null : near;
+  const hit = whole ? { from: 0, to: base.length } : known ?? partIn(base, inList);
+  const ofFilm = !!hit && (known ? inFilm : inList).has(listKey(base.slice(hit.from, hit.to)));
   const levels = dirs.map((d, i) => (places?.has(dirs.slice(0, i + 1).join(path.sep)) ? null : leftOf(d))).reverse();
   if (root && !places?.has('')) { const l = leftOf(root); levels.push(l.marked ? l : null); }
   const ofFolder = levels.find((l) => l?.name) ?? null;
@@ -98,6 +109,8 @@ export function nameOfList({ rel, root = '', beside = [], parts = [], places = n
     const folder = levels.slice(0, dirs.length).find((l) => l?.name && !l.marked);
     part = name ?? (version && folder ? folder.name : 'film');
   }
+  // A list among the tries (`cut0 kit try` keeps them there) is called by what it tries, in all its words.
+  if (!version && tried && hit && dirs.at(-1)?.toLowerCase() === 'tries') { version = tokens(hit.from ? base.slice(0, hit.from) : base.slice(hit.to)).map((t) => t.w).join(' '); tried = null; from = 'file'; }
   if (!version && ofFolder) { version = ofFolder.name; from = 'folder'; }
   // Nothing but "sent" or "final" names it: then that is its name.
   const left = every.find((t) => SENT.has(t.key) || REJECTED.has(t.key));

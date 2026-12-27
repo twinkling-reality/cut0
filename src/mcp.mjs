@@ -3,6 +3,7 @@
 // Mcp-Name headers; no session, no initialize. Clients of 2025-11-25 and earlier still work: they
 // send initialize, and every later request of theirs is answered statelessly in their revision.
 // JSON responses only. The caller's lane and scopes come from its bearer token (checked by the daemon).
+import { SAID_SHAPE, STORIES_FIELD, STORIES_SHAPE } from './door-tools/stories.mjs';
 import crypto from 'node:crypto';
 import { KINDS, HOW, BASIS } from './posts.mjs';
 import { Refusal } from './refusal.mjs';
@@ -10,10 +11,13 @@ import { diskFull, FULL_LINE } from './sqlite-safe.mjs';
 import { VERSION } from './store.mjs';
 import { LOOKUP_TOOL } from './frame-lookup.mjs';
 import { PREVIEW_TOOL } from './previews.mjs';
+import { LAY_SHOTS_TOOL } from './door-tools/lay-shots.mjs';
+import { LOOK_TOOL } from './door-tools/look.mjs';
 import { MOST_EDITS, MOST_RANGES } from './fcp/export.mjs';
 import { MOST_MEDIA_ITEMS } from './limits.mjs';
 import { MOST_ABOUT } from './question-fields.mjs';
 import { LISTEN_TOOL } from './listen.mjs';
+import { PIECES } from './footage/sentence.mjs';
 import { DELIVER_TOOL } from './deliver.mjs';
 import { MEASURES } from './learning.mjs';
 import { WHYS } from './ingest/why.mjs';
@@ -33,26 +37,22 @@ const EXTENSIONS = { [UI]: { mimeTypes: [VIEW_MIME] } };
 const VIEWS_SESSION = /^ui-[0-9a-f-]{36}$/;
 const P = 'io.modelcontextprotocol/';
 
+// What a chat gets of cut0 at its start, unasked. Claude Code reads the first 4,096 characters of it (2,048 before its
+// version 2.1.296) and drops the rest, so what comes first is what every chat needs (code.claude.com/docs/en/mcp).
+export const MOST_INSTRUCTIONS = 4096;
 export const INSTRUCTIONS = [
-  'First call lane_resume: it says who you are here, the work and project your token is for, and what the owner answered since your last session; then brief for that project (and the scene you work on) before you change anything.',
+  'First call lane_resume: who you are here, the project your token is for, and what the owner answered since; then read cut0://so-far/<project>, one page on where the film stands (unless it was given to you as you began), and brief for the scene you work on before you change anything.',
+  'What they ask of the film, pass on with relay in their own words before you work on it, each wish by itself, also when there is no cut yet: what holds for all of it as a rule, the rest as a note, with the time where they name one. The next chat knows what was passed on, and no more.',
   'You propose and the owner decides: add versions, claims and questions with propose and board_post, and never edit the owner\'s files, Final Cut library or footage yourself.',
   'A tool answer that starts with Refused lists each field to fix: fix those and call again. A refusal about scope, a held file or a budget is the owner\'s or the lead\'s limit: do not work around it; say so to the owner.',
-  'cut0 holds what is known about a video project: assets (footage, stills, sound) with content ids, what local tools measured about them (observations: loudness, motion, held frames, sound events, speech, Vision labels, moments), what agents propose (claims), and the owner\'s verdicts and words.',
-  'It also holds the story records: decisions put to the owner, the owner\'s precedents (picks, noes, rules, each with its own scope), versions of each scene of the film, editing concepts and the links to them, and the build log (steps with why and check, actions, guides).',
-  'Before you work on a scene of the film, call brief with the scene and its topics: it lists the owner\'s standing precedents to follow. Never widen a no: a no to one item is not a no to its kind.',
-  'The same brief lists kept_shots (a clip and a range of it that must stay whole) and locked_parts (a part the owner wants left as it stands in one version): plan around both before you cut, and change one only when the owner asks you to.',
-  'The owner\'s open questions are in open_asks, in brief and lane_resume, also one about a part nobody is working on: answer each by putting its id in answers_asks of a propose or a board_post.',
-  'What you can ask, by what you want to do, is at cut0://ask, and all that one tool takes at cut0://ask/<tool>; in the words of a tool {a*, b} is an object with a and b, and a is needed. To find footage: cut0://footage/<project>?q=<words>&people=none|one|two|more&time_of_day=&place= searches what every shot is described as, how many people are in it, when and where, and ?view=laughs gives the lines that end in a laugh, ?view=angles what shows a shot of the film from another side; cut0://moments/<project>?limit=10 gives the best moments not used yet. A long answer is cut to what a chat takes: <list>_left_out says how many more there are and the address to read on. To check a version: cut0://problems/<project>/<version>. To hear the owner: board_inbox, and cut0://notes/<project>.',
-  'Find footage with find: its project, and the same thing said 3 to 5 ways in phrasings; the owner\'s rules come beside it (words for them: cut0://vocabulary). Nothing found is not "there is none": see looked and next. Read cut0:// addresses with read. Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
-  'Add what you conclude with propose: claims on a subject (the project, an asset or a range) with a confidence and the ids of your evidence, and story records (decisions, branches, concepts, links, steps, guides, actions). Nothing you add overwrites anything; only the owner accepts, rejects, picks or rules.',
-  'When what you made can be looked at, cut0 gives you one line with an address for the person (for_person in the answer, or by itself as your turn ends): say it as the last line of your answer, so that they open cut0 on exactly that. Never ask them to go and look for it.',
-  'Show the owner work and ask questions on the review board with board_post; read the owner\'s answers, verdicts and rulings with board_inbox and pass its next cursor back. Save where you are with lane_checkpoint; a fresh session starts with lane_resume.',
-  'Export ranges in order as an FCPXML 1.14 file for Final Cut Pro with export_fcpxml; ask for the film as one movie file to watch with deliver. The lead starts ingest of a folder with ingest.',
-  'When the owner shows you a screenshot or a photo of the screen, frame_lookup finds the clip, the source time and where the film uses it, with a confidence.',
-  'To show the person footage, call show_footage every time you would make a contact sheet, a grid of frames or a screenshot: a few clips play in the chat with their sound, exact times and your reasons, and a chat that draws no views gets the same in lines to pass on, with one address where they play. Never build such a sheet for them.',
-  'Put a short clip (a range, before and after of a change, or two side by side) in a post on the board with preview: you get its id and what it does not show, never the clip.',
-  'To measure the sound of a public video page (when music enters, its rise, its level under the voices), ask with listen: it runs once the owner says yes, and gives numbers only.',
-  'To see frames with your own eyes, call look_at_frames: the owner turns that on for each film, and every picture is counted. Otherwise you get measurements and ids, never footage or file paths. How to work with cut0: read cut0://skill.',
+  'brief lists the owner\'s standing precedents, kept_shots (a clip and a range that stay whole), locked_parts (left as they stand in one version) and not_to_touch (a stretch of a cut that stays as it is): plan around them before you cut, and change one only when the owner asks. A no to one item is not a no to its kind.',
+  'To show the person footage, call show_footage every time you would make a contact sheet, a grid of frames or a screenshot: clips play in the chat with their sound, or you get lines and one address to pass on.',
+  'When what you made can be looked at, cut0 gives you one line with an address (for_person in the answer, or by itself as your turn ends): say it as the last line of your answer. Never ask them to go and look for it.',
+  'Find footage with find: its project, and in phrasings one plain sentence with all you want of it ("quiet moments by the water with two people, not used yet"); the owner\'s rules come beside it (words for them: cut0://vocabulary). Nothing found is not "there is none": see looked and next. Read cut0:// addresses with read. Ranges are exact seconds on an asset\'s own timebase: cut0://range/<asset>/<in>-<out>.',
+  'What you can ask, by what you want to do: cut0://ask, and all that one tool takes: cut0://ask/<tool>; {a*, b} is an object with a and b, and a is needed. Every shot by what is seen in it: cut0://footage/<project>?q=<words>&people=none|one|two|more&time_of_day=&place= (?view=laughs: lines that end in a laugh; ?view=angles: a shot of the film from another side). The best moments not used yet: cut0://moments/<project>?limit=10. A long answer is cut: <list>_left_out has how many more, and where. To check a version: cut0://problems/<project>/<version>.',
+  'propose adds what you conclude, with a confidence and the ids of your evidence, and overwrites nothing. An open question of the owner\'s (open_asks) is answered by its id in answers_asks of a propose or a board_post. Hear the owner with board_inbox (pass its next cursor back) and cut0://notes/<project>; save where you are with lane_checkpoint.',
+  'Also: frame_lookup (which clip a screenshot shows, and where), preview (a short clip, or two side by side, in a post), deliver (the film as one movie), export_fcpxml (for Final Cut Pro), listen (the sound of a public video page, in numbers), ingest (the lead reads in a folder), look_at_frames (frames for your own eyes, once the owner turns it on: else you get measurements and ids, never footage).',
+  'How to work with cut0: read cut0://skill.',
 ].join(' ');
 const STORY_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
 const declareProps = {
@@ -185,13 +185,14 @@ export const TOOLS = [
   {
     name: 'find', title: 'Find in the project memory',
     description: 'Search claims, observations (labels, speech, moments, held frames), owner words, board posts and story records (decisions, precedents, branches, concepts, steps, guides) by words, or list them by filters. '
-      + 'With project and phrasings, the same thing said 3 to 5 ways (what it is called, what one sees, what one hears; for a rule, words from cut0://vocabulary), items are the shots that fit best, one a clip, whatever footage type is named, and records the story records; with the type of a story record it is the other way round, and the shots stand in shots. looked says how much of the footage was looked through and how much was not, and next what could still find it. '
+      + 'With project and phrasings, items are the shots that fit best, one a clip, whatever footage type is named, and records the story records; with the type of a story record it is the other way round, and the shots stand in shots. A phrasing is a plain sentence: how many people, who, where, on which day and at what time, how loud, how calm or wild, in what light, how the camera moves, how near, whether somebody speaks, what is said, what is heard, what must not be there and whether the film has it are read out of it and must all be so, and what is left is looked for in what every shot is described as and recognised as. Quiet, loud, calm, wild, bright and dark are held against this footage. Every shot has its seconds and why; near are shots with only a part of it, and without says what each lacks. asked says how each piece was understood, what could not be looked for, and pieces: change them and send them back as pieces to ask again. Several phrasings are one thing said in several ways (what it is called, what one sees, what one hears; for a rule, words from cut0://vocabulary), and a shot needs only one of them. looked says how much of the footage was looked through and how much was not, and next what could still find it. '
       + 'With scene or topics, the owner\'s standing precedents for them come back in standing, found without searching. Returns ids, one line each, and cut0:// addresses for read. When it covers words the owner has not shared with you, line says they were not searched.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'words that must all appear; the last may be the start of a word' },
-        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'several ways of saying what you look for, by its name and by what one sees and hears; a shot or a record needs only some of the words' },
+        phrasings: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'one sentence with all you look for, or several ways of saying it, by its name and by what one sees and hears; of several, a shot or a record needs only one, and some of its words' },
+        pieces: { type: 'object', description: 'with project: the question taken apart, in place of a sentence or beside one, by the names asked.pieces gives; each must be so', properties: Object.fromEntries(Object.entries(PIECES).map(([k, description]) => [k, { description }])) },
         project: { type: 'string' },
         ...declareProps,
         type: { type: 'string', enum: ['asset', 'claim', 'observation', 'post', 'owner_words', 'fact', 'range_fact', ...STORY_TYPES] },
@@ -310,6 +311,47 @@ export const TOOLS = [
         project: { type: 'string' },
         model: { type: 'string', description: 'the model you run on, as you know it' },
         premise: { type: ['string', 'object'], description: 'optional one-sentence film premise (string or {text, class})' },
+        story_plan: {
+          type: 'object',
+          description: 'optional story and songs plan: premise, ordered planned parts, and chosen songs linked to cut0 song maps',
+          properties: {
+            premise: { type: 'string', maxLength: 600 },
+            parts: {
+              type: 'array',
+              maxItems: 40,
+              items: {
+                type: 'object',
+                properties: {
+                  order: { type: 'integer', minimum: 1, maximum: 100 },
+                  name: { type: 'string', maxLength: 120 },
+                  role: { type: 'string', maxLength: 240 },
+                  feel: { type: 'string', maxLength: 160 },
+                },
+                required: ['name'],
+                additionalProperties: false,
+              },
+            },
+            songs: {
+              type: 'array',
+              maxItems: 24,
+              items: {
+                type: 'object',
+                properties: {
+                  asset: { type: 'string' },
+                  title: { type: 'string', maxLength: 160 },
+                  part: { type: 'string', maxLength: 120 },
+                  role: { type: 'string', maxLength: 200 },
+                  feel: { type: 'string', maxLength: 160 },
+                },
+                additionalProperties: false,
+              },
+            },
+            class: { type: 'string', enum: ['D', 'P'] },
+          },
+          required: ['premise'],
+          additionalProperties: false,
+        },
+        stories: { ...STORIES_SHAPE, description: STORIES_FIELD },
         answers_asks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string' }, description: 'owner ask ids ("k12") this proposal answers' },
         ...declareProps,
         decisions: {
@@ -721,8 +763,8 @@ export const TOOLS = [
   },
   {
     name: 'brief', title: 'Brief for a scene of the film',
-    description: 'What to know before working on a scene: the owner\'s standing precedents for that scene, the scenes around it and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase), '
-      + 'the shots the owner keeps and the parts he locked (kept_shots, locked_parts: follow them before you cut), the open decisions, the versions of the scene and of the scenes inside it, each with the owner\'s verdict when he gave one (turned_down marks a no), compact continuity issue counts, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
+    description: 'What to know before working on a scene: the owner\'s standing precedents for that scene, the scenes around it and its topics (each with its scope: one item, a kind of item, or a standing rule, and the owner\'s words marked verbatim or paraphrase; answered names the cut that did what one asked, so keep it done and do not do it again), '
+      + 'the shots the owner keeps and the parts he locked (kept_shots, locked_parts, not_to_touch: follow them before you cut), the open decisions, the versions of the scene and of the scenes inside it, each with the owner\'s verdict when he gave one (turned_down marks a no), compact continuity issue counts, and the film\'s scenes. Without scene or topics: every precedent that reaches past one item, and those about the whole film. '
       + 'roles: the agent roles known so far with their recent work titles (give a known role\'s name when the job is the same), and your own role with what it did and was told before. heard: how many messages the owner typed in the agent chats that you have not read, and where to read them. open_asks: the owner\'s open questions you should answer, also those on a part nobody is working on, each with how to answer it.',
     inputSchema: { type: 'object', properties: { project: { type: 'string' }, ...declareProps }, required: ['project'], additionalProperties: false },
     annotations: { readOnlyHint: true },
@@ -767,14 +809,14 @@ export const TOOLS = [
   },
   {
     name: 'lane_resume', title: 'Pick up a lane',
-    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, the owner\'s answers, comments and verdicts since your stored cursor, how many shots he keeps and parts he locked in your film (keeps; brief lists them), and how many messages he typed in the agent chats that you have not read (heard: count and where to read them). open_asks: the owner\'s open questions you should answer, each with how. Name the model you run on, and the owner sees it in your lane\'s profile.',
-    inputSchema: { type: 'object', properties: { model: { type: 'string', maxLength: 120, description: 'the model you run on, as you know it' } }, additionalProperties: false },
+    description: 'Start of a fresh session: your last checkpoint, your posts and their status, your claims by status, the owner\'s answers, comments and verdicts since your stored cursor, how many shots he keeps and parts he locked in your film (keeps; brief lists them), and how many messages he typed in the agent chats that you have not read (heard: count and where to read them). open_asks: the owner\'s open questions you should answer, each with how. Name the model you run on, and the owner sees it in your lane\'s profile. project: the film you ask about, where you work on several.',
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, model: { type: 'string', maxLength: 120, description: 'the model you run on, as you know it' } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'ingest', title: 'Ingest a folder',
     description: 'Create the project if it is new, add a folder of footage, stills or sound, and start the background jobs: probe, proxies, loudness, motion, sound events, speech (only where speech is heard), Vision and moments. Progress, and what failed with why: read cut0://project/<id>. With retry_failed instead of a folder, queue the project\'s failed jobs again; no finished job is run again. With layer instead of a folder, queue a non-destructive single-layer re-run (vision, sound, speech, motion, loudness, faces, faces-reid, vlm, segment, meta, music, prints) preserving all prior runs for comparison.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'what to leave out: names of folders or files, or paths inside the folder; # in the name of a file is any number, e.g. frame_#.png' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to try again the failed jobs whose cause is put right, or that cut0 now handles; "all" for every failed job; or one cause, as ingest.failures of cut0://project/<id> gives it', type: ['boolean', 'string'], enum: [true, 'all', ...WHYS] }, layer: { type: 'string', enum: ['vision', 'sound', 'speech', 'motion', 'loudness', 'faces', 'faces-reid', 'vlm', 'segment', 'meta', 'music', 'prints'], description: 're-run one analysis layer non-destructively while keeping all previous runs' }, assets: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string' }, description: 'optional subset of asset ids to re-analyse for layer' }, downstream: { type: 'boolean', description: 'when true with layer, also re-run downstream segment jobs' } }, required: ['project'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { project: { type: 'string' }, folder: { type: 'string', description: 'absolute path of the folder' }, title: { type: 'string' }, reference: { type: 'boolean', description: 'true for reference material, not the project\'s own footage' }, skip: { type: 'array', items: { type: 'string' }, description: 'what to leave out: names of folders or files, or paths inside the folder; # in the name of a file is any number, e.g. frame_#.png' }, derived: { type: 'boolean', description: 'true to ingest frames, thumbnails and editors\' render and proxy folders too (left out by default)' }, retry_failed: { description: 'instead of a folder: true to try again the failed jobs whose cause is put right, or that cut0 now handles; "all" for every failed job; or one cause, as ingest.failures of cut0://project/<id> gives it', type: ['boolean', 'string'], enum: [true, 'all', ...WHYS] }, layer: { type: 'string', enum: ['vision', 'sound', 'speech', 'motion', 'loudness', 'faces', 'faces-reid', 'vlm', 'segment', 'meta', 'music', 'prints', 'shots', 'marks', 'follow'], description: 're-run one analysis layer non-destructively while keeping all previous runs; follow: what moves and who comes and goes, ten times a second, for clips from before it was there' }, assets: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string' }, description: 'optional subset of asset ids to re-analyse for layer' }, downstream: { type: 'boolean', description: 'when true with layer, also re-run downstream segment jobs' }, pass: { type: 'string', enum: ['clip', 'moment'], description: 'with layer vlm, asked of a model on this Mac: clip describes the whole clip; moment says who does what in each stretch in which something was measured' } }, required: ['project'], additionalProperties: false },
   },
   {
     name: 'export_fcpxml', title: 'Export FCPXML for Final Cut Pro',
@@ -852,6 +894,8 @@ export const TOOLS = [
   OPEN_TOOL,
   FRAMES_TOOL,
   PREVIEW_TOOL,
+  LAY_SHOTS_TOOL,
+  LOOK_TOOL,
   LISTEN_TOOL,
   DELIVER_TOOL,
   {
@@ -1034,7 +1078,11 @@ export const TOOLS = [
   },
   {
     name: 'relay', title: 'Relay the owner\'s chat words',
-    description: 'For the lead only: record the owner\'s words from chat, verbatim. With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
+    description: 'Record the owner\'s words from chat, verbatim: verdicts from the lead and from a chat the owner connected, all else from the lead only. '
+      + 'Fast batch mode: pass verdicts ([{text, verdict: yes | lock | no | note | rule | correction | reversal, t?, clip?, version?, scope?: work | part | kind | item, part?, kind_of?, topics?, said_at?, class?}]) with project (and optional default version) to relay several owner chat verdicts in one call. '
+      + 'Where they name a time in the film ("3:12 too long") or a stretch ("0:20 to 0:27"), give it as t, one verdict for each: cut0 finds the shots and answers say_back; tell them in your own words what is kept and noted, by the time and what is seen there, never by a shot\'s number. A yes keeps a shot, wherever it goes; lock is for "don\'t touch it": that stretch stays whole, as it is. '
+      + 'When cut0 gave you a question to ask them, their answer is {verdict: rule | no, suggestion: its id, text: what they said}. '
+      + 'With post, as an answer on that post ({post, text, chat_time, and option or yes when the owner picked}); without, as owner words in a project ({project, text, about, context}). '
       + 'With precedent, as one of the owner\'s precedents ({project, precedent: {kind, decision or question, pick, rejected: [{option, reason}], scope: item | kind | rule, kind_of, text, words_kind: verbatim | paraphrase, topics, scene, source: [{file, quote}], said_at}}): '
       + 'record exactly the scope the owner gave, and a paraphrase only ever as scope item. With practice ({project, practice: {guide, step, state, text}}), how a guide\'s step went (state "explained" for the owner explaining a technique in his words). '
       + 'With identity {id, title, about}, outlet {id, identity, platform, title, url}, placement {project, identity, outlet}, override {project or outlet, rule, reason}, arc {identity, destination, words_kind: verbatim, routes: [{text, when}], supersedes}, '
@@ -1044,7 +1092,43 @@ export const TOOLS = [
       properties: {
         post: { type: 'string' }, text: { type: 'string', description: 'the owner\'s words, verbatim' },
         chat_time: { type: 'string' }, option: { type: 'string' }, yes: { type: 'boolean' },
-        project: { type: 'string' }, about: subjectSchema, context: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] }, model: { type: 'string', maxLength: 120, description: 'the model that relayed this answer' },
+        project: { type: 'string' }, version: { type: 'string', description: 'optional default version label (e.g. "film-v7p") for batch verdicts' },
+        about: subjectSchema, context: { type: 'string' }, class: { type: 'string', enum: ['D', 'P', 'N'] }, model: { type: 'string', maxLength: 120, description: 'the model that relayed this answer' },
+        story: { ...SAID_SHAPE, description: 'what they said of the ways to tell the film (cut0://stories/<project>), with project and text: {choose: a story}, or {story, change: {do: put | out | swap | move, happening, at: its place counted from 0, for: with swap what stands there from now on}}. It makes a story of theirs beside yours' },
+        verdicts: {
+          type: 'array', minItems: 1, maxItems: 50,
+          description: 'batch of owner chat verdicts to relay in one call (authored relayed; it counts at once, nothing waits to be confirmed)',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'owner words, verbatim' },
+              t: { type: 'string', maxLength: 40, description: 'the time they named on the clock of the film they were sent, as they said it: "3:12", or a stretch: "0:20 to 0:27". cut0 finds the shot in version, or in the film sent last, and answers which it is.' },
+              clip: { type: 'string', maxLength: 17, description: 'the clip in which somebody asks that it stays out (asks_to_stay_out), when the person said whether it may be used: verdict yes, or no when it stays out.' },
+              verdict: { type: 'string', enum: ['yes', 'lock', 'no', 'note', 'rule', 'correction', 'reversal'] },
+              lets_go: { type: 'string', enum: ['sound', 'all'], description: 'with a reversal at t of a stretch they said not to touch: "sound" where they want it to sound otherwise there and the pictures as they are; left out, it is taken from their words.' },
+              suggestion: { type: 'string', maxLength: 200, description: 'the id of the rule cut0 told you to ask them about, once they answered: verdict rule with their yes as text, or no with theirs. Nothing else goes with it. Never without asking them.' },
+              version: { type: 'string' },
+              scene: { type: 'string' },
+              part: { type: 'string' },
+              scope: { type: 'string', enum: ['work', 'part', 'kind', 'item', 'rule'] },
+              kind_of: { type: 'string' },
+              topics: { type: 'array', items: { type: 'string' } },
+              context: { type: 'string' },
+              said_at: { type: 'string' },
+              chat_time: { type: 'string' },
+              words_kind: { type: 'string', enum: ['verbatim', 'paraphrase'] },
+              class: { type: 'string', enum: ['D', 'P'] },
+              supersedes: { type: 'array', items: { type: 'string' } },
+              origin: { type: 'string' },
+              source: {
+                type: 'array',
+                items: { type: 'object', properties: { file: { type: 'string' }, quote: { type: 'string' } }, required: ['file', 'quote'], additionalProperties: false },
+              },
+            },
+            required: ['text', 'verdict'],
+            additionalProperties: false,
+          },
+        },
         precedent: {
           type: 'object',
           properties: {
@@ -1138,9 +1222,17 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://scene/{project}/{scene}', name: 'scene laid out', description: 'One scene\'s cut as ranges: each item with its time in the scene and the film, its media and file ranges, its lane and what it is connected to', mimeType: 'application/json' },
   { uriTemplate: 'cut0://film/{project}', name: 'film projects', description: 'The Final Cut projects of the newest library read and the likely sections of the film, in order', mimeType: 'application/json' },
   { uriTemplate: 'cut0://compare/{project}/{a}/{b}', name: 'compare', description: 'Exact A/B diff between two branches, exports, scenes or sequences: added, removed, reordered and trimmed clips, pacing, beat alignment and loudness deltas', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://sent-films/{project}', name: 'sent films', description: 'Every sent film in order, parent link, current flag, and what the owner was told (host paths stripped)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://so-far/{project}', name: 'where the film stands', description: 'One page for a chat that did not make the film so far: what it is about, the newest cut and what was said of it, what was left unfinished, what has to stay, what was tried and decided, and the next step', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://so-far/{project}/{what}', name: 'where the film stands, one kind of it whole', description: 'In lines to read. what: said (what they said of each cut and what became of it; ?cut=), shots (what they want of each shot of the newest cut; ?part=), tried (versions that were tried, with their words), decided (what they answered and turned down; ?about=<words> before you ask them something), left (what was begun and not sent)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://sent-compare/{project}/{a}/{b}', name: 'sent compare', description: 'Shot, credits-photo, and repeat diff between two sent cuts or the working cut', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://film-shape/{project}/{cut}', name: 'film shape', description: 'The shape of a sent cut (the newest where none is named), measured against itself: where it builds, rests, turns and is highest and what the song does there, each with its numbers; the longest stretches with nothing new; what is seen twice; what comes back after a long time away; and what agents said it sets up and pays off', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://fits/{project}/{cut}', name: 'what fits here', description: 'For a place in a cut (the newest where none is named; ?after=<shot> or ?before= or ?instead_of=), the best few pieces of the footage with their exact seconds and why each fits: time, movement over the cut, where one looks, size, light, who is in it, the song at that second, what is not used yet. How much each kind counts comes from the cuts this person made. ?need=<what is wanted there, in words>. Says so when nothing fits well', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://repeats/{project}', name: 'repeats', description: 'Whole-film clip, near-overlap, and photo repeat measurements (neutral unless owner ruled)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://continuity/{project}', name: 'continuity', description: 'Local craft and continuity checks across a project or version (?version=<ref>&loudness_lu=<n>): duplicate footage, adjacent same-moment clips, weak drop picks, quick song fade cuts, camera clashes, placeholders in done/exported parts, flash frames, gaps, loudness jumps and beat sync', mimeType: 'application/json' },
   { uriTemplate: 'cut0://continuity/{project}/{scene}', name: 'continuity of a scene', description: 'Local craft and continuity checks for one scene and the scenes inside it', mimeType: 'application/json' },
   { uriTemplate: 'cut0://moments/{project}', name: 'ranked moments', description: 'Action-peak moments with setup_s, peak_s, payoff_s, and 1-5 score_5 ranked by climax (?from=&to=&max_s=&in_film=false&sort=climax&min_score=&limit=)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://seconds/{project}/{clip}', name: 'the seconds of a clip', description: 'Which few seconds of one clip to take for a place of so many (?long=3&most=3), each with why, and what happens in it when: who comes in and goes out, when the camera settles, where a movement begins and peaks, who looks at the camera, what is said, a laugh and what came before it', mimeType: 'application/json' },
   { uriTemplate: 'cut0://coverage/{project}', name: 'footage coverage', description: 'Per-layer footage analysis coverage, broken down by source as the files say (camera make and model, codec, container, interlaced) (?prefix=<file name start>&source=<key>&layer=&missing_only=true)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://copies/{project}', name: 'linked copies', description: 'Duplicate and lower-resolution copy groups preferring the highest-quality canonical copy (?asset=<aid>)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://ledger/{project}', name: 'used-moments ledger', description: 'Used source ranges per version of every part, cross-part moment claims, duplicate ranges across parts, and unused moments scored 4-5 (?view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=)', mimeType: 'application/json' },
@@ -1149,6 +1241,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://people-moments/{project}', name: 'people per moment', description: 'Unnamed stable person_key per moment (in_frame, featured, speaking, strangers, me_alone once faces.me is set)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://speech-meta/{project}', name: 'speech timings and flags', description: 'Class D speech line start/end, delivery (to_camera vs background), and mentions_person_name flag with share.speech still off (zero transcript words)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://flags/{project}', name: 'proposed flags', description: 'Proposed time-ranged flags (number_plate, readable_sign, private_talk, food, strangers); proposals only, never auto-holds', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://happenings/{project}', name: 'happenings', description: 'The film as what happened in it: clips filmed in one go, each with a title, what happens, who by how they look, its best seconds, and whether anybody looked at it; cut0://happenings/{project}/<happening> has its clips', mimeType: 'application/json' },
   { uriTemplate: 'cut0://places/{project}', name: 'inferred places', description: 'Clip places including chronological neighbor inference for clips without GPS, marked inferred: true with inferred_from provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://song-maps/{project}', name: 'song maps and joins', description: 'Structured song maps (real starts, bars, beats, downbeats, sections, vocal entries, hits) and part-boundary song joins (L-cut, pre-lap, ring-out, continuation)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://edit-table/{project}/{version}', name: 'edit table and pre-FCP checker', description: 'First-class edit table rows with pre-Final Cut checks (overlaps, gaps, source lengths, rate conform, duplicate clips, real song starts, boundary continuity, speech fades, duplicate sound beds)', mimeType: 'application/json' },
@@ -1161,7 +1254,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://readback/{project}/{version}', name: 'FCP readback comparison', description: 'Read-only comparison of what Final Cut stored (from library copies only) vs intended frames, speeds, and audio levels', mimeType: 'application/json' },
   { uriTemplate: 'cut0://resolve/{project}/{sequence}', name: 'resolve timecode', description: 'Resolve a timecode (?t=<seconds or HH:MM:SS:FF>) on a sequence, branch, export, scene or film to the exact clip, source range, project row, scene and version', mimeType: 'application/json' },
   { uriTemplate: 'cut0://references/{project}', name: 'reference metrics', description: 'Measured editing metrics for reference videos in a project (?asset=&version=): shot lengths, beat-cut share, song changes, opening and ending profiles, plus numeric comparison against a version', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://problems/{project}/{version}', name: 'what is wrong with a version', description: 'Every finding on one version in one list: what blocks first, then by time, each with its source (cut checks, movie, edit table, the owner\'s checks, locked parts and taste)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://problems/{project}/{version}', name: 'what is wrong with a version or a cut', description: 'Every finding on one version of a part, or on a whole cut that was sent (by its name), in one list: what blocks first, then by time, each with its source (cut checks, movie, edit table, the owner\'s checks, locked parts and taste)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://critic/{project}/{version}', name: 'critic review', description: 'Critic stage review of a version against craft checks and project references (?reference=), returning pass/hold verdict, blocking and advisory findings, and hold reason', mimeType: 'application/json' },
   { uriTemplate: 'cut0://faces/{project}', name: 'who is in a clip, and where else', description: '?clip=<clip>[&at_s=]: who is in a clip you know and in which others, surely or only likely, and whether the film plays those; ?person= for somebody known. Without: the unnamed people found in the footage (?version=&end_s=), whether everyone is in a version and who is held at the end (off unless setting vision.faces is true)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://presence/{project}', name: 'screen time presence', description: 'Seconds on screen per person, place, and object across the film, each part, each version, and unused footage (optional ?version=&scene=)', mimeType: 'application/json' },
@@ -1172,9 +1265,12 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://facts/{project}', name: 'range facts', description: 'Unified range fact search (?asset=&kind=&label=&q=&source=&checked=&from_s=&to_s=&include_measured=&analyzer=&version=&run=&include_history=&limit=) combining stored open-vocabulary range facts and measured time-ranged layers with raw measurements and analyzer provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://footage/{project}', name: 'compound footage query', description: 'One search over the footage: the words each shot is described with, how many people are in it, when and where (?q=&people=none|one|two|more&faces=&time_of_day=morning|afternoon|evening|night&place=), together with what was measured (?view=ranges|clips|laughs|takes|angles|retakes|beats|concepts|people&seen=&sound=&person=&camera_motion=&framing=&no_speech=&speech_q=&vlm_q=&vlm_backend=cloud|local&visual_q=&device=&day=&folder=&since=&in_film=&min_aesthetics=&min_lufs=&max_lufs=&min_motion=&max_motion=&no_clipping=&has_stutter=&not_seen=&concept=&window_s=&sort=relevance|visual|opening|aesthetics|motion|loudness|duration|time&limit=) intersecting time-ranged facts, VLM shot descriptions, and local SigLIP 2 visual search with raw measurements and analyzer provenance', mimeType: 'application/json' },
   { uriTemplate: 'cut0://analyzers/{project}', name: 'analyzer inventory and run diff', description: 'List every analyzer and version that produced observations or range facts in a project (?layer=&asset=&extractor=&limit=), and compare two runs (?run_a=&run_b=) non-destructively', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://stories/{project}', name: 'ways to tell the film', description: 'The stories offered for the film, each an order of happenings with what it does and costs, what the person changed or chose, and the story of the newest cut', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://stories/{project}/{story}', name: 'one way to tell the film', description: 'One story; how in its place: how an order is found in what was filmed', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://story-plan/{project}', name: 'story and songs plan', description: 'Owner-agreed story premise, planned parts in order, and chosen songs linked to cut0 song maps (zero lyrics)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://batches/{project}', name: 'batches', description: 'Durable unattended batches for a project with live progress, shard fan-out status (shards_done, clips_done, active_runs, eta_s, reported_cost_usd), and task counts', mimeType: 'application/json' },
   { uriTemplate: 'cut0://batches/{project}/{batch}', name: 'batch detail', description: 'One durable batch with per-task progress and shard status', mimeType: 'application/json' },
-  { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, and context snippet (share.speech and hold gated)', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://speech/{project}', name: 'speech search', description: 'Catalogue-wide structured speech search (?q=&asset=&speaker=&takes=1&limit=) returning exact word-level [in_s, out_s], unnamed speaker turn, who says it where the pictures settle that, context snippet, and how clear the line is said; takes=1: what is said more than once, with each take (share.speech and hold gated)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}', name: 'owner notes', description: 'Open and answered time-anchored owner notes (?scene=&status=open|answered|all) grouped per part with whole-film pin and answering version linkage', mimeType: 'application/json' },
   { uriTemplate: 'cut0://notes/{project}/{scene}', name: 'scene owner notes', description: 'Open and answered time-anchored owner notes for one scene (?status=open|answered|all)', mimeType: 'application/json' },
   { uriTemplate: 'cut0://precedents/{project}/{scene}', name: 'precedents', description: 'The owner\'s precedents for a scene: on it, the scenes around it and the whole film, live ones first', mimeType: 'application/json' },
@@ -1185,6 +1281,7 @@ export const TEMPLATES = [
   { uriTemplate: 'cut0://checks/{project}', name: 'checks', description: 'The owner\'s checks for a project: measurable rules run on proposals of ranges and on exports', mimeType: 'application/json' },
   { uriTemplate: 'cut0://branch/{id}', name: 'branch', description: 'A version of a scene of the film: its ranges in order, parent and rationale', mimeType: 'application/json' },
   { uriTemplate: 'cut0://concept/{id}', name: 'concept', description: 'An editing concept: definition, aliases, broader and related ones, Final Cut steps, examples', mimeType: 'application/json' },
+  { uriTemplate: 'cut0://skill/{heading}', name: 'one part of how to work with cut0', description: 'One part of how to work with cut0, by its heading, such as search or music; cut0://skill/parts lists them', mimeType: 'text/markdown' },
   { uriTemplate: 'cut0://md/{project}/{view}', name: 'markdown', description: 'A read-only Markdown view: brief, precedents, decisions, bible or glossary', mimeType: 'text/markdown' },
 ];
 export const FIXED = [

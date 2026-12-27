@@ -13,7 +13,7 @@ clone, and a pull under it would mix two versions.
 ## What happens to your data
 
 The log stays as it is: no version of cut0 rewrites an event. The tables built from the log are built
-again when the new version needs them to be, so the first start can take longer than usual: 15 to 40
+again when the new version needs them to be, so the first start can take longer than usual: 10 to 40
 seconds for a log of a million events, and more on a busy Mac or a slow disk. The board opens when it
 is through. Until then cut0 says what it is doing and how far it is, in `daemon.log` and wherever you
 wait for it:

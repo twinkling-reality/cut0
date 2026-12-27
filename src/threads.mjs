@@ -18,7 +18,7 @@
 //   {"op": "thread", "project", "action": "end", "thread"}
 import { Refusal, checkProjectId, isStr, singleLine, unknownFields } from './refusal.mjs';
 import { OWNER, requestMeta } from './store.mjs';
-import { FILM, NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS } from './scenes.mjs';
+import { NAME_MAX, THREAD_ID, THREAD_KINDS, THREAD_ACTIONS } from './scenes.mjs';
 
 export const LINE_MAX = 300;
 export const MAX_SPANS = 500;

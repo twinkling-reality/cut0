@@ -25,7 +25,11 @@ const PATH_SHAPE = /(?<![\p{L}\p{N}_:/.~\\])(?:~|\.{1,2})?\/[^\s/]+\//u;
 const HOME_SHAPE = /(?<![\p{L}\p{N}_:/.])~\/[^\s/]/u;
 const DRIVE_SHAPE = /(?<![\p{L}\p{N}_])[A-Za-z]:\\/u;
 const FILE_URL = /\bfile:\/\//i;
-export const looksLikeFile = (s) => NAME_SHAPE.test(s) || PATH_SHAPE.test(s) || HOME_SHAPE.test(s) || DRIVE_SHAPE.test(s) || FILE_URL.test(s) || LOCAL_PATH.test(s);
+export const hasFolders = (s) => PATH_SHAPE.test(s) || HOME_SHAPE.test(s) || DRIVE_SHAPE.test(s) || FILE_URL.test(s) || LOCAL_PATH.test(s);
+export const looksLikeFile = (s) => NAME_SHAPE.test(s) || hasFolders(s);
+const NAME_ALL = new RegExp(NAME_SHAPE.source, 'giu');
+// Where the names of media files in a text end.
+export const nameEnds = (s) => [...s.matchAll(NAME_ALL)].map((m) => m.index + m[0].length);
 const SHAPE_FIX = 'this looks like a file path or a media file name. Name media by asset id or a cut0:// address, and describe it in words, never by its path or file name.';
 
 // Refuses the first string (or key) in what an agent writes that looks like a file path or name.

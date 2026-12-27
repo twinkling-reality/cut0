@@ -139,7 +139,7 @@ test('a version the owner turned down is refused when an export makes it again, 
 test('a no on a decision whose turned-down option is a version holds that version', async () => {
   await project('decided');
   const p = await tool(d, d.leadToken, 'propose', { project: 'decided', branches: [
-    { scene: 'End', label: 'end on the 30p clip', rationale: 'option A', ranges: [r('c25', 0, 3), r('c30', 0, 4)] },
+    { scene: 'End', label: 'end on the 30p clip', rationale: 'option A, for the light', ranges: [r('c25', 0, 3), r('c30', 0, 4)] },
     { scene: 'End', label: 'end on the 23.976 clip', rationale: 'option B', ranges: [r('c25', 0, 3), r('c2398', 0, 3)] },
   ] });
   const [a, b] = p.json.records.branches;
@@ -955,7 +955,10 @@ test('a run\'s token is blind outside its project: find, read, /api/read and MCP
     assert.ok(lead.json.count > 0, `the lead finds ${JSON.stringify(args)}: ${lead.text}`);
     const mine = await tool(d, tok, 'find', args);
     assert.equal(mine.status, 200, mine.text);
-    assert.ok(!mine.text.includes('zebra') && !mine.text.includes(t), `find ${JSON.stringify(args)}: ${mine.text}`);
+    // The answer names what was asked and nothing more: a word that no film here has is answered alike.
+    const none = await tool(d, tok, 'find', JSON.parse(JSON.stringify(args).replace('zebra', 'giraffe')));
+    assert.equal(mine.text.replaceAll('zebra', 'giraffe'), none.text, `find ${JSON.stringify(args)}`);
+    assert.ok(!mine.text.includes('zebra calm') && !mine.text.includes('No zebra') && !mine.text.includes(t), `find ${JSON.stringify(args)}: ${mine.text}`);
   }
   // Other tools naming the other work's media, by id alone.
   const look = await tool(d, tok, 'frame_lookup', { image: { asset: away, t: 0 } });

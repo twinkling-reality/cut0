@@ -114,7 +114,7 @@ test('hold_answer, hold_lift, hold_decline, held_options, inbox delivery, blind 
           ranges: [{ asset: clipA, in: 0, out: 2 }],
         },
         {
-          scene: 'Middle', label: 'Middle v2', rationale: 'Alt cut',
+          scene: 'Middle', label: 'Middle v2', rationale: 'Alt cut, for the light',
           ranges: [{ asset: clipB, in: 0, out: 1.5 }],
         },
       ],
@@ -251,7 +251,7 @@ test('hold_answer, hold_lift, hold_decline, held_options, inbox delivery, blind 
     // Passkey enforcement: once passkey enrolled, session-only hold_lift returns 401 passkey-required, and passkey-signed succeeds and passes audit.
     const [bPk] = ok(await tool(d, editor, 'propose', {
       project: 'film',
-      branches: [{ scene: 'Passkey', label: 'PK v1', rationale: 'pk', state: 'not built', held: 'Wait for passkey', ranges: [] }],
+      branches: [{ scene: 'Passkey', label: 'PK v1', rationale: 'pk, for the light', state: 'not built', held: 'Wait for passkey', ranges: [] }],
     }), 'pk branch').records.branches;
     const auth = softAuthenticator();
     const pkBegin = ok(await request(`${d.origin}/api/owner/passkey/begin`, { method: 'POST', body: {}, headers: board(d) }), 'pk begin');
@@ -299,7 +299,7 @@ test('time and roster by on every waiting thing (decision, versions, order, held
       decisions: [{ choice: 'act1.open', scene: sc1.id, question: 'Start cold?', options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] }],
       branches: [
         { scene: sc1.id, label: 'Act One tight', rationale: 'Tighter', held: 'Waiting on music cue', ranges: [{ asset: clipA, in: 0, out: 1.5 }] },
-        { scene: sc2.id, label: 'Act Two alt', rationale: 'Alt', ranges: [{ asset: clipB, in: 0, out: 1.5 }] },
+        { scene: sc2.id, label: 'Act Two alt', rationale: 'Alt, for the light', ranges: [{ asset: clipB, in: 0, out: 1.5 }] },
       ],
       scenes: [{ action: 'order', scene: 'film', children: [sc2.id, sc1.id], reason: 'Try reverse order' }],
     }), 'propose waiting items');

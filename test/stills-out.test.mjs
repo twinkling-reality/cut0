@@ -240,7 +240,8 @@ test('who answers is asked before any still is sent', { timeout: 120000 }, async
   await film(async ({ store, act, set, ask, sent, dir }) => {
     const none = { stills: 0, clips: 0, unknown_costs: 0, last: null };
     const only = ({ stills, clips, unknown_costs, last }) => ({ stills, clips, unknown_costs, last });
-    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 400 }) };
+    // Long enough for the stand-in to have started on a busy Mac: it is counted once it has.
+    const quick = { callCloud: (o) => callAnthropicVision({ ...o, answerMs: 4000 }) };
     for (const [mode, words, opts] of [
       ['other', /calls go to bedrock, not to Anthropic, so no still was sent/], ['does not say who', /does not say who serves it, so no still/], ['too old', /too old to say who serves it: update it, so no still/],
       ['sent on by its settings', /settings send its calls to 127\.0\.0\.1:\d+, not to Anthropic, so no still/], ['moved', /calls go to vertex, not to Anthropic, so no still/], ['withheld', /does not show the settings it goes by, so no still/],

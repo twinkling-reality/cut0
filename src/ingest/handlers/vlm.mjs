@@ -131,7 +131,7 @@ export function createVlmHandlers(ctx, { isStopping = () => false } = {}) {
 
     // Auto-manage a loopback llama-server for multi-clip local batches (falls back cleanly to llama-mtmd-cli).
     let managedServer = null;
-    if (backend === 'local' && !explicitServerUrl && d.auto_server !== false && items.length >= 2) {
+    if (backend === 'local' && !explicitServerUrl && d.auto_server !== false && (items.length >= 2 || pass === 'moment')) {
       managedServer = await startLocalVlmServer({
         modelsDir,
         slots: concurrency,

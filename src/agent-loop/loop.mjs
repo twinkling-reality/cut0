@@ -17,11 +17,12 @@ import { createNews } from './news.mjs';
 import { createAside } from './left-out.mjs';
 import { createFaults, TO_KNOW } from './faults.mjs';
 import { createBrief } from './brief.mjs';
+import { createStands } from './stands.mjs';
 import { createWakes } from './wakes.mjs';
 import { createHandOver } from './hand-over.mjs';
-import { fitting, listed, plural, safeWords, MOST_TITLE } from './words.mjs';
+import { fitting, listed, plural, safeWords } from './words.mjs';
 import { moreLine } from './ask.mjs';
-import { hearsByItself } from './connection.mjs';
+import { hearsByItself, toldBeside } from './connection.mjs';
 import { idsOf } from '../links.mjs';
 import { SIGN_IN_LINE } from './lines.mjs';
 
@@ -48,11 +49,11 @@ const HANDED_MS = 5000;
 const BRIEF = 'brief';
 const SEEN = 'seen';
 // How a version's file says where the sound of a shot starts and ends: told to a chat once, beside what
-// cut0 says of a version it saved whose file says neither. SOUND: the name it is kept by as told.
+// cut0 says of a version it saved whose file says neither; a table has rows of their own for it. SOUND: the name it is kept by as told.
 const SOUND = 'sound';
-const SOUND_WORDS = "When a shot's sound starts before its picture or runs on after it, write sound_in and sound_out. cut0 names the technique from them.";
+const SOUND_WORDS = "When a shot's sound starts before its picture or runs on after it, write sound_in and sound_out.";
 const QUIET = Object.freeze({ text: '' });
-const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', missing: 'shots with no clip', 'missing yet': 'clips still to be found', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
+const SAME = { twice: 'moments shown twice', word: 'cuts inside a word', line: 'lines that are cut short', near: 'one clip again within a few shots', level: 'sound that changes at a cut', words: 'the same words in two clips', ends: 'pieces that run into another shot of their clip', 'ends yet': 'clips still read for where their shots end', 'put on': 'what was put on its footage before', 'asks out': 'a clip in which somebody asks that it stays out', missing: 'shots with no clip', 'missing yet': 'clips still to be found', why: 'reasons not given', preview: 'no preview', movie: 'what the checks on its movie found' };
 const ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 // The tools a chat's own program calls by itself: counted apart from what the agent asks, and in no
@@ -66,8 +67,8 @@ export const loopArgsForLog = (a) => (a && typeof a === 'object' ? {
 
 // filmOf(ctx): the film a lane is on, as lane_resume finds it, or null. need: the door's scope check.
 // follows: the followed folders, as an agent may know them (work-folders/follower.mjs story).
-export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
-  const { plain, quoted, clean } = safeWords(carries);
+export function createAgentLoop({ store, graph, need, filmOf, origin = '', follows = null, newestCut, keyDir = null, carries = () => false, log = () => {}, timing: { stepMs = SETTLE_MS, handedMs = HANDED_MS, ...waits } = {}, now = () => Date.now() }) {
+  const { plain, clean } = safeWords(carries);
   // Its tables come within a write of the store's own, so the store knows them for its own and a stop
   // right after keeps the state the next start is fast by.
   const told = store.atomic(() => createTold({ db: store.db, now }));
@@ -75,8 +76,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   const aside = createAside(log);
   const faults = createFaults({ store, graph, follows, news, carries, aside });
   let offers = null;
-  const brief = createBrief({ store, graph, follows, news, carries, aside });
-  const hands = createHandOver({ store, graph, follows, told, origin, carries });
+  const stands = createStands({ store, graph, carries, aside });
+  const brief = createBrief({ store, graph, follows, news, carries, aside, stands });
+  const hands = createHandOver({ store, graph, follows, told, origin, newestCut, carries });
   const wakes = createWakes({ store, log, now, ...waits });
   // A file read for an agent is cut0's own reading, in nobody's name.
   const outside = AsyncLocalStorage.snapshot();
@@ -133,7 +135,6 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
 
   // ---------- the three answers ----------
 
-  const film = (w) => `the film ${w.project}, titled ${quoted(store.getProject(w.project).title, MOST_TITLE)}`;
   const NONE = new Set();
   // What the person did with something this chat handed them is said as the answer to it, and first: a line
   // of its own over the news, whose line begins with its id as every other does.
@@ -155,7 +156,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     const { lines, left } = fitting(items.map((x) => `- ${x.text}`), MOST_NEWS);
     const more = read < w.head;
     const rest = left || more ? [`${more ? 'More' : `${left} more`} ${left === 1 && !more ? 'is' : 'are'} in board_inbox and at cut0://precedents/${w.project}.`] : [];
-    const head = `From cut0, which keeps the record of ${film(w)}. Decided since ${w.helper ? 'this helper started' : 'this chat last heard'}:`;
+    const head = `From cut0, on the film ${w.project}. Decided since ${w.helper ? 'this helper started' : 'this chat last heard'}:`;
     const given = items.slice(0, lines.length);
     return {
       text: [head, ...lines, ...rest].join('\n'), upto: placeAfter(read, all.filter((x) => !given.includes(x))), gave: given.map(itemName),
@@ -175,6 +176,15 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   }
   const briefFor = (w) => { const b = briefOf(w); return answer(w, b.text, b.heard); };
 
+  // The versions whose reason a session was asked for as its turn ended: once in a turn, and again at the end of the next.
+  const askedAtEnd = new Map();
+  function keepAsked(w, name) {
+    const k = keyOf(w);
+    const had = askedAtEnd.get(k) ?? new Set();
+    askedAtEnd.delete(k);
+    askedAtEnd.set(k, had.add(name));
+    if (askedAtEnd.size > MOST_HELD) askedAtEnd.delete(askedAtEnd.keys().next().value);
+  }
   // The versions looked at, as lines, and what has then been heard. end: the turn is ending.
   const before = new Map(); // an agent and a version: what it was last told of it
   // gave: what another step of the same moment was handed. taken: what stands in front of it in the answer.
@@ -192,7 +202,12 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     for (const [n, [id, r]] of looks.entries()) {
       given.push(stateName(id, r.state));
       const had = told.toldOf(w.lane, w.agent, id, r.state);
-      const list = asked || !had.mine ? r.faults : r.faults.filter((f) => !had.mine.has(f.key));
+      // Filter out notices the agent acknowledged ("backup, ignore"), and fold structural notices already
+      // told for this branch across saves so each notice is said once per version.
+      const unignored = r.faults.filter((f) => !told.ignored(w.project, f.key) && !told.ignored(w.project, `${id}:${f.key}`));
+      // Said once for a state of a version. A reason that is still missing as the turn ends is asked for once more.
+      const again = (f) => end && f.key === 'why' && !askedAtEnd.get(keyOf(w))?.has(stateName(id, r.state));
+      const list = asked ? unignored : unignored.filter((f) => (!had.mine || !had.mine.has(f.key) || again(f)) && (!['preview', 'missing', 'word'].includes(f.key) || !told.saidOnBranch(w.lane, id, f.key)));
       const key = `${w.lane}\0${w.agent}\0${id}`;
       const last = before.get(key);
       const wrong = r.faults.some((f) => !TO_KNOW.has(f.key));
@@ -215,6 +230,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       counts.push(count);
       heard.push(() => {
         if (!asked || list.length || says) told.looked(w.lane, w.agent, id, r.state, [...list.filter((f) => f !== unasked).map((f) => f.key), ...(later || (asked && !says) ? [] : [SEEN])]);
+        if (end && list.some((f) => f.key === 'why' && f !== unasked)) keepAsked(w, stateName(id, r.state));
         before.delete(key);
         before.set(key, Object.assign(new Set([...r.faults.filter((f) => f !== unasked).map((f) => f.text), ...(counted && !later ? [counted] : [])]), { wrong, some: r.faults.length > 0 }));
         if (before.size > MOST_HELD) before.delete(before.keys().next().value);
@@ -236,7 +252,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     }
     // In the room the limit leaves after what is wrong, else at the next save.
     const silent = end || asked || gave.has(SOUND) || told.everSaid(w.lane, SOUND) || whole(looks.length) < SOUND_WORDS.length + 120 ? null
-      : branches.find((id) => given.some((x) => x.startsWith(`${id}@`)) && follows?.soundUnsaid?.(w.project, id));
+      : branches.find((id) => given.some((x) => x.startsWith(`${id}@`)) && follows?.soundUnsaid?.(w.project, id) && follows.said?.(w.project, id)?.format === 'json');
     if (silent) {
       const { head, state } = faults.of(w.project, silent);
       const at = blocks.findIndex((b) => b.startsWith(`cut0 checked ${head}`) && b.includes('\n'));
@@ -265,15 +281,18 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // What the chat has to give the person as its turn ends, in one line with one address (hand-over.mjs):
   // { text, heard }. said: the ids of the addresses that stand in its answer already, which it gave by itself.
   const LEAD = { alone: 'New for the person to look at. Say only this line to them now', after: 'Then end your answer to the person with this line, and say before it what you left as it is' };
-  function handOver(w, { files = [], said = [], after = false } = {}) {
+  // film: the address of the film stands in it, which gives them the newest cut.
+  function handOver(w, { files = [], said = [], film = false, after = false } = {}) {
     if (w.helper || /^run-/.test(w.lane)) return null;
     const things = [...hands.fresh({ project: w.project, lane: w.lane, since: sinceOf(w), files }), ...elsewhere(w)];
-    const given = things.filter((x) => said.includes(x.ref));
-    const rest = things.filter((x) => !said.includes(x.ref));
+    const cut = film ? hands.cutWith(w.project, things) : null;
+    const has = (x) => said.includes(x.ref) || !!cut?.has(x);
+    const given = things.filter(has);
+    const rest = things.filter((x) => !has(x));
     if (given.length) store.atomic(() => told.show(w.lane, randomUUID(), hands.inOrder(given)));
     if (!rest.length) return null;
     return {
-      text: `${LEAD[after ? 'after' : 'alone']}, in the language you speak with them, the address as it stands:\n${hands.give(w.project, rest).line}`,
+      text: `${LEAD[after ? 'after' : 'alone']}, in their language, the address as it stands:\n${hands.give(w.project, rest).line}`,
       heard: () => told.show(w.lane, randomUUID(), hands.inOrder(rest)),
     };
   }
@@ -309,9 +328,9 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
   // behind or what was decided since, or has made nothing for a while.
   const turns = new Map(); // a chat: { hand, at, things }
   const SIGN_IN = `Add this: ${SIGN_IN_LINE} Never do that for them: it signs in as the person.`;
-  const SAY = 'As you end your turn, give the person this line, the last of your answer, in the language you speak with them, the address as it stands. It stands for every such line you were given before in this turn.';
+  const SAY = 'End your turn with this line to the person, in their language, the address as it stands. It stands for every such line of this turn.';
   function offer(lane, project) {
-    if (/^run-/.test(lane) || hearsByItself(keyDir, lane)) return null;
+    if (/^run-/.test(lane) || hears(lane)) return null;
     const fresh = hands.fresh({ project, lane, since: keyMade.get(lane)?.event ?? 0 });
     if (!fresh.length) return null;
     const open = turns.get(lane);
@@ -361,6 +380,13 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
 
   // ---------- the tools ----------
 
+  // The chats whose program was seen to run cut0's lines: until it was, what such a chat has to know comes
+  // with the answers of the tools it calls (beside, mcp-stdio.mjs and setup/call.mjs), and after that no more.
+  const hooked = new Set();
+  const hears = (lane) => hearsByItself(keyDir, lane, () => hooked.has(lane));
+  const besides = new Map(); // a chat: the session whose answers they come with
+  const ran = (ctx, a) => { if (a.session && a.beside !== true) hooked.add(ctx.lane); };
+
   const tools = {
     // What was decided since this agent last heard. heard: the id of an answer that was printed. wait:
     // hold the line until the owner decides something, for a chat that has finished its turn.
@@ -369,11 +395,13 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       if (bad.length) throw new Refusal(bad);
       need(ctx, 'read');
       if (a.heard !== undefined) return settle(ctx.lane, a.heard);
+      ran(ctx, a);
       turns.delete(ctx.lane);
       if (a.wait === true) return waitFor(ctx, a);
       const w = who(ctx, a);
       if (!w) return QUIET;
       wakes.began(w.lane, w.session);
+      askedAtEnd.delete(keyOf(w));
       if (w.session && !w.briefed) return briefFor(w);
       const n = decided(w, w.session ? 'turn' : 'asked');
       if (!n) return QUIET;
@@ -385,16 +413,25 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     // after a tool that may have written one: what changed since this agent last heard, and what the
     // owner decided meanwhile; at "end", what it leaves behind, and what it has for the person to look at;
     // at "helper", what a helper of its that has ended left behind. said: the ids of an address of cut0's
-    // that stands in its answer already.
+    // that stands in its answer already. beside: it goes with the answer of another tool, for a chat that does
+    // not hear by itself: for one that does there is nothing.
     version_faults(ctx, a = {}) {
-      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at', 'said'], { what: 'version_faults' });
+      const bad = unknownFields(a, ['session', 'helper', 'files', 'version', 'cwd', 'at', 'said', 'beside'], { what: 'version_faults' });
       if (bad.length) throw new Refusal(bad);
+      if (a.beside !== undefined && typeof a.beside !== 'boolean') throw new Refusal({ field: 'beside', fix: 'beside is true or left out.' });
+      ran(ctx, a);
+      if (a.beside === true) {
+        if (hears(ctx.lane)) return QUIET;
+        besides.delete(ctx.lane);
+        besides.set(ctx.lane, agentOf(a));
+        if (besides.size > MOST_HELD) besides.delete(besides.keys().next().value);
+      }
       const text = (s) => typeof s === 'string' && s.length > 0 && s.length <= 4096;
       if (a.files !== undefined && !(Array.isArray(a.files) && a.files.length <= MOST_FILES && a.files.every(text))) throw new Refusal({ field: 'files', fix: `files is a list of up to ${MOST_FILES} file paths.` });
       if (a.cwd !== undefined && !text(a.cwd)) throw new Refusal({ field: 'cwd', fix: 'cwd is the folder the agent works in.' });
       if (a.version !== undefined && !/^b\d+$/.test(a.version)) throw new Refusal({ field: 'version', fix: 'version is the id of a version, such as b12.' });
       if (a.at !== undefined && !['step', 'helper', 'end'].includes(a.at)) throw new Refusal({ field: 'at', fix: 'at is "step", "helper" or "end", or left out.' });
-      if (a.said !== undefined && !(typeof a.said === 'string' && a.said.length <= 200)) throw new Refusal({ field: 'said', fix: 'said is the ids of the cut0 address in your answer to the person, such as b3-b4.' });
+      if (a.said !== undefined && !(typeof a.said === 'string' && a.said.length <= 200)) throw new Refusal({ field: 'said', fix: 'said is the ids of the cut0 address in your answer to the person, such as b3-b4, and film for the address of the film.' });
       const w = who(ctx, a);
       if (!w) return a.at ? QUIET : { text: 'cut0 does not know which film this is about: no film is given to this key yet.' };
       if (a.session) wakes.began(w.lane, w.session);
@@ -403,7 +440,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const wrong = looked.filter((x) => x?.problem).map((x) => `cut0 cannot use the version in that file: ${plain(x.problem)}.`);
       if (looked.some((x) => x && !x.problem && !x.version && !x.unread)) wrong.push(faults.unplaced(w.project));
       // An edit list cut0 is not sure of is said once: at its save, else as the turn ends.
-      const unread = looked.map((x) => x?.unread).filter((x) => x && (!a.at || !told.toldOf(w.lane, w.agent, x.id, 1).anyone));
+      const unread = looked.map((x) => x?.unread).filter((x) => x && !(a.at && x.theirs) && !told.ignored(w.project, x.id) && !told.ignored(w.project, x.name) && (!a.at || !told.toldOf(w.lane, w.agent, x.id, 1).anyone));
       if (unread.length) wrong.push(faults.unread(w.project, unread));
       const named = [...new Set(looked.map((x) => x?.version).filter(Boolean))];
       // A file that names no part of the film is said once: at its save, else as the turn ends.
@@ -434,11 +471,11 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const files = saved(w, a.cwd);
         const own = apart(w, files.map((v) => v.branch));
         const lost = (follows?.waitingSince?.(w.project, w.began, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, x.state).anyone);
-        const lists = w.helper ? [] : (follows?.unreadLists?.(w.project, a.cwd) ?? []).filter((x) => !told.toldOf(w.lane, w.agent, x.id, 1).anyone);
+        const lists = w.helper ? [] : (follows?.unreadLists?.(w.project, a.cwd) ?? []).filter((x) => !told.ignored(w.project, x.id) && !told.ignored(w.project, x.name) && !told.toldOf(w.lane, w.agent, x.id, 1).anyone);
         const waits = join(lost.length ? faults.unplaced(w.project, lost.length) : '', lists.length ? faults.unread(w.project, lists) : '');
         const c = checked(w, newestOf(files), { end: true, taken: join(own.text, waits) });
         // Its own turn is over, not only a helper's: what it made is the person's to look at.
-        const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), after: !!(c.text || waits) }) : null;
+        const given = a.at === 'end' ? handOver(w, { files, said: idsOf(a.said), film: /(?:^|-)film$/.test(a.said ?? ''), after: !!(c.text || waits) }) : null;
         const text = join(own.text, c.text, waits, given?.text);
         // Nobody is signed in: the one thing to do is added on the chat's side (ask.mjs), where cut0 is known.
         const out = text ? answer(w, text, () => { own.heard(); c.heard(); toldOfThem([...lost, ...lists.map((x) => ({ id: x.id, state: 1 }))]); given?.heard(); }) : QUIET;
@@ -457,7 +494,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
       const stands = apart(w, [...named, ...others]);
       const c = checked(w, looks, { gave, taken: stands.text });
       // The brief says it all: the step that was handed it tells it.
-      const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: true, gave });
+      // With the answer of a tool it is told at once: such a chat may ask nothing more in this turn.
+      const n = gave.has(BRIEF) ? null : decided(w, 'step', { settled: a.beside !== true, gave });
       const out = join(...wrong, stands.text, c.text, n?.text);
       const heard = () => { if (n || saves > w.saves) move(w, { upto: n ? n.upto : w.upto, saves }); n?.said(); toldOfThem(partless); c.heard(); stands.heard(); };
       if (out) return answer(w, out, heard, [...c.gave, ...(n?.gave ?? [])]);
@@ -469,6 +507,7 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     session_brief(ctx, a = {}) {
       const bad = unknownFields(a, ['session', 'helper', 'again'], { what: 'session_brief' });
       if (bad.length) throw new Refusal(bad);
+      ran(ctx, a);
       const w = who(ctx, a);
       if (!w) return { text: a.session ? '' : 'cut0 does not know which film this is about: no film is given to this key yet.' };
       if (a.session) wakes.began(w.lane, w.session);
@@ -512,8 +551,10 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
         const upto = told.chatPlace(lane);
         // Its hooks are on, or its program asked as they do within a day. Otherwise it hears only what it
         // asks for, as a chat does whose hooks were taken out.
-        const hooks = hearsByItself(keyDir, lane);
-        const asks = hooks || now() - Date.parse(told.lastPlace(lane) ?? 0) < DAY_MS;
+        const own = hears(lane);
+        // Only Claude Code has a hook that can wait for a decision and start a turn with it.
+        const hooks = own && toldBeside(keyDir, lane) === null;
+        const asks = own || now() - Date.parse(told.lastPlace(lane) ?? 0) < DAY_MS;
         return { lane, upto, hooks, by_itself: asks, last_told: told.lastSaid(lane), wakes: s.on, most_a_day: s.most, woken_today: told.wakesSince(lane, wakes.day()), waiting: wakes.waits(lane) };
       });
     const list = decisions.all(project, Math.min(Math.max(1, limit), 200)).map((e) => {
@@ -533,14 +574,26 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     return { project, chats: lanes.map(({ upto, ...l }) => l), decisions: list };
   }
 
+  const eventOf = store.db.prepare("SELECT max(id) AS id FROM events WHERE project = ? AND kind = 'precedent' AND ref = ?");
   return {
+    // Which of these things the owner said a chat has been told, by their ids.
+    heard: (project, ids) => ids.filter((id) => { const e = eventOf.get(project, id)?.id; return !!e && told.heardBy(e).length > 0; }),
     tools, view, offer, moved: wakes.moved,
+    // What they answered already to a question a chat puts to them now.
+    saidBefore: (project, question) => stands.saidBefore(project, question),
+    // Where a film stands, for a chat that asks: the page a chat starts with, or all of one kind of it (stands.mjs).
+    soFar(project, topic, query, lane) {
+      if (topic !== null || query.size) return stands.topic(project, topic, query);
+      store.needProject(project);
+      return { text: clean(brief.of({ project, lane: lane ?? 'a reader' }).text) };
+    },
     // Where a folder is asked about (setup/offers.mjs), made after the loop.
     asks(o) { offers = o; }, stop: wakes.stop,
     // What an agent read for itself, through board_inbox or lane_resume, is heard as well.
     read(lane, items) {
       const fresh = items.filter((x) => x.author === 'owner' && !x.withheld && Number.isInteger(x.event) && !told.heardBy(x.event).some((h) => h.lane === lane));
-      told.said(lane, '', fresh.map((x) => ({ ref: String(x.precedent ?? x.ask ?? x.branch ?? x.post ?? x.claim ?? x.type), event: x.event })), 'asked');
+      const list = fresh.map((x) => ({ ref: String(x.precedent ?? x.ask ?? x.branch ?? x.post ?? x.claim ?? x.type), event: x.event }));
+      for (const agent of new Set(['', besides.get(lane) ?? ''])) told.said(lane, agent, list, 'asked');
     },
   };
 }

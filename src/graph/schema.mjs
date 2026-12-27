@@ -1,8 +1,7 @@
 // Story graph constants, SQLite views/triggers, validation primitives, and glossary loader.
 import crypto from 'node:crypto';
-import { Refusal, isStr, isNum, unknownFields } from '../refusal.mjs';
+import { Refusal, isStr, unknownFields } from '../refusal.mjs';
 import { readTime, snap, gridOf, round6 } from '../records.mjs';
-import { FILM } from '../scenes.mjs';
 
 export const GRAPH_KINDS = Object.freeze({
   owner: ['precedent', 'practice', 'concept_link', 'reveal', 'branch', 'version_state', 'version_hold'],
@@ -22,7 +21,6 @@ export const PRIVATE = Object.freeze({ withheld: 'class P: shared with agents on
 export const MAX_COMPARED = 200;
 // How far a no reaches: this one item, a kind of item, or a standing rule.
 export const REACH = ['item', 'kind', 'rule'];
-export const PRECEDENT_STATUS = ['standing', 'open', 'superseded', 'reversed'];
 export const WORDS_KINDS = ['verbatim', 'paraphrase'];
 export const LINK_RELATIONS = ['example', 'broader', 'narrower', 'related', 'uses'];
 // explained: the owner put the technique in his own words.

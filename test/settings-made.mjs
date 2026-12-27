@@ -1,10 +1,10 @@
 // A made-up film for the Settings view (src/board/settings.js): 900 clips and 10 songs; 60 Final Cut
 // projects found, 5 chosen, 15 parts suggested, the film read's line 74 characters long; 4 folders, all read in; ten layers
-// analysed, one of them on two analyser versions with a re-run under way; a premise of 80 characters (`premise`
-// gives another, LONG_PREMISE is one of 300); 12 Claude Code folders (2 followed, 1 never read);
+// analysed, one of them on two analyser versions with a re-run under way; a title (`title`
+// gives another, LONG_TITLE is one longer than its row); 12 Claude Code folders (2 followed, 1 never read);
 // 3 folders followed for version files, one of them the first Claude Code folder's own;
 // 18 agents, 15 connected now, 3 of them with no title and 3 with no model said. So the view's film,
-// permissions and runs hold 4, 7 and 7 settings, its footage 4 folders and 10 layers, its connections no
+// permissions and runs hold 3, 7 and 7 settings, its footage 4 folders and 10 layers, its connections no
 // chat, 2 folders followed for versions, 12 Claude Code folders and 15 agents (the chats, the folders of
 // footage and those followed for versions each end in the row that adds one). The folders, switch by switch: the first Claude Code folder
 // has all three on (its chats read, what is typed kept since the 17th, 3 versions found); the
@@ -12,7 +12,7 @@
 // are off, with no path (one says it has one that the switch then does not find, and one is named
 // for a folder on the made-up disk); of the two other folders followed for versions one holds 2 versions, a
 // file that cannot be used and a warning, and one is gone, which the read says and which is refused
-// when it is switched on again. `empty` gives a film with nothing yet: no premise, no Final Cut
+// when it is switched on again. `empty` gives a film with nothing yet: no Final Cut
 // projects, nothing analysed, no folders, no agents. Every word here is made up; nothing reaches a
 // model or the network. A stand-in daemon answers the view's reads from it and checks each owner
 // op with the daemon's own rules (records.mjs, claude-code/settings.mjs, work-folders/settings.mjs,
@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { ROOT } from './helpers.mjs';
-import { validateSetting, settingsClash, checkPremise, SETTINGS } from '../src/records.mjs';
+import { validateSetting, SETTINGS } from '../src/records.mjs';
 import { validateConnector } from '../src/claude-code/settings.mjs';
 import { validateWorkFolder } from '../src/work-folders/settings.mjs';
 import { validateOwnerIngest, folderProgress, FIX } from '../src/ingest/owner.mjs';
@@ -38,8 +38,9 @@ import { paidBy } from '../src/run-cost.mjs';
 import { raisedBy } from '../src/ingest/needs.mjs';
 import { checkMacLimit, limitsView } from '../src/heavy/setting.mjs';
 import { limitsFor } from '../src/heavy/limits.mjs';
+import { emptyRead } from './stand-in-empty.mjs';
 
-export const COUNTS = { clips: 900, songs: 10, fcp: 60, chosen: 5, parts: 15, folders: 4, layers: 10, premise: 80, ccFolders: 12, followed: 2, workFolders: 3, lanes: 18, connected: 15 };
+export const COUNTS = { clips: 900, songs: 10, fcp: 60, chosen: 5, parts: 15, folders: 4, layers: 10, ccFolders: 12, followed: 2, workFolders: 3, lanes: 18, connected: 15 };
 // The folders followed for version files, by their made-up real paths: `own` is the first Claude
 // Code folder's (its working folder is a link to it, so only the read's `claude_code_folder` ties
 // the two), `cuts` holds versions and two things wrong, `gone` is gone. On the made-up disk and
@@ -75,8 +76,8 @@ export const PROJECT = 'film';
 export const MAC = { cores: 12, memory_gb: 32 };
 export const TITLE = 'A made-up reel';
 // 80 characters, one sentence; and one of 300.
-export const PREMISE = 'Two friends chase a ferry down a great river and are glad to miss it for a week.';
-export const LONG_PREMISE = 'Two friends drive the length of a great river in early autumn, chasing a ferry they keep missing, and the film follows how the small delays, the wrong turns and the long evenings by the water slowly turn a plan for one quick crossing into the slowest and best week either of them can remember so far.';
+// Longer than its row.
+export const LONG_TITLE = 'Two friends drive the length of a big river in early autumn, chasing a ferry they keep missing';
 const LAYER_TYPES = { vision: ['video', 'image'], faces: ['video', 'image'], motion: ['video'], loudness: ['video', 'audio'], sound: ['video', 'audio'], speech: ['video', 'audio'], music: ['audio', 'video'], meta: ['video', 'image', 'audio'], segment: ['video', 'audio'], prints: ['video', 'image'] };
 
 export const day = (d, hh = 21, mm = 4) => `2026-12-${String(d).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00.000Z`;
@@ -97,9 +98,10 @@ export function madeCoverage() {
 // (404, as an older one's); neither is kept in `refused`. `workFolders: false`: a daemon without the
 // work folders read (404, not kept in `refused` either). `chats`: the chats connected to the film, as
 // the chats read gives them (src/chats.mjs), each time in seconds ago (`connected_s`, `heard_s`,
-// `refused: { times, last_s }`). `stills`: what the stills read says was sent ({ stills, clips,
+// `refused: { times, last_s }`). `strangers`: how many of their faces he looked at, as the measured precision of
+// face-precision.mjs ({ reviewed: 0 } for none yet); without it there are none to look at. `stills`: what the stills read says was sent ({ stills, clips,
 // cost_usd, last }); nothing when it is not given.
-export function madeSettings({ empty = false, settings = { 'vision.faces': true }, extra = {}, extraSet = {}, premise = PREMISE, coverage = null, workFolders = true, chats = [], stills = null, frames = null, told = {} } = {}) {
+export function madeSettings({ empty = false, settings = { 'vision.faces': true }, extra = {}, extraSet = {}, title = TITLE, coverage = null, workFolders = true, chats = [], stills = null, frames = null, told = {}, strangers = null } = {}) {
   const assets = empty ? { video: COUNTS.clips } : { video: COUNTS.clips, audio: COUNTS.songs, sequence: COUNTS.fcp };
   const apple = 'cut0-extract 6; macOS 26.1';
   const analyzers = empty ? [] : [
@@ -176,7 +178,7 @@ export function madeSettings({ empty = false, settings = { 'vision.faces': true 
     };
   });
   const titled = lanes.slice(0, TITLES.length).map((l, i) => ({ lane: l.lane, title: TITLES[i] }));
-  return { empty, extra, settings: { ...settings, ...extraSet }, title: TITLE, premise: empty ? null : premise, assets, analyzers, jobs, film, folders, tools: {}, disk: [...folders.map((f) => f.path), FOOTAGE.day, FOOTAGE.shut], cc, wf: workFolders ? wf : null, lanes, titled, coverage, chats, stills, frames, told, mac: {} };
+  return { empty, extra, strangers, settings: { ...settings, ...extraSet }, title, assets, analyzers, jobs, film, folders, tools: {}, disk: [...folders.map((f) => f.path), FOOTAGE.day, FOOTAGE.shut], cc, wf: workFolders ? wf : null, lanes, titled, coverage, chats, stills, frames, told, mac: {} };
 }
 
 // A port of its own from the Mac: a page another test left open goes on asking the port it was opened
@@ -188,19 +190,19 @@ async function listen(server) {
 
 // The page the tests open: the board's own sheets and modules, and Settings opened on the film.
 const PAGE = `<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>cut0</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cut0</title>
 <link rel="stylesheet" href="/board.css">
 <script type="module">
 import { createApi } from '/api.js';
-import { openSettings, settingsOpen } from '/settings.js';
+import { openSettings, settingsOpen } from '/settings-page.js';
 import { setViews } from '/frame.js';
 // The row of views as the app sets it (app.js), so the top line is whole; here it goes nowhere.
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Story', 'Film', 'Footage', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
 window.__closed = 0;
 window.__settingsOpen = settingsOpen;
 // \`window.__in\` once every read asked for as Settings opened has answered.
-window.__open = async (open = null) => { window.__in = false; await openSettings({ api, project: ${JSON.stringify(PROJECT)}, title: ${JSON.stringify(TITLE)}, ...(open ? { open } : {}), closed: () => { window.__closed++; } }); window.__in = true; };
+window.__open = async (open = null) => { window.__in = false; await openSettings({ api, project: ${JSON.stringify(PROJECT)}, title: ${JSON.stringify(TITLE)}, ...(open ? { open } : {}), onFaceCheck: () => { window.__checked = true; }, closed: () => { window.__closed++; } }); window.__in = true; };
 window.__open();
 </script>
 <main id="board" class="canvas"></main>
@@ -213,6 +215,8 @@ const refusal = (e) => ({ status: e.status || 422, body: { error: 'refused', lin
 // refuse is refused with its own words and status) and applied at finish. Every op sent at begin is
 // kept in `acts`, every reanalyse in `reanalysed`, every folder tried again in `tried`, every answer of
 // 400 or more in `refused`.
+// What cut0 takes on this Mac, made up: 41 GB, 21 of them playback copies nobody played today.
+export const SPACE = { bytes: { copies: 22.3e9, backups: 6.3e9, record: 1.6e9, models: 8.3e9, old_records: 0, rest: 2.1e9 }, total: 40.6e9, free: 120e9, can_free: { copies: 960, bytes: 21.4e9 } };
 export async function serveSettings(m) {
   const acts = [];
   const reanalysed = [];
@@ -233,8 +237,6 @@ export async function serveSettings(m) {
       const kind = m.extra[op.name];
       if (kind && !(kind === 'boolean' ? typeof op.value === 'boolean' : Array.isArray(kind) && kind.includes(op.value))) throw new Refusal({ field: 'value', fix: `${op.name} is ${kind === 'boolean' ? 'true or false' : kind.join(' or ')}.` });
       const s = kind ? { name: op.name, value: op.value } : validateSetting(op);
-      const fix = settingsClash({ ...m.settings, [s.name]: s.value }, PROJECT, s.name);
-      if (fix) throw new Refusal({ field: 'value', fix }, 409);
       return () => { m.settings[s.name] = s.value; };
     }
     // As agent-loop/wakes.mjs: without a number the engine goes back to its own.
@@ -253,6 +255,10 @@ export async function serveSettings(m) {
       if (!c || c.live === false) throw new Refusal({ field: 'lane', fix: `made up: ${op.lane} is not connected.` }, 404);
       return () => { c.live = false; };
     }
+    if (op.op === 'free_space') {
+      const s = m.space ?? SPACE;
+      return () => { m.space = { ...s, bytes: { ...s.bytes, copies: s.bytes.copies - s.can_free.bytes }, total: s.total - s.can_free.bytes, free: s.free + s.can_free.bytes, can_free: { copies: 0, bytes: 0 } }; };
+    }
     if (op.op === 'this_mac') {
       const { limit, value } = checkMacLimit(op, MAC);
       return () => { if (value === null) delete m.mac[limit]; else m.mac[limit] = value; };
@@ -261,10 +267,6 @@ export async function serveSettings(m) {
       if (typeof op.title !== 'string' || !singleLine(op.title, 200)) throw new Refusal({ field: 'title', fix: 'title is a short single-line name for the film, up to 200 characters.' });
       const t = singleLine(op.title, 200);
       return () => { m.title = t; };
-    }
-    if (op.op === 'project_premise') {
-      const p = checkPremise(op.premise, 'premise', { allowNull: true });
-      return () => { m.premise = p; };
     }
     if (op.op === 'connector') {
       const { op: _, ...input } = op;
@@ -363,7 +365,7 @@ export async function serveSettings(m) {
     if (p === '/settings-test.html') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return res.end(PAGE); }
     if (p.startsWith('/api/board/')) {
       reads.push(p + (url.search || ''));
-      const needs = ['/api/board/state', '/api/board/explain', '/api/board/film', '/api/board/folders', '/api/board/analyzers', '/api/board/stills-sent'];
+      const needs = ['/api/board/state', '/api/board/film', '/api/board/folders', '/api/board/analyzers', '/api/board/stills-sent'];
       if (needs.includes(p) && q.get('project') !== PROJECT) return json({ error: 'refused', line: 'Refused: project is missing.' }, 422);
     }
     if (p === '/api/session/status') return json({ signed_in: true });
@@ -374,8 +376,6 @@ export async function serveSettings(m) {
         jobs: { total: 0, finished: 0, by_status: {}, by_kind: m.jobs, running: [], idle: false, paused: null, line: 'made up' },
       });
     }
-    // As explain.mjs: who wrote the premise is { kind: 'owner' }, or an agent with its name.
-    if (p === '/api/board/explain') return json({ project: { id: PROJECT, title: m.title }, film: { premise: m.premise ? { text: m.premise, by: { kind: 'owner' }, at: day(15) } : null, duration_s: 0, arc: [] } });
     if (p === '/api/board/film') return json(m.film);
     if (p === '/api/board/folders') return json({ project: PROJECT, folders: foldersRead(), failed: failedNow() });
     if (p === '/api/board/analyzers') return json({ project: PROJECT, analyzers: m.analyzers, range_fact_analyzers: [], multi_run_count: 0, multi_run_assets: [], line: 'made up' });
@@ -390,10 +390,13 @@ export async function serveSettings(m) {
     // As runner.mjs costView: whose account a run goes on, up to how much, and what runs cost so far.
     if (p === '/api/board/run-cost') { const usd = m.settings['run.cost_max_usd'] ?? 5; return json({ project: PROJECT, limit: { setting: 'run.cost_max_usd', usd, by: 'run.cost_max_usd' in m.settings ? 'owner' : 'cut0', default_usd: 5, min_usd: 1, max_usd: 100 }, can_start: true, paid: paidBy({ program: 'claude', limit_usd: usd }), so_far: null, ...m.cost }); }
     if (p === '/api/board/claude-code') return json(m.cc);
+    if (p === '/api/board/faces/precision-sample' && m.strangers) return json({ project: PROJECT, enabled: true, total_candidates: 84, samples: [], measured_precision: m.strangers.reviewed ? m.strangers : null });
     // As claude-code/every-folder.mjs: no Claude Code on this Mac, unless a test says so.
     if (p === '/api/board/claude') return json({ program: 'Claude Code', there: false, can: false, on: false, ...m.claude });
     // As heavy/setting.mjs: the limits of heavy work on this Mac, which are of no film.
     if (p === '/api/board/this-mac') return m.mac ? json(limitsView(MAC, m.mac)) : json({ error: 'not here' }, 404);
+    // As space.mjs: what cut0 takes on this Mac, and what of it can go now.
+    if (p === '/api/board/space') return json(m.space ?? SPACE);
     // As the follower's read: what is wrong is said only of a folder that is on; its line counts.
     if (p === '/api/board/work-folders') {
       if (!m.wf) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'not here' })); }
@@ -469,7 +472,8 @@ export async function serveSettings(m) {
         return res.end(fs.readFileSync(f));
       }
     }
-    json({ error: 'not here' }, 404);
+    const empty = emptyRead(p, ['/api/board/coverage', '/api/board/work-folders']);
+    json(empty ?? { error: 'not here' }, empty ? 200 : 404);
   });
   const port = await listen(server);
   return {

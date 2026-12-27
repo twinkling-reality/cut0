@@ -111,10 +111,11 @@ export function brokenBy({ film, keeps = null, read = null, asks = [] }) {
 //   who, time        who asks (or passed on his words) and when; of a version that broke something, who
 //                    made it, where the read says, and when
 //   stopped          whether it cannot go on until he answers
-//   stale            asked before the version in the film at that place was made, or about a version
-//                    since replaced: it is read where it stands and offered nowhere
+//   stale            asked before the version in the film at that place was made, or about a version since replaced, or two
+//                    cuts ago or more (`cuts`, when each was sent: one asked while a cut was made is still open when that
+//                    one goes out): the agents went on without him, so it is read where it stands and offered nowhere
 //   of               the thing itself, as the board's model gives it
-export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [], keeps = null, read = null, asks = [], rule = null, title = null } = {}) {
+export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [], keeps = null, read = null, asks = [], rule = null, title = null, cuts = [] } = {}) {
   if (!film?.root) return [];
   const out = [];
   const add = (kind, id, of, { scene = null, who, time, version = null, stale = false, act = ACT[kind] }) => {
@@ -163,6 +164,8 @@ export function waitingOf({ film, parts = [], runs = [], posts = [], listens = [
   }
   // The read gives the first suggestion and since when; who made it only where it says so.
   if (typeof rule?.next?.id === 'string' && rule.next.text && ms(rule.since) != null) out.push({ key: `rule:${rule.next.id}`, kind: 'rule', act: ACT.rule, part: null, scene: null, place: 'A suggested rule', version: null, who: calledBy(rule.next.by?.name ?? rule.next.by) ?? null, time: rule.since, stopped: false, stale: false, of: rule.next });
+  const past = list(cuts).filter((t) => ms(t) != null).sort((a, b) => ms(a) - ms(b)).at(-2);
+  for (const x of out) if (x.kind !== 'rule' && before(x.time, past)) x.stale = true;
   return out.sort((a, b) => rankOf(a) - rankOf(b) || b.stopped - a.stopped || ms(a.time) - ms(b.time) || a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 

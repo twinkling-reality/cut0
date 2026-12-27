@@ -87,7 +87,7 @@ test('in the film is every file of a clip: the film plays a copy with another na
 
   assert.equal((await ownerPost(d, 'scene', { project: 'film', action: 'add', name: 'Opening' })).status, 201);
   const scene = (await boardGet(d, '/api/board/story?project=film')).json.film.children[0].id;
-  const offer = async (asset) => { const p = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label: `of ${asset}`, rationale: 'a try', ranges: [{ asset, in: 0, out: 3 }] }] }); assert.equal(p.status, 201, p.text); return p.json.records.branches[0]; };
+  const offer = async (asset) => { const p = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label: `of ${asset}`, rationale: 'a try, for the light', ranges: [{ asset, in: 0, out: 3 }] }] }); assert.equal(p.status, 201, p.text); return p.json.records.branches[0]; };
   const version = await offer(b);
   const [not, means] = await laugh();
   assert.equal(not, false);

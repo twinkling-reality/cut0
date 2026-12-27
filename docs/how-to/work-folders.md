@@ -11,6 +11,11 @@ it is off. Following a folder writes nothing in it, and never goes through a lin
 When your agent works in the folder, the short way is one press: [tell it to use
 cut0](connect-an-agent.md#tell-the-agent-to-use-cut0).
 
+An agent may begin the film in a folder of its own inside the one you turned on (`cut0 kit init work/reel`). cut0 finds it
+there by its `cut0.project.json`: your Film page plays the cuts that are sent from it, and `cut0 kit` run in the folder you
+turned on goes on with it and says so. Once a cut is sent from the folder you turned on, that one is the film's. Better is to
+begin there: `kit init` in a folder inside says so.
+
 ## Turn a folder on or off
 
 It is an owner action, like every switch, sent from the board (`/api/owner/begin`, then
@@ -97,6 +102,8 @@ Every other file is ignored.
 | `part`, `version` | no | The part of the film and the version's name. Without them they come from the file's name, `<part>-<version>.json`, cut at the last dash. |
 | `line` | no | What this version does differently and why. Without it `sub` is used. It is the reason the version carries in the film; given in a later save, it is added to a version that had none. |
 | `after` | no | The version this one follows, by name; it becomes its parent when that version was followed too, and it is the version this one is compared with ([What changed since the version before](#what-changed-since-the-version-before)). |
+| `from_list`, `from_version` | no | The version this one was tried from: by the list it was copied from, as a path inside the folder, or by its id in cut0. `cut0 kit try` writes them. Such a version is one of its own even where only its sound differs. |
+| `asked` | no | What you asked for, in your own words. It stands with the version on the Film page. |
 | `preview` | no | The movie of this version, as a path inside the folder. |
 | `fcp` | no | The name of the Final Cut project this version is. |
 | `title` | no | A title, shown beside the version. |
@@ -196,8 +203,11 @@ An agent does not need to know the version file. A table is read as a version wh
 clip, a start and an end or a length, by the words of its header: `clip,in,out,reason` is as good as
 `media src_in src_out rec_in rec_out note`. Times may be seconds, frames or timecode; the frame rate is
 worked out from the table itself where it gives both. A column that says why (`why`, `reason`, `note`)
-is the shot's why. With sound, titles and gaps in the same table, the pictures are the shots, as they are
-seen: one on a higher lane covers the one under it.
+is the shot's why, and a line over the header, `# why: ...`, is the version's own. With sound, titles and
+gaps in the same table, the pictures are the shots, as they are seen: one on a higher lane covers the one
+under it. A sound row of a shot's clip says where that shot's own sound is cut. So does a level on the pictures
+(`level_db`, `volume` or `gain`, as in the lists of `cut0 kit`): their own sound plays with them, with the fades of
+the row, or is off (`mute`, or a level nobody hears). By that cut0 finds a cut inside a spoken word or line.
 
 - **What it must show.** That it is an edit: places in the film that run on from one another, columns
   only an edit has, or a name that is a part of the film or a version (`opening-v3.csv`). A list of
@@ -208,7 +218,11 @@ seen: one on a higher lane covers the one under it.
 - **Its part and its version** come from the file, its folder and its name: `film-v7/DAY-A.tsv` is v7 of
   Day A, and so is `day-a/v7.tsv`. Words behind a part's name are a try beside that version
   (`DAY-A-without.tsv`: "v7 without"), never a part of their own. A table of no part the film has is
-  shown nowhere, and the agent hears so once; only a folder that holds a whole film makes parts.
+  shown nowhere, and the agent hears so once, unless it is a list of your own: beside the folder in which the
+  project says its parts lie, or under the name of a cut that was sent. Only a folder that holds a whole film makes parts: most of
+  its tables are parts the film has, or it was sent (`SENT.json` in it names the parts, in their order), as a cut laid from
+  a [story](../explanation/stories.md) is, whose parts are called by what happens. A list in such a folder that it does not
+  name, as those of a story told before are, is not in that cut.
 - **A version is what plays in it, not a file.** A table that plays what a version of its part plays
   already is that version, under the name it has: saved again for the next film, copied to where it was
   sent from, or built from a version file, whose reasons stay. A folder called `sent` or `rejected` is
@@ -221,6 +235,8 @@ seen: one on a higher lane covers the one under it.
   version file together.
 - **The table an agent works in**, with no version in its name or its folder, is one version
   (`working: true`), changed in place at every save. It takes the name of the first one that plays the same.
+- **A table in a folder called `tries`** is a version called by what its name says behind the part:
+  `tries/ENDING-at-the-hut.tsv` is "at the hut" of the Ending.
 - **A folder with one table to a part is one version of the whole film.** `films` in
   `/api/board/work-folders` lists them, the one made last first: `name`, `made`, `parts` (each with its
   version, and whether it `changed` since the film before), `sent`, `working`. A film saved twice is
@@ -492,7 +508,9 @@ expected to change when its range, its length or how it is shown differs.
 
 Sound is compared only where a shot lies at the same seconds in both movies. Music and a voice
 laid over do not move with a shot, and cut0 cannot tell which sound is the shot's own: a shot
-that lies elsewhere is compared by its picture alone, and `picture_only` counts those.
+that lies elsewhere is compared by its picture alone, and `picture_only` counts those. Where the edit lists
+of the two versions say themselves that the sound differs (louder, quieter, another song or another place
+in it), a shot that changed in its sound alone is as the file says.
 
 The version's own list is measured against its movie too: a `dissolve` on a shot's `trans_out`
 that is a hard cut, a `reframe` that moves and is a still hold (its `at_s` are read from the

@@ -11,7 +11,7 @@ import { PAGES } from './page-words.js';
 import { createSignIn, markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { previewOf, still } from './canvas.js';
-import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready, playsOf, shotNow } from './chapters.js';
+import { renderChapters, layFilm, onShape, chosenOf, versionsRow, shotsAsk, wordsHere, ofVersion, agentFor, receiverNow, receiversOf, ownStill, askedStills, picturesOf, partPlays, filmPlays, ready, playsOf, shotNow, readingOf } from './chapters.js';
 import { shotsRead, shotAt } from './shot-at.js';
 import { clipLabels } from './clips.js';
 import { canChange } from './asking.js';
@@ -21,22 +21,31 @@ import { callChats } from './chat-words.js';
 import { calledIn } from './agents-words.js';
 import { filmMap } from './film-layout.js';
 import { askTarget, verdictTarget, newVersionTarget, VERDICTS, CHOOSE } from './chapters-ask.js';
-import { modelName } from './view.js';
+import { modelName, h, fill } from './view.js';
+import { answerWords } from './kept.js';
 import { createAgents, doingNow, words } from './chapters-agents.js';
-import { openLibrary, libraryOpen, closeLibrary } from './library.js';
-import { openReview, reviewOpen, closeReview } from './review.js';
-import { openBreakdown, breakdownOpen, closeBreakdown } from './breakdown.js';
-import { openTechniques, techniquesOpen, closeTechniques, techniquesChanged } from './techniques.js';
-import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
-import { openSettings, settingsOpen, closeSettings } from './settings.js';
-import { openShots, shotsOpen, closeShots, storyShots } from './shots.js';
+import {
+  openFootage, footageOpen, closeFootage, footageChanged, footageReread, footageAbout,
+  openReview, reviewOpen, closeReview,
+  openStory, closeStory, storyOpen, storyChanged,
+  openSettings, settingsOpen, closeSettings, settingsChanged,
+  openShots, shotsOpen, closeShots, storyShots,
+  openShown, shownOpen, closeShown,
+  openSent, closeSent, sentOpen,
+  cutStanding, openCut, closeCut, standCut, rereadCut, typeInCut, seeInCut,
+  openWatch, closeWatch, watchOpen,
+  openFaceCheck, closeFaceCheck, faceCheckOpen,
+  warmSecondaryViews,
+} from './lazy-views.js';
+import { startPlace, placeChanged, openPlace, placeOpen, placeTyped, workNow, nameNow } from './one-place.js';
 import { renderFirst } from './first.js';
 import { startOnce, readOnce, onceFirst, onceGone } from './claude-once.js';
 import { createFirstRules } from './first-rules.js';
 import { factsOf, firstOf, filmFrom, pathOf, PLAIN_TITLE } from './first-facts.js';
 import { chooseFolder, nameOfFolder, lookIn, saidOf } from './choose-folder.js';
 import { readMovie, movieAct } from './movie.js';
-import { openShown, shownOpen, closeShown } from './shown.js';
+import { filmHolds } from './film-holds.js';
+import { beforeStanding, openBefore, closeBefore, drawBefore, readBefore, playBefore, nextBefore, askBefore, beforeTyping, inRules } from './before-cut.js';
 import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { createFilms, NEW } from './films.js';
 import { filmName } from './film-about.js';
@@ -65,12 +74,15 @@ const nothingYet = () => ({
   // The owner's asks to the agents (/api/board/asks, newest first), and the ask line: whether it has
   // the keys, the last one sent until the read has it, and the last refusal, each by part.
   asks: [], ask: { on: false, mode: 'ask', pick: null, line: null, text: '', at: 0, to: 0, sent: null, refused: null, watch: null, step: null, stopping: null, stopped: new Map() },
-  // cut0's own runs in this project (/api/board/runs), and the route its runs take (the project's
-  // run.route setting in the state read).
-  runs: [], route: null, plans: new Map(),
+  // cut0's own runs in this project (/api/board/runs).
+  runs: [], plans: new Map(),
   // Each version's count of shots (/api/board/shots), by its ask, as each is first chosen; null
   // while asked or when the read refuses. Emptied with each new story read.
   shots: new Map(),
+  // The film's newest cut (cut.js), and whether he has the film's parts in front of it.
+  cut: null, partsUp: false,
+  // Where the newest cut sent of each film stands, as the live line last said it.
+  sentMarks: null,
   // How the film as one movie file stands, and what stood in its way when he last asked (movie.js).
   movie: null,
   // Each chosen part's versions against the one in the film (askAgainst), by the part.
@@ -93,6 +105,8 @@ const nothingYet = () => ({
   undo: null, outName: null,
   // On the screen of a new film, the one he came from.
   from: null,
+  // The story is open to be written over a film that has a cut or versions (before-cut.js).
+  writes: false,
 });
 const st = { gone: false, away: null, live: createLive(), listensAll: [], ...nothingYet() };
 
@@ -103,7 +117,7 @@ const rowOut = () => { const parts = storyParts(st.film, beatsOf(st.film), hasPi
 // What waits, from the reads as they stand, on the parts drawn.
 function rewait(parts = st.row.parts ?? []) {
   for (const p of st.posts.values()) p.at = sceneOfPost(st.film, parts, p);
-  st.waiting = linked.waiting(waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title }).filter((x) => !st.sent.has(x.key)));
+  st.waiting = linked.waiting(waitingOf({ film: st.film, parts, runs: st.runs, posts: [...st.posts.values()], listens: st.listens, keeps: st.keeps, read: st.read, asks: st.asks, rule: st.rule, title: st.title, cuts: st.cut?.cuts?.map((c) => c.date) }).filter((x) => !st.sent.has(x.key)));
   placeChanged();
 }
 // A post as a read gives it: kept by its id, the one it replaces marked, its pictures ready to show.
@@ -151,10 +165,86 @@ const backIn = createSignIn({
   show: (p) => (SAID.includes(p.name) ? wayIn([`${p.title}.`, p.line, p.action && { text: p.action.label, run: p.action.onClick }]) : location.reload()),
 });
 signsIn((s) => { backIn.knows(s); backIn.press(); });
-whyNot(() => { keepTyped(); closeSettings(); goView('settings', 'this-mac'); });
+whyNot(() => { keepTyped(); goView('settings', 'this-mac'); });
+// Once a cut was sent the Film page is that cut (cut.js), over the film's parts, which are behind it: they come in
+// front when one of them is gone to, when his films are opened, or with P, and Esc brings the cut back.
+const onlyFilm = (asks = !st.ask.on) => !st.gone && !!st.read && !st.partsUp && !st.from && !st.chosen && asks && !st.chap.open && !st.chap.about && !st.chap.play;
+const cutWanted = () => !!st.cut?.cut && onlyFilm() && !st.chap.loose && !st.writes && !beforeTyping();
+const viewOver = () => Object.values(VIEWS).some((v) => v.isOpen()) || placeOpen();
+function cutStands() {
+  if (!cutWanted()) return standCut(false);
+  if (cutStanding(st.project)) return standCut(true, !viewOver());
+  // From the page before it (below) its panel stays as it is, with what was being typed under it.
+  const from = beforeStanding(st.project) ? { tab: 'story', draft: closeBefore(true) ?? '' } : {};
+  openCut({ api, project: st.project, title: st.title, read: st.cut, front: () => cutWanted() && !viewOver(), parts: () => (st.row?.parts?.length ? partsUp : null), versionOf, write: () => goView('story-plan'), held: () => filmHolds({ api, project: st.project }), review: () => goView('review'), ...from });
+}
+// Before there is a cut, with nothing made yet, it is the footage and the story (before-cut.js); over a film that has
+// more it is that where the story is opened to be written.
+const nothingMade = () => ![...st.film?.byId?.values() ?? []].some((n) => n.versions.length || n.preview || n.cut) && !st.waiting.some((x) => x.part);
+// An agent is making it, from the folder it works in, and has sent no cut yet: it is still that page, with the parts there are
+// in the place of the clips.
+const inTheMaking = () => { const all = [...st.film?.byId?.values() ?? []]; return !st.cut?.cut && all.some((n) => n.versions.length) && all.every((n) => !n.cut && n.versions.every((v) => v.own || v.saved)); };
+const early = () => nothingMade() || inTheMaking();
+// What is made of each part and can be played: its movie, with its picture once that is there.
+const madeParts = () => (inTheMaking() ? st.row?.parts ?? [] : []).map((p) => madeOf(p.node.name, partPlays(p.node), p.length, { scene: p.id })).filter(Boolean);
+const madeOf = (name, preview, length, where) => (ready(preview) ? { id: preview.id, where, name, url: preview.url, length: Number(length) || 0, poster: ((x) => (x?.status === 'ready' ? x.url : null))(st.stills.get(preview.id)) } : null);
+// A question asked before a cut is answered there, also in his own words.
+const beforeWanted = () => !!st.project && onlyFilm(!st.ask.on || (st.chap.loose && ['answer', 'comment'].includes(st.ask.mode))) && (st.writes || (st.first?.count > 0 && (early() || beforeTyping()) && !cutWanted()));
+function beforeStands() {
+  if (!beforeWanted()) { if (beforeStanding(st.project)) closeBefore(); return; }
+  if (beforeStanding(st.project)) return drawBefore();
+  openBefore({
+    api, project: st.project, title: st.title, send: (text, lane, where) => askFromPlace(text, { lane, where }), act: beforeDo,
+    front: () => beforeWanted() && !placeOpen() && !Object.entries(VIEWS).some(([id, v]) => id !== 'story-plan' && v.isOpen()),
+    premise: () => { const p = st.explain?.film?.premise; return typeof p === 'object' ? p?.text : p; },
+    film: () => (st.film?.root.children ?? []).map((n) => ({ name: n.name, role: typeof n.role === 'object' ? n.role?.text : n.role })),
+    look() {
+      const ch = st.chap.loose ? chosenOf(st) : null;
+      // The keys of a question that do something here.
+      if (ch) st.chap.shown = new Set(['words', 'why']);
+      const rules = firstRules.rows().length;
+      return {
+        first: st.first ?? factsOf({ project: st.project }), said: st.said, to: nameNow(st.first?.chats[0]?.lane) ?? st.first?.chats[0]?.name, work: workNow(), waits: st.first ? firstWaits() : null, asked: ch && (ch.thing || ch.done) ? readingOf(st, ch, on) : null, undo: !!undoOf(),
+        answer: st.ask.on ? { text: st.ask.text, hint: st.ask.mode === 'comment' ? 'Comment' : 'In your own words', wrong: st.ask.line } : null,
+        rules: rules ? { name: firstRules.name(), count: rules, node: (w) => firstRules.node({ x: 0, y: 0, w, high: 600 }) } : null,
+        parts: !!st.film?.root.children.length, back: st.writes, made: st.writes ? [] : madeParts(),
+      };
+    },
+  });
+}
+// What is done from there that is not of the page's own.
+function beforeDo(id, text) {
+  if (id === 'answer') { st.ask.text = text; return; }
+  if (id === 'send') return on.askSend();
+  if (id === 'cancel') return on.askCancel();
+  if (id === 'connect') return openPlace('chats');
+  if (id === 'next') return firstWaits() ? goNext() : tryAgain(firstOf(st.first).path);
+  if (id === 'undo') return takeOut();
+  if (id === 'footage') return on.footage();
+  if (id === 'parts') return partsUp();
+  if (id === 'back') { goTo({}); return draw(); }
+  if (id === 'close') return VIEWS['story-plan'].close();
+  // The addresses of the clips, read again.
+  if (id === 'read') return inTheMaking() ? reread() : readFirst();
+  return draw();
+}
+// A version of the film's story by its id, for the cut's own versions of a part.
+const versionOf = (id) => { for (const n of st.film?.byId?.values() ?? []) { const v = n.versions.find((x) => x.branch === id); if (v) return v; } return null; };
+function partsUp() { st.partsUp = true; draw(); }
 function draw() {
+  if (st.read) warmSecondaryViews();
   pageBehind();
+  cutStands();
+  beforeStands();
   if (st.gone && !opens()) { onceGone(); waitForHim(); return st.away ? page(st.away.page, st.away) : signIn.draw(); }
+  if (beforeStanding(st.project)) {
+    root.dataset.first = firstOf(st.first ?? factsOf()).state;
+    if (early()) root.replaceChildren();
+    if (inTheMaking()) askStillsSoon();
+    // The film under it is not drawn, and his films, closed, are not open there either.
+    root.removeAttribute('data-films');
+    return;
+  }
   if (!st.film.root.children.length) {
     if (st.first && !st.project && !st.from && !st.chosen && !st.ask.on && onceFirst(root)) return null;
     if (st.first) return renderFirst(root, st, on, firstWaits());
@@ -244,7 +334,9 @@ const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) =
 async function readsOf(project) {
   const q = `project=${encodeURIComponent(project)}`;
   const maybe = (path) => api.read(path).catch(() => null);
-  const [story, explain, asks, runs, sayings, learned, rule] = await Promise.all([
+  const [cut, story, explain, asks, runs, sayings, learned, rule] = await Promise.all([
+    // The cut on the Film page reads itself again (cut.js); here only whether there is one, and the newest.
+    maybe(`/api/board/film-cut?${q}`),
     // Without what the film does not show: each version's checks, each part's clips (board-slim.mjs).
     api.read(`/api/board/story?${q}&without=checks`),
     maybe(`/api/board/explain?${q}&without=clips,alternatives`),
@@ -258,15 +350,16 @@ async function readsOf(project) {
   // waiting for his yes: its lines, what it estimates and what it cost, from the run's own read.
   const planned = (Array.isArray(runs?.runs) ? runs.runs : st.project === project ? st.runs : []).filter((r) => r.needs === 'plan' && typeof r.run === 'string');
   const [keeps, plans] = await Promise.all([broke(story?.film) ? maybe(`/api/board/keeps?${q}`) : null, Promise.all(planned.map((r) => maybe(`/api/board/runs/${encodeURIComponent(r.run)}`)))]);
-  return { story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans };
+  return { cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans };
 }
-async function take({ story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans }) {
+async function take({ cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans }) {
   if (Array.isArray(asks?.asks)) st.asks = asks.asks;
   if (Array.isArray(runs?.runs)) st.runs = runs.runs;
   // What he said, at the part, the shot or the film it is about (said.js).
   if (Array.isArray(sayings?.said)) st.sayings = sayings.said;
   // What he learned from his notes: a note stands at the version it was said of, and opens there.
   if (Array.isArray(learned?.entries)) st.learned = learned;
+  if (cut) { st.cut = cut; rereadCut(cut); }
   st.rule = rule;
   st.keeps = keeps;
   st.plans = new Map(planned.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null, paid: plans[i].plan.paid ?? null } : null]));
@@ -274,8 +367,10 @@ async function take({ story, explain, asks, runs, sayings, learned, rule, keeps,
   st.explain = explain;
   st.unread = null;
   setRead(story);
-  if (!st.film.root.children.length) await readFirst();
-  else clearTimeout(looking);
+  if (early() || st.writes) { await readFirst(); readBefore(); } else clearTimeout(looking);
+  // With a cut this stands in its menu (cut.js), which reads it itself.
+  if (early() || st.cut?.cut) st.held = null;
+  else { const { project } = st; filmHolds({ api, project }).then((held) => { if (st.gone || st.project !== project || !!held === !!st.held) return; st.held = held; draw(); }).catch(() => {}); }
 }
 async function reread() {
   if (!st.project) return;
@@ -284,6 +379,7 @@ async function reread() {
     const [reads] = await Promise.all([readsOf(st.project), readMovie(api, st, draw)]);
     await take(reads);
     draw();
+    footageReread();
     storyShots(reads.story);
     askPreviews();
   } catch (e) {
@@ -312,17 +408,18 @@ async function readFirst() {
   const read = (path) => api.read(path).catch(() => null);
   const connected = st.read?.connected ?? [];
   const [state, folders, media, lanes] = await Promise.all([read(`/api/board/state?${q}&without=.assets,.claims,.posts,.queue`), read(`/api/board/folders?${q}`),
-    read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0', fields: 'id,poster,day,duration,width,height', without: 'facets,people' })}`), connected.length ? read('/api/board/lanes') : null]);
+    read(`/api/board/media?${new URLSearchParams({ project, kind: 'video', limit: '24', offset: '0', fields: 'id,poster,url,label,day,duration,width,height', without: 'facets,people' })}`), connected.length ? read('/api/board/lanes') : null]);
   if (st.project !== project) return;
   firstRules.read(project).then(() => { if (firstMinute()) draw(); });
   // cut0 did not answer: what was known stays.
   if (state) st.first = factsOf({ project, state, folders, media, connected, lanes, premise: st.explain?.film?.premise ?? null, asks: st.asks });
-  if (!state || st.first.folders.some((f) => f.live)) looking = setTimeout(async () => { if (st.gone || st.film.root.children.length) return; await readFirst(); draw(); }, LOOK_MS);
+  if (!state || st.first.folders.some((f) => f.live)) looking = setTimeout(async () => { if (st.gone || !(early() || st.writes)) return; await readFirst(); draw(); }, LOOK_MS);
 }
-const firstMinute = () => !!st.first && !st.film.root.children.length;
+const firstMinute = () => !!st.first && early() && !st.partsUp && !st.chap.open;
 // What his earlier films taught, beside the empty place (first-rules.js); it has the keys while the screen
 // is in front and nothing else is in hand.
-const firstRules = createFirstRules({ api: mac, draw: () => { if (firstMinute()) draw(); }, there: (seen = false) => !st.gone && firstMinute() && !Object.values(VIEWS).some((v) => v.isOpen()) && (seen || (!st.ask.on && !st.chap.about && !chosenOf(st))) });
+const firstRules = createFirstRules({ api: mac, draw: () => { if (firstMinute()) draw(); },
+  there: (seen = false) => !st.gone && firstMinute() && !Object.values(VIEWS).some((v) => v.isOpen()) && (seen || (beforeStanding(st.project) ? inRules() && !placeOpen() : !st.ask.on && !st.chap.about && !chosenOf(st))) });
 // What waits there comes before the act, but for a suggested rule: nothing waits on that.
 const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !firstOf(st.first).act), { inHand: chosenOf(st)?.thing?.key ?? null, passed: st.chap.passed });
 // The one act of the state he is in: a folder chosen in the Mac's own window, the film in a sentence in the
@@ -330,8 +427,9 @@ const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !f
 function firstAct(act = null) {
   if (st.gone || st.ask.on || !firstMinute()) return;
   if (st.chosen && !act) return chooseFootage();
+  if (beforeStanding(st.project)) { if (!act) nextBefore(); else if (!askBefore()) openPlace('ask'); return; }
   const first = { ...firstOf(st.first), ...(act ? { act } : {}) };
-  if (first.act === 'connect') return openPlace();
+  if (first.act === 'connect') return openPlace('chats');
   if (first.act === 'again') return tryAgain(first.path);
   if (!first.act) return;
   if (first.act === 'add') return chooseFootage();
@@ -703,7 +801,7 @@ setName((title) => filmName({ title, chap: {} }, [], on));
 // his films as it does its own. Closed, the page is there again as he left it, with what played and the keys where
 // they stood.
 let behind = null;
-on.over = () => (ROW.includes(behind?.id) ? behind.id : 'film');
+on.over = () => pageOf(behind?.id);
 function pageBehind() {
   const id = (st.chap.about && Object.keys(VIEWS).find((k) => VIEWS[k].isOpen())) || null;
   root.toggleAttribute('data-over', !!id);
@@ -727,8 +825,8 @@ function pageBehind() {
   for (const v of plays) if (v.isConnected) v.play().catch(() => {});
   keys?.focus({ preventScroll: true });
 }
-// What he learned from a note, opened where it stands among all he learned (techniques.js).
-on.learned = (id) => goView('techniques', `learned:${id}`);
+// What he learned from a note, opened where it stands among all he learned (Settings).
+on.learned = (id) => goView('settings', { rule: `learned:${id}` });
 function openPart(open) {
   (st.motion ??= {}).forkAt = open ? performance.now() : null;
   goTo({ open });
@@ -747,10 +845,12 @@ function keyOnFilm(ev) {
   // Each key is one command (chapters.js commandsOf), and does nothing when its command is not shown.
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
   // J goes to the next thing that waits for him, from every view (the capture listener below).
-  // L opens the Library (library.js) over the film; while it is open its own keys take every key.
-  if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.library(); return; }
+  // L opens Footage (footage.js) over the film; while it is open its own keys take every key.
+  if (ev.key === 'l' || ev.key === 'L') { ev.preventDefault(); on.footage(); return; }
   // "/" gives the keys to the ask line.
-  if (ev.key === '/') { ev.preventDefault(); on.askOpen(); return; }
+  if (ev.key === '/') { ev.preventDefault(); if (cutWanted()) typeInCut(); else on.askOpen(); return; }
+  if (cutWanted() || (beforeStanding(st.project) && !st.chap.loose)) return;
+  if (ev.key === 'Escape' && st.partsUp && !st.chap.play) { ev.preventDefault(); st.partsUp = false; draw(); return; }
   // Return on the one place of a film with nothing in it does its act.
   if (ev.key === 'Enter' && firstMinute() && !chosenOf(st) && !st.chap.about) { ev.preventDefault(); on.first(); return; }
   const id = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'play', Escape: 'escape', w: 'why', W: 'why', u: 'use', U: 'use', v: 'verdict', V: 'verdict', n: 'new', N: 'new', g: 'lift', G: 'lift', x: 'decline', X: 'decline', r: 'reasons', R: 'reasons', c: 'change', C: 'change', z: 'undo', Z: 'undo', Enter: 'shots' }[ev.key] ?? (/^[1-9]$/.test(ev.key) ? `answer:${ev.key}` : null);
@@ -1021,6 +1121,8 @@ function filmDo(id) {
   if (id === 'escape') { stopChapterPlay(); st.said = ''; draw(); }
 }
 function chapterDo(id) {
+  // Where nothing is in hand R is what was checked of the film.
+  if (id === 'review' || (id === 'reasons' && st.chap.shown?.has('review'))) return goView('review');
   // The ask box lies over all the rest: Esc closes it first, also when the keys are not in its field.
   if (id === 'escape' && st.ask.on) { on.askCancel(); return; }
   if (firstMinute() && st.ask.on && (id === 'send' || id === 'cancel')) { if (id === 'send') on.askSend(); else on.askCancel(); return; }
@@ -1173,7 +1275,8 @@ function goNext(pointer = false) {
   goThing(x.key, x.kind === 'post' ? x.of.id : null, pointer);
 }
 // What waits, as the panel has it.
-const waitingNow = () => st.waiting.filter((x) => !x.stale && x.kind !== 'link');
+// A rule that is only suggested waits for nobody: it is read in Settings, with the rules.
+const waitingNow = () => st.waiting.filter((x) => !x.stale && !['link', 'rule'].includes(x.kind));
 // The stills that show what a thing that waits is about, first choice first: the shot it asks about, the
 // version it is about, the place it names, the part that is in.
 function picturesAbout(x) {
@@ -1185,6 +1288,28 @@ function picturesAbout(x) {
 }
 // The film at a part with its versions in hand: the first of `ids`, only these where there are several.
 function toVersions(scene, ids) {
+  if (!st.cut?.cut) {
+    const v = inTheMaking() && ids.length === 1 ? versionOf(ids[0]) : null;
+    const node = v && st.film.byId.get(scene);
+    const it = v && madeOf([node?.name, (node?.versions.length ?? 0) > 1 && (v.own ?? v.label)].filter(Boolean).join(', '), v.preview, v.duration, { branch: v.branch });
+    if (!it) return toVersionsOf(scene, ids);
+    // Before the first, in the place of the parts there are.
+    goView('film');
+    if (st.ask.on) on.askCancel();
+    st.partsUp = false;
+    goTo({});
+    draw();
+    return playBefore(it);
+  }
+  // Once there is a cut, beside it: the version in the place of its part.
+  goView('film');
+  if (st.ask.on) on.askCancel();
+  st.partsUp = false;
+  goTo({});
+  draw();
+  seeInCut(ids, () => toVersionsOf(scene, ids));
+}
+function toVersionsOf(scene, ids) {
   const i = st.row.parts.findIndex((p) => p.id === scene);
   goView('film');
   if (st.ask.on) on.askCancel();
@@ -1200,7 +1325,7 @@ function toVersions(scene, ids) {
 function seeThing({ key = null, kind = null, id = null, scene = null }) {
   const waits = key ?? ['question', 'hold', 'post', 'change', 'rule'].map((k) => `${k}:${id}`).find((k) => kind !== 'version' && st.waiting.some((y) => y.key === k));
   if (waits) return goKey(waits);
-  if (kind === 'rule') return goView('techniques', id);
+  if (kind === 'rule') return goView('settings', { rule: id ?? true });
   if (kind === 'file') return goFile(id);
   if (kind === 'post') return goThing(`post:${id}`, id);
   const part = scene ? partOf(st.film, st.row.parts, scene) : null;
@@ -1215,8 +1340,8 @@ function goThing(key, post = null, pointer = false) {
   const x = st.waiting.find((y) => y.key === key) ?? null;
   const at = x ? x.part : post ? partOf(st.film, st.row.parts ?? [], st.posts.get(post)?.at) : null;
   if (!x && !(post && st.posts.has(post))) return;
-  // A suggested rule is read and answered in Techniques, with what it would change.
-  if (x?.kind === 'rule') { if (techniquesOpen()) closeTechniques(); goView('techniques', x.of.id); return; }
+  // A suggested rule is read and answered in Settings, with what it would change.
+  if (x?.kind === 'rule') return goView('settings', { rule: x.of.id });
   goView('film');
   if (st.ask.on) on.askCancel();
   const i = st.row.parts.findIndex((p) => p.id === at);
@@ -1281,22 +1406,35 @@ const linked = createLinked({
     setup: (id) => { openPlace(id); },
   },
 });
-// The views in the top line's row, in its order; one is added here as each comes in and opens. One
-// view at a time over the film: going to another closes the one open, going to FILM closes it alone;
-// leaving FILM stops its play and sends its ask back.
+// What opens over the film. One at a time: going to another closes the one open, going to FILM closes it
+// alone; leaving FILM stops its play and sends its ask back. FOOTAGE and SETTINGS are in the top line's row
+// with FILM; the others belong to the film and are reached from it, and by their addresses.
+const nameOfLane = (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null;
 const VIEWS = {
-  library: { label: 'Library', isOpen: libraryOpen, close: closeLibrary, open: () => openLibrary({ api, project: st.project, title: st.title, film: () => st.film, goPart, closed: draw }) },
-  breakdown: { label: 'Breakdown', isOpen: breakdownOpen, close: closeBreakdown, open: () => openBreakdown({ api, project: st.project, title: st.title, closed: draw }) },
+  // How the film is told: the stories, and everything that happened.
+  story: { label: 'Story', isOpen: storyOpen, close: closeStory, open: () => openStory({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), film: () => goView('film'), front: () => !placeOpen() && !behind, closed: draw }) },
+  // At a heading, or at a technique ({ group, id, cell }).
+  footage: { label: 'Footage', isOpen: footageOpen, close: closeFootage, open: (at) => openFootage({ api, project: st.project, title: st.title, film: () => st.film, runs: () => st.runs, goPart, see: seeThing, nameOf: nameOfLane, ask: () => openPlace('ask'), ...(at ? { open: at } : {}), closed: draw }) },
+  // At a group, or at a rule or what was learned ({ rule }).
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (at) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), nameOf: nameOfLane, onFaceCheck: () => goView('face-check'), openAt: (technique) => goView('footage', technique), ...(typeof at === 'string' ? { open: at } : at), closed: () => { draw(); readRuleAgain(); if (firstMinute()) reread(); typedBack(); } }) },
   // Return on a finding or a note goes to FILM with its part chosen.
-  review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: () => openReview({ api, project: st.project, title: st.title, film: st.film, onGoto: reviewGoto, closed: draw }) },
-  techniques: { label: 'Techniques', isOpen: techniquesOpen, close: closeTechniques, open: (rule) => openTechniques({ api, project: st.project, title: st.title, nameOf: (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(lane) ?? null, ...(rule ? { rule } : {}), closed: () => { draw(); readRuleAgain(); } }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (section) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace(), ...(section ? { open: section } : {}), closed: () => { draw(); if (firstMinute()) reread(); typedBack(); } }) },
+  review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: (at) => openReview({ api, project: st.project, title: st.title, film: st.film, at, onGoto: reviewGoto, closed: draw }) },
+  sent: { label: 'Sent', isOpen: sentOpen, close: closeSent, open: () => openSent({ api, project: st.project, title: st.title, onWatch: (name) => goView('watch', name), closed: draw }) },
+  watch: { label: 'Watch', isOpen: watchOpen, close: closeWatch, open: (ver) => openWatch({ api, project: st.project, title: st.title, version: ver, closed: draw }) },
+  'face-check': { label: 'Face Check', isOpen: faceCheckOpen, close: closeFaceCheck, open: () => openFaceCheck({ api, project: st.project, title: st.title, closed: () => goView('settings', 'analysed') }) },
+  // The story, to be written: the Film page itself where nothing is made yet, else the same over it.
+  'story-plan': { label: 'Plan', isOpen: () => st.writes, close: () => { st.writes = false; closeBefore(); draw(); }, open: () => { if (beforeStanding(st.project)) return; st.writes = true; draw(); readFirst().then(draw); } },
   // The storyboard of one version, named by its branch or id (a link), or { version } or { part }
-  // (Return on the film); a place inside the film, not in the row of views.
+  // (Return on the film).
   shots: { label: 'Shots', isOpen: shotsOpen, close: closeShots, open: (ref) => openShots({ api, project: st.project, title: st.title, ...(typeof ref === 'string' ? { version: ref } : ref), story: st.read, titleOf: (lane) => st.agents?.titleOf(lane) ?? null, closed: (changed) => { draw(); if (changed) reread(); } }) },
-  // What an agent showed in a chat, named by its id in the chat's address (?shown=<id>); not in the row.
+  // What an agent showed in a chat, named by its id in the chat's address (?shown=<id>).
   shown: { label: 'Shown', isOpen: shownOpen, close: closeShown, open: (shown) => openShown({ api, project: st.project, title: st.title, shown, closed: draw }) },
 };
+// The four pages, in the row's order, and the one a view belongs to.
+const ROW = ['story', 'film', 'footage', 'settings'].map((id) => ({ id, label: VIEWS[id]?.label ?? 'Film' }));
+const pageOf = (id) => (id === 'face-check' ? 'settings' : ROW.some((p) => p.id === id) ? id : 'film');
+// Where the pages that were one each are now: what a link made before, or an address he kept, opens.
+const MOVED = { library: ['footage', 'clips'], breakdown: ['footage', 'people'], techniques: ['footage', 'techniques'] };
 // Go to from Review: the finding's part, else the part its time in the film falls in. The film
 // screen places parts, not times inside them, so a time lands on its part.
 function reviewGoto({ part, film_s }) {
@@ -1309,14 +1447,33 @@ function reviewGoto({ part, film_s }) {
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id, ref = null) {
   if (st.gone || !st.read || !st.project) return;
+  if (id === 'film') st.partsUp = false;
   // From his films over a page: that page, or one thing in it, is gone to as from any other.
-  for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen() && (k !== id || (st.chap.about && ref != null))) v.close();
+  const named = ref != null && (st.chap.about || pageOf(id) === id);
+  for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen() && (k !== id || named)) v.close();
   if (st.chap.about) on.about();
   const v = VIEWS[id];
-  if (!v || v.isOpen()) return;
+  if (!v) { drawPhoneDock('film'); return draw(); }
+  if (v.isOpen()) return;
+  standCut(cutWanted(), false);
   stopChapterPlay();
   if (st.ask.on) on.askCancel();
   v.open(ref);
+  drawPhoneDock(id);
+}
+let phoneDockEl = null;
+function currentViewId() {
+  for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen()) return k;
+  return 'film';
+}
+function drawPhoneDock(activeId = currentViewId()) {
+  if (!st.project || st.gone) { phoneDockEl?.remove(); phoneDockEl = null; return; }
+  if (!phoneDockEl) {
+    phoneDockEl = h('nav', { class: 'phone-dock', 'aria-label': 'Mobile views', 'data-testid': 'phone-dock' });
+    document.body.append(phoneDockEl);
+  }
+  fill(phoneDockEl, ROW.map((t) => h('button', { class: `phone-dock-btn${pageOf(activeId) === t.id ? ' on' : ''}`, type: 'button', 'data-dock-view': t.id, 'aria-current': activeId === t.id ? 'page' : pageOf(activeId) === t.id ? 'true' : null, onclick: () => goView(t.id) },
+    h('span', { text: t.label }))));
 }
 // The one button of every top line, and the panel it opens (one-place.js).
 startPlace({
@@ -1325,7 +1482,7 @@ startPlace({
   nameOf: (m) => { const v = m.kind === 'version' && m.scene ? st.film.byId.get(m.scene)?.versions.find((y) => y.branch === m.id) : null; return v ? shortName(v, m.place) : null; },
   pictures(x) { if (x.key) return picturesAbout(x); const p = st.film.byId.get(x.scene)?.versions.find((v) => v.branch === x.id)?.preview; return [p?.ask, p?.still].filter((a) => a?.of); },
   receiver: () => agentFor(st, chosenOf(st)), modelOf: (lane) => modelName(st.agents?.lanes()?.find((l) => l.lane === lane)?.model), own: () => st.cost?.can_start === true,
-  about: aboutNow, asked: askedNow, ask: askFromPlace, opened: () => readCost().then(placeChanged), changed: () => { reread(); }, film: openFilm, settings: (lane) => goView('settings', `chat:${lane}`),
+  typesHere: () => cutWanted() && !Object.values(VIEWS).some((v) => v.isOpen()), about: aboutNow, asked: askedNow, ask: askFromPlace, opened: () => readCost().then(placeChanged), came: () => { if (beforeStanding(st.project)) drawBefore(); }, changed: () => { reread(); }, film: openFilm, settings: (lane) => goView('settings', `chat:${lane}`),
 });
 // Before any page hears a key: Return and Space on the film's name open what is behind it, and while his films are
 // open over another page the keys are theirs.
@@ -1340,8 +1497,10 @@ addEventListener('keydown', (ev) => {
     keyOnFilm(ev);
   }
 }, true);
-// What an ask is about when it is asked from the panel: the version or the part he has open on the film.
+// What an ask is about when it is asked from the panel: the version or the part he has open on the film, or the moment
+// found in Footage that is in hand.
 function aboutNow() {
+  if (footageOpen()) return footageAbout();
   const ch = !Object.values(VIEWS).some((v) => v.isOpen()) && st.chap.open && !st.chap.about ? chosenOf(st) : null;
   const at = ch?.part && askTarget(st, ch);
   if (!at) return null;
@@ -1350,25 +1509,26 @@ function aboutNow() {
 }
 // What he asked of the film, the newest first, of the agents and of cut0's own (chapters-ask.js has the same at a part).
 function askedNow() {
-  const asks = st.asks.map((a) => ({ text: a.text, time: a.time, lane: a.lane ?? null, answer: a.answer_text ?? null, by: a.answered_by ?? null, when: a.answered_time ?? null }));
+  const asks = st.asks.map((a) => ({ text: a.text, time: a.time, lane: a.lane ?? null, answer: answerWords(a), by: a.answered_by ?? null, when: a.answered_time ?? null }));
   const runs = st.runs.filter((r) => r.mode === 'ask').map((r) => ({ text: r.request ?? '', time: r.time, own: true, answer: r.reply_line ?? null, when: r.ended ?? null, ended: !r.reply_line && r.status !== 'running' }));
   return [...asks, ...runs].sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
 }
 // One ask from there, sent once; what it was refused with, or null.
 async function askFromPlace(text, to) {
-  const where = aboutNow()?.where ?? {};
+  const about = aboutNow();
+  const where = to.where ?? about?.where ?? {};
   try {
     if (to.own) await api.post('/api/owner/run', { mode: 'ask', project: st.project, text, ...where });
     else await api.act([{ op: 'ask_agent', project: st.project, text, ...(to.lane ? { lane: to.lane } : {}), ...where }]);
   } catch (e) { if (gone(e)) return SIGNED_OUT; return e instanceof Refused ? e.line : 'cut0 could not be reached. Nothing was sent.'; }
+  about?.sent?.();
   await reread();
   return null;
 }
-const ROW = ['library', 'breakdown', 'review', 'techniques', 'settings'];
-setViews([{ id: 'film', label: 'Film' }, ...ROW.map((id) => ({ id, label: VIEWS[id].label }))], (id) => goView(id));
-// The Library over the film, from L or its name in the row of views; a part chosen in it is
+setViews(ROW, (id) => goView(id));
+// Footage over the film, from L or its name in the row of views; a part chosen in it is
 // chosen here. The film is drawn again when it closes.
-on.library = () => goView('library');
+on.footage = () => goView('footage');
 on.first = () => firstAct();
 startOnce({ api: mac, project: () => (st.gone ? null : st.project), draw: () => draw(), film: () => { location.hash = ''; location.reload(); }, footage: () => firstAct(), changed: placeChanged });
 // The ask panel: "/" or ASK opens it out of the chosen picture with the keys in its field; Escape,
@@ -1614,7 +1774,8 @@ away(() => st.agents?.message({ event: 'running', data: { running: [] } }));
 back(() => {
   st.gone = false;
   if (!st.read) return null;
-  techniquesChanged();
+  footageChanged();
+  settingsChanged();
   return Promise.all([reread(), st.agents?.load()]);
 });
 // What he is typing when he opens the page again for what the top line says, or presses Why there: kept in
@@ -1633,7 +1794,7 @@ function typedBack() {
   let was = null;
   try { was = JSON.parse(sessionStorage.getItem(TYPED)); } catch { /* none kept */ }
   sessionStorage.removeItem(TYPED);
-  if (was?.project === st.project && typeof was.place === 'string') { openPlace('ask', was.place); return; }
+  if (was?.project === st.project && typeof was.place === 'string') { openPlace('ask', was.place); return true; }
   if (!was || was.project !== st.project || typeof was.ask?.text !== 'string') return;
   const i = (st.row.parts ?? []).findIndex((p) => p.id === was.part);
   if (was.part && i < 0) return;
@@ -1642,8 +1803,10 @@ function typedBack() {
   if (!st.ask.on) return;
   Object.assign(st.ask, was.ask);
   draw();
+  return true;
 }
-
+// Where nothing is cut yet, and something is told of what happened, a film opens on its story.
+const storyFirst = () => { if (st.cut?.story && !st.cut.cut && early() && !st.chap.open && !Object.values(VIEWS).some((v) => v.isOpen())) goView('story'); };
 const clean = () => history.replaceState(null, '', location.pathname + location.search);
 async function bootBoard() {
   await openFilm();
@@ -1656,19 +1819,21 @@ async function bootBoard() {
     // With no film there is no top line to say a line in, and the panel is there.
     if (st.project || [...(to?.things ?? []), ...(to?.gone ?? [])].some((x) => (x.id ?? x)[0] === 's')) linked.open();
   }
-  // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>).
+  // A link may open a view by its id, and the thing it names (?view=shots&version=<branch>), or a group of it (&at=permissions).
   const link = new URLSearchParams(location.search);
   if (link.get('shown')) goView('shown', link.get('shown'));
   // The Agents page was one of them once.
-  else if (link.get('view') === 'agents') openPlace();
-  else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version'));
-  else if (!linked.ids) typedBack();
+  else if (link.get('view') === 'agents') openPlace('chats');
+  else if (Object.hasOwn(MOVED, link.get('view') ?? '')) goView(...MOVED[link.get('view')]);
+  else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version') ?? link.get('at'));
+  else if (!linked.ids && !typedBack() && link.get('view') !== 'film') storyFirst();
   live();
   api.status().then(keepStarted, () => {});
   // His films are read once he sees this one, so that they stand there when he presses its name.
   setTimeout(() => films.load(), FILMS_MS);
   // The other views' sheets, so that each opens as it should also when cut0 does not answer by then.
-  for (const name of ['library', 'breakdown', 'review', 'techniques', 'one-place', 'settings', 'shots']) sheet(name);
+  for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'story-page']) sheet(name);
+  drawPhoneDock();
 }
 // The part that is open stands in the address (#/part/<its id>), so that the page opened again, or the address
 // sent on, opens it too. `openAt`: the one the address named, till the film is read.
@@ -1705,7 +1870,7 @@ const lookAt = (id) => { try { if (id) localStorage.setItem(LOOKED, id); } catch
 const named = () => new URLSearchParams(location.search);
 function addressOf(id) {
   const q = named();
-  for (const k of ['project', 'new', 'view', 'version', 'shown']) q.delete(k);
+  for (const k of ['project', 'new', 'view', 'version', 'at', 'shown']) q.delete(k);
   if (id) q.set('project', id); else q.set('new', '1');
   return `${location.pathname}?${q}`;
 }
@@ -1719,6 +1884,8 @@ function place(id, how) {
 // The film he is on is left: what is open over it closes, what plays ends, and nothing it asked for comes back.
 function leaveFilm() {
   for (const v of Object.values(VIEWS)) if (v.isOpen()) v.close();
+  closeCut();
+  closeBefore();
   stopChapterPlay();
   seenNow();
   opened += 1;
@@ -1757,6 +1924,7 @@ async function goFilm(id, { place: how = 'push', part = null } = {}) {
   if (st.project !== id) return;
   openNamed();
   draw();
+  storyFirst();
   askPreviews();
   readMovie(api, st, draw);
 }
@@ -1776,10 +1944,10 @@ function onFilm(id, state) {
   st.seen = id ? seenAll()[id] ?? null : null;
   // The film's name: its project's title in the state read (the story read gives only its id).
   st.title = String(own?.title ?? '').trim() || id;
-  st.route = own?.settings?.['run.route'] ?? null;
   st.listens = st.listensAll.filter((l) => l?.project === id);
   for (const p of [...(Array.isArray(state.posts) ? state.posts : []), ...(Array.isArray(state.queue) ? state.queue : [])]) keepPost(p);
   lookAt(id);
+  drawPhoneDock();
 }
 // A new film: the screen that asks for footage, and nothing made until it has some. Esc and the key back lead to
 // the film he came from.
@@ -1788,6 +1956,7 @@ function newFilm({ place: how = 'push', from = st.project } = {}) {
   place(null, how);
   leaveFilm();
   Object.assign(st, { from, read: {}, first: factsOf() });
+  drawPhoneDock();
   draw();
 }
 function leaveNew() { if (history.state?.from === st.from) history.back(); else goFilm(st.from, { place: 'replace' }); }
@@ -1877,15 +2046,20 @@ function live() {
     st.agents?.message(msg);
     if (msg.event === 'event' && d?.kind === 'connector') readOnce();
     if (msg.event === 'jobs' && d) clipsCome(d.finished);
+    // A cut of this film sent while the page is open (cut.js).
+    if (msg.event === 'sent' && d?.films) { const was = st.sentMarks; st.sentMarks = d.films; if (was && was[st.project] !== d.films[st.project]) rereadSoon(); }
     // A page cut0 may listen to once he says yes, from the waiting state; a post, an answer or a
     // comment as each comes.
     if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = st.listensAll.filter((l) => l?.project === st.project); rowOut(); draw(); }
     if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref, d.data?.supersedes);
     // A film file an agent asked for shows as it is being made (movie.js).
     if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
+    // An agent looking through scenes updates Footage, Story and the working card immediately.
+    if (msg.event === 'call' && d?.project === st.project && /(^|__)look_at_happenings$/.test(d.tool ?? '')) { footageChanged(); storyChanged(); placeChanged(); }
+    if (msg.event === 'event' && d?.project === st.project && (d.kind === 'happening' || d.kind === 'range_fact')) placeChanged();
     // A chat's first call is news while nothing is cut: it has been heard from, or it was connected since.
     const heard = msg.event === 'call' && firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
-    if (st.live.apply(msg).reread || heard) { rereadSoon(); techniquesChanged(); }
+    if (st.live.apply(msg).reread || heard) { rereadSoon(); footageChanged(); settingsChanged(); storyChanged(); }
   }, { after: readAt });
 }
 // The address opened while the page is there: on its own film at once, on another by opening it again.

@@ -21,7 +21,8 @@ import { reasonOf } from './says-why.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO, madeOf } from './scene-tree.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, resolveRef, expandSegments, compareVersions } from './compare.mjs';
+import { filmNow, resolveRef, expandSegments, compareVersions } from './compare.mjs';
+import { copyIndexOf } from './copies.mjs';
 import { reviewVersion } from './critic.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { recordUnderHold } from './holds.mjs';
@@ -30,9 +31,11 @@ import { loadProjectLabelContext } from './clip-labels.mjs';
 import { forgettable } from './newest.mjs';
 import { conceptLookup } from './technique-names.mjs';
 import { namedFor, playedShots, rankOf, refOf, techniquesWith } from './played.mjs';
-import { projectClipProfiles } from './footage/profile-cache.mjs';
+import { cameraMoves } from './footage/camera-moves.mjs';
 import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
+import { repliesTo } from './notes.mjs';
+import { repliesByNote, sentMark } from './sent-films.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -117,6 +120,7 @@ function loadProjectNotes(store, project, { reader, byOf }) {
   const rows = store.db.prepare(
     "SELECT id, event, time, author, scene, class, status, data FROM precedents WHERE project = ? AND kind = 'note' ORDER BY event",
   ).all(project);
+  const replies = repliesByNote(store, project);
   const notes = [];
   const byId = new Map();
   for (const r of rows) {
@@ -199,9 +203,18 @@ function loadProjectNotes(store, project, { reader, byOf }) {
     }
   }
 
+  // Record what was replied to them with a cut that was sent.
+  const states = hasTable(store.db, 'note_states') ? store.db.prepare('SELECT note, status, version, verified, by, time, event, reason FROM note_states WHERE project = ? ORDER BY event').all(project) : [];
+  for (const [nid] of replies) {
+    const n = byId.get(nid);
+    if (!n) continue;
+    n.status = 'answered';
+    n.answered_by.push(...repliesTo(n, replies, states.find((x) => x.note === nid)).map(({ id, ...r }) => ({ version: id, ...r })));
+  }
+
   // Apply explicit owner note_status events when the note_states table exists.
-  if (hasTable(store.db, 'note_states')) {
-    for (const st of store.db.prepare('SELECT note, status, version, verified, by, time, event, reason FROM note_states WHERE project = ? ORDER BY event').all(project)) {
+  if (states.length) {
+    for (const st of states) {
       const n = byId.get(st.note);
       if (!n) continue;
       const latestAnsEvent = n.answered_by.reduce((m, x) => Math.max(m, x._event ?? 0), 0);
@@ -297,7 +310,8 @@ function withMeasured(methods, found, lookupConcept, by) {
   ];
 }
 
-function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
+// What the film is about, as said on the film itself: by its owner or an agent, else as an agent claims it.
+export function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
   const isOwner = !!reader.owner;
   const prem = store.getProjectPremise?.(project) ?? null;
   if (prem && prem.text) {
@@ -441,7 +455,8 @@ function fnId(fn) {
   return String(id);
 }
 
-function buildExplainState(store, project, { version = null, compareTo = null, followed = null, reader = OWNER_READER } = {}) {
+// In steps, each a part of the film or less, so that whoever runs it may answer others in between.
+function* explainSteps(store, project, { version = null, compareTo = null, followed = null, reader = OWNER_READER } = {}) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
   const scope = !isOwner && typeof reader.lane === 'string' ? scopeOf(store, reader.lane) : null;
@@ -451,8 +466,11 @@ function buildExplainState(store, project, { version = null, compareTo = null, f
   store.needProject(project);
 
   const proj = store.getProject(project);
-  const ctx = createProjectContext(store, project, reader);
-  const film = filmForReader(ctx);
+  const { ctx, film } = filmNow(store, project, reader);
+  yield;
+  // What the checks of every version go by, the longest of all where nobody asked since the start.
+  copyIndexOf(store, project);
+  yield;
   const { byOf, sentence } = makeProvenanceHelper(store);
   const lookupConcept = conceptLookup(store);
   const revealed = shownIn(store, project, isOwner ? null : ['D', 'P'].filter((c) => reader.seen(project, c)));
@@ -781,6 +799,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, f
     }
 
     const owner_verdict = ownerVerdictForPart(node.id, activeVisible?.id ?? null);
+    yield;
     const criticSummary = activeVersionId ? safeCriticSummary(store, project, activeVersionId, reader) : null;
 
     // Placed clips in this part.
@@ -1165,6 +1184,7 @@ function buildExplainState(store, project, { version = null, compareTo = null, f
           newly_answered_notes.push({ ...publicNote(notesById.get(nid)), part_id: part.id, version: active.id });
         }
       }
+      yield;
       const pc = safeCriticSummary(store, project, priorBr.id, reader);
       const cc = part._critic;
       if (pc || cc) {
@@ -1380,12 +1400,16 @@ function buildExplainState(store, project, { version = null, compareTo = null, f
   const foundIn = (id, branch) => {
     const { ref, read } = readOf(id, branch);
     if (!read?.shots.length) return [];
-    techniquesOf ??= techniquesWith(store, projectClipProfiles(store, project, reader).clips);
+    techniquesOf ??= techniquesWith(store, cameraMoves(store, project, reader));
     const x = asMade(id, branch);
     const state = x?.since && x.pinned && isOwner ? versionShotsOf(store).stateOf(x.pinned) : null;
     return techniquesOf(read, { only: (s) => ref !== FILM || id === FILM || s.scene === id, words: state?.shots ?? null, branch: state ? null : branch });
   };
-  const publicArc = arc.map(({ _activeBranch: b, _critic, ...rest }) => ({ ...rest, methods: withMeasured(rest.methods, foundIn(rest.id, b), lookupConcept, b ? { by: byOf(b.author), at: b.time } : { by: null, at: null }) }));
+  const publicArc = [];
+  for (const { _activeBranch: b, _critic, ...rest } of arc) {
+    yield;
+    publicArc.push({ ...rest, methods: withMeasured(rest.methods, foundIn(rest.id, b), lookupConcept, b ? { by: byOf(b.author), at: b.time } : { by: null, at: null }) });
+  }
   const totalDuration = round6(arc.reduce((acc, p) => acc + p.duration_s, 0));
   const premise = resolveFilmPremise(store, project, { reader, byOf, sentence });
 
@@ -1415,55 +1439,79 @@ function buildExplainState(store, project, { version = null, compareTo = null, f
   return { base, findClip, buildClipDetail };
 }
 
-function getCachedExplain(store, project, opts) {
+// Where what was read for these questions is kept until the log or a followed file moves on: { slot, key }.
+function placeOf(store, project, opts) {
   const head = store.head?.()?.hash ?? null;
   const reader = opts.reader ?? OWNER_READER;
-  if (!head) return buildExplainState(store, project, opts);
-  let slot = explainCache.get(store);
+  let slot = head ? explainCache.get(store) : null;
   if (!slot || slot.head !== head) {
-    slot = { head, entries: new Map() };
-    explainCache.set(store, slot);
+    slot = { head, entries: new Map(), going: new Map() };
+    if (head) explainCache.set(store, slot);
   }
   const visKey = reader.owner
     ? 'O'
     : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}|${reader.lane ?? ''}|${fnId(reader.shown)}|${heardKey()}`;
   // Which version was made last moves with the time of its file too, which the log does not have.
   const made = [...versionShotsOf(store).filmsOf(project).now.values()].map((x) => x.id).join();
-  const key = `${project}\0${opts.followed?.version?.() ?? ''}\0${made}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}`;
-  let entry = slot.entries.get(key);
-  if (!entry) {
-    entry = buildExplainState(store, project, opts);
-    if (slot.entries.size >= MAX_CACHE) slot.entries.clear();
-    slot.entries.set(key, entry);
-  }
+  return { slot, key: `${project}\0${opts.followed?.version?.() ?? ''}\0${made}\0${opts.version ?? ''}\0${opts.compareTo ?? ''}\0${visKey}\0${sentMark(store, project)}` };
+}
+function keep({ slot, key }, entry) {
+  if (slot.entries.size >= MAX_CACHE) slot.entries.clear();
+  slot.entries.set(key, entry);
   return entry;
 }
 
-// followed: the work folders (work-folders/follower.mjs story), whose versions' shots may stand in their files alone.
-export function explainFilm(store, project, { version = null, compareTo = null, clip = null, followed = null, reader = OWNER_READER } = {}) {
-  const state = getCachedExplain(store, project, { version, compareTo, followed, reader });
-  if (clip !== null && clip !== undefined && String(clip).trim() !== '') {
-    const hit = state.findClip(clip);
-    if (!hit) {
-      throw new Refusal({ field: 'clip', fix: `no placed clip ${JSON.stringify(clip)} in ${project}${version ? ` (${version})` : ''}.` }, 404);
-    }
-    return { ...state.base, clip: state.buildClipDetail(hit) };
-  }
-  return state.base;
+function getCachedExplain(store, project, opts) {
+  const at = placeOf(store, project, opts);
+  if (at.slot.entries.has(at.key)) return at.slot.entries.get(at.key);
+  const steps = explainSteps(store, project, opts);
+  let step;
+  do step = steps.next(); while (!step.done);
+  return keep(at, step.value);
 }
 
-export function explainClip(store, project, { clip, version = null, followed = null, reader = OWNER_READER } = {}) {
-  if (clip === null || clip === undefined || String(clip).trim() === '') {
-    throw new Refusal({ field: 'clip', fix: 'add clip: an item id, scene:index, 0-based clip index, or asset id from /api/board/explain.' });
-  }
-  const state = getCachedExplain(store, project, { version, compareTo: null, followed, reader });
+// The same for the page, with others answered between the steps. Every step is of one moment: when the log or a
+// file moves on meanwhile it starts again, and the second time it goes through in one.
+async function explainInTurns(store, project, opts) {
+  const still = ({ slot, key }) => { const now = placeOf(store, project, opts); return now.slot === slot && now.key === key; };
+  const run = async (at) => {
+    const steps = explainSteps(store, project, opts);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) return keep(at, step.value);
+      await new Promise((go) => { setImmediate(go); });
+      if (!still(at)) return null;
+    }
+  };
+  const at = placeOf(store, project, opts);
+  if (at.slot.entries.has(at.key)) return at.slot.entries.get(at.key);
+  // Asked for twice at once, it is read once.
+  if (!at.slot.going.has(at.key)) at.slot.going.set(at.key, run(at).finally(() => at.slot.going.delete(at.key)));
+  return (await at.slot.going.get(at.key)) ?? getCachedExplain(store, project, opts);
+}
+
+const clipIn = (state, project, { clip, version = null }) => {
   const hit = state.findClip(clip);
   if (!hit) {
     throw new Refusal({ field: 'clip', fix: `no placed clip ${JSON.stringify(clip)} in ${project}${version ? ` (${version})` : ''}.` }, 404);
   }
+  return hit;
+};
+const asked = (clip) => clip !== null && clip !== undefined && String(clip).trim() !== '';
+
+// followed: the work folders (work-folders/follower.mjs story), whose versions' shots may stand in their files alone.
+export function explainFilm(store, project, { version = null, compareTo = null, clip = null, followed = null, reader = OWNER_READER } = {}) {
+  return filmSaid(getCachedExplain(store, project, { version, compareTo, followed, reader }), project, { clip, version });
+}
+function filmSaid(state, project, { clip = null, version = null } = {}) {
+  return asked(clip) ? { ...state.base, clip: state.buildClipDetail(clipIn(state, project, { clip, version })) } : state.base;
+}
+
+function clipSaid(state, store, project, { clip, version }) {
+  const hit = clipIn(state, project, { clip, version });
   const detail = state.buildClipDetail(hit);
   let enriched = detail;
-  if (reader.owner && !detail.withheld && detail.asset) {
+  if (!detail.withheld && detail.asset) {
     const aObj = store.getAsset(detail.asset);
     if (aObj) {
       const info = loadProjectLabelContext(store, project, { isOwner: true }).forAsset(aObj);
@@ -1489,11 +1537,11 @@ export function createExplain({ store, followed = null }) {
       checkProjectId(project, 'project');
       const version = q.get('version') || null;
       const clip = q.get('clip') || null;
-      if (p === '/api/board/explain/clip') {
-        return explainClip(store, project, { clip, version, followed, reader: OWNER_READER });
-      }
-      const compareTo = q.get('compare_to') || null;
-      return explainFilm(store, project, { version, compareTo, clip, followed, reader: OWNER_READER });
+      const one = p === '/api/board/explain/clip';
+      if (one && !asked(clip)) throw new Refusal({ field: 'clip', fix: 'add clip: an item id, scene:index, 0-based clip index, or asset id from /api/board/explain.' });
+      const compareTo = one ? null : q.get('compare_to') || null;
+      return explainInTurns(store, project, { version, compareTo, followed })
+        .then((state) => (one ? clipSaid(state, store, project, { clip, version }) : filmSaid(state, project, { clip, version })));
     },
   };
 }

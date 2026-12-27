@@ -26,7 +26,9 @@ async function upto(args, done, t) {
   return () => said;
 }
 const holds = (text) => /#code=/.test(text);
-const inFiles = (folder) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && holds(fs.readFileSync(path.join(f.parentPath, f.name), 'latin1'))).map((f) => f.name);
+// It goes on working meanwhile: a file of its own that it took away since it was listed holds nothing.
+const read = (file) => { try { return fs.readFileSync(file, 'latin1'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+const inFiles = (folder) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && holds(read(path.join(f.parentPath, f.name)))).map((f) => f.name);
 
 for (const [what, args, done] of [
   ['serve', async (p) => ['serve', '--port', String(await freePort()), '--data', p('data'), '--keys', p('data-keys'), '--claude-projects', p('chats')], /To see it: .*\n/],

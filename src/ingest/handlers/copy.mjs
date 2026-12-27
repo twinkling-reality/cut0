@@ -23,9 +23,9 @@ import { gridOf, round6, snap, toRange } from '../../records.mjs';
 
 const TOOL = 'cut0 copy look';
 // The steps whose work is carried over. Each is one run of the extractor cut0.<step>.
-const CARRIED = ['sound', 'speech', 'vision', 'faces', 'faces-reid', 'music', 'segment', 'vlm', 'visual-embed'];
+const CARRIED = ['sound', 'speech', 'vision', 'faces', 'faces-reid', 'music', 'segment', 'vlm', 'visual-embed', 'follow'];
 // Steps that look at the picture: what was seen in a small file is not taken for what a bigger one shows.
-const PICTURES = new Set(['vision', 'faces', 'faces-reid', 'vlm', 'visual-embed']);
+const PICTURES = new Set(['vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'follow']);
 const SEEN_AT = 768; // pixels of the long side the sharpest of them looks at
 const SOUNDS = new Set(['sound', 'speech', 'music']); // steps that hear only: their times go by the sound
 // For one new clip: the clips of its length and shape whose small picture is held against its own, the nearest
@@ -254,15 +254,18 @@ const byOf = (seen) => [...(seen.sound === 'same' ? ['sound'] : []), ...(['same'
 // frames. Only fields that hold seconds of the clip are changed, wherever they are in a record.
 const ONE = new Set(['t', 't_end', 'from_s', 'to_s', 'in_s', 'out_s', 'peak_s']);
 const MANY = new Set(['spans', 'beats', 'downbeats', 'keyframes_s', 'words']);
+const FIRST = new Set(['moves']); // rows whose first number is a time (clip.follow)
+const TWO = new Set(['stretches', 'lines', 'perhaps']); // rows whose first two are (speech.voice, speech.also)
 export function timesOf(asset, offset) {
   const grid = gridOf(asset);
   const end = exactly(asset);
   const at = (t) => round6(Math.max(0, Math.min(end, offset ? snap(seconds(round6(t + offset)), grid).toNumber() : t)));
+  const rows = (v, n) => v.map((r) => (Array.isArray(r) ? r.map((x, i) => (i < n && typeof x === 'number' ? at(x) : x)) : value(r)));
   const each = (x) => (Array.isArray(x) ? x.map(each) : typeof x === 'number' ? at(x) : value(x));
   function value(x) {
     if (!offset || x === null || typeof x !== 'object') return x;
     if (Array.isArray(x)) return x.map(value);
-    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, ONE.has(k) && typeof v === 'number' ? at(v) : MANY.has(k) ? each(v) : value(v)]));
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, ONE.has(k) && typeof v === 'number' ? at(v) : MANY.has(k) ? each(v) : FIRST.has(k) && Array.isArray(v) ? rows(v, 1) : TWO.has(k) && Array.isArray(v) ? rows(v, 2) : value(v)]));
   }
   function about(a) {
     if (!a || a.in_s === undefined || a.in_s === null) return { asset: asset.id };

@@ -94,7 +94,7 @@ export function storyForAgent(story, { budget = BUDGET.story } = {}) {
   const kept = shortStories.get(story);
   if (kept) return kept;
   const { project } = story;
-  const counted = eachOption(story, (c) => (c.options ? { ...c, options: c.options.map((o) => (o.checks ? { ...o, checks: checksOut(o.checks) } : o)) } : c));
+  const counted = eachOption(story, (c) => (c.options ? { ...c, options: c.options.map((o) => ({ ...o, ...(o.checks ? { checks: checksOut(o.checks) } : {}) })) } : c));
   let out = { ...counted, checks_read: `cut0://problems/${project}/<version>` };
   if (tokensOf(out) > budget) {
     const whole = eachOption(out, slimChoice);
@@ -174,12 +174,18 @@ export function analyzersForAgent(res, { project, rest = false, budget = rest ? 
 const slimFinding = ({ check, severity, message, scene, version, at_s, detail, pin }) => full({ check, severity, message, scene, version, at_s: at_s ?? detail?.film_at_s ?? pin?.film_s ?? null });
 export function continuityForAgent(res, { project, scene = null, version = null, limit = null, rest = false, budget = rest ? Infinity : BUDGET.continuity } = {}) {
   if (!Array.isArray(res.findings) || (!rest && tokensOf(res) <= budget)) return res;
+  if (version && !limit) {
+    const { measurements: _m, plain_findings: _p, ...lighter } = res;
+    if (tokensOf(lighter) <= budget) return lighter;
+  }
   const { uri, all_problems, project: p, scene: s, version: v, threshold_lu, counts, beat_sync: beat, line, version_pin, findings } = res;
   const here = `cut0://continuity/${project}${scene ? `/${scene}` : ''}`;
   const whole = `${here}?${version ? `version=${version}&` : ''}limit=<n>`;
   const out = {
     ...full({ uri, all_problems, project: p, scene: s, version: v, threshold_lu, counts, version_pin }),
     beat_sync: beat && typeof beat === 'object' ? Object.fromEntries(Object.entries(beat).filter(([, x]) => !Array.isArray(x))) : beat,
+    // Told with no rule of the owner's, so it is in no finding: a line of each.
+    ...full({ shot_ends: res.shot_ends?.length ? res.shot_ends.map((x) => `shot ${x.shot}${x.scene && !version ? ` of ${x.scene}` : ''} ${x.message.slice('This shot '.length)}`) : null, shots_unread: res.shots_unread }),
     findings, line,
   };
   if (limit) return { ...out, findings: findings.slice(0, limit), ...(limit < findings.length ? { findings_left_out: { count: findings.length - limit, read: whole } } : {}) };

@@ -428,12 +428,12 @@ test('compareVersions withholds paired clip when side B trims into a partial hol
     store.ownerHold({ asset: songHeld, hold: true, project: 'demo' });
 
     const br1 = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: 'S1', label: 'Order 1', rationale: 'order 1',
+      scene: 'S1', label: 'Order 1', rationale: 'order 1, for the light',
       song: { asset: songHeld, song_in: 0, film_in: 0 },
       ranges: [{ asset: H, in: 0, out: 2 }, { asset: B, in: 0, out: 2 }, { asset: H, in: 5, out: 7 }],
     }).id;
     const br2 = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: 'S1', label: 'Order 2', rationale: 'order 2',
+      scene: 'S1', label: 'Order 2', rationale: 'order 2, for the light',
       song: { asset: songHeld, song_in: 0, film_in: 0 },
       ranges: [{ asset: B, in: 0, out: 2 }, { asset: H, in: 0, out: 2 }],
     }).id;
@@ -527,11 +527,11 @@ before(async () => {
   })).json.records.branches[0];
   bPrivateId = (await tool(d, laneA, 'propose', {
     project: 'p1',
-    branches: [{ scene: sc1Id, label: 'Private Cut', rationale: 'private alt cut', class: 'P', ranges: [{ asset: clipId, in: 0, out: 1 }] }],
+    branches: [{ scene: sc1Id, label: 'Private Cut', rationale: 'private alt cut, for the light', class: 'P', ranges: [{ asset: clipId, in: 0, out: 1 }] }],
   })).json.records.branches[0];
   bOtherId = (await tool(d, lead, 'propose', {
     project: 'p2',
-    branches: [{ scene: 'Other Scene', label: 'Other Cut', rationale: 'other project cut', ranges: [{ asset: otherClipId, in: 0, out: 1 }] }],
+    branches: [{ scene: 'Other Scene', label: 'Other Cut', rationale: 'other project cut, for the light', ranges: [{ asset: otherClipId, in: 0, out: 1 }] }],
   })).json.records.branches[0];
 
   x1Id = (await tool(d, lead, 'export_fcpxml', { project: 'p1', name: 'exp-a', ranges: [{ asset: clipId, in: 0, out: 2 }] })).json.id;
@@ -710,7 +710,7 @@ test('bidirectional fcp.file alias holds gate file clips, loudness, libSong beat
     store.hold(OWNER, { path: songPath, hold: true, project: 'demo' });
 
     const bBase = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: 'S1', label: 'Base', rationale: 'base', ranges: [{ asset: fileOther, in: 0, out: 2 }],
+      scene: 'S1', label: 'Base', rationale: 'base, for the light', ranges: [{ asset: fileOther, in: 0, out: 2 }],
     }).id;
     const bUsesFile = store.addBranch(agentActor('lane-a'), 'demo', {
       scene: 'S1', label: 'Uses File', rationale: 'uses fileClip',
@@ -910,7 +910,7 @@ test('split-edit export c.audio touching post-export partial hold or missing rat
     observeLoudness(store, 'demo', B, makeLoudnessSeries(20, -24));
 
     const bBase = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: 'S1', label: 'Base', rationale: 'base', ranges: [{ asset: B, in: 0, out: 2 }],
+      scene: 'S1', label: 'Base', rationale: 'base, for the light', ranges: [{ asset: B, in: 0, out: 2 }],
     }).id;
 
     // Export with J-cut (audio lead 25 frames = 1s before video [2..4] -> audio [1..4])
@@ -1084,7 +1084,7 @@ test('Class P picked branch and Class P pick never expand for agents without Cla
       ranges: [{ asset: A, in: 0, out: 2 }, { asset: B, in: 0, out: 2 }],
     }).id;
     const bAlt1 = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: scP, label: 'Other Cut', rationale: 'other', ranges: [{ asset: B, in: 0, out: 1 }],
+      scene: scP, label: 'Other Cut', rationale: 'other, for the light', ranges: [{ asset: B, in: 0, out: 1 }],
     }).id;
     ownerOp(store, { op: 'precedent', project: 'demo', kind: 'pick', branches: [bPriv, bAlt1], pick: bPriv, class: 'D', text: 'Pick private branch' });
 
@@ -1095,7 +1095,7 @@ test('Class P picked branch and Class P pick never expand for agents without Cla
       ranges: [{ asset: A, in: 0, out: 2 }, { asset: B, in: 0, out: 2 }],
     }).id;
     const bAlt2 = store.addBranch(agentActor('lane-a'), 'demo', {
-      scene: scD, label: 'Alt Cut', rationale: 'alt', ranges: [{ asset: B, in: 0, out: 1 }],
+      scene: scD, label: 'Alt Cut', rationale: 'alt, for the light', ranges: [{ asset: B, in: 0, out: 1 }],
     }).id;
     ownerOp(store, { op: 'precedent', project: 'demo', kind: 'pick', branches: [bPub, bAlt2], pick: bPub, class: 'P', text: 'Private ruling' });
 

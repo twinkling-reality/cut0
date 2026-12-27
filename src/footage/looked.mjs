@@ -2,6 +2,7 @@
 // little on its own: a clip may not be read yet, or what is said may not be shared. Both lines are made from
 // the film, the owner's switches and the shape of the question, never from what is kept back.
 import { leftOutLine, notSearched } from '../not-searched.mjs';
+import { SPEECH_SWITCH } from '../speech-switch.mjs';
 
 const LAYERS = ['vision', 'vlm', 'sound', 'speech', 'music'];
 const clipsOf = (n) => `${n} clip${n === 1 ? '' : 's'}`;
@@ -14,6 +15,8 @@ export function lengthOf(s) {
 
 // Fewer shots than this is little: the answer says then what could not be looked at.
 export const LITTLE = 3;
+// Where fewer than so many fit all of it, up to so many that have only a part of it are given beside them.
+export const NEAR = 5;
 
 // clips: as the film's profiles give them, so a clip that is held back is in no count. described: whether a
 // clip is described in words. layers: what had to be read of a clip for it to be looked through. hasFile:
@@ -29,16 +32,20 @@ export function coverageOf(clips, described, { layers = LAYERS, hasFile = () => 
 }
 
 // off: what the search covers and may not read, as not-searched.mjs names it, where no other line of the
-// answer says it.
-export function lookedLine(c, { off = [], because = null } = {}) {
+// answer says it. finding: a folder of the film is still gone through, so that a film without clips may have many
+// and one with clips more. strange: the clip that was asked for is not in the film.
+export const MORE_COME = 'cut0 is still finding clips in a folder of this film, so more may come.';
+const FINDING = 'Nothing was looked through: cut0 is still finding the clips in the folder of this film.';
+export function lookedLine(c, { off = [], because = null, finding = false, strange = false } = {}) {
   const only = c.read - c.described;
   const how = !c.described ? ', by what was recognised in them alone: none is described in words'
     : only ? `: ${c.described} described in words, ${only} only by what was recognised in ${only === 1 ? 'it' : 'them'}` : c.read === 1 ? ', described in words' : ', each described in words';
   const read = c.read ? `Looked through ${clipsOf(c.read)}${lasting(c.read_s)}${how}.`
-    : c.unread || c.fileless ? 'Nothing was looked through.' : 'This film has no clips yet.';
+    : c.unread || c.fileless ? 'Nothing was looked through.' : strange ? 'That clip is not in this film.' : finding ? FINDING : 'This film has no clips yet.';
   const left = c.unread ? `${c.read ? `${c.unread} more` : c.unread} clip${c.unread === 1 ? '' : 's'}${lasting(c.unread_s)} ${c.unread === 1 ? 'is' : 'are'} not read yet.` : null;
   const apart = c.fileless ? `${c.read || c.unread ? `${c.fileless} more` : c.fileless} ${c.fileless === 1 ? 'is' : 'are'} known from a library only and cannot be read.` : null;
-  return [read, left, apart, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
+  const more = finding && read !== FINDING ? MORE_COME : null;
+  return [read, left, apart, more, notSearched(off.filter((w) => w !== 'faces'), { because }), off.includes('faces') ? leftOutLine(['faces']) : null].filter(Boolean).join(' ');
 }
 
 // Where the pictures themselves can be searched: the clips that cannot be found that way, and why. soon: how
@@ -48,15 +55,21 @@ export function picturesLine({ soon, fileless }) {
   const why = [[soon, 'not done yet'], [fileless, `known from a library only, with no file of ${fileless === 1 ? 'its' : 'their'} own`]].filter(([n]) => n);
   return `${clipsOf(soon + fileless)} cannot be searched by picture: ${why.map(([n, said]) => (why.length > 1 ? `${n} ${said}` : said)).join(', ')}.`;
 }
-// And how many can, for a search of the pictures.
-export const seenLine = (n) => (n ? `Looked through the pictures of ${clipsOf(n)}.` : 'No pictures were looked through.');
+// And how many can, for a search of the pictures. begun: of how many of them only the first pictures were looked at.
+// coming: whether cut0 is going to look at more, so that what is not found now may be found later.
+export function seenLine(n, { begun = 0, left = null, coming = false } = {}) {
+  const read = n ? `Looked through the pictures of ${clipsOf(n)}${begun ? `, ${begun === n ? 'the first ones of each alone' : `of ${begun} the first ones alone`}` : ''}.` : 'No pictures were looked through.';
+  return [read, left, coming ? 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).' : null].filter(Boolean).join(' ');
+}
 
 // The same for a question about what people say alone. shared: whether this chat may read it.
-export function heardLine(c, shared) {
+export function heardLine(c, shared, { finding = false } = {}) {
   const all = c.read + c.unread;
-  if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was looked through: the question is about what people say.`;
+  if (finding && !all) return FINDING;
+  const more = finding ? ` ${MORE_COME}` : '';
+  if (!shared) return `None of the ${clipsOf(all)}${lasting(c.read_s + c.unread_s)} was looked through: the question is about what people say.${more}`;
   const left = c.unread ? ` What is said in ${c.unread} more${lasting(c.unread_s)} is not written down yet.` : '';
-  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}`;
+  return `Looked through what is said in ${clipsOf(c.read)}${lasting(c.read_s)}.${left}${more}`;
 }
 
 export const NOTHING = 'Nothing fits among what was looked through, which does not say that there is none.';
@@ -64,11 +77,13 @@ export const NOTHING = 'Nothing fits among what was looked through, which does n
 // The one step that could still find it. ways: in how many ways it was asked for; conditions: what else the
 // clip had to be; pictures: whether pictures can be searched by words here; speech: whether the owner could
 // share what is said with this chat.
-export function nextStep(project, { ways = 0, conditions = [], pictures = false, coverage, speech = false }) {
+export function nextStep(project, { ways = 0, conditions = [], pictures = false, coverage, speech = false, finding = false }) {
+  // Where nothing was read yet, no other words find it.
+  if (!coverage.read && (coverage.unread || finding)) return `Next: ask again when the clips are ${coverage.unread ? 'read' : 'found'}: cut0://project/${project} says how far cut0 is.`;
   if (conditions.length) return `Next: ask again with one condition less (${conditions.join(', ')}).`;
   if (ways === 1) return `Next: say it 3 to 5 ways, by what one sees and hears of it and not by its name alone: find {"project": "${project}", "phrasings": ["...", "..."]}.`;
   if (pictures) return `Next: search the pictures themselves by what one sees: cut0://footage/${project}?visual_q=<words>.`;
   if (coverage.unread) return `Next: ask again when the clips that are left are read: cut0://project/${project} says how far cut0 is.`;
-  if (speech) return 'Next: it may only be spoken of. Ask the owner to share what is said: in cut0, Settings, "Read what is said in the footage".';
+  if (speech) return `Next: it may only be spoken of. Ask the owner to share what is said: in cut0, ${SPEECH_SWITCH}.`;
   return `Next: look through the clips in the order they were filmed: cut0://footage/${project}?view=clips&sort=time.`;
 }

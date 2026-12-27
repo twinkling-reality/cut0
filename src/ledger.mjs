@@ -411,51 +411,6 @@ export function projectLedger(store, project, opts = {}, reader = OWNER_READER) 
   return out;
 }
 
-export function recordMomentClaim(store, env, project, input) {
-  checkProjectId(project, 'project');
-  store.needProject(project);
-  const action = input.action === 'release' ? 'release' : 'claim';
-  if (action === 'release') {
-    if (!input.claim_id || typeof input.claim_id !== 'string') {
-      throw new Refusal({ field: 'claim_id', fix: 'claim_id (e.g. "rf12") is required to release a claim.' });
-    }
-    const existing = store.db.prepare('SELECT id, asset, from_s, to_s, label FROM range_facts WHERE id = ? AND project = ? AND kind = ?').get(input.claim_id, project, 'moment_claim');
-    if (!existing) throw new Refusal({ field: 'claim_id', fix: `moment claim ${input.claim_id} not found in project ${project}.` }, 404);
-    const rf = store.addRangeFact(env, project, {
-      asset: existing.asset,
-      from_s: existing.from_s,
-      to_s: existing.to_s,
-      kind: 'moment_claim',
-      label: existing.label,
-      value: { action: 'release', scene: existing.label },
-      source: env.type === 'owner' ? 'owner' : 'agent',
-      supersedes: existing.id,
-      note: input.note ?? 'released',
-    });
-    return { action: 'release', released: existing.id, id: rf.id };
-  }
-
-  const assetId = input.asset;
-  const inS = Number(input.in_s ?? input.in);
-  const outS = Number(input.out_s ?? input.out);
-  const scene = String(input.scene ?? input.part ?? '').trim();
-  if (!assetId || !/^a[0-9a-f]{16}$/.test(assetId)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
-  if (!Number.isFinite(inS) || !Number.isFinite(outS) || outS <= inS || inS < 0) throw new Refusal({ field: 'in_s', fix: 'in_s and out_s must be valid seconds with out_s > in_s.' });
-  if (!scene) throw new Refusal({ field: 'scene', fix: 'scene (part id or key) is required to claim a moment.' });
-
-  const rf = store.addRangeFact(env, project, {
-    asset: assetId,
-    from_s: inS,
-    to_s: outS,
-    kind: 'moment_claim',
-    label: scene,
-    value: { action: 'claim', scene, part: input.part ?? scene, reason: input.note ?? null },
-    source: env.type === 'owner' ? 'owner' : 'agent',
-    note: input.note ?? null,
-  });
-  return { action: 'claim', id: rf.id, scene, asset: assetId, in_s: round6(inS), out_s: round6(outS) };
-}
-
 export function createLedgerViews({ store }) {
   return {
     route(p, q) {

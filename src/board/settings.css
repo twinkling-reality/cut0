@@ -1,24 +1,22 @@
-/* Settings (settings.js) on the tokens of board.css and the parts of the design sheet
-   (style.html), with the Breakdown's own values (breakdown.css): the same
-   ground, greys, two type sizes, list rows 24 apart and key caps. Everything is placed by
-   settings.js in window pixels. */
-.settings { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+/* What he can set (settings.js) on the tokens of board.css, in the page's own boxes (page.css). Everything is
+   placed by settings.js in window pixels. */
+.settings { display: contents; }
 .settings > * { position: absolute; }
 
-/* The top line is the frame's (frame.js): the film's name. */
-
-/* The groups: the left list (groups.js, board.css), scrolling and fading as every long list. */
-
-/* The rows: name left, value right, one line each, 24 apart, no boxes. */
+/* The rows: name left, value right, one line each, 24 apart, no boxes. While one is changed the field, or On and
+   Off, stands where its value stood. */
 .settings .st-rows { display: flex; flex-direction: column; align-items: flex-start; }
 /* Every line in the box but a row stands 8 in, so the words keep one left edge and a row's band
    reaches 8 past them on each side. */
 .settings .st-rows > :not(.st-row) { margin-left: 8px; width: calc(var(--w) - 16px); }
 .settings .st-row { display: flex; align-items: center; flex: none; gap: var(--row); width: var(--w); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
 /* A row too long for its line: the name gives way to its value and is cut, whole on the right; a
-   typed value (the title, the premise) gives way to its name. */
+   typed value (the title) gives way to its name. */
 .settings .st-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings .st-value { flex: 1 0 auto; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.settings .st-row > .st-choices { flex: 1 0 auto; flex-wrap: nowrap; justify-content: flex-end; margin: 0; }
+.settings .st-row > .st-field { flex: 1 1 60%; width: auto; min-width: 0; margin: 0 -8px 0 0; }
+.settings .st-row > .st-field.number { flex: 0 0 72px; margin-left: auto; }
 /* The row that adds one stands apart from those that are there, its words in ink. */
 .settings .st-row.adds { color: var(--ink); }
 .settings .st-row.adds:not(:first-child) { margin-top: var(--gap); }
@@ -31,10 +29,15 @@
 /* The chosen row: the band (board.css .chosen-band). */
 /* The count of a long part's rows not shown, and what a part with none says. */
 .settings .st-rest, .settings .st-none { display: flex; align-items: center; flex: none; width: var(--w); height: 24px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.settings .st-rest { cursor: pointer; }
+.settings .st-row > .switch-sign { margin-left: auto; }
+/* A little past the switch still presses it. */
+.settings .st-row > .switch-sign::before { content: ''; position: absolute; inset: -4px -8px; }
+/* The switch shows it; the word is there for whoever has the page read out. */
+.settings .st-row:has(> .switch-sign) { position: relative; gap: 2px; }
+.settings .st-row > .st-value.told { position: absolute; right: 8px; opacity: 0; pointer-events: none; }
+.settings .st-rest { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
-/* The chosen setting: its name, its value whole, then what the reads give about it as label and
-   value rows (the Breakdown's). */
+/* The chosen setting: its name, then what its row does not say, as label and value rows. */
 /* Its name stands on the line of the first row beside it (a row's words sit 3 down in its 24). */
 .settings .st-detail { display: flex; flex-direction: column; align-items: flex-start; box-sizing: border-box; padding: 3px 0; overflow: hidden; }
 .settings .st-detail > * { flex: none; max-width: 100%; }
@@ -44,6 +47,8 @@
 /* The line to paste into a chat's folder (chats.js): no word of it is broken but one longer than the
    column, a path, which is whole all the same. */
 .settings .st-copy { color: var(--ink); user-select: all; -webkit-user-select: all; }
+/* What the row does, as cut0's one button. */
+.settings .st-do { margin-top: 18px; }
 /* What the last change said, where the value stands: a refusal in the ink. */
 .settings .st-d-said { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .settings .st-d-said.refused { color: var(--ink); }
@@ -82,3 +87,13 @@
 .settings .st-field::placeholder { color: var(--ink-3); }
 .settings .st-field:focus { background: var(--hair); }
 @supports (corner-shape: squircle) { .settings .st-field { corner-shape: squircle; border-radius: 12px; } }
+/* On a phone a line takes a finger. */
+.page.small :is(.st-row, .st-rest, .st-none) { height: 44px; }
+.page.small .st-choice { height: 44px; padding: 0 20px; border-radius: 22px; background: var(--button); color: var(--ink); }
+.page.small .st-choice.on { background: var(--ink); color: var(--page); }
+.page.small .st-choice > .frame-key { display: none; }
+.page.small .st-choice > .frame-label { font-size: var(--text-size); letter-spacing: var(--text-track); text-transform: none; }
+.page.small .st-choices { gap: 8px; }
+.page.small .st-d-name + .st-choices { margin-top: 12px; }
+.page.small .st-row > .st-choices .st-choice { height: 32px; padding: 0 14px; }
+.page.small .st-field { height: 44px; }

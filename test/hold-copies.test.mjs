@@ -37,7 +37,7 @@ async function file(id) {
   await own('tag', { asset: id, tag: w('tag') });
   await own('range_fact', { asset: id, from_s: 0, to_s: 2, kind: 'mood', label: w('fact'), note: w('note') });
   await film.made('propose', { project: 'film', scene: film.opening, claims: [{ subject: `cut0://range/${id}/0-2`, predicate: 'mood', value: w('claim'), confidence: 0.5 }] });
-  return film.made('propose', { project: 'film', branches: [{ scene: film.opening, label: `Of the ${FILES[id]} file`, rationale: 'it opens calmly', ranges: [`cut0://range/${id}/0-2`, `cut0://range/${film.b}/0-1`] }] });
+  return film.made('propose', { project: 'film', branches: [{ scene: film.opening, label: `Of the ${FILES[id]} file`, rationale: `it opens calmly on the ${FILES[id]} file`, ranges: [`cut0://range/${id}/0-2`, `cut0://range/${film.b}/0-1`] }] });
 }
 const linked = (id, of) => d.store.observe(d.store.startRun(look, 'film', { asset: id, params: { clips: 1 } }), [{ name: 'copy.of', value: { of, offset_s: 0, sound_offset_s: 0, by: ['pictures'], numbers: {}, looked: [{ asset: of, same: true }] } }]);
 
@@ -164,6 +164,21 @@ test('a link that is undone leaves both files held until he lets each go', () =>
   assert.deepEqual(m.held(), [null, true, true, null], 'and is held with its own files');
   m.letGo({ asset: B });
   assert.deepEqual(m.held(), [null, null, null, null]);
+  m.s.close();
+});
+
+test('a clip whose voice was made clean, or under which other sound lies, is held with the clip it was made of: it shows the same', () => {
+  // The look links the two, and once both are measured from end to end the link is undone, for their sound (ingest/handlers/copy.mjs stands).
+  const m = clips('hold-cleaned'); const made = (id, of, numbers) => m.s.observe(m.s.startRun(look, 'film', { asset: id, params: { whole: true } }), [{ name: 'copy.of', value: { of: null, undone: { of, why: 'sound', numbers: { loud_off: 6.1, ...numbers } }, looked: [{ asset: of, same: false, pictures: 'same', sound: 'same' }] } }]);
+  const same = { motion: 1, motion_varies: 1.04, motion_apart: 0 };
+  made(B, A, same); m.hold(A, [[5, 6]]);
+  assert.deepEqual(m.held(), [[[5, 6]], [[4.75, 6.25]], null, null], 'a part of the clip, held after the clean one came');
+  m.hold(A, true); made(C, A, same); made(E, A, { motion: 0.4, motion_varies: 1.04, motion_apart: 1.7 });
+  assert.deepEqual(m.held(), [true, true, true, null], 'and a clean one that comes later; not one whose pictures part ways with it');
+  m.letGo({ asset: A });
+  assert.deepEqual(m.held(), [null, null, null, null], 'and it goes when the clip goes');
+  made(E, A, { motion: 0.4, motion_varies: 0.2, motion_apart: 1.7 }); m.hold(A, true);
+  assert.deepEqual(m.held()[3], true, 'where too little moves to tell the two apart it is held as well');
   m.s.close();
 });
 

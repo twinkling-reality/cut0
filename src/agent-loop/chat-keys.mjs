@@ -1,14 +1,19 @@
 // When cut0 keeps a chat's key in its file (connection.mjs), and when the file goes. A key is made for
 // the line the owner pastes and cut0 keeps none; it has it in memory for a day, so that the owner can turn
 // the chat's hooks on with the second half of that line, without the key in it twice. Only then is it
-// written. A new key of a chat whose hooks are on takes the old one's place; a key that has ended goes.
+// written. A new key of a chat whose hooks are on takes the old one's place; a key that has ended goes, and
+// with it what was put in the settings of another program than Claude Code for it (setup/programs.mjs), which
+// comes back when that chat is connected again.
 import { Refusal } from '../refusal.mjs';
 import { NotThere, dropKey, foldersOf, keptKeys, readKey, writeKey } from './connection.mjs';
+import { endLine } from './lines.mjs';
+import { restore, withdraw } from '../setup/programs.mjs';
 
 const KEEP_MS = 24 * 3600000;
 const MOST = 200;
 
-export function createChatKeys({ store, keyDir, api, log = () => {}, now = () => Date.now() }) {
+// home: whose settings a program that has none for a folder keeps.
+export function createChatKeys({ store, keyDir, api, home, log = () => {}, now = () => Date.now() }) {
   const fresh = new Map();   // lane -> { token, until }
   const live = (token) => !!store.tokenFor(token);
 
@@ -19,7 +24,8 @@ export function createChatKeys({ store, keyDir, api, log = () => {}, now = () =>
       fresh.set(lane, { token, until: now() + KEEP_MS });
       for (const [l, x] of fresh) if (fresh.size > MOST || x.until < now()) fresh.delete(l);
       if (!foldersOf(keyDir, lane).length) return;
-      try { writeKey(keyDir, { lane, api, token }); } catch (e) { dropKey(keyDir, lane); log(`agent-loop: the key of ${lane} was not kept, so its hooks say nothing: ${e.message}`); }
+      try { writeKey(keyDir, { lane, api, token }); } catch (e) { dropKey(keyDir, lane); log(`agent-loop: the key of ${lane} was not kept, so its hooks say nothing: ${e.message}`); return; }
+      try { restore({ lane, keyDir, home, end: endLine }); } catch (e) { log(`agent-loop: the lines of ${lane} were not put back in its program's settings: ${e.message}`); }
     },
     // The owner said yes to the chat's hooks, with the lead's key, from the command line.
     keep(ctx, { lane } = {}) {
@@ -37,7 +43,11 @@ export function createChatKeys({ store, keyDir, api, log = () => {}, now = () =>
     // Keys ended: their files go, those of lanes ended with them too.
     ended() {
       for (const [l, x] of fresh) if (!live(x.token)) fresh.delete(l);
-      for (const c of keptKeys(keyDir)) if (!live(c.token)) dropKey(keyDir, c.lane);
+      for (const { lane, token } of keptKeys(keyDir)) {
+        if (live(token)) continue;
+        try { const { left } = withdraw({ lane, keyDir, home }); if (left.length) log(`agent-loop: the lines of ${lane} are still in ${left.join(', ')}: they could not be taken out as they stand there.`); } catch (e) { log(`agent-loop: the lines of ${lane} were not taken out: ${e.message}`); }
+        dropKey(keyDir, lane);
+      }
     },
   };
 }

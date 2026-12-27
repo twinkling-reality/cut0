@@ -57,6 +57,7 @@ test('what will be added is shown first, with where, and nothing is written with
   assert.equal(out.code, 0, out.err);
   assert.equal(fs.existsSync(path.join(dir, '.claude')), false, 'the file and the folder cut0 made go too');
   assert.match((await remove(dir)).out, /holds no lines of chat-1\. Nothing was changed\./);
+  assert.match((await cut0(['hooks', 'remove', chat.lane, '--yes', ...keys()], { cwd: dir })).out, /holds no lines of chat-1\. Nothing was changed\./, 'with a yes given before it was asked');
   assert.deepEqual(fs.readdirSync(HOME), [], 'nothing in the home folder');
 });
 

@@ -142,7 +142,7 @@ export function createPreviewStills({
     const size = await probeDisplaySize(m.file, () => m.roots);
     if (!size) return { why: 'cannot be shown' };
     const box = stillBox(size, STILL_EDGE);
-    return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, 'movie'], file: m.file, size: st.size, mtime: st.mtimeMs, box })).slice(0, 32), movie: m, box } };
+    return { sp: { key: sha(JSON.stringify({ v: [STILL_VERSION, 'movie'], file: m.file, size: st.size, mtime: st.mtimeMs, ...(m.at ? { at: m.at } : {}), box })).slice(0, 32), movie: m, box } };
   }
 
   const stillJobs = new Map();

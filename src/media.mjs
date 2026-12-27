@@ -13,7 +13,6 @@ import { Refusal } from './refusal.mjs';
 import { needSaid } from './needs.mjs';
 import { READ_NOFOLLOW_FLAGS } from './io-safe.mjs';
 import { Q, rateOf, timecodeSeconds } from './time.mjs';
-import { round6 } from './records.mjs';
 import { adopt } from './heavy/job.mjs';
 
 export const VIDEO_EXT = new Set(['.mov', '.mp4', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.mxf', '.avi', '.mkv', '.webm', '.3gp']);
@@ -90,6 +89,7 @@ export const inputList = (items) => ['-protocol_whitelist', 'file', '-format_whi
 // was opened by or inside roots() (openedInside()): a folder on the way swapped for a link is
 // caught, whenever the swap.
 const reading = new AsyncLocalStorage();
+const PATH_ASKED = 3;
 export const withReadCheck = (check, fn) => reading.run(check, fn);
 const jobSignal = new AsyncLocalStorage();
 export const withJobSignal = (signal, fn) => jobSignal.run(signal, fn);
@@ -132,6 +132,7 @@ async function openedInside(at, st, file, roots) {
 // the one its name points at now (the same device and inode).
 async function openToRead(file) {
   if (typeof file !== 'string' || !file) throw new Error('no file to read');
+  await wanted([file]);
   const fh = await fsp.open(file, READ);
   try {
     const st = await fh.stat();
@@ -139,7 +140,9 @@ async function openToRead(file) {
     if (!st.isFile() || named.dev !== st.dev || named.ino !== st.ino) throw new Error('not a plain file where it was named: it is not read');
     const check = reading.getStore();
     if (check) {
-      const at = await check.pathOf(fh.fd, st);
+      // A Mac that stands still for a moment gives no answer in time. It is asked again before the file is given up: a folder is
+      // gone through once, so a clip left out then is out of the film.
+      let at = null; for (let i = 0; !at && i < PATH_ASKED && !jobSignal.getStore()?.aborted; i++) at = await check.pathOf(fh.fd, st);
       if (!at) throw new Error('cut0 could not check where the file opened is: it is not read');
       if (at !== file && !(await openedInside(at, st, file, check.roots()))) throw new Error('the file opened is not inside the folders cut0 reads: it is not read');
     }
@@ -149,6 +152,13 @@ async function openToRead(file) {
     throw e;
   }
 }
+// Folders of files that go while nobody uses them and can be made again (the playback copies, space.mjs): the folder,
+// and what is told that one of its files is wanted now. It resolves once the file is there.
+const comesBack = new Map();
+export const makesAgain = (dir, want) => { comesBack.set(dir, want); return () => { if (comesBack.get(dir) === want) comesBack.delete(dir); }; };
+export const isMadeAgain = (file) => comesBack.has(path.dirname(file));
+// These files are read now. One that cannot be made again is found out by whoever opens it.
+export const wanted = (files) => Promise.allSettled([...new Set(files)].map((f) => comesBack.get(path.dirname(f))?.(f)));
 // A few lines of text as an open file with no name left on the disk, its offset at the start.
 async function unnamed(text) {
   const file = path.join(os.tmpdir(), `cut0-list-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
@@ -258,17 +268,6 @@ export async function fullHash(file) {
     await fh.close().catch(() => {});
   }
   return h.digest('hex');
-}
-
-// Copy a file into the content-addressed store (a clone on APFS, so it costs no space).
-export async function copyIntoStore(file, id, storeDir) {
-  fs.mkdirSync(storeDir, { recursive: true, mode: 0o700 });
-  const out = path.join(storeDir, id + path.extname(file).toLowerCase());
-  if (fs.existsSync(out)) return out;
-  const tmp = `${out}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  await fsp.copyFile(file, tmp, fs.constants.COPYFILE_FICLONE);
-  await fsp.rename(tmp, out);
-  return out;
 }
 
 // Sanitize a source file's basename for content-addressed storage under store/<id>/<name>.
@@ -424,7 +423,8 @@ export async function run(cmd, args, { timeoutMs = 10 * 60 * 1000, signal, onErr
 
 // ffmpeg, niced (the Mac is in use). With onProgress and a duration, reports 0 to 1 from -progress.
 // With onLine, every stdout line is handed over (for filters that print to stdout). With onData,
-// every raw stdout chunk is handed over as it comes (raw frames or samples, streamed, never held).
+// every raw stdout chunk is handed over as it comes (raw frames or samples, streamed, never held); what it
+// answers with a promise is waited for before more is read.
 export async function ffmpeg(args, opts = {}) {
   const sig = opts.signal ?? jobSignalNow();
   if (sig?.aborted) throw Object.assign(new Error('ffmpeg aborted'), { name: 'AbortError' });
@@ -445,7 +445,11 @@ function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
     let err = '';
     let buf = '';
     child.stdout.on('data', (d) => {
-      if (onData) { onData(d); return; }
+      if (onData) {
+        const wait = onData(d);
+        if (typeof wait?.then === 'function') { child.stdout.pause(); const on = () => child.stdout.resume(); wait.then(on, on); }
+        return;
+      }
       if (!onLine) return;
       buf += d;
       let i;
@@ -729,6 +733,22 @@ export function metaOfTags(tags = {}, streams = []) {
   const taken = pick('com.apple.quicktime.creationdate') ?? (named ? pick('creation_time') : null);
   return { camera, taken, place: iso6709(pick('com.apple.quicktime.location.iso6709', 'location', 'location-eng')) };
 }
+// Whether the camera itself wrote this file (what ffprobe says of it: format and streams), and no program after it: then it is
+// one shot, and nothing was put on it. That it names a camera is not enough. ffmpeg keeps the plain make and model of a .mov
+// through a cut and a join, and what stands in the streams always; Apple's export keeps the plain names too, also where words
+// were laid over the picture. Each leaves a trace: its own name, Apple's writer in the file of another maker, or a file made
+// long after it was filmed. Where there is one, or a name that is not known, the clip is looked at like any other.
+export function cameraWrote({ format, streams = [] } = {}) {
+  const tags = Object.fromEntries(Object.entries(format?.tags ?? {}).map(([k, v]) => [k.toLowerCase(), String(v).trim()])); const { camera } = metaOfTags(tags, streams);
+  const names = [camera.make, camera.model].filter(Boolean).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 2); if (!names.length) return false;
+  const its = (s) => names.some((x) => s.toLowerCase().includes(x));
+  if (tags.encoder && !its(tags.encoder)) return false;
+  if (camera.software && !/^v?\d/i.test(camera.software) && !its(camera.software)) return false;
+  if (streams.some((s) => /\bLav[cf]|\bx26[45]|HandBrake/i.test(String(s.tags?.encoder ?? '')))) return false;
+  if (!names.includes('apple') && streams.some((s) => /^Core Media\b/.test(String(s.tags?.handler_name ?? '')))) return false;
+  const late = Date.parse(tags.creation_time) - Date.parse(tags['com.apple.quicktime.creationdate']);
+  return !(late > ((Number(format?.duration) || 0) + 120) * 1000);
+}
 // "+12.3456-045.6789+010.000/" to { lat, lon, alt }.
 export function iso6709(s) {
   const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?/.exec(String(s ?? ''));
@@ -841,23 +861,26 @@ export async function inspect(file, field = 'path', { id } = {}) {
   throw no(`${path.basename(file)} has no picture or sound that ffprobe can read.`, { why: 'kind' });
 }
 
-// The proxy's video bit rate: 8 Mb/s for 1080p30, scaled by pixels a second, between 1.5 and
-// 20 Mb/s, and never more than the source's own bit rate (a proxy is never larger than its source).
-export function proxyRate(m, outW, outH, fps) {
-  const rate = Math.min(20e6, Math.max(1.5e6, Math.round(8e6 * (outW * outH * fps) / (1920 * 1080 * 30))));
+// The proxy's video bit rate: 8 Mb/s for 1080p30 (or 3 Mb/s for compact 720p30), scaled by pixels
+// a second, and never more than the source's own bit rate (a proxy is never larger than its source).
+export function proxyRate(m, outW, outH, fps, proxySize = '1080p') {
+  const compact = proxySize === '720p';
+  const base = compact ? 3e6 * (outW * outH * fps) / (1280 * 720 * 30) : 8e6 * (outW * outH * fps) / (1920 * 1080 * 30);
+  const rate = compact ? Math.min(8e6, Math.max(8e5, Math.round(base))) : Math.min(20e6, Math.max(1.5e6, Math.round(base)));
   const source = m.bytes && m.duration ? (m.bytes * 8) / m.duration : null;
   return source ? Math.min(rate, Math.max(5e5, Math.round(source))) : rate;
 }
 
-function videoArgs(src, out, m, { hardware }) {
+function videoArgs(src, out, m, { hardware, proxySize = '1080p' }) {
   const p = m.plan ?? {};
   const long = Math.max(m.width, m.height);
-  const scale = long > 1920 ? 1920 / long : 1;
+  const maxDim = proxySize === '720p' ? 1280 : 1920;
+  const scale = long > maxDim ? maxDim / long : 1;
   const outW = even(m.width * scale);
   const outH = even(m.height * scale);
   // Interlaced sources are deinterlaced one frame per field, so 60i stays 59.94p.
   const fps = (m.fps || 30) * (p.interlaced && !hardware ? 2 : 1);
-  const rate = proxyRate(m, outW, outH, fps);
+  const rate = proxyRate(m, outW, outH, fps, proxySize);
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
   let vf;
   if (hardware) {
@@ -877,7 +900,8 @@ function videoArgs(src, out, m, { hardware }) {
     if (scale < 1) vf.push(`scale=${outW}:${outH}`);
     vf.push('format=yuv420p');
   }
-  const audioArgs = Number.isInteger(m.soundStream) ? ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'] : ['-an'];
+  const audioRate = proxySize === '720p' ? '128k' : '160k';
+  const audioArgs = Number.isInteger(m.soundStream) ? ['-c:a', 'aac', '-b:a', audioRate, '-ac', '2'] : ['-an'];
   args.push(...inputOf(src), '-map', pictureMap(m), ...soundMap(m.soundStream), '-vf', vf.join(','),
     '-c:v', 'h264_videotoolbox', '-a53cc', '0', '-b:v', String(rate), '-g', String(Math.max(1, Math.round(fps / 2))),
     ...audioArgs, '-movflags', '+faststart', '-f', 'mp4', out);
@@ -897,6 +921,17 @@ const LOSSLESS = /^(pcm_|flac$|alac$|wavpack$|tta$)/;
 export const padOf = (m, base) => (base === m.path && LOSSLESS.test(m.audio ?? '') ? 0 : Math.max(LOSSY_PAD_S, PAD_SAMPLES / (m.sound?.rate > 0 ? m.sound.rate : 8000)));
 
 const HELD_MUTE_FRAME = 64;
+
+// A picture made with the encoder of the Mac, or with libx264 where that cannot be opened: all of its sessions are taken by other
+// programs, or it has none, as in a virtual machine.
+const NO_ENCODER = /h264_videotoolbox[^\n]*(?:cannot create compression session|error while opening encoder)|unknown encoder 'h264_videotoolbox'/i;
+async function encoded(args, { log, hash }, opts) {
+  try { return await ffmpeg(args, opts); } catch (e) {
+    if (e.name === 'AbortError' || !args.includes('h264_videotoolbox') || !NO_ENCODER.test(e.stderr ?? '')) throw e;
+    log(`the hardware encoder cannot be opened for ${hash}, using libx264: ${String(e.stderr).split('\n')[0]}`);
+    return ffmpeg(args.flatMap((a) => (a === 'h264_videotoolbox' ? ['libx264', '-preset', 'veryfast'] : [a])), opts);
+  }
+}
 
 // Black and silence the held ranges of a playable file. The source is never served for held media.
 async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture = '0:v:0?', { log = () => {} } = {}) {
@@ -929,12 +964,12 @@ async function makeHeld(m, base, proxyDir, sound = ['-map', '0:a:0?'], picture =
   let noDecoder = false;
   try {
     try {
-      await ffmpeg(build(withSound));
+      await encoded(build(withSound), { log, hash: m.hash });
     } catch (e) {
       if (m.type !== 'video' || !withSound || !isNoDecoderError(e)) throw e;
       log(`sound cannot be decoded for ${m.hash}, making a picture-only held copy: ${String(e.stderr || e.message).split('\n')[0]}`);
       noDecoder = true;
-      await ffmpeg(build(false));
+      await encoded(build(false), { log, hash: m.hash });
     }
     await fsp.rename(tmp, out);
   } catch (e) {
@@ -994,11 +1029,11 @@ export async function makeRemux(m, { proxyDir, log = () => {}, onProgress } = {}
 }
 
 // Make the proxy a browser can play. Returns { out, note }. Reuses a finished proxy of the same file.
-export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}) {
+export async function makeProxy(m, { proxyDir, log = () => {}, onProgress, proxySize = m?.proxySize ?? '1080p' } = {}) {
   fs.mkdirSync(proxyDir, { recursive: true });
   if (Array.isArray(m.hold)) {
     const own = m.reasons.filter((r) => r !== HELD_REASON);
-    const baseMade = own.length ? await makeProxy({ ...m, hold: undefined, reasons: own }, { proxyDir, log, onProgress }) : null;
+    const baseMade = own.length ? await makeProxy({ ...m, hold: undefined, reasons: own }, { proxyDir, log, onProgress, proxySize }) : null;
     const base = baseMade ? baseMade.out : m.path;
     const probed = baseMade ? null : m.type === 'image' ? { index: null, undecodable: false } : await soundInfoOf(m);
     if (m.type === 'audio' && !baseMade && probed.index === null) throw new Error('no sound stream ffmpeg can decode: each audio stream lacks a codec');
@@ -1038,13 +1073,15 @@ export async function makeProxy(m, { proxyDir, log = () => {}, onProgress } = {}
       if (probed.undecodable) noDecoder = true;
       const encodeVideo = async (stream) => {
         try {
-          await ffmpeg(videoArgs(m.path, tmp, { ...m, soundStream: stream }, { hardware }), { onProgress, duration: m.duration });
+          // What was decoded by the Mac's chip lies where libx264 does not reach: that is decoded anew, below.
+          await (hardware ? ffmpeg(videoArgs(m.path, tmp, { ...m, soundStream: stream }, { hardware, proxySize }), { onProgress, duration: m.duration })
+            : encoded(videoArgs(m.path, tmp, { ...m, soundStream: stream }, { hardware, proxySize }), { log, hash: m.hash }, { onProgress, duration: m.duration }));
           return null;
         } catch (e) {
           if (stream !== null && isNoDecoderError(e)) throw e;
           if (!hardware) throw e;
           log(`hardware proxy failed for ${m.hash}, trying software: ${String(e.stderr || e.message).split('\n')[0]}`);
-          await ffmpeg(videoArgs(m.path, tmp, { ...m, plan: { ...(m.plan ?? {}), hdr: false, deep: false }, soundStream: stream }, { hardware: false }), { onProgress, duration: m.duration });
+          await encoded(videoArgs(m.path, tmp, { ...m, plan: { ...(m.plan ?? {}), hdr: false, deep: false }, soundStream: stream }, { hardware: false, proxySize }), { log, hash: m.hash }, { onProgress, duration: m.duration });
           return 'not tone mapped (software fallback)';
         }
       };
@@ -1178,7 +1215,8 @@ export function parseRange(header, size) {
 // Open a file to serve, then check what was opened. With pathOf (the kernel's path for the open
 // descriptor), the file actually opened must sit inside one of the roots (openedInside()), however
 // its path was resolved: a folder above it swapped for a link leads to a file outside them, which
-// is refused.
+// is refused. Where the kernel's path could not be told in time, nothing is served either, and the
+// answer is 503: asked again it may be.
 // Without pathOf, the open file must be the one its real path names (same device and inode), that
 // real path the stored path, inside a root; that check can still lose a race with a fast swap.
 // Returns { fh, st } or { status, body }.
@@ -1193,7 +1231,8 @@ export async function openChecked(file, roots, { pathOf } = {}) {
   const outside = { error: 'refused', line: 'This file is no longer where it was checked, or is outside the served folders.' };
   if (pathOf) {
     const at = await pathOf(fh.fd, st);
-    if (!at || (roots && !(await openedInside(at, st, file, roots)))) return refuse(403, outside);
+    if (!at) return refuse(503, { error: 'busy', line: 'cut0 could not check in time where this file lies. Ask for it again.' });
+    if (roots && !(await openedInside(at, st, file, roots))) return refuse(403, outside);
     return { fh, st };
   }
   let real;
@@ -1246,6 +1285,9 @@ export async function serveFile(req, res, file, type, { roots, pathOf } = {}) {
 // change to how held ranges are covered is made again before it is served.
 const HELD_COPY = 4;
 export const holdTag = (hold) => crypto.createHash('sha1').update(`${HELD_COPY}\n${JSON.stringify(hold)}`).digest('hex').slice(0, 8);
+
+// Said while a playback copy that was put away (space.mjs) is made again.
+export const AGAIN_LINE = 'This clip was not played for a while, so its playback copy is being made again; try again in a few seconds.';
 
 // Serve one media item by its status and the hold on its file now. A file held whole is never
 // served; one with held ranges is served only from a copy made with exactly those ranges blacked out.

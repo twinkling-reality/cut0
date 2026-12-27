@@ -11,3 +11,4 @@ dist/
 *.m4v
 *.wav
 *.fcpbundle
+__pycache__/

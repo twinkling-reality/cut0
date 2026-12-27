@@ -65,7 +65,7 @@
 .shots-view .sv-ask .ask-by { white-space: normal; overflow: visible; }
 /* The count of the gone shots folded away, in the last place of their row: Settings' line for
    the rest of a long stretch (settings.css .st-rest), centred where a picture would stand. */
-.shots-view .sv-rest { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.shots-view .sv-rest { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .shots-view .sv-split { position: absolute; left: 0; top: 0; height: 0; border-top: 1px solid var(--hair); pointer-events: none; }
 .shots-view .sv-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
 .shots-view .sv-mark > i { position: absolute; width: 8px; height: 8px; border: 0 solid var(--ink); }

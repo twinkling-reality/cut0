@@ -12,18 +12,18 @@ import { pictureCorner } from './picture.js';
 
 export const WAIT_MS = 300;
 
-// A grid of pictures as the views draw theirs: in square places of side `cw`, `gap` apart, `rows` rows `pitch`
-// apart from (x, y), each picture wide (16 by 9; `tall` its height over its width) standing on its row's line
+// A grid of pictures as the views draw theirs: in places `cw` wide and `high` high (square unless said), `gap` apart,
+// `rows` rows `pitch` apart from (x, y), each picture wide (16 by 9; `tall` its height over its width) standing on its row's line
 // in the middle of its place, with a line in the label size under it `under` lower for each of `names` (their
 // widths, shares of the place).
-export function picturesIn({ x, y, cols, cw, gap, pitch, rows, under = 6, names = [0.6], tall = 9 / 16 }) {
+export function picturesIn({ x, y, cols, cw, gap, pitch, rows, under = 6, names = [0.6], tall = 9 / 16, high = cw }) {
   const out = [];
   const ph = Math.round(cw * tall);
   for (let r = 0; r < rows; r++) {
     for (let k = 0; k < cols; k++) {
       const px = x + k * (cw + gap);
       const py = y + r * pitch;
-      out.push({ pic: [px, py + cw - ph, cw, ph] }, ...names.map((s, i) => ({ line: [px + (cw * (1 - s)) / 2, py + cw + under + i * 14, cw * s], label: true })));
+      out.push({ pic: [px, py + high - ph, cw, ph] }, ...names.map((s, i) => ({ line: [px + (cw * (1 - s)) / 2, py + high + under + i * 14, cw * s], label: true })));
     }
   }
   return out;

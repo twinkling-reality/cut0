@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { tmpDir, waitFor, ROOT } from './helpers.mjs';
+import { BIN_DIR, tmpDir, waitFor, ROOT } from './helpers.mjs';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -59,7 +59,7 @@ export function world(name, { speed = 10 } = {}) {
   // cut0 serve as a person starts it, its output kept apart. Resolves when it answers or has ended.
   w.serve = async (args, port, { wait = true, log = at('hand.log'), more = {} } = {}) => {
     const out = fs.openSync(log, 'a');
-    const child = spawn(process.execPath, [CLI, 'serve', '--port', String(port), ...args], { cwd: dir, env: { ...env, ...more }, stdio: ['ignore', out, out] });
+    const child = spawn(process.execPath, [CLI, 'serve', '--port', String(port), ...args], { cwd: dir, env: { ...env, CUT0_EXTRACT_CACHE: BIN_DIR, ...more }, stdio: ['ignore', out, out] }); // it makes the program that looks at footage soon after it is up: one for all tests
     fs.closeSync(out);
     w.hands.push(child);
     child.ended = new Promise((resolve) => child.once('exit', (code, signal) => resolve(code ?? signal)));

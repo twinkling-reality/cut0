@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS person_names (
   project TEXT NOT NULL,
   person TEXT NOT NULL,
   name TEXT,
+  letter TEXT,
   class TEXT NOT NULL,
   by TEXT NOT NULL,
   time TEXT NOT NULL,
@@ -56,7 +57,7 @@ export function checkFace(v) {
 
 export function checkPersonNameInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Refusal({ field: 'person', fix: 'send { project, person, name, class? }.' });
+    throw new Refusal({ field: 'person', fix: 'send { project, person, name?, letter?, class? }.' });
   }
   const rawPerson = typeof input.person === 'string' ? input.person.trim().toLowerCase() : '';
   if (!rawPerson || !PERSON_KEY.test(rawPerson)) {
@@ -69,12 +70,22 @@ export function checkPersonNameInput(input) {
     }
     name = singleLine(input.name, NAME_MAX);
   }
+  let letter = undefined;
+  if (input.letter !== undefined) {
+    if (input.letter === null || input.letter === '') {
+      letter = null;
+    } else if (isStr(input.letter) && /^[A-Za-z]$/.test(input.letter.trim())) {
+      letter = input.letter.trim().toUpperCase();
+    } else {
+      throw new Refusal({ field: 'letter', fix: 'letter is a single letter A to Z (e.g. "A".."H") for agents, or null to clear.' });
+    }
+  }
   const cls = input.class === undefined || input.class === null ? 'P' : input.class;
   if (cls !== 'P' && cls !== 'D') {
     throw new Refusal({ field: 'class', fix: 'class is "P" (private to owner unless share.private is on) or "D".' });
   }
   for (const k of ['same', 'later']) if (input[k] !== undefined && typeof input[k] !== 'boolean') throw new Refusal({ field: k, fix: `${k} is true or false.` });
-  return { person: rawPerson, name, cls, face: checkFace(input.face) };
+  return { person: rawPerson, name, letter, cls, face: checkFace(input.face) };
 }
 
 export function checkPlaceNameInput(input) {
@@ -106,9 +117,13 @@ export function checkPlaceNameInput(input) {
 
 export function applyPersonNames(db, ev, p) {
   if (ev.kind === 'person_name') {
-    db.prepare(`INSERT OR REPLACE INTO person_names (project, person, name, class, by, time, event, faces)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(ev.project, p.person, p.name ?? null, ev.class, ev.actor, ev.time, ev.id, p.faces ? JSON.stringify(p.faces) : null);
+    const prev = db.prepare('SELECT name, letter, faces FROM person_names WHERE project = ? AND person = ?').get(ev.project, p.person);
+    const nextName = p.name !== undefined ? p.name : (prev?.name ?? null);
+    const nextLetter = p.letter !== undefined ? p.letter : (prev?.letter ?? null);
+    const nextFaces = p.faces ? JSON.stringify(p.faces) : (prev?.faces ?? null);
+    db.prepare(`INSERT OR REPLACE INTO person_names (project, person, name, letter, class, by, time, event, faces)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(ev.project, p.person, nextName, nextLetter, ev.class, ev.actor, ev.time, ev.id, nextFaces);
     return true;
   }
   if (ev.kind === 'person_link') {
@@ -127,19 +142,9 @@ export function applyPersonNames(db, ev, p) {
 
 export function personNameStore({ db }) {
   const qLinks = db.prepare('SELECT event, data FROM person_links WHERE project = ? ORDER BY event');
-  const qByProject = db.prepare('SELECT project, person, name, class, by, time, event, faces FROM person_names WHERE project = ? AND name IS NOT NULL ORDER BY person');
+  const qByProject = db.prepare('SELECT project, person, name, letter, class, by, time, event, faces FROM person_names WHERE project = ? AND (name IS NOT NULL OR letter IS NOT NULL) ORDER BY person');
   const qPlacesByProject = db.prepare('SELECT project, cell, name, class, by, time, event FROM place_names WHERE project = ? AND name IS NOT NULL ORDER BY cell');
   return {
-    personNames(project) {
-      return qByProject.all(project).map((r) => ({
-        person: r.person,
-        name: r.name,
-        class: r.class,
-        by: r.by,
-        time: r.time,
-        event: r.event,
-      }));
-    },
     personNameMap(project) {
       const m = new Map();
       for (const r of qByProject.all(project)) m.set(r.person, { ...r, faces: r.faces ? JSON.parse(r.faces) : null });
@@ -147,16 +152,6 @@ export function personNameStore({ db }) {
     },
     // What the owner said of who is who, oldest first: { event, act: 'join' | 'part' | 'later', faces, with?, out? }.
     personLinks: (project) => qLinks.all(project).map((r) => ({ event: r.event, ...JSON.parse(r.data) })),
-    placeNames(project) {
-      return qPlacesByProject.all(project).map((r) => ({
-        cell: r.cell,
-        name: r.name,
-        class: r.class,
-        by: r.by,
-        time: r.time,
-        event: r.event,
-      }));
-    },
     placeNameMap(project) {
       const m = new Map();
       for (const r of qPlacesByProject.all(project)) m.set(r.cell, r);

@@ -1,25 +1,21 @@
-// The Breakdown: who, what and where is in the film, and how much, as a film crew's breakdown lists
-// cast, props and locations per scene. A full view on the Library's three boxes (library.js), in the
-// same frame (frame.js): the film's name small on top with its length, the commands bottom right.
+// Who, what and where, in Footage (footage.js): the people, the things and the places seen, each with how long it
+// is in the film and the clips it is seen in, and the film's songs.
 //
-//   left     the lists as plain text with their counts: people, things and places in the film
-//            (and its songs, when the daemon names them), and the same three for the footage the
-//            film does not use; one of them is open
-//   middle   the open list's members, most time first, as pictures at their own shape with the name
-//            and the time under each, drawn only where they are in view; a person whose face the
-//            read places is a square picture of the face; a list none of whose members has a
-//            picture is rows of words, name left and time right; the songs are such rows, in film
-//            order, under the name of the part each first plays in
-//   right    the chosen one: its picture large (a person's whole frame, the chosen mark round the
-//            face), its name, a person's best moments as one row of small pictures (the Library's
-//            row of moments), label and value rows, then every part of the film in film order
-//            with its time in that part
+//   left     PEOPLE, THINGS and PLACES, each with those in the film and those in the footage it does not use (who
+//            is only seen in passing apart from the people); in SOUND the songs of the film
+//   middle   the open row's members, most time first, as pictures at their own shape with the name and the time
+//            under each, drawn only where they are in view; a person whose face the read places is a square
+//            picture of the face; a list none of whose members has a picture is rows of words, name left and
+//            time right; the songs are such rows, in film order, under the name of the part each first plays in
+//   right    the chosen one: its picture large (a person's whole frame, the chosen mark round the face), its
+//            name, a person's best moments as one row of small pictures, label and value rows, then every part
+//            of the film in film order with its time in that part. Return shows its clips (library.js)
 //
 // Reads, from this daemon only: /api/board/breakdown (src/breakdown.mjs: how many each list has, the
-// film's parts, a page of a list at a time, each one with the picture that shows it, and the chosen
-// person's moments), read as a list is opened and as it is scrolled, so that what is on the screen is
-// all that is waited for. Pictures from /api/board/stills. Acts: name_person, sent as the Library
-// sends it, with the face that was shown; part_person, for a moment that shows somebody else.
+// film's parts, a page of a list at a time, each one with the picture that shows it, the chosen
+// person's moments, and the clips one is seen in), read as a list is opened and as it is scrolled, so that what
+// is on the screen is all that is waited for. Pictures from /api/board/stills. Acts: name_person, with the face
+// that was shown; part_person, for a moment that shows somebody else.
 //
 // Who somebody is is asked where their picture stands large, of the few in the most footage alone, and
 // of each only until there is a name or a "not now" (presence.mjs who_is).
@@ -29,9 +25,7 @@
 // joins between parts name, each with its length, its tempo and where it gives way to the next; their
 // names from the media read's sound files).
 import { h, fill } from './view.js';
-import { sheet } from './live.js';
-import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
-import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { GAP, layoutOf } from './page.js';
 import { fadeHead } from './fade.js';
 import { MOVE, calmNow } from './motion.js';
 import { setPicture, boxOf, faceCrop } from './picture.js';
@@ -40,13 +34,9 @@ import { calledOf, withoutEnding } from './clip-name.js';
 import { spaced as words, whoIs } from './label-words.js'; // labels come from the daemon in plain words
 import { picturesIn, waiting } from './waiting.js';
 
-// The Library's own measures (library.js: layoutOf, the cells, the still asks), so the list, the
-// pictures and the large picture sit in its boxes. Four pictures across where it has five: a name
-// and a time fit under each, and what is in view is one ask of pictures.
-const COLS = 4;
-const CELL_LEAST = 64;
-const GAP = 12;
 const LINE_H = 24;
+// On a phone, where a line takes a finger.
+const LINE_H_SMALL = 44;
 const WORD_LINE = 14;
 // The pictures' box fades out over its last 32 px (breakdown.css).
 const FADE = 32;
@@ -61,7 +51,6 @@ const AGAIN_MS = 1500;
 const FAILED_MS = 15000;
 
 let B = null;
-export const breakdownOpen = () => !!B;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // A length as a film person says it: 42 s, 1 min 12 s, 6 min 51 s, 1 h 4 min; under a second said so.
@@ -86,80 +75,68 @@ const sec3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
 // when it is not given.
 const shaped = (x) => x?.[0] > 0 && x?.[1] > 0;
 const shapeOf = (x) => (shaped(x) ? x[0] / x[1] : 16 / 9);
-// The two sides and the three kinds as the presence read names them, and as the screen says them.
+// The headings, and the rows of each: the two sides of the film, as the read names its lists.
 const SIDES = [{ side: 'film', title: 'In the film' }, { side: 'unused', title: 'Not used' }];
 const KINDS = [
-  { kind: 'people', title: 'People', many: 'people' },
-  // Who is seen, and does not come back (people.mjs): a list where there is anybody in it.
-  { list: 'passing', kind: 'people', title: 'Seen in passing', many: 'people' },
-  { kind: 'objects', title: 'Things', many: 'things' },
-  { kind: 'places', title: 'Places', many: 'places' },
+  { key: 'people', kind: 'people', title: 'People', many: 'people' },
+  { key: 'things', kind: 'objects', title: 'Things', many: 'things' },
+  { key: 'places', kind: 'places', title: 'Places', many: 'places' },
 ];
+// Who is seen, and does not come back (people.mjs): rows of their own under the people, where there is anybody.
+const PASSING = 'Seen in passing';
+const ONE = { people: 'Person', objects: 'Thing', places: 'Place' };
 
-// Opens the Breakdown, on `host` (the page by default). `title` is the film's name, `closed` is
-// called once it has closed. Called as openBreakdown(deps) or openBreakdown(host, deps).
-export async function openBreakdown(a, b) {
-  const [host, deps] = a instanceof Element ? [a, b ?? {}] : [document.body, a ?? {}];
-  const { api, project, title = '', closed = () => {} } = deps;
-  if (B || !project || !api) return;
-  B = {
-    api, project, title, closed, host,
+// `openClips` shows the clips of one of them, { key, text, ids }.
+export function breakdownRoom(page, { api, project, openClips = () => {} }) {
+  const me = B = {
+    page, api, project, openClips,
     // What is known of the film (counts, parts), and of each list read so far: how many it has, its
     // members where they are read, and the pages asked for.
-    sum: null, known: new Map(), reading: true, said: '',
-    open: 'film:people', next: null, side: undefined, chosen: 0, renaming: null, moments: new Map(), moment: -1, songs: null,
+    sum: null, known: new Map(), reading: true, said: '', lists: [], list: null,
+    open: 'film:people', next: null, chosen: 0, renaming: null, moments: new Map(), moment: -1, songs: null, clips: new Map(),
     stills: new Map(), queue: [], asking: false, imgs: new Map(), touched: new Set(), cells: new Map(),
   };
-  const me = B;
-  await styled();
-  if (B !== me) return;
   build();
-  addEventListener('keydown', onKey, true);
-  addEventListener('resize', draw);
   me.wait = waiting(me.el, waitPlaces);
-  draw();
-  // What a newer daemon adds is not waited for: it is drawn when it comes.
+  // The songs are not waited for: they are drawn when they come.
   readSongs(me);
-  await readAll(me);
-  if (B !== me) return;
-  me.reading = false;
-  me.wait.done();
-  draw();
+  me.read = readAll(me).then(() => {
+    if (B !== me) return;
+    me.reading = false;
+    me.wait.done();
+    page.draw();
+  });
+  return {
+    el: me.el, read: me.read, shows: true, sections, chosen: () => [B.lists.some((x) => x.key === B.open) ? B.open : null],
+    take: (key) => { openList(key); }, show: (heading) => { const k = KINDS.find((x) => x.key === heading); if (k) openList(`film:${k.kind}`); },
+    draw, commands, command, key: onKey, back, said: () => B.said,
+    // Beside the film's name: how long it is, or how many clips nobody was looked for in yet, while there are some.
+    count: () => (B.list?.kind === 'people' && B.sum?.to_read) || (B.sum?.duration_s == null ? '' : span(B.sum.duration_s)), hand: () => `${B.list?.key} ${chosenItem()?.id} ${B.moment}`,
+    typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('bd-rename') : !!B.renaming),
+    // What is in a clip that is held back is in none of these, and is there again when it is let go.
+    readAgain: () => readAgain(me),
+    leave() { B.renaming = null; B.moment = -1; clearTimeout(again); },
+    end() { clearTimeout(again); me.wait.done(); B = null; },
+  };
 }
 // What stands in while the counts and the first list are read (waiting.js), where the commonest page has them:
-// at the left the film's heading and three rows with their counts, then a closed heading; in the middle two rows
+// in the middle two rows
 // of faces, square, each with its name and count under it; at the right a wide picture, its name and four facts.
 const WAIT_ROWS = 2;
 function waitPlaces(W, H) {
   const lay = layoutOf(W, H);
-  const { grid, cols, cw } = lay;
-  const x = lay.fr.left;
-  const right = x + lay.groupsW - 8;
-  const out = [{ line: [x + 16, lay.top + 3, lay.groupsW * 0.4] }];
-  for (const [i, s] of [0.3, 0.3, 0.3].entries()) out.push({ line: [x + 16, lay.top + 28 + i * 24, lay.groupsW * s] }, { line: [right - 12, lay.top + 28 + i * 24, 12] });
-  out.push({ line: [x + 16, lay.top + 28 + 72 + 8 + 3, lay.groupsW * 0.35] });
+  const { grid } = lay;
+  const { cols, cw } = lay.across();
   const pitch = cw + GAP + 6 + 2 * 14;
   const rows = clamp(Math.floor((grid.h + GAP) / pitch), 0, WAIT_ROWS);
-  out.push(...picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, names: [0.6, 0.3], tall: 1 }));
+  const out = picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, names: [0.6, 0.3], tall: 1 });
+  if (lay.small) return out;
   const rw = lay.right.r - lay.right.x;
   const ph = Math.round(Math.min(0.5 * H, (rw * 9) / 16));
   const y = lay.top + ph + 24;
   out.push({ pic: [lay.right.x, lay.top, Math.round((ph * 16) / 9), ph] }, { line: [lay.right.x, y, rw * 0.2] });
   for (const [i, s] of [0.4, 0.25, 0.35, 0.2].entries()) out.push({ line: [lay.right.x, y + 38 + i * 24, 56] }, { line: [lay.right.x + 72 + GAP, y + 38 + i * 24, rw * s] });
   return out;
-}
-
-export function closeBreakdown() {
-  if (!B) return;
-  clearTimeout(again);
-  B.wait?.done();
-  removeEventListener('keydown', onKey, true);
-  removeEventListener('resize', draw);
-  B.el?.remove();
-  document.getElementById('board')?.removeAttribute('aria-hidden');
-  const was = B;
-  B = null;
-  was.closed();
 }
 
 const ask = (me, more = {}) => me.api.read(`/api/board/breakdown?${new URLSearchParams({ project: me.project, ...more })}`);
@@ -171,7 +148,7 @@ async function readAll(me) {
     me.sum = sum ?? null;
     me.said = '';
   } catch (e) {
-    if (!me.sum) me.said = `The breakdown could not be read. ${e?.line ?? ''}`.trim();
+    if (!me.sum) me.said = `Who and what is seen could not be read. ${e?.line ?? ''}`.trim();
   }
 }
 // A page of a list, read once. Its members stand at their own places, so that one scrolled or stepped to
@@ -252,30 +229,35 @@ async function readSongs(me) {
   if (B === me && !me.reading) drawSoon();
 }
 
-// The Breakdown's own sheet and the face its names are measured in, once, before it first draws.
-function styled() {
-  const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
-  const font = face ? document.fonts.load(`11px ${face}`).catch(() => {}) : Promise.resolve();
-  return Promise.all([sheet('breakdown'), font]);
-}
-
 // ---------- the read, as the view uses it ----------
 
 // What one is called: a person's given name, or "Person 3" until there is one, as an agent says it; a
 // thing's or place's word (none for a place known by its coordinates alone).
 const nameOf = (kind, item) => (kind === 'people' ? whoIs(item) ?? null : item.label === null ? null : words(item.label) || item.id);
 
-// The six lists, each with how many it has and its members by time on screen, most first, where they are
-// read. After the film's places, its songs in film order, when the daemon names any.
+// The lists, each with how many it has and its members by time on screen, most first, where they are read; the
+// film's songs in film order, when the daemon names any.
 function listsOf() {
-  if (!B.sum) return [];
-  const lists = SIDES.flatMap(({ side }) => KINDS.filter((k) => !k.list || B.sum.counts?.[`${side}:${k.list}`]).map((k) => {
-    const key = `${side}:${k.list ?? k.kind}`;
-    const read = B.known.get(key);
-    return { key, side, kind: k.kind, title: k.title, many: k.many, count: Number(B.sum.counts?.[key]) || 0, items: read?.items ?? [], pictures: read?.pictured === true, names: read?.names ?? [] };
-  }));
-  if (B.songs?.length) lists.splice(lists.filter((x) => x.side === 'film').length, 0, { key: 'film:songs', side: 'film', kind: 'songs', title: 'Songs', many: 'songs', count: B.songs.length, items: B.songs, pictures: false, names: [] });
+  if (B.reading || !B.sum) return [];
+  const { counts = {} } = B.sum;
+  const of = (key, side, k) => { const read = B.known.get(key); return { key, side, heading: k.key, kind: k.kind, many: k.many, count: Number(counts[key]) || 0, items: read?.items ?? [], pictures: read?.pictured === true, names: read?.names ?? [] }; };
+  const lists = KINDS.flatMap((k) => SIDES.map(({ side }) => of(`${side}:${k.kind}`, side, k)));
+  for (const { side } of SIDES) if (counts[`${side}:passing`]) lists.push({ ...of(`${side}:passing`, side, KINDS[0]), passing: true });
+  if (B.songs?.length) lists.push({ key: 'film:songs', side: 'film', heading: 'sound', kind: 'songs', many: 'songs', count: B.songs.length, items: B.songs, pictures: false, names: [] });
   return lists;
+}
+// The headings (groups.js), each with how many it names of both sides together.
+function sections() {
+  B.lists = listsOf();
+  const { sum } = B;
+  const out = KINDS.map(({ key, kind, title }) => {
+    const mine = B.lists.filter((x) => x.heading === key);
+    const rows = mine.map((x) => ({ key: x.key, text: SIDES.find((s) => s.side === x.side).title, count: x.count, ...(x.passing && !mine.some((y) => y.passing && y.side < x.side) ? { over: PASSING } : {}) }));
+    const n = sum?.counts?.[kind] || null;
+    return { key, heading: title, count: n && key === 'people' && sum.named ? `${sum.named} of ${n} named` : n, rows };
+  });
+  const songs = B.lists.find((x) => x.kind === 'songs');
+  return [...out, { key: 'sound', heading: 'Sound', rows: songs ? [{ key: songs.key, text: 'Songs in the film', count: songs.count }] : [] }];
 }
 // One's time as its picture or its line says it: none when it is not known (a place only the
 // places read names, whose clips' lengths could not be read; a song with no length in its map).
@@ -354,7 +336,7 @@ function askLater() {
   const me = B;
   const due = Math.min(...[...me.touched].map((k) => me.stills.get(k)).filter((x) => x && !x.url && x.status !== 'none' && Number.isFinite(x.next)).map((x) => x.next));
   clearTimeout(again);
-  if (Number.isFinite(due)) again = setTimeout(() => { if (B === me) draw(); }, Math.max(200, due - Date.now() + 20));
+  if (Number.isFinite(due)) again = setTimeout(() => { if (B === me) me.page.draw(); }, Math.max(200, due - Date.now() + 20));
 }
 // One img per place and still (two things may be seen in the same one), kept across drawings so a picture does not flash; it fades in when
 // it arrives, at once with Reduce motion.
@@ -376,51 +358,24 @@ const stillState = (key) => (!key || B.stills.get(key)?.status === 'none' ? 'non
 // The chosen mark: four thin ink corner marks, as in the Library.
 const markEl = () => h('div', { class: 'bd-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
 
-let soon = 0;
-function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
+const drawSoon = () => B?.page.drawSoon();
 
 // ---------- the page ----------
 
 function build() {
-  const el = h('section', { class: 'breakdown', 'aria-label': 'Breakdown' });
-  const grid = h('div', { class: 'bd-grid scroll-fade' }, h('div', { class: 'bd-space' }));
+  const grid = h('div', { class: 'bd-grid pg-mid scroll-fade' }, h('div', { class: 'bd-space' }));
   grid.addEventListener('scroll', () => drawGrid(), { passive: true });
+  const large = h('div', { class: 'bd-large pg-one' });
   const face = markEl();
-  el.append(h('header', { class: 'bd-top' }), h('div', { class: 'bd-groups scroll-fade' }), grid,
-    h('div', { class: 'bd-large' }), face, h('div', { class: 'bd-words' }), h('div', { class: 'bd-commands' }));
-  B.host.append(el);
-  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
-  B.el = el;
-  B.parts = { top: el.querySelector('.bd-top'), groups: el.querySelector('.bd-groups'), grid, large: el.querySelector('.bd-large'), face, words: el.querySelector('.bd-words'), commands: el.querySelector('.bd-commands') };
+  face.classList.add('pg-one');
+  const words = h('div', { class: 'bd-words pg-one' });
+  B.el = h('div', { class: 'breakdown' }, grid, large, face, words);
+  B.parts = { grid, large, face, words };
 }
 
-// Where everything sits at a window W by H, in window pixels: the Library's boxes, the list and
-// the pictures starting at the top (there is no search field over them).
-function layoutOf(W, H) {
-  const fr = frameOf(W, H);
-  const top = fr.top;
-  const mid = Math.round(W / 2);
-  const left = { x: fr.left, r: mid - 20 };
-  const right = { x: mid + 20, r: fr.right };
-  // The lists end one clear gap above the command row: the bottom band is the commands' alone.
-  const end = fr.barTop - 24;
-  const groupsW = Math.round(clamp(0.12 * W, 176, 200));
-  const gx = left.x + groupsW + 28;
-  // Room on the right for the scroll bar, so the brackets round the last column are never cut.
-  const gw = left.r - gx - 14;
-  const cols = clamp(Math.floor((gw + GAP) / (CELL_LEAST + GAP)), 3, COLS);
-  const cw = Math.floor((gw - (cols - 1) * GAP) / cols);
-  return { fr, top, right, end, bottom: fr.barTop - 20, groupsW, grid: { x: gx, y: top, w: gw, h: end - top }, cols, cw };
-}
-
-function draw() {
-  if (!B?.el) return;
-  const W = innerWidth;
-  const H = innerHeight;
-  const lay = layoutOf(W, H);
-  B.lay = lay;
+function draw(lay) {
+  B.lay = { ...lay, ...lay.across() };
   B.touched = new Set();
-  B.lists = B.reading ? [] : listsOf();
   const list = B.lists.find((x) => x.key === B.open) ?? null;
   B.list = list;
   // The one he was in is gone, as the last of those in passing got a name: the people.
@@ -428,44 +383,15 @@ function draw() {
   if (list) {
     B.chosen = clamp(B.chosen, 0, Math.max(0, list.items.length - 1));
     // Pictures when a member has one. Under them a line for the names only when one has a name
-    // (as the Library's labels), two when a name is wider than a picture.
+    // (as the clips' labels), two when a name is wider than a picture.
     const names = [...new Set([...list.names, ...list.items.flatMap((x) => nameOf(list.kind, x) ?? [])])];
-    list.nameLines = !names.length ? 0 : names.some((x) => widthOf(x) > lay.cw) ? 2 : 1;
+    list.nameLines = !names.length ? 0 : names.some((x) => widthOf(x) > B.lay.cw) ? 2 : 1;
   }
-  const P = B.parts;
-  // The film's name as on the film, then its length; BREAKDOWN is said once, in the row of views.
-  const long = B.sum?.duration_s;
-  frameLine(P.top, lay.fr, [filmTitle(B.title), h('span', { class: 'bd-count', text: long == null ? '' : span(long) })], viewsRow('breakdown'));
-  drawLists(lay);
-  Object.assign(P.grid.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px` });
+  Object.assign(B.parts.grid.style, lay.box);
   drawGrid();
-  drawChosen(lay, H);
-  drawCommands(lay);
+  drawChosen(B.lay, lay.fr.H);
   B.wait?.draw();
   askLater();
-}
-
-// The lists: the left list (groups.js), each side a section, its lists the rows with their counts;
-// the open list chosen. A side is open while the view has not closed it: the chosen list's, else the
-// one he opened.
-function groupsData() {
-  const sections = SIDES.map(({ side, title }) => ({ key: side, heading: title, lists: B.lists.filter((x) => x.side === side) })).filter((x) => x.lists.length)
-    .map(({ key, heading, lists }) => ({ key, heading, head: B.sum?.to_read ?? null, count: lists.reduce((n, l) => n + l.count, 0), rows: lists.map((l) => ({ key: l.key, text: l.title, count: l.count })) }));
-  return { sections, open: B.side === undefined ? B.list?.side ?? null : B.side, chosen: B.list?.key ?? null };
-}
-function pressGroups(next) {
-  if (next.open !== undefined) B.side = next.open;
-  if (next.row) openList(next.row);
-  else draw();
-}
-function drawLists(lay) {
-  const box = B.parts.groups;
-  const list = groupsList(groupsData(), pressGroups, { label: 'Lists' });
-  if (B.said) list.prepend(h('p', { class: 'bd-said', text: B.said }));
-  fill(box, [list]);
-  Object.assign(box.style, { left: `${lay.fr.left}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
-  groupsReveal(box);
-  fadeHead(box);
 }
 
 const NO_NAME = 'No name yet';
@@ -496,26 +422,33 @@ function drawGrid() {
   const { cw } = B.lay;
   const tiles = !!list?.pictures;
   const across = tiles ? B.lay.cols : 1;
-  const rowH = tiles ? cw + GAP + 6 + WORD_LINE * (list.nameLines + 1) : LINE_H;
+  const rowH = B.lay.small ? LINE_H_SMALL : LINE_H;
   // Room under the last row, so it can be scrolled clear of the fade.
   const under = FADE - (tiles ? GAP : 0);
-  Object.assign(B.lay, { rowH, under });
   const items = list?.items ?? [];
   // Where each one sits. Rows of words that name a part stand in stretches, each under its part's
   // name as a heading on a line of its own; the heading over the chosen row is the open one.
   const heads = [];
   const ys = [];
-  let foot = Math.ceil(items.length / across) * rowH;
-  if (!tiles) {
-    foot = 0;
+  let foot = 0;
+  // A row of pictures is as high as the highest one in it, so that wide ones leave no hole over them; one not read
+  // yet is taken for a wide one.
+  const lines = [];
+  if (tiles) {
+    for (let i = 0; i < items.length; i += across) {
+      const tall = Math.max(...items.slice(i, i + across).map((x) => (x ? sizeIn(cw, sourceOf(list, x))[1] : Math.round((cw * 9) / 16))));
+      lines.push({ y: foot, tall, high: tall + GAP + 6 + WORD_LINE * (list.nameLines + 1) });
+      foot += lines.at(-1).high;
+    }
+  } else {
     items.forEach((x, i) => {
       if (x.part && x.part !== items[i - 1]?.part) { foot += i ? HEAD_GAP : 0; heads.push({ y: foot, text: x.part, from: i }); foot += LINE_H; }
       ys.push(foot);
-      foot += LINE_H;
+      foot += rowH;
     });
   }
-  const placeOf = (i) => (tiles ? { x: 8 + (i % across) * (cw + GAP), y: 8 + Math.floor(i / across) * rowH } : { x: 0, y: 8 + ys[i] });
-  B.lay.placeOf = placeOf;
+  const placeOf = (i) => { const l = lines[Math.floor(i / across)] ?? { y: 0, tall: cw, high: 0 }; return tiles ? { x: 8 + (i % across) * (cw + GAP), y: 8 + l.y, tall: l.tall, high: l.high } : { x: 0, y: 8 + ys[i], high: rowH }; };
+  Object.assign(B.lay, { under, placeOf });
   space.style.height = `${8 + foot + under}px`;
   for (const old of space.querySelectorAll(':scope > .bd-head')) old.remove();
   heads.forEach((hd, k) => {
@@ -533,7 +466,7 @@ function drawGrid() {
   const want = new Set();
   for (const [i, item] of items.entries()) {
     const at = placeOf(i);
-    if (at.y - 8 + rowH <= box.scrollTop || at.y - 8 >= box.scrollTop + box.clientHeight) continue;
+    if (at.y - 8 + at.high <= box.scrollTop || at.y - 8 >= box.scrollTop + box.clientHeight) continue;
     if (!item) { wantPage(i); continue; }
     want.add(item.id);
     let el = B.cells.get(item.id);
@@ -541,7 +474,7 @@ function drawGrid() {
       el = tiles
         ? h('div', { class: 'bd-cell', 'data-id': item.id }, h('div', { class: 'bd-pic' }), h('span', { class: 'bd-cell-words' }, h('span', { class: 'bd-cell-name' }), h('span', { class: 'bd-cell-time' })))
         : h('button', { class: 'bd-line hover-band', type: 'button', 'data-id': item.id }, h('span', { class: 'bd-row-text' }), h('span', { class: 'bd-row-count' }));
-      el.addEventListener('click', () => choose(B.list.items.findIndex((x) => x?.id === item.id)));
+      el.addEventListener('click', () => { B.page.chose(); choose(B.list.items.findIndex((x) => x?.id === item.id)); });
       B.cells.set(item.id, el);
     }
     // Under the picture of a place with no name there is only its time: that it has none is said once, on
@@ -556,9 +489,9 @@ function drawGrid() {
     el.style.transform = `translate(${at.x}px, ${at.y}px)`;
     // A row of words is as wide as the left list's rows; a song's, whose name is long, as the box;
     // either reaches 8 past its words on each side for its band.
-    el.style.width = `${tiles ? cw : (list.kind === 'songs' ? B.lay.grid.w : B.lay.groupsW) + 16}px`;
+    el.style.width = `${tiles ? cw : (list.kind === 'songs' || B.lay.small ? B.lay.grid.w : B.lay.list.w) + 16}px`;
     if (tiles) {
-      el.style.height = `${rowH - GAP}px`;
+      el.style.height = `${at.high - GAP}px`;
       // At its own shape (a placed face: the square round it), its foot on the row's line, in the
       // middle of its place; its words under it.
       const src = sourceOf(list, item);
@@ -566,8 +499,8 @@ function drawGrid() {
       if (src) stillFor(src.key, src.ask);
       const pic = el.firstChild;
       setPicture(pic, pw, ph, src ? picture(`grid ${item.id}`, src.key) : null, stillState(src?.key), src?.box ? faceCrop(src.box, src.shape, cw) : null);
-      Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-      el.lastChild.style.top = `${cw + 6}px`;
+      Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${at.tall - ph}px` });
+      el.lastChild.style.top = `${at.tall + 6}px`;
     }
     if (el.parentNode !== space) space.append(el);
   }
@@ -578,8 +511,9 @@ function drawGrid() {
   if (item) {
     if (!mark) { mark = markEl(); space.append(mark); }
     const [pw, ph] = sizeIn(cw, sourceOf(list, item));
-    const x = placeOf(B.chosen).x + (cw - pw) / 2;
-    const y = placeOf(B.chosen).y + cw - ph;
+    const at = placeOf(B.chosen);
+    const x = at.x + (cw - pw) / 2;
+    const y = at.y + at.tall - ph;
     Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
   } else mark?.remove();
   fadeHead(box);
@@ -593,12 +527,12 @@ function sizeIn(cw, src) {
 // Keeps the chosen one in view with its words clear of the fade, scrolling only as far as it must.
 function reveal() {
   const box = B.parts.grid;
-  const { rowH, under, placeOf } = B.lay;
-  const y = placeOf(B.chosen).y;
+  const { under, placeOf } = B.lay;
+  const { y, high } = placeOf(B.chosen);
   // Clear of the fade at the head once scrolled: the first row stands at the top unscrolled.
   const top = y <= 8 ? 0 : y - FADE;
   if (top < box.scrollTop) box.scrollTop = top;
-  else if (y + rowH + under > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + under - box.clientHeight;
+  else if (y + high + under > box.scrollTop + box.clientHeight) box.scrollTop = y + high + under - box.clientHeight;
 }
 
 // ---------- the chosen one ----------
@@ -627,7 +561,7 @@ function drawChosen(lay, H) {
   const at = (m) => ({ key: `clip:${m.asset}@${sec3(m.peak_s)}`, ask: clipAsk({ id: m.asset, duration: m.shape[2] }, m.peak_s), shape: shapeOf(m.shape), box: null });
   const src = B.moment >= 0 ? at(mo.list[B.moment]) : sourceOf(list, item);
   // An upright picture stands at most half the right box wide, the words beside it.
-  const uph = src && src.shape < 1 ? Math.max(120, Math.min(0.68 * H, lay.bottom - lay.top, (0.5 * rw - 32) / src.shape)) : 0;
+  const uph = src && src.shape < 1 && !lay.small ? Math.max(120, Math.min(0.68 * H, lay.bottom - lay.top, (0.5 * rw - 32) / src.shape)) : 0;
   const ww = uph ? rw - uph * src.shape - 32 : rw;
   // The words: the name, the moments, the label and value rows, then the film's parts. The field a
   // name is typed in is kept from one drawing to the next, so what is typed stays.
@@ -649,14 +583,19 @@ function drawChosen(lay, H) {
     page.forEach((x, k) => {
       const i = from + k;
       stillFor(x.key, x.ask);
-      const pic = h('button', { class: `bd-moment${i === B.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), 'data-at': `${mo.list[i].asset}@${mo.list[i].peak_s}`, onclick: () => { B.moment = i === B.moment ? -1 : i; draw(); } });
+      const pic = h('button', { class: `bd-moment${i === B.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), 'data-at': `${mo.list[i].asset}@${mo.list[i].peak_s}`, onclick: () => { B.moment = i === B.moment ? -1 : i; B.page.draw(); } });
       setPicture(pic, mh * x.shape, mh, picture(`strip${k}`, x.key), stillState(x.key));
       strip.append(pic);
     });
     kids.push(strip);
   }
   const dl = h('dl', { class: 'bd-rows' });
-  const row = (id, k, v) => { const dd = h('dd', { text: v }); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };
+  const row = (id, k, v) => { const dd = h('dd', {}, v); dd.dataset.row = id; dl.append(h('dt', { text: k }), dd); };
+  const press = (text, onclick, more = {}) => h('button', { class: 'bd-press', type: 'button', text, onmousedown: (ev) => ev.preventDefault(), onclick, ...more });
+  // The letter agents call them by: chosen while they are named, and said once there is one.
+  if (kind === 'people' && typing) {
+    row('letter', 'Letter', h('span', { class: 'bd-letters', 'data-testid': 'person-letters' }, ...[...'ABCDEFGH'].map((L) => press(L, () => say({ op: 'name_person', person: item.id, ...(item.face ? { face: item.face } : {}), letter: item.letter === L ? null : L }), { class: `bd-press${item.letter === L ? ' on' : ''}`, 'data-letter': L, 'aria-pressed': String(item.letter === L) }))));
+  } else if (item.letter) row('letter', 'Letter', item.letter);
   if (kind === 'songs') {
     // A song: its length, its tempo when the read has it, and where it gives way to the next song.
     if (item.seconds) row('length', 'Length', span(item.seconds));
@@ -667,7 +606,8 @@ function drawChosen(lay, H) {
     if (inFilm) row('film', 'In the film', `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
     // A place's clips are those the places read puts there, when it has any.
     // Of a person only the clips that are surely theirs, unless there is none.
-    row('clips', 'Seen in', item.clips || !item.likely_clips ? plural(item.clips, 'clip') : `${plural(item.likely_clips, 'clip')}, likely`);
+    const many = item.clips || !item.likely_clips ? plural(item.clips, 'clip') : `${plural(item.likely_clips, 'clip')}, likely`;
+    row('clips', 'Seen in', press(many, showClips));
     if (fromOf(item.placed)) row('from', 'From', fromOf(item.placed));
     if (item.unused) row('unused', 'Not used', span(item.unused));
     // How often they are spoken of in what the film plays.
@@ -675,19 +615,15 @@ function drawChosen(lay, H) {
   }
   if (B.moment >= 0) row('moments', 'Moment', `${B.moment + 1} of ${n}`);
   kids.push(dl);
-  if (inFilm) {
-    const parts = B.sum.parts ?? [];
+  const parts = inFilm ? B.sum.parts ?? [] : [];
+  if (parts.length) {
     const seconds = new Map(inFilm.parts ?? []);
-    kids.push(h('p', { class: 'bd-parts-title', text: 'Parts' }));
-    if (!parts.length) kids.push(h('p', { class: 'bd-pale', 'data-empty': 'parts', text: 'The film has no parts yet' }));
-    else {
-      const pl = h('dl', { class: 'bd-parts' });
-      for (const [i, pt] of parts.entries()) {
-        const there = seconds.has(i);
-        pl.append(h('dt', { class: there ? 'in' : '', 'data-part': pt.id, text: words(pt.name) || `Part ${i + 1}` }), h('dd', { 'data-part': pt.id, text: there ? span(seconds.get(i)) : '' }));
-      }
-      kids.push(pl);
+    const pl = h('dl', { class: 'bd-parts' });
+    for (const [i, pt] of parts.entries()) {
+      const there = seconds.has(i);
+      pl.append(h('dt', { class: there ? 'in' : '', 'data-part': pt.id, text: words(pt.name) || `Part ${i + 1}` }), h('dd', { 'data-part': pt.id, text: there ? span(seconds.get(i)) : '' }));
     }
+    kids.push(h('p', { class: 'bd-parts-title', text: 'Parts' }), pl);
   }
   fill(P.words, kids, `${list.key} ${item.id}`);
   P.words.dataset.id = item.id;
@@ -706,7 +642,7 @@ function drawChosen(lay, H) {
     if (uph) wx = lay.right.x + uph * a + 32;
     else {
       Object.assign(P.words.style, { width: `${ww}px`, maxHeight: '' });
-      ph = Math.max(80, Math.min(0.5 * H, lay.bottom - lay.top - P.words.scrollHeight - 24, rw / a));
+      ph = Math.max(lay.small ? 160 : 80, Math.min((lay.small ? 0.42 : 0.5) * H, lay.bottom - lay.top - P.words.scrollHeight - 24, rw / a));
       wy = lay.top + ph + 24;
     }
     stillFor(src.key, src.ask);
@@ -726,11 +662,13 @@ function drawChosen(lay, H) {
 // ---------- choosing ----------
 
 function choose(i) {
-  if (i < 0 || i === B.chosen) return;
+  if (i < 0) return;
+  B.page.keys = 'middle';
+  if (i === B.chosen) return B.page.draw();
   B.chosen = i;
   B.moment = -1;
   B.renaming = null;
-  draw();
+  B.page.draw();
   reveal();
 }
 function step(d) {
@@ -740,12 +678,11 @@ function step(d) {
 // Another list opened in the middle, its first member chosen.
 async function openList(key) {
   const me = B;
-  if (!me.lists.some((x) => x.key === key)) return;
   me.next = key;
   if (key === me.open) return;
   // Opened with its members there, not before them; the last one asked for is the one that opens.
   if (key !== 'film:songs') {
-    try { await readPage(me, key, 0); me.said = ''; } catch (e) { me.said = `The breakdown could not be read. ${e?.line ?? ''}`.trim(); }
+    try { await readPage(me, key, 0); me.said = ''; } catch (e) { me.said = `Who and what is seen could not be read. ${e?.line ?? ''}`.trim(); }
     if (B !== me || me.next !== key) return;
   }
   B.open = key;
@@ -755,7 +692,7 @@ async function openList(key) {
   for (const el of B.cells.values()) el.remove();
   B.cells.clear();
   B.parts.grid.scrollTop = 0;
-  draw();
+  B.page.draw();
 }
 // Through the chosen person's moments, as the Library steps a clip's; back from the first, the
 // person's own frame again.
@@ -765,14 +702,23 @@ function stepMoment(d) {
   const to = clamp(B.moment + d, -1, n - 1);
   if (to === B.moment) return;
   B.moment = to;
-  draw();
+  B.page.draw();
 }
-function stepList(d) {
-  // From the one being opened, when the arrows are faster than its read.
-  const to = groupsStep({ ...groupsData(), chosen: B.next ?? B.open }, d);
-  if (!to) return;
-  B.side = to.open;
-  openList(to.row);
+// The clips the chosen one is seen in, read once for each.
+async function showClips() {
+  const me = B;
+  const item = chosenItem();
+  if (!item || !ONE[me.list.kind]) return;
+  const key = `${me.list.key} ${item.id}`;
+  if (!me.clips.has(key)) {
+    const r = await ask(me, { list: me.list.key, clips: item.id }).catch((e) => { me.said = `The clips could not be read. ${e?.line ?? ''}`.trim(); return null; });
+    if (B !== me) return;
+    if (!r) return me.page.draw();
+    me.said = '';
+    me.clips.set(key, r.clips);
+    if (chosenItem()?.id !== item.id) return;
+  }
+  me.openClips({ key: item.id, text: nameOf(me.list.kind, item) ?? ONE[me.list.kind], ids: me.clips.get(key) });
 }
 
 // ---------- naming ----------
@@ -782,7 +728,7 @@ function startName() {
   const p = chosenPerson();
   if (!p) return;
   B.renaming = { id: p.id, face: p.face, name: p.name ?? null };
-  draw();
+  B.page.draw();
 }
 // same: the name is somebody's already, and he has said whether they are one person.
 async function saveName(text, same = null) {
@@ -790,7 +736,7 @@ async function saveName(text, same = null) {
   if (!r) return;
   B.renaming = null;
   const next = text.trim() || null;
-  draw();
+  B.page.draw();
   if (next === r.name && same === null) return;
   await say({ op: 'name_person', person: r.id, ...(r.face ? { face: r.face } : {}), name: next, ...(same === null ? {} : { same }) }, (me, e) => {
     if (me.renaming || chosenPerson()?.id !== r.id) return;
@@ -820,76 +766,73 @@ async function say({ op, ...act }, refused = null, done = null) {
     if (B !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
     refused?.(me, e);
-    draw();
+    me.page.draw();
     return;
   }
   if (B !== me) return;
   done?.(me);
   me.said = '';
-  // A name stands in every list: they are read again, the one in hand as far as it was read.
+  await readAgain(me);
+}
+// A name stands in every list, and so does what is in a clip: they are read again, the one in hand as far as it
+// was read.
+async function readAgain(me) {
+  me.clips.clear();
   const open = me.known.get(me.open);
   const pages = [...(open?.asked.keys() ?? [])];
   const was = new Map(me.known);
   me.known.clear();
   if (open) me.known.set(me.open, { ...open, items: [...open.items], asked: new Map() });
   await Promise.all([readAll(me), ...pages.filter((p) => p > 0).map((p) => readPage(me, me.open, p))]).catch(() => { me.known = was; });
-  if (B === me) draw();
+  if (B === me) me.page.draw();
 }
 
 // ---------- commands and keys ----------
 
-function drawCommands(lay) {
+function commands() {
   const p = chosenPerson();
-  const cmds = B.renaming?.alike
-    ? [{ id: 'same', keys: ['Return'], label: `The same ${shortly(B.renaming.alike)}` }, { id: 'other', keys: ['Shift', 'Return'], label: `Another ${shortly(B.renaming.alike)}` }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
-    : B.renaming
-    ? [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
-    : [
-      B.lists.length && { id: 'lists', keys: ['↑', '↓'], label: 'Groups' },
-      B.list?.items.length && { id: 'step', keys: ['←', '→'], label: B.list.title },
-      p && { id: 'name', keys: ['R'], label: 'Name' },
-      p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not now' },
-      p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody else' },
-    ].filter(Boolean);
-  frameBar(B.parts.commands, lay.fr, cmds, command, `${B.list?.key} ${chosenItem()?.id} ${B.moment}`);
+  const item = chosenItem();
+  const back = { id: 'back', keys: ['Esc'], label: 'Cancel' };
+  if (B.renaming?.alike) return [{ id: 'same', keys: ['Return'], label: `The same ${shortly(B.renaming.alike)}` }, { id: 'other', keys: ['Shift', 'Return'], label: `Another ${shortly(B.renaming.alike)}` }, back];
+  if (B.renaming) return [{ id: 'save', keys: ['Return'], label: 'Save' }, back];
+  return [
+    { id: 'groups', keys: ['↑', '↓'], label: 'Groups' },
+    B.list?.items.length && { id: 'step', keys: ['←', '→'], label: B.list.heading === 'sound' ? 'Songs' : KINDS.find((k) => k.key === B.list.heading).title },
+    item && ONE[B.list.kind] && { id: 'clips', keys: ['Return'], label: 'Clips' },
+    p && { id: 'name', keys: ['R'], label: 'Name' },
+    p?.who_is && !p.name && { id: 'later', keys: ['N'], label: 'Not now' },
+    p && B.moment >= 0 && elsewhere(p) && { id: 'part', keys: ['X'], label: p.name ? `Not ${shortly(p.name)}` : 'Somebody else' },
+  ];
 }
 function command(id) {
-  if (id === 'lists') return stepList(1);
   if (id === 'step') return step(1);
+  if (id === 'clips') return showClips();
   if (id === 'name') return startName();
   if (id === 'save') return saveName(B.el.querySelector('.bd-rename')?.value ?? '');
   if (id === 'same' || id === 'other') return saveName(B.renaming.alike, id === 'same');
   if (id === 'later') return putOff();
   if (id === 'part') return partMoment();
-  if (id === 'back') return escape();
 }
-function escape() {
-  if (B.renaming) { B.renaming = null; draw(); return; }
-  closeBreakdown();
+function back() {
+  if (!B.renaming) return false;
+  B.renaming = null;
+  return true;
 }
 function onKey(ev) {
-  if (!B) return;
-  // While the Breakdown is open every key is its own; nothing reaches the main screen.
-  ev.stopPropagation();
-  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
-  if (ev.target instanceof HTMLInputElement && ev.target.classList.contains('bd-rename')) {
+  if (B.renaming && ev.target.classList?.contains('bd-rename')) {
     if (k === 'Enter') {
       ev.preventDefault();
       // Typed over since it was asked back: a name like any other.
-      const alike = B.renaming?.alike && ev.target.value.trim() === B.renaming.alike;
+      const alike = B.renaming.alike && ev.target.value.trim() === B.renaming.alike;
       saveName(ev.target.value, alike ? !ev.shiftKey : null);
-    } else if (k === 'Escape') { ev.preventDefault(); escape(); }
-    return;
+    } else if (k === 'Escape') { ev.preventDefault(); B.page.back(); }
+    return true;
   }
-  const done = () => ev.preventDefault();
-  if (k === 'Escape') { done(); return escape(); }
-  if (k === 'r' || k === 'R') { done(); return startName(); }
-  if (k === 'n' || k === 'N') { done(); return putOff(); }
-  if (k === 'x' || k === 'X') { done(); return partMoment(); }
-  if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); return stepMoment(k === 'ArrowLeft' ? -1 : 1); }
-  if (k === 'ArrowUp') { done(); return stepList(-1); }
-  if (k === 'ArrowDown') { done(); return stepList(1); }
-  if (k === 'ArrowLeft') { done(); return step(-1); }
-  if (k === 'ArrowRight') { done(); return step(1); }
+  const does = { r: startName, n: putOff, x: partMoment, Enter: showClips }[k.length === 1 ? k.toLowerCase() : k];
+  if (does) { does(); return true; }
+  if (k !== 'ArrowLeft' && k !== 'ArrowRight') return false;
+  const d = k === 'ArrowLeft' ? -1 : 1;
+  if (ev.shiftKey) stepMoment(d); else step(d);
+  return true;
 }

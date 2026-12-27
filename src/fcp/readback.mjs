@@ -10,7 +10,6 @@ import { round6 } from '../records.mjs';
 import { scopeOf } from '../scene-work.mjs';
 import { createProjectContext, filmForReader, resolveRef } from '../compare.mjs';
 import { shotsOfVersion } from '../shots.mjs';
-import { Store as FcpLibraryCopyStore } from './reader.mjs';
 import { FILM } from '../scenes.mjs';
 import { frameRate } from '../scene-tree.mjs';
 import { fpsOfRate } from '../frame-rate.mjs';
@@ -113,14 +112,6 @@ export function compareIntendedVsStored(intended, stored, { fps = null, levelTol
     missing_in_fcp: missingInFcp,
     extra_in_fcp: extraInFcp,
   };
-}
-
-// Safely read a copied CurrentVersion.fcpevent (enforces Store safety: rejects ~/Movies, mode=ro&immutable=1).
-export function verifyLibraryCopyPathSafe(copyFilePath) {
-  const st = new FcpLibraryCopyStore(copyFilePath);
-  const qc = st.quickCheck;
-  st.close?.();
-  return { safe_copy: true, quick_check: qc };
 }
 
 export function parseReadbackQuery(q) {

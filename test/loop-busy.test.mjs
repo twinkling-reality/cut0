@@ -17,7 +17,7 @@ const logged = [];
 const say = console.log;
 before(async () => {
   console.log = (...a) => { logged.push(a.join(' ')); };
-  f = await madeFilm('busy', { parts: ['Opening'], port: 5310, quiet: false, loopTiming: { stepMs: 0, settleMs: 200, settleMostMs: 1500, holdMs: 6000, handedMs: 1500 } });
+  f = await madeFilm('busy', { parts: ['Opening'], quiet: false, loopTiming: { stepMs: 0, settleMs: 200, settleMostMs: 1500, holdMs: 6000, handedMs: 1500 } });
   f.d.store.createProject(DAEMON, { id: OTHER, title: 'Lighthouse' });
   f.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), OTHER, { id: LAMP, path: '/made/lighthouse/lamp.mov', type: 'video', probe: { duration: 20, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
 });

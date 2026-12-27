@@ -17,6 +17,10 @@ const optionsOf = (s) => [s.film, ...s.film.children].flatMap((x) => x.choices).
 before(async () => {
   d = await startTestDaemon('read-budget', { workFolders: false, claudeCode: false, fcpWatch: false });
   film = makeRealSize(d.store);
+  const firstPrec = d.store.db.prepare("SELECT id FROM precedents WHERE project = 'film' ORDER BY event LIMIT 1").get()?.id;
+  for (const measure of ['footage.repeat', 'sound.level_jump']) {
+    await ownerPost(d, 'check', { project: 'film', precedent: firstPrec, measure, enabled: true });
+  }
   token = await mint(d, 'cutter', ['read', 'propose', 'post']);
 });
 after(async () => { await d?.stop(); });

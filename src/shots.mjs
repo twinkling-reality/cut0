@@ -265,7 +265,7 @@ function itemsInFile(store, ctx, state) {
     const missing = !s.asset || !!s.unusable || !sourceIn || !sourceOut;
     return {
       kind: 'clip', item: null, missing, asset: missing ? null : s.asset, sourceIn, sourceOut, at, end, duration: lasting(at && end && end.sub(at), sourceIn && sourceOut && sourceOut.sub(sourceIn)) ?? ZERO,
-      held: !ctx.reader.owner && !!s.asset && ctx.isAssetRangeHeld(s.asset, sourceIn, sourceOut),
+      held: !ctx.reader.owner && !!s.asset && ctx.isAssetRangeHeld(s.asset, sourceIn, sourceOut), speed: s.speed > 0 && s.speed !== 100 ? s.speed : null,
     };
   });
   return { state, items, duration: exact(length) };
@@ -446,6 +446,7 @@ function versionEntry(store, project, versionRaw, reader, techniques, cut = fals
         ...(canonical && canonical !== clip ? { canonical_asset: canonical } : {}),
         source_in_s: srcIn,
         source_out_s: srcOut,
+        ...(it.speed ? { speed: it.speed } : {}),
         duration_s: filed ? round6(it.duration.toNumber()) : round6(Math.max(0, srcOut - srcIn)),
         film_in_frame: filmInFrame,
         film_out_frame: filmOutFrame,

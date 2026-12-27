@@ -68,7 +68,7 @@ async function madeFilm(project, n) {
   const br = await tool(d, lane, 'propose', {
     project,
     branches: [{ scene, label: 'Intro v1', rationale: 'made-up cut', ranges: [{ asset: clips[0], in: 1, out: 5 }, { asset: clips[1], in: 1, out: 4 }, { asset: clips[2], in: 1, out: 3 }, { asset: clips[3], in: 1, out: 3 }, { asset: clips[4], in: 1, out: 3 }, { asset: clips[5], in: 1, out: 3 }] },
-      { scene, label: 'Intro alt', rationale: 'alt', ranges: [{ asset: clips[0], in: 5, out: 7 }] }],
+      { scene, label: 'Intro alt', rationale: 'alt, for the light', ranges: [{ asset: clips[0], in: 5, out: 7 }] }],
   });
   assert.equal(br.status, 201, br.text);
   versions[project] = br.json.records.branches[0];

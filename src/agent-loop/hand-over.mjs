@@ -5,9 +5,10 @@
 // Once for each thing, one address a turn: what was handed over is kept (told.mjs shown) with its state,
 // and a version whose file says another thing since is a new thing. Nothing for a version being built, or
 // with nothing to play yet, one its own maker replaced, and one another version of the same turn was made
-// from; and nothing for a helper, whose work the chat that started it hands over.
+// from; and nothing for a helper, whose work the chat that started it hands over. Versions that the newest cut they were
+// sent plays are given as that cut, in the words and with the address `cut0 kit send` gave.
 import { FILM } from '../scenes.mjs';
-import { MOST_LINKED, linkTo } from '../links.mjs';
+import { MOST_LINKED, cutLine, filmAt, linkTo } from '../links.mjs';
 import { MOST_TITLE, clock, listed, safeWords } from './words.mjs';
 
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -21,7 +22,8 @@ const DID = {
 const first = (t) => t[0].toUpperCase() + t.slice(1);
 const NOT_YET = new Set(['building', 'not built', 'superseded']);
 
-export function createHandOver({ store, graph, follows = null, told, origin, carries = () => false }) {
+// newestCut(project): the newest cut that was sent, with the versions it plays (film-cut.mjs playing), or null.
+export function createHandOver({ store, graph, follows = null, told, origin, newestCut = () => null, carries = () => false }) {
   const { plain, quoted } = safeWords(carries);
   // A version cut0 cannot play from its own clips is there to be looked at once its movie is beside its file:
   // while cut0 still reads that movie, the page says so and then plays it.
@@ -107,8 +109,21 @@ export function createHandOver({ store, graph, follows = null, told, origin, car
   // In the order the words name them: what there is to look at, then what is asked.
   const inOrder = (things) => [...things.filter((x) => x.kind === 'version'), ...things.filter((x) => x.kind !== 'version')];
   function give(project, things) {
-    const url = linkTo(origin, inOrder(things).map((x) => x.ref));
-    return { line: `${sentence(project, things)}: ${url}`, url };
+    const cut = cutWith(project, things);
+    const rest = cut ? things.filter((x) => !cut.has(x)) : things;
+    if (cut && !rest.length) return { line: cutLine(origin, project, cut.name), url: filmAt(origin, project) };
+    // Another version of a part stands beside the one in the cut, on the page of the film; a question has a page of its own.
+    const url = cut && rest.every((x) => x.kind === 'version') ? filmAt(origin, project) : linkTo(origin, inOrder(things).map((x) => x.ref));
+    const said = sentence(project, rest);
+    return { line: `${cut ? `${plain(cut.name)} is ready to watch, and ${said[0].toLowerCase()}${said.slice(1)}` : said}: ${url}`, url };
+  }
+  // The newest cut they were sent where it plays one of these versions: { name, has(thing) }, or null.
+  function cutWith(project, things) {
+    if (!things.some((x) => x.kind === 'version')) return null;
+    const cut = newestCut(project);
+    const plays = new Set(cut?.parts.flatMap((p) => p.made) ?? []);
+    const has = (x) => x.kind === 'version' && plays.has(x.ref);
+    return things.some(has) ? { name: cut.name, has } : null;
   }
   // Of a turn's things those that still stand: not what its maker replaced since, or made another from.
   function standing(things) {
@@ -137,5 +152,5 @@ export function createHandOver({ store, graph, follows = null, told, origin, car
     return null;
   }
 
-  return { fresh, give, standing, answered, inOrder };
+  return { fresh, give, standing, answered, inOrder, cutWith };
 }

@@ -16,16 +16,27 @@ const LATE_TRIES = 3;
 // So much of the cores may be in use when the steps that go by them start over the load limit.
 const BUSY_MOST = 0.9;
 // What someone waits for who has just added footage: its clips are found, a copy of one that is here is told, the
-// small copy that plays is made, and the first look at its frames. So many of them at once over the load limit.
-const FIRST_STEPS = ['scan', 'twin', 'proxy', 'vision'];
+// small copy that plays is made, and the first look at its frames. Then what a first cut is made from: when it was
+// filmed, how loud it is, what is heard and said in it, and the beats of the songs, which are the first of these
+// (nextJob). So many of them at once over the load limit, and so many while the cores are all in use: a Mac that
+// others keep full for hours would else never read them.
+export const FIRST_STEPS = ['scan', 'twin', 'proxy', 'vision', 'meta', 'loudness', 'sound', 'speech', 'music'];
 const FIRST_MOST = 2;
+const FULL_MOST = 1;
+// Steps that only read the head of one file after the other: next to no memory. One at a time they go on while the memory is short,
+// until the Mac runs out: a list of the clips, and stills of them, is what a first cut begins with.
+const SMALL_STEPS = ['scan', 'meta'];
 // The look at its pictures, so that they can be searched: one at a time, as they share one program.
 const LOOK = 'visual-embed';
+// Said with what ingest waits on where these go on all the same.
+export const ALL_BUT_FIRST = ', all but the first steps of new footage';
+export const isFirstStep = (job) => FIRST_STEPS.includes(job.kind) && job.tier < LATER_TIER;
 
-// What a job runs at (withQos, media.mjs). The media the board plays at utility. The first look at new footage and
-// the one that makes its pictures searchable, which someone waits for, at nice: on a busy Mac background gets less than
-// one core. The rest runs at background, as does all that is caught up on for footage from before.
-const NICED = ['vision', LOOK];
+// What a job runs at (withQos, media.mjs). The media the board plays at utility. The first look at new footage, what a
+// first cut is made from (FIRST_STEPS) and the look that makes its pictures searchable, which someone waits for, at nice:
+// on a busy Mac background gets less than one core, and on a full one nothing for minutes. So does the film file that was
+// asked for (deliver.mjs). The rest runs at background, as does all that is caught up on for footage from before.
+const NICED = [...FIRST_STEPS, LOOK, 'deliver'];
 export const levelOf = (job) => (job.tier < FIRST_ANALYSIS_TIER ? 'utility' : NICED.includes(job.kind) && job.tier < LATER_TIER ? 'nice' : 'background');
 
 // The kernel's memory pressure: 1 normal, 2 warning, 4 critical. Null where it cannot be read.
@@ -152,11 +163,14 @@ export function createScheduler({
     emitLayerProgress(tracker);
   }
 
+  // Whether the first steps of new footage go on over the load limit (gate): not under a limit of the owner's own, nor
+  // while the memory is short.
+  const firstGoOn = () => !ownLimit && !(paused.now && paused.why === 'memory');
   function waitNote() {
     const loadNow = loadOf();
     if ((paused.now && paused.why === 'load') || (Number.isFinite(loadLimit) && loadNow > loadLimit)) {
       const shownLoad = paused.now && paused.why === 'load' ? paused.load : loadNow;
-      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${[...running.values()].some((j) => j.tier < LATER_TIER && (FIRST_STEPS.includes(j.kind) || j.kind === LOOK)) ? ', all but the first steps of new footage' : ''}`;
+      return `waiting on load (load ${Math.round(shownLoad * 10) / 10} > limit ${loadLimit})${firstGoOn() ? ALL_BUT_FIRST : ''}`;
     }
     const lined = [...inLine].map((x) => x.why);
     if ((paused.now && paused.why === 'memory') || lined.includes('memory')) return 'waiting on memory pressure';
@@ -172,46 +186,51 @@ export function createScheduler({
   }
 
   // The gate: load average at or under the limit, memory pressure normal, and as much memory free as
-  // the owner keeps (heavy/gate.mjs, which every other kind of heavy work asks too). Read at most once
+  // the owner keeps (heavy/gate.mjs, which every other kind of heavy work asks too), but for SMALL_STEPS. Read at most once
   // per poll, so all worker coroutines share one reading. Under high load (>85% of loadLimit),
   // local heavy pools gracefully throttle down to 1 active slot instead of oversubscribing.
   //
   // Near the load limit and over it the first steps of footage that was just added (FIRST_STEPS) and the look at
-  // its pictures still start, while the cores themselves are not all in use (BUSY_MOST, read over some seconds:
-  // heavy/cores.mjs). Someone waits for them, and with much open the load is always high. Not where the owner set
-  // the limit himself.
+  // its pictures still start: two at once of a kind of work while the cores themselves are not all in use (BUSY_MOST,
+  // read over some seconds: heavy/cores.mjs), one while they are. Someone waits for them, and with much open the load
+  // is always high. Not where the owner set the limit himself.
   let reading = null;
   let readAt = 0;
   async function gate(resource) {
-    if (!reading || Date.now() - readAt >= pollMs) {
-      readAt = Date.now();
-      reading = (async () => ({ load: loadOf(), busy: cores.busy(), pressure: await pressure(), short: await heavy.short() }))();
+    if (!reading || performance.now() - readAt >= pollMs) {
+      readAt = performance.now();
+      reading = (async () => ({ load: loadOf(), busy: cores.busy(), pressure: await pressure(), short: await heavy.short(), out: await heavy.short({ small: true }) }))();
     }
-    const { load, busy, pressure: level, short } = await reading;
+    const { load, busy, pressure: level, short, out } = await reading;
     const why = short || (level !== null && level >= 2) ? 'memory' : load > loadLimit ? 'load' : null;
     const throttled = !why && Number.isFinite(loadLimit) && load > loadLimit * 0.85;
     const free = ownLimit || busy === null ? null : busy < BUSY_MOST;
-    // What footage that was just added does over the limit: 'on', or 'cores' where it waits for those.
-    const added = why !== 'load' || free === null ? null : free ? 'on' : 'cores';
+    // What footage that was just added does over the limit: 'on', or 'slow' where the cores are all in use.
+    const added = why !== 'load' || free === null ? null : free ? 'on' : 'slow';
     Object.assign(paused, { now: !!why, load, limit: loadLimit, pressure: level, why, throttled, added });
     const slots = poolSlots[resource] ?? 1;
     const active = activeByResource.get(resource) ?? 0;
     const cap = throttled && LOCAL_HEAVY.has(resource) ? 1 : slots;
-    if (!why && active < cap) return { cap, pick: () => store.nextJob([resource], looking() ? { not: LOOK } : {}) };
-    if (why === 'memory' || !free || active >= slots) return null;
-    return { cap: slots, pick: () => (firstIn(resource) >= FIRST_MOST ? null : store.nextJob([resource], { only: looking() ? FIRST_STEPS : [...FIRST_STEPS, LOOK] })) };
+    if (!why && active < cap) return { cap, pick: () => store.nextJob([resource], { first: FIRST_STEPS, ...(looking() ? { not: LOOK } : {}) }) };
+    if (why === 'memory' && !out && !(level >= 4) && active < slots) return { cap: slots, small: true, pick: () => ([...running.values()].some((j) => SMALL_STEPS.includes(j.kind)) ? null : store.nextJob([resource], { only: SMALL_STEPS })) };
+    if (why === 'memory' || free === null || active >= slots) return null;
+    const most = free ? FIRST_MOST : FULL_MOST;
+    return { cap: slots, pick: () => (firstIn(resource) >= most ? null : store.nextJob([resource], { only: looking() ? FIRST_STEPS : [...FIRST_STEPS, LOOK], onTime: !free })) };
   }
-  const firstIn = (resource) => [...running.values()].filter((j) => j.resource === resource && FIRST_STEPS.includes(j.kind)).length;
+  const firstIn = (resource) => [...running.values()].filter((j) => j.resource === resource && isFirstStep(j)).length;
   const looking = () => [...running.values()].some((j) => j.kind === LOOK);
   // How far the look at the pictures of new footage of a film is, or null where there is nothing of it to do:
-  // { clips, since, first, waits }. first: the steps before it are not finished for any of them. waits: why it
-  // does not go on now, null while it does: 'memory', 'cores' (all in use), 'limit' (the load is over the one the
-  // owner set).
+  // { clips, rest, since, first, finding, waits, slow }. clips: how many had no turn yet or, where all had one, how
+  // many are not finished, which is rest. first: the steps before it are not finished for any of them.
+  // finding: a folder is still gone through, so that there may be more of them, or none yet. waits: why it
+  // does not go on now, null while it does: 'memory', 'limit' (the load is over the one the owner set). slow: the
+  // cores are all in use, so that it goes on one step at a time.
   function pictures(project) {
-    const row = store.waitedFor(LOOK, project);
-    if (!row.clips) return null;
-    const waits = looking() || !paused.now ? null : paused.why === 'memory' ? 'memory' : ownLimit ? 'limit' : paused.added === 'cores' ? 'cores' : null;
-    return { clips: row.clips, since: row.since, first: !row.ready, waits };
+    const [row, scan] = [LOOK, 'scan'].map((kind) => store.waitedFor(kind, project));
+    if (!row.clips && !scan.clips) return null;
+    const waits = looking() || !paused.now ? null : paused.why === 'memory' ? 'memory' : ownLimit ? 'limit' : null;
+    const rest = !!row.clips && !row.fresh;
+    return { clips: rest ? row.clips : row.fresh, rest, since: row.since ?? scan.since, first: !rest && !row.ready, finding: !!scan.clips, waits, slow: !waits && paused.now && paused.added === 'slow' };
   }
 
   const nap = (ms) => new Promise((r) => {
@@ -240,23 +259,23 @@ export function createScheduler({
       const open = await gate(resource);
       if (!open) { await nap(pollMs); continue; }
       if (stopping) break;
-      const { cap, pick } = open;
+      const { cap, pick, small = false } = open;
       const next = pick();
       if (!next) { settle(); await nap(pollMs); continue; }
       // Its place among all heavy work on this Mac, then the job: while it waited, another slot may
       // have taken that one.
-      const turn = await placeFor(next, resource);
+      const turn = await placeFor(next, resource, small);
       if (!turn) continue;
       try { await work(resource, turn, cap, pick); } finally { turn.release(); }
     }
   }
   // Work that only talks to a service or reads a few bytes fills no place.
-  async function placeFor(job, resource) {
+  async function placeFor(job, resource, small) {
     const me = { why: null };
     inLine.add(me);
     try {
       return await heavy.ask({
-        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER, place: LOCAL_HEAVY.has(resource), signal: stopController?.signal,
+        kind: 'reading footage', first: job.tier < FIRST_ANALYSIS_TIER, place: LOCAL_HEAVY.has(resource), small, signal: stopController?.signal,
         onWait: (why) => { me.why = why; },
       });
     } catch (e) {
@@ -279,7 +298,9 @@ export function createScheduler({
     if (!started) return;
     onJobStarted(started);
     const t0 = Date.now();
-    const level = levelOf(job);
+    // Over the load limit the steps somebody waits for run at nice: at utility a full Mac leaves them next to nothing, and
+    // a small copy that takes 11 s takes 109 s.
+    const level = paused.added && isFirstStep(job) ? 'nice' : levelOf(job);
     const qos = withQos(level, qosNow);
     // Stopped with cut0, or by itself when its clip left the film (stopHidden).
     const own = new AbortController();
@@ -306,7 +327,7 @@ export function createScheduler({
         await room(() => store.db.prepare("UPDATE main.jobs SET status = 'queued', note = 'stopped while running' WHERE id = ? AND status = 'running'").run(job.id));
       } else if (e?.timedOut && (Number(started.data?.late) || 0) < LATE_TRIES) {
         // A Mac that is busy makes everything slow: that is not held against the clip. The gate lets it go on
-        // when the Mac has room again.
+        // when the Mac has room again, also where it is new footage (onTime).
         aborted = true;
         log(`job ${job.id} ${job.kind} ${job.ref ?? ''} took too long and is tried again: ${e.message}`);
         await room(() => store.putBack(job.id, 'took too long while the Mac was busy: it is tried again', { late: (Number(started.data?.late) || 0) + 1 }));
@@ -338,7 +359,8 @@ export function createScheduler({
   async function stepBack(job) {
     const level = await pressure();
     if ((level !== null && level >= 2) || await heavy.short()) return 'memory';
-    return (store.getJob(job.id)?.tier ?? job.tier) >= LATER_TIER && store.beforeLater() ? 'first' : null;
+    if ((store.getJob(job.id)?.tier ?? job.tier) >= LATER_TIER) return store.beforeLater() ? 'first' : null;
+    return store.firstTurnWaits(job, { ready: true }) ? 'turn' : null;
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

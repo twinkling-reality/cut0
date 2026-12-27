@@ -52,7 +52,7 @@ const SEEN = `const t = (s) => document.querySelector(s)?.textContent ?? null; c
 // How a button looks, as the page draws it: the Ask button's, a card's Play and Play film.
 const LOOK = (...of) => `const keys = ['backgroundColor', 'height', 'borderTopLeftRadius', 'boxShadow', 'fontSize', 'fontWeight', 'paddingLeft', 'paddingRight', 'color', 'letterSpacing'];
   return ${JSON.stringify(of)}.map((s) => { const e = document.querySelector(s); return e && Object.fromEntries(keys.map((k) => [k, getComputedStyle(e)[k]])); });`;
-const ASK = { backgroundColor: 'rgb(255, 255, 255)', height: '28px', fontSize: '13px', fontWeight: '500', paddingLeft: '8px', paddingRight: '8px' };
+const ASK = { backgroundColor: 'rgb(255, 255, 255)', height: '28px', fontSize: '13px', fontWeight: '500', paddingLeft: '12px', paddingRight: '12px' };
 
 test('a Play on each card, and Play film', { skip, timeout: 300000 }, async (t) => {
   const movie = path.join(tmpDir('play-2-clip'), 'clip.mp4');

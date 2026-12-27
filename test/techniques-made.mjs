@@ -10,11 +10,10 @@
 // Every name, range and picture here is made up; nothing reaches a model or the network. A stand-in
 // daemon answers the view's reads from it.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import http from 'node:http';
-import { ROOT, board as boardHeaders, request } from './helpers.mjs';
+import { ROOT, board as boardHeaders, request, tmpDir } from './helpers.mjs';
 import { emptyRead } from './stand-in-empty.mjs';
 import { breakdownPart, mediaPart } from './stand-in-reads.mjs';
 
@@ -162,12 +161,14 @@ function madePictures(dir) {
   });
 }
 
-// The page the test opens: the house sheet and one view, Techniques or (view=library) the Library,
-// over an empty board, with the row of views as the app names it (going nowhere here). `closed` is
+// The page the test opens: the house sheet and Footage, on TECHNIQUES or (view=library, view=breakdown) on
+// CLIPS or PEOPLE, or Settings on his rules (view=rules, or rule=<id>), over an empty board, with the row of
+// views as the app names it (going nowhere here). `closed` is
 // set on the window once the view has gone.
 const PAGE = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cut0</title>
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/chapters.css">
@@ -175,22 +176,22 @@ const PAGE = `<!doctype html>
 <script type="module">
 import { createApi } from '/api.js';
 import { setViews } from '/frame.js';
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Story', 'Film', 'Footage', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
 const title = 'A made-up trip';
 const closed = () => { window.closedView = true; };
-if (new URLSearchParams(location.search).get('view') === 'library') {
-  const { openLibrary } = await import('/library.js');
-  openLibrary({ api, project: 'film', title, closed });
-} else if (new URLSearchParams(location.search).get('view') === 'breakdown') {
-  const { openBreakdown } = await import('/breakdown.js');
-  openBreakdown({ api, project: 'film', title, closed });
+const q = new URLSearchParams(location.search);
+if (q.has('rule') || q.get('view') === 'rules') {
+  const { openSettings } = await import('/settings-page.js');
+  openSettings({ api, project: 'film', title, rule: q.get('rule') ?? true, openAt: (at) => { window.openedAt = at; }, closed });
 } else {
-  const { openTechniques } = await import('/techniques.js');
-  openTechniques({ api, project: 'film', title, rule: new URLSearchParams(location.search).get('rule'), closed });
+  const { openFootage } = await import('/footage.js');
+  openFootage({ api, project: 'film', title, open: { library: 'clips', breakdown: 'people' }[q.get('view')] ?? 'techniques', closed });
 }
 </script>
 </html>`;
+
+const SETTINGS = new Set(['state', 'explain', 'film', 'folders', 'analyzers', 'coverage', 'stills-sent', 'frames-sent', 'run-cost', 'claude-code', 'work-folders', 'chats', 'told', 'this-mac', 'space', 'claude', 'faces/precision-sample'].map((x) => `/api/board/${x}`));
 
 // A port of its own from the Mac: a page another test left open goes on asking the port it was opened
 // on, and must never ask here.
@@ -226,7 +227,7 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
   // What he asked an agent for, and the pieces of versions the page had made.
   const asks = [];
   const pieces = [];
-  const media = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-techniques-stills-'));
+  const media = tmpDir('techniques-stills');
   madePictures(media);
   const board = path.join(ROOT, 'src', 'board');
   const byId = new Map(data.clips.map((c) => [c.id, c]));
@@ -259,6 +260,8 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
     if (p === '/api/board/sound-picture') return json(learned.sound(q));
     if (p === '/api/board/asks') { if (!needProject()) return; return json({ project: PROJECT, asks }); }
     if (p === '/api/board/lanes') return json({ lanes });
+    // No cut of it was sent: nothing more is told of a technique than where it stands (craft.test.mjs has the rest).
+    if (p === '/api/board/craft') return json(null);
     // The nine shots of a version, four seconds each. The versions of one part were saved with their movie,
     // which begins a second before the first shot; of the others cut0 makes the piece that is asked for.
     if (p === '/api/board/shots') {
@@ -282,11 +285,14 @@ export async function serveTechniques(data, { clipDir = null, late = 0, slow = 0
       const offset = Number(q.get('offset') ?? 0);
       return json({ project: PROJECT, sources: 'files', total: rows.length, matching: rows.length, offset, limit, filters: {}, facets: {}, assets: rows.slice(offset, offset + limit) });
     }
-    // For the Library, opened only to hold this view's boxes against its own.
+    // What else the page reads, with nothing in it.
+    if (SETTINGS.has(p)) return json(p === '/api/board/state' ? { projects: [{ id: PROJECT, title: 'A made-up trip', settings: {}, assets: { video: data.clips.length } }], jobs: { by_kind: {} } } : p === '/api/board/chats' ? { chats: [], everywhere: [] } : {});
     const presence = { project: PROJECT, vision_faces_enabled: false, film: { people: [], objects: [], places: [] }, unused: { people: [], objects: [], places: [] } };
     if (p === '/api/board/presence') return json(presence);
+    if (p === '/api/board/story/happenings') return json({ project: PROJECT, happenings: [], looked: 0, total: 0, looking: 0 });
     if (p === '/api/board/breakdown') return json(breakdownPart(q, PROJECT, { presence }));
     if (p === '/api/board/search') return json({ project: PROJECT, assets: 0, moments: 0, groups: [] });
+    if (p === '/api/board/footage') return json({ project: PROJECT, asked: {}, matches: [] });
     if (/^\/api\/board\/asset\/a[0-9a-f]{16}\/record$/.test(p)) return json({ project: PROJECT, observations: [], film: null });
     if (p === '/api/board/stills') {
       const { stills = [] } = JSON.parse(body || '{}');

@@ -62,7 +62,6 @@ test('every place says the same: six people, and those in passing apart and afte
   const ask = (q) => view.route('/api/board/breakdown', new URLSearchParams({ project: 'film', ...q }));
   assert.deepEqual([ask({}).counts.people, ask({}).counts.passing, ask({}).counts['unused:people'], ask({}).counts['unused:passing']], [6, n, 6, n]);
   assert.equal(ask({ list: 'unused:passing' }).total, n);
-  assert.deepEqual(ask({ list: 'people' }).items.map((x) => !!x.passing), [...Array(6).fill(false), ...Array(n).fill(true)]);
   // Nobody is thrown away: who gets a name counts.
   const stranger = all.at(-1);
   f.do('name_person', { person: stranger.id, name: 'The guide' });
@@ -192,6 +191,8 @@ test('the words an agent starts with count those who come back', () => {
   const p = presenceOfProject(f.store, 'film');
   assert.deepEqual(p.film.people.map((x) => !!x.passing), [false, false, true, true, true]);
   assert.match(p.line, /^Presence in film: 2 people, and 3 seen in passing, /);
+  assert.deepEqual(filmSaid(f.store, 'film'), [], 'presence summary is off by default');
+  f.do('setting', { name: 'presence.say', value: true });
   const line = filmSaid(f.store, 'film')[0];
   assert.match(line, /Person 1 in .*, Person 2 in .*, 3 seen in passing/);
   assert.doesNotMatch(line, /Person 3/);

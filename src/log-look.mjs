@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { PACKED, lookThrough } from './packed.mjs';
 import { ZERO } from './store-schema.mjs';
 
 export const BUSY_MS = 3000;
@@ -35,6 +36,8 @@ export async function openToLook(file) {
 // needs no key: { broken, seen, log } with the first that does not, or null, the last one looked at, and
 // the hash of the first. What an event says is not checked here. A very long log is looked at for budgetMs.
 export async function linkBreak(file, { budgetMs = 2000 } = {}) {
+  // A packed backup was looked at so before it was packed: here it is read, as far as it comes in that time.
+  if (PACKED.test(file)) { const l = await lookThrough(file, { budgetMs }); return { broken: l.whole ? null : 0, seen: l.last.id, log: l.first.hash }; }
   const db = await openToLook(file);
   try {
     const stmt = db.prepare('SELECT id, prev, hash FROM events ORDER BY id');

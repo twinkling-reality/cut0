@@ -31,7 +31,7 @@ const madeBy = (project, folder) => [d.store.getProject(project).actor, d.store.
 const statusOf = async (project) => ok(await request(`${d.api}/api/read?uri=${encodeURIComponent(`cut0://project/${project}`)}`, { headers: bearer(d.leadToken) }), 200);
 // The gate is read once per poll: held only once ingest has seen it.
 async function hold() {
-  level = 2;
+  level = 4;
   await waitFor(() => d.ingest.waitNote() === 'waiting on memory pressure', { timeoutMs: 20000, everyMs: 10 });
 }
 // The scan of a folder done, and every job on its clips waiting.
@@ -81,7 +81,7 @@ before(async () => {
   }
   d = await daemonFrom('owner-ingest', {
     dataDir, ...QUIET, pollMs: 20,
-    pressure: async () => (level === 2 || (holdAfter && ['running', 'done'].includes(scanOf(holdAfter.project, holdAfter.folder)?.status)) ? 2 : 1),
+    pressure: async () => (level === 4 || (holdAfter && ['running', 'done'].includes(scanOf(holdAfter.project, holdAfter.folder)?.status)) ? 4 : 1),
   });
 });
 after(async () => { level = 1; holdAfter = null; await d?.stop(); });

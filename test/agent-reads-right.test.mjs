@@ -23,6 +23,8 @@ test('the check cut0 made of a followed version\'s movie is what an agent reads,
     d.store.createProject(DAEMON, { id: 'film', title: 'Film' });
     d.store.recordAsset(probe, 'film', { id: id(1), path: '/media/kite.mov', type: 'video', probe: { duration: 10, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
     assert.equal((await ownerPost(d, 'scene', { project: 'film', action: 'add', name: 'Harbour' })).status, 201);
+    assert.equal((await ownerPost(d, 'check', { project: 'film', measure: 'export.silence', text: 'no silent stretches in export' })).status, 201);
+    assert.equal((await ownerPost(d, 'check', { project: 'film', measure: 'export.black', text: 'no black frames in export' })).status, 201);
     const save = (name, movie) => {
       fs.writeFileSync(path.join(work, `${name}.json`), JSON.stringify({ part: 'Harbour', version: name.split('-')[1], fps: 25, shots: [{ media: 'kite.mov', in: 1, out: 7 }] }));
       if (movie) fs.copyFileSync(movie, path.join(work, `${name}-preview.mp4`));
@@ -51,6 +53,10 @@ test('the check cut0 made of a followed version\'s movie is what an agent reads,
     assert.ok(bad.silent_stretches.length >= 1 && bad.black_frames.length >= 1);
     assert.equal(bad.total, bad.findings.length);
     assert.ok(!/passed/.test(bad.line), bad.line);
+
+    // The list of what is wrong says so too: with a movie that was measured it is checked, with none it says why not.
+    const said = async (name) => (await read(d, token, `cut0://problems/film/${of(name).branch}`)).json.checked.movie;
+    assert.deepEqual([await said('harbour-h1'), await said('harbour-h3')], ['checked', 'not checked: cut0 has no finished movie of it']);
 
     const good = (await read(d, token, `cut0://export-checks/film?version=${of('harbour-h2').branch}`)).json;
     assert.deepEqual([good.measured_file, good.silent_stretches, good.black_frames], [true, [], []]);

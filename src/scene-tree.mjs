@@ -13,7 +13,8 @@
 // says so. Times are exact seconds on the material's own grid.
 import { gridOf, snap, rangeUri } from './records.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
-import { FILM, allForFiles } from './scenes.mjs';
+import { FILM, allForFiles, sceneKey } from './scenes.mjs';
+import { plannedOrder } from './story-plan-store.mjs';
 import { ZERO, finalCut, frameRate } from './final-cut.mjs';
 import { ruledWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 
@@ -252,11 +253,24 @@ export function filmOf(store, project, { decisions = store.listDecisions({ proje
 
   let places = null;
   const placeOf = (id) => (places ??= namedPlaces(store, decisions, branches)).get(id) ?? null;
+  // Where nobody gave a part its place: as the newest cut whose order is known plays them (films.mjs), one it lacks where the
+  // plan of the story has it, then as they were made. A cut's lists are read by their names, so that says no order.
+  let inCut = null;
+  const cutPlace = (id) => {
+    if (!inCut) {
+      const said = [...(versionShotsOf(store).filmsOf(project).films.find((f) => f.in_order && !f.rejected)?.parts.keys() ?? [])];
+      const named = new Map([...nodes.values()].filter((n) => n !== root).map((n) => [sceneKey(n.row.name), n.id]));
+      const planned = plannedOrder(store.db, project).map((name) => named.get(sceneKey(name))).filter(Boolean);
+      planned.forEach((x, i) => { if (!said.includes(x)) said.splice(said.indexOf(planned.slice(0, i).findLast((y) => said.includes(y))) + 1, 0, x); });
+      inCut = new Map(said.map((x, i) => [x, i]));
+    }
+    return inCut.get(id) ?? inCut.size;
+  };
   const order = (a, b) => {
     const [pa, pb] = [a.row.position, b.row.position];
     if (pa !== null || pb !== null) return (pa === null) - (pb === null) || (pa ?? 0) - (pb ?? 0) || num(a.id) - num(b.id);
     const [ta, tb] = [placeOf(a.id), placeOf(b.id)];
-    return (ta === null) - (tb === null) || (ta ?? 0) - (tb ?? 0) || num(a.id) - num(b.id) || a.id.localeCompare(b.id);
+    return (ta === null) - (tb === null) || (ta ?? 0) - (tb ?? 0) || cutPlace(a.id) - cutPlace(b.id) || num(a.id) - num(b.id) || a.id.localeCompare(b.id);
   };
   for (const n of nodes.values()) {
     const hasFloating = n.children.some((c) => c.row.position === null && c.planned_after !== null);

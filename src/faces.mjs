@@ -16,6 +16,8 @@ import { clipsToRead, howMany, peopleOf, toReadSaid } from './people.mjs';
 import { FILM } from './scenes.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { keptTurn } from './newest.mjs';
+import { readFacePrecision, sampleStillForRange } from './face-precision.mjs';
+export { sampleStillForRange };
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const DEFAULT_END_S = 10;
@@ -79,22 +81,10 @@ function facesDomainWatermark(store, project, version) {
   const links = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?').get(project);
   const assets = db.prepare('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets').get();
   const meSetting = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const base = `${keptTurn()}|${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${links.m}:${links.c}|${assets.m}:${assets.c}|${meSetting}`;
+  const fp = store.db.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM events WHERE project = ? AND kind = 'connector' AND json_extract(payload, '$.source') = 'face-precision'").get(project);
+  const base = `${keptTurn()}|${obs.m}:${obs.c}|${holds.m}:${holds.c}|${names.m}:${names.c}|${links.m}:${links.c}|${assets.m}:${assets.c}|${meSetting}|fp:${fp?.m ?? 0}`;
   if (!version) return base;
   return `${base}|${store.head?.()?.hash ?? ''}`;
-}
-
-// Build a strict POST /api/board/stills range request with numeric in/out seconds (no extra fields).
-export function sampleStillForRange(project, assetObj, t = 0) {
-  if (!assetObj?.id || assetObj.type !== 'video') return null;
-  const dur = typeof assetObj.duration === 'number' && Number.isFinite(assetObj.duration) && assetObj.duration > 0 ? assetObj.duration : null;
-  if (!dur) return null;
-  const end = Math.floor(dur * 1000) / 1000 || round3(dur);
-  const center = Math.max(0, Math.min(end, Number.isFinite(Number(t)) ? Number(t) : 0));
-  let to = Math.min(end, round3(Math.max(0.5, center + 0.5)));
-  let from = Math.max(0, round3(Math.min(center - 0.5, to - 0.5)));
-  if (to <= from) { from = 0; to = end; }
-  return { project, recipe: 'range', of: { asset: assetObj.id, in: from, out: to } };
 }
 
 // The picture a person is shown by: the still to ask for and where their face is in it.
@@ -140,13 +130,16 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   // for every read (people.mjs), without held footage.
   const found = peopleOf(store, project, { extractor });
   const names = found.named(reader);
+  const letters = found.letters();
   const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
-  const me = rawMe ? found.byKey(rawMe) ?? found.numbered(rawMe) : null;
+  const me = rawMe ? found.byKey(rawMe) ?? found.numbered(rawMe) ?? found.byLetter(rawMe) : null;
   const clusters = found.seenBy(reader).map(({ name: _name, joined: _joined, asked: _asked, tracks: _tracks, pieces: _pieces, ...cl }) => {
     const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
+    const letter = letters.get(cl.id) ?? null;
     return {
       ...cl,
       is_me: cl.id === me?.id,
+      ...(letter ? { letter } : {}),
       ...(names.has(cl.id) ? { name: names.get(cl.id).name } : {}),
       ...(sample ? { sample_still: sample } : {}),
       ...(box ? { sample_box: box } : {}),
@@ -234,6 +227,9 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
   }
 
   const recurringCount = clusters.filter((c) => c.recurring).length;
+  const precision = isOwner ? readFacePrecision(store, project) : null;
+  const outsideReady = Boolean(precision?.recommend_rule);
+  const outsideCount = clusters.filter((c) => c.passing && !c.letter && !c.name).length;
   const result = {
     project,
     enabled: true,
@@ -250,6 +246,11 @@ export function facesOfProject(store, project, { version = null, endS = DEFAULT_
     },
     total_people: clusters.filter((c) => !c.passing).length,
     seen_in_passing: clusters.filter((c) => c.passing).length,
+    ...(isOwner ? {
+      outside_group_ready: outsideReady,
+      ...(outsideReady ? { outside_group_face_count: outsideCount } : {}),
+      ...(precision ? { face_precision: { reviewed: precision.reviewed, precision: precision.precision, recommend_rule: precision.recommend_rule, line: precision.line, recorded_at: precision.recorded_at } } : {}),
+    } : {}),
     clusters,
     ...(everyone ? { everyone } : {}),
     ...(ending ? { ending } : {}),

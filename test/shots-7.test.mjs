@@ -29,7 +29,7 @@ test('K keeps the shot in hand: the word at once, who and when, the same key let
     s.keeper.slow = 900;
     await s.p.key('k', 80);
     const once = await s.says();
-    assert.deepEqual([s.keeper.checks.length, once.film[3], once.commands.at(-2)], [0, '0:03 Kept', 'K Let go'], `${s.size}: the word stands before cut0 has answered`);
+    assert.deepEqual([s.keeper.checks.length, once.film[3], once.commands.at(-2)], [0, '0:03 Kept', 'K Stop keeping'], `${s.size}: the word stands before cut0 has answered`);
     assert.match(once.facts.Kept, CLOCK);
     const weight = await s.p.ev("const e = document.querySelector('.sv-kept'); const cs = getComputedStyle(e); return [cs.fontWeight, cs.color, cs.fontSize];");
     assert.deepEqual(weight, ['600', 'rgb(17, 18, 18)', '11px'], 'the word in ink and 600, at the size of the time');
@@ -186,8 +186,8 @@ test('a new version loses one kept shot, cuts another short and changes the lock
     await s.p.key('up', 300);
     const v = await s.until('the new version', (x) => x.name === 'Tighter crossing' && x.gone.length > 1);
     // The top line: one thing in the fault colour, the worst, and the counts after it as the rest of
-    // the line; where there is less room the part's name goes first, then the counts from the last one back.
-    assert.match(v.top, size[0] === 1100 ? /^Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone$/ : /^Ferry to the island Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone, 4 new, 3 changed$/);
+    // the line.
+    assert.match(v.top, /^Ferry to the island Tighter crossing, 13 shots, 19 s, a kept shot is gone, 5 gone, 4 new, 3 changed$/);
     assert.deepEqual(v.topFault, ['a kept shot is gone'], `${s.size}: the worst, once`);
     assert.deepEqual(v.gone.slice(0, 2), ['Gone, kept', 'Gone, liked'], 'the kept one first, then the one he liked');
     assert.deepEqual([v.facts.Gone, v.facts.New, v.facts.Changed, v.facts.Locked], ['5, 1 you kept, 1 liked', '4', '3, 1 you kept is shorter', 'Changed here']);
@@ -202,7 +202,7 @@ test('a new version loses one kept shot, cuts another short and changes the lock
     assert.deepEqual(await s.p.ev("const e = document.querySelector('.sv-tile[data-i=\"3\"] .sv-fault'); return [e.textContent, getComputedStyle(e).color];"), ['shorter', 'rgb(194, 65, 12)']);
     await s.go('right', 4);
     const short = await s.says();
-    assert.deepEqual([short.name, short.facts.Lost, short.facts.Change, short.faults, short.commands.at(-2)], ['Engine room door', '0.5 s at its end, since Slower crossing', undefined, [['Lost', 'at its end']], 'K Let go']);
+    assert.deepEqual([short.name, short.facts.Lost, short.facts.Change, short.faults, short.commands.at(-2)], ['Engine room door', '0.5 s at its end, since Slower crossing', undefined, [['Lost', 'at its end']], 'K Stop keeping']);
     assert.match(short.facts.Kept, CLOCK);
     await s.picture('e-shorter-in-hand');
     // The one that went.

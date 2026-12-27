@@ -3,7 +3,7 @@
 // those he said are fine as they are. What is said stays with who may read it: without speech there is
 // no answer, which is not the same as none.
 import { continuityOf } from './continuity.mjs';
-import { createCheckHelpers } from './continuity/context.mjs';
+import { helpersOf } from './continuity/context.mjs';
 import { filmNow } from './compare.mjs';
 import { FILM } from './scenes.mjs';
 
@@ -16,11 +16,12 @@ export const hearsWords = (reader, project) => !!reader?.owner || reader?.speech
 
 // shots: those of the same version or part (shots.mjs). Gives { cuts, unread, unsaid, looked }, or null for a
 // reader what is said is not shared with.
-//   cuts    [{ shot, edge, at_s, clip, source_at_s, word_in_s, word_out_s, word }]: at_s counts as the shots do
+//   cuts    [{ shot, edge, at_s, clip, source_at_s, word_in_s, word_out_s, word, voice }]: at_s counts as the shots do; voice:
+//           a voice is heard there and no word of it was understood
 //   unread  the shots whose clip was never listened to, or whose words have no times where they begin or end, and
 //   unsaid  those of them with words of which nothing says where their sound is cut: the file of a followed
 //           version tells where its picture is cut, and the sound may run on under that
-//   looked  how many shots have spoken words whose times are known: where such a cut could be
+//   looked  how many shots have speech whose times are known: where such a cut could be
 export function wordCutsOf(store, project, ref, shots, reader) {
   if (!hearsWords(reader, project)) return null;
   const part = ref === FILM || /^sc\d+(?:-\d+)?$/.test(ref);
@@ -35,11 +36,11 @@ export function wordCutsOf(store, project, ref, shots, reader) {
     used.add(`${s.index} ${x.edge}`);
     cuts.push({
       shot: s, edge: x.edge, at_s: Math.round((x.film_at_s - x.clip.film_in_s + s.film_in_s) * 1e6) / 1e6,
-      clip: x.asset, source_at_s: x.source_at_s, word_in_s: x.word_in_s, word_out_s: x.word_out_s, word: x.word ?? null,
+      clip: x.asset, source_at_s: x.source_at_s, word_in_s: x.word_in_s, word_out_s: x.word_out_s, word: x.word ?? null, ...(x.voice ? { voice: true } : {}),
     });
   }
   const now = filmNow(store, project, reader);
-  const helpers = now.helpers ??= createCheckHelpers(store, project, now.ctx, reader);
+  const helpers = helpersOf(now.ctx);
   // Written down, or not: where no speech was heard in a clip at all there is nothing to write down.
   const listened = store.db.prepare("SELECT 1 FROM runs WHERE project = ?1 AND asset = ?2 AND extractor = 'cut0.speech' UNION ALL "
     + "SELECT 1 FROM observations WHERE project = ?1 AND asset = ?2 AND name = 'sound.speech' AND json_array_length(value, '$.spans') = 0 LIMIT 1");
@@ -51,10 +52,10 @@ export function wordCutsOf(store, project, ref, shots, reader) {
     const asset = store.getAsset(s.clip);
     if (!asset || asset.type !== 'video' || asset.audio === null) continue;
     if (silent.has(s.index)) { unsaid.push(s.index); unread.push(s.index); continue; }
-    const { words, spans } = helpers.speechInfoOf(s.clip);
+    const { words, spans, voice } = helpers.speechInfoOf(s.clip);
     const inLine = (t) => spans.some(([a, b]) => t > a + SAME_PLACE_S && t < b - SAME_PLACE_S);
-    if (words.some(([a, b]) => a < s.source_out_s && b > s.source_in_s)) looked++;
-    else if (words.length) continue;
+    if ([...words, ...(voice ?? [])].some(([a, b]) => a < s.source_out_s && b > s.source_in_s)) looked++;
+    else if (words.length || voice?.length) continue;
     else if (spans.length ? inLine(s.source_in_s) || inLine(s.source_out_s) : !listened.get(project, s.clip)) unread.push(s.index);
   }
   return { cuts, unread, unsaid, looked };

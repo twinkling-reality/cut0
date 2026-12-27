@@ -19,11 +19,15 @@ import { round6 } from './records.mjs';
 import { run, nicedCmd } from './media.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { continuityOf } from './continuity.mjs';
+import { evaluateMeasurements } from './continuity/rules.mjs';
 import { createProjectContext, filmForReader, resolveRef } from './compare.mjs';
 import { extractorActor } from './store.mjs';
 import { FILM } from './scenes.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { formatClock } from './clock.mjs';
+
+export { formatClock };
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const checksCache = forgettable();
@@ -45,21 +49,6 @@ function lineOf(n, of, movie, { unsure = [], cut = true } = {}) {
   if (movie === 'pending') return `${found}. Its movie is still being checked: read again in a minute.`;
   if (movie === 'failed') return `${found}. Its movie could not be measured, so silence and black in it are not known.`;
   return `${found}. No movie of it was measured, so silence and black in it are not known.`;
-}
-
-export function formatClock(sec) {
-  const s = Math.max(0, Math.round(Number(sec) || 0));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
-}
-
-export function stripIds(text) {
-  return String(text ?? '')
-    .replace(/\ba[0-9a-f]{16}\b/g, 'a clip')
-    .replace(/\b(?:sc|b|x|rf|c|p)\d+(?:-\d+)?\b/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
 }
 
 function parseSilenceDetect(stderr) {
@@ -442,7 +431,7 @@ export function buildPlainExportFindings({ cont, measured, fadeSpeech = [], musi
       at_s: at,
       time: formatClock(at),
       sentence: `At ${formatClock(at)}, the sound level jumps by ${delta} dB across the cut.`,
-      detail: { delta_db: delta },
+      detail: { delta_db: delta, delta_lu: delta, abs_delta_lu: delta },
       of: 'join_level_jump',
     });
   }
@@ -503,7 +492,15 @@ export async function runExportChecks(store, project, { exportId = null, file = 
   }
 
   const musicEarly = detectMusicEarlyStop(cont, measured, partsMeta);
-  const findings = buildPlainExportFindings({ cont, measured, fadeSpeech, musicEarly });
+  const rawFindings = buildPlainExportFindings({ cont, measured, fadeSpeech, musicEarly });
+  const evalRes = evaluateMeasurements({
+    store,
+    project,
+    reader,
+    rawFindings,
+    totalDurationS: measured?.duration_s ?? cursor,
+  });
+  const findings = evalRes.findings;
   const breakdown = buildLoudnessBreakdown(measured?.loudness, partsMeta, measured?.duration_s ?? cursor);
 
   const report = {
@@ -524,6 +521,8 @@ export async function runExportChecks(store, project, { exportId = null, file = 
     black_frames: measured?.black_frames ?? [],
     total: findings.length,
     findings,
+    measurements: rawFindings,
+    suggestions: evalRes.suggestions,
     line: lineOf(findings.length, exportId ?? targetVersion ?? project, measured ? 'done' : filePath ? 'failed' : null),
   };
 
@@ -632,7 +631,15 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
   const movie = version && movies && seenBranch(version) ? movies.movieCheck(project, version) : null;
   const measured = movie?.status === 'done' ? movie : null;
   const musicEarly = detectMusicEarlyStop(cont, null, partsMeta);
-  const findings = buildPlainExportFindings({ cont, measured, fadeSpeech, musicEarly });
+  const rawFindings = buildPlainExportFindings({ cont, measured, fadeSpeech, musicEarly });
+  const evalRes = evaluateMeasurements({
+    store,
+    project,
+    reader,
+    rawFindings,
+    totalDurationS: measured?.duration_s ?? cursor,
+  });
+  const findings = evalRes.findings;
 
   // The whole film has no movie of its own: the versions whose movies were checked are named, those
   // with something found first in line to be read.
@@ -665,6 +672,8 @@ export function readExportChecks(store, project, opts = {}, reader = OWNER_READE
     ...(checked ? { movies: checked } : {}),
     total: findings.length,
     findings,
+    measurements: rawFindings,
+    suggestions: evalRes.suggestions,
     line: checked
       ? `${findings.length ? plural(findings.length, 'export check finding') : '0 findings'} in the cut of ${of}. Its versions' movies were checked one by one: ${checked.measured} measured, ${checked.with_findings} with silence or black${checked.with_findings ? ` (${checked.versions.map((x) => x.version).join(', ')})` : ''}.`
       : lineOf(findings.length, of, movie?.status ?? null, { unsure: movie?.unsure, cut: cutRead }),

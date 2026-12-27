@@ -8,7 +8,8 @@ import { startTestDaemon, boardGet, waitFor } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeRealSize } from './real-size-made.mjs';
-import { DAEMON, extractorActor } from '../src/store.mjs';
+import { DAEMON, OWNER, extractorActor } from '../src/store.mjs';
+import { checkDraft } from '../src/learning.mjs';
 
 const CLIPS = 320;
 const KB = 1000;
@@ -27,11 +28,15 @@ makeRealSize(d.store, { project: 'film', size: { clips: CLIPS, parts: 4, version
     const run = d.store.startRun(extractorActor('faces', 'Vision', '1'), 'film', { asset, params: {} });
     d.store.observe(run, [{ name: 'vision.faces', class: 'P', about: { asset }, value: { frames: [0, 1, 2].map((t) => ({ t, faces: [n % 6, (n + 1) % 6].map((who, i) => ({ box: [0.1 + i * 0.5, 0.2, 0.2, 0.3], capture_quality: 0.6, print: people[who].map((x) => Math.round((x + rnd() * 0.02) * 1e4) / 1e4) })) })) } }]);
   }));
+  for (const measure of ['footage.repeat', 'clip.adjacent', 'sound.level_jump', 'camera.clash', 'cut.beat', 'placeholder.done']) {
+    const payload = checkDraft(d.store.db, 'film', { measure, text: `rule for ${measure}` });
+    d.store.appendEvents([{ env: { ...OWNER, project: 'film', ref: (id) => `q${id}`, class: 'D' }, kind: 'check', payload }]);
+  }
 }
 const get = async (p, q = '') => { const r = await boardGet(d, `/api/board/${p}?project=film${q}`); assert.equal(r.status, 200, `${p}${q}: ${r.text.slice(0, 200)}`); return r; };
 const pages = async (p, q, key, limit) => { const out = []; for (;;) { const r = await get(p, `${q}&offset=${out.length}&limit=${limit}`); out.push(...r.json[key]); if (!r.json[key].length || out.length >= r.json.total) return out; } };
 
-test('the Breakdown, a page of a list at a time, says what the whole read says', async () => {
+test('who and what is seen, a page of a list at a time, says what the whole read says', async () => {
   const whole = await get('presence');
   const sum = await get('breakdown');
   assert.ok(sum.body.length < 5 * KB, `${sum.body.length} bytes for the first of it`);
@@ -50,13 +55,14 @@ test('the Breakdown, a page of a list at a time, says what the whole read says',
   }
   assert.ok(sum.json.counts.people >= 6, JSON.stringify(sum.json.counts));
   // Each person with the picture the whole read gives for them, when it gives one.
-  const everyone = (await get('breakdown', '&list=people&limit=100')).json.items;
-  for (const who of everyone) {
-    const of = ['film', 'unused'].map((side) => whole.json[side].people.find((x) => x.id === who.id)?.sample_still?.of).find(Boolean);
-    assert.deepEqual(who.still, of ? [of.asset, of.in, of.out] : null, who.id);
+  const everyone = [];
+  for (const side of ['film', 'unused']) for (const who of (await get('breakdown', `&list=${side}:people&limit=100`)).json.items) {
+    const of = whole.json[side].people.find((x) => x.id === who.id)?.sample_still?.of;
+    assert.deepEqual(who.still ?? null, of ? [of.asset, of.in, of.out] : null, who.id);
+    everyone.push(who);
   }
   assert.ok(everyone.some((x) => x.still && x.box), 'somebody has a picture');
-  for (const q of ['&list=nothing', '&list=people&limit=9999', '&list=people&offset=x']) assert.equal((await boardGet(d, `/api/board/breakdown?project=film${q}`)).status, 422, q);
+  for (const q of ['&list=nothing', '&list=people', '&list=film:people&limit=9999', '&list=film:people&offset=x']) assert.equal((await boardGet(d, `/api/board/breakdown?project=film${q}`)).status, 422, q);
 });
 
 test("the checks' findings, a check at a time, are the whole read's", async () => {
@@ -98,13 +104,17 @@ test('every clip is listed in a short line, and told by its id as the whole list
   assert.deepEqual(Object.keys(said.clips).sort(), ['background', 'to_camera']);
 });
 
-test('the board: each view first stands on less than 300 KB, whatever the film holds', { skip: fs.existsSync(CHROME) ? false : 'Google Chrome is not here', timeout: 300000 }, async () => {
+test('the board: each page, and each part of Footage, first stands on less than 300 KB, whatever the film holds', { skip: fs.existsSync(CHROME) ? false : 'Google Chrome is not here', timeout: 300000 }, async () => {
+  // What is there once it stands, and what is pressed for it on the page before.
+  const view = (name) => `.frame-view[data-view=${name}]`;
+  const heading = (key) => `.pg-groups .grp-strip[data-section=${key}]`;
   const STANDS = {
-    film: "document.querySelectorAll('#board .plane:not(.first) *').length > 20",
-    library: "document.querySelectorAll('.library .lib-cell').length > 5",
-    breakdown: "document.querySelector('.bd-groups .grp-row') && document.querySelector('.bd-cell, .bd-line')",
-    review: "document.querySelectorAll('.review .grp-row').length > 1",
-    techniques: "document.querySelector('.tq-groups .grp-strip') && document.querySelector('.techniques .tq-cell, .techniques .tq-line')",
+    film: ["document.querySelectorAll('#board .plane:not(.first) *').length > 20"],
+    footage: ["document.querySelectorAll('.library .lib-cell').length > 5", 'film', view('footage')],
+    people: ["document.querySelector('.bd-cell, .bd-line')", 'footage', heading('people')],
+    techniques: ["document.querySelector('.techniques .tq-cell, .techniques .tq-line')", 'footage', heading('techniques')],
+    settings: ["document.querySelectorAll('.settings .st-row').length > 2", 'film', view('settings')],
+    review: ["document.querySelectorAll('.review-page .grp-row').length > 1", null, '&view=review'],
   };
   const chrome = await launchChrome();
   try {
@@ -116,23 +126,23 @@ test('the board: each view first stands on less than 300 KB, whatever the film h
     tab.on('Network.dataReceived', (p) => { const g = got.get(p.requestId); if (g) g.bytes += p.dataLength; });
     await tab.send('Network.enable');
     await tab.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    const stands = (view) => waitFor(() => tab.evaluate(`!!(${STANDS[view]})`).catch(() => false), { everyMs: 20 });
+    const stands = (view) => waitFor(() => tab.evaluate(`!!(${STANDS[view][0]})`).catch(() => false), { everyMs: 20 });
     // Nothing more comes for a second.
     const quiet = async () => { for (let last = -1, at = Date.now(); Date.now() - at < 15000;) { const n = [...got.values()].reduce((s, g) => s + g.bytes, 0); if (n === last) return; last = n; await new Promise((r) => setTimeout(r, 1000)); } };
     const kb = () => { const list = [...got.values()].filter((g) => !g.url.includes('/stills')); return [list.reduce((s, g) => s + g.bytes, 0) / KB, list.sort((a, b) => b.bytes - a.bytes).slice(0, 4).map((g) => `${Math.round(g.bytes / KB)} KB ${new URL(g.url).pathname}`).join(', ')]; };
     await tab.navigate(d.bootstrap);
     await stands('film');
     await quiet();
-    for (const view of Object.keys(STANDS)) {
+    // From the film to the page it is reached from, all of that in; then only what the press itself reads is counted.
+    const go = async (name) => {
+      const [, from, press] = STANDS[name];
+      if (from) { await go(from); await stands(from); await quiet(); }
       got.clear();
-      if (view === 'film') await tab.send('Page.navigate', { url: `${d.origin}/?project=film` });
-      else {
-        await tab.send('Page.navigate', { url: `${d.origin}/?project=film` });
-        await stands('film');
-        await quiet();
-        got.clear();
-        await tab.evaluate(`document.querySelector('.frame-view[data-view="${view}"]').click()`);
-      }
+      if (from) await tab.evaluate(`document.querySelector('${press}').click()`);
+      else await tab.send('Page.navigate', { url: `${d.origin}/?project=film${press ?? ''}` });
+    };
+    for (const view of Object.keys(STANDS)) {
+      await go(view);
       await stands(view);
       const [weight, most] = kb();
       assert.ok(weight < 300, `${view}: ${Math.round(weight)} KB read before it stood (${most})`);
@@ -145,7 +155,7 @@ test('the board: each view first stands on less than 300 KB, whatever the film h
     });
     got.clear();
     await tab.send('Page.navigate', { url: `${d.origin}/?project=fresh` });
-    await waitFor(() => tab.evaluate("!!document.querySelector('#board .plane.first')?.textContent.trim()").catch(() => false), { everyMs: 20 });
+    await waitFor(() => tab.evaluate("!!document.querySelector('.before .line-field')").catch(() => false), { everyMs: 20 });
     await quiet();
     const [weight, most] = kb();
     assert.ok(weight < 100, `nothing cut yet: ${Math.round(weight)} KB read (${most})`);

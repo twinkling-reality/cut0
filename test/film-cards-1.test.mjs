@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.addEventListener ??= () => {};
-const { filmMap, openRow, lowAt, olderAt } = await import('../src/board/film-layout.js');
+const { filmMap, openRow, lowAt, olderAt, firstOf } = await import('../src/board/film-layout.js');
 const { glassOf } = await import('../src/board/film-card.js');
 
 const WINDOWS = [[1380, 800], [1728, 1000], [1100, 800]];
@@ -85,6 +85,24 @@ test('the versions and the card of what is known never cover one another, whiche
       if (n) assert.ok(l.places[0].h <= m.low.high + 0.5 && l.places[0].w <= Math.max(112, m.card.w) + 0.5, `${at}: a version no larger than its part, where that has room for words`);
     }
   });
+});
+
+test('on a phone the card of what is known stands under the versions, both whole in the window', () => {
+  for (const [W, H] of [[390, 844], [430, 932], [360, 740]]) {
+    for (const parts of [1, 3]) for (const more of [false, true]) for (const n of [1, 2, 3]) {
+      const m = map(parts, W, H);
+      openRow(m, 0);
+      const l = lowAt(m, n, m.card.pw / m.card.ph, 50, { more });
+      const at = `${W} by ${H}, ${parts} parts, ${n} versions`;
+      for (const p of l.places) assert.ok(p.x >= m.band.left - 0.5 && p.x + p.w <= m.band.right + 0.5 && p.w >= 88, `${at}: ${p.x} to ${p.x + p.w}`);
+      assert.ok(l.facts.x >= m.band.left - 0.5 && l.facts.x + l.facts.w <= m.band.right + 0.5, `${at}: the card from ${l.facts.x} to ${l.facts.x + l.facts.w}`);
+      assert.ok(l.facts.y > l.places[0].y + l.places[0].h, `${at}: under them`);
+      assert.ok(l.facts.most >= 96 && l.facts.y + 96 <= m.band.lowEnd + 0.5, `${at}: ${l.facts.most} high from ${l.facts.y}`);
+      if (more) { const g = olderAt(m, l, 12); assert.ok(g.box.y + g.box.h < l.facts.y && g.high > g.box.h, `${at}: the others scroll over it`); }
+    }
+    assert.equal(firstOf(map(1, W, H)), 2);
+  }
+  assert.equal(firstOf(map(1, 1100, 800)), 4);
 });
 
 test('the older ones opened stand four to a row where the first four stood, and scroll', () => {

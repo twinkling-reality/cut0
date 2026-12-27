@@ -15,10 +15,15 @@ const listenOn = (server, port, host) => new Promise((resolve, reject) => {
 });
 const close = (server) => new Promise((resolve) => { server.close(resolve); });
 
+// How long a connection may lie idle, and the head of a question be on its way, before cut0 closes it. Node's own limits, 5 s and a minute,
+// are shorter than a full Mac lets cut0 stand still: then it closes a connection on which a question lies that it has not read yet, and
+// whoever asked is told that nothing answers. Only this Mac can hold one open.
+export const PATIENT = Object.freeze({ keepAliveTimeout: 75000, headersTimeout: 300000, requestTimeout: 300000 });
+
 // Any free port (0) is one that is free on both: how often another is tried.
 const TRIES = 20;
 // servers: where each goes as soon as it listens, so that whoever calls closes them when this throws.
-export async function listenOnBoth(servers, port, { make = () => http.createServer(), listen = listenOn } = {}) {
+export async function listenOnBoth(servers, port, { make = () => http.createServer({ ...PATIENT }), listen = listenOn } = {}) {
   for (let n = 1; ; n++) {
     const first = await listen(make(), port, LOOPBACK[0]);
     servers.push(first);

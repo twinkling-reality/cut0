@@ -1,8 +1,9 @@
 // Open-until-answered time-anchored owner notes read and intelligence helpers.
 // Computes explicit open/answered/verified/reopened lifecycle from note precedents, branch/export
-// answers_notes declarations, and owner note_status events, pinning every note to whole-film
-// coordinates and grouping per part. Strictly enforces Class P, token class caps, holds, scene
-// scope, and bound-token 404 isolation. Memoized by log head hash.
+// answers_notes declarations, what was replied to them with a cut that was sent (SENT.json), and owner
+// note_status events, pinning every note to whole-film coordinates and grouping per part. Strictly enforces
+// Class P, token class caps, holds, scene scope, and bound-token 404 isolation. Memoized by log head hash
+// and the newest cut.
 //
 //   GET /api/board/notes?project=<id>[&scene=<id>][&status=open|answered|all]
 //   read("cut0://notes/<project>[/<scene>][?status=open|answered|all]")
@@ -13,11 +14,13 @@ import { recordUnderHold } from './holds.mjs';
 import { FILM, SCENE_ID } from './scenes.mjs';
 import { PRIVATE } from './graph.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { createProjectContext, filmForReader, expandSegments } from './compare.mjs';
+import { createProjectContext, filmForReader } from './compare.mjs';
 import { ZERO } from './scene-tree.mjs';
 import { forgettable } from './newest.mjs';
 import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import { heardKey } from './own-film.mjs';
+import { placeOfNote } from './film-notes.mjs';
+import { readSentFilmTimeline, repliesByNote, sentMark } from './sent-films.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const STATUS_FILTERS = new Set(['open', 'answered', 'all']);
@@ -44,6 +47,13 @@ const shownKey = (fn) => {
   if (!id) { id = nextShownId++; shownIds.set(fn, id); }
   return String(id);
 };
+
+// What was replied to a note with the cuts that were sent, as answers to it. A cut is no event of the log: it comes after
+// the last thing said or done about the note before its date.
+export function repliesTo(n, replies, state = null) {
+  const were = [...n.answered_by, ...(state ? [{ at: state.time, _event: state.event }] : [])];
+  return (replies.get(n.id) ?? []).map((r) => ({ id: r.cut, kind: 'cut', label: r.cut, scene: null, by: { kind: 'agent' }, at: r.date, text: r.text, _event: Math.max(n._event, ...were.filter((x) => x.at <= r.date).map((x) => x._event)) + 0.5 }));
+}
 
 function buildProjectNotes(store, project, reader) {
   const isOwner = !!reader.owner;
@@ -114,6 +124,9 @@ function buildProjectNotes(store, project, reader) {
 
   const notes = [];
   const byId = new Map();
+  // The list of each cut that was commented on, read once.
+  const cutLists = new Map();
+  const readCut = ({ name }) => { if (!cutLists.has(name)) cutLists.set(name, readSentFilmTimeline(store, project, { name })); return cutLists.get(name); };
 
   for (const r of precRows) {
     if (r.status === 'superseded' || r.status === 'reversed') continue;
@@ -121,9 +134,11 @@ function buildProjectNotes(store, project, reader) {
     let d;
     try { d = JSON.parse(r.data); } catch { continue; }
     const res = d.resolution ?? null;
-    const pinnedAsset = res?.asset ?? null;
-    const pinnedIn = typeof res?.source_in_s === 'number' ? res.source_in_s : null;
-    const pinnedOut = typeof res?.source_out_s === 'number' ? res.source_out_s : null;
+    // Written on a cut that was sent, or on a version an agent made: the time there, and the shot.
+    const on = placeOfNote(store, project, d.origin, { read: readCut, ...(isOwner ? {} : { shown: reader.shown ?? (() => false) }) });
+    const pinnedAsset = res?.asset ?? on?.clip?.asset ?? null;
+    const pinnedIn = typeof res?.source_in_s === 'number' ? res.source_in_s : on?.clip?.in_s ?? null;
+    const pinnedOut = typeof res?.source_out_s === 'number' ? res.source_out_s : on?.clip?.out_s ?? null;
     if (!isOwner && pinnedAsset) {
       const hold = store.heldOf(pinnedAsset);
       if (hold === true) continue;
@@ -161,7 +176,7 @@ function buildProjectNotes(store, project, reader) {
       part: sceneId && sceneId !== FILM ? { id: sceneId, name: sceneNameOf(sceneId) } : null,
       clip: pinnedAsset ? {
         asset: pinnedAsset,
-        item: res?.row ?? null,
+        item: res?.row ?? on?.row ?? null,
         in_s: pinnedIn,
         out_s: pinnedOut,
       } : null,
@@ -184,7 +199,8 @@ function buildProjectNotes(store, project, reader) {
       t: localT,
       // A note he wrote on a version, which plays something else since.
       ...changedSince(d.sequence, saidWhen(r.event, r.author === 'relayed' ? d.said_at : null), r.author),
-      time_anchored: d.sequence !== undefined || localT !== null || res !== null,
+      time_anchored: d.sequence !== undefined || localT !== null || res !== null || on !== null,
+      ...(on ? { written_on: on } : {}),
       pin,
       answered_by: [],
       latest_answer: null,
@@ -252,9 +268,11 @@ function buildProjectNotes(store, project, reader) {
     }
   }
 
+  const replies = repliesByNote(store, project);
   for (const n of notes) {
-    n.answered_by.sort((a, b) => a._event - b._event);
     const st = ownerStateByNote.get(n.id) ?? null;
+    n.answered_by.push(...repliesTo(n, replies, st));
+    n.answered_by.sort((a, b) => a._event - b._event);
     if (st && st.status === 'answered' && st.version && !n.answered_by.some((x) => x.id === st.version)) {
       n.answered_by.push({
         id: st.version,
@@ -300,7 +318,7 @@ function buildProjectNotes(store, project, reader) {
       n.verified = false;
     }
     n.latest_answer = latestAns
-      ? { id: latestAns.id, kind: latestAns.kind, label: latestAns.label, scene: latestAns.scene, by: latestAns.by, at: latestAns.at }
+      ? { id: latestAns.id, kind: latestAns.kind, label: latestAns.label, scene: latestAns.scene, by: latestAns.by, at: latestAns.at, ...(latestAns.text ? { text: latestAns.text } : {}) }
       : null;
   }
 
@@ -324,7 +342,7 @@ function cachedNotes(store, project, reader) {
   const visKey = reader.owner
     ? 'O'
     : `${reader.seen?.(project, 'D') ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}|${shownKey(reader.shown)}|${heardKey()}`;
-  const key = `${project}\0${visKey}`;
+  const key = `${project}\0${visKey}\0${sentMark(store, project)}`;
   let data = slot.entries.get(key);
   if (!data) {
     data = buildProjectNotes(store, project, reader);

@@ -14,6 +14,7 @@ import { resolvePartOrVersionRef } from './shots.mjs';
 import { FILM } from './scenes.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
+import { SHOTS, shotLimits } from './clip-cuts.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { forgettable } from './newest.mjs';
 import { cleanLabel } from './footage/common.mjs';
@@ -295,8 +296,8 @@ export function playedIn(store, project, named, reader = OWNER_READER, { scope =
     const parts = ids.flatMap((ref) => {
       if (ref !== FILM && !/^sc\d+(?:-\d+)?$/.test(ref)) {
         const res = resolveRef(ctx, film, ref, 'version', { scope });
-        const { uses, not_known } = seenIn(ctx, res.kind === 'branch' ? store.getBranch(ref) : null, res);
-        return [{ scene: res.scene ?? null, version: ref, uses, not_known, lacks: res.kind === 'branch' ? lacking(store, ref) : 0, tracks: res.audioTracks }];
+        const { uses, not_known } = seenIn(ctx, res.kind === 'branch' ? store.getBranch(res.ref) : null, res);
+        return [{ scene: res.scene ?? null, version: res.ref ?? ref, uses, not_known, lacks: res.kind === 'branch' ? lacking(store, res.ref) : 0, tracks: res.audioTracks }];
       }
       const top = film.nodes.get(store.sceneFor(project, ref, 'version')?.id);
       if (!top) throw new Refusal({ field: 'version', fix: `no scene ${JSON.stringify(ref)} in project ${project}.` }, 404);
@@ -707,7 +708,7 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
   });
 
   const obsMap = latestObsByAsset(db, project, [
-    'segment.moment', 'motion.ydif', 'loudness.momentary', 'sound.windows', 'vision.frames', 'speech.text', 'meta.taken',
+    'segment.moment', 'motion.ydif', 'loudness.momentary', 'sound.windows', 'vision.frames', 'speech.text', 'meta.taken', SHOTS,
   ]);
   const muted = mutedBy(store);
   const ctx = createProjectContext(store, project, reader);
@@ -750,9 +751,11 @@ function computeAllMoments(store, project, { maxS = null, onlyAsset = null }, re
     }
 
     const guidance = guidanceByAsset.get(a.id) ?? { dead: [], payoffs: [] };
-    const deadRanges = guidance.dead;
+    // No moment runs over the end of a shot inside a clip that was edited before (clip-cuts.mjs).
+    const read = map?.get(SHOTS)?.[0]; const shots = read ? underHold({ name: SHOTS, value: read.value }, hold)?.value ?? null : null;
+    const deadRanges = [...guidance.dead, ...shotLimits(shots).map(([from_s, to_s]) => ({ from_s, to_s }))];
     const payoffRanges = guidance.payoffs;
-    const baseSigs = { motion, loud, soundWindows, visionFrames, speechRanges, segMotion: null, segLoud: null, segSpeech: null, dead: deadRanges, payoffs: payoffRanges };
+    const baseSigs = { motion, loud, soundWindows, visionFrames, speechRanges, segMotion: null, segLoud: null, segSpeech: null, dead: guidance.dead, payoffs: payoffRanges };
     const candidates = [];
     const clipDur = Number(a.duration) || Math.max(
       motion?.times?.at(-1) ?? 0,

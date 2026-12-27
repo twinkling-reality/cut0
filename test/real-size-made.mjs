@@ -2,7 +2,9 @@
 // rules and a Final Cut library read again and again. It is written the way the programs write it
 // (src/ingest/handlers, src/fcp/connector.mjs), with fewer numbers in each series. Nothing in it is
 // anyone's: the ids, words and places come from a small seeded random. size.described: how many of the
-// clips have a description in words, all unless it says so.
+// clips have a description in words, all unless it says so. size.whole: the series are as long as the programs
+// write them, a loudness each 50 ms, a movement each frame and a look each second, and the camera moves, for a test of what
+// reading them costs.
 import crypto from 'node:crypto';
 import { DAEMON, extractorActor, agentActor } from '../src/store.mjs';
 import { recordsOf, sequenceAssetId, EXTRACTOR as FCP, TOOL as FCP_TOOL } from '../src/fcp/connector.mjs';
@@ -20,6 +22,10 @@ export function makeRealSize(store, { project = 'film', size = SIZE } = {}) {
   const owner = (op) => { const b = store.ownerBegin([op]); return store.ownerFinish({ challenge: b.challenge, events: b.events })[0]; };
   const E = Object.fromEntries([['probe', 'ffprobe'], ['meta', 'ffprobe format tags'], ['loudness', 'ffmpeg ebur128'], ['motion', 'ffmpeg signalstats YDIF'], ['sound', 'SoundAnalysis'], ['vision', 'Vision'], ['segment', 'cut0 moments'], ['speech', 'SpeechTranscriber'], ['vlm', 'made model'], ['music', 'cut0 music']].map(([n, tool]) => [n, extractorActor(n, tool, '1')]));
   store.createProject(DAEMON, { id: project, title: 'Film' });
+  const step = size.whole ? { loud: 0.05, move: 1 / 30, look: 1 } : { loud: 0.5, move: 1, look: 2 };
+  // How the picture moves in clip i at look k: another way every 5 s, by a hand, to a side, up, closer or not at all.
+  const turn = (k) => (k % 2 ? 1 : -1);
+  const camera = (i, k) => (size.whole ? [[0.05 * turn(k), 0.04 * turn(k >> 1), 0], [0.2, 0.01, 0], [0, -0.15, 0], [0.01, 0, 0.2], [0, 0, 0], [-0.12, 0, 0]][(i + Math.floor(k / 5)) % 6] : [0, 0, 0]);
 
   const clips = [];
   store.atomic(() => {
@@ -33,13 +39,13 @@ export function makeRealSize(store, { project = 'film', size = SIZE } = {}) {
       store.recordAsset(E.probe, project, { id, path: `/made-up/day${Math.floor(i / 90)}/clip_${i}.mov`, type: 'video', probe: { type: 'video', bytes: 1000, width: 1920, height: 1080, duration: dur, duration_exact: `${frames}/30`, fps: 30, rate: '30', frames, codec: 'hevc', audio: 'aac' } });
       run(E.meta, { reader: 2 }, [{ name: 'meta.camera', value: { make: 'MadeCam', model: pick(['MC-1', 'MC-2']) } }, { name: 'meta.taken', value: { time: new Date(Date.parse('2026-02-01T08:00:00Z') + i * 240e3).toISOString(), day: null } }]);
       const level = -38 + rnd() * 18;
-      run(E.loudness, { block_s: 0.5 }, [{ name: 'loudness.momentary', value: { t0: 0.4, step: 0.5, values: Array.from({ length: Math.floor(dur * 2) }, () => r3(level + rnd() * 12)) } }, { name: 'loudness.summary', value: { integrated: r3(level), lra: 6, true_peak: -2, unit: 'LUFS' } }]);
-      run(E.motion, { scale: 320 }, [{ name: 'motion.ydif', value: { times: Array.from({ length: Math.floor(dur) }, (_, k) => k), values: Array.from({ length: Math.floor(dur) }, () => r3(1 + rnd() * 9)) } }, { name: 'motion.held', value: { count: 0, frames: [] } }]);
+      run(E.loudness, { block_s: step.loud }, [{ name: 'loudness.momentary', value: { t0: 0.4, step: step.loud, values: Array.from({ length: Math.floor(dur / step.loud) }, () => r3(level + rnd() * 12)) } }, { name: 'loudness.summary', value: { integrated: r3(level), lra: 6, true_peak: -2, unit: 'LUFS' } }]);
+      run(E.motion, { scale: 320 }, [{ name: 'motion.ydif', value: { times: Array.from({ length: Math.floor(dur / step.move) }, (_, k) => r3(k * step.move)), values: Array.from({ length: Math.floor(dur / step.move) }, () => r3(1 + rnd() * 9)) } }, { name: 'motion.held', value: { count: 0, frames: [] } }]);
       const talk = rnd() < 0.6;
       run(E.sound, { window_s: 1 }, [{ name: 'sound.windows', value: { windows: Array.from({ length: Math.floor(dur) }, (_, k) => ({ d: 1, speech: talk ? 0.8 : 0.01, t: k, top: [[talk ? 'speech' : 'wind', 0.8]] })) } }]);
       const subject = pick(SEEN);
       const people = /people|hands/.test(subject) ? 1 : 0;
-      run(E.vision, { every_s: 1 }, [{ name: 'vision.frames', value: { frames: Array.from({ length: Math.ceil(dur / 2) }, (_, k) => ({ t: k * 2, labels: [['outdoor', 0.8], [pick(['sky', 'water', 'tree', 'road']), 0.6]], people, faces: people, ...(people ? { face_boxes: [{ box: [0.4, 0.3, 0.1, 0.18], yaw: 0.1 }] } : {}), aesthetics: r3(rnd()), utility: false, moves: [0, 0], grow: 0 })) } }]);
+      run(E.vision, { every_s: 1 }, [{ name: 'vision.frames', value: { frames: Array.from({ length: Math.ceil(dur / step.look) }, (_, k) => ({ t: k * step.look, labels: [['outdoor', 0.8], [pick(['sky', 'water', 'tree', 'road']), 0.6]], people, faces: people, ...(people ? { face_boxes: [{ box: [0.4, 0.3, 0.1, 0.18], yaw: 0.1 }] } : {}), aesthetics: r3(rnd()), utility: false, moves: camera(i, k).slice(0, 2), grow: camera(i, k)[2] })) } }]);
       run(E.segment, { min: 1 }, Array.from({ length: 3 }, (_, k) => ({ name: 'segment.moment', about: range((k * dur) / 3, ((k + 1) * dur) / 3), value: { why: ['picture changes'], speech: talk ? 0.7 : 0, loudness: r3(level) } })));
       if (talk) run(E.speech, { locale: 'en-US' }, [0, 1].map((k) => { const text = pick(SAY); const a = 1 + k * 3; return { name: 'speech.text', class: 'P', about: range(a, a + 2), value: { text, words: text.split(' ').map((w, j) => [r3(a + j * 0.2), r3(a + j * 0.2 + 0.18), w]), locale: 'en-US', speaker: `speaker-${k + 1}` }, text }; }));
       if (i < (size.described ?? Infinity)) run(E.vlm, { pass: 'clip' }, [{ name: 'vlm.shot', about: range(0, dur), value: { shot_description: `A shot where ${subject}.`, action: 'moving', framing: pick(['wide', 'medium', 'closeup']), camera_motion: 'handheld', place_setting: 'made place', backend: 'local' }, text: subject }]);

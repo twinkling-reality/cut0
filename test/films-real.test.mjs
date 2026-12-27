@@ -13,8 +13,8 @@ import { openPage, pause } from './next-page.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_FILMS_SHOTS || null;
 const SEEN = `const text = (s) => document.querySelector(s)?.textContent ?? null;
-  return { title: text('.frame-title'), parts: document.querySelectorAll('.card.part').length, pics: document.querySelectorAll('.card.part .item img').length, first: document.querySelector('.plane.first') ? document.querySelector('#board').dataset.first : null,
-    films: [...document.querySelectorAll('.films .card, .films .film-new')].map((e) => e.querySelector('.card-name, .frame-label').textContent), where: location.search, loads: window.__loads, clips: document.querySelectorAll('.plane.first .item img').length };`;
+  return { title: text('.frame-title'), parts: document.querySelectorAll('.card.part').length, pics: document.querySelectorAll('.card.part .item img').length, first: document.querySelector('.plane.first, .before') ? document.querySelector('#board').dataset.first : null,
+    films: [...document.querySelectorAll('.films .card, .films .film-new')].map((e) => e.querySelector('.card-name, .frame-label').textContent), where: location.search, loads: window.__loads, clips: document.querySelectorAll('.before-clip img').length };`;
 const LOADS = 'window.__loads = Number(sessionStorage.getItem("loads") ?? 0) + 1; sessionStorage.setItem("loads", window.__loads);';
 
 test('a second film on a real cut0: begun, left while it is read in, and come back to', { skip, timeout: 300000 }, async () => {
@@ -64,7 +64,8 @@ test('a second film on a real cut0: begun, left while it is read in, and come ba
     const still = await p.ev(SEEN);
     assert.deepEqual([still.title, still.parts, still.first, still.where, still.loads], ['First days', 2, null, '?project=first-days', back.loads]);
 
-    // And to the new one again: it has its clips now.
+    // And to the new one again, once cut0 is done with it, however busy the Mac is: it has its clips now.
+    await waitFor(async () => !['waiting', 'finding', 'reading'].includes(ok(await boardGet(d, '/api/board/folders?project=second-days')).folders[0].ingest.state), { timeoutMs: 180000 });
     await p.press('.film-name', 100);
     await until('both films', (s) => s.films.length === 3);
     await p.press('[data-key="film:second-days"]', 0);

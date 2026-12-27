@@ -60,10 +60,10 @@ test('2026-07-28: server/discover, tools/list and results carry resultType and s
   assert.match(r.json.result.instructions, /propose/);
   const list = await mcp(tok, 'tools/list');
   const names = list.json.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['find', 'read', 'read_many', 'propose_many', 'frame_lookup', 'propose', 'brief', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml', 'show_footage', 'look_at_frames', 'preview', 'listen', 'deliver', 'film_parts']);
+  assert.deepEqual(names, ['find', 'read', 'read_many', 'propose_many', 'frame_lookup', 'propose', 'brief', 'board_post', 'board_inbox', 'lane_checkpoint', 'lane_resume', 'export_fcpxml', 'show_footage', 'look_at_frames', 'preview', 'lay_shots', 'look_at_happenings', 'listen', 'deliver', 'film_parts']);
   assert.ok(!names.includes('relay'), 'relay needs the relay scope');
   const ro = await mcp(readOnly, 'tools/list');
-  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'read_many', 'frame_lookup', 'brief', 'board_inbox', 'lane_resume', 'show_footage', 'look_at_frames', 'preview']);
+  assert.deepEqual(ro.json.result.tools.map((t) => t.name), ['find', 'read', 'read_many', 'frame_lookup', 'brief', 'board_inbox', 'lane_resume', 'show_footage', 'look_at_frames', 'preview', 'lay_shots']);
   const t = await mcp(tok, 'resources/templates/list');
   assert.ok(t.json.result.resourceTemplates.some((x) => x.uriTemplate === 'cut0://range/{asset}/{in}-{out}'));
 });
@@ -245,7 +245,14 @@ test('class P (transcript lines) reaches agents only after the owner shares spee
   assert.ok(a.includes('shared words here'));
   assert.ok(!a.includes('held words here'));
   assert.equal(await find('shared'), 1);
-  assert.equal(await find('held words'), 0);
+  // Held words are not there for an agent, not even as a word that is somewhere: it hears of one what it hears of a word
+  // nobody ever said, and gets what fits the rest.
+  const asked = async (word) => JSON.stringify((await call(tok, 'find', { text: `${word} words`, project: 'demo' })).structuredContent).replaceAll(word, '...');
+  const held = await asked('held');
+  assert.ok(!held.includes('... words here'));
+  const { items, asked: how } = JSON.parse(held);
+  assert.deepEqual([items, how], (({ items: i, asked: h }) => [i, h])(JSON.parse(await asked('zebracorn'))));
+  assert.deepEqual(items.map((x) => x.said), ['shared words here']);
   // An agent cannot share speech itself.
   const s = await request(`${d.api}/api/owner/setting`, { method: 'POST', body: { project: 'demo', name: 'share.speech', value: false }, headers: bearer(tok) });
   assert.equal(s.status, 403);

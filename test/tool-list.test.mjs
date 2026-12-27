@@ -5,7 +5,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestDaemon, request, bearer, mint, tool } from './helpers.mjs';
 import { makeRealSize } from './real-size-made.mjs';
-import { TOOLS, INSTRUCTIONS, MODERN } from '../src/mcp.mjs';
+import { TOOLS, INSTRUCTIONS, MOST_INSTRUCTIONS, MODERN } from '../src/mcp.mjs';
 import { shortTool } from '../src/tool-list.mjs';
 
 const LIST_BUDGET = 8000;
@@ -33,6 +33,11 @@ test('the list and the start text stay within their budget, for an agent and for
     assert.ok(tokens <= LIST_BUDGET, `${tokens} tokens, over ${LIST_BUDGET}`);
     for (const t of tools) assert.ok(JSON.stringify(t).length / 4 <= 1000, `${t.name}: ${Math.ceil(JSON.stringify(t).length / 4)} tokens`);
   }
+});
+
+test('a chat gets the start text whole, and what every chat needs in the first half of it', () => {
+  assert.ok(INSTRUCTIONS.length <= MOST_INSTRUCTIONS - 500, `${INSTRUCTIONS.length} letters`);
+  for (const w of ['lane_resume', 'brief', 'propose', 'board_post', 'not_to_touch', 'show_footage', 'for_person', 'find']) assert.ok(INSTRUCTIONS.slice(0, MOST_INSTRUCTIONS / 2).includes(w), w);
 });
 
 test('no tool and no field is gone from it, and what is left out is at cut0://ask/<tool>', async () => {

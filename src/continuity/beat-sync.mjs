@@ -209,6 +209,13 @@ export function checkSongFadeCut({ allAudio, activeItems, isOwner, helpers, targ
   return { song_fade_cut, musicTracks };
 }
 
+// Whether a song goes on at the same place of its bar where it is joined to itself, as `cut0 kit song` joins it: then no phrase is broken off there.
+function barGoesOn(a, b, downbeats) {
+  if (!a || !b || a.asset !== b.asset || Math.abs(b.filmInS - a.filmOutS) > 0.25 || downbeats.length < 2) return false;
+  const inBar = (t) => { const k = Math.min(downbeats.length - 2, Math.max(0, downbeats.findLastIndex((d) => d <= t))); return (t - downbeats[k]) / (downbeats[k + 1] - downbeats[k]); };
+  const bar = downbeats[1] - downbeats[0]; const off = inBar(a.songOutS) - inBar(b.songInS + a.filmOutS - b.filmInS); return Math.abs(off - Math.round(off)) * bar <= 0.08;
+}
+
 export function checkSongMidPhraseCut({ musicSegments, helpers, ctx, pinAt, sceneNameOf, targetVersion, findings }) {
   const song_mid_phrase_cut = [];
   const PHRASE_TOL_S = 0.35;
@@ -243,7 +250,7 @@ export function checkSongMidPhraseCut({ musicSegments, helpers, ctx, pinAt, scen
     if (struct.phrases.length) {
       // Entry mid-phrase check.
       const inPhrase = struct.phrases.find((p) => seg.songInS > p.in_s + PHRASE_TOL_S && seg.songInS < p.out_s - PHRASE_TOL_S);
-      if (inPhrase && !hasCrossfadeIn) {
+      if (inPhrase && !hasCrossfadeIn && !barGoesOn(prevSeg, seg, struct.downbeats)) {
         const atEntry = struct.entries.some((e) => Math.abs(e.in_s - seg.songInS) <= PHRASE_TOL_S);
         const atDropOrLift = marks.some((m) => (m.kind === 'drop' || m.kind === 'lift') && Math.abs(m.t - seg.songInS) <= PHRASE_TOL_S);
         if (!atEntry && !atDropOrLift) {
@@ -274,7 +281,7 @@ export function checkSongMidPhraseCut({ musicSegments, helpers, ctx, pinAt, scen
       }
       // Exit mid-phrase check.
       const outPhrase = struct.phrases.find((p) => seg.songOutS > p.in_s + PHRASE_TOL_S && seg.songOutS < p.out_s - PHRASE_TOL_S);
-      if (outPhrase && !hasCrossfadeOut) {
+      if (outPhrase && !hasCrossfadeOut && !barGoesOn(seg, nextSeg, struct.downbeats)) {
         const atEnding = struct.endings.some((e) => seg.songOutS >= e.in_s - PHRASE_TOL_S && seg.songOutS <= e.out_s + PHRASE_TOL_S);
         const nearSongEnd = songDur > 0 && seg.songOutS >= songDur - 0.45;
         if (!atEnding && !nearSongEnd) {

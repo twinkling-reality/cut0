@@ -117,7 +117,7 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
     if (!many && of.items[0].text) out.said = quoted(of.items[0].text);
     answer(many ? 'Ask for them back' : 'Ask for it back', of.items.map((k) => ({ op: 'ask_agent', project, shot_back: { version: x.version, check: k.id }, ...backText(k, x.version, film) })));
     if (of.locks.length) out.more = `${labelOf(film, x.version) ?? 'This version'} also changes ${lockedAs(of.locks[0])}.`;
-    answer(many ? 'Let them go' : 'Let it go', of.items.map((k) => ({ op: 'keep', project, let_go: k.id })));
+    answer(many ? 'Stop keeping them' : 'Stop keeping it', of.items.map((k) => ({ op: 'keep', project, let_go: k.id })));
   } else if (x.kind === 'lock') {
     const l = of.items[0];
     out.question = `This changes ${lockedAs(l)}${l.changes > 0 ? `: ${lockWords(l)}` : ''}`;

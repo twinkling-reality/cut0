@@ -6,7 +6,7 @@
 // one read (/api/board/films), each picture as every other still does (grid.js). How another film takes the place
 // of the open one is the page's (app.js).
 import { h, fill } from './view.js';
-import { cardOf, brackets, newCard, MARK_OUT } from './film-card.js';
+import { cardOf, brackets, newCard } from './film-card.js';
 import { cardAt, cornerOf } from './film-layout.js';
 import { stillsKeeper } from './grid.js';
 import { clockWords } from './version-words.js';

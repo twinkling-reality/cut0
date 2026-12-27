@@ -10,6 +10,10 @@ import { editTableOfVersion } from './edit-table.mjs';
 import { evaluateTasteRules } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { fitList } from './read-budget.mjs';
+import { continuityOf } from './continuity.mjs';
+import { hearsWords } from './word-cuts.mjs';
+import { lineCutSays } from './continuity/lines-cut.mjs';
+import { SPEECH_SWITCH } from './speech-switch.mjs';
 
 const round2 = (x) => Math.round(Number(x) * 100) / 100;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -18,6 +22,14 @@ const OF_MOVIE = new Set(['silent_stretch', 'black_frames', 'fade_in_speech', 'm
 const MOVIE_MUST = new Set(['silent_stretch', 'black_frames']);
 // Names two sources have for one fault, so that it is told once, by the first.
 const ONE_FAULT = { clip_used_twice: 'twice', duplicate_footage: 'twice', unintended_gap: 'gap', gap: 'gap', black_frames: 'gap', song_fade_cut: 'music_end', music_stops_early: 'music_end', mid_word_cut: 'word', fade_in_speech: 'word', speech_fade: 'word' };
+
+// Whether every cut inside a spoken word would be found: only where it is known when a word is said and where the
+// sound of a shot is cut.
+function wordsChecked(spoken) {
+  if (!spoken) return `not checked: what people say is not shared with you, the owner can share it in cut0, ${SPEECH_SWITCH}`;
+  const n = spoken.sound_unsaid.length;
+  return n ? `in part: nothing says where the sound of ${plural(n, 'shot')} with speech is cut` : 'checked';
+}
 
 export const problemsAt = (project, version) => `cut0://problems/${project}/${version}`;
 
@@ -42,7 +54,15 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
     const source = f.source === 'note' ? 'owner note' : f.source === 'reference' ? 'reference' : 'cut';
     add({ blocking: f.severity === 'blocking', source, check: f.kind, at_s: f.at_s ?? f.ranges?.[1]?.film_in_s ?? f.ranges?.[0]?.film_in_s ?? f.pin?.film_s ?? null, says: f.summary, clips: [...new Set((f.ranges ?? []).map((r) => r.asset).filter(Boolean))], id: f.note });
   }
-  checked.cut = 'checked';
+  // Told with no rule: a piece that runs into another shot of its clip, and a cut inside a spoken word, are counted, not judged.
+  const ruled = (m) => found.some((f) => f.check === m.kind && f.at_s === round2(m.at_s));
+  for (const m of review.measurements.filter((x) => x.kind === 'shot_ends' || (x.kind === 'mid_word_cut' && !ruled(x)))) add({ source: 'cut', check: m.kind, at_s: m.at_s, says: m.summary, clips: m.pin?.clip?.asset ? [m.pin.clip.asset] : [] });
+  // And a line of which no shot has the first or the last words, where that is not said already as a word cut there.
+  const spoken = hearsWords(reader, project) ? continuityOf(store, project, { version, reader, asks: true }) : null;
+  for (const x of spoken?.lines_cut ?? []) if (!spoken.mid_word_cut.some((w) => w.asset === x.asset && w.edge === x.edge && Math.abs(w.film_at_s - x.film_at_s) < 0.05)) add({ source: 'cut', check: 'line_cut', at_s: x.film_at_s, says: `${lineCutSays(x, x.clip.shot ? `Shot ${x.clip.shot}` : 'A shot')}. Where that is meant it is no fault.`, clips: [x.asset] });
+  const unread = review.shots_unread ? review.shots_unread.waiting + review.shots_unread.not_read : 0;
+  checked.cut = unread ? `in part: where the shots end inside ${plural(unread, 'clip')} of it is not read yet` : 'checked';
+  checked['spoken words'] = wordsChecked(spoken);
 
   const ask = (name, fn) => {
     try { checked[name] = fn() ?? 'checked'; } catch (e) {
@@ -83,11 +103,11 @@ export function problemsOf(store, project, version, { reader, limit = null } = {
   const blocking = found.filter((f) => f.blocking).length;
   const by_check = {};
   for (const f of found) by_check[f.check] = (by_check[f.check] ?? 0) + 1;
-  const missing = Object.entries(checked).filter(([, v]) => v.startsWith('not checked')).map(([k]) => k);
+  const missing = Object.entries(checked).filter(([, v]) => v.startsWith('not checked')).map(([k, v]) => `${k} (${v.replace(/^not checked:? ?/, '').replace(/\.$/, '') || 'not yet'})`);
   const out = {
     uri: problemsAt(project, version), project, version, blocking, advisory: found.length - blocking, by_check, checked,
     problems: limit ? found.slice(0, limit) : found,
-    line: `${version}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}. Nothing here stops you: the owner decides.`,
+    line: `${version}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}${checked['spoken words'].startsWith('in part: ') ? `. In part: spoken words (${checked['spoken words'].slice(9)})` : ''}. Nothing here stops you: the owner decides.`,
   };
   return out;
 }

@@ -17,11 +17,14 @@
 //
 // Old files make no parts in a film that has its own: they wait, as the story read lists them, until
 // their part is there or they are saved again.
+import { MAX_SCENES } from '../film-parts.mjs';
 import { FILM, SCENE_ID, WHOLE_FILM, cleanName, sceneKey } from '../scenes.mjs';
 import { nameKey, safeText } from './version-file.mjs';
 
-// The most parts of a film made like this, and how old a file may be that makes one beside the film's own.
+// The most parts of a film made like this, and how old a file may be that makes one beside the film's own. A cut that was sent
+// is there whole: told anew, a film has other parts each time, and those of the cuts before stay.
 const MOST = 40;
+const MOST_SENT = MAX_SCENES;
 const LATELY_MS = 24 * 3600000;
 const asKey = (s) => nameKey(sceneKey(s));
 
@@ -65,12 +68,12 @@ export function createOwnParts({ store, versions, tool, now = () => Date.now() }
     return null;
   }
 
-  // Whether a part may be made for a file. saved: when the file was last saved.
-  function may(project, saved) {
+  // Whether a part may be made for a file. saved: when the file was last saved; sent: it is of a cut that was sent.
+  function may(project, saved, sent = false) {
     const rows = live(project);
     const forFiles = store.scenesForFiles(project);
     const own = rows.filter((r) => forFiles.has(r.id)).length;
-    return own < MOST && (own === rows.length || now() - saved < LATELY_MS);
+    return own < (sent ? MOST_SENT : MOST) && (own === rows.length || now() - saved < LATELY_MS);
   }
 
   // A name no part has: what the file calls it, unless that names the film itself, or reads as an id.

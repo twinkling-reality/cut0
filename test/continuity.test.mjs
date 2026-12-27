@@ -284,10 +284,10 @@ test('continuityOf runs in under 30 ms on a real-size 60-scene project', () => {
       const sid = `sc${addEv.id}`;
       // Attach two branches and pick v1 so all 60 scenes play their sequences.
       const b1 = store.addBranch(agentActor('lane-perf'), 'big', {
-        scene: sid, label: 'v1', rationale: 'scene cut', ranges: [{ asset: seqId, in: '0', out: store.getAsset(seqId).duration_exact }],
+        scene: sid, label: 'v1', rationale: 'scene cut, for the light', ranges: [{ asset: seqId, in: '0', out: store.getAsset(seqId).duration_exact }],
       }).id;
       const b2 = store.addBranch(agentActor('lane-perf'), 'big', {
-        scene: sid, label: 'v2', rationale: 'alt cut', ranges: [{ asset: mediaIds[0], in: '0', out: '1' }],
+        scene: sid, label: 'v2', rationale: 'alt cut, for the light', ranges: [{ asset: mediaIds[0], in: '0', out: '1' }],
       }).id;
       ownerOp(store, { op: 'precedent', project: 'big', kind: 'pick', branches: [b1, b2], pick: b1 });
     }
@@ -308,7 +308,8 @@ test('continuityOf runs in under 30 ms on a real-size 60-scene project', () => {
       const elapsed = performance.now() - t0;
       if (elapsed < bestMs) bestMs = elapsed;
     }
-    assert.ok(measured.counts.total_issues > 0);
+    assert.equal(measured.counts.total_issues, 0, 'zero owner rules means zero broken-rule issues');
+    assert.ok(measured.counts.measured_total > 0, 'measurements are still computed in full');
     assert.ok(bestMs < 30, `60-scene continuity best of 5 took ${bestMs.toFixed(2)} ms (limit 30 ms)`);
   } finally {
     store.close();
@@ -379,29 +380,29 @@ before(async () => {
   const b1 = (await tool(d, lane, 'propose', {
     project: 'p1',
     branches: [
-      { scene: sc1Id, label: 'Intro v1', rationale: 'intro cut', ranges: [{ asset: clipA, in: '0', out: '2/25' }, { asset: clipA, in: '0', out: '2' }] },
-      { scene: sc1Id, label: 'Intro alt', rationale: 'alt', ranges: [{ asset: clipA, in: '0', out: '1' }] },
+      { scene: sc1Id, label: 'Intro v1', rationale: 'intro cut, for the light', ranges: [{ asset: clipA, in: '0', out: '2/25' }, { asset: clipA, in: '0', out: '2' }] },
+      { scene: sc1Id, label: 'Intro alt', rationale: 'alt, for the light', ranges: [{ asset: clipA, in: '0', out: '1' }] },
     ],
   })).json.records.branches;
   const b2 = (await tool(d, lane, 'propose', {
     project: 'p1',
     branches: [
-      { scene: sc2Id, label: 'Climax v1', rationale: 'climax cut', ranges: [{ asset: clipB, in: '0', out: '2' }, { asset: clipA, in: '1', out: '2' }] },
-      { scene: sc2Id, label: 'Climax alt', rationale: 'alt', ranges: [{ asset: clipB, in: '0', out: '1' }] },
+      { scene: sc2Id, label: 'Climax v1', rationale: 'climax cut, for the light', ranges: [{ asset: clipB, in: '0', out: '2' }, { asset: clipA, in: '1', out: '2' }] },
+      { scene: sc2Id, label: 'Climax alt', rationale: 'alt, for the light', ranges: [{ asset: clipB, in: '0', out: '1' }] },
     ],
   })).json.records.branches;
   const bp = (await tool(d, lane, 'propose', {
     project: 'p1',
     branches: [
-      { scene: scPrivId, label: 'Toast v1', rationale: 'toast cut', ranges: [{ asset: clipB, in: '0', out: '1' }] },
-      { scene: scPrivId, label: 'Toast alt', rationale: 'alt', ranges: [{ asset: clipB, in: '1', out: '2' }] },
+      { scene: scPrivId, label: 'Toast v1', rationale: 'toast cut, for the light', ranges: [{ asset: clipB, in: '0', out: '1' }] },
+      { scene: scPrivId, label: 'Toast alt', rationale: 'alt, for the light', ranges: [{ asset: clipB, in: '1', out: '2' }] },
     ],
   })).json.records.branches;
   const bo = (await tool(d, lead, 'propose', {
     project: 'p2',
     branches: [
-      { scene: otherScId, label: 'Other v1', rationale: 'other cut', ranges: [{ asset: clipOther, in: '0', out: '1' }] },
-      { scene: otherScId, label: 'Other alt', rationale: 'alt', ranges: [{ asset: clipOther, in: '0', out: '1' }] },
+      { scene: otherScId, label: 'Other v1', rationale: 'other cut, for the light', ranges: [{ asset: clipOther, in: '0', out: '1' }] },
+      { scene: otherScId, label: 'Other alt', rationale: 'alt, for the light', ranges: [{ asset: clipOther, in: '0', out: '1' }] },
     ],
   })).json.records.branches;
 
@@ -581,7 +582,7 @@ test('Class P picked branch never leaks continuity issues or beats via continuit
   })).json.records.branches[0];
   const bAlt = (await tool(d, lead, 'propose', {
     project: 'p3',
-    branches: [{ scene: scP3, label: 'Clean Alt', rationale: 'clean', class: 'D', ranges: [{ asset: p3Clip, in: 0, out: 1 }] }],
+    branches: [{ scene: scP3, label: 'Clean Alt', rationale: 'clean, for the light', class: 'D', ranges: [{ asset: p3Clip, in: 0, out: 1 }] }],
   })).json.records.branches[0];
 
   // Owner picks bPriv with a Class D pick precedent!

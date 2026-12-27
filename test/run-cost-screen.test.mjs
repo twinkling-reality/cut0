@@ -67,7 +67,7 @@ test('beside the ask box, before he sends: who answers, on whose account, at mos
       await p.key('Esc', 300);
       // A higher limit he set, another provider, the example film, none that can start, and a read that fails.
       for (const [cost, words] of [
-        [{ can_start: true, paid: paid({ limit_usd: 100, route: 'fireworks' }) }, 'Fireworks answers, on your account, at most $100'],
+        [{ can_start: true, paid: paid({ limit_usd: 100 }) }, 'Claude answers, on your account, at most $100'],
         [{ can_start: true, paid: paid({ free: true }) }, 'The example film\'s stand-in answers, at no cost'],
         // Where cut0 can start none, its own is not offered.
         [{ can_start: false, why: 'cut0 starts no agent here: whatever started it named none.' }, null],

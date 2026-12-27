@@ -76,7 +76,8 @@ test('while a long log is opened the port is held by a direct child of that cut0
 test('cut0 killed at any moment of a long start leaves nobody, and the next one starts at once on the same port and data', { timeout: 240000 }, async () => {
   const { w, port } = await used('front-killed');
   let met = 0;
-  for (let ms = 40; ms <= 1000; ms += 40) {
+  // On a busy Mac the second process comes later than a second: go on until it was met often enough.
+  for (let ms = 40; ms <= 1000 || (met <= 5 && ms <= 4000); ms += ms < 1000 ? 40 : 250) {
     const at = `killed after ${ms} ms`;
     const c = begin(w, port);
     await sleep(ms);

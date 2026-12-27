@@ -6,8 +6,10 @@ import { underHold, overlaps, spansOutside, heardRange, mutedBy } from '../../ho
 import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from '../../extract.mjs';
 import { toRange, round6 } from '../../records.mjs';
 import { measureReferenceAsset } from '../../reference-metrics.mjs';
+import { voicesHeard, withVoices } from '../../voice-sounds.mjs';
+import { heardBesides, linesApart, timedLines, voicesAlone, voicesIn } from '../../word-hearing.mjs';
 import {
-  HELD, NO_SOUND, SPEECH_GATE, SPEECH_PAD, SONG_GATE, MUSIC_GATE, SEGMENT,
+  HELD, NO_SOUND, NO_SPEECH_MODEL, SPEECH_GATE, SPEECH_PAD, SONG_GATE, MUSIC_GATE, SEGMENT,
   heardShares, speechSpans, topLabels, moments,
 } from '../common.mjs';
 
@@ -54,7 +56,7 @@ export function createAudioHandlers(ctx) {
       throw e;
     }
     const out = await extractor.sound(wav);
-    out.windows = clip('sound.windows', { windows: out.windows }, hold).windows;
+    out.windows = clip('sound.windows', { windows: withVoices(out.windows, await secondTime(job, asset, file, { wav, stream, hold })) }, hold).windows;
     const env = await actor('sound', 'SoundAnalysis');
     const run = store.startRun(env, job.project, { asset: asset.id, params: { classifier: out.classifier, window_s: 1, overlap: 0.5, floor: 0.3 } });
     const spans = speechSpans(out.windows);
@@ -65,6 +67,16 @@ export function createAudioHandlers(ctx) {
       { name: 'sound.speech', value: { spans, seconds: round6(spans.reduce((a, [s, e]) => a + e - s, 0)), gate: SPEECH_GATE }, text: spans.length ? 'speech heard' : '' },
     ]);
     return { note: `${out.windows.length} windows; speech in ${spans.length} spans` };
+  }
+
+  // The second time a clip is listened to for voices (voice-sounds.mjs). What is held back is silent in it: how loud the rest is
+  // made says nothing of that.
+  async function secondTime(job, asset, file, { wav, stream, hold }) {
+    const name = `${asset.id}-${job.project}-sound`;
+    if (!Array.isArray(hold) || !hold.length) return voicesHeard(extractor, { wav, dir: dirs.work, name });
+    const { mute } = muteSpan(hold, { pad: padOf({ ...asset, path: file }, file), rate: 16000, sourceRate: asset.sound?.rate });
+    const key = `${name}-${holdTag(hold)}-16k`;
+    try { return await voicesHeard(extractor, { wav: await extractor.wav(file, key, { stream, rate: 16000, mute }), dir: dirs.work, name }); } finally { await extractor.dropWav(key); }
   }
 
   // The 16 kHz WAV is made for sound and speech; once speech is done with it, it is deleted.
@@ -126,15 +138,25 @@ export function createAudioHandlers(ctx) {
     let out;
     try {
       out = await extractor.speech(pieces, { onProgress: progress(job) });
+      // When each word is said: the recogniser gives it only roughly (word-hearing.mjs).
+      const own = await voicesAlone(extractor, { pieces, dir: dirs.work });
+      const timed = await timedLines(extractor, { pieces, files: out.files, dir: dirs.work, locale: out.locale, own });
+      out = { ...out, files: timed.files, timed_by: timed.by, voice: await voicesIn({ pieces, own }), also: await heardBesides(extractor, { pieces, own, dir: dirs.work, locale: out.locale }) };
+      Object.assign(out, await linesApart({ pieces, files: out.files, own }));
     } catch (e) {
-      if (e.code === 3) return { status: 'skipped', note: `no speech model installed (${e.message}); cut0 never installs one` };
+      if (e.code === 3) return { status: 'skipped', note: `${NO_SPEECH_MODEL} (${e.message}); cut0 never installs one` };
       throw e;
     } finally {
       for (const p of pieces) await fsp.rm(p.file, { force: true });
     }
     const env = await actor('speech', 'SpeechTranscriber');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, pieces: pieces.length, ...baseParams } });
-    const items = [];
+    const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, pieces: pieces.length, times: out.timed_by, ...baseParams } });
+    // Where a voice sounds, also where no word of it was understood: a cut there goes through somebody who speaks.
+    const items = out.voice?.length ? [{ name: 'speech.voice', value: { stretches: out.voice }, class: 'P', derived: [gate.id] }] : [];
+    // What was understood of the voice alone, and what may have been said besides: read where somebody may ask to stay out of the video (asks-out.mjs).
+    const open = (list) => (list ?? []).filter(([from, till]) => !(span.muted.length && overlaps(from, till, span.muted)) && !(Array.isArray(hold) && overlaps(from, till, hold)));
+    const also = open(out.also?.lines); const perhaps = open(out.also?.perhaps);
+    if (also.length || perhaps.length) items.push({ name: 'speech.also', value: { lines: also, ...(perhaps.length ? { perhaps } : {}) }, class: 'P', derived: [gate.id] });
     for (const f of out.files) {
       for (const seg of f.segments ?? []) {
         let about;
@@ -143,11 +165,13 @@ export function createAudioHandlers(ctx) {
           about = { asset: asset.id, in: r.in.toString(), out: r.out.toString() };
         } catch { continue; }
         // Transcript lines are class P: shared only if the owner says so. None is made inside a muted or held range.
-        if ((span.muted.length && overlaps(seg.t, seg.t_end, span.muted)) || (Array.isArray(hold) && overlaps(seg.t, seg.t_end, hold))) continue;
+        const [from, till] = seg.heard ?? [seg.t, seg.t_end];
+        if ((span.muted.length && overlaps(from, till, span.muted)) || (Array.isArray(hold) && overlaps(from, till, hold))) continue;
+        const clear = Object.fromEntries(['over_db', 'alike', 'full_ms'].flatMap((k) => (Number.isFinite(seg[k]) ? [[k, seg[k]]] : [])));
         items.push({
           name: 'speech.text',
           about,
-          value: { text: seg.text, words: seg.words, locale: out.locale, ...(seg.speaker ? { speaker: seg.speaker } : {}) },
+          value: { text: seg.text, words: seg.words, ...(seg.sure || seg.rough ? { times: 'sound' } : {}), ...(seg.rough ? { rough: seg.rough } : {}), locale: out.locale, ...(seg.speaker ? { speaker: seg.speaker } : {}), ...(Object.keys(clear).length ? { clear } : {}) },
           text: seg.text,
           class: 'P',
           derived: [gate.id],

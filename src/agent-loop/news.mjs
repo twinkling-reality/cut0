@@ -14,7 +14,12 @@ import { LEVELS, placementOf, reaches } from '../levels.mjs';
 import { MEASURES, KEPT, LOCKED, checkWordsClass } from '../learning.mjs';
 import { eventClass } from '../private-source.mjs';
 import { notJustNow } from '../sqlite-safe.mjs';
+import { placeOfNote } from '../film-notes.mjs';
+import { isChoice, versionChosen } from '../choices.mjs';
+import { pullsOf } from '../pulls.mjs';
 import { faultAt } from './left-out.mjs';
+import { askedAt, askedAtWords } from '../stories.mjs';
+import { storyNews } from './story-news.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most decisions one look gathers, and the most reports: the next look goes on from there.
@@ -28,6 +33,10 @@ const BESIDE = 8;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const NO_LONGER = 'it no longer holds for this film';
 const PUT_BACK = /^Put back shot \d+ of b\d+, which b\d+ (?:lost|cut short)\.$/;
+// What makes the cut they chose a version for.
+const TO_NEXT = ' `cut0 kit next .` in the film\'s folder makes that cut: this part as they chose it, every other one to the letter as it is.';
+// What makes a part another way, said once a look, with the first comment that was left at a place of a cut or a version.
+const TO_TRY = ' Where they want a part another way, `cut0 kit try . --part <its name> --asked "<their words>"` in the film\'s folder makes it beside the one there is.';
 // What goes first when not everything fits.
 const ORDER = ['ask', 'work', 'rule', 'no', 'pick', 'keep', 'verdict', 'answer', 'other', 'reported'];
 
@@ -42,7 +51,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
   const q = {
     // What is told of this film, and the rulings of other films that may reach it.
     owner: db.prepare(`SELECT id, time, kind, project, ref, class, payload FROM events WHERE actor_type = 'owner' AND id > ? AND id <= ?
-      AND (kind IN ('precedent', 'check', 'lift') OR (project = ? AND kind IN ('override', 'verdict', 'version_state', 'version_hold', 'agent_ask', 'answer', 'comment', 'owner_words', 'scene_work', 'project_premise', 'scene')))
+      AND (kind IN ('precedent', 'check', 'lift') OR (project = ? AND kind IN ('override', 'verdict', 'version_state', 'version_hold', 'agent_ask', 'answer', 'comment', 'owner_words', 'scene_work', 'project_premise', 'story_plan', 'story_way', 'scene')))
       ORDER BY id`),
     any: db.prepare("SELECT id FROM events WHERE actor_type = 'owner' AND id > ? LIMIT 1"),
     reported: db.prepare("SELECT id, event, time, project, class FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? AND event <= ? ORDER BY event LIMIT ?"),
@@ -72,7 +81,18 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       return `part ${id}${name ? `, named ${name}` : ''}`;
     };
     const clip = (c) => (reader.shown({ asset: c.asset, in_s: c.in_s ?? null, out_s: c.out_s ?? null }) ? `${round2(c.in_s)} to ${round2(c.out_s)} s of ${c.asset}` : null);
-    return { version, part, clip };
+    // Where they liked a kept shot, when that was while a version of a part played; '' else.
+    const liked = ({ liked_in: l, ...c }) => (!l || !clip(c) ? '' : l.version ? `, liked in ${version(l.version)}, of ${part(store.getBranch(l.version)?.scene)}` : `, liked in ${plain(l.cut)}, in ${quoted(l.part, MOST_TITLE)}`);
+    // Where a comment was written: a time of a cut and the shot there, or of a version; '' else.
+    const placed = (origin) => {
+      const p = placeOfNote(store, project, origin, { shown: reader.shown });
+      if (!p) return '';
+      if (p.version) return ` at ${p.at} of ${version(p.version)}`;
+      return ` at ${p.at} of ${plain(p.cut)}${p.shot ? `, on shot ${p.shot} of ${quoted(p.part, MOST_TITLE)}${p.clip ? `, which plays ${clip(p.clip)}` : ''}` : ''}`;
+    };
+    // The way to tell the film, and the happening in it, they said it at; '' else.
+    const told = (ask) => askedAtWords(askedAt(store, project, Number(String(ask.id).slice(1)), reader), (t) => quoted(t, MOST_TITLE));
+    return { version, part, clip, liked, placed, told };
   }
 
   // The owner's words, as they are quoted, or ''.
@@ -86,7 +106,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     const where = p.scene && p.scene !== FILM ? `, for ${say.part(p.scene)}` : '';
     const wide = reachOf(p.level);
     switch (p.kind) {
-      case 'pick': return ['pick', p.pick ? `picked ${own(p.pick)}${on}${where}` : 'made a pick that holds for this film'];
+      case 'pick': if (p.as_is) return ['keep', `said not to touch ${own(p.pick)}, which stays whole as it is`]; return ['pick', p.pick ? `picked ${own(p.pick)}${on}${where}` : 'made a pick that holds for this film'];
       case 'rejection': return ['no', p.scope === 'item' ? `said no to ${p.rejected.length ? listed(p.rejected.slice(0, 3).map(own)) : 'one item'}${on}${where}` : p.scope === 'kind' ? `said no to a kind of thing, ${quoted(p.kind_of, MOST_TITLE)}${where}${wide}` : `said no, as a standing rule${where}${wide}`];
       case 'rule': return ['rule', `set a rule${where}${wide}`];
       case 'correction': return ['rule', `corrected something${on}${where}${wide}`];
@@ -94,7 +114,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       case 'reversal': return ['rule', `took back ${listed(p.supersedes) || 'an earlier ruling'}`];
       case 'question': return ['ask', `asked a question${on}${where}`];
       case 'ask': return ['ask', `asked for something${on}${where}`];
-      default: return ['other', `left a note${on}${where}`];
+      default: return isChoice(p) ? ['pick', versionChosen(p) ? `chose ${say.version(versionChosen(p))} for the next cut` : 'chose which version of a part goes in the next cut'] : ['other', `left a note${on}${where}${say.placed(p.origin)}`];
     }
   }
   const wordsOf = (p) => (p.words ? (p.words.kind === 'verbatim' ? saying(p.words.text) : ` In short: ${quoted(p.words.text)}`) : '');
@@ -131,10 +151,16 @@ export function createNews({ store, graph, carries, log = () => {} }) {
     const mine = (id) => !near || !id || id === FILM || near.has(id);
     let fresh = 0;
     const add = (group, ref, event, text, { from = event, about = [] } = {}) => { const known = heard(event); if (!known) fresh++; items.push({ group, ref, event, from, also: [], about: about.filter((x) => typeof x === 'string'), known, text }); };
+    // What of theirs from before it goes against (pulls.mjs), or ''. The rules are read once, and only where there is a note.
+    let rules = null;
+    const pulled = (t) => pullsOf(store).against(project, t.id, { reader, rulings: rules ??= graph.rulingsFor(project, null).list, plain, quoted, log }).map((x) => ` ${x.line}`).join('');
     const placed = (id) => (id ? `in ${say.part(id)}` : 'anywhere in the film');
     const shots = { kept: [], gone: [] }; // the kept shots to tell, and those let go
+    let toTry = TO_TRY;
     const rulesTold = new Map(); // a rule's words: the event that wrote them
     let openAsks = null;
+    let plan = null; // the line that tells of the plan
+    let ways = null; // what they did to the ways to tell the film
 
     let read = upto;
     let last = after;
@@ -162,7 +188,9 @@ export function createNews({ store, graph, carries, log = () => {} }) {
           }
           const [group, what] = ruling(t, say);
           if (!mine(t.scene) || (short && !['rule', 'no'].includes(group))) break;
-          add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}`, { about: [versionPicked(t.pick), ...(t.rejected ?? []).map(versionPicked), t.decision] });
+          const onCut = group === 'other' && t.kind === 'note' && !!t.words && say.placed(t.origin) !== '';
+          add(group, t.id, e.id, `${t.id}, ${at} ${what}.${wordsOf(t)}${here ? pulled(t) : ''}${isChoice(t) ? TO_NEXT : onCut ? toTry : ''}`, { about: [versionPicked(t.pick), ...(t.rejected ?? []).map(versionPicked), t.decision] });
+          if (onCut) toTry = '';
           if (t.words) rulesTold.set(plain(t.words.text).toLowerCase(), e.id);
           break;
         }
@@ -192,7 +220,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
             // A shot kept never fills the look: however many there are, what comes after them is read.
             if (kept) {
               const known = heard(e.id);
-              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], about: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}.${text}` };
+              const one = { group: 'keep', ref: c.id, event: e.id, from: e.id, also: [], about: [], known, text: gone ? `${c.id}, ${at} let go of a kept shot: ${span}.` : `${c.id}, ${at} keeps a shot: ${span}, whole, ${placed(d.scene)}${say.liked(d)}.${text}` };
               items.push(one);
               if (!known) (gone ? shots.gone : shots.kept).push({ one, time: e.time, scene: d.scene ?? null });
             } else add('keep', c.id, e.id, gone ? `${c.id}, ${at} unlocked ${say.part(d.scene)}.` : `${c.id}, ${at} locked ${say.part(d.scene)}, as it stands in ${say.version(d.version)}.${text}`, { about: gone ? [] : [d.version] });
@@ -297,6 +325,19 @@ export function createNews({ store, graph, carries, log = () => {} }) {
         case 'project_premise':
           if (here && !short && reader.seen(project, cls) && p.premise) add('other', project, e.id, `${clock(e.time)}: the owner set what the film is about.${saying(p.premise)}`);
           break;
+        case 'story_plan':
+          if (!here || short || !reader.seen(project, cls)) break;
+          // Written a line at a time on the Film page: told once, as it stands now.
+          if (plan) { items.splice(items.indexOf(plan), 1); if (!plan.known) fresh--; }
+          plan = null;
+          if (!p.premise && !p.parts?.length && !p.songs?.length) break;
+          add('other', project, e.id, `${clock(e.time)}: the owner confirmed the story and songs plan: cut0://story-plan/${project}.${p.premise ? saying(p.premise) : ''}`);
+          plan = items.at(-1);
+          break;
+        case 'story_way':
+          // Each thing they did to a way of telling the film (stories.mjs), as one line. What they take back again was never heard.
+          if (here && !short) for (const x of ways ??= storyNews(store, project, { reader, quoted, after, upto, knew })) if (x.event === e.id) add('ask', x.ref, e.id, `${x.ref}, ${at} ${x.text}`);
+          break;
         case 'scene':
           if (here && !short) { counts.parts++; counts.partsAt = e; counts.partsFrom ??= e.id; }
           break;
@@ -337,7 +378,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
       if (!t || t.relayed_by === lane || !['standing', 'open'].includes(t.status) || !mine(t.scene)) return;
       const [group, what] = ruling(t, say);
       if (short && !['rule', 'no'].includes(group)) return;
-      add('reported', t.id, r.event, `${t.id}, ${clock(t.time)}: the agent ${plain(t.relayed_by ?? 'of another chat')} reports that the owner ${what}. Its report${t.words ? ` reads ${quoted(t.words.text)}` : ' gives no words'}; the owner has not confirmed it on the board.`);
+      add('reported', t.id, r.event, `${t.id}, ${clock(t.time)}: the agent ${plain(t.relayed_by ?? 'of another chat')} reports that the owner ${what}. Its report${t.words ? ` reads ${quoted(t.words.text)}` : ' gives no words'}; the owner has not confirmed it on the board.${pulled(t)}`);
     };
     for (const r of some(q.reported.all(project, after, read, MOST_REPORTS + 1))) apart(r.event, 'report', lane, () => reported(r));
     if (!short) {
@@ -355,7 +396,7 @@ export function createNews({ store, graph, carries, log = () => {} }) {
   // An open ask of the owner's, with how it is answered.
   function asking(a, say, head) {
     const s = a.shot_back;
-    const where = a.scene && a.scene !== FILM ? ` about ${say.part(a.scene)}` : a.branch && !s ? ` about ${say.version(a.branch)}` : '';
+    const where = a.scene && a.scene !== FILM ? ` about ${say.part(a.scene)}` : a.branch && !s ? ` about ${say.version(a.branch)}` : say.told(a);
     if (!s) return `${head} asks${where}: ${quoted(a.text)}${a.means ? ` ${a.means}` : ''} An answer names it: answers_asks ["${a.id}"] in propose or board_post.`;
     const own = PUT_BACK.test(a.text) ? '' : saying(a.text);
     if (!s.clip) return `${head} asks for a shot back, of a clip they hold back from agents now.${own}`;

@@ -8,18 +8,23 @@
 // What is new is tried by itself. Where this test cannot make or ask for something, it fails and says what
 // to add: how it is made (MADE, ACTS), or by name and with the reason why it holds nothing (OPEN_*).
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { everyRead, given } from './every-read.mjs';
 import { bearer, board, boardGet, ownerPost, request, startTestDaemon, tool, ROOT } from './helpers.mjs';
+import { cutOf, faceAt, facesFilm, fourCuts } from './faces-longer.mjs';
 import { makePrivateFilm } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { SCOPES } from '../src/door.mjs';
+import { suggestionsIn } from '../src/learned.mjs';
 import { PRECEDENT_KINDS } from '../src/graph/schema.mjs';
 import { keepHeard } from '../src/claude-code/heard.mjs';
 import { TOOLS } from '../src/mcp.mjs';
-import { DAEMON, extractorActor } from '../src/store.mjs';
+import { DAEMON, agentActor, extractorActor } from '../src/store.mjs';
+import { happenings } from '../src/stories.mjs';
 import { AGENT_KINDS, DAEMON_KINDS, EXTRACTOR_KINDS, OWNER_KINDS, RELAYED_KINDS } from '../src/store-schema.mjs';
 
 const WORD = /quokka[a-z]+/gi;
@@ -67,9 +72,11 @@ const NO_WORDS = new Set([
   // A song starts at a time; a step is done at a place on the screen, in words.
   'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
+  ...['scope', 'words_kind', 'topics', 't', 'lets_go'].map((k) => `relay.verdicts[].${k}`),
+  'keep',
 ]);
 // The words a person gives with another act of the relay tool: each is an act of its own and takes no mark.
-const OTHER_ACTS = /^relay\.(practice|identity|outlet|placement|override|arc|series|reference)\./;
+const OTHER_ACTS = /^relay\.(story|practice|identity|outlet|placement|override|arc|series|reference)\./;
 const lastOf = (at) => at.replace(/\[\]$/, '').split('.').at(-1).replace(/\[\]$/, '');
 const holdsWords = (at, text) => !NO_WORDS.has(lastOf(text)) && !NO_WORDS.has(text) && !NO_WORDS.has(`${at}.${text}`) && !OTHER_ACTS.test(`${at}.${text}`);
 // Fields that take one word, and a list of them.
@@ -116,6 +123,7 @@ const MADE = {
   'propose.threads[]': (f) => ({ action: 'add', kind: 'song', spans: [{ scene: f.opening }] }),
   'propose.prior_routes[]': () => ({ action: 'add', pieces: [{}] }),
   'propose.claims[]': (f) => ({ subject: { scene: f.opening }, predicate: 'mood', confidence: 0.5 }),
+  'propose.story_plan': async (f) => ({ project: await f.partsFilm(), parts: [{}], songs: [{}], wrap: (x) => ({ story_plan: x }) }),
   'film_parts.parts[]': async (f) => ({ project: await f.partsFilm(), current: null }),
   'film_parts.parts[].versions[]': async (f) => ({ project: await f.partsFilm(), state: 'not built', planned_s: 4, ...held, verdict: { status: 'keep' }, export: {}, wrap: (x) => ({ parts: [{ name: 'Two', current: null, versions: [x] }] }) }),
   'film_parts.patch[upsert_part]': async (f) => ({ project: await f.partsFilm(), op: 'upsert_part', current: null }),
@@ -124,6 +132,7 @@ const MADE = {
   'film_parts.prior_routes[]': async (f) => ({ project: await f.partsFilm(), pieces: [{}], wrap: (x) => ({ parts: [{ name: 'Five', current: null }], prior_routes: [x] }) }),
   relay: (f) => ({ about: f.range(f.b, 0, 1), wrap: (x) => x }),
   'relay.precedent': () => ({ kind: 'rejection', scope: 'kind', rejected: [{ option: 'that one' }], words_kind: 'verbatim', source: [{ file: 'notes.md' }], wrap: (x) => ({ precedent: x }) }),
+  'relay.verdicts[]': () => ({ verdict: 'no', scope: 'kind', words_kind: 'verbatim', source: [{ file: 'notes.md' }], wrap: (x) => ({ verdicts: [x] }) }),
   'propose_many.items[]': (f) => [{ asset: f.b, in: 0, out: 1, predicate: 'mood', confidence: 0.5, only: /^(value|how)$/ }, { asset: f.b, from_s: 0, to_s: 2, confidence: 0.5, only: /^(kind|label|note)$/ }],
 };
 // Marks of a tool that nothing can be made with here, by name and with the reason.
@@ -152,6 +161,7 @@ const ACTS = {
   hold_decline: [[async (f) => ({ branch: await f.waiting() }), ['text']]],
   version: [[(f) => ({ scene: f.opening }), ['label', 'direction', 'held', 'row']]],
   project_premise: [[() => ({}), ['premise']]],
+  story_plan: [[() => ({ parts: [{}], songs: [{}] }), ['premise', 'parts[].name', 'parts[].role', 'parts[].feel', 'songs[].title', 'songs[].part', 'songs[].role', 'songs[].feel']]],
   setup: [[(f) => ({ range: f.range(f.a, 0, 1) }), ['promise']]],
   payoff: [[async (f) => ({ range: f.range(f.b, 0, 1), setup: await f.promise() }), ['text']]],
   range_fact: [[(f) => ({ asset: f.a, from_s: 0, to_s: 1 }), ['kind', 'label', 'value', 'raw', 'note', 'analyzer', 'analyzer_version']]],
@@ -192,7 +202,7 @@ const OPEN_ACTS = {
   hold: 'a clip that is held is told to nobody (held, below)', release: 'the same',
   role_merge: 'the name of a role of agents, which they give themselves', join_people: 'names nobody: two numbers are one person', part_person: 'the same',
   connector: 'a switch', heard: 'names a record by its id', passkey: 'a key of the person, in no words', disconnect: 'the name of a chat',
-  listen_go: 'a yes to a listen, in no words', run_go: 'a yes to a run, in no words', run_decline: 'the same', run_pick: 'the same', run_again: 'the same', allow: 'lets a run go on past a no, in no words', film: 'names Final Cut projects by their ids',
+  listen_go: 'a yes to a listen, in no words', run_go: 'a yes to a run, in no words', run_decline: 'the same', run_pick: 'the same', run_again: 'the same', allow: 'lets a run go on past a no, in no words', film: 'names Final Cut projects by their ids', face_precision: 'local-only class N eye-check counts, never shared',
 };
 
 // Kinds of events that never hold anything private, and columns of tables that say so of something else.
@@ -204,7 +214,7 @@ const OPEN_KINDS = {
   ...Object.fromEntries(['run', 'asset', 'asset-media', 'asset-hash', 'chain', 'export_download', 'version_result'].map((k) => [k, 'what cut0 writes of its own work'])),
   ...Object.fromEntries(['person_link', 'listen_decision'].map((k) => [k, 'always private, in no words'])),
 };
-const OPEN_TABLES = { 'kept_private.class': 'what a log of an older cut0 holds in the open (kept-private.test.mjs)' };
+const OPEN_TABLES = { 'kept_private.class': 'what a log of an older cut0 holds in the open (kept-private.test.mjs)', 'search.class': 'the words of the open records alone: the private ones are in search_private (private-order.test.mjs)' };
 // What an agent of the film is told where it asks for it, shared or not: the words of the person are said of
 // the film and stay (clips-out.mjs), and what he typed in a chat has a list of its own (heard.mjs).
 const ASKED_FOR = { quokkaoutclipwords: /"type":"owner_words"/, quokkaheard: /cut0:\/\/heard\/film/ };
@@ -251,7 +261,7 @@ function routesOf(under) {
   return [...out];
 }
 
-test('nothing kept private is in anything another agent gets', { timeout: 600000 }, async () => {
+test('nothing kept private is in anything another agent gets', { timeout: 1500000 }, async () => {
   const dir = tempDir('private-everywhere'), scripts = path.join(dir, 'scripts');
   fs.mkdirSync(scripts);
   const d = await startTestDaemon('private-everywhere', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'none'), agent: { command: [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs'), scripts], limits: { ask: 20, plan: 20, agent: 20 } } });
@@ -278,8 +288,9 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     let n = 0;
     f.part = async () => { const name = `Part ${++n}`; await f.own('scene', { action: 'add', name }); return sceneNamed(name); };
     f.middle = await f.part();
-    f.version = async (scene = f.middle, more = {}) => (await add({ branches: [{ scene, label: `Cut ${++n}`, rationale: 'it is calm', ranges: [f.range(f.b, 0, 1)], ...more }] })).branches[0];
-    f.unexplained = (more = {}) => f.version(f.middle, { rationale: '<why this version: what it is for>', ...more });
+    f.version = async (scene = f.middle, more = {}) => (await add({ branches: [{ scene, label: `Cut ${++n}`, rationale: `it is calm for the ${n}. time`, ranges: [f.range(f.b, 0, 1)], ...more }] })).branches[0];
+    // One from before a version had to say why.
+    f.unexplained = (more = {}) => store.addBranch(agentActor('writer'), 'film', { scene: f.middle, label: `Cut ${++n}`, rationale: '<why this version: what it is for>', ranges: [f.range(f.b, 0, 1)], ...more }).id;
     // A film of its own with a Final Cut project in it, whose parts an agent says; and a part that plays it.
     f.projects = [];
     f.partsFilm = async () => {
@@ -317,7 +328,10 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
       const probe = extractorActor('probe', 'ffprobe', 'test');
       store.recordAsset(probe, 'film', { id: asset, path: path.join(folder, `${w('file').split(' ')[0]}.mov`), type: 'video', probe: { duration: 4, rate: '30', width: 320, height: 180, sound: true } });
       const run = store.startRun(probe, 'film', { asset });
-      store.observe(run, [{ name: 'speech.text', about: { asset, in: '1', out: '2' }, value: { text: w('speech') }, text: w('speech') }, { name: 'vision.frames', value: { frames: [{ t: 1, people: 1, faces: 0, labels: [[w('seen').split(' ')[0], 0.9]] }] } }]);
+      // Said twice, so that it is a sentence with two takes, each with how clear it is.
+      const twice = [0, 2].map((at) => ({ name: 'speech.text', about: { asset, in: String(at), out: String(at + 1) }, value: { text: `${w('speech')} by the boat`, times: 'sound', speaker: 'speaker-1', clear: { over_db: 12, alike: 1, full_ms: 0 }, words: `${w('speech')} by the boat`.split(' ').map((x, i) => [at + i / 10, at + i / 10 + 0.09, x]) }, text: w('speech') }));
+      store.observe(run, [...twice, { name: 'speech.voice', value: { stretches: [[0, 0.7], [2, 2.7]], by: w('voice') }, class: 'P' }, { name: 'speech.also', value: { lines: [[0, 1, w('also')]], perhaps: [[0, 1, `Stop filming ${w('perhaps')}.`]] }, class: 'P' }, { name: 'vision.frames', value: { frames: [{ t: 1, people: 1, faces: 0, labels: [[w('seen').split(' ')[0], 0.9]] }] } },
+        { name: 'vlm.shot', about: { asset, in: '0.5', out: '3' }, value: { pass: 'moment', from_s: 0.5, to_s: 3, at_s: 2, action: w('moment'), shot_description: w('moment') } }]);
       await f.own('asset_label', { asset, label: w('label') });
       await f.own('tag', { asset, tag: w('tag').split(' ')[0] });
       await f.own('range_fact', { asset, from_s: 0, to_s: 1, kind: 'mood', label: w('fact'), note: w('factnote') });
@@ -329,6 +343,33 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     f.more = Object.values(gone);
     // What the person typed in a followed chat: at one address, for the agents of no other film and of no run.
     keepHeard(store.db, { key: 'made-up:2', project: 'film', session: 'made-up', time: new Date().toISOString(), text: 'quokkaheard said softly' });
+    // What they asked for again and again over the cuts of a film, in private, some of it in a part whose name they keep to themselves; the
+    // rule they made of it in the chat, and what they said against it since (learned.mjs).
+    {
+      const film = facesFilm(null, { store, project: 'learnt', root: path.join(dir, 'learnt') }), say = (x) => { planted.set(`quokkalearnt${x}`, { at: `what they ask for again: ${x}` }); return `, quokkalearnt${x}`; };
+      f.projects.push('learnt');
+      await f.own('scene', { project: 'learnt', action: 'add', name: 'Quokkalearntpart', ...P });
+      const relay = async (v) => (await f.made('relay', { project: 'learnt', verdicts: [v] }, all)).items[0];
+      await fourCuts(film, async (v) => (await relay({ ...v, ...P })).id, { names: { Lake: 'Quokkalearntpart' }, words: (i) => say(['one', 'two', 'three', 'four', 'five'][i]) });
+      await share('learnt', true);
+      // A yes says nothing else, so no word can be put in it.
+      f.learnt = await relay({ verdict: 'rule', suggestion: 'long:here:more:face', text: 'yes' });
+      film.send('v5', Object.fromEntries(Object.entries(cutOf(5, { faces: 4 })).map(([part, x]) => [part === 'Lake' ? 'Quokkalearntpart' : part, x])));
+      for (const [i, x] of ['against', 'again'].entries()) await relay({ verdict: 'note', text: `too long${say(x)}`, t: faceAt(i, 4), version: 'v5', ...P });
+      await share('learnt', false);
+      // And one that is about that very part, which they took in cut0: what cut0 worded for them names it.
+      const one = facesFilm(null, { store, project: 'learntin', root: path.join(dir, 'learntin') });
+      f.projects.push('learntin');
+      await f.own('scene', { project: 'learntin', action: 'add', name: 'Quokkalearnthere two', ...P });
+      const said = [['too short', null], ['longer please', 'too long'], ['hold this longer', 'shorter please'], ['a bit longer here', 'this drags'], ['longer', 'cut this shorter'], ['stay on this longer', 'far too long']];
+      for (const [i, [more, less]] of said.entries()) {
+        const k = i + 1;
+        one.send(`v${k}`, Object.fromEntries(Object.entries(cutOf(k)).map(([part, x]) => [part === 'Car' ? 'Quokkalearnthere two' : part, x])));
+        const verdicts = [{ text: more, verdict: 'note', t: [7.5, 10.5, 12.5][k % 3], version: `v${k}` }, ...(less ? [{ text: less, verdict: 'note', t: [0.5, 14.5, 19][k % 3], version: `v${k}` }] : [])];
+        await f.made('relay', { project: 'learntin', verdicts }, all);
+      }
+      await f.own('rule', { project: 'learntin', suggestion: suggestionsIn(store, 'learntin').find((x) => x.way.sign?.key.startsWith('in ')).id, level: 'work' });
+    }
     took('clips');
 
     // ---------- an agent and the person plant a word in every text beside a private mark ----------
@@ -426,6 +467,22 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     await says('check_proposals', { measure: 'shot.length', min: 1, precedent: rules[0], quote: texts[0], said: 'in the chat' });
     await says('lifts', { precedent: rules[1], level: 'person', works: ['other'] });
     await says('conflicts', { between: [rules[0], rules[2]] });
+    // So is a story it writes with one of them in it, what they make of that story and say at it, and what it wrote of the footage.
+    const home = happenings(store, 'film').find((h) => h.clips.some((c) => c.asset === f.a));
+    // What anybody may read of it stands under that: who is in it, by how they look.
+    store.addHappeningAct(agentActor('writer'), 'film', { act: 'person', key: 'p1', looks: 'the one with the long oar' });
+    store.addHappeningAct(agentActor('writer'), 'film', { act: 'look', happening: home.id, clips: [f.a], title: 'P1 looks up', what: 'P1 looks up from the oar.', who: ['p1'] });
+    store.addHappeningAct(agentActor('writer'), 'film', plant({ act: 'look', happening: home.id, clips: [f.a], feels: texts[0], who: ['p1'] }, 'a look', ['title', 'what', 'good_for']));
+    const told_ = plant({ action: 'offer', batch: 0, costs: texts[0], moments: [{ happening: home.id, feel: 0.2 }], against: [{ happenings: [home.id] }] }, 'a story', ['name', 'does', 'moments[].job', 'moments[].why', 'against[].why']);
+    const way = store.storyWay(agentActor('writer'), 'film', null, told_).ref;
+    const theirs = (await f.own('story_change', { story: way, change: plant({ do: 'set', happening: home.id }, 'a change to a story', ['why']) })).stories[0].id;
+    await f.own('story_change', { story: theirs, change: plant({ do: 'name' }, 'a change to a story', ['text']) });
+    await f.own('story_choose', { story: theirs });
+    store.storyWay(agentActor('writer'), 'film', theirs, plant({ action: 'answer' }, 'an answer on a story', ['text']));
+    // Who somebody is, which only they know: it is in no line and no story, also not where their own words in one had the name.
+    const { name: who } = plant({ person: 'p1' }, 'who somebody is', ['name']); await f.own('happening_who', { person: 'p1', name: who });
+    const open_ = store.storyWay(agentActor('writer'), 'film', null, { action: 'offer', batch: 0, name: 'Looking up', does: 'We wait for P1.', costs: 'The end is short.', moments: [{ happening: home.id, job: 'It is', feel: 0.1, why: 'P1 looks up, and nobody speaks.' }] }).ref;
+    await f.own('story_change', { story: open_, change: { do: 'set', happening: home.id, why: `${who} looks up at last` } });
     await share('film', false);
     for (const op of [...Object.keys(ACTS), ...Object.keys(OPEN_ACTS)]) if (!acts.includes(op)) missing.push(`there is no act ${op} any more`);
     took('person');
@@ -508,8 +565,13 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
       if (broken.length) wrong[`${who}: broken reads`] = broken;
       told(who, 'nothing shared', answers, who === 'a chat connected to another film' ? undefined : reason);
     }
+    // `cut0 kit` reads the records by itself, for an agent too: the page a film begins with and that of its footage.
+    const kit = async (words) => { const [name, ...more] = words; const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, 'bin', 'cut0.mjs'), 'kit', name, path.join(dir, 'media'), '--project', 'film', '--data', path.join(dir, 'data'), '--keys', path.join(dir, 'keys'), ...more], { env: { ...process.env, CUT0_CHOOSER: '0' } }); return [`cut0 kit ${words.join(' ')}`, stdout]; };
+    const pages = async () => { const out = new Map(); for (const words of [['begin'], ['begin', '--json'], ['footage'], ['footage', '--json']]) { const [asked, text] = await kit(words); assert.match(text, /clip30/, asked); out.set(asked, text); } return out; };
+    told('cut0 kit', 'nothing shared', await pages(), reason);
     took(`${uris.length + asks.length} reads, three times`);
     for (const p of ['film', ...f.projects]) await share(p, true);
+    assert.ok(told('cut0 kit', 'all shared', await pages(), (w) => reason(w) || !planted.get(w)?.never).has('quokkaspeech'), 'what is said is on the page once it is shared');
     let after;
     for (const who of ['an agent of this film', 'a chat connected to another film']) {
       const { answers } = await given(d, readers[who], uris, asks);
@@ -550,5 +612,23 @@ test('nothing kept private is in anything another agent gets', { timeout: 600000
     told('an agent', 'as it writes, and in the files', answers, reason);
     took(`${answers.size} askings`);
     assert.deepEqual(wrong, {});
+  } finally { await d.stop(); }
+});
+
+// What `cut0 kit` keeps beside a cut of what is as it was in the one before, and what the address of its problems tells of it (as-before-told.mjs).
+test('of what is new in a cut since the one before, an agent is told no private name, no word of a list and no shot of what is held back', { timeout: 300000 }, async () => {
+  const dir = tempDir('private-as-before'); const d = await startTestDaemon('private-as-before', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'none') });
+  try {
+    const f = await makePrivateFilm(d, dir, { faces: true, cuts: true }); const kept = path.join(dir, 'film-lists', 'film', 'sent', 'harbour-v2', 'AS-BEFORE.json'); const was = JSON.parse(fs.readFileSync(kept, 'utf8')); assert.ok(was.new.length + was.changed.length > 1 && was.wrong.length === 1, JSON.stringify(was)); assert.ok(!/quokka|clip30|clip25/i.test(JSON.stringify(was)), 'the file itself names no part and no clip');
+    // Another program may have written more into it: it goes nowhere.
+    const more = (x) => ({ ...x, says: 'quokkasays', how: ['quokkahow'], file: 'quokkafile.mp4', shot: 'quokkashot', note: 'quokkanote' }); fs.writeFileSync(kept, JSON.stringify({ ...was, line: 'quokkaline', ...Object.fromEntries(['new', 'changed', 'gone', 'sound', 'wrong'].map((k) => [k, was[k].map(more)])) }));
+    const token = (lane) => d.store.mintToken(DAEMON, { lane, scopes: ['read'], classes: ['D', 'P'], budget: { calls_per_minute: 1000 } }).token; const read = async () => { const r = await tool(d, mine, 'read', { uri: 'cut0://problems/film/harbour-v2' }); assert.equal(r.status, 200, r.text); return r; }; const mine = token('inside');
+    const open = await read(); assert.equal(open.json.as_before.against, 'harbour-v1'); assert.ok(open.json.problems.some((p) => p.source === 'as before'), open.text); assert.deepEqual([...wordsOf(open.text)], []); const told = (r) => [...r.json.as_before.new, ...r.json.as_before.changed]; const n = was.new.length + was.changed.length; assert.equal(told(open).length, n);
+    // By its name it is a version at every address that asks for one (version-named.mjs), and tells no more there.
+    const named = ['presence/film/harbour-v2', 'shots/film/harbour-v2', 'compare/film/harbour-v1/harbour-v2', 'faces/film?version=harbour-v2', 'explain/film/harbour-v2', 'edit-table/film/harbour-v2', 'continuity/film?version=harbour-v2', 'taste/film/harbour-v2', 'critic/film/harbour-v2', 'export-checks/film?version=harbour-v2', 'ledger/film?version=harbour-v2', 'resolve/film/harbour-v2?t=1', 'references/film?version=harbour-v2'];
+    const byName = async (who, hidden = null) => { for (const at of named) { const r = await tool(d, who, 'read', { uri: `cut0://${at}` }); assert.equal(r.status, 200, `${at}: ${r.text.slice(0, 400)}`); assert.ok(!hidden || !r.text.includes(hidden), `${at} names what is held back`); assert.deepEqual([...wordsOf(r.text)], [], `${at}: ${r.text.slice(0, 400)}`); } }; await byName(mine);
+    // A clip that is held back: how many there are is still told, and nothing of which or when.
+    const mineOf = (id) => [...was.new, ...was.changed].filter((s) => s.asset === id).length; const held = mineOf(f.a) ? f.a : f.b; await ownerPost(d, 'hold', { asset: held, hold: true }); const closed = await read(); assert.equal(told(closed).length, n - mineOf(held)); assert.deepEqual([...wordsOf(closed.text)], []); await byName(mine, held);
+    const other = await tool(d, d.store.mintToken(DAEMON, { lane: 'far', scopes: ['read'], classes: ['D'], budget: { calls_per_minute: 1000 } }).token, 'read', { uri: 'cut0://problems/film/harbour-v2' }); assert.deepEqual([...wordsOf(other.text)], []);
   } finally { await d.stop(); }
 });

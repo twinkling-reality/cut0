@@ -1,19 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { openStore, OWNER, DAEMON, extractorActor } from '../src/store.mjs';
 import { projectCoverage } from '../src/coverage.mjs';
 import { projectCopies } from '../src/copies.mjs';
 import { rankMoments, filmUsesByAsset } from '../src/moments.mjs';
-import { projectLedger, recordMomentClaim } from '../src/ledger.mjs';
 import { moments as segmentMoments } from '../src/ingest.mjs';
 import { createDoor } from '../src/door.mjs';
-import { startTestDaemon, boardGet, ownerPost, mint, tool } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, mint, tool, tmpDir } from './helpers.mjs';
 
 function makeStore() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-p3-1to4-'));
+  const dir = tmpDir('p3-1to4');
   const store = openStore(path.join(dir, 'cut0.db'));
   return { store, dir };
 }
@@ -83,6 +81,33 @@ test('coverage reports all layers broken down by source as the files say, and se
     const byPrefix = projectCoverage(store, 'reel', { prefix: 'zqx' });
     assert.equal(byPrefix.filtered_videos, 1);
     assert.equal(byPrefix.fully_labelled_videos, 1);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a clip that was listened to and has no words is not waited for', () => {
+  const { store, dir } = makeStore();
+  try {
+    store.createProject(DAEMON, { id: 'reel', title: 'Reel' });
+    const probe = extractorActor('probe', 'ffprobe', 'test'); const ids = {};
+    ['talk', 'wind', 'mumble', 'mute', 'later'].forEach((name, i) => {
+      ids[name] = `a000000000000001${i}`;
+      store.recordAsset(probe, 'reel', { id: ids[name], path: `/media/${name}.mov`, type: 'video', probe: { duration: 10, width: 1920, height: 1080, fps: 24, rate: '24', audio: name === 'mute' ? null : 'aac', codec: 'h264' } });
+    });
+    const heard = (name, spans) => store.observe(store.startRun(extractorActor('sound', 'SoundAnalysis', '6'), 'reel', { asset: ids[name] }), [
+      { name: 'sound.windows', about: { asset: ids[name] }, value: { windows: [] } }, { name: 'sound.speech', about: { asset: ids[name] }, value: { spans, seconds: spans.length } }]);
+    const words = (name) => store.startRun(extractorActor('speech', 'SpeechTranscriber', '6'), 'reel', { asset: ids[name] });
+    const read = () => { const c = projectCoverage(store, 'reel'); return { ...c.layers.speech, left: c.missing_by_layer.speech, line: c.line.replace(/^.*?\)\. /, '') }; };
+    assert.deepEqual(read(), { covered: 1, nothing_found: 1, total: 5, missing: 4, pct: 20, left: ['talk', 'wind', 'mumble', 'later'].map((n) => ids[n]), line: 'Listened to 1 of 5 videos for spoken words: 0 have words and 1 has none. Not to the rest yet.' });
+    heard('talk', [[1, 2]]); heard('wind', []); heard('mumble', [[3, 4]]); heard('later', [[5, 6]]);
+    // Speech was heard in three of them, which nobody has written down yet.
+    assert.deepEqual([read().covered, read().left], [2, ['talk', 'mumble', 'later'].map((n) => ids[n])]);
+    store.observe(words('talk'), [{ name: 'speech.text', about: { asset: ids.talk, in: '1', out: '2' }, value: { text: 'over here' }, class: 'P' }]); words('mumble');
+    assert.deepEqual([read().covered, read().nothing_found, read().left], [4, 3, [ids.later]]);
+    store.observe(words('later'), [{ name: 'speech.text', about: { asset: ids.later, in: '5', out: '6' }, value: { text: 'now this' }, class: 'P' }]);
+    assert.deepEqual(read(), { covered: 5, nothing_found: 3, total: 5, missing: 0, pct: 100, left: [], line: 'Listened to every video for spoken words: 2 have words and 3 have none.' });
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -188,9 +213,9 @@ test('copies link best resolution, propagate film uses, and ledger tracks unused
       project: 'reel',
       branches: [
         { scene: sc1Id, label: 'Intro v1', rationale: 'hd copy', ranges: [{ asset: hdId, in: 2, out: 6 }] },
-        { scene: sc1Id, label: 'Intro alt', rationale: 'alt', ranges: [{ asset: otherId, in: 0, out: 2 }] },
+        { scene: sc1Id, label: 'Intro alt', rationale: 'alt, for the light', ranges: [{ asset: otherId, in: 0, out: 2 }] },
         { scene: sc2Id, label: 'Ending v1', rationale: 'sd copy', ranges: [{ asset: sdId, in: 3, out: 6 }] },
-        { scene: sc2Id, label: 'Ending alt', rationale: 'alt', ranges: [{ asset: otherId, in: 6, out: 8 }] },
+        { scene: sc2Id, label: 'Ending alt', rationale: 'alt, for the light', ranges: [{ asset: otherId, in: 6, out: 8 }] },
       ],
     });
     assert.equal(br.status, 201, br.text);
@@ -214,14 +239,15 @@ test('copies link best resolution, propagate film uses, and ledger tracks unused
     assert.equal(verLed.version_uses.length, 1);
     assert.equal(verLed.version_uses[0].asset, hdId);
 
-    const cl1 = recordMomentClaim(store, OWNER, 'reel', { scene: sc2Id, asset: otherId, in_s: 1, out_s: 5, note: 'closing reserved' });
-    const clConflict = recordMomentClaim(store, OWNER, 'reel', { scene: sc2Id, asset: sdId, in_s: 2, out_s: 5, note: 'Reserved for Ending' });
+    const claim = (asset, from_s, to_s, note) => store.addRangeFact(OWNER, 'reel', { asset, from_s, to_s, kind: 'moment_claim', label: sc2Id, value: { action: 'claim', scene: sc2Id, part: sc2Id, reason: note }, source: 'owner', note });
+    const cl1 = claim(otherId, 1, 5, 'closing reserved');
+    const clConflict = claim(sdId, 2, 5, 'Reserved for Ending');
     const led2 = (await boardGet(d, '/api/board/ledger?project=reel&view=all&min_score=4')).json;
     assert.equal(led2.claims.length, 2);
     assert.ok(!led2.unused_moments.some((m) => m.asset === otherId), 'claimed moment excluded from unused');
     assert.ok(led2.claim_conflicts.some((c) => c.claim_id === clConflict.id && c.used_by_scene === sc1Id), 'conflict caught across linked copies');
 
-    recordMomentClaim(store, OWNER, 'reel', { action: 'release', claim_id: cl1.id });
+    store.addRangeFact(OWNER, 'reel', { asset: otherId, from_s: 1, to_s: 5, kind: 'moment_claim', label: sc2Id, value: { action: 'release', scene: sc2Id }, source: 'owner', supersedes: cl1.id, note: 'released' });
     const led3 = (await boardGet(d, '/api/board/ledger?project=reel&view=all&min_score=4')).json;
     assert.ok(led3.unused_moments.some((m) => m.asset === otherId));
 

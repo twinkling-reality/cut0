@@ -85,8 +85,9 @@ function seenOf(s, lasts, frame) {
 // those of a clip cut0 has, as shownBy gives them. lead and trail: how long before its picture the file
 // says its sound comes in, and how long after it goes on. sound: where the file says it is cut, on the clip,
 // each null where it says nothing of it: the sound may then run on under the cut of the picture. fadeIn and
-// fadeOut: the seconds it takes to come up and to go down there.
-const soundOf = (s) => ({ in: s.sound_in ?? null, out: s.sound_out ?? null, fadeIn: s.sound_fade_in ?? 0, fadeOut: s.sound_fade_out ?? 0 });
+// fadeOut: the seconds it takes to come up and to go down there. off: it is not heard at all. A list that says how loud
+// its pictures are tells it of each (own_sound, edit-rows.mjs); it is no part of what makes two cuts the same.
+const soundOf = (s) => (s.sound_in === undefined && s.sound_out === undefined && s.own_sound ? (s.own_sound === 'off' ? { off: true } : { in: s.own_sound.in, out: s.own_sound.out, fadeIn: s.own_sound.fade_in ?? 0, fadeOut: s.own_sound.fade_out ?? 0 }) : { in: s.sound_in ?? null, out: s.sound_out ?? null, fadeIn: s.sound_fade_in ?? 0, fadeOut: s.sound_fade_out ?? 0 });
 function laid(shots, fps, from) {
   const known = fps !== null || shots.every(timed);
   let t = from;

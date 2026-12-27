@@ -1,13 +1,14 @@
 // Presence read: seconds on screen per person, place, and object for the film, each part, each
 // version, and unused footage. Built strictly from local observations (opt-in vision.faces clusters
 // joined with owner-assigned person_names, vision.frames / vision.labels, meta.place for the owner,
-// and active range_facts). Strictly enforces holds, Class P / Class N, token class caps, scene
+// what somebody wrote who looked, and active range_facts). Strictly enforces holds, Class P / Class N, token class caps, scene
 // scope, and bound-token isolation. Zero hardcoded people, places, or objects.
 //
 //   GET /api/board/presence?project=<id>[&version=<ref>][&scene=<id>]
 //   read("cut0://presence/<project>[/<version>]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { overlaps, underHold } from './holds.mjs';
+import { readHappenings } from './happenings.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { createProjectContext, filmForReader, filmParts, resolveRef } from './compare.mjs';
 import { sampleOf } from './faces.mjs';
@@ -16,9 +17,10 @@ import { clipsToRead, howMany, namesFor, openNames, peopleOf, shownFace, toReadS
 import { readerKey } from './reader-key.mjs';
 import { FILM } from './scenes.mjs';
 import { SUBJECT_LABELS, cleanLabel, labelKey } from './footage/common.mjs';
-import { changeLines, changesOf, filmLines, standsOut } from './presence-words.mjs';
+import { changeLines, changesOf, filmLines, leastSeen, standsOut } from './presence-words.mjs';
 import { seenSpans, stepOf } from './seen-spans.mjs';
 import { maySpeech, spokenOf, SPOKEN_LEFT_OUT } from './spoken-of.mjs';
+import { readSentLedger } from './sent-films.mjs';
 import { versionShotsOf } from './version-shots.mjs';
 import { forgettable } from './newest.mjs';
 
@@ -122,8 +124,9 @@ function signalsMark(store, project) {
     of('SELECT MAX(event), COUNT(*) FROM assets'), of('SELECT MAX(event), COUNT(*) FROM asset_paths WHERE project = ?', project), of('SELECT MAX(event), COUNT(*) FROM holds'),
     of('SELECT MAX(event), COUNT(*) FROM person_names WHERE project = ?', project), of('SELECT MAX(event), COUNT(*) FROM person_links WHERE project = ?', project),
     of('SELECT MAX(event), COUNT(*) FROM place_names WHERE project = ?', project),
-    of("SELECT MAX(event), COUNT(*), COUNT(superseded_by), SUM(checked = 'rejected') FROM range_facts WHERE project = ?", project),
+    of("SELECT MAX(event), COUNT(*), COUNT(superseded_by), SUM(checked = 'rejected') FROM range_facts WHERE project = ?", project), of('SELECT MAX(event), COUNT(*) FROM happening_acts WHERE project = ?', project),
     store.settingOf(project, 'vision.faces') === true,
+    String(store.settingOf(project, 'faces.me') ?? ''),
   ].join('|');
 }
 function assetSignals(ctx) {
@@ -191,16 +194,21 @@ function buildAssetSignals(ctx) {
 
   // 1. The people whose faces were found (people.mjs).
   const found = peopleOf(store, project);
+  const letters = typeof found.letters === 'function' ? found.letters() : new Map();
+  const rawMe = String(store.settingOf(project, 'faces.me') ?? '').trim();
+  const me = rawMe ? found.byKey?.(rawMe) ?? found.numbered?.(rawMe) ?? found.byLetter?.(rawMe) : null;
   const people = found.seenBy(reader);
   for (const cl of people) {
     const name = visibleNames.get(cl.id)?.name ?? null;
+    const letter = letters.get(cl.id) ?? null;
+    const isMe = cl.id === me?.id;
     const { sample, box } = isOwner ? sampleOf(store, project, cl) : { sample: null, box: null };
     // For the owner, the face a person is shown by: what he says of them is said of that face.
     const face = isOwner ? shownFace(cl) : null;
     for (const c of cl.clips) {
       for (const span of open(c.asset, c.ranges)) {
         addInterval(ensure(c.asset).people, cl.id, {
-          label: name ?? cl.id, name, named: !!name, ...(cl.passing ? { passing: true } : {}),
+          label: name ?? cl.id, name, named: !!name, ...(letter ? { letter } : {}), ...(isMe ? { is_me: true } : {}), ...(cl.passing ? { passing: true } : {}),
           ...(sample ? { sample_still: sample } : {}), ...(box ? { sample_box: box } : {}), ...(face ? { face } : {}),
           ...(c.likely ? { likely: true } : {}), sources: ['vision.faces'],
         }, span);
@@ -211,7 +219,7 @@ function buildAssetSignals(ctx) {
   // Of the people with a face, the one a word names: their name, when it is one person's alone.
   const calledBy = new Map();
   for (const cl of people) {
-    const word = visibleNames.get(cl.id)?.name.trim().toLowerCase();
+    const word = visibleNames.get(cl.id)?.name?.trim().toLowerCase();
     if (word) calledBy.set(word, calledBy.has(word) ? null : cl.id);
   }
 
@@ -348,6 +356,14 @@ function buildAssetSignals(ctx) {
     }
   }
 
+  // Who is in a clip by the words of whoever looked at it (happenings.mjs): at the seconds somebody is counted in it, else in
+  // all of it. A name that is a known face's too is that person; where faces say who is there, only those names are added.
+  for (const c of readHappenings(store, project, reader).happenings.flatMap((h) => h.clips.filter((x) => x.who?.length).map((x) => ({ ...x, people: h.who.filter((p) => x.who.includes(p.key)) })))) {
+    const asset = ctx.canonicalAsset(c.asset); const dur = Number(assetById.get(asset)?.duration) || 0; const hold = heldOf(asset); if (!dur || hold === true) continue; const sig = ensure(asset); const faced = [...sig.people.values()].some((e) => !e.sources?.has?.('range_fact'));
+    const whole = !isOwner && Array.isArray(hold) ? outsideOf([0, dur], mergeIntervals(hold)) : [[0, dur]]; const at = sig.someone.length ? sig.someone : whole; sig.looked = true;
+    for (const p of c.people) { const face = p.name ? calledBy.get(p.name.toLowerCase()) : null; if (faced && !face) continue; const label = p.name ?? p.looks ?? p.key; for (const span of at) addInterval(sig.people, face ?? p.key, { label, name: p.name, named: !!p.name, sources: ['looked'] }, span); }
+  }
+
   // Pre-merge all asset-level intervals once so every part/version projection is O(k).
   for (const sig of signals.values()) {
     for (const bucket of [sig.people, sig.places, sig.objects]) {
@@ -403,6 +419,8 @@ function recordStretch(acc, x, sig) {
           id,
           label: e.label,
           ...(e.name !== undefined ? { name: e.name, named: !!e.named } : {}),
+          ...(e.letter ? { letter: e.letter } : {}),
+          ...(e.is_me ? { is_me: true } : {}),
           ...(e.passing ? { passing: true } : {}),
           ...(e.cell ? { cell: e.cell } : {}),
           ...(e.sample_still ? { sample_still: e.sample_still } : {}),
@@ -446,7 +464,7 @@ function finalizePresence(acc, durationS) {
       out.push({
         id: e.id,
         label: e.label,
-        ...(isPeople ? { name: e.name ?? null, named: !!e.named, ...(e.passing ? { passing: true } : {}) } : {}),
+        ...(isPeople ? { name: e.name ?? null, named: !!e.named, ...(e.letter ? { letter: e.letter } : {}), ...(e.is_me ? { is_me: true } : {}), ...(e.passing ? { passing: true } : {}) } : {}),
         ...(e.cell ? { cell: e.cell } : {}),
         ...(e.sample_still ? { sample_still: e.sample_still } : {}),
         ...(e.sample_box ? { sample_box: e.sample_box } : {}),
@@ -546,6 +564,12 @@ function filmPlays(ctx, film, { opsCounter = { count: 0 } } = {}) {
   return { parts, seconds: at };
 }
 
+// Whom one sees least in what plays, and what is known of it: in how many of its clips faces were looked for, and in how many somebody was noted by name.
+function leastIn(ctx, { stretches }, now, { called, signals, footage, facesEnabled }) {
+  const looked = peopleOf(ctx.store, ctx.project).looked(ctx.reader); const clips = [...new Set(stretches.map((x) => x.asset).filter(Boolean))]; const noted = (a) => [...signals.get(a)?.people.values() ?? []].some((e) => e.sources.has('range_fact') || e.sources.has('looked'));
+  return leastSeen(now, { called, everybody: footage.people, faces_on: facesEnabled, rests: { clips: clips.length, faces: looked ? clips.filter((a) => looked(a)).length : 0, noted: clips.filter(noted).length } });
+}
+
 // Who and what is said in what plays: for the owner always, for an agent where he shares what people say.
 function spokenIn(ctx, stretches, called) {
   return maySpeech(ctx.reader, ctx.project) ? { spoken: spokenOf(ctx, stretches, called) } : { spoken_left_out: SPOKEN_LEFT_OUT };
@@ -562,8 +586,12 @@ function versionBefore(ctx, branch) {
   const last = ctx.store.listBranches({ project: ctx.project, scene: b.scene }).filter((x) => seen(x) && num(x) < num(b)).sort((x, y) => num(y) - num(x))[0];
   return last ? { b: last, why: 'the one before it in its part' } : null;
 }
-function besideBefore(ctx, film, scope, signals, footage, id, now) {
-  const before = versionBefore(ctx, id);
+// Of a whole cut it is the cut that was sent before it.
+function cutBefore(ctx, name) {
+  const parent = readSentLedger(ctx.store, ctx.project, { words: false }).films.find((f) => f.name === name)?.parent;
+  return parent && parent !== name ? { b: { id: parent, label: parent }, why: 'the cut that was sent before it' } : null;
+}
+function besideBefore(ctx, film, scope, signals, footage, id, now, before = versionBefore(ctx, id)) {
   if (!before) return {};
   let was;
   try { was = versionPresence(playedBy(ctx, film, before.b.id, scope), signals); } catch (e) { if (e instanceof Refusal) return {}; throw e; }
@@ -576,7 +604,8 @@ function besideBefore(ctx, film, scope, signals, footage, id, now) {
 // [{ key, text }], from what is known already. Nothing when the owner turned it off.
 export const COUNTS_SAID = 'presence.say';
 export function outstanding(store, project, branch, reader = OWNER_READER, { safe = (x) => x } = {}) {
-  if (store.settingOf(project, COUNTS_SAID) === false) return [];
+  // Opt-in only: keep Vision label / presence counts behind cut0://presence/<project> unless explicitly enabled.
+  if (store.settingOf(project, COUNTS_SAID) !== true) return [];
   const ctx = createProjectContext(store, project, reader);
   const { signals, footage } = assetSignals(ctx);
   if (![...signals.values()].some((s) => s.people.size || s.objects.size)) return [];
@@ -597,7 +626,8 @@ export function outstanding(store, project, branch, reader = OWNER_READER, { saf
 // starts: the ways to say it in one line, the longest first. Nothing when the owner turned it off, or for
 // an agent that was given some parts of the film alone.
 export function filmSaid(store, project, reader = OWNER_READER, { safe = (x) => x, scenes = null } = {}) {
-  if (scenes || store.settingOf(project, COUNTS_SAID) === false) return [];
+  // Opt-in only: keep session-start briefs strictly actionable unless presence.say is explicitly true.
+  if (scenes || store.settingOf(project, COUNTS_SAID) !== true) return [];
   const ctx = createProjectContext(store, project, reader);
   const { signals } = assetSignals(ctx);
   const film = filmForReader(ctx);
@@ -732,7 +762,9 @@ export function presenceOfProject(store, project, { version = null, scene = null
       ...versionPresence(played, signals),
       ...spokenIn(ctx, played.under, called),
     };
+    requestedVersion.least = leastIn(ctx, played, requestedVersion, { called: res.kind === 'branch' ? res.ref : requestedVersion.label, signals, footage, facesEnabled });
     if (/^b\d+$/.test(res.ref ?? version)) Object.assign(requestedVersion, besideBefore(ctx, film, scope, signals, footage, res.ref ?? version, requestedVersion));
+    else if (res.kind === 'cut') Object.assign(requestedVersion, besideBefore(ctx, film, scope, signals, footage, res.ref, requestedVersion, cutBefore(ctx, res.ref)));
   }
 
   // Unused footage breakdown: remaining intervals of every project video asset not played in the film.
@@ -792,7 +824,7 @@ export function presenceOfProject(store, project, { version = null, scene = null
     versions: flatVersions,
     ...(requestedVersion ? { version: requestedVersion } : {}),
     unused: unusedPresence,
-    line: `Presence in ${project}: ${howMany(filmPresence.people)}, ${filmPresence.places.length} ${filmPresence.places.length === 1 ? 'place' : 'places'}, ${filmPresence.objects.length} ${filmPresence.objects.length === 1 ? 'object' : 'objects'} across ${parts.length} part${parts.length === 1 ? '' : 's'} (${filmPresence.duration_s} s film, ${unusedPresence.duration_s} s unused footage).`,
+    line: requestedVersion && !isOwner ? requestedVersion.least.line : `Presence in ${project}: ${howMany(filmPresence.people)}, ${filmPresence.places.length} ${filmPresence.places.length === 1 ? 'place' : 'places'}, ${filmPresence.objects.length} ${filmPresence.objects.length === 1 ? 'object' : 'objects'} across ${parts.length} part${parts.length === 1 ? '' : 's'} (${filmPresence.duration_s} s film, ${unusedPresence.duration_s} s unused footage).`,
   };
   cache.byKey.set(key, out);
   return told(out);

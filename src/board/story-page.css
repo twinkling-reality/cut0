@@ -1,0 +1,228 @@
+/* The Story page (story-page.js): the stories, the one in hand as a line, everything that happened, and the one in hand. */
+.sp { --sp-job-font: 500 13px Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+.sp-stories, .sp-own, .sp-card, .sp-pool, .sp-side { position: absolute; box-sizing: border-box; }
+.sp [hidden] { display: none !important; }
+.sp.waits .sp-page { visibility: hidden; }
+
+/* The stories side by side. */
+.sp-stories { display: flex; gap: 28px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.sp-stories[data-more] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.sp-stories[data-scrolled] { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+.sp-stories[data-scrolled][data-more] { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+.sp-story { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-width: 188px; padding: 0 0 0 16px; border: 0; background: none; text-align: left; color: var(--ink-3); cursor: pointer; }
+.sp-story > .grp-bar { position: absolute; left: 0; top: 2px; width: 5px; height: 14px; margin: 0; background: var(--hair); transition: background 160ms ease-out; }
+.sp-story:hover { color: var(--ink-2); }
+.sp-story.on { color: var(--ink); }
+.sp-story.on > .grp-bar { background: var(--here); }
+.sp-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.sp-name > b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.sp-state { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.sp .sp-own { justify-content: center; padding: 0; }
+.sp-does { display: block; flex: none; max-height: calc(var(--sp-lines, 3) * var(--text-line)); margin-top: 2px; overflow: hidden; }
+
+/* The one in hand, as a line. */
+.sp-card { border-radius: 14px; background: var(--card); box-shadow: var(--lift); }
+.sp-head { position: absolute; z-index: 3; left: 16px; right: 10px; top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 36px; pointer-events: none; }
+.sp-head > * { pointer-events: auto; }
+.sp-cost { flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; max-width: 880px; margin: 0; overflow: hidden; text-wrap: pretty; color: var(--ink-2); }
+.sp-cost > b { font-weight: 600; color: var(--ink); }
+.sp-chosen { flex: none; color: var(--ink-3); }
+.sp .sp-act { display: inline-flex; align-items: center; flex: none; gap: 8px; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); white-space: nowrap; cursor: pointer; transition: background 120ms ease-out; }
+.sp .sp-act:hover { background: var(--hair); }
+.sp .sp-act.first { background: var(--ink); color: var(--card); }
+.sp .sp-act.first:hover { background: var(--ink-2); }
+.sp-act > b { font-weight: var(--name-weight); }
+.sp-act > span { opacity: 0.72; }
+.sp-path { position: relative; overflow: hidden; border-radius: 14px; }
+.sp-path.none > * { visibility: hidden; }
+.sp-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.sp-lines > * { fill: none; }
+.sp-zero { stroke: var(--hair); stroke-width: 1; }
+.sp-line { stroke: var(--film-line); stroke-width: 2.5; stroke-linecap: round; }
+.sp-path.plays .sp-line:not(.sp-gone) { stroke: var(--chapter-line); }
+.sp-tie { stroke: var(--ink-3); stroke-width: 1.25; stroke-dasharray: 1.5 4.5; stroke-linecap: round; }
+.sp-axis { position: absolute; left: 16px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.sp-now { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; box-sizing: border-box; border: 3px solid var(--card); border-radius: 50%; background: var(--here); box-shadow: 0 0 0 1px var(--here); z-index: 2; pointer-events: none; }
+.sp-item { position: absolute; left: 0; top: 0; will-change: transform; }
+.sp-item:has(> .on), .sp-item:has(> .dragged) { z-index: 1; }
+.sp .sp-moment { position: relative; display: block; padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+/* Pale, and still nothing is seen through it: the line goes behind it. */
+.sp-moment.pale > .sp-mark > .sp-pic, .sp-moment.pale > .sp-pic { background: var(--card); }
+.sp-moment.pale :is(.sp-pic > img, .sp-is) { opacity: 0.35; }
+.sp-moment.pale > .sp-job { color: var(--ink-3); }
+.sp-moment.dragged .sp-pic { box-shadow: var(--lift-over); }
+.sp-job { position: absolute; left: 50%; top: calc(100% + 4px); translate: -50% 0; padding: 0 5px; border-radius: 4px; background: var(--card); white-space: nowrap; color: var(--ink-2); font: var(--sp-job-font); line-height: 18px; }
+.sp-job.unsaid { font-weight: 400; color: var(--ink-3); }
+.sp-moment.on > .sp-job { color: var(--ink); font-weight: 600; }
+.sp-moment.on > .sp-job { cursor: text; }
+.sp-moment.on > .sp-job.unsaid { font-weight: 400; color: var(--ink-3); }
+.sp-moment.on > .sp-job:hover { background: var(--button); }
+/* What a place is for, written where it stands. */
+.sp .sp-job-field { position: absolute; z-index: 3; width: 132px; height: 24px; padding: 0 8px; border-radius: 8px; translate: -50% 0; background: var(--card); box-shadow: inset 0 0 0 1px var(--sign); text-align: center; font: var(--sp-job-font); }
+/* A shot they keep, and one they turned down. */
+.sp-is { position: absolute; z-index: 1; right: 3px; top: 3px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: rgb(22 24 26 / 0.62); color: #fff; pointer-events: none; }
+.sp-is:empty { display: none; }
+.sp-is > .icon { display: block; width: 13px; height: 13px; }
+/* In the middle of the card, where there is no story to draw. */
+.sp-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 24px; text-align: center; color: var(--ink-2); }
+.sp-empty > p { margin: 0; max-width: 460px; }
+.sp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* With no story it is one line over what happened. */
+.sp.bare .sp-path { display: none; }
+.sp.bare .sp-body { flex-direction: column; }
+.sp.bare .sp-left { width: 100%; max-width: none; }
+.sp.bare .sp-empty { flex-direction: row; justify-content: space-between; padding: 0 12px 0 16px; text-align: left; }
+
+/* A picture, and the four corners round the one in hand. */
+.sp-mark { position: relative; display: block; }
+.sp-pic { position: relative; display: block; overflow: hidden; border-radius: 6px; background: var(--chapter-empty); }
+.sp-pic > img, .sp-ghost > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; user-select: none; }
+.sp .on > .sp-mark::after { content: ''; position: absolute; inset: -5px; border-radius: 2px; pointer-events: none;
+  --c: var(--ink) 0 1.5px, transparent 0;
+  background: linear-gradient(var(--ink), var(--ink)) 0 0 / 9px 1.5px, linear-gradient(var(--ink), var(--ink)) 0 0 / 1.5px 9px, linear-gradient(var(--ink), var(--ink)) 100% 0 / 9px 1.5px, linear-gradient(var(--ink), var(--ink)) 100% 0 / 1.5px 9px, linear-gradient(var(--ink), var(--ink)) 0 100% / 9px 1.5px, linear-gradient(var(--ink), var(--ink)) 0 100% / 1.5px 9px, linear-gradient(var(--ink), var(--ink)) 100% 100% / 9px 1.5px, linear-gradient(var(--ink), var(--ink)) 100% 100% / 1.5px 9px;
+  background-repeat: no-repeat; }
+
+/* Everything that happened. */
+.sp-pool-head { display: flex; align-items: center; gap: 12px; height: 24px; margin-bottom: 6px; }
+.sp-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.sp-label.of { color: var(--ink); }
+.sp-pool-head > .sp-find { flex: none; width: 168px; }
+.sp .sp-back { flex: 1; min-width: 0; color: var(--ink); }
+.sp-back > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-days { position: relative; padding: 5px; margin: -5px; box-sizing: content-box; }
+.sp-day { display: flex; align-items: flex-start; margin-bottom: 8px; }
+.sp-day:last-child { margin-bottom: 0; }
+.sp-date { flex: none; display: flex; align-items: center; width: 84px; font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap; }
+.sp-row { display: flex; flex-wrap: wrap; gap: 8px 6px; flex: 1; min-width: 0; }
+.sp .sp-cell { display: block; flex: none; padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+.sp-cell .sp-pic { border-radius: 5px; transition: opacity 180ms ease-out; }
+.sp-cell.pale .sp-pic { opacity: 0.42; }
+/* What was not found gives way to what was. */
+.finds .sp-cell.pale .sp-pic { opacity: 0.22; }
+.sp-cell.held .sp-pic { opacity: 1; background: none; box-shadow: inset 0 0 0 1px var(--rule); }
+.sp-cell.pale:is(:hover, :focus-visible, .on) .sp-pic { opacity: 1; }
+.sp .sp-more { flex: none; padding: 0 6px; border: 0; background: none; color: var(--ink-3); white-space: nowrap; cursor: pointer; }
+.sp .sp-more:hover { color: var(--ink); }
+
+/* What an agent looks at now, and the title it has just written. */
+.sp-cell.looks .sp-pic { box-shadow: 0 0 0 1.5px var(--page), 0 0 0 3.5px var(--here); }
+.sp-fresh { position: absolute; left: 0; right: 0; bottom: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 10px 6px 4px; border-radius: 0 0 5px 5px; background: linear-gradient(transparent, rgb(0 0 0 / 0.62) 55%); color: #fff; font-size: var(--label-size); line-height: var(--label-line); text-align: left; pointer-events: none; animation: sp-comes 240ms ease-out; }
+@keyframes sp-comes { from { opacity: 0; } }
+
+/* The one in hand. */
+.sp-side { display: flex; flex-direction: column; border-radius: 14px; background: var(--card); box-shadow: var(--lift); padding: 14px; }
+.sp-body { flex: 1; display: flex; gap: 16px; min-height: 0; }
+.sp-left { flex: none; width: 46%; max-width: 256px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.sp .sp-shows { position: relative; flex: none; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--chapter-empty); cursor: pointer; }
+.sp-shows:disabled { cursor: default; background: none; box-shadow: inset 0 0 0 1px var(--rule); }
+.sp-shows:disabled > * { visibility: hidden; }
+.sp-shows > .sp-pic { position: absolute; inset: 0; border-radius: 0; }
+.sp-shows > .sp-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 160ms ease-out; }
+.sp-shows > .sp-video.front { opacity: 1; }
+.sp-instead { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sp-instead > .sp-label { grid-column: 1 / -1; font-size: var(--label-size); line-height: var(--label-line); }
+.sp .sp-other { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.sp-other > .sp-pic { aspect-ratio: 16 / 9; border-radius: 5px; }
+.sp-other:hover > .sp-pic { box-shadow: 0 0 0 1.5px var(--card), 0 0 0 3px var(--ink); }
+.sp-text { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sp-text > .sp-title { margin: 0; font-weight: 600; text-wrap: balance; }
+.sp-when { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 2px 0 0; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sp .sp-clips-open { padding: 0; border: 0; background: none; color: var(--ink-3); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; cursor: pointer; }
+.sp .sp-clips-open:hover { color: var(--ink); }
+.sp-words { flex: 1; min-height: 0; margin-top: 10px; padding-right: 4px; }
+.sp-words:empty { display: none; }
+.sp-words > :is(p, .sp-read) { margin: 0 0 10px; }
+/* A line about the footage is a field where it stands. */
+.sp .sp-write { display: block; box-sizing: border-box; width: calc(100% + 12px); margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; font: inherit; letter-spacing: inherit; resize: none; overflow: hidden; cursor: text; outline: none; transition: background-color 120ms ease-out; }
+.sp .sp-words > .sp-write { margin-bottom: 8px; }
+.sp .sp-title > .sp-write { color: inherit; }
+.sp .sp-write:hover { background-color: var(--page); }
+.sp .sp-write:focus { background-color: var(--card); box-shadow: inset 0 0 0 1px var(--sign); color: var(--ink); }
+.sp-read { display: block; }
+.sp-who { color: var(--ink-3); }
+.sp .sp-person { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; cursor: text; }
+.sp .sp-person:hover { color: var(--ink); }
+.sp .sp-naming { display: block; width: 180px; margin: 3px 0 5px; background: var(--card); box-shadow: inset 0 0 0 1px var(--sign); }
+.sp-why { color: var(--ink); }
+.sp-what { color: var(--ink-3); }
+.sp-place b { font-weight: 600; color: var(--ink); }
+.sp-wrong { color: var(--fault); }
+.sp-wrong::first-letter { text-transform: uppercase; }
+.sp .sp-tech { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 0; background: none; text-align: left; color: var(--ink-2); cursor: pointer; }
+.sp-tech > b { font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.sp-tech:hover > b { text-decoration-color: var(--ink); }
+.sp-tech[aria-busy] { opacity: 0.5; }
+.sp .sp-had { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; cursor: pointer; }
+.sp .sp-had:hover { color: var(--ink); }
+.sp-asked { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 10px 0 0; color: var(--ink-3); }
+.sp-asked > b { font-weight: 400; color: var(--ink); }
+.sp-asked > span + b { margin-left: 6px; }
+.sp-asked.whole { display: block; -webkit-line-clamp: none; max-height: 45%; overflow-y: auto; }
+.sp-whole { flex: none; align-self: flex-start; }
+.sp-foot { flex: none; display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.sp .sp-tell { flex: 1; min-width: 0; }
+.sp .sp-foot > .sp-act { height: 36px; border-radius: 18px; }
+.sp .sp-tell > .cut-field { padding-left: 12px; }
+.sp-side.alone .sp-left { display: none; }
+
+/* While it plays. */
+.sp .sp-player { position: relative; width: max-content; padding: 8px; }
+.sp-screen > .sp-video { position: absolute; inset: 0; opacity: 0; background: #000; }
+.sp-screen > .sp-video.front.has { opacity: 1; }
+.sp-screen > .sp-pic { position: absolute; inset: 0; border-radius: 0; }
+.sp-screen > .sp-pic > img { object-fit: contain; }
+.sp-player.full > .sp-screen > .sp-video { background: #000; }
+
+/* Which of two ways plays. */
+.sp .sp-switch { position: absolute; z-index: 3; left: 50%; top: 12px; display: flex; max-width: calc(100% - 24px); translate: -50% 0; border-radius: 18px; background: rgb(22 24 26 / 0.78); color: #fff; }
+.sp .sp-switch > button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: none; color: inherit; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; opacity: 0.85; }
+.sp .sp-switch > button:hover { opacity: 1; }
+.sp .sp-switch > button[aria-pressed="true"] { background: rgb(255 255 255 / 0.22); opacity: 1; font-weight: 600; }
+.sp .sp-switch > button:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
+
+/* What an agent does now, and what went wrong. */
+.sp-said { position: absolute; max-width: 48%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.sp-said.fault { color: var(--fault); }
+.sp-ghost { position: fixed; z-index: 60; left: 0; top: 0; overflow: hidden; border-radius: 6px; background: var(--chapter-empty); box-shadow: var(--lift-over); pointer-events: none; }
+.sp-ghost.out { opacity: 0.55; }
+.sp.dragging, .sp.dragging * { cursor: grabbing !important; user-select: none; }
+
+/* On a phone: one under another. */
+.sp.small { overflow-y: auto; overflow-x: hidden; }
+.sp.small .sp-page { display: flex; flex-direction: column; gap: 14px; padding: 52px 10px 96px; }
+.sp.small :is(.sp-stories, .sp-card, .sp-pool, .sp-side) { position: relative; flex: none; }
+.sp.small .sp-when { align-items: center; }
+.sp.small .sp-clips-open { margin: -13px 0; }
+.sp.small .sp-stories { gap: 16px; margin: 0 -10px; padding: 0 10px; scroll-padding: 0 10px; scroll-snap-type: x proximity; }
+.sp.small .sp-story { flex: 0 0 74%; min-height: 44px; scroll-snap-align: start; }
+.sp.small .sp-own { position: static; align-self: flex-start; padding: 0 16px; }
+.sp.small .sp-side { order: 1; }
+.sp.small .sp-pool { order: 2; }
+/* What it costs whole over the line, and what makes it under it. */
+.sp.small .sp-card { display: flex; flex-direction: column; }
+.sp.small .sp-head { display: contents; }
+.sp.small .sp-cost { flex: none; display: block; padding: 14px 16px 0; }
+.sp.small .sp-cost:empty { display: none; }
+.sp.small .sp-path { order: 1; touch-action: pan-y; }
+.sp.small .sp-chosen { order: 2; padding: 0 16px 10px; }
+.sp.small .sp-head > .sp-act { order: 3; align-self: flex-start; margin: 0 14px 14px; }
+.sp.small .sp-empty { position: static; order: 2; flex-direction: column; align-items: flex-start; padding: 14px 16px; text-align: left; }
+.sp.small.begins .sp-empty { padding-top: 40px; }
+.sp.small .sp-path.none { display: none; }
+.sp.small :is(.sp-act, .sp-foot > .sp-act) { height: 44px; border-radius: 22px; }
+.sp.small .sp-body { flex-direction: column; }
+.sp.small .sp-left { width: 100%; max-width: none; }
+.sp.small .sp-words { overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.sp.small :is(.sp-write, .sp-naming, .sp-job-field):focus { font-size: 16px; }
+.sp.small .sp-find { width: 150px; height: 36px; font-size: 16px; }
+.sp.small .sp-pool-head { height: 36px; }
+.sp.small :is(.sp-back, .sp-clips-open, .sp-more) { min-height: 44px; }
+.sp.small .sp-days { overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.sp.small .sp-day { flex-direction: column; }
+.sp.small .sp-date { height: 28px !important; width: auto; }
+.sp.small .sp-player { width: 100%; padding: 0 0 12px; box-shadow: none; }
+.sp.small .sp-said { left: 12px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); max-width: calc(100% - 24px); }
+.sp.small .sp-said:empty { display: none; }
+@supports (corner-shape: squircle) { :is(.sp-card, .sp-side) { corner-shape: squircle; border-radius: 26px; } .sp-path { corner-shape: squircle; border-radius: 26px; } }
+@media (prefers-reduced-motion: reduce) { .sp *, .sp *::after { transition: none !important; } }

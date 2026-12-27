@@ -5,7 +5,7 @@ import path from 'node:path';
 import {
   contentId, fullHash, inspect, makeProxy, makePoster, withHold, inputOf,
   probeOf, resolveAsset, remuxable, makeRemux, run, nicedCmd, metaOfTags,
-  soundInfoOf, decodableCodec, isNoDecoderError, inside, jobSignalNow,
+  soundInfoOf, decodableCodec, isNoDecoderError, inside, jobSignalNow, toolVersion,
 } from '../../media.mjs';
 import { extractorActor } from '../../store.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
@@ -13,6 +13,7 @@ import {
   listMedia, HELD, NO_DECODER, IMAGEIO_STILLS, META_READER,
 } from '../common.mjs';
 import { finerFacesHere } from './faces.mjs';
+import { LOOK_HERE } from '../../happenings/by-mac.mjs';
 import { NAMES_MAX, codeWhy, folderSaid, shutWhy } from '../why.mjs';
 
 // Why a scan could not read its folder: an error with the cause (why.mjs) and the plain words for it,
@@ -63,8 +64,14 @@ export function createMediaHandlers(ctx) {
       // Who is who is told by the finer reader, where its model is here.
       if (finerFacesHere(dataDir)) store.enqueueJob({ project, ref, kind: 'faces-reid', after: [faces] });
     }
+    // What happens in it, by the model on this Mac, where the owner turned that on: one step for the film, behind all else.
+    if ((asset.type === 'video' || asset.type === 'image') && store.settingOf(project, LOOK_HERE) === true) store.enqueueJob({ project, ref: project, kind: 'look-here', later: true });
     // Frame prints, for finding where a screenshot came from (frame-lookup.mjs).
     if (asset.type === 'video' || asset.type === 'image') store.enqueueJob({ project, ref, kind: 'prints', after: [proxyJob.id] });
+    // Where its shots end, for footage that is edited already; nothing waits for it.
+    if (asset.type === 'video') { const shots = store.enqueueJob({ project, ref, kind: 'shots', after: [first] }).id; store.enqueueJob({ project, ref, kind: 'marks', after: [shots] }); }
+    // What moves in it, ten times a second (follow.mjs): what happens when, to the half second.
+    if (asset.type === 'video') store.enqueueJob({ project, ref, kind: 'follow', after: [proxyJob.id, first] });
     let seg = null;
     if (asset.type !== 'image') seg = store.enqueueJob({ project, ref, kind: 'segment', after: ids });
     store.enqueueJob({ project, ref, kind: 'hash', after: seg ? [seg.id] : ids });
@@ -166,7 +173,8 @@ export function createMediaHandlers(ctx) {
         note = made.note;
         if (made.sound_status) soundStatus = made.sound_status;
       } else if (m.proxy) {
-        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job) });
+        const proxySize = store.settingsOf?.(job.project)?.['proxy.size'] === '720p' ? '720p' : '1080p';
+        const made = await makeProxy(m, { proxyDir: dirs.proxies, log, onProgress: progress(job), proxySize });
         serve = made.out;
         note = made.note;
         tag = made.held_tag ?? null;
@@ -261,19 +269,19 @@ export function createMediaHandlers(ctx) {
     if (asset && !file && store.assetPaths(asset.id, job.project).some((p) => p.path.startsWith('/'))) sourceFile(job.project, asset.id);
     if (!file) return { status: 'skipped', note: 'no file on this Mac to read (an asset by reference to a board or library)' };
     if (store.holdOf(asset.id, file) === true) return HELD;
-    const v = await extractor.info();
     let m;
     let env;
     let written = null;
     if (IMAGEIO_STILLS.has(path.extname(file).toLowerCase())) {
       const s = await extractor.meta(file);
       m = { camera: { make: s.make ?? null, model: s.model ?? null, software: s.software ?? null, lens: s.lens ?? null }, taken: s.taken ?? null, place: s.place ?? null };
+      const v = await extractor.info();
       env = extractorActor('meta', 'ImageIO', `${v.extract}; macOS ${v.os}`);
     } else {
       const { stdout } = await run(...nicedCmd('ffprobe', ['-v', 'error', ...inputOf(file), '-print_format', 'json', '-show_format', '-show_streams']), { timeoutMs: 30000 });
       const probed = JSON.parse(stdout);
       m = metaOfTags(probed.format?.tags ?? {}, probed.streams ?? []);
-      env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${v.ffmpeg}`);
+      env = extractorActor('meta', 'ffprobe format tags', `ffmpeg ${await toolVersion()}`);
       if (!m.taken && !asset.taken && !asset.created) written = writtenAt([...new Set([file, ...store.assetPaths(asset.id, job.project).map((p) => p.path).filter((p) => p.startsWith('/'))])]);
     }
     const run1 = store.startRun(env, job.project, { asset: asset.id, params: { reader: META_READER } });

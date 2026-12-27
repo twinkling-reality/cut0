@@ -61,6 +61,9 @@ export const RELAY_WRITES = Object.freeze({
   thread: { reach: false, why: 'a thread across scenes, with its notes; a no on a version or a check does not follow threads' },
   prior_route: { reach: false, why: 'records an earlier whole-film route and its pieces; a lane never changes or ends a prior route set by the owner' },
   project_premise: { reach: false, why: 'a one-sentence premise for the film; never replaces a premise set by the owner' },
+  story_plan: { reach: false, why: 'story and songs plan for the film; never replaces a plan confirmed by the owner' },
+  story_way: { reach: false, why: 'one way to tell the film, beside the others; never changes one the owner made, or their choice' },
+  happening: { reach: false, why: 'what happens in clips filmed in one go, and which belong together; never replaces what the owner wrote or put together' },
   range_fact: { reach: false, why: 'a canonical range fact on a clip interval; never supersedes a range fact set by the owner' },
   range_fact_check: { reach: false, why: 'confirms or disputes another lane\'s range fact; never changes a range fact set or verified by the owner' },
   agent_ask_reply: { reach: false, why: 'records that a lane answered an owner ask' },
@@ -69,7 +72,7 @@ export const RELAY_WRITES = Object.freeze({
 export const OWNER_ONLY = Object.freeze(['verdict', 'comment', 'setting', 'passkey', 'check', 'connector', 'lift', 'run_decision', 'allow', 'role_merge', 'reveal', 'scene', 'scene_work', 'listen_decision', 'connect', 'disconnect', 'batch', 'asset_tag', 'project_title', 'version_hold', 'note_status', 'agent_ask', 'person_name', 'person_link', 'place_name', 'asset_label']);
 // What the relay tool takes, and the kind it writes.
 export const RELAY_TOOL = Object.freeze({
-  precedent: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',
+  precedent: 'precedent', verdicts: 'precedent', practice: 'practice', identity: 'identity', outlet: 'outlet', placement: 'placement', override: 'override',
   arc: 'arc', series: 'series', reference: 'reference', post: 'answer', text: 'owner_words',
 });
 
@@ -103,6 +106,21 @@ export function relayGuard(store) {
           return `the premise of work ${proj}`;
         }
       }
+    }
+    if (kind === 'story_plan') {
+      const proj = p.project ?? env?.project;
+      if (typeof proj === 'string') {
+        const row = get('SELECT status, actor_type FROM story_plans WHERE project = ?', proj);
+        if (row?.status === 'confirmed' || row?.actor_type === 'owner') {
+          return `the story and songs plan of work ${proj}`;
+        }
+      }
+    }
+    if (kind === 'story_way' && typeof env?.ref === 'string') {
+      const row = get('SELECT actor_type, steps FROM story_ways WHERE project = ? AND id = ?', env.project, env.ref);
+      if (!['choose', 'answer'].includes(p.action) && (row?.actor_type === 'owner' || JSON.parse(row?.steps ?? '[]').some((s) => s.by === 'owner'))) return `story ${env.ref}`;
+      const chosen = get('SELECT actor_type, story FROM story_choices WHERE project = ?', env.project);
+      if (chosen?.actor_type === 'owner' && (p.action === 'choose' || (p.action !== 'answer' && chosen.story === env.ref))) return 'the story they chose';
     }
     if (kind === 'range_fact' && typeof p.supersedes === 'string') {
       const row = get('SELECT actor_type FROM range_facts WHERE id = ?', p.supersedes);

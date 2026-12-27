@@ -189,3 +189,35 @@ test('Beat-locked rough-cut assembly hits hero drops, adopts reference pacing, e
     await d.stop();
   }
 });
+
+test('a song with a quiet opening and a quiet end is filled whole, and no clip comes again while another was used less', async () => {
+  const d = await startTestDaemon('assemble-whole');
+  try {
+    const P = 'lake'; const song = 'a00000000000000f0'; const clips = Array.from({ length: 6 }, (_, i) => `a00000000000000f${i + 1}`);
+    const probe = extractorActor('probe', 'ffprobe', 'test');
+    d.store.createProject(DAEMON, { id: P, title: 'Lake' });
+    d.store.recordAsset(probe, P, { id: song, path: '/made-up/song.wav', type: 'audio', probe: { duration: 40, channels: 2, sample_rate: 48000 } });
+    for (const id of clips) d.store.recordAsset(probe, P, { id, path: `/made-up/${id}.mov`, type: 'video', probe: { duration: 24, rate: '24', width: 1280, height: 720 } });
+    // 120 beats a minute, heard from 12 s to 30 s. The first two clips move the most.
+    const beats = Array.from({ length: 37 }, (_, i) => 12 + i / 2);
+    const heard = (opening) => d.store.observe(d.store.startRun(extractorActor('music', 'cut0-music', '1'), P, { asset: song }), [
+      { name: 'music.beats', about: { asset: song }, value: { bpm: 120, beats, downbeats: beats.filter((_, i) => i % 4 === 0) } },
+      { name: 'music.entry', about: { asset: song, in: 12, out: 12.5 }, value: { kind: 'intro', rank: 1, score: 0.9, confidence: 0.9 } },
+      { name: 'music.section', about: { asset: song, in: 0, out: 12 }, value: { n: 1, level_db: opening } },
+      { name: 'music.section', about: { asset: song, in: 12, out: 40 }, value: { n: 2, level_db: -20 } },
+    ]);
+    d.store.observe(d.store.startRun(extractorActor('segment', 'cut0-seg', '1'), P, {}), clips.map((asset, i) => ({ name: 'segment.moment', about: { asset, in: 0, out: 24 }, value: { motion: i < 2 ? 0.95 : 0.1, loudness: -14, speech: 0 } })));
+    const cut = async (q = '') => { const r = await boardGet(d, `/api/board/assemble?project=${P}&song=${song}&target_shot_s=2${q}`); assert.equal(r.status, 200, r.text); return r.json; };
+
+    heard(-31);
+    const whole = await cut();
+    assert.deepEqual([whole.summary.total_s, whole.summary.unfilled_slots, whole.summary.beat_aligned_share], [40, 0, 1]);
+    const uses = clips.map((id) => whole.shots.filter((x) => x.asset === id).length);
+    assert.ok(Math.min(...uses) >= 1 && Math.max(...uses) - Math.min(...uses) <= 1, JSON.stringify(uses));
+    assert.ok(whole.shots.every((x, i) => !i || x.asset !== whole.shots[i - 1].asset));
+    // Asked to begin elsewhere, it does; and a beginning with nothing to hear is left out.
+    assert.equal((await cut('&start_s=12')).summary.total_s, 28);
+    heard(-70);
+    assert.equal((await cut()).summary.total_s, 28);
+  } finally { await d.stop(); }
+});

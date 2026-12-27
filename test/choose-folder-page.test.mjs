@@ -22,11 +22,11 @@ const FIRST = `const t = (e) => e?.textContent ?? null; const cmd = (c) => [...c
   const b = box?.getBoundingClientRect(); const inside = [...(box?.querySelectorAll('.frame-command') ?? [])];
   return { name: t(document.querySelector('.chapter-name')), under: t(document.querySelector('.plane.first > .chapter-count')), no: t(document.querySelector('.first-no')), here: inside.map(cmd),
     fits: inside.every((c) => { const r = c.getBoundingClientRect(); return r.left >= b.left + 6 && r.right <= b.right - 6 && r.top >= b.top && r.bottom <= b.bottom; }),
-    corner: [...document.querySelectorAll('.chapter-fixed .frame-commands .frame-command')].map(cmd), words: t(document.querySelector('.chapter-chosen')), top: t(document.querySelector('.frame-line-left')),
+    corner: [...document.querySelectorAll('.chapter-fixed .frame-commands .frame-command, .before .frame-commands .frame-command')].map(cmd).filter((c) => c !== 'Space Play'), words: t(document.querySelector('.chapter-chosen')), top: t(document.querySelector('.frame-line-left')), next: t(document.querySelector('.before-go')),
     panel: panel?.dataset.open === '1' ? { typed: panel.querySelector('input').value, focus: document.activeElement === panel.querySelector('input'), cmds: [...panel.querySelectorAll('.ask-commands .frame-command')].map(cmd),
       under: panel.querySelector('.ask-commands').getBoundingClientRect().top - panel.querySelector('input').getBoundingClientRect().bottom } : null };`;
-const SETTINGS = `const t = (s) => document.querySelector('.st-detail ' + s)?.textContent ?? null;
-  return { row: t('.st-d-name'), value: t('.st-d-value'), said: t('.st-d-said'), fault: !!document.querySelector('.st-detail .st-d-said.refused'), field: !!document.querySelector('.st-field'), cmds: [...document.querySelectorAll('.settings .frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent) };`;
+const SETTINGS = `const t = (s) => document.querySelector('.st-detail ' + s)?.textContent ?? null; const on = (s) => document.querySelector('.st-row.chosen ' + s)?.textContent || null;
+  return { row: t('.st-d-name') ?? on('.st-name'), value: t('.st-d-value') ?? on('.st-value'), said: t('.st-d-said'), fault: !!document.querySelector('.st-detail .st-d-said.refused'), field: !!document.querySelector('.st-field'), cmds: [...document.querySelectorAll('.page .frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent) };`;
 async function made(name, { program = true } = {}) {
   const dir = tempDir(name);
   const file = path.join(dir, 'answer.json');
@@ -84,7 +84,7 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Wrong trip']], ['Wrong trip']], at);
         assert.ok(!(await p.ev('return document.documentElement.outerHTML')).includes(m.dir), `${at}: no path on the page`);
         // The wrong one: one key takes it out again, with no question, and the next one gives the film its name.
-        assert.deepEqual((await first()).corner, ['J Connect a chat', 'Z Take out'], at);
+        assert.deepEqual([(await first()).next, (await first()).corner], ['Connect a chat', ['Z Take out']], at);
         await p.key('z');
         await p.wait("return document.querySelector('#board').dataset.first === 'nothing'", 20000);
         assert.deepEqual([(await first()).name, (await first()).here, (await first()).corner, await m.folders('wrong-trip')], ['Your footage', ['J Add footage'], [], []], at);
@@ -93,10 +93,10 @@ test('the first folder is added as it is chosen, and taken out again with one ke
         await p.key('j');
         await p.wait("return document.querySelector('#board').dataset.first === 'ready'", 60000);
         assert.deepEqual([await m.projects(), await m.folders('wrong-trip')], [[['wrong-trip', 'Made-up trip']], ['Made-up trip']], at);
-        assert.deepEqual([(await first()).top.includes('Made-up trip'), (await first()).corner], [true, ['J Connect a chat', 'Z Take out']], at);
+        assert.deepEqual([await p.ev("return document.querySelector('.before .frame-title').textContent"), (await first()).next, (await first()).corner], ['Made-up trip', 'Connect a chat', ['Z Take out']], at);
         // Anything else he does, and it is gone: the folder is taken out in Settings from then on.
         await p.key('w', 400);
-        assert.deepEqual((await first()).corner, ['J Connect a chat'], at);
+        assert.deepEqual((await first()).corner, [], at);
         await p.key('z', 400);
         assert.deepEqual(await m.folders('wrong-trip'), ['Made-up trip'], `${at}: a key that is not shown does nothing`);
         assert.ok(m.asked().every((x) => x.includes('"Choose the folder your footage is in. cut0 reads it and leaves it where it is."')));
@@ -119,8 +119,8 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     const p = await openPage(chrome, m.d.bootstrap, { hash: '', pictures: false });
     const st = () => p.ev(SETTINGS);
     const open = async (section, row) => {
-      await p.wait(`return !!document.querySelector('.st-groups .grp-strip[data-section=${section}]')`);
-      await p.ev(`document.querySelector('.st-groups .grp-strip[data-section=${section}]').click(); return true;`);
+      await p.wait(`return !!document.querySelector('.pg-groups .grp-strip[data-section=${section}]')`);
+      await p.ev(`document.querySelector('.pg-groups .grp-strip[data-section=${section}]').click(); return true;`);
       await p.wait(`return !!document.querySelector('.st-row[data-row="${row}"]')`);
     };
     await p.wait("return !!document.querySelector('.frame-view[data-view=settings]')");
@@ -129,7 +129,7 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     m.says({ error: -128 });
     if ((await st()).row !== 'Add footage') await p.ev("document.querySelector('.st-row[data-row=folder-add]').click(); return true;"); else await p.key('Return');
     await askedFor(m, 1);
-    await p.wait("return document.querySelector('.st-d-name')?.textContent === 'Add footage'");
+    await p.wait("return document.querySelector('.st-row.chosen .st-name')?.textContent === 'Add footage'");
     const rest = await st();
     assert.deepEqual([rest.value, rest.said, rest.field], [null, null, false], 'cancelled: nothing said');
     m.says({ folder: two });
@@ -146,7 +146,7 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     m.d.store.addBranch(agentActor('cutter'), 'made-film', { scene: 'film', label: 'First cut', rationale: 'made up', ranges: [{ asset: clip, in: 0, out: 1 }] });
     await p.key('Esc');
     await p.ev("[...document.querySelectorAll('.st-row')].find((r) => r.textContent.startsWith('Second day')).click(); return true;");
-    await p.wait("return document.querySelector('.st-d-name')?.textContent === 'Second day'");
+    await p.wait("return document.querySelector('.st-row.chosen .st-name')?.textContent === 'Second day'");
     // Its clips are counted by now: what it says is compared with what it says later.
     await waitFor(async () => (await st()).value === '1 clip', { timeoutMs: 20000 });
     const row = await st();
@@ -166,9 +166,9 @@ test('Settings adds a folder the same way, and the folder versions are saved in'
     // The folder an agent saves its versions in.
     m.says({ folder: cuts });
     const n = m.asked().length;
-    if (!await p.ev("return !!document.querySelector('.st-groups .grp-row[data-row=versions]')")) await p.ev("document.querySelector('.st-groups .grp-strip[data-section=footage]').click(); return true;");
-    await p.wait("return !!document.querySelector('.st-groups .grp-row[data-row=versions]')");
-    await p.ev("document.querySelector('.st-groups .grp-row[data-row=versions]').click(); return true;");
+    if (!await p.ev("return !!document.querySelector('.pg-groups .grp-row[data-row=versions]')")) await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=footage]').click(); return true;");
+    await p.wait("return !!document.querySelector('.pg-groups .grp-row[data-row=versions]')");
+    await p.ev("document.querySelector('.pg-groups .grp-row[data-row=versions]').click(); return true;");
     await p.wait("return !!document.querySelector('.st-row[data-row=wf-add]')");
     if ((await st()).row !== 'Add a folder') await p.ev("document.querySelector('.st-row[data-row=wf-add]').click(); return true;"); else await p.key('Return');
     await p.wait("return [...document.querySelectorAll('.st-row .st-name')].some((e) => e.textContent === 'Cuts')", 30000);

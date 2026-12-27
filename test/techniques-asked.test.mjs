@@ -20,7 +20,7 @@ test('a technique is told by its name in somebody\'s own words, and an everyday 
   ]) assert.deepEqual(names(t), want, t);
   const [j] = techniquesNamed('J-cut here');
   assert.equal(j.label, 'J-cut');
-  assert.match(j.meaning, /sound/i);
+  assert.match(j.meaning, /heard/i);
 });
 
 test('a place is told by a shot\'s number or a time, and two places are none', () => {

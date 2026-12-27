@@ -49,9 +49,12 @@ function found(answers, kept = null) {
   return out;
 }
 const report = (words) => [...words].sort().map(([w, at]) => `${w}: ${at.slice(0, 3).join('  ')}`);
+// When something was, as an agent is told it by this Mac's clock: "14:02", "23 Dec, 14:02", "2026-12-23 14:02" (words.mjs clock,
+// local-time.mjs). A time in a film has no second figure before the colon while the film is this short.
+const BY_THE_CLOCK = /(?:\b\d{4}-\d\d-\d\d |\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?, )?(?<![\d:.])(?:[01]\d|2[0-3]):[0-5]\d(?!:?\d|\.\d)/g;
 // Two answers are the same but for when they were given, the number an answer is known by, which cut0 gave it, and how
 // often a ruling was told: the film has more readers than its twin.
-const timeless = (text) => text.replace(/(\\?"pushed\\?":)\d+/g, '$1N').replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0');
+const timeless = (text) => text.replace(/(\\?"pushed\\?":)\d+/g, '$1N').replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/"([a-z_]*_ms|ms|elapsed_s|load|rate_per_min)":(null|[\d.]+)/g, '"$1":0').replace(BY_THE_CLOCK, 'WHEN');
 function apart(one, other) {
   const a = timeless(one), b = timeless(other);
   if (a === b) return null;
@@ -60,7 +63,17 @@ function apart(one, other) {
   return `${a.slice(Math.max(0, i - 60), i + 60)}  <>  ${b.slice(Math.max(0, i - 60), i + 60)}`;
 }
 
-test('nothing private is in any answer to an agent it was not shared with, and no answer tells what was kept', { timeout: 600000 }, async () => {
+test('two answers that were given in two minutes, or on two days, are the same, and two that name two places of a film are not', () => {
+  assert.equal(apart('saved 00:03.', 'saved 00:04.'), null);
+  assert.equal(apart('{"line":"saved 23:59"}', '{"line":"saved 23 Dec, 23:59"}'), null);
+  assert.equal(apart('at 2026-12-23 23:59, by', 'at 2026-12-24 00:00, by'), null);
+  assert.equal(apart('- t108, 15:00: they picked', '- t108, 15:01: they picked'), null);
+  assert.notEqual(apart('at 10:00:05', 'at 10:01:05'), null);
+  assert.notEqual(apart('from 0:03 to 0:05', 'from 0:03 to 0:06'), null);
+  assert.notEqual(apart('at 0:03.2', 'at 0:03.4'), null);
+});
+
+test('nothing private is in any answer to an agent it was not shared with, and no answer tells what was kept', { timeout: 1200000 }, async () => {
   const uris = every.addresses(), asks = every.calls();
   assert.deepEqual([...every.missing], [], 'say in VALUES what these names take, so that the reads that have them are read too');
   const wrong = {};
@@ -87,7 +100,7 @@ test('nothing private is in any answer to an agent it was not shared with, and n
 // that an answer saved for it and given to another shows.
 for (const [words, others] of [[true, true], [true, false], [false, true]]) {
   const said = [words && 'what is said', others && 'private records'].filter(Boolean).join(' and ');
-  test(`shared ${said} reach the film's agents and those of no film, and neither a key that reads no class P nor an agent of another film`, { timeout: 600000 }, async () => {
+  test(`shared ${said} reach the film's agents and those of no film, and neither a key that reads no class P nor an agent of another film`, { timeout: 1200000 }, async () => {
     const keys = (on) => ({ ...Object.fromEntries(Object.entries(READERS).map(([who, [lane, project]]) => [who, key(on, lane, project)])), 'a key that reads no class P': key(on, 'capped', null, ['D']), 'a chat of this film that reads no class P': key(on, 'capped-chat', null, ['D']), 'a key of this film that reads no class P': key(on, 'capped-film', 'film', ['D']) });
     const [mine, theirs] = [keys(d), keys(twin.d)];
     for (const on of [d, twin.d]) await share(on, 'film', words, others);
@@ -117,6 +130,45 @@ for (const [words, others] of [[true, true], [true, false], [false, true]]) {
     assert.deepEqual(wrong, {});
   });
 }
+
+// A cut that was sent has a list for each part, under its name: the one kept private stands there too, and in what is said of the
+// cut, of its shots, of what was kept and tried in them, and of what the lists that are worked on have of it.
+test('the private name of a part is in no answer where a cut that was sent has a list of it, and none tells it from another name', { timeout: 1200000 }, async () => {
+  const dir = tempDir('private-cuts');
+  const on = [];
+  try {
+    for (const name of ['one', 'other']) {
+      const at = await startTestDaemon(`cuts-${name}`, { dataDir: path.join(dir, name, 'data'), keyDir: path.join(dir, name, 'keys'), claudeProjects: path.join(dir, 'none') });
+      on.push({ d: at });
+      Object.assign(on.at(-1), await makePrivateFilm(at, dir, { twin: name === 'other', faces: true, cuts: true }));
+    }
+    const [one, other] = on;
+    const cuts = ['harbour-v1', 'harbour-v2'];
+    const all = await everyRead(one.d, one, { films: ['film'], more: { cut: cuts, version: cuts, a: [cuts[0]], b: [cuts[1]] } });
+    const uris = all.addresses(), asks = all.calls();
+    // How often a ruling was told is not the same for both, as they answer many questions at once.
+    const plain = (text) => text.replace(/(\\?"times\\?":)\d+/g, '$1N');
+    const wrong = {};
+    // The chat reads each address as the agent does; what its program hears by itself is its own.
+    for (const [who, addresses] of [['an agent of this film', uris], ['a chat connected to this film', ['cut0://so-far/film/shots']]]) {
+      const [lane, project] = READERS[who];
+      const { answers, broken } = await given(one.d, key(one.d, lane, project), addresses, asks);
+      const theirs = (await given(other.d, key(other.d, lane, project), addresses, asks)).answers;
+      const words = found(answers);
+      const told = [...answers].map(([asked, text]) => [asked, apart(plain(text), plain(theirs.get(asked) ?? ''))]).filter(([, x]) => x).map((x) => x.join(': '));
+      if (words.size) wrong[`${who} was given`] = report(words);
+      if (told.length) wrong[`${who} can tell the film from its twin`] = told.slice(0, 40);
+      if (broken.length) wrong[`${who}: broken reads`] = broken;
+      if (!answers.get('cut0://so-far/film/shots').includes(`${one.hidden}, 0:02 to 0:06`)) wrong[`${who} is not told the part by its id`] = answers.get('cut0://so-far/film/shots');
+    }
+    assert.deepEqual(wrong, {});
+    // Shared, it has its name for who may read it, also in what is kept of an answer, and for nobody else.
+    await share(one.d, 'film', true, true);
+    const some = ['story/film', 'notes/film', 'so-far/film', 'so-far/film/said', 'so-far/film/tried', 'so-far/film/left', 'film-shape/film/harbour-v2', 'problems/film/harbour-v2', `sent-compare/film/${cuts.join('/')}`].map((x) => `cut0://${x}`);
+    const [may, not] = [key(one.d, 'inside', 'film'), key(one.d, 'capped', 'film', ['D'])];
+    for (const [k, has] of [[may, true], [not, false], [may, true]]) for (const [uri, text] of (await given(one.d, k, some, [])).answers) assert.equal(text.includes('quokkascene'), has, `${uri} ${has ? 'has no name for who may read it' : 'has the name'}`);
+  } finally { for (const x of on) await x.d.stop(); }
+});
 
 // What a chat hears by itself is put together from records, each with a name in it. The same three names,
 // with something new about each: as it saves, as its turn ends, and as a chat starts.

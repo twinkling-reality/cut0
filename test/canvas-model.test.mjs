@@ -126,6 +126,9 @@ test('live: what changes the story reads it again; what only shows work does not
   assert.equal(live.apply({ event: 'call', data: { id: ++id, lane: 'lane-elsewhere', records: { count: 1, list: [{ record: 'b9', change: 'created', kind: 'branch' }] } } }).reread, true, 'a version made by a lane off the canvas still changes the story');
   assert.equal(live.apply({ event: 'event', data: { kind: 'role_join' } }).reread, false);
   for (const kind of ['scene', 'scene_proposal', 'thread', 'scene_work', 'answer']) assert.equal(live.apply({ event: 'event', data: { kind } }).reread, true, kind);
+  // A version saved in a folder cut0 follows is no call and no event: the folders' state says that one came or changed.
+  const folders = (mark) => live.apply({ event: 'work_folders', data: { on: 1, versions: 3, mark } }).reread;
+  assert.deepEqual([folders('one'), folders('one'), folders('two'), folders('two')], [false, false, true, false]);
   assert.equal(live.apply({ event: 'resync', data: {} }).reread, true);
   assert.equal(live.apply({ event: 'hello', data: { resumed: false } }).reread, false, 'the first hello comes with the first read');
   assert.equal(live.apply({ event: 'hello', data: { resumed: true } }).reread, false);

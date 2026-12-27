@@ -1,7 +1,6 @@
 // Deterministic SQLite view projection for all story graph event kinds.
-import { precedentLevel } from '../levels.mjs';
 import { FILM, leaveScene, placeScene, sceneGiven } from '../scenes.mjs';
-import { RULINGS, json, terms, branchLabels } from './schema.mjs';
+import { RULINGS, json, branchLabels } from './schema.mjs';
 import { applyWithdrawal, takesBack } from './withdraw.mjs';
 
 export function applyGraph(ctx, ev, p) {

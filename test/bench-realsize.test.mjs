@@ -2,6 +2,7 @@
 // Runs scripts/bench-realsize.mjs in --quick mode on ephemeral loopback ports (port 0)
 // and verifies JSON structure, all 6 real-size dimensions, integrity/security booleans,
 // CLI flag handling, and zero leftover temporary directories.
+// test-all: alone, it measures time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

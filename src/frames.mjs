@@ -26,11 +26,14 @@ import { openRegularNoFollow } from './io-safe.mjs';
 import { looksLikeFile } from './door-filter.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { wordsIn, loudIn, clock } from './stretch-facts.mjs';
+import { SPEECH_SWITCH } from './speech-switch.mjs';
 import { openGate } from './heavy/gate.mjs';
 
 export const FRAMES = 'share.frames';
 // The settings as the owner's Settings names them.
 export const FRAMES_AT = 'Settings, Permissions, "Send still pictures to agents"';
+// What an agent asks the person, once, before it looks at a still that was made on this Mac.
+export const FRAMES_ASK = `Look at one only when the person allows it. Ask once, in one sentence: "May I look at still pictures of your footage? In cut0: ${FRAMES_AT.replaceAll('"', '')}."`;
 export const A_CALL = 12;
 export const A_DAY = 120;
 const COUNT = 6;
@@ -183,7 +186,7 @@ export function createFrames({ store, dataDir, fileFor, pathOf = null, roots = (
         frames: frames.map((f, i) => ({ n: i + 1, at_s: f.at_s })),
         ...(late ? { held_left_out: late } : {}),
         loud: loudIn(store, project, clip.id, from, to),
-        words: speech ? wordsIn(store, project, clip.id, from, to) : 'not shared: the owner has share.speech off',
+        words: speech ? wordsIn(store, project, clip.id, from, to) : `not shared by the owner, who can in cut0: ${SPEECH_SWITCH}`,
         pictures_today: sent + frames.length, pictures_a_day: limit.day, pictures_a_call: limit.call,
         for_the_person: 'These pictures are for you alone. To show the person this footage, call show_footage with the clip and the range: never make them a sheet of frames.',
         line: `${plural(frames.length, 'frame')} of ${clip.id}, ${clock(from)} to ${clock(to)}.`,

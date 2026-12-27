@@ -25,7 +25,7 @@ async function film(name) {
   // What the camera does: it stands before the boat, goes closer to the net, turns before the lamp, and shakes in the hand before the gull.
   const see = (id, at) => d.store.observe(d.store.startRun(extractorActor('vision', 'made up', 'test'), P, { asset: id }), [{ name: 'vision.frames', about: { asset: id }, value: { frames: Array.from({ length: 60 }, (_, i) => ({ t: i + 0.5, moves: [0.002, 0], grow: 0, change: 0.1, ...at(i) })) } }]);
   see(C.boat, () => ({}));
-  see(C.net, () => ({ grow: 0.2 }));
+  see(C.net, () => ({ grow: -0.2 }));
   see(C.lamp, () => ({ moves: [0.2, 0] }));
   see(C.gull, (i) => ({ moves: i % 2 ? [0.06, 0.02] : [-0.06, -0.02] }));
   for (const part of ['Opening', 'Market']) ok(await ownerPost(d, 'scene', { project: P, action: 'add', name: part }), 201);

@@ -15,7 +15,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
@@ -24,6 +23,7 @@ import { serveReal } from './canvas-clean-made.mjs';
 import { mediaPart } from './stand-in-reads.mjs';
 import { madeReview, madeMorning, serveReview } from './review-made.mjs';
 import { openPage, serveShots, madeShots, madeStory, shotsRead, madeMedia, TITLE, MOVIE, MOVIE_LONG, SONG_LINE, LONG_WHY, LONG_LABEL, LONG_WHAT, PARTS } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,7 +73,7 @@ const RUNS = `const lines = [];
 const INK3 = 'rgb(106, 107, 107)';
 
 test('the storyboard of a version: its shots in Review\'s grid, its movie, what and why for the shot on screen', { skip, timeout: 900000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots-clip'));
   const movie = path.join(clipDir, 'c1.mp4');
   const shots = madeShots();
   const song = shots['version=arrival-song'];
@@ -86,11 +86,11 @@ test('the storyboard of a version: its shots in Review\'s grid, its movie, what 
       const sz = `${w}x${hgt}`;
       // Review's grid at this size: TASTE's long holds, drawn as pictures.
       const r = await open(chrome, `${rv.url}review-test.html`, { width: w, height: hgt });
-      await r.wait("return document.querySelector('.rv-groups .grp-strip[data-section=taste]')");
-      await r.ev("document.querySelector('.rv-groups .grp-strip[data-section=taste]').click();");
-      await r.wait("return document.querySelector('.rv-groups .grp-row[data-row=\"taste:long_hold_no_payoff\"]')");
-      await r.ev("document.querySelector('.rv-groups .grp-row[data-row=\"taste:long_hold_no_payoff\"]').click();");
-      await r.wait("return document.querySelectorAll('.rv-list.tiles .rv-tile').length >= 8");
+      await r.wait("return document.querySelector('.pg-groups .grp-strip[data-section=taste]')");
+      await r.ev("document.querySelector('.pg-groups .grp-strip[data-section=taste]').click();");
+      await r.wait("return document.querySelector('.pg-groups .grp-row[data-row=\"taste:long_hold_no_payoff\"]')");
+      await r.ev("document.querySelector('.pg-groups .grp-row[data-row=\"taste:long_hold_no_payoff\"]').click();");
+      await r.wait("return document.querySelectorAll('.rv-list .rv-tile').length >= 8");
       await pause(400);
       const rg = await r.ev(RV_GRID);
       await r.close();
@@ -329,7 +329,7 @@ test('the storyboard of a version: its shots in Review\'s grid, its movie, what 
 // A version's movie starts at its part's start and may run before its first shot and after its
 // last: there no shot is marked and the version is read, as when its row is in hand.
 test('the movie before the first shot and after the last: no shot marked, the version read', { skip, timeout: 300000 }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots-long-'));
+  const dir = tmpDir('shots-long');
   const long = path.join(dir, 'long.mp4');
   execFileSync('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', long]);
   const late = madeShots()['version=night-late'];
@@ -377,7 +377,7 @@ test('the movie before the first shot and after the last: no shot marked, the ve
 });
 
 test('the app opens the storyboard by its id and a version from a link, outside the row of views', { skip, timeout: 300000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots-clip'));
   const shots = madeShots();
   const media = madeMedia(shots);
   const answers = {
@@ -390,7 +390,7 @@ test('the app opens the storyboard by its id and a version from a link, outside 
     const p = await open(chrome, `${real.url}?view=shots&version=ferry-slow#code=made-up`, { width: 1380, height: 800 });
     await p.wait("return document.querySelectorAll('.shots-view .sv-tile').length >= 8");
     assert.equal(await p.ev("return document.querySelector('.sv-groups .grp-row.chosen-band')?.dataset.row;"), 'ferry-slow', 'the version the link names is in hand');
-    assert.deepEqual(await p.ev("return [...document.querySelectorAll('.shots-view .frame-view')].map((e) => e.dataset.view);"), ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'], 'the row of views as it was, without Shots');
+    assert.deepEqual(await p.ev("return [...document.querySelectorAll('.shots-view .frame-view')].map((e) => e.dataset.view);"), ['story', 'film', 'footage', 'settings'], 'the row of views as it was, without Shots');
     await p.key('esc');
     await p.wait("return !document.querySelector('.shots-view') && document.querySelector('.chapters')");
     assert.deepEqual(p.errors, [], 'no page errors');

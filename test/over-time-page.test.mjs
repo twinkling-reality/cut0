@@ -91,7 +91,9 @@ test('the page of what he learned says which versions broke it and since which i
   const e = (await learned(m)).find((x) => x.note.id === way.heard);
   await m.owned('heard', { project: undefined, id: way.heard, about: way.v[2] });
   await m.owned('learned_did', { entry: e.id, note: e.note.id, did: 'told-apart', right: true, version: way.v[4] });
-  const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${FILM}&view=techniques`, { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
+  const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${FILM}&view=settings`, { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
+  await p.wait("return !!document.querySelector('.grp-strip[data-section=learned]')");
+  await p.press('.grp-strip[data-section=learned]', 400);
   await p.wait(`return !!document.querySelector('.ln-card[data-id="${e.id}"]')`);
   await p.press(`.ln-card[data-id="${e.id}"]`, 400);
   await p.wait("return document.querySelector('.ln-lesson[data-who=agents] .ln-versions')");
@@ -122,6 +124,21 @@ test('in the second film the same rule says what its own versions did with it, u
   const clips = m.C[NEXT] = Object.fromEntries(['boat', 'gull', 'tide'].map((k) => [k, m.C[FILM][k]]));
   for (const [k, id] of Object.entries(clips)) m.d.store.recordAsset(m.probe, NEXT, { id, path: `/made/${NEXT}/${k}.mov`, type: 'video', probe: { duration: 30, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
   listen(m, NEXT);
+  // With footage there and nothing made, they are a row under the story, and stand in its place once it is pressed.
+  const q = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${NEXT}`, { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
+  await q.wait("return document.querySelector('.before-taught')?.textContent.startsWith('Rules from The lantern boat')");
+  assert.equal(await q.ev("return document.querySelector('.first-rules')"), null);
+  await q.press('.before-taught', 400);
+  assert.equal(await q.ev("return document.querySelector('.before .story-back').textContent"), 'Rules from The lantern boat');
+  const { rows, open } = await q.ev(LOOK);
+  assert.deepEqual([rows.length > 1, open], [true, null], 'he answered them all, so each is a line');
+  await q.key('Down');
+  assert.equal((await q.ev(LOOK)).open.text, rows[0][0], 'the arrows open one after another');
+  if (SHOTS) await q.shot('second-film-rules');
+  await q.key('Esc');
+  assert.ok(await q.ev("return !!document.querySelector('.before .lines') && !document.querySelector('.first-rules')"), 'and Esc is the way back to the story');
+  assert.deepEqual(q.errors, []);
+  await q.close();
   await m.owned('scene', { action: 'add', name: 'Arrival' }, NEXT);
   m.S[NEXT] = { Arrival: m.d.store.sceneRows(NEXT).find((x) => x.name === 'Arrival').id };
   for (const [i, shots] of [[['tide', 0, 4], ['boat', 0, 4.6]], [['tide', 0, 4], ['boat', 0, 4.6], ['gull', 2, 7]], [['tide', 0, 5], ['gull', 2, 7], ['boat', 0, 4.8]]].entries()) {
@@ -131,7 +148,9 @@ test('in the second film the same rule says what its own versions did with it, u
   const e = (await learned(m, NEXT)).find((x) => x.note?.id === way.heard);
   assert.deepEqual(e.agents.here.versions.map((v) => v.broke), [false, false, false]);
   await m.owned('learned_did', { entry: e.id, note: e.note.id, did: 'used-later', right: true, version: way.v[4] }, NEXT);
-  const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${NEXT}&view=techniques`, { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
+  const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${NEXT}&view=settings`, { width: 1440, height: 900, hash: '', pictures: false, shots: SHOTS });
+  await p.wait("return !!document.querySelector('.grp-strip[data-section=learned]')");
+  await p.press('.grp-strip[data-section=learned]', 400);
   await p.wait(`return !!document.querySelector('.ln-card[data-id="${e.id}"]')`);
   await p.press(`.ln-card[data-id="${e.id}"]`, 400);
   await p.wait("return document.querySelector('.ln-lesson[data-who=agents] .ln-here')");
@@ -154,7 +173,9 @@ test('a version that kept it in what was read of it stands among the kept, with 
   assert.deepEqual([v.broke, v.read], [false, '2 of 3 cuts, 1 not read']);
   await learned(m, NEXT);
   const open = async (project) => {
-    const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${project}&view=techniques`, { width: 1440, height: 900, hash: '', pictures: false });
+    const p = await openPage(chrome, `${m.d.bootstrap.split('/#')[0]}/?project=${project}&view=settings`, { width: 1440, height: 900, hash: '', pictures: false });
+    await p.wait("return !!document.querySelector('.grp-strip[data-section=learned]')");
+  await p.press('.grp-strip[data-section=learned]', 400);
     await p.wait(`return !!document.querySelector('.ln-card[data-id="${e.id}"]')`);
     await p.press(`.ln-card[data-id="${e.id}"]`, 400);
     await p.wait("return document.querySelector('.ln-lesson[data-who=agents] .ln-versions')");

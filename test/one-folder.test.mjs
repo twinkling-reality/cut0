@@ -120,7 +120,7 @@ test('one changed after the finish and before it is read in: nothing of the othe
   const folder = path.join(dir, 'rain', 'one');
   await makeMedia(folder, ['tone.wav']);
   const had = assets('film');
-  level = 2;
+  level = 4;
   await waitFor(() => d.ingest.waitNote() === 'waiting on memory pressure', { timeoutMs: 20000, everyMs: 10 });
   ok(await finish(await begin({ op: 'ingest', project: 'film', folder })));
   const back = swap(folder, path.join(home, 'clips'));

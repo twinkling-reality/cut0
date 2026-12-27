@@ -17,6 +17,7 @@ import { createProjectContext, filmForReader, resolveRef, expandSegments } from 
 import { MAX_RANGE_S } from './preview-plan.mjs';
 import { projectFrameRate } from './frame-rate.mjs';
 import { forgettable } from './newest.mjs';
+import { readSentFilmTimeline } from './sent-films.mjs';
 
 const OWNER = Object.freeze({ actor: 'owner', type: 'owner' });
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -128,7 +129,52 @@ export function resolveTimecode(store, project, { sequence, part, version: versi
     || (typeof versionArg === 'string' && versionArg.trim())
     || (typeof part === 'string' && part.trim())
     || (sequence === undefined && part === undefined && versionArg === undefined ? FILM : '');
-  if (!rawRef) throw new Refusal({ field: 'sequence', fix: 'sequence (or part/version) is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id/name (sc<n> or "Part Two"), or "film".' });
+  if (!rawRef) throw new Refusal({ field: 'sequence', fix: 'sequence (or part/version) is a Final Cut sequence id (a<hex>), branch id (b<n>), export id (x<n>), scene id/name (sc<n> or "Part Two"), sent film ("sent:<name>"), or "film".' });
+  if (rawRef.startsWith('sent:')) {
+    const sentName = rawRef.slice(5).trim();
+    const parsed = parseTimecode(t, { rate: null });
+    const tl = readSentFilmTimeline(store, project, { name: sentName, t: parsed.s });
+    const hit = tl.at ?? null;
+    return {
+      project,
+      sequence: rawRef,
+      t: parsed.s,
+      duration_s: tl.duration_s,
+      fps: tl.fps,
+      asset: hit?.asset ?? null,
+      clip: hit?.asset ?? hit?.media ?? null,
+      library_asset: null,
+      source_in_s: hit?.src_in_s ?? null,
+      source_out_s: hit?.src_out_s ?? null,
+      source_at_s: hit?.source_at_s ?? null,
+      clip_in_s: hit?.film_in_s ?? null,
+      clip_out_s: hit?.film_out_s ?? null,
+      row: hit?.row ?? null,
+      row_index: hit?.index ?? null,
+      item: hit?.row ?? null,
+      kind: hit?.kind ?? null,
+      branch_row: null,
+      scene: hit?.part ?? null,
+      version: sentName,
+      shot: hit ? {
+        index: hit.index,
+        row: hit.row,
+        part: hit.part,
+        media: hit.media,
+        clip: hit.asset ?? hit.media,
+        source_in_s: hit.src_in_s,
+        source_out_s: hit.src_out_s,
+        source_at_s: hit.source_at_s,
+        film_in_s: hit.film_in_s,
+        film_out_s: hit.film_out_s,
+        note: hit.note,
+      } : null,
+      connected: [],
+      line: hit
+        ? `At ${parsed.s} s on ${sentName}: ${hit.part} row ${hit.row} (${hit.media}).`
+        : `At ${parsed.s} s on ${sentName}.`,
+    };
+  }
   const seqRef = resolvePartOrSeq(store, project, rawRef);
   const head = store.head?.()?.hash ?? null;
   const tlKey = `${project}\0${seqRef}\0${isOwner ? 'O' : `A:${reader?.seen?.(project, 'P') ? '1' : '0'}:${scope?.scene ?? ''}`}`;

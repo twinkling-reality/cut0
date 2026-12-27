@@ -25,8 +25,8 @@
 /* What the moment shows, as the Shots page names a shot: two lines kept for it, so a name that comes later moves nothing. */
 .mk-what { display: block; height: calc(2 * var(--text-line)); margin: 8px 6px 0; overflow: hidden; overflow-wrap: anywhere; text-align: left; }
 /* The technique's name, where cut0 knows one at this moment. */
-.mk-term { align-self: flex-start; max-width: calc(100% - 24px); margin: 2px 12px 0; padding: 0; border: 0; background: none; color: var(--film-line); font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
-.mk-term:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mk-term { align-self: flex-start; max-width: calc(100% - 24px); margin: 2px 12px 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; cursor: pointer; }
+.mk-term:hover { text-decoration-color: var(--ink); }
 .mk-none { position: absolute; left: 16px; top: 14px; font-size: var(--label-size); color: var(--ink-3); overflow-wrap: anywhere; }
 .mk-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
 .mk-stands { overflow: hidden; text-overflow: ellipsis; }
@@ -34,11 +34,9 @@
 .mk-when { margin-left: auto; font-variant-numeric: tabular-nums; }
 .mk-foot > .ln-tick { display: none; }
 .mk-moment.kept .mk-foot > .ln-tick { display: block; }
-/* One alone: its press stands where the day was, while the pointer or the keys are on the card. */
-.mk-keep { display: none; margin-left: auto; padding: 2px 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
+/* One alone: its press stands beside the day. */
+.mk-keep { flex: none; padding: 2px 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
 .mk-keep:hover { background: var(--hair); }
-.mk-moment:is(:hover, :focus-within) .mk-keep { display: block; }
-.mk-moment:is(:hover, :focus-within) .mk-when:has(+ .mk-keep) { display: none; }
 
 /* One open (instead.js): two cards of one size, what each is under its picture, and his words under both. */
 .mk-open[hidden], .mk-pair [hidden] { display: none; }

@@ -23,9 +23,10 @@ export function mediaPart(q, project, assets, copies = {}) {
 // The Breakdown's read, of a made-up presence read, its clips and the places, faces and moments reads
 // (`moments`: (person_key) to the people-moments read's answer), each none when a stand-in has none.
 export function breakdownPart(q, project, { presence, clips = [], places = [], faces = null, moments = () => null }) {
-  const of = breakdownOf({ presence, clips, places });
+  const of = breakdownOf({ presence, clips, places, people: (id) => clips.filter((c) => c.who?.some((x) => x.id === id)).map((c) => ({ asset: c.id, likely: c.who.find((x) => x.id === id).likely })) });
   if (q.has('person')) return { project, ...momentsOf(faces, q.get('person'), moments, of.clip) };
   if (!q.has('list')) return { project, ...of.summary() };
+  if (q.has('clips')) return { project, list: q.get('list'), clips: of.clips(q.get('list'), q.get('clips')) };
   return { project, list: q.get('list'), ...of.list(q.get('list'), Number(q.get('offset') ?? 0), Number(q.get('limit') ?? 500)) };
 }
 

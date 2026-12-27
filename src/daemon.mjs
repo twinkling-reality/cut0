@@ -10,15 +10,15 @@
 // compared with the one kept there, and every view is rebuilt from the log.
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { openStore, DAEMON, readHeadFile } from './store.mjs';
+import { keepHeadBefore } from './head-kept.mjs';
 import { startHeld } from './folder-lock.mjs';
 import { quoted } from './doctor-probes.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
-import { readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
+import { readRegularNoFollow } from './io-safe.mjs';
 import { sameText as same, keyRefusal } from './own-keys.mjs';
 import { logText } from './log-text.mjs';
 import { proofFor, proofForLane, QUESTION } from './lead-door.mjs';
@@ -34,7 +34,8 @@ import { createFinder, finderProgram } from './ingest/finder.mjs';
 import { createExtractor } from './extract.mjs';
 import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
-import { backupNow, scheduleBackups } from './backup.mjs';
+import { backupsApart, scheduleBackups } from './backup.mjs';
+import { createPlayCopies, createSpace } from './space.mjs';
 import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
 import { importBoard } from './board-import.mjs';
 import { importFcp } from './fcp/connector.mjs';
@@ -44,7 +45,7 @@ import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
 import { createWorkFolders } from './work-folders/follower.mjs';
-import { createRunner, fireworksKeyOf } from './runner.mjs';
+import { createRunner } from './runner.mjs';
 import { createStream } from './stream.mjs';
 import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
@@ -55,7 +56,7 @@ import { createChats } from './chats.mjs';
 import { createAgentWork } from './agent-work.mjs';
 import { createFilms } from './films.mjs';
 import { slimOf } from './board-slim.mjs';
-import { sendJson, attachJsonBuf, serveMedia, serveFile, inside, setQos, withQos, relocateDataPath } from './media.mjs';
+import { AGAIN_LINE, sendJson, attachJsonBuf, serveMedia, serveFile, inside, setQos, withJobSignal, withQos, relocateDataPath } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
@@ -64,6 +65,21 @@ import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
+import { readSentLedger, readSentFilmTimeline, resolveSentFilmMedia } from './sent-films.mjs';
+import { keptInFilm } from './kept-in-film.mjs';
+import { compareProjectSent } from './sent-compare.mjs';
+import { createFilmCut } from './film-cut.mjs';
+import { createCutOpened } from './cut-opened.mjs';
+import { createFits } from './fits.mjs';
+import { createVersionMovies } from './version-movie.mjs';
+import { createFilmStory } from './film-story.mjs';
+import { createCraft } from './craft.mjs';
+import { createFilmShape } from './film-shape-read.mjs';
+import { sampleOutsideGroupFaces, registerFacePrecisionOp } from './face-precision.mjs';
+import { createStoryPlan } from './story-plan.mjs';
+import { createStories } from './stories.mjs';
+import { createCutStory } from './stories-cut.mjs';
+import { createHappenings } from './happenings/page.mjs';
 import { createMoments } from './moments.mjs';
 import { createCoverageViews } from './coverage.mjs';
 import { createCopiesViews } from './copies.mjs';
@@ -82,7 +98,7 @@ import { createForward, forwardProgram } from './setup/forward.mjs';
 import { createEveryFolder } from './claude-code/every-folder.mjs';
 import { createLinks } from './links.mjs';
 import { createFrames } from './frames.mjs';
-import { createExportChecksViews, runExportChecks } from './export-checks.mjs';
+import { createExportChecksViews } from './export-checks.mjs';
 import { createPeopleMomentsViews } from './people-moments.mjs';
 import { createSpeechMetaViews } from './speech-meta.mjs';
 import { createFlagsViews } from './flag-proposals.mjs';
@@ -124,129 +140,38 @@ import { createMacLimits } from './heavy/setting.mjs';
 import { gateFolder } from './heavy/limits.mjs';
 import { createDoctorViews } from './doctor.mjs';
 import { createBatches } from './batches.mjs';
-import { closeVisualWorkers } from './visual-search.mjs';
+import { closeVisualWorkers, defaultSiglipModelsDir, encodeVisualQuery, siglipAvailable } from './visual-search.mjs';
 import { stopLocalVlmServers } from './vlm.mjs';
 import { createStillsSentViews } from './stills-sent.mjs';
 import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } from './key-folder.mjs';
-import { chainBreak } from './log-check.mjs';
 import { noteFormatAtStart } from './log-format.mjs';
 import { recordsCount, startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
 import { messagePage } from './message-page.mjs';
 import { PAGES } from './board/page-words.js';
 import { PARTS_FROM } from './store-parts.mjs';
-import { createKeptCheck, startUpkeep } from './upkeep.mjs';
+import { clearCut, createKeptCheck, startUpkeep } from './upkeep.mjs';
+import { keepRoom } from './memory-kept.mjs';
+import {
+  SESSION_HEADER, SESSION_COOKIE_MAX_AGE_S, BODY_LIMIT,
+  SECURITY_HEADERS, STATIC_TYPES, parseCookie, writeSecret,
+  loadOrCreateSession, readBody, readJson, refusalBody, fcpSource, boardFolder,
+} from './daemon/http-utils.mjs';
 import { heldSince, holdsNow } from './held-copies.mjs';
 
-export { defaultKeyDir };
+export { defaultKeyDir, BODY_LIMIT, boardFolder };
 export const DEFAULT_PORT = 4756;
 // A database this large is not looked through in a moment (answerEarly).
 const APART_BYTES = 256 * 2 ** 20;
-const SESSION_HEADER = 'x-cut0-session';
-const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-// From the last use: each opening of the page and each read of where cut0 stands gives the cookie anew.
-const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 3600;
-function parseCookie(header, name) {
-  if (typeof header !== 'string' || !header) return null;
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
-  }
-  return null;
-}
-function loadOrCreateSession(file) {
-  try {
-    const existing = readRegularNoFollow(file).toString('utf8').trim();
-    if (SESSION_TOKEN_RE.test(existing)) return existing;
-  } catch { /* missing or unreadable: generate fresh */ }
-  const fresh = crypto.randomBytes(32).toString('base64url');
-  writeSecret(file, `${fresh}\n`);
-  return fresh;
-}
-function writeSecret(file, text) {
-  writeFileAtomic(file, text, { mode: 0o600, fsync: false });
-}
 const MEDIA_TTL_S = 3600;
-export const BODY_LIMIT = 1024 * 1024;
+// How long a clip that is asked for waits for its playback copy to be made again.
+const COPY_WAIT_MS = 20000;
+// How long after it was written to, and how often else, the database is looked at for how it is left.
+const LEFT_SOON_MS = 100;
+const LEFT_MS = 1000;
 export { MAX_JSON_DEPTH, jsonDepthOver };
 // Tools whose call adds a record: answered 201 Created.
 const WRITES = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
-const SECURITY_HEADERS = {
-  'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'",
-  'x-frame-options': 'DENY',
-  'referrer-policy': 'no-referrer',
-  'cross-origin-resource-policy': 'same-origin',
-  'x-content-type-options': 'nosniff',
-};
-const STATIC_TYPES = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
-};
-export const escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-
-function readBody(req, limit = BODY_LIMIT, { raw = false } = {}) {
-  return new Promise((resolve, reject) => {
-    const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared > limit) {
-      reject(new Refusal({ field: 'body', fix: `the request is ${declared} bytes; the most is ${limit}. Send paths to media, not the media.` }, 413));
-      return;
-    }
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        req.pause();
-        reject(new Refusal({ field: 'body', fix: `the request is over ${limit} bytes. Send paths to media, not the media.` }, 413));
-      } else chunks.push(c);
-    });
-    req.on('end', () => { const buf = Buffer.concat(chunks); resolve(raw ? buf : buf.toString('utf8')); });
-    req.on('error', reject);
-  });
-}
-async function readJson(req) {
-  const ct = String(req.headers['content-type'] || '');
-  if (!/^application\/json\b/i.test(ct)) throw new Refusal({ field: 'content-type', fix: 'send JSON with Content-Type: application/json.' }, 415);
-  const text = await readBody(req);
-  if (!text.trim()) return {};
-  if (jsonDepthOver(text)) throw new Refusal({ field: 'body', fix: `the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` }, 400);
-  let body;
-  try { body = JSON.parse(text); } catch { throw new Refusal({ field: 'body', fix: 'the body is not valid JSON.' }, 400); }
-  if (body === null || typeof body !== 'object') throw new Refusal({ field: 'body', fix: 'the body is a JSON object, such as {"project": "my-film"}.' }, 400);
-  return body;
-}
-const refusalBody = (e) => ({ error: 'refused', line: `Refused: ${e.problems.map((p) => p.fix).join(' ')}`.slice(0, 2000), ...(e.mend ? { mend: e.mend } : {}), problems: e.problems, ...(e.ask ? { ask: e.ask } : {}) });
-
-// Where a Final Cut import reads from: one of a library bundle, a folder of copies, or the
-// automatic backups (a backups folder and a library name, both optional).
-function fcpSource(a) {
-  const given = ['bundle', 'copy', 'backups'].filter((k) => a[k] !== undefined);
-  if (given.length > 1) throw new Refusal({ field: given[1], fix: 'name one source: bundle, copy or backups.' });
-  for (const k of ['bundle', 'copy']) {
-    if (a[k] !== undefined && !(typeof a[k] === 'string' && a[k].startsWith('/') && a[k].length < 4096)) throw new Refusal({ field: k, fix: `${k} is an absolute path.` });
-  }
-  if (a.bundle) return { bundle: a.bundle };
-  if (a.copy) return { copy: a.copy };
-  const b = a.backups ?? {};
-  if (typeof b !== 'object' || Array.isArray(b)) throw new Refusal({ field: 'backups', fix: 'backups is {"root", "library"}, both optional.' });
-  if (b.root !== undefined && !(typeof b.root === 'string' && b.root.startsWith('/'))) throw new Refusal({ field: 'backups.root', fix: 'backups.root is an absolute path.' });
-  if (b.library !== undefined && !(typeof b.library === 'string' && b.library && !b.library.includes('/') && b.library.length <= 255)) throw new Refusal({ field: 'backups.library', fix: 'backups.library is the library\'s folder name in the backups folder.' });
-  return { backups: { root: b.root, library: b.library } };
-}
-
-// The folder --board names, as it really is. The board's files go out to any local process with no
-// session, so it is never a folder that is, holds or sits in one cut0 keeps private (own), nor one
-// that holds the home folder.
-export function boardFolder(dir, own) {
-  const boardDir = fs.realpathSync(dir);
-  let home = os.homedir();
-  try { home = fs.realpathSync(home); } catch { /* the home folder as given */ }
-  if (own.some((r) => inside(boardDir, [r]) || inside(r, [boardDir])) || inside(home, [boardDir])) {
-    throw new Error(`cut0 will not start: --board ${boardDir} is, holds or sits in a folder cut0 keeps private (its data, keys, footage or notes) or holds the home folder. Name a folder of page files only.`);
-  }
-  return boardDir;
-}
 
 // Its data folder and its key folder are held for as long as it runs (folder-lock.mjs): one cut0 per
 // data folder, and one data folder per key folder.
@@ -317,14 +242,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const backupDir = path.resolve(opts.backupDir ?? path.join(realData, 'backups'));
   if (inside(realKeys, [realData]) || inside(realData, [realKeys])) throw new Error('cut0 will not start: the key folder must be outside the data folder, and the data folder outside it.');
   await hold(realKeys, { keys: true });
+  clearCut([realData, realKeys]);
   const boardDir = opts.boardDir ? boardFolder(opts.boardDir, [realData, realKeys, ...footage, ...notes]) : null;
   const keyFile = path.join(realKeys, 'log.key');
   const headFile = path.join(realKeys, 'head.json');
   const fresh = !fs.existsSync(keyFile);
   const key = fresh ? crypto.randomBytes(32) : Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
   if (key.length !== 32) throw new Error(`cut0 will not start: ${keyFile} is not a 32-byte key.`);
-  const chainBroken = (file) => chainBreak(file, key);
-  const writeHead = (h) => writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`);
+  const before = keepHeadBefore(realKeys, { log, everyMs: opts.headKeptMs });
+  const writeHead = (h) => { writeSecret(headFile, `${JSON.stringify({ id: h.id, hash: h.hash })}\n`); before.moved(h); };
   const keptHead = !fresh && !opts.acceptLog ? readHeadFile(headFile) : null;
   let stream = null;
   let versionResults = null;
@@ -336,8 +262,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
     key, keyDir: realKeys, verifyFull: opts.verifyFull === true || opts.acceptLog === true,
     expectedHead: fresh || opts.acceptLog ? null : keptHead, requireHead: !fresh,
     onHead: (h) => { try { writeHead(h); } finally { stream?.wake(); versionResults?.soon(); loop?.moved(); } },
-    log, asItIs: opts.acceptLog === true, checksNext: true,
+    log, asItIs: opts.acceptLog === true, checksNext: true, asLeftFrom: opts.partsFrom ?? PARTS_FROM,
   });
+  const leaveRoom = keepRoom(store.db, { log });
   unsecret = (t) => store.activity.unsecret(t);
   // The owner's own text is refused when it carries a key, cut0's own or one it keeps secret: the
   // event log cannot be edited, so a pasted key must never reach it. The refusal is the same whatever
@@ -350,15 +277,19 @@ async function startOn(servers, opts, hold, say = () => {}) {
   let chain;
   let views;
   let back = null;
+  // A long log that is as this cut0 left it is read through while cut0 is used already (as-left.mjs).
+  let beside = null;
   try {
-    if (!store.fastPath && store.head().id >= (opts.partsFrom ?? PARTS_FROM)) {
+    if (store.asLeft) beside = await store.checkBeside();
+    if (beside) log(`the log and its tables are as cut0 left them, ${store.head().id} events: all of it is checked while cut0 runs`);
+    if (!store.fastPath && !beside && store.head().id >= (opts.partsFrom ?? PARTS_FROM)) {
       at = ['check', 0, store.head().id];
       if (!starting) await answerEarly();
     }
-    if (store.fastPath && !opts.verifyFull && !opts.acceptLog && !fresh) {
+    if (beside || (store.fastPath && !opts.verifyFull && !opts.acceptLog && !fresh)) {
       const now = store.head();
-      chain = { ok: true, events: now.id, head: now.hash, keyed: store.verifiedKeyed, fastPath: true };
-      views = { changed: [], fastPath: true };
+      chain = { ok: true, events: now.id, head: now.hash, keyed: store.verifiedKeyed, ...(beside ? { asLeft: true } : { fastPath: true }) };
+      views = { changed: [], fastPath: !beside };
       if (opts.seed !== false) seedConcepts(store, { log });
     } else {
       const stop = (why) => {
@@ -388,19 +319,32 @@ async function startOn(servers, opts, hold, say = () => {}) {
       }
       writeHead(now);
       // Views are rebuilt from the log at every full start; a table that differs was changed outside the daemon.
-      views = parts?.views() ?? store.rebuildViews();
+      views = parts?.views?.() ?? store.rebuildViews();
       if (views.changed.length) log(`views rebuilt from the log; these differed from it: ${views.changed.join(', ')}`);
       if (opts.seed !== false) seedConcepts(store, { log });
     }
+    before.moved(store.head());
     store.wentBack(keys.done(log, { whole: chain.ok, back }));
     // On a full disk the next start notes it.
     try { noteFormatAtStart(store); } catch (e) { if (!diskFull(e)) throw e; }
   } catch (e) {
+    leaveRoom();
+    await store.stopBeside();
     store.close();
+    await before.stop();
     throw e;
   }
   meter.end();
   meter = null;
+  const besideAt = performance.now();
+  const checked = beside?.done.then((r) => {
+    if (r?.ok) log(`the whole log was read through while cut0 ran: intact, ${r.events} events, in ${Math.round((performance.now() - besideAt) / 1000)} seconds`);
+    return r;
+  });
+  // How the database is left is kept soon after it was written to, and else looked at now and then.
+  let leaving = null;
+  const keepLeft = () => { let did = false; try { did = store.keepLeft(); } catch { /* the next look */ } leaving = setTimeout(keepLeft, did ? LEFT_SOON_MS : LEFT_MS); leaving.unref(); };
+  keepLeft();
   const extractor = createExtractor({
     binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}),
@@ -418,8 +362,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
     dir: macFolder, limits: macLimits.limits, log, ...(opts.heavy?.gate ?? {}),
     memory: opts.pressure ? async () => ({ ...(await freeNow()), pressure: await opts.pressure() }) : freeNow,
   });
+  // The playback copies, put away while nobody plays them, and what cut0 takes on this Mac (space.mjs).
+  const copies = createPlayCopies({ store, dataDir: realData, dir: path.join(realData, 'proxies'), log });
+  const space = createSpace({ store, dataDir: realData, backupDir, copies });
+  // The page waits a moment for one that has to be made again, as for one that loads. false: it takes longer.
+  const copyHere = (id) => Promise.race([copies.here(id).then(() => true, () => true), new Promise((r) => { setTimeout(r, COPY_WAIT_MS, false).unref(); })]);
   const ingest = createIngest({
-    agent, heavy,
+    agent, heavy, copies,
     store, extractor, dataDir: realData, keyDir: realKeys, log, loadLimit: opts.loadLimit, pollMs: opts.pollMs ?? 2000,
     remuxHevc: opts.remuxHevc === true, ...(opts.pressure ? { pressure: opts.pressure } : {}), fcpWait: opts.fcpWait,
     reads: { pathOf: (fd, st) => pathOf(fd, st), roots: () => mediaRoots() }, doctor: { options: () => doctorOptions(), deps: opts.doctor?.deps },
@@ -452,7 +401,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
   const previews = createPreviews({
-    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy,
+    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy, copies,
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
@@ -460,7 +409,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // saves there becomes a version of its part, with no call from the agent. The Claude Code
   // connector tells it where a folder named by its Claude Code name is.
   const workFolders = createWorkFolders({
-    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => stream?.wake(['work_folders']), places: claudeCode.places,
+    store, dataDir: realData, keyDir: realKeys, previews, log, heavy, onChange: () => { stream?.wake(['work_folders']); filmShape?.ahead(); }, places: claudeCode.places,
     ...(opts.workFoldersMs ? { everyMs: opts.workFoldersMs } : {}), ...(opts.workFoldersSettleMs !== undefined ? { settleMs: opts.workFoldersSettleMs } : {}),
   });
   // The film as one file, made of the movies exported of its parts (deliver.mjs).
@@ -489,7 +438,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const links = createLinks({ store, setup: (id) => offers.get(id) });
   // Still pictures for an agent's own eyes, where the owner allows them (frames.mjs).
   const frames = createFrames({ store, heavy, dataDir: realData, fileFor: previews.fileFor, roots: () => mediaRoots(), pathOf: (fd, st) => pathOf(fd, st), log, ...(opts.framesNow ? { now: opts.framesNow } : {}) });
-  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
+  const door = createDoor({ store, ingest, heavy, dataDir: realData, keyDir: realKeys, origin: boardOrigin, footage, notes, log, previews, listener, deliver, chatView, frames, workFolders: workFolders.story, filmShape: { read: (...a) => filmShape.read(...a) }, filmCut: { playing: (...a) => filmCut.playing(...a), fits: { at: (...a) => fits.at(...a) }, story: (...a) => cutStory(...a) }, remakeFor: ingest.holdChanged, ...(opts.loopTiming ? { loopTiming: opts.loopTiming } : {}), ...(opts.exportStep ? { exportStep: opts.exportStep } : {}) });
   // What agents hear by themselves (agent-loop/): a chat that waits to be woken looks when the log moves.
   loop = door.loop;
   // The owner's passkeys, read from the log; once one is enrolled, owner writes need its signature.
@@ -498,7 +447,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const chats = createChats({ store, dataDir: realData, keyDir: realKeys, log });
   const agentWork = createAgentWork({ store, titleOf: claudeCode.titleOfLane, called: (project) => offers.called(project), pictures: (project) => ingest.pictures(project) });
   // A chat's key is kept for its hooks alone, once the owner turns them on (agent-loop/chat-keys.mjs).
-  const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log });
+  const chatKeys = createChatKeys({ store, keyDir: realKeys, api: `http://127.0.0.1:${port}`, log, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   chatKeys.ended();
   // The owner's connect and disconnect (connect.mjs) mint and revoke as the lead.
   const connect = createConnect({ store, door, chats, keyDir: realKeys, chatKeys, api: `http://127.0.0.1:${port}`, lead: () => { const t = store.tokenFor(leadToken); return { lane: t.lane, scopes: t.scopes, budget: t.budget }; } });
@@ -513,7 +462,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const every = createEveryFolder({ store, keyDir: realKeys, can: !!opts.claude?.home || ownMac, log, ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   every.start();
   const forward = createForward({ program: forwardProgram({ named: opts.setup?.forward, usual: opts.chooser?.usual === true, dataDir: realData }), log });
-  const offers = createOffers({ store, signedIn: () => signedIn(), origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
+  // cut0-extract, the program that looks at footage and listens to songs, takes half a minute to make, and minutes on a full Mac. So it is
+  // made soon after cut0 is up, and at once when a chat asks for a film, and not when a first cut waits for its song. It looks at nothing of theirs.
+  const making = new AbortController();
+  const makeReader = () => { withJobSignal(making.signal, () => extractor.info()).catch(() => { /* the first step that needs it says why */ }); };
+  const offers = createOffers({ store, signedIn: () => signedIn(), ready: makeReader, origin: boardOrigin, dataDir: realData, keyDir: realKeys, connect, chatKeys, ingest: ownerIngest, workFolders, log, every, caller: opts.setup?.caller ?? (ownMac ? chatAt : undefined), forward, showThere: (project) => stream?.show(project) ?? false, ...(opts.setup?.free ? { free: opts.setup.free } : {}), ...(opts.claude?.home ? { home: opts.claude.home } : {}) });
   loop.asks(offers);
   // The Mac's own window for choosing a folder (ingest/choose.mjs).
   // The Mac's own window that asks whether a browser may sign in (sign-in-ask.mjs), under the same switch.
@@ -540,9 +493,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     keepAwake.sync(needed, needed > 0);
   };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
-  const fireworksKey = fireworksKeyOf({ keyDir: realKeys });
   runner = createRunner({
-    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, fireworksKey, onLiveChange: syncKeepAwake,
+    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, onLiveChange: syncKeepAwake,
     ...(opts.maxRuns !== undefined ? { maxRuns: opts.maxRuns } : {}),
     ...(opts.agent ?? {}), command: agent.command, why: agent.why,
   });
@@ -566,6 +518,34 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const firstCut = createFirstCut({ store });
   const compare = createCompare({ store });
   const continuity = createContinuity({ store });
+  const storyPlanViews = createStoryPlan({ store });
+  const happenings = createHappenings({ store });
+  registerFacePrecisionOp(store);
+  // A cut as the owner watches it, with a frame of it for each of its shots.
+  const filmCut = createFilmCut({ store, followed: workFolders });
+  previews.frames(filmCut.pictureOf);
+  const cutStory = createCutStory({ store, filmCut });
+  const storyWays = createStories({ store, cutStory });
+  const cutOpened = createCutOpened({ store, cuts: (project) => readSentLedger(store, project).films.map((f) => f.name) });
+  const filmStory = createFilmStory({ store, followed: workFolders, filmCut });
+  // What fits a place in a cut (fits.mjs). Words are held against pictures where the model for it is on this Mac.
+  const modelsDir = defaultSiglipModelsDir(realData);
+  const fits = createFits({ store, filmCut, picture: (words) => (siglipAvailable(modelsDir) ? heavy.answer({ kind: 'finding pictures by words' }, () => encodeVisualQuery(words, { modelsDir })) : null) });
+  const versionMovies = createVersionMovies({ store, dataDir: realData, at: filmCut.versionAt, previews, followed: workFolders.story, heavy, log });
+  const craft = createCraft({ store, filmCut, filmStory, previews, dataDir: realData, heavy });
+  const filmShape = createFilmShape({ store, filmCut, dataDir: realData, heavy, log });
+  const sentViews = {
+    route(p, q) {
+      if (p === '/api/board/sent-films') return readSentLedger(store, q.get('project'), { reader: { owner: true, seen: () => true, shown: () => true } });
+      if (p === '/api/board/sent-films/timeline') {
+        const tl = readSentFilmTimeline(store, q.get('project'), { name: q.get('name') || null, t: q.get('t') });
+        return { ...tl, keeps: keptInFilm(store, q.get('project'), tl) };
+      }
+      if (p === '/api/board/sent-compare') return compareProjectSent(store, q.get('project'), q.get('prev') || 'last', q.get('cur') || 'working');
+      if (p === '/api/board/faces/precision-sample') return sampleOutsideGroupFaces(store, q.get('project'), { limit: Number(q.get('limit')) || 20 });
+      return filmCut.route(p, q) ?? craft.route(p, q) ?? filmStory.route(p, q) ?? filmShape.route(p, q) ?? storyPlanViews.route(p, q) ?? storyWays.route(p, q);
+    },
+  };
   const findings = createFindingsViews({ store, read: (q) => continuity.route('/api/board/continuity', q) });
   const moments = createMoments({ store });
   const coverageViews = createCoverageViews({ store });
@@ -618,7 +598,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const doctorOptions = () => ({
     kept: keptCheck, dataDir: realData, keyDir: realKeys, backupDir, port, running: true, broken: store.logTrouble, binDir: opts.binDir ?? path.join(realData, 'bin'),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}), ...(opts.claudeProjects ? { claudeProjects: opts.claudeProjects } : {}),
-    ...(agent.command ? { agent: agent.command[0], freeAgent: opts.agent?.free === true } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null, fireworks: !!fireworksKey.key,
+    ...(agent.command ? { agent: agent.command[0], freeAgent: opts.agent?.free === true } : { noAgent: agent.why }), separate: opts.listen?.separate ?? null,
     ...(opts.doctor?.options ?? {}),
   });
   const doctorViews = createDoctorViews({ options: doctorOptions, deps: opts.doctor?.deps ?? {} });
@@ -708,7 +688,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const tokenCtx = (req) => {
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
     const t = m ? store.tokenFor(m[1]) : null;
-    return t ? { lane: t.lane, key: t.event, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}), ...(t.tools ? { tools: t.tools } : {}) } : null;
+    return t ? { lane: t.lane, key: t.event, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}), ...(t.tools ? { tools: t.tools } : {}), ...(t.by_person ? { by_person: true } : {}) } : null;
   };
   const needToken = (req) => {
     const ctx = tokenCtx(req);
@@ -894,6 +874,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           if (!item) return sendJson(res, 404, { error: 'no such media' });
           if (item.preview) return m[3] ? sendJson(res, 404, { error: 'a preview has no poster' }) : await previews.serveId(req, res, item.preview, { pathOf });
           const roots = mediaRoots();
+          if (!m[3] && item.asset && !(await copyHere(item.asset))) return sendJson(res, 503, { status: 'pending', line: AGAIN_LINE }, { 'retry-after': '2' });
           return await serveMedia(req, res, relocateItem(item, roots), m[3] ? 'poster' : 'file', {
             hold: store.holdOf(item.asset, item.source ?? item.path), roots, pathOf,
             onStale: () => ingest.remake('post-media', post.project, post.id, { n: item.n }),
@@ -905,6 +886,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           const where = a && store.assetPaths(a.id)[0];
           if (!where) return sendJson(res, 404, { error: 'no such asset' });
           const roots = [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project, { ever: true }).map((f) => f.path), ...footage];
+          if (m[2] === 'file' && !(await copyHere(a.id))) return sendJson(res, 503, { status: 'pending', line: AGAIN_LINE }, { 'retry-after': '2' });
           const item = relocateItem({ ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' }, roots);
           return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
             hold: store.holdOf(a.id, where.path), roots, pathOf,
@@ -999,6 +981,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
             if (ev.kind === 'setting') {
               syncKeepAwake();
               if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true && ev.project) ingest.backfillFaces(ev.project);
+              if (ev.payload?.name === 'look.here' && ev.payload?.value === true && ev.project) ingest.lookHere(ev.project);
               continue;
             }
             // A release by path frees each file recorded at that path; the files of a clip are named one by one.
@@ -1009,7 +992,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
           // The film one yes makes comes before what is done in it.
           offers.making(written);
-          const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written) };
+          const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written), ...happenings.written(written), ...storyWays.written(written) };
           Object.assign(out, every.written(written), offers.written(written, out));
           return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
         }
@@ -1023,6 +1006,21 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
         if (!hasSession(req)) return noSession(res);
         return await previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
+      }
+
+      // A version of a part, to play on the Film page: made on this Mac where it has no movie (version-movie.mjs).
+      if (p === '/api/board/film-cut/movie' && req.method === 'POST') {
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        const a = ownerText(await readJson(req));
+        return sendJson(res, 200, versionMovies.ask(checkProjectId(a.project, 'project'), { name: a.name ?? null, part: a.part, version: a.version }));
+      }
+
+      // That they watch a cut on the Film page (cut-opened.mjs).
+      if (p === '/api/board/film-cut/opened' && req.method === 'POST') {
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return sendJson(res, 200, cutOpened.mark(ownerText(await readJson(req))));
       }
 
       // The owner's own timeline as a base for exports: an FCPXML file dropped on the board (the
@@ -1048,6 +1046,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (!hasSession(req)) return noSession(res);
         return sendJson(res, 200, batches.markSeen(ownerText(await readJson(req))));
       }
+      if (req.method === 'POST' && (p === '/api/board/craft' || p === '/api/board/craft/pair')) {
+        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
+        if (!hasSession(req)) return noSession(res);
+        return sendJson(res, 200, await craft.post(p, await readJson(req)));
+      }
 
       // Local on-demand lyric alignment from owner-supplied lyric text ONLY: never logs or persists raw lyric text.
       if (p === '/api/board/lyrics') {
@@ -1066,11 +1069,17 @@ async function startOn(servers, opts, hold, say = () => {}) {
         const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
         const followedView = workFolders.route(p, url.searchParams) ?? every.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return answer(followedView);
+        // For the Film page: whether a chat is there to hear what they say, and which of these it has been told.
+        if (p === '/api/board/film-cut/agent') {
+          const project = checkProjectId(url.searchParams.get('project'), 'project');
+          const of = chats.view(project);
+          return sendJson(res, 200, { there: [...of.chats, ...of.everywhere].some((c) => c.live), heard: loop.heard(project, (url.searchParams.get('notes') ?? '').split(',').filter((id) => /^t\d{1,12}$/.test(id)).slice(0, 50)) });
+        }
         // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
         if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
         const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams) ?? overTimeOf(store).route(p, url.searchParams);
         if (rulesView !== undefined) return answer(rulesView);
-        const view = macLimits.route(p) ?? marks.route(p, url.searchParams) ?? soundPictures.route(p, url.searchParams) ?? learnedFind.route(p, url.searchParams) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
+        const view = macLimits.route(p) ?? space.route(p) ?? marks.route(p, url.searchParams) ?? soundPictures.route(p, url.searchParams) ?? learnedFind.route(p, url.searchParams) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? sentViews.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? happenings.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
         if (view !== undefined) return answer(await view);
         const project = url.searchParams.get('project') || undefined;
         if (p === '/api/board/passkeys') return answer(passkeys.view());
@@ -1101,6 +1110,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
             exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
             since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),
             stream: stream.cursor(),
+            identity_ready: true,
           };
           attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
           if (stateCache.size >= 16) stateCache.clear();
@@ -1115,12 +1125,30 @@ async function startOn(servers, opts, hold, say = () => {}) {
           const proj = a && store.assetPaths(a.id)[0]?.project;
           return a ? sendJson(res, 200, { ...assetCard(a, proj), observations: store.listObservations({ asset: a.id, project: proj }), claims: store.listClaims({ project: proj, asset: a.id }) }) : sendJson(res, 404, { error: 'no such asset' });
         }
+        // Stream a sent film MP4 inline for the owner watch player (owner session only).
+        if (p === '/api/board/craft/clip') {
+          const file = craft.clipFile(url.searchParams);
+          return file ? serveFile(req, res, file, 'video/mp4', { roots: [craft.dir], pathOf: (fd, st) => pathOf(fd, st) }) : sendJson(res, 404, { error: 'no such clip' });
+        }
+        if (p === '/api/board/sent-films/video') {
+          const film = checkProjectId(url.searchParams.get('project'), 'project');
+          const media = resolveSentFilmMedia(store, film, url.searchParams.get('name') || null, { clean: url.searchParams.get('clean') === '1' });
+          if (!media) return sendJson(res, 404, { error: 'no sent video', line: 'No playable MP4 was found for that sent version.' });
+          return serveFile(req, res, media.path, path.extname(media.path) === '.mov' ? 'video/quicktime' : 'video/mp4', { roots: [path.dirname(media.path)], pathOf: (fd, st) => pathOf(fd, st) });
+        }
+        // The movie of a version that had none, once it was made (version-movie.mjs).
+        if (p === '/api/board/film-cut/movie') {
+          const file = versionMovies.fileOf(url.searchParams.get('id'));
+          return file ? serveFile(req, res, file, 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) }) : sendJson(res, 404, { error: 'no such movie' });
+        }
         // The film file, or its phone copy, to keep or to play (deliver.mjs).
         if (p === '/api/board/deliver/file') {
           const film = checkProjectId(url.searchParams.get('project'), 'project');
           const file = deliver.fileOf(film, { phone: url.searchParams.get('phone') === '1' });
           if (!file) return sendJson(res, 404, { error: 'no film file', line: 'The film file is not there: it was not made yet, or it was moved.' });
-          res.setHeader('content-disposition', `attachment; filename="${path.basename(file).replace(/[^\w .-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
+          if (url.searchParams.get('inline') !== '1') {
+            res.setHeader('content-disposition', `attachment; filename="${path.basename(file).replace(/[^\w .-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
+          }
           return serveFile(req, res, file, path.extname(file) === '.mov' ? 'video/quicktime' : 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });
         }
         // What a file is, without taking it: which film and which version it is of. For a link to it (#/x/x40).
@@ -1218,10 +1246,10 @@ async function startOn(servers, opts, hold, say = () => {}) {
         if (p === '/api/backup' && req.method === 'POST') {
           if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
           await bodyOf();
-          return sendJson(res, 201, door.track(ctx, 'backup', {}, () => {
-            const b = backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken });
+          return sendJson(res, 201, await door.track(ctx, 'backup', {}, async () => {
+            const b = await backupMaker.make({ force: true, hand: true });
             const bad = b.broken === null ? '' : ` The log in it does not hold together${b.broken ? ` at event ${b.broken}` : ''}, so cut0 restore will not take it: run cut0 doctor.`;
-            return { name: b.name, bytes: b.bytes, head: b.head, whole: b.broken === null, line: `Backed up ${b.events} ${b.events === 1 ? 'event' : 'events'} as ${b.name} (${b.bytes} bytes) in the backups folder. It stays until you delete it.${bad}` };
+            return { name: b.name, bytes: b.bytes, head: b.head, whole: b.broken === null, line: `Backed up ${b.events} ${b.events === 1 ? 'event' : 'events'} as ${b.name} (${b.bytes} bytes) in the backups folder. It is kept for 30 days, and longer when no newer backup holds everything in it.${bad}` };
           }));
         }
         if (p === '/api/status' && req.method === 'GET') {
@@ -1279,6 +1307,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
 
   let backups = null;
   let upkeep = null;
+  const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
   const cleanup = async () => {
     stream.stop();
     await Promise.all([chooser.stop(), asks.stop()]);
@@ -1286,7 +1315,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
     ownerRules.stop();
     overTimeOf(store).stop();
     backups?.stop();
+    await backupMaker.stop();
     upkeep?.stop();
+    copies.stop();
+    leaveRoom();
+    making.abort();
     // A listen first: its page closes while its tap still holds the sound.
     await listener.stopAll();
     await batches.stopAll();
@@ -1303,9 +1336,13 @@ async function startOn(servers, opts, hold, say = () => {}) {
     closeVisualWorkers();
     await stopLocalVlmServers();
     await previews.stop();
+    filmShape.close();
     heavy.close();
     await Promise.all(servers.map((s) => { const c = new Promise((r) => s.close(r)); s.closeAllConnections?.(); return c; }));
+    clearTimeout(leaving);
+    await store.stopBeside();
     store.close();
+    await before.stop();
   };
   try {
     // Nothing a request holds may end cut0: what handler could not answer is answered here, and the
@@ -1332,22 +1369,24 @@ async function startOn(servers, opts, hold, say = () => {}) {
     if (opts.fcpBases !== false) door.bases.start();
     if (opts.claudeCode !== false) claudeCode.start();
     if (opts.workFolders !== false) workFolders.start();
+    filmShape.ahead(opts.aheadMs ?? 15000);
+    if (opts.readerMs !== null) { const soon = setTimeout(makeReader, opts.readerMs ?? 5000); soon.unref(); making.signal.addEventListener('abort', () => clearTimeout(soon), { once: true }); }
     // A backup every night, into the data folder's backups folder unless --backups names another.
-    backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, whole: chainBroken, onBroken: () => store.verifyChain(), log });
-    upkeep = startUpkeep({ db: store.db, dataDir: realData, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
+    backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
+    upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: copies.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
   } catch (e) {
     await cleanup().catch(() => {});
     throw e;
   }
-  log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `intact, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
+  log(`cut0 on ${boardOrigin} (MCP at http://127.0.0.1:${port}/mcp); log ${chain.ok ? `${chain.asLeft ? 'as it was left' : 'intact'}, ${chain.events} events${chain.since ? `, under a new chain from event ${chain.since} on` : ''}` : `CHANGED OUTSIDE THE DAEMON at event ${chain.bad}`}`);
   log(opts.agent?.free ? FREE_LINE : agentLine(agent, `, up to ${usd(DEFAULT_COST_MAX_USD)} unless you set another limit (${COST_SETTING})`));
   // The link signs in as the owner, so it is never in a log file; the key folder's board-link holds it.
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
-    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views,
-    get ownerSession() { return session; }, backupDir, passkeys,
+    origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
+    get ownerSession() { return session; }, backupDir, copies, passkeys,
     get bootstrap() { return `${boardOrigin}/#code=${code}`; },
-    backup: (o = {}) => backupNow(store.db, backupDir, { force: true, hand: true, whole: chainBroken, ...o }),
+    backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),
     stop: cleanup,
   };
 }

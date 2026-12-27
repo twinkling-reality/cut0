@@ -11,7 +11,7 @@
 // that plays it (movie, where from_s is at movie_from_s in it), since that is what he hears; without one only
 // the marks are given.
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { ffmpeg, inputOf } from './media.mjs';
+import { ffmpeg, inputOf, withQos } from './media.mjs';
 import { round6 } from './records.mjs';
 import { SOUND_PICTURE } from './see-with.mjs';
 import { wordCutsOf } from './word-cuts.mjs';
@@ -36,8 +36,9 @@ const SAME_CUT_S = 0.06;
 // The sound of a file from a to b: samples of one channel, and how loud it is (LUFS, null for silence).
 export async function soundOf(file, a, b) {
   const parts = [];
-  const { stderr } = await ffmpeg(['-nostdin', '-hide_banner', '-nostats', '-ss', String(a), '-t', String(b - a), ...inputOf(file), '-map', '0:a:0', '-vn',
-    '-af', `ebur128=framelog=quiet,aresample=${RATE}:first_pts=0`, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], { onData: (d) => parts.push(d) });
+  // Whoever asked for it waits.
+  const { stderr } = await withQos('nice', () => ffmpeg(['-nostdin', '-hide_banner', '-nostats', '-ss', String(a), '-t', String(b - a), ...inputOf(file), '-map', '0:a:0', '-vn',
+    '-af', `ebur128=framelog=quiet,aresample=${RATE}:first_pts=0`, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], { onData: (d) => parts.push(d) }));
   const bytes = Buffer.concat(parts);
   const pcm = new Float32Array(bytes.length >> 1);
   for (let i = 0; i < pcm.length; i++) pcm[i] = bytes.readInt16LE(i * 2) / 32768;

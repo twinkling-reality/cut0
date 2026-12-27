@@ -120,7 +120,7 @@ test('Glass-box explain read: empty fields stay null/[], premise/methods/reasons
     const jCut = p1Before.methods.find((m) => m.concept === 'j-cut');
     assert.ok(jCut, 'j-cut method present');
     assert.equal(jCut.label, 'J-cut');
-    assert.ok(jCut.plain && jCut.plain.toLowerCase().includes('sound'), `expected plain-English sentence, got ${jCut.plain}`);
+    assert.ok(jCut.plain && jCut.plain.toLowerCase().includes('heard'), `expected plain-English sentence, got ${jCut.plain}`);
     assert.equal(jCut.by.kind, 'agent');
 
     const p2Before = prePick.json.film.arc[1];

@@ -92,8 +92,12 @@ export function foldersOf(keyDir, lane) {
   return (Array.isArray(c?.folders) ? c.folders : []).filter((f) => typeof f?.folder === 'string');
 }
 // Whether a chat hears cut0 by itself: its key is kept, and its program runs the lines (hooks: false is a
-// chat whose key cut0 use keeps for the commands it runs, in a program with no hooks).
-export const hearsByItself = (keyDir, lane) => !!readKey(keyDir, lane) && (foldersOf(keyDir, lane).length === 0 || foldersOf(keyDir, lane).some((f) => f.hooks !== false));
+// chat whose key cut0 use keeps for the commands it runs, in a program with no hooks). seen(): whether a
+// program that runs new lines only once the person trusted them has run them (setup/programs.mjs).
+export const hearsByItself = (keyDir, lane, seen = () => true) => !!readKey(keyDir, lane) && (foldersOf(keyDir, lane).length === 0 || foldersOf(keyDir, lane).some((f) => f.hooks !== false && (!f.program || seen())));
+// Whether what a chat has to know may have to come with the answers of the tools it calls: its program has no
+// hooks, or has some cut0 cannot be sure of. The folder it works in then, else null.
+export const toldBeside = (keyDir, lane) => foldersOf(keyDir, lane).find((f) => f.hooks === false || f.program)?.folder ?? null;
 // After lines were put in a folder's settings or taken out. With the last of them the key goes too.
 export function keepFolders(keyDir, lane, folders) {
   if (folders.length) { write(keyDir, linesFile(keyDir, lane), { lane, folders }); listFolders(keyDir); return; }

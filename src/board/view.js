@@ -42,8 +42,11 @@ export function fill(el, kids, of = undefined) {
   for (let i = at - 1; i >= 0; i--) if (out[i + 1].previousSibling !== out[i]) out[i + 1].before(out[i]);
   return el;
 }
-// data-still says how far a picture is, not which one it is.
-const called = (n) => (n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.classList[0], ...Object.entries(n.dataset).filter(([k]) => k !== 'still').flat()].join(' '));
+// data-still says how far a picture is, not which one it is; and an attribute without a value says how a box stands (data-more: there is more below).
+const called = (n) => (n.nodeType !== 1 ? n.nodeName : [n.nodeName, n.classList[0], ...Object.entries(n.dataset).filter(([k, v]) => k !== 'still' && v !== '').flat()].join(' '));
+// What was put on an element beside its attributes. A browser counts the choices of a select among them: those are
+// its children.
+const ownOf = (n) => (n.nodeName === 'SELECT' ? Object.keys(n).filter((k) => !/^\d+$/.test(k)) : Object.keys(n));
 // One that stands takes the place of the new one.
 export function become(o, n) {
   if (n.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; return o; }
@@ -52,8 +55,9 @@ export function become(o, n) {
   // (content-security-policy, daemon.mjs), and it would stay where it was.
   for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) { if (name === 'style') o.style.cssText = n.style.cssText; else o.setAttribute(name, value); }
   fill(o, [...n.childNodes], n.filled);
-  for (const k of Object.keys(o)) if (!Object.hasOwn(n, k)) delete o[k];
-  Object.assign(o, n);
+  const own = ownOf(n);
+  for (const k of ownOf(o)) if (!own.includes(k)) delete o[k];
+  for (const k of own) o[k] = n[k];
   for (const type of Object.keys(n.hears ?? {})) o.addEventListener(type, hear);
   return o;
 }

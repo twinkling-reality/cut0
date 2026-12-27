@@ -87,8 +87,8 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
   // Made up: a run asked about the valley, working 2 min; a run building the harbour's next version
   // after GO, working 7 min; an outside agent's ask waiting on the drive north.
   const runs = [
-    { run: 'run-7', mode: 'ask', project: 'film', scene: 'p3', branch: null, request: 'Can the valley lose its second scene?', status: 'running', state: 'working', phase: 'answer', reply_line: null, model: 'accounts/fireworks/models/kimi-k3', served: 'Fireworks, Kimi K3', time: ago(2) },
-    { run: 'run-8', mode: 'agent', project: 'film', scene: 'p5', branch: null, request: 'Cut the harbour to the engines', status: 'running', state: 'working', phase: 'build', reply_line: null, model: 'accounts/fireworks/models/glm-5p3', served: 'Fireworks, GLM 5.3', time: ago(7) },
+    { run: 'run-7', mode: 'ask', project: 'film', scene: 'p3', branch: null, request: 'Can the valley lose its second scene?', status: 'running', state: 'working', phase: 'answer', reply_line: null, model: 'claude-sonnet-4-5', served: 'Anthropic, model claude-sonnet-4-5', time: ago(2) },
+    { run: 'run-8', mode: 'agent', project: 'film', scene: 'p5', branch: null, request: 'Cut the harbour to the engines', status: 'running', state: 'working', phase: 'build', reply_line: null, model: 'claude-opus-4-5', served: 'Anthropic, model claude-opus-4-5', time: ago(7) },
   ];
   const asks = [{ id: 'k1', event: 1001, time: ago(4), project: 'film', lane: null, role: null, scene: 'p4', branch: null, text: 'Is the drive north too long?', class: 'D', status: 'open', answered_by: null, answered_event: null, answered_time: null, answered_ref: null, answer_text: null }];
   // Each run's steps as the trace read gives them, in the daemon's own words; the test adds steps.
@@ -116,7 +116,7 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
     '/api/board/runs/run-7': trace('run-7'),
     '/api/board/runs/run-8': trace('run-8'),
   };
-  const d = await serveReal(story, { answers, settings: { 'run.route': 'fireworks' }, refuse: (ops) => (refuseStop && ops.some((o) => o.op === 'run_stop') ? { status: 409, line: 'run-8 has ended already.' } : null) });
+  const d = await serveReal(story, { answers, refuse: (ops) => (refuseStop && ops.some((o) => o.op === 'run_stop') ? { status: 409, line: 'run-8 has ended already.' } : null) });
   const chrome = await launchChrome();
   try {
     for (const [w, h] of SIZES) {
@@ -153,7 +153,7 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
       await p.wait("return document.querySelector('.chapter-ask .ask-answer')?.textContent === 'Read the valley walk part'");
       let s = await p.ev(PROBE);
       assert.equal(s.mine, 'Can the valley lose its second scene?', `${size}: his line`);
-      assert.equal(s.by, "cut0's own agent, Fireworks, Kimi K3, working 2 min", `${size}: who works and for how long`);
+      assert.equal(s.by, "cut0's own agent, Sonnet 4.5, working 2 min", `${size}: who works and for how long`);
       assert.ok(s.answerInk === ink3 && s.answerSize === '13px' && s.oneLine, `${size}: the newest step, one pale line in the text size, cut with an ellipsis`);
       assert.deepEqual(s.choices, ['1 Stop'], `${size}: one choice, 1 STOP`);
       assert.ok(s.stopLook?.same, `${size}: STOP drawn as GO and NO are, a command`);
@@ -198,7 +198,7 @@ test('the panel while cut0\'s own run works: who and how long, its newest step i
       await openAsk();
       await p.wait("return /^Matched 4 cuts/.test(document.querySelector('.chapter-ask .ask-answer')?.textContent ?? '')");
       s = await p.ev(PROBE);
-      assert.deepEqual([s.mine, s.by, s.choices], ['Cut the harbour to the engines', "cut0's own agent, Fireworks, GLM 5.3, working 7 min", ['1 Stop']], `${size}: a build after GO: who, how long, and STOP`);
+      assert.deepEqual([s.mine, s.by, s.choices], ['Cut the harbour to the engines', "cut0's own agent, Opus 4.5, working 7 min", ['1 Stop']], `${size}: a build after GO: who, how long, and STOP`);
       assert.ok(s.oneLine && s.answerInk === ink3, `${size}: its newest step, one pale line`);
       calm(s, 'building');
       await p.shot(`${sz}-4-building`);

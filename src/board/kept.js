@@ -130,8 +130,11 @@ export function hearerOf(ask, { root, ...who }) {
   return receiverOf({ ...who, lane: ask.lane ?? null, around: ask.scene ? [ask.scene, root] : [] });
 }
 // cut0's own name keeps its small c.
-const upper = (s) => (s.startsWith('cut0') ? s : s[0].toUpperCase() + s.slice(1));
-// The same in the facts, and in the empty field of the panel.
+export const upper = (s) => (s.startsWith('cut0') ? s : s[0].toUpperCase() + s.slice(1));
+// What was answered to an ask: the agent's words, or, where it answered with a thing it made, that it did; null while it
+// waits or was taken back.
+export const answerWords = (a) => a.answers?.at(-1)?.text?.trim() || a.answer_text?.trim() || (a.status !== 'answered' ? null : /^b\d+$/.test(a.answered_ref ?? '') ? 'Made a version for it.' : 'Answered.');
+// Who it waits for: the same in the facts, and in the empty field of the panel.
 export const waitsWords = (r) => (r.name ? upper(r.name) : 'No chat is connected');
 export const fieldWords = (r) => (r.name ? `Add words for ${r.name}` : 'No chat is connected to this film');
 // What is sent, in one sentence: the number of the shot and the two versions' names. Never what the

@@ -133,7 +133,7 @@ export function createEveryFolder({ store, keyDir, home = os.homedir(), can = fa
     const at = press();
     const on = !!at && lines().includes(line);
     // Connected folder by folder, by a press of the person's for each: they are not asked for the one for all.
-    const folders = on ? 0 : keptKeys(keyDir).reduce((n, { lane }) => n + foldersOf(keyDir, lane).filter((f) => f.hooks !== false).length, 0);
+    const folders = on ? 0 : keptKeys(keyDir).reduce((n, { lane }) => n + foldersOf(keyDir, lane).filter((f) => f.hooks !== false && !f.program).length, 0);
     return { program: 'Claude', there: there(), can, on, ...(at && !on ? { gone: true } : {}), ...(folders ? { folders } : {}) };
   }
   return {

@@ -1,0 +1,177 @@
+// Picture pages: stills of many clips on one picture, in the order they are given, each clip under its name and each still
+// with its second in the clip, so that a whole shoot is seen in a few looks. `cut0 kit begin` makes them of the footage, and
+// a cut that is made gets one of its own shots, by the clock of the film. A sheet of one clip is sheets.mjs.
+//
+// A page is as large as an agent sees a picture without it being made smaller. How many stills a clip gets follows from how
+// much there is: as many as fit on a few pages, and where the clips alone are too many for that, one each, smaller. What the
+// person holds back is on none, and a page that shows a second they hold back since is taken away.
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { ffmpeg, inputOf } from '../media.mjs';
+import { digits, plate } from './clock.mjs';
+
+const execFileP = promisify(execFile);
+const LABELS = fileURLToPath(new URL('./label-glyphs.js', import.meta.url));
+export const PAGE = Object.freeze({ w: 1948, h: 1880 }); // about 3.7 million dots, which is not made smaller
+export const MOST_PAGES = 4;
+const GAP = 4; const BAR = 3; // between stills, and the line over the stills of one clip
+// How large a still is: the box it is put in, wide and upright, and the type of a name over it.
+const SIZES = { large: { wide: [320, 180], upright: [158, 281], type: 17 }, middle: { wide: [240, 135], upright: [118, 210], type: 14 }, small: { wide: [212, 119], upright: [104, 185], type: 12 } };
+const EVERY = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 60, 120, 300, 600]; // seconds from one still to the next
+const MOST_OF_ONE = 8; // stills of one clip, however long
+const AT_ONCE = 4; const NEAR_S = 0.5;
+const COLOURS = [[96, 170, 255], [255, 176, 64]]; // of the line over a clip's stills, by turns
+const MADE_BY = 2; // counts up when a page is made in another way
+
+const r1 = (x) => Math.round(x * 10) / 10;
+const upright = (c) => c.height > c.width;
+
+// n seconds of a clip, each in the middle of its share of what may be seen.
+export function secondsOf({ seconds, hold = null }, n) {
+  const open = []; let at = 0; for (const [a, b] of [...(hold ?? [])].sort((x, y) => x[0] - y[0])) { if (a > at) open.push([at, a]); at = Math.max(at, b); }
+  if (seconds > at) open.push([at, seconds]); const all = open.reduce((s, [a, b]) => s + b - a, 0); if (!(all > 0)) return [];
+  return Array.from({ length: n }, (_, i) => { let left = ((i + 0.5) / n) * all; for (const [a, b] of open) { if (left < b - a) { const t = r1(a + left); return t >= a && t < b ? t : a + left; } left -= b - a; } return r1(open.at(-1)[0]); });
+}
+
+// How the stills lie on pages: [{ rows: [{ y, h, cells: [{ clip, t, x, w, h, first, wide }] }] }]. A clip goes on in the
+// next line under its name again; clips held upright and wide ones share no line.
+export function layPages(list, { size = 'large' } = {}) {
+  const s = SIZES[size]; const name = s.type + 8; const pages = []; let page = null; let row = null; let y = 0; let x = 0;
+  const line = (tall) => {
+    const h = (tall ? s.upright : s.wide)[1]; const high = name + h + GAP * 2;
+    if (!page || y + high > PAGE.h) { page = { rows: [], h: 0 }; pages.push(page); y = 0; }
+    row = { y, h, tall, cells: [] }; page.rows.push(row); y += high; page.h = y; x = 0;
+  };
+  for (const { clip, times } of list) {
+    const tall = upright(clip); const w = (tall ? s.upright : s.wide)[0]; let head = null; const long = times.length * (w + GAP) - GAP; if (clip.begins || (clip.together && row && x && x + long > PAGE.w && long <= PAGE.w)) row = null;
+    for (const t of times) {
+      if (!row || row.tall !== tall || x + w > PAGE.w) { line(tall); head = null; }
+      const cell = { clip, t, x, w, h: row.h, first: !head, wide: w }; if (head) head.wide = x + w - head.x; else head = cell;
+      row.cells.push(cell); x += w + GAP;
+    }
+  }
+  return pages;
+}
+
+// Which stills of which clips, so that they fit on the pages there may be: { list: [{ clip, times }], size, every_s, one_in }.
+// one_in: where there are too many clips to show one still of each, every how many-th is there.
+export function choose(clips, { most = MOST_PAGES } = {}) {
+  const with_ = (count) => clips.map((clip) => ({ clip, times: clip.times ?? secondsOf(clip, count(clip)) })).filter((x) => x.times.length);
+  const fits = (list, size) => layPages(list, { size }).length <= most;
+  if (clips.every((c) => c.times)) { const list = with_(); return { list, size: fits(list, 'large') ? 'large' : 'small', every_s: null, one_in: 1 }; }
+  for (const every of EVERY) { const list = with_((c) => Math.min(MOST_OF_ONE, Math.max(2, Math.ceil(c.seconds / every - 1e-6)))); if (fits(list, 'large')) return { list, size: 'large', every_s: every, one_in: 1 }; }
+  const one = with_(() => 1); for (const size of ['large', 'small']) if (fits(one, size)) return { list: one, size, every_s: null, one_in: 1 };
+  for (let k = 2; ; k++) { const list = one.filter((_, i) => i % k === 0); if (fits(list, 'small')) return { list, size: 'small', every_s: null, one_in: k }; }
+}
+
+const SCALE = ([w, h]) => `scale='trunc(iw*sar/2)*2':ih,scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
+async function pictures(inputs, box) {
+  const parts = [];
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', ...inputs, '-frames:v', '1', '-vf', SCALE(box), '-c:v', 'ppm', '-pix_fmt', 'rgb24', '-f', 'image2pipe', 'pipe:1'], { onData: (d) => { parts.push(d); } });
+  const all = Buffer.concat(parts); const head = /^P6\s(\d+) (\d+)\s255\s/.exec(all.subarray(0, 40).toString('latin1'));
+  return head ? { w: Number(head[1]), h: Number(head[2]), rgb: all.subarray(head[0].length) } : null;
+}
+// The still of a cell, by going to its second: from the copy that plays where there is one, which is quicker to go into.
+// Where the clip is over by then, a little earlier. A second that is held back is not even read.
+async function still({ clip, t, w, h }) {
+  const hold = clip.hold ?? [];
+  for (const at of [t, Math.max(0, t - 0.5)]) {
+    if (hold.some(([a, b]) => at >= a && at < b)) continue;
+    const long = Math.min(NEAR_S, Math.min(Infinity, ...hold.map(([a]) => a).filter((a) => a > at)) - at);
+    const got = await pictures(['-ss', at.toFixed(6), '-t', long.toFixed(6), ...inputOf(clip.input), '-map', '0:v:0'], [w, h]); if (got) return got;
+  }
+  return null;
+}
+
+// labels: { h, w, wide, pixels } drawn once for all pages.
+async function labelsFor(texts, size, dir) {
+  const [ask, png, raw] = ['labels.json', 'labels.png', 'labels.raw'].map((n) => path.join(dir, n)); const wide = PAGE.w;
+  fs.writeFileSync(ask, JSON.stringify({ size, wide, labels: texts }));
+  const { stdout } = await execFileP('/usr/bin/osascript', ['-l', 'JavaScript', LABELS, ask, png], { timeout: 20000 }); const { h, w } = JSON.parse(stdout);
+  await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', png, '-f', 'rawvideo', '-pix_fmt', 'rgba', raw]);
+  return { h, w, wide, pixels: fs.readFileSync(raw), at: new Map(texts.map((t, i) => [t, i])) };
+}
+
+async function draw(page, output, { drawn, labels, size, dir, atOnce }) {
+  const [W, H] = [PAGE.w, Math.ceil(page.h / 2) * 2]; const out = Buffer.alloc(W * H * 3, 18); const name = SIZES[size].type + 8; let made = 0;
+  const cells = page.rows.flatMap((row) => row.cells.map((c, i) => ({ ...c, y: row.y, n: i }))); const left = [...cells];
+  const put = (x, y, grey, alpha) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const at = (y * W + x) * 3; for (let c = 0; c < 3; c++) out[at + c] = Math.round(grey * alpha + out[at + c] * (1 - alpha)); };
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    for (let c = left.shift(); c; c = left.shift()) {
+      const top = c.y + name + GAP; const pic = await still(c).catch(() => null); if (!pic) continue; made++;
+      const x0 = c.x + Math.floor((c.w - pic.w) / 2);
+      for (let y = 0; y < Math.min(c.h, pic.h); y++) pic.rgb.copy(out, ((top + y) * W + x0) * 3, y * pic.w * 3, (y * pic.w + Math.min(pic.w, W - x0)) * 3);
+      const p = plate(String(c.said ?? c.clip.said?.(c.t) ?? c.t), drawn);
+      for (let y = 0; y < p.height; y++) for (let x = 0; x < Math.min(p.width, c.w); x++) { const at = (y * p.width + x) * 2; if (p.pixels[at + 1]) put(x0 + GAP + x, top + GAP + y, p.pixels[at], p.pixels[at + 1] / 255); }
+    }
+  }));
+  for (const c of cells.filter((x) => x.first)) {
+    const colour = COLOURS[c.clip.n % 2]; for (let y = 0; y < BAR; y++) for (let x = c.x; x < Math.min(W, c.x + c.wide); x++) for (let k = 0; k < 3; k++) out[((c.y + name + y - 1) * W + x) * 3 + k] = colour[k];
+    const i = labels.at.get(c.clip.label); const wide = Math.min(labels.w[i], c.wide - 2);
+    for (let y = 0; y < labels.h && y < name - 1; y++) for (let x = 0; x < wide; x++) { const a = labels.pixels[((i * labels.h + y) * labels.wide + x) * 4 + 3]; if (a) put(c.x + 1 + x, c.y + 1 + y, 255, a / 255); }
+  }
+  if (!made) return 0;
+  const raw = path.join(dir, `${path.basename(output)}.rgb`); fs.mkdirSync(path.dirname(output), { recursive: true });
+  try {
+    fs.writeFileSync(raw, out); const half = `${output}.part.jpg`;
+    await ffmpeg(['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-video_size', `${W}x${H}`, '-i', raw, '-frames:v', '1', '-q:v', '3', '-update', '1', half]);
+    fs.renameSync(half, output);
+  } finally { fs.rmSync(raw, { force: true }); }
+  return made;
+}
+
+// What was made is written down beside it: by page what it shows, so that one that stands is not made again.
+const KEPT = '.pages.json';
+const readKept = (folder) => { try { const v = JSON.parse(fs.readFileSync(path.join(folder, KEPT), 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
+const writeKept = (folder, kept) => { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, KEPT), `${JSON.stringify(kept)}\n`); };
+// Takes away every page in a folder that shows a second which the person holds back by now. held(media): true, stretches or
+// null. A still shows the first picture from its second on: one just before a stretch goes too, unless the page was made with
+// that stretch known.
+export function dropHeld(folder, held) {
+  const kept = readKept(folder); let gone = 0;
+  const showsHeld = ([media, times, knew = null]) => { const h = held(media); if (!Array.isArray(h)) return h === true; const near = JSON.stringify(h) === JSON.stringify(knew) ? 0 : NEAR_S; return times.some((t) => h.some(([a, b]) => t >= a - near && t < b)); };
+  for (const [file, p] of Object.entries(kept)) if ((p.shows ?? []).some(showsHeld)) { fs.rmSync(path.join(folder, path.basename(file)), { force: true }); delete kept[file]; gone++; }
+  if (gone) writeKept(folder, kept); return gone;
+}
+
+// Takes away the pages whose name begins so, once nobody needs them any more.
+export function dropPages(folder, begins) {
+  const kept = readKept(folder); const gone = Object.keys(kept).filter((f) => f.startsWith(begins)); for (const f of gone) { fs.rmSync(path.join(folder, path.basename(f)), { force: true }); delete kept[f]; } if (gone.length) writeKept(folder, kept); return gone.length;
+}
+
+// clips: [{ label, media, input, seconds, hold, width, height, times?, said?, shown?, knew?, begins?, together? }]; begins: true where a new
+// line is begun for it, together: true where its stills are not to be parted by the end of a line; size: how large the stills are, where every clip brings its times; said(t): what stands on a still in place
+// of its second; shown(t): which second of its media a still shows, where the input is another movie, and knew: what is held
+// back of that media; name: what the pages are called, all-1.jpg, all-2.jpg.
+// atOnce: how many stills are read at the same time. until: the moment by which it is to end: what is not made by then is made the next time it is asked for.
+// Gives { pages: [{ file, from, to, stills }], left: how many are still to be made, every_s, one_in, size }.
+export async function pagesOf(clips, folder, { name = 'all', until = Infinity, most = MOST_PAGES, size = null, atOnce = AT_ONCE } = {}) {
+  const all = clips.map((c, n) => ({ ...c, n })); const chosen = size ? { list: all.map((clip) => ({ clip, times: clip.times })), size, every_s: null, one_in: 1 } : choose(all, { most }); const laid = layPages(chosen.list, { size: chosen.size }); const kept = readKept(folder);
+  const files = laid.map((page, i) => {
+    const cells = page.rows.flatMap((r) => r.cells); const shows = []; for (const c of cells) { const at = c.clip.shown?.(c.t) ?? c.t; const last = shows.at(-1); if (last?.[0] === c.clip.media) last[1].push(at); else shows.push([c.clip.media, [at], c.clip.knew ?? c.clip.hold ?? null]); }
+    const key = crypto.createHash('sha256').update(JSON.stringify([MADE_BY, chosen.size, page.rows.map((r) => [r.y, r.h, r.cells.map((c) => [c.clip.media, c.clip.label, c.clip.key ?? null, c.t, c.x, c.w])])])).digest('hex').slice(0, 16);
+    return { file: `${name}-${i + 1}.jpg`, page, shows, key, from: cells[0].clip.label, to: cells.at(-1).clip.label, stills: cells.length };
+  });
+  // Those of the last time that are none of these any more.
+  for (const f of Object.keys(kept)) if (f.startsWith(`${name}-`) && /^\d+\.jpg$/.test(f.slice(name.length + 1)) && !files.some((x) => x.file === f && x.key === kept[f].key)) { fs.rmSync(path.join(folder, path.basename(f)), { force: true }); delete kept[f]; }
+  const stands = (x) => kept[x.file]?.key === x.key && fs.existsSync(path.join(folder, x.file)); const todo = files.filter((x) => !stands(x)); let took = 0;
+  if (todo.length) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-pages-'));
+    try {
+      const { type } = SIZES[chosen.size]; const [drawn, labels] = [await digits(type - 1, dir), await labelsFor([...new Set(chosen.list.map((x) => x.clip.label))], type, dir)];
+      for (const x of todo) {
+        // Not begun where the last one says that it would not end in time. The first is made in any case, or a slow Mac never got one.
+        const now = Date.now(); if (took && now + took > until) break;
+        const made = await draw(x.page, path.join(folder, x.file), { drawn, labels, size: chosen.size, dir, atOnce }); took = Date.now() - now;
+        kept[x.file] = { key: x.key, shows: x.shows, made }; writeKept(folder, kept);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  const there = files.filter(stands).map(({ file, from, to, stills }) => ({ file: path.join(folder, file), from, to, stills }));
+  return { pages: there, left: files.length - there.length, every_s: chosen.every_s, one_in: chosen.one_in, size: chosen.size };
+}

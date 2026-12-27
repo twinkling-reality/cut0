@@ -8,8 +8,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, probe } from './helpers.mjs';
-import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, copyIntoStore, inside, withHold, soundStreamOf, serveMedia, serveFile, decodableSound, padOf } from '../src/media.mjs';
+import { contentId, fullHash, inspect, makeProxy, makeRemux, makePoster, moovFirst, parseRange, inside, withHold, soundStreamOf, serveMedia, serveFile, decodableSound, padOf } from '../src/media.mjs';
 import http from 'node:http';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { createExtractor } from '../src/extract.mjs';
 import { underHold } from '../src/holds.mjs';
@@ -219,15 +220,11 @@ test('a media response the client leaves early closes its file', { timeout: 6000
   }
 });
 
-test('files from outside the roots are copied into the content-addressed store', async () => {
-  const { id } = await contentId(media['tone.wav']);
+test('a file is inside a folder only where it lies in it', () => {
   const store = path.join(dir, 'store');
-  const out = await copyIntoStore(media['tone.wav'], id, store);
-  assert.equal(path.basename(out), `${id}.wav`);
-  assert.equal((await contentId(out)).id, id);
-  assert.equal(await copyIntoStore(media['tone.wav'], id, store), out, 'a second copy is not made');
-  assert.equal(fs.statSync(store).mode & 0o777, 0o700);
-  assert.ok(inside(out, [store]));
+  fs.mkdirSync(store);
+  fs.copyFileSync(media['tone.wav'], path.join(store, 'tone.wav'));
+  assert.ok(inside(path.join(store, 'tone.wav'), [store]));
   assert.ok(!inside(media['tone.wav'], [store]));
   assert.ok(!inside(`${store}-other/x.wav`, [store]), 'a sibling folder with the same prefix is not inside');
 });
@@ -466,4 +463,53 @@ test('padOf marks WavPack, TTA, and sample-by-sample PCM (including G.711 A-law/
     const m = { path: `/x/file.${codec}`, audio: codec, sound: { rate: 48000 } };
     assert.ok(padOf(m, m.path) >= 0.25, `${codec} source gets lossy pad`);
   }
+});
+
+// A Mac so full that the tool which tells the path of an open file is ended before it has answered.
+test('where a file lies is asked a second way when the first is ended, and an answer that did not come in time is busy, not refused', async () => {
+  const folder = fs.realpathSync(tmpDir('path-in-time'));
+  const file = path.join(folder, 'still.png');
+  fs.writeFileSync(file, 'a still');
+  const tool = async (body) => {
+    const binDir = path.join(folder, crypto.randomBytes(4).toString('hex'));
+    fs.mkdirSync(binDir);
+    const tag = crypto.createHash('sha256').update(fs.readFileSync(new URL('../native/cut0-extract.swift', import.meta.url))).digest('hex').slice(0, 12);
+    fs.writeFileSync(path.join(binDir, `cut0-extract-${tag}`), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const x = createExtractor({ binDir, workDir: path.join(folder, 'work') });
+    await x.tool();
+    return x;
+  };
+  const told = async (x) => {
+    const fh = await fs.promises.open(file, 'r');
+    try { await x.fdPath(fh.fd); return await x.fdPath(fh.fd); } finally { await fh.close(); }
+  };
+  assert.equal(await told(await tool('kill -9 $$')), file);
+  assert.equal(await told(await tool('exit 1')), null);
+  let at = null;
+  const server = http.createServer((req, res) => serveFile(req, res, file, 'image/png', { roots: [folder], pathOf: async () => at }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const get = async () => { const r = await fetch(`http://127.0.0.1:${server.address().port}/`); return [r.status, await r.text()]; };
+  try {
+    const [status, body] = await get();
+    assert.equal(status, 503);
+    assert.match(body, /Ask for it again/);
+    at = file;
+    assert.deepEqual(await get(), [200, 'a still']);
+    at = path.join(os.tmpdir(), 'elsewhere', 'still.png');
+    assert.equal((await get())[0], 403);
+  } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('a copy that plays is made also where the encoder of this Mac cannot be opened, and one with a held stretch', async (t) => {
+  const real = (await promisify(execFile)('which', ['ffmpeg'])).stdout.trim();
+  const bin = path.join(dir, 'no-encoder-bin'); fs.mkdirSync(bin, { recursive: true });
+  // As ffmpeg says it where every encoder of the Mac is taken, or there is none, as in a virtual machine.
+  fs.writeFileSync(path.join(bin, 'ffmpeg'), `#!/bin/zsh\nfor a in "$@"; do\n  if [[ "$a" == h264_videotoolbox ]]; then\n    print -u2 -- "[h264_videotoolbox @ 0x1] Error: cannot create compression session: -12908\\n[vost#0:0/h264_videotoolbox @ 0x2] Error while opening encoder"\n    exit 187\n  fi\ndone\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+  const was = process.env.PATH; process.env.PATH = `${bin}:${was}`; t.after(() => { process.env.PATH = was; });
+  const src = media['clip30.mp4']; const m = await inspect(src); const said = [];
+  const made = await makeProxy({ ...m, proxy: true, path: src, hash: 'no-encoder' }, { proxyDir: path.join(dir, 'proxies'), log: (x) => said.push(x) });
+  assert.equal((await probe(made.out)).streams.find((s) => s.codec_type === 'video').codec_name, 'h264');
+  const held = await makeProxy(withHold({ ...m, path: src, hash: 'no-encoder-held', hold: [[0.2, 0.6]], reasons: [] }), { proxyDir: path.join(dir, 'proxies'), log: (x) => said.push(x) });
+  assert.equal((await probe(held.out)).streams.find((s) => s.codec_type === 'video').codec_name, 'h264');
+  assert.equal(said.filter((x) => /libx264/.test(x)).length, 2, said.join('\n'));
 });

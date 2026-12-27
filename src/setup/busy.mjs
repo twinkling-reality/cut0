@@ -1,7 +1,7 @@
 // How long cut0 will be busy with footage it has not read in yet, from what this Mac took for the footage it
 // has: the steps that finished on its clips, pictures and sounds, how long they ran, and how many ran side by
 // side. Where too little was read in to say, it says nothing: a guess made on another Mac is worth nothing here.
-const STEPS = ['twin', 'meta', 'proxy', 'loudness', 'sound', 'speech', 'music', 'motion', 'vision', 'faces', 'faces-reid', 'prints', 'segment', 'hash', 'visual-embed'];
+const STEPS = ['twin', 'meta', 'proxy', 'loudness', 'sound', 'speech', 'music', 'motion', 'vision', 'faces', 'faces-reid', 'prints', 'segment', 'hash', 'visual-embed', 'shots', 'marks', 'follow'];
 const MOST_STEPS = 6000;
 const LEAST_FILES = 5;
 const LEAST_SECONDS = 60;

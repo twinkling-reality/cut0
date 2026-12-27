@@ -40,7 +40,7 @@ async function film(chrome, name) {
   await p.key('Return');
   await p.wait("return document.querySelector('#board')?.dataset.first === 'ready'", 60000);
   // Right after the footage was added the act that takes it out again stands beside it.
-  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
+  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label, .before-go')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   const seen = () => p.ev(SEEN);
   // Connected as an agent asks for it, with the yes given in the panel (setup.test.mjs goes that way whole); here the
   // owner's act alone, with its key kept here. `byHand`: the page is not asked what it says first.
@@ -64,15 +64,15 @@ test('a chat that is connected moves the film on by itself, at its first call', 
     const f = await film(chrome, 'newcomer-connect');
     const key = await f.connect();
     assert.equal((await tool(f.d, key, 'lane_resume')).status, 200);
-    await f.corner('Say what the film is');
-    await f.p.wait("return /heard from just now/.test(document.querySelector('.chapter-chosen')?.textContent ?? '')");
+    await f.p.wait("return document.querySelector('.before .cut-field')?.placeholder === 'Tell Chat 1 what to make'");
     await f.close();
     // One connected from a terminal, with no title and no role, says nothing until it calls.
     const g = await film(chrome, 'newcomer-terminal');
     await g.corner('Connect a chat');
     const { token } = (await request(`${g.d.api}/api/tokens`, { method: 'POST', headers: bearer(g.d.leadToken), body: { lane: 'editor', project: PROJECT } })).json;
     assert.equal((await tool(g.d, token, 'lane_resume')).status, 200);
-    await g.corner('Say what the film is');
+    await g.p.wait("return !!document.querySelector('.before .cut-field')");
+    assert.equal(await g.p.ev("return document.querySelector('.before .cut-field').placeholder"), 'Tell your agent what to make');
     await g.close();
   } finally { await chrome.close(); await stopAll(); }
 });
@@ -201,7 +201,7 @@ test('the version he picks in the example stays, with its file and how it gets i
   try {
     const p = await openPage(chrome, demo.boardLink, { hash: '', pictures: false });
     const seen = () => p.ev(SEEN);
-    await p.wait("return [...document.querySelectorAll('.frame-command .frame-label')].at(-1)?.textContent === 'Look at Turn'");
+    await p.wait("return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === 'Look at Turn')");
     await p.key('j', 800);
     assert.match((await seen()).all, /Compare two split-edit cuts on the turn\s/);
     await p.key('1', 500);

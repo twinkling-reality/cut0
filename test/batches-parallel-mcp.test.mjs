@@ -532,6 +532,20 @@ test('batch MCP tools read_many and propose_many enforce atomicity, byte bounds,
     assert.equal(propOut.records.range_facts.length, 2);
     assert.equal(d.store.verifyChain().ok, true);
 
+    // A fact of a stretch under "facts" is taken as under "range_facts".
+    const under = await tool(d, laneTok, 'propose_many', { project: 'proj-a', items: [{ facts: [{ asset: clip2, from_s: 0, to_s: 1, kind: 'mood', label: 'calm' }] }] });
+    assert.equal(under.status, 201, under.text);
+    assert.equal(under.json.committed, 1, under.text);
+
+    // A note of a stretch is found by an agent until that stretch is held back, and by the person after that too.
+    const seen = async (key) => (await tool(d, key, 'read', { uri: 'cut0://footage/proj-a?q=wombat' })).text;
+    assert.equal((await ownerPost(d, 'range_fact', { project: 'proj-a', asset: clip2, from_s: 0.5, to_s: 1, kind: 'mood', label: 'a wombat', note: 'the wombat sleeps' })).status, 201);
+    assert.match(await seen(laneTok), /"from_s":0\.5,/);
+    assert.equal((await ownerPost(d, 'hold', { project: 'proj-a', asset: clip2, hold: [[0.4, 1.2]] })).status, 201);
+    assert.doesNotMatch(await seen(laneTok), /wombat sleeps|a wombat|"from_s":0\.5,/);
+    assert.match((await boardGet(d, '/api/board/footage?project=proj-a&q=wombat')).text, /"from_s":0\.5,/);
+    assert.equal((await ownerPost(d, 'release', { project: 'proj-a', asset: clip2 })).status, 201);
+
     // 2. propose_many atomic rollback on held asset (item #2 targets heldClip -> 0 claims/range_facts written!).
     const claimsBeforeHold = d.store.listClaims({ project: 'proj-a' }).length;
     const factsBeforeHold = d.store.listRangeFacts('proj-a').length;

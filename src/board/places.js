@@ -30,8 +30,8 @@ export function placesLay(shapes, w, room) {
 }
 
 // The pictures in a box. look(place, i): its still, as review.js pictureOf gives one; playing: the place
-// that plays and its video; press(i).
-export function drawPlaces(box, places, { w, room, look, playing = null, press }) {
+// that plays and its video; press(i); sign: what stands on the one that plays, else on the first.
+export function drawPlaces(box, places, { w, room, look, playing = null, press, sign = null }) {
   const pics = places.map((p, i) => look(p, i));
   const video = (i) => (playing?.at === i && playing.el ? playing.el : null);
   // The film's own frame may have bars round a shot: what plays takes the shape of the still, which has none.
@@ -43,7 +43,7 @@ export function drawPlaces(box, places, { w, room, look, playing = null, press }
     Object.assign(el.style, { left: `${c.x}px`, top: `${c.y}px`, width: `${c.w}px`, height: `${c.h + UNDER + LINE}px` });
     el.classList.toggle('playing', playing?.at === i);
     el.onclick = () => press(i);
-    setPicture(el.firstChild, c.w, c.h, video(i) ?? pics[i]?.img ?? null, pics[i]?.none ? 'none' : 'waiting');
+    setPicture(el.firstChild, c.w, c.h, video(i) ?? pics[i]?.img ?? null, pics[i]?.none ? 'none' : 'waiting', null, null, sign && i === (playing?.at ?? 0) ? [sign] : []);
     uncut(video(i));
     el.lastChild.textContent = p.line;
     el.lastChild.style.top = `${c.h + UNDER}px`;

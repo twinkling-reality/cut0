@@ -4,8 +4,8 @@
 // Unless --keys says, the keys of a data folder are in a folder of their own in one key root
 // (~/Library/Application Support/cut0), named after the data folder's path. So a data folder that
 // was moved has a new, empty one. Its old one is found by what it proves: the folders in the key
-// root are tried until one holds the key that made this log's events. Its key, its log head and the
-// Fireworks key are copied into the folder for the new place, and the old folder stays as it is. The
+// root are tried until one holds the key that made this log's events. Its key and its log head are
+// copied into the folder for the new place, and the old folder stays as it is. The
 // daemon then checks the whole log under that key and head, as at any start with no checkpoint, so a
 // changed log is refused in its new place as it was in its old one.
 //
@@ -24,6 +24,8 @@ import { CHECKPOINT_FILE, readCheckpoint, readHeadFile } from './store-chain.mjs
 import { quoted } from './doctor-probes.mjs';
 import { fileThere, hashAt, keyMade, logEnds, newerLog, turnHolds } from './log-check.mjs';
 import { readAhead } from './read-ahead.mjs';
+import { mendHead } from './head-kept.mjs';
+import { readLeft } from './as-left.mjs';
 
 export const KEY_FILE = 'log.key';
 export const HEAD_FILE = 'head.json';
@@ -31,7 +33,6 @@ const RECORD_FILE = 'data-folder.json';
 // In the data folder: the key folder of the last start, for words only.
 const HINT_FILE = 'key-folder.json';
 export const DB_NAME = 'cut0.db';
-const FIREWORKS_FILE = 'fireworks.key';
 const HEX64 = /^[0-9a-f]{64}$/;
 const absolute = (p) => typeof p === 'string' && p.startsWith('/') && p.length < 4096;
 const there = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return !['ENOENT', 'ENOTDIR'].includes(e?.code); } };
@@ -232,7 +233,8 @@ function writtenLater(dataDir, dir) {
   const file = path.join(dataDir, DB_NAME);
   const key = ownKey(dir);
   const seen = key ? readCheckpoint(path.join(dir, CHECKPOINT_FILE), key) : null;
-  const after = seen && hashAt(file, seen.last_event_id) === seen.last_event_hash ? seen.last_event_id : 0;
+  const left = key ? readLeft(dir, key, file) : null;
+  const after = left ? left.id : seen && hashAt(file, seen.last_event_id) === seen.last_event_hash ? seen.last_event_id : 0;
   // A log that goes on past that is looked through as a whole: here, or by the checks that come next.
   if (endsOf(dataDir)?.last.id !== after) readAhead(file);
   return newerLog(file, { after });
@@ -247,7 +249,9 @@ export function keysForStart({ dataDir, keyDir = null, keysRoot: root = keysRoot
   for (const dir of [data, path.resolve(keyDir ?? defaultKeyDir(data, root))]) if (dirThere(dir)) fs.chmodSync(dir, 0o700);
   const newer = writtenLater(data, keyDir ? path.resolve(keyDir) : keyDirOf(data, { root }));
   if (newer) refuse(`${newer} Nothing was changed. Update this clone (git pull) and start cut0 again, or put back a backup from before the update: ${command('restore', '--data', data, ...named(keyDir, backupDir))}.`);
+  const mended = mendHead(keyDir ? path.resolve(keyDir) : keyDirOf(data, { root }));
   const keys = findKeyFolder({ dataDir: data, given: keyDir, root, backupDir, acceptLog: acceptLog === true, newLog: newLog === true, usual: typeof usualData === 'string' && realOf(usualData) === data });
+  if (mended) keys.notes.unshift(mended);
   keys.record.backups = typeof backupDir === 'string' ? path.resolve(backupDir) : null;
   if (keys.from) {
     fs.mkdirSync(keys.dir, { recursive: true, mode: 0o700 });
@@ -413,19 +417,13 @@ export function findKeyFolder({ dataDir, given = null, root = keysRoot(), backup
   return use({ from: { dir: from.dir, head }, record: { data: dataDir, clone, log: ends.first.hash, whole: wholeOf(from.record), others: settled, moved: from.place === 'unknown' ? null : from.place === 'gone', back: from.record?.back ?? null, began: from.record?.began ?? null } });
 }
 
-// Copy what a key folder keeps for good into the folder for this place: the Fireworks key, the log
-// head, and the log key last, so a copy that was cut short is not taken for a whole one. The
-// checkpoint is not copied, so the first start here reads the whole log.
+// Copy what a key folder keeps for good into the folder for this place: the log head, and the log
+// key last, so a copy that was cut short is not taken for a whole one. The checkpoint is not copied,
+// so the first start here reads the whole log.
 export function takeKeys(from, dir, { head } = {}) {
   const key = readKey(from);
   if (!key) throw new Error(`cut0 will not start: the log key in ${from} could not be read.`);
   if (there(path.join(dir, KEY_FILE))) throw new Error(`cut0 will not start: there is a log key in ${dir} already, and cut0 never writes over one.`);
-  const other = path.join(dir, FIREWORKS_FILE);
-  if (!fs.existsSync(other)) {
-    try {
-      writeFileAtomic(other, readRegularNoFollow(path.join(from, FIREWORKS_FILE), { minBytes: 1, maxBytes: 64 * 1024, sameUid: true, modeMask: 0o077 }), { mode: 0o600, fsync: true });
-    } catch (e) { if (e?.code !== 'ENOENT' && !String(e?.code).startsWith('EIO_') && e?.code !== 'ELOOP') throw e; }
-  }
   if (head) writeFileAtomic(path.join(dir, HEAD_FILE), `${JSON.stringify({ id: head.id, hash: head.hash })}\n`, { mode: 0o600, fsync: true });
   writeNewKey(dir, key);
 }

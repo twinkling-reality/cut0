@@ -19,7 +19,14 @@ const ranged = (s) => typeof s.in === 'number' && typeof s.out === 'number' && s
 // The piece a shot names: the clip cut0 resolved, else the text the file gives, else none.
 const pieceOf = (s) => s.asset ?? (typeof s.media === 'string' && s.media.trim() ? `text:${s.media.trim().toLowerCase()}` : null);
 
-// For each shot of now, the index of its shot in before, or null.
+// How much of one range two shots play for them to be the same with nothing done to them.
+const ALL_OF_IT = 0.98;
+
+// How near an end of a shot has to lie to be where it was, in seconds: less than a frame.
+const SAME_END = 0.02;
+
+// For each shot of now, the index of its shot in before, or null. Another shot of the same clip can lie nearer once both were
+// cut: so one of its own part comes first, where the shots carry their part, and then one that begins or ends where it did.
 export function matchShots(now, before) {
   const pairs = [];
   now.forEach((a, i) => {
@@ -32,12 +39,13 @@ export function matchShots(now, before) {
         const shorter = Math.min(a.out - a.in, b.out - b.in);
         if (shared < SAME_RANGE * shorter - 1e-9) return;
         // The share of the two ranges together that both cover: 1 when they are the same range.
-        pairs.push({ i, j, ranged: 0, share: shared / (Math.max(a.out, b.out) - Math.min(a.in, b.in)) });
-      } else if ((a.what ?? null) === (b.what ?? null)) pairs.push({ i, j, ranged: 1, share: 0 });
+        const share = shared / (Math.max(a.out, b.out) - Math.min(a.in, b.in));
+        pairs.push({ i, j, ranged: 0, away: share < ALL_OF_IT && (a.part ?? null) !== (b.part ?? null) ? 1 : 0, whole: share < ALL_OF_IT ? 1 : 0, end: Math.min(Math.abs(a.in - b.in), Math.abs(a.out - b.out)) > SAME_END ? 1 : 0, share });
+      } else if ((a.what ?? null) === (b.what ?? null)) pairs.push({ i, j, ranged: 1, away: 0, whole: 0, end: 0, share: 0 });
     });
   });
-  // Best overlap first; then the pair nearest in the order; then the earliest.
-  pairs.sort((x, y) => x.ranged - y.ranged || y.share - x.share || Math.abs(x.i - x.j) - Math.abs(y.i - y.j) || x.i - y.i || x.j - y.j);
+  // The same shot first, then one of its own part, then one with an end where it was, then the best overlap; then the pair nearest in the order; then the earliest.
+  pairs.sort((x, y) => x.ranged - y.ranged || x.whole - y.whole || x.away - y.away || x.end - y.end || y.share - x.share || Math.abs(x.i - x.j) - Math.abs(y.i - y.j) || x.i - y.i || x.j - y.j);
   const to = new Array(now.length).fill(null);
   const taken = new Set();
   for (const p of pairs) {

@@ -1,21 +1,8 @@
-/* The Library (library.js) on the tokens of board.css: the same ground, greys, type sizes, squircles
-   and key caps as the chapters. Everything is placed by library.js in window pixels. */
-.library { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+/* The clips of Footage (library.js) on the tokens of board.css, in the page's own boxes (page.css). Everything
+   is placed by library.js in window pixels. */
+.library { display: contents; }
 .library > * { position: absolute; }
-/* Closed, it fades off the film (library.js) and takes no pointer meanwhile. */
-.library.leaving { pointer-events: none; }
-
-/* The top line is the frame's (frame.js): the film's name pale, LIBRARY, how many clips pale. */
-.library .lib-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* The search field: the key cap grey, 13 px. */
-
-/* The ways to narrow are the left list (groups.js, board.css); a face 22 high sits in its 24 high
-   row, 8 before the name. What is said when an act fails stands over the list. */
-.library .grp-row .lib-face { margin: -2px 8px -2px 0; }
 .library .lib-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.library .lib-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.library .lib-face { position: relative; flex: none; overflow: hidden; border-radius: var(--r, 0); background: var(--chapter-empty); }
 
 /* The clips: each picture a squircle at its own shape; its plain label under it, else its file name
    pale; a clip used in the film carries the film's colour, 2 px, at its left. */
@@ -33,14 +20,12 @@
 .library .lib-measure > span { max-width: none; white-space: pre; overflow: visible; }
 .library .lib-cell.chosen .lib-cell-name { color: var(--ink); }
 /* One held whole has no picture: its words stand in the picture's place. */
-.library .lib-cell.away .lib-pic, .library .lib-result.away .lib-pic, .library .lib-result:not(.away) .lib-away { display: none; }
+.library .lib-cell.away .lib-pic { display: none; }
 .library .lib-cell.away .lib-cell-name { justify-content: center; }
 .library .lib-cell.away:hover .lib-cell-name { color: var(--ink); }
 .library .lib-cell.held .lib-cell-name > span { text-overflow: ellipsis; }
-.library .lib-away { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); }
-@supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-face, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
-/* The pointer over a clip not in hand: its picture's corner marks at low strength (over a found
-   row, the hover band of board.css); over a moment, its
+@supports (corner-shape: squircle) { .library .lib-pic, .library .lib-large, .library .lib-moment, .library .lib-img, .library .lib-video { corner-shape: squircle; } }
+/* The pointer over a clip not in hand: its picture's corner marks at low strength; over a moment, its
    underline at low strength. Pressed, either gives a little (scale 0.97). None of it moves with
    Reduce motion. */
 .library .lib-pic::after { content: ''; position: absolute; inset: -4px; pointer-events: none; opacity: 0;
@@ -51,10 +36,10 @@
 .library .lib-moment:not(.on)::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); opacity: 0; }
 .library .lib-moment:not(.on):hover::after { opacity: 0.3; }
 .library .lib-pic, .library .lib-moment { transition: transform 120ms ease-out; }
-.library .lib-cell:active .lib-pic, .library .lib-result:active .lib-pic, .library .lib-moment:active { transform: scale(0.97); }
+.library .lib-cell:active .lib-pic, .library .lib-moment:active { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) {
   .library .lib-pic, .library .lib-moment { transition: none; }
-  .library .lib-cell:active .lib-pic, .library .lib-result:active .lib-pic, .library .lib-moment:active { transform: none; }
+  .library .lib-cell:active .lib-pic, .library .lib-moment:active { transform: none; }
 }
 /* The chosen mark: four thin ink corner marks, as on the main screen. */
 .library .lib-mark { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -64,21 +49,9 @@
 .library .lib-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
 .library .lib-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
 
-/* Search results: picture, the clip's name, one line of why with the matched words in the strong
-   weight, the time in the clip at the right. */
-.library .lib-results-head { position: absolute; left: 8px; top: 8px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+/* Over what a sentence found, one line on how many there are; the pictures stand under it as in the grid. */
+.library .lib-results-head, .library .lib-results-close { position: absolute; left: 8px; top: 8px; margin: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); overflow-wrap: anywhere; }
 .library .lib-results-head.none { font-size: var(--text-size); line-height: var(--text-line); }
-.library .lib-result { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; padding: 0 8px; box-sizing: border-box; cursor: pointer; }
-.library .lib-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 86px; height: 48px; }
-.library .lib-result .lib-pic { position: relative; flex: none; }
-.library .lib-result-words { flex: 1; min-width: 0; }
-.library .lib-result-name, .library .lib-why { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.library .lib-result-name { font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); }
-.library .lib-result.chosen .lib-result-name { font-weight: 600; }
-.library .lib-why { font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.library .lib-why-kind { color: var(--ink-3); margin-right: 6px; }
-.library .lib-why b { font-weight: 600; color: var(--ink); }
-.library .lib-result-at { flex: none; font-size: var(--label-size); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* The chosen clip: large at its own shape; its words under or beside it. */
 .library .lib-large { position: absolute; }
@@ -86,20 +59,69 @@
 .library .lib-words { display: flex; flex-direction: column; overflow: hidden; }
 .library .lib-clip-name { margin: 0; font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library .lib-clip-sub { margin: 2px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* Why it was found, and what was asked of it. */
+.library .lib-why, .library .lib-asked { margin: 8px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-asked { color: var(--ink-2); }
+/* What he asked is paler than what was answered to it; two asks stand apart. */
+.library .lib-mine { color: var(--ink-3); }
+.library .lib-asked:not(.lib-mine) + :is(.lib-mine, .lib-made), .library .lib-made + .lib-mine { margin-top: 12px; }
+.library .lib-asked.lib-wrong { color: var(--fault); }
+.library .lib-made { align-self: start; margin: 8px 0 0; text-align: left; font-size: var(--text-size); line-height: var(--text-line); }
+/* The one thing to do is a pill in ink, as in the panel (one-place.css). */
+.library .lib-do { align-self: start; box-sizing: border-box; min-height: 32px; margin: 12px 0 4px; padding: 7px 20px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font: inherit; font-weight: var(--name-weight); cursor: pointer; }
+.library .lib-do:not(:disabled):hover { opacity: 0.85; }
+.library .lib-do:disabled { opacity: 0.5; cursor: default; }
 .library .lib-moments { display: flex; gap: 6px; margin-top: var(--gap); flex-wrap: nowrap; overflow: hidden; padding-bottom: 6px; }
 .library .lib-moment { position: relative; flex: none; padding: 0; border: 0; cursor: pointer; }
 .library .lib-moment.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--ink); }
-.library .lib-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
-.library .lib-rows dt { color: var(--ink-3); }
-.library .lib-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
-.library .lib-rows.open dd { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-.library .lib-rows:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library .lib-facts { margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
+.library .lib-fact { margin: 0 0 6px; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-fact.lib-pale { color: var(--ink-3); }
+.library .lib-fact > [data-row] { display: inline-block; max-width: 100%; vertical-align: top; }
+.library .lib-facts:not(.open) .lib-said-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library .lib-more { cursor: pointer; }
 .library .lib-finder { margin: var(--gap) 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
-.library .lib-rows dd.lib-pale { margin: 0; align-self: center; }
 .library .lib-said-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .library .lib-said-line + .lib-said-line { margin-top: 4px; }
 .library .lib-said-line ~ .lib-pale { display: block; margin-top: 4px; }
 .library .lib-part { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .library .lib-part:hover { text-decoration-color: var(--ink); }
+/* What to ask instead, where nothing fits: high enough for a finger. */
+.library .lib-without { position: absolute; left: 8px; padding: 6px 0 12px; font-size: var(--label-size); line-height: var(--label-line); text-align: left; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .library .lib-without { padding: 12px 0 16px; } }
 .library .lib-rename { flex: none; width: 100%; margin: -3px 0; }
+
+/* Scene look-through count and thin bar beside the clip count on Footage. */
+.lib-looked { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: 400 var(--label-size)/var(--label-line) var(--face); letter-spacing: var(--text-track); font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.lib-looked { cursor: pointer; transition: background-color 160ms ease-out, color 160ms ease-out; }
+button.lib-looked:hover { background: var(--hair); }
+button.lib-looked.on { background: var(--ink); color: var(--card); }
+button.lib-looked.on:hover { opacity: 0.9; }
+button.lib-looked:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.lib-looked.done { background: none; padding: 0; color: var(--ink-3); }
+.lib-looked-bar { position: relative; flex: none; width: 52px; height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.lib-looked.on .lib-looked-bar { background: color-mix(in srgb, var(--card) 35%, transparent); }
+.lib-looked-fill, .lib-looked-work { position: absolute; top: 0; bottom: 0; left: 0; display: block; border-radius: 2px; transition: width 240ms ease-out; }
+.lib-looked-fill { background: var(--ink); opacity: 0.72; }
+.lib-looked.on .lib-looked-fill { background: var(--card); opacity: 1; }
+.lib-looked-work { background: var(--ink); opacity: 0.28; }
+.lib-looked.on .lib-looked-work { background: var(--card); opacity: 0.55; }
+.page.small .pg-status .lib-looked { width: 100%; height: 36px; padding: 0 12px; justify-content: space-between; font-size: var(--text-size); }
+.page.small .pg-status .lib-looked.done { padding: 0 4px; }
+.page.small .pg-status .lib-looked-bar { width: 84px; }
+@media (prefers-reduced-motion: reduce) { button.lib-looked, .lib-looked-fill, .lib-looked-work { transition: none; } }
+
+/* Scenes an agent was handed and has not written yet. */
+.library .lib-cell.lib-looking .lib-pic { box-shadow: 0 0 0 1.5px var(--page), 0 0 0 3px var(--here); }
+.library .lib-look-pip { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--here); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; animation: lib-look-pulse 1.8s ease-in-out infinite; }
+.library .lib-looking-now { margin: 6px 0 0; font-size: var(--label-size); line-height: var(--label-line); font-weight: var(--name-weight); color: var(--here); }
+@keyframes lib-look-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .library .lib-look-pip { animation: none; } }
+
+/* Quiet mark on clips written down, and the words with who wrote them when opened. */
+.library .lib-written-mark { position: absolute; right: 5px; bottom: 5px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: rgb(22 24 26 / 0.62); color: #fff; pointer-events: none; }
+.library .lib-written-mark > svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.library .lib-wrote { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--button); }
+.library .lib-wrote-text { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.library .lib-wrote-by { margin: 3px 0 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
 

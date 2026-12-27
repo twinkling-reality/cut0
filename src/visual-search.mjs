@@ -1,5 +1,6 @@
 // Local SigLIP 2 semantic visual search (100% offline):
-//   - Stores L2-normalized 1152-d float16 keyframe embeddings in SQLite `visual_embeddings`.
+//   - Stores L2-normalized 1152-d int8-quantized keyframe embeddings (dim + 4 bytes) in SQLite
+//     `visual_embeddings`, while still decoding legacy float16 (dim * 2 bytes) rows transparently.
 //   - Keeps an in-memory contiguous Float32 matrix per (store, project), invalidated automatically
 //     when (COUNT(*), MAX(rowid)) changes.
 //   - Runs millisecond free-text semantic search (visual_q) via a persistent lazy local text-encoder
@@ -23,6 +24,8 @@ const SIGLIP2_SCRIPT = fileURLToPath(new URL('../native/siglip2.py', import.meta
 const QUERY_CACHE_MAX = 128;
 // The program that looks at pictures holds its model in memory: it is closed when it had no work this long.
 const VISION_IDLE_MS = 60000;
+// The one that reads words, asked again soon after as a rule, a little longer.
+const WORDS_IDLE_MS = 300000;
 // So long may one lot of frames take. A lot is sized to take a small part of it (ingest/handlers/embed.mjs).
 const LOOK_TIMEOUT_MS = 600000;
 // One number for every clip: the program is kept for each number of threads, and two would hold the model twice.
@@ -83,6 +86,37 @@ export function decodeFloat16BufInto(buf, dest, offset, dim) {
   }
 }
 
+export function encodeFloat32ToInt8Buf(vec) {
+  const n = vec.length;
+  const out = Buffer.allocUnsafe(n + 4);
+  let maxAbs = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(vec[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const scale = maxAbs > 0 ? maxAbs / 127 : 0;
+  out.writeFloatLE(scale, 0);
+  const inv = scale > 0 ? 1 / scale : 0;
+  for (let i = 0; i < n; i++) {
+    const q = scale > 0 ? Math.max(-127, Math.min(127, Math.round(vec[i] * inv))) : 0;
+    out.writeInt8(q, 4 + i);
+  }
+  return out;
+}
+
+export function decodeInt8BufInto(buf, dest, offset, dim) {
+  const scale = buf.readFloatLE(0);
+  for (let i = 0; i < dim; i++) {
+    dest[offset + i] = buf.readInt8(4 + i) * scale;
+  }
+}
+
+export function decodeEmbeddingBufInto(buf, dest, offset, dim) {
+  if (buf.length === dim + 4) { decodeInt8BufInto(buf, dest, offset, dim); return true; }
+  if (buf.length === dim * 2) { decodeFloat16BufInto(buf, dest, offset, dim); return true; }
+  return false;
+}
+
 export function upsertVisualEmbeddings(store, project, asset, frames, { model = SIGLIP2_MODEL, dim = SIGLIP2_DIM } = {}) {
   if (!Array.isArray(frames) || !frames.length) return 0;
   const now = new Date().toISOString();
@@ -95,10 +129,16 @@ export function upsertVisualEmbeddings(store, project, asset, frames, { model = 
     for (const fr of frames) {
       const t = round6(Number(fr.t ?? 0));
       let buf = null;
-      if (Buffer.isBuffer(fr.vec)) buf = fr.vec;
-      else if (typeof fr.vec_f16_b64 === 'string') buf = Buffer.from(fr.vec_f16_b64, 'base64');
-      else if (fr.vec instanceof Float32Array || Array.isArray(fr.vec)) buf = encodeFloat32ToFloat16Buf(fr.vec);
-      if (!buf || buf.length !== dim * 2) continue;
+      if (Buffer.isBuffer(fr.vec)) buf = (fr.vec.length === dim + 4 || fr.vec.length === dim * 2) ? fr.vec : null;
+      else if (typeof fr.vec_f16_b64 === 'string') {
+        const raw = Buffer.from(fr.vec_f16_b64, 'base64');
+        if (raw.length === dim * 2) {
+          const tmp = new Float32Array(dim);
+          decodeFloat16BufInto(raw, tmp, 0, dim);
+          buf = encodeFloat32ToInt8Buf(tmp);
+        }
+      } else if (fr.vec instanceof Float32Array || Array.isArray(fr.vec)) buf = encodeFloat32ToInt8Buf(fr.vec);
+      if (!buf || (buf.length !== dim + 4 && buf.length !== dim * 2)) continue;
       stmt.run(project, asset, t, model, dim, buf, now);
       written++;
     }
@@ -160,11 +200,11 @@ function loadVisualIndex(store, project, model = SIGLIP2_MODEL) {
   let valid = 0;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
+    const rowDim = Number(r.dim ?? dim);
     const buf = Buffer.isBuffer(r.vec) ? r.vec : Buffer.from(r.vec);
-    if (buf.length !== dim * 2) continue;
+    if (rowDim !== dim || !decodeEmbeddingBufInto(buf, matrix, valid * dim, dim)) continue;
     assets[valid] = r.asset;
     times[valid] = Number(r.t);
-    decodeFloat16BufInto(buf, matrix, valid * dim, dim);
     valid++;
   }
   const entry = {
@@ -204,7 +244,7 @@ export function searchVisualEmbeddings(store, project, queryVec, {
 } = {}) {
   const idx = loadVisualIndex(store, project, model);
   if (!idx.count || !queryVec || queryVec.length !== idx.dim) {
-    return { model: idx.model, indexed_frames: idx.count, hitsByAsset: new Map(), topFrames: [] };
+    return { model: idx.model, indexed_frames: idx.count, hitsByAsset: new Map(), topFrames: [], count: 0, mean: 0, apart: 0 };
   }
   const isOwner = !!reader?.owner;
   const holdMemo = new Map();
@@ -237,6 +277,9 @@ export function searchVisualEmbeddings(store, project, queryVec, {
     for (let d = 0; d < dim; d++) dot += matrix[base + d] * q[d];
     if (dot >= minScore) scored.push({ asset: aid, t, score: dot });
   }
+  // How near they are to it in the middle, and how far they lie apart from that.
+  const mean = scored.reduce((n, x) => n + x.score, 0) / (scored.length || 1);
+  const apart = Math.sqrt(scored.reduce((n, x) => n + (x.score - mean) ** 2, 0) / (scored.length || 1));
   scored.sort((a, b) => b.score - a.score || a.asset.localeCompare(b.asset) || a.t - b.t);
 
   // Keep top frames (generous pool so compound filters in queryFootage have strong coverage).
@@ -253,7 +296,7 @@ export function searchVisualEmbeddings(store, project, queryVec, {
     entry.frames.push({ t: hit.t, score: Math.round(hit.score * 10000) / 10000 });
     entry.spans.push([round6(Math.max(0, hit.t - windowHalfS)), round6(hit.t + windowHalfS)]);
   }
-  return { model: idx.model, indexed_frames: idx.count, hitsByAsset, topFrames };
+  return { model: idx.model, indexed_frames: idx.count, hitsByAsset, topFrames, count: scored.length, mean, apart };
 }
 
 // ---------- Persistent lazy Python workers (text encoder + vision batch encoder) ----------
@@ -358,17 +401,29 @@ export function siglipLooks(modelsDir) {
     && ['onnx/vision_model.onnx', 'onnx/vision_model_fp16.onnx', 'vision_model.onnx', 'vision_model_fp16.onnx'].some((f) => fs.existsSync(path.join(modelsDir, f)));
 }
 
+// Words looked up before are kept as their numbers: `turn` tells one lot of them from the next.
+const vectorKey = (query, modelsDir) => `${modelsDir ?? ''}\0${String(query ?? '').trim().toLowerCase()}`;
+let turn = 0;
+export const vectorsTurn = () => turn;
+export const keptVector = (query, { modelsDir } = {}) => queryVecCache.get(vectorKey(query, modelsDir)) ?? null;
+export function keepVector(query, vec, { modelsDir } = {}) {
+  if (queryVecCache.size >= QUERY_CACHE_MAX) queryVecCache.delete(queryVecCache.keys().next().value);
+  queryVecCache.set(vectorKey(query, modelsDir), vec);
+  turn += 1;
+  return vec;
+}
+
 export async function encodeVisualQuery(query, { modelsDir } = {}) {
   const clean = String(query ?? '').trim();
   if (!clean) return null;
-  const cacheKey = `${modelsDir ?? ''}\0${clean.toLowerCase()}`;
-  if (queryVecCache.has(cacheKey)) return queryVecCache.get(cacheKey);
+  const kept = keptVector(clean, { modelsDir });
+  if (kept) return kept;
   if (!siglipAvailable(modelsDir)) {
     throw new Error(`SigLIP 2 models not available in ${modelsDir ?? '(none)'}`);
   }
   let w = textWorkers.get(modelsDir);
   if (!w) {
-    w = createLineWorker(['--models-dir', modelsDir, '--text-worker']);
+    w = createLineWorker(['--models-dir', modelsDir, '--text-worker'], { idleMs: WORDS_IDLE_MS });
     textWorkers.set(modelsDir, w);
   }
   const resp = await w.send({ q: clean }, 60000);
@@ -377,10 +432,7 @@ export async function encodeVisualQuery(query, { modelsDir } = {}) {
   }
   const buf = Buffer.from(resp.vec_b64, 'base64');
   const vec = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-  const copy = new Float32Array(vec);
-  if (queryVecCache.size >= QUERY_CACHE_MAX) queryVecCache.delete(queryVecCache.keys().next().value);
-  queryVecCache.set(cacheKey, copy);
-  return copy;
+  return keepVector(clean, new Float32Array(vec), { modelsDir });
 }
 
 export async function embedMediaKeyframes(file, { modelsDir, timestamps = null, isImage = false, batchSize = 8, threads = VISION_THREADS, timeoutMs = LOOK_TIMEOUT_MS } = {}) {

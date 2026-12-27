@@ -86,6 +86,8 @@ test('a file saved twice: every read of its version gives the shots the file has
   // Two reads that say nothing of the clips: what the owner's rule on a held shot finds, and a clip used twice.
   const rule = d.store.addPrecedent(OWNER, P, { kind: 'rule', scene: 'whole film', scope: 'rule', text: 'nothing held long' }).id;
   const held = (await owned('check', { measure: 'hold.payoff', max: 5, payoff_score: 8, precedent: rule })).ref;
+  const repChk = (await owned('check', { measure: 'footage.repeat', cross_part: true, precedent: rule })).ref;
+  const jumpChk = (await owned('check', { measure: 'sound.level_jump', precedent: rule })).ref;
   const plays = async () => {
     const of = (list, k = 'clip') => list.map((s) => [s[k], s.source_in_s ?? s.in_s, s.source_out_s ?? s.out_s]);
     const agent = { branch: await read(`cut0://branch/${id}`), shots: await read(`cut0://shots/${P}/${id}`), brief: await call('brief', { scene: S.Opening }), story: await read(`cut0://story/${P}/${S.Opening}`) };
@@ -159,7 +161,7 @@ test('a file saved twice: every read of its version gives the shots the file has
   assert.deepEqual(kept.ranges.map((r) => r.asset), one.map((x) => x[0]), 'the log says what the version was made with');
   assert.equal(states(id), 2);
   assert.equal(d.store.verifyChain().ok, true);
-  await owned('check', { retire: held });
+  for (const retire of [held, repChk, jumpChk]) await owned('check', { retire });
 });
 
 test('the same log read by a fresh start gives the same shots, and nothing more is written', async () => {

@@ -84,5 +84,5 @@ test('claude by its name is a stand-in that refuses, in every test', async () =>
   const r = await new Promise((resolve) => { execFile('claude', ['--version'], (e, stdout, stderr) => resolve({ code: e?.code, stderr })); });
   assert.equal(r.code, 97);
   assert.match(r.stderr, /name a made-up agent instead/);
-  for (const k of ['ANTHROPIC_API_KEY', 'CUT0_FIREWORKS_KEY']) assert.equal(process.env[k], undefined);
+  for (const k of ['ANTHROPIC_API_KEY']) assert.equal(process.env[k], undefined);
 });

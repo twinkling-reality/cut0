@@ -113,7 +113,7 @@ const BUILT_IN = {
 const PROPOSED = { claims: 'claim', decisions: 'decision', branches: 'branch', version_states: 'version_state', concepts: 'concept', links: 'link', steps: 'step', guides: 'guide', actions: 'action', scenes: 'scene_change', threads: 'thread', prior_routes: 'prior_route' };
 const POSTED = { decision: 'a question', preview: 'a preview', comparison: 'a comparison', measurement: 'a measurement', recipe: 'a recipe', critique: 'a critique', design: 'a design', document: 'a document' };
 // The layers a clip is read in, as the sentence of a layer read again names each.
-const LAYER = { speech: 'speech', sound: 'sound', vision: 'pictures', faces: 'faces', 'faces-reid': 'faces', motion: 'motion', loudness: 'loudness', music: 'beats', segment: 'moments', meta: 'camera and date', prints: 'frames' };
+const LAYER = { speech: 'speech', sound: 'sound', vision: 'pictures', faces: 'faces', 'faces-reid': 'faces', motion: 'motion', loudness: 'loudness', music: 'beats', segment: 'moments', meta: 'camera and date', prints: 'frames', shots: 'shots of the clips', marks: 'words and bars on the clips', follow: 'what moves in the clips' };
 const CUT0 = {
   find: (a) => {
     const said = quote(a.text) ?? quote(Array.isArray(a.phrasings) ? a.phrasings[0] : null);
@@ -145,6 +145,8 @@ const CUT0 = {
   preview: (a) => (a.id !== undefined && a.recipe === undefined ? 'Checked a preview'
     : `Made a preview${{ range: ' of a clip', change: ' of a change', pair: ' of two clips side by side', grid: ' of options played together' }[a.recipe] ?? ''}${a.loop === true ? ' to loop' : ''}`),
   frame_lookup: (a) => `Looked up ${a.image && typeof a.image === 'object' && (a.image.asset !== undefined || a.image.path !== undefined) ? 'a frame of a clip' : 'a picture'}${a.film !== undefined ? ' in the film' : ''}`,
+  lay_shots: () => 'Laid out shots from a story',
+  look_at_happenings: (a) => (a?.form ? 'Wrote down what happens in the footage' : 'Looked for footage nobody looked at yet'),
   relay: () => 'Relayed the owner\'s words',
   listen: (a) => (a.id !== undefined && a.url === undefined ? 'Checked a listen'
     : `Asked to listen to a page on ${host(a.url)}${Number.isInteger(a.seconds) ? ` for ${a.seconds} s` : ''}`),
@@ -170,8 +172,6 @@ const FAILED = {
   provider: () => 'the agent would not use Anthropic, and run.provider is anthropic',
   stdout: () => 'the agent wrote a line over the output limit',
   uses: () => 'the agent made too many tool calls in one phase',
-  // A login is named only for a status that says the turn needed one.
-  turn: (a) => `the Fireworks route could not serve a turn${Number.isInteger(a.api_status) ? ` (status ${a.api_status})` : ''}${[401, 403].includes(a.api_status) ? ': Auto likely picked a model that needs a Claude login' : ''}. Run it again, or use the default route.`,
   exit: (a) => `the agent exited with code ${Number.isInteger(a.exit) ? a.exit : '?'}`,
   signal: (a) => `the agent was ended by ${word(a.signal) || 'a signal'}`,
   error_max_turns: () => 'it reached its turn limit',
@@ -211,26 +211,20 @@ const END = {
   interrupted: (a) => `Interrupted: the daemon stopped during the run${unsaid(a)}`,
   failed: (a) => `Failed: ${Object.hasOwn(FAILED, a.reason) ? FAILED[a.reason](a) : 'the agent reported an error'}`,
 };
-// Models Fireworks serves, by the last part of their id, in their own names.
-const MODEL_NAMES = {
-  'kimi-k3': 'Kimi K3', 'kimi-k3-fast': 'Kimi K3 Fast', 'glm-5p3': 'GLM 5.3', 'glm-5p3-fast': 'GLM 5.3 Fast', 'glm-5p3-flash': 'GLM 5.3 Flash',
-  'deepseek-v4p1-flash': 'DeepSeek V4.1 Flash',
-};
-// Where a run's model calls went and which models served its turns, each named once: "Fireworks,
-// DeepSeek V4.1 Flash and GLM 5.3". When no turn named one, the model the run started with:
-// "Fireworks, model auto".
+// Where a run's model calls went and which models served its turns, each named once: "Anthropic,
+// model claude-sonnet-4-5". When no turn named one, the model the run started with.
 export function servedWords(provider, models = [], model = null) {
   if (!provider || typeof provider !== 'object') return null;
-  const to = provider.route === 'fireworks' ? 'Fireworks' : provider.anthropic === true ? 'Anthropic' : word(provider.host) || word(provider.via) || 'another provider';
+  const to = provider.anthropic === true ? 'Anthropic' : word(provider.host) || word(provider.via) || 'another provider';
   const names = [...new Set((Array.isArray(models) ? models : []).filter((m) => typeof m === 'string').map((m) => {
     const id = m.split('/').at(-1);
-    return MODEL_NAMES[id] ?? (word(id) ? `model ${word(id)}` : null);
+    return word(id) ? `model ${word(id)}` : null;
   }).filter(Boolean))];
   if (names.length) return `${to}, ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}`;
   return `${to}${word(model) ? `, model ${word(model)}` : ''}`;
 }
 const RUN = {
-  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${clipWords(a.range) ? ` on ${clipWords(a.range)}` : ''}${a.provider?.route === 'fireworks' ? ' through Fireworks' : ''}`,
+  run_start: (a) => `Started an ${MODE[a.mode] ?? 'agent'} run${clipWords(a.range) ? ` on ${clipWords(a.range)}` : ''}`,
   run_ready: (a) => {
     if (a.connected === false) return 'Could not connect to cut0';
     const to = a.phase === 'plan' ? ' to plan the change' : a.phase === 'make' ? ' to make the change' : '';

@@ -55,7 +55,7 @@ export const MAX_ENTRIES = 20000;
 const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const PREVIEW_TAIL = '-preview';
-const KNOWN = new Set(['part', 'version', 'after', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s', 'titles', 'pieces', 'meant', 'edit_table']);
+const KNOWN = new Set(['part', 'version', 'after', 'from_version', 'from_list', 'from_cut', 'asked', 'line', 'preview', 'fcp', 'title', 'sub', 'shots', 'fps', 'preview_from_s', 'titles', 'pieces', 'meant', 'edit_table']);
 const KNOWN_SHOT = new Set(['media', 'in', 'out', 'peak', 'what', 'why', 'method', 'join', 'num', 'rec', 'keep', 'liked', 'trans_out', 'scale', 'speed', 'reframe', 'sound_in', 'sound_out', 'sound_fade_in', 'sound_fade_out']);
 // How a shot is shown beyond its range: the name the file gives, the name it is kept under, and
 // its reader.
@@ -84,6 +84,9 @@ const recOf = (v) => (Array.isArray(v) && v.length === 2 && v.every((x) => Numbe
 
 // A name as parts and versions are matched: case, spaces and dashes do not count.
 export const nameKey = (s) => String(s ?? '').toLowerCase().replace(/[\s\-\u2010-\u2015]+/g, '');
+// The same for a part and the list it is cut from, which cut0 kit names with what a file name can hold: "The lake"
+// and THE_LAKE.tsv; in capitals first, as those are, so that "Straße" is STRASSE.tsv.
+export const listKey = (s) => nameKey(String(s ?? '').normalize('NFC').toUpperCase()).replace(/[^\p{L}\p{N}]+/gu, '') || nameKey(s);
 
 // Text an agent wrote, for a record agents may read: a word shaped like a path or a media file
 // name is withheld.
@@ -255,7 +258,10 @@ export function readVersion(raw, file) {
     version: {
       part, version,
       title: text(doc.title, 300), line: reason(doc.line) ?? reason(doc.sub),
-      after: text(doc.after, MAX_NAME), fcp: text(doc.fcp, 300), preview: text(doc.preview, 1000),
+      after: text(doc.after, MAX_NAME),
+      // Of one tried from another (src/kit/try.mjs): what it is from, by its id in cut0 and by its list, and what the person asked for.
+      ...(/^b\d+$/.test(doc.from_version ?? '') ? { from_version: doc.from_version } : {}), ...(text(doc.from_list, MAX_PATH) ? { from_list: text(doc.from_list, MAX_PATH) } : {}), ...(text(doc.asked) ? { asked: text(doc.asked) } : {}),
+      fcp: text(doc.fcp, 300), preview: text(doc.preview, 1000),
       fps, preview_from_s: from !== null && from >= 0 ? from : null,
       ...lists, ...(table ? { edit_table: table } : {}),
       shots, left_out: [...leftOut].sort(),
@@ -284,9 +290,10 @@ const AGAIN_MS = 5 * 60 * 1000;
 const COARSE_MS = 3000;
 // A folder of very many names is listed at most this often: a second for each so many.
 const NAMES_A_SECOND = 10000;
-export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atATime = MAX_ENTRIES, now = () => Date.now() } = {}) {
+export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atATime = MAX_ENTRIES, now = () => Date.now(), ignore = null } = {}) {
   // By folder: { time, read, names, below: [folder], files: Map(name -> { file, rel, st, key?, ext? }) }.
   const folders = new Map();
+  const isIgnored = typeof ignore === 'function' ? ignore : null;
   let turn = 0;
   let listed = 0;
   const statOf = (dir) => { try { const st = fs.lstatSync(dir); return st.isDirectory() ? st.mtimeMs : null; } catch { return null; } };
@@ -301,8 +308,13 @@ export function createLook({ maxDepth = MAX_DEPTH, maxEntries = MAX_ENTRIES, atA
     for (const e of entries) {
       if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
       const file = path.join(dir, e.name);
-      if (e.isDirectory()) { if (e.name !== 'node_modules') below.push(file); continue; }
+      const rel = path.relative(root, file);
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && !isIgnored?.(`${rel}/_`)) below.push(file);
+        continue;
+      }
       if (!e.isFile()) continue;
+      if (isIgnored?.(rel)) continue;
       const ext = path.extname(e.name).toLowerCase();
       const movie = VIDEO_EXT.has(ext);
       const stem = movie ? stemOf(e.name).toLowerCase() : '';

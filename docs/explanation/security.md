@@ -104,6 +104,24 @@ had before.
 - When cut0 finds no key for a log, it says which key folder the data folder names as the last one used.
   Whoever can write in the data folder can write that name, so start with it only if you know it as
   yours. cut0 never reads a key because of it.
+- When cut0 was ended without a stop, it opens a long log as it left it and checks all of it while it
+  runs: for some seconds with a million events, for a minute or two with ten million. A change that
+  another program made to the database after that end is not met this way: it moves the time macOS keeps of the
+  file's last change, and then all of it is checked before anything is shown. What is found only by the
+  check that runs beside is a disk that gives back other bytes than were written, or a change by somebody
+  who also set this Mac's clock. Until then such a line counts: you and agents read it, cut0 acts on a token or a
+  hold in it, and what is written meanwhile comes after it in the log, so a backup from before does not have that.
+  A backup made then says that its log does not hold together, and takes no good one's place.
+  Then a changed event is named, cut0 writes nothing more to that log, and the next start refuses it; a changed
+  view is built again. When that check cannot be made to its end, the next start checks everything first, and
+  `--verify-full` does at any start. On a disk that keeps times to a hundredth of a second or worse (HFS+,
+  exFAT) everything is always checked first.
+- What another program writes to the database through SQLite while cut0 runs is found at the next start, and an
+  event it added within a minute. When it cuts events off the end, cut0 says so in its log and goes on from what is
+  there: a backup may have them. Bytes it writes into the file itself are found at the next start
+  too, but not when it wrote them in the same second in which cut0 wrote. After a stop, cut0 then takes the
+  database as it is: a changed event is found by the next backup, which reads the whole log, and a changed view by
+  a start with `--verify-full`.
 - After a [new chain](../how-to/lost-key.md), whether an event before it was changed while the key was
   lost cannot be known.
 - The browser's prompt names the site, not the action. The board page should show the exact events
@@ -181,7 +199,7 @@ Every event has a class:
 - **P**, private: it leaves through the door only when the owner shares it, and then to the agents of that
   film and those given no film, never to an agent whose work is in another film. What is
   said in the footage (transcript lines) reaches them only when the owner turns on `share.speech` for a
-  project, which opens nothing else, and the other class P records, such as private story records, the
+  project, in Settings, Permissions or with Allow on the page of [`cut0 use`](../reference/cli.md#use), which opens nothing else, and the other class P records, such as private story records, the
   owner's words and private claims about the footage, library names, marker text, and owner-chosen Final Cut template or
   custom effect names, only when the owner turns on `share.private`. Custom template and effect
   parameter names are never stored in class D observations. A search that leaves class P out says so in
@@ -200,9 +218,16 @@ Settings says which each chat hears of, and [changes it](../how-to/connect-an-ag
 A name a chat picks for a lane, a role or a word of the glossary is one for this Mac: one that is taken is refused as taken,
 without where.
 
+One thing about spoken words is told without them. When somebody in a clip asks that it stays out of the video ("do not
+put this in the video, okay?"), the agents of that film hear that it is asked and at which seconds, also while
+`share.speech` is off, so that they ask you before they use the clip. An agent that did not know would put it in by
+mistake. The words stay with the switch, and of a clip or a stretch you hold back nothing is told, not even this
+([who asks to stay out](media.md#somebody-asks-that-it-stays-out)).
+
 File paths, file names and held material never appear in anything an agent receives: a field that
 would carry one is replaced with `[withheld: path]`, and text an agent writes is refused if it looks
-like a path or a media file name. The place a file was taken (from its own metadata) is class N:
+like a path or a media file name. Words of yours that a chat passes on are the one exception: a file you name in them
+("as final.mp4") stays, a path loses its folders, and a clip of the film loses the ending of its name. The place a file was taken (from its own metadata) is class N:
 only the owner's own views show it.
 
 ## Pictures and sound in a chat
@@ -318,8 +343,10 @@ the passkey when one is enrolled, for the lines still ticked and no more. An age
 and the lead's token cannot either. It is for what the page showed: when an agent changes what it asks while
 the page is open, the press is refused and the page shows the new question. Each folder then goes through the checks below as if he had typed it.
 The chat's new key is written to its file in the key folder and shown nowhere, not on the page either. With Claude
-Code, cut0 puts the chat's lines into `.claude/settings.local.json` of that folder, the one file it ever writes
-in a folder of yours; the page names it, and it keeps what else is in it. A
+Code, cut0 puts the chat's lines into `.claude/settings.local.json` of that folder; with [another
+program](../how-to/connect-an-agent.md#in-another-program), into the settings that program reads there. It writes
+nothing else in a folder of yours, and what else is in those files stays. The page names the files of another
+program before you press. A
 no, and each line he took off, is kept, so that the same thing is not asked again until somebody passes
 `--again`.
 
@@ -478,37 +505,13 @@ is to this Mac's own address. What such a program does with them is outside cut0
 
 ## Where a run's model calls go
 
-What leaves the Mac in a run is the same on both routes: the request with paths and file names
-withheld, cut0's instructions, and what the door returns (measurements, ids and class D records).
-The route only changes who receives it.
+What leaves the Mac in a run is the request with paths and file names withheld, cut0's
+instructions, and what the door returns (measurements, ids and class D records, plus transcript
+lines or private records when the owner shares them).
 
-- **Anthropic** (the default): the agent sends it to Anthropic's API with the account the CLI is
-  signed in to.
-- **Fireworks** (`run.route` `"fireworks"`): the agent sends it to Fireworks with the Fireworks key
-  as a header, and only Fireworks-hosted models serve it. What it carries of Anthropic's
-  credentials is in
-  [Credentials on the Fireworks route](../reference/runs.md#credentials-on-the-fireworks-route).
+- **Anthropic**: the agent sends it to Anthropic's API with the account the CLI is signed in to.
 
-The data rule does not change with the route: the door's filter is the same and class N never
-leaves. On the Fireworks route class P never leaves either: the run's token reads class D alone,
-whatever any project shares and whatever the owner changes while the run goes. The settings add a
-second guard: a project cannot have the Fireworks route and `share.speech` or `share.private` on
-together.
+The data rule does not change: the door's filter is the same and class N never leaves.
 
-A plan made on the default route may quote class P, so a run planned there is never made on
-Fireworks; it is planned again on the route instead.
-
-The Fireworks key is best kept in a file in the key folder that only its owner can read. It can
-also come from the daemon's environment, which the daemon removes it from once read, but the
-process listing of the same user shows the daemon's starting environment for as long as it runs.
-cut0 blanks the key in what the agent writes, in every column of the activity log (before any
-column cuts a text short) and in log lines, refuses any call that carries it, and refuses the
-owner's own text that carries it, since the event log cannot be edited. An encoded form of the key
-is not recognised, which is why the key goes only into the agent's environment, never to the
-model. Any program of the same user can read a running agent's
-environment.
-
-Claude Code's managed settings apply on both routes. On the Fireworks route a run is refused when
-they would send its calls elsewhere, supply a credential the route rules out, or move where the CLI
-looks for a login; a proxy they set
-is used as on the default route, and the run's record says a proxy is in use.
+Claude Code's managed settings apply to runs; a proxy they set is used as usual, and the run's
+record says a proxy is in use.

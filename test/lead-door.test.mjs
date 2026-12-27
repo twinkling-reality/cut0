@@ -11,6 +11,7 @@ import { startTestDaemon, request, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { freePort } from './free-port.mjs';
 import { askAsLead, proofFor, QUESTION } from '../src/lead-door.mjs';
+import { notAnswered } from '../src/setup/call.mjs';
 import { claudeAdd } from '../src/connect.mjs';
 
 const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
@@ -101,6 +102,14 @@ test('the key goes to no address but this Mac\'s own', async () => {
     assert.equal(r.stderr.trim().split('\n').length, 1);
     assert.doesNotMatch(r.all, KEY);
   }
+});
+
+test('a chat is told that cut0 does not run only where nobody is at its port', () => {
+  assert.match(notAnswered({ why: 'none', cause: 'ECONNREFUSED' }, { reads: true }), /^cut0 is not running: run cut0 use here/);
+  for (const r of [{ why: 'none', cause: 'it did not answer in time' }, { why: 'none', cause: 'ECONNRESET', sent: true }]) assert.match(notAnswered(r, { reads: true }), /^cut0 did not answer, .* Run this again\.$/);
+  // Something may have been written before the answer was lost, so it is not to be written twice.
+  assert.match(notAnswered({ why: 'none', cause: 'ECONNRESET', sent: true }, { reads: false }), /may have been done: read whether it is/);
+  assert.match(notAnswered({ why: 'none', cause: 'it did not answer in time' }, { reads: false }), / Run this again\.$/);
 });
 
 test('the cut0 the key belongs to gets it and does what was asked', async () => {

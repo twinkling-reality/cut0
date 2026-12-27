@@ -1,12 +1,11 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 // Made-up films for the chapters (test/canvas-clean-*.test.mjs): n top-level parts, some with no
 // still, versions and things waiting on the owner, and made-up procedural pictures. Nothing here is
 // real footage, and nothing reaches a model or the network.
 import http from 'node:http';
-import { ROOT } from './helpers.mjs';
+import { ROOT, tmpDir } from './helpers.mjs';
 import { emptyRead } from './stand-in-empty.mjs';
 import { paidBy } from '../src/run-cost.mjs';
 
@@ -31,7 +30,7 @@ export const INSIDE = SHAPES.map(([, , w, h]) => w / h);
 export const BARRED = [1, 2, 7];
 export const PICTURES = LOOKS.length;
 function madePictures() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-clean-stills-'));
+  const dir = tmpDir('clean-stills');
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
   const chunk = (type, data) => { const t = Buffer.from(type); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const c = Buffer.alloc(4); c.writeUInt32BE(crc(Buffer.concat([t, data]))); return Buffer.concat([len, t, data, c]); };
@@ -203,14 +202,15 @@ async function serveBoard({ story, answers, media = null, title = 'A made-up tri
     if (answers()[p] === 'fail') return json({ error: 'made up' }, 500);
     // One it names 'missing' is not there at all (404), as on a daemon older than the read.
     if (answers()[p] === 'missing') { asked.push(p); return json({ error: 'not found' }, 404); }
-    if (typeof answers()[p] === 'function') return json(answers()[p](url.searchParams));
+    // One that takes its time gives a promise.
+    if (typeof answers()[p] === 'function') { const got = answers()[p](url.searchParams); return typeof got?.then === 'function' ? got.then((v) => json(v)) : json(got); }
     if (answers()[p]) return json(answers()[p]);
     if (p === '/api/owner/begin') { const { ops } = JSON.parse(body || '{}'); acts.push(...ops); const no = refuse?.(ops); if (no) return json({ error: 'refused', line: no.line }, no.status ?? 422); return json({ challenge: 'made-up', events: [] }); }
     if (p === '/api/owner/finish') return json({ ok: true, events: [] });
     // cut0's own runs: none unless a test answers them; a start is kept with the acts as { run: body }.
     if (p === '/api/board/runs') return json({ runs: [] });
     // What one may cost (runner.mjs costView), in the engine's own words.
-    if (p === '/api/board/run-cost') return json({ project: 'film', can_start: true, paid: paidBy({ program: 'claude', route: settings['run.route'], limit_usd: 5 }), so_far: null });
+    if (p === '/api/board/run-cost') return json({ project: 'film', can_start: true, paid: paidBy({ program: 'claude', limit_usd: 5 }), so_far: null });
     // What each lane does now (activity.mjs now), read only while the Agents view is open: none unless a test answers it.
     if (p === '/api/board/activity/now') return json({ time: new Date().toISOString(), jobs: [], lanes: [] });
     if (p === '/api/owner/run') { const b = JSON.parse(body || '{}'); acts.push({ run: b }); const no = refuse?.([{ op: 'run', ...b }]); if (no) return json({ error: 'refused', line: no.line }, no.status ?? 422); return json({ run: 'run-7', line: 'Started run-7 (made up).' }, 202); }

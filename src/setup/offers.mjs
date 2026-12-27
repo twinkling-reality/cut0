@@ -36,14 +36,17 @@ import { foldersOf, keepFolders, keptKeys } from '../agent-loop/connection.mjs';
 import { writeScopeOf } from '../scene-work.mjs';
 import { readSwitches } from '../work-folders/settings.mjs';
 import { putLines } from '../claude-code/put-lines.mjs';
+import { PROGRAMS, connectProgram, filesOf, isProgram, planProgram, programName, withdraw } from './programs.mjs';
+import { endLine } from '../agent-loop/lines.mjs';
 import { SETTINGS, linesThere, planRemove, remove } from '../claude-code/hook-settings.mjs';
 import { filmFrom } from '../board/first-facts.js';
 import { roughly } from '../board/version-words.js';
-import { linkTo } from '../links.mjs';
+import { linkTo, permissionsAt } from '../links.mjs';
 import { clock, listed, plain, plural } from '../agent-loop/words.mjs';
 import { Said } from '../cli-said.mjs';
 import { skipIn } from '../ingest/folder.mjs';
 import { MOST_SKIPPED } from '../scan-rules.mjs';
+import { SPEECH } from '../speech-switch.mjs';
 import { createBusy } from './busy.mjs';
 
 export const SOURCE = 'setup';
@@ -84,10 +87,11 @@ const length = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `
 // signedIn(): whether the person has had cut0 open in a browser lately.
 // every: whether the person pressed Connect Claude. caller(port): the chat at the other end of a connection, or
 // null. showThere(project): shows a film on a page of cut0 that is open, or says false; forward(url): opens cut0
-// on the person's screen where none is. free(dir): the bytes free on its disk.
+// on the person's screen where none is. free(dir): the bytes free on its disk. ready(): footage is asked for, so cut0 may make
+// its own program for looking at footage while the question is read; it looks at none of theirs for it.
 export function createOffers({
   store, signedIn = () => true, origin, dataDir, keyDir, connect, chatKeys, ingest, workFolders, log = () => {}, now = () => Date.now(),
-  every = null, home = os.homedir(), caller = async () => null, forward = () => {}, showThere = () => false, free = (dir) => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; },
+  every = null, home = os.homedir(), caller = async () => null, forward = () => {}, showThere = () => false, free = (dir) => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; }, ready = () => {},
 }) {
   const { db } = store;
   store.atomic(() => ensure(db));
@@ -102,7 +106,7 @@ export function createOffers({
     // What stands unanswered, and what was said no to in the last days and not asked again since.
     stands: db.prepare("SELECT * FROM setup_offers o WHERE state = 'waiting' OR (state = 'no' AND answered >= ? AND NOT EXISTS (SELECT 1 FROM setup_offers n WHERE n.folder = o.folder AND n.n > o.n)) ORDER BY state DESC, n DESC LIMIT 12"),
     heard: db.prepare("SELECT offer, answer FROM setup_offers WHERE state = 'yes' AND project = ?"),
-    here: db.prepare("SELECT project, answer FROM setup_offers WHERE state = 'yes' AND folder = ? ORDER BY n DESC"),
+    here: db.prepare("SELECT project, offer, answer FROM setup_offers WHERE state = 'yes' AND folder = ? ORDER BY n DESC"),
     open: db.prepare("SELECT * FROM setup_offers WHERE state = 'waiting' AND folder = ?"),
     worked: db.prepare("SELECT 1 FROM events INDEXED BY events_owner WHERE actor_type = 'owner' AND project = ? AND kind NOT IN ('connector', 'connect', 'disconnect') LIMIT 1"),
     latest: db.prepare("SELECT * FROM setup_offers WHERE project = ? ORDER BY n DESC LIMIT 20"),
@@ -119,35 +123,42 @@ export function createOffers({
 
   // ---------- what is on already ----------
 
-  // The chat that hears cut0 in a folder: { lane, hooks }, or null.
-  function chatIn(folder) {
-    for (const { lane } of keptKeys(keyDir)) {
-      const f = foldersOf(keyDir, lane).find((x) => x.folder === folder || (x.inside && inside(folder, x.folder)));
-      if (f && chatKeys.keyOf(lane)) return { lane, hooks: f.hooks !== false };
-    }
-    return null;
-  }
+  // The program a chat was connected in, of a folder's row: null where it is not known.
+  const programOf = (f) => f.program ?? (f.hooks !== false ? CLAUDE : null);
+  const chatsIn = (folder) => keptKeys(keyDir).flatMap(({ lane }) => {
+    const f = foldersOf(keyDir, lane).find((x) => x.folder === folder || (x.inside && inside(folder, x.folder)));
+    return f && chatKeys.keyOf(lane) ? [{ lane, hooks: f.hooks !== false, program: programOf(f) }] : [];
+  });
+  // The chat that hears cut0 in a folder: { lane, hooks, program }, or null. in: which program asks, as a
+  // question's hear says it: each has a chat of its own. One cut0 does not know counts as the one that is there,
+  // and Claude Code goes on as one that was connected before cut0 kept that.
+  const askedBy = (hear) => (hear ? hear.program ?? (hear.hooks ? CLAUDE : null) : null);
+  const chatIn = (folder, by = null) => { const all = chatsIn(folder); return (by ? all.find((c) => c.program === by) ?? (by === CLAUDE ? all.find((c) => c.program === null) : null) : all[0]) ?? null; };
   // The chat whose folder holds another folder, and that one: a chat that works in there counts as it, once the
   // person said so.
-  function chatAround(project, folder) {
+  function chatAround(project, folder, by = null) {
     for (const { lane } of keptKeys(keyDir)) {
       if (!chatKeys.keyOf(lane) || writeScopeOf(store, lane)?.project !== project) continue;
-      const f = foldersOf(keyDir, lane).find((x) => x.folder !== folder && inside(folder, x.folder));
+      const f = foldersOf(keyDir, lane).find((x) => x.folder !== folder && inside(folder, x.folder) && (!by || programOf(x) === by));
       if (f) return { lane, folder: f.folder };
     }
     return null;
   }
   // What the person calls the chats of a film: by the program they know it as, where cut0 knows it, the
   // second of one program with a number. { lane: name }, also of one that was disconnected since.
-  const PROGRAM = 'Claude Code';
+  const CLAUDE = 'claude-code';
+  const nameOfProgram = (id) => (id === CLAUDE ? 'Claude Code' : programName(id));
   const numberOf = (lane) => Number(/\d+$/.exec(lane)?.[0] ?? 0);
   function called(project) {
-    const lanes = new Set();
-    for (const row of q.heard.all(project)) if (JSON.parse(row.offer).hear?.hooks) lanes.add(JSON.parse(row.answer ?? '{}').chat);
-    for (const { lane } of keptKeys(keyDir)) if (foldersOf(keyDir, lane).some((f) => f.hooks !== false) && writeScopeOf(store, lane)?.project === project) lanes.add(lane);
-    lanes.delete(undefined);
-    lanes.delete(null);
-    return Object.fromEntries([...lanes].sort((a, b) => numberOf(a) - numberOf(b) || (a < b ? -1 : 1)).map((lane, i) => [lane, i ? `${PROGRAM} ${i + 1}` : PROGRAM]));
+    const lanes = new Map();
+    for (const row of q.heard.all(project)) { const by = askedBy(JSON.parse(row.offer).hear); const { chat } = JSON.parse(row.answer ?? '{}'); if (by && chat) lanes.set(chat, by); }
+    for (const { lane } of keptKeys(keyDir)) { const by = foldersOf(keyDir, lane).map(programOf).find(Boolean); if (by && writeScopeOf(store, lane)?.project === project) lanes.set(lane, by); }
+    const many = new Map();
+    return Object.fromEntries([...lanes].sort(([a], [b]) => numberOf(a) - numberOf(b) || (a < b ? -1 : 1)).map(([lane, by]) => {
+      const n = (many.get(by) ?? 0) + 1;
+      many.set(by, n);
+      return [lane, n > 1 ? `${nameOfProgram(by)} ${n}` : nameOfProgram(by)];
+    }));
   }
   const followsIn = (project, folder) => [...followed()].some(([root, sw]) => sw.on && sw.project === project && inside(folder, root));
   const readIn = (project, folder) => !!store.getProject(project) && store.folders(project).some((f) => inside(folder, f.path));
@@ -171,7 +182,11 @@ export function createOffers({
     ...(o.offer.hear ? [{ key: 'hear', on: [`hear:${o.folder}`] }] : []),
     ...(o.offer.follow ? [{ key: 'follow', on: [`follow:${o.offer.follow.folder}`] }] : []),
     ...o.offer.footage.map((f, i) => ({ key: `footage:${i}`, on: f.folders.map((x) => `footage:${x}`) })),
+    ...(o.offer.speech ? [{ key: 'speech', on: [`speech:${o.project}`] }] : []),
   ];
+  // Whether the chats of a film may be given what is said in its footage, and whether that can be asked for.
+  const saidTo = (project) => store.settingsOf(project)[SPEECH] === true;
+  const canAskWords = (project) => !saidTo(project);
   // When the person took a folder out of the film, or the one it is in; null while it is in or never was.
   const tookOut = (project, folder) => (readIn(project, folder) ? null : q.out.all(project).find((x) => inside(folder, x.path))?.time ?? null);
   // When the person said no to a thing, and to nothing of it yes since; null when they did not.
@@ -250,12 +265,15 @@ export function createOffers({
     const made = known ? null : fresh ? { id: a.project, title: named ? filmFrom(named).title : (waits?.project === a.project && waits.title) || a.project }
       : filmFrom(named ?? folder, store.listProjects({ undone: true }).map((p) => p.id));
     const project = known ?? made.id;
-    const chat = chatIn(folder);
+    if (a.hear?.program !== undefined && !isProgram(a.hear.program)) bad('hear', `hear.program is one of ${Object.keys(PROGRAMS).join(', ')}.`);
+    const hear = a.hear ? { hooks: a.hear.hooks === true, ...(a.hear.program ? { program: a.hear.program } : {}) } : null;
+    const by = askedBy(hear);
+    const chat = chatIn(folder, by);
     const has = !!known && hasFootage(known);
     // Footage for another film than the question that waits here is a question of its own.
     const had = adds && waits?.project !== project ? null : waits;
     const offer = {
-      hear: a.hear && !chat ? { hooks: a.hear.hooks === true } : null,
+      hear: hear && !chat ? hear : null,
       follow: a.follow && !followsIn(project, folder) ? { folder, versions: whole(a.follow.versions, 'versions') } : null,
       footage: placesOf(footage, project, has),
     };
@@ -270,34 +288,48 @@ export function createOffers({
         return !out && !said(f.folders.map((x) => `footage:${x}`));
       });
     }
-    const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, follows: followsIn(project, folder), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
+    // What it would write is tried first, so that nobody says yes to what cannot be done.
+    if (offer.hear?.program) try {
+      if (PROGRAMS[offer.hear.program].home && !every?.state().can) bad('hear', `this is a trial of cut0: it writes nothing in your settings of ${programName(offer.hear.program)}.`, 409);
+      planProgram(offer.hear.program, { folder, home, lane: 'chat', keyDir, project, end: endLine });
+    } catch (e) { if (!(e instanceof Said)) throw e; bad('hear', e.message, 409); }
+    const several = chat && chatsIn(folder).length > 1;
+    const on = { chat: chat?.lane ?? null, hooks: chat?.hooks ?? false, ...(chat && isProgram(chat.program) ? { program: chat.program } : {}), ...(several ? { several } : {}), follows: followsIn(project, folder), words: saidTo(project), permissions: permissionsAt(origin, project), footage: footage.some((f) => f.folders.some((x) => readIn(project, x))) };
     if (a.stands === true && had) return asked(had, on);
     const title = made ? made.title : null;
+    // Asked for with the chat that would read them and never alone, and not on until the person adds it.
+    if (offer.hear && canAskWords(project) && (a.again === true || !refusedAt(`speech:${project}`))) offer.speech = true;
     if (!offer.hear && !offer.follow && !offer.footage.length) {
       const last = open(q.last.get(folder));
       return { state: refused.length && !chat ? 'no' : 'on', ...(last ? { id: last.id } : {}), project: known, on, ...(refused.length ? { refused: refused.sort().at(-1) } : {}) };
     }
     if (adds && had) {
       offer.hear = chat ? null : had.offer.hear;
+      if (offer.hear && had.offer.speech && canAskWords(project)) offer.speech = true;
       offer.follow = followsIn(project, folder) ? null : had.offer.follow;
       const now = new Set(offer.footage.flatMap((f) => f.folders));
       offer.footage.unshift(...had.offer.footage.filter((f) => !f.folders.some((x) => now.has(x) || readIn(project, x))));
     }
+    if (offer.footage.length) ready();
     const id = had ? (q.put.run(project, title, JSON.stringify(offer), iso(), had.n), had.id) : `s${q.add.run(project, title, folder, JSON.stringify(offer), iso()).lastInsertRowid}`;
     return asked(get(id), on, refused.length > 0);
   }
 
   // ---------- without a press of its own ----------
 
-  // The chat this very folder had in this film, or true when only its versions were followed; null when the
-  // film does not know it, also where another folder has come in its place since.
+  // The chat of Claude Code this very folder had in this film, or true when only its versions were followed or only
+  // another program had one; null when the film does not know it, also where another folder has come in its place since.
   function wasHere(project, folder) {
+    let other = null;
     for (const row of q.here.all(folder)) {
       if (row.project !== project) continue;
       const a = JSON.parse(row.answer ?? '{}');
-      return a.which && a.which !== whichIs(folder) ? null : a.chat ?? true;
+      if (a.which && a.which !== whichIs(folder)) return other;
+      // The person disconnected it there: only their press puts its lines back in that program's settings.
+      if (a.chat && isProgram(JSON.parse(row.offer).hear?.program)) { other = true; continue; }
+      return a.chat ?? true;
     }
-    return followed().get(folder)?.project === project ? true : null;
+    return other ?? (followed().get(folder)?.project === project ? true : null);
   }
   // One chat makes one film by itself: which it made, by its process.
   const madeBy = new Map();
@@ -318,7 +350,7 @@ export function createOffers({
     const url = r.url ?? `${origin}/?project=${encodeURIComponent(r.project)}`;
     const out = { ...r, url, title: r.title ?? store.getProject(r.project)?.title ?? r.project };
     const folder = from && folderAs(from.folder);
-    const own = folder && ((r.by_itself && r.made) || (r.on.chat && (chatIn(folder) ?? chatAround(r.project, folder))?.lane === r.on.chat));
+    const own = folder && ((r.by_itself && r.made) || (r.on.chat && [...chatsIn(folder), chatAround(r.project, folder)].some((c) => c?.lane === r.on.chat)));
     if (!own) return r.by_itself ? out : r;
     const key = `${from.pid} ${r.project}`;
     const soon = now() - (broughtBy.get(key) ?? -Infinity) < AGAIN_MS;
@@ -336,6 +368,8 @@ export function createOffers({
     if (!press) return r;
     const from = await who;
     const o = get(r.id);
+    // The press was for Claude Code. The settings of another program are written after one that named them.
+    if (o?.offer.hear?.program) return r;
     if (!from || o?.state !== 'waiting' || o.folder !== folderAs(from.folder) || ofEverything(o.folder, home)) return r;
     const made = o.title !== null;
     const had = made ? null : wasHere(o.project, o.folder);
@@ -360,7 +394,7 @@ export function createOffers({
     if (made) madeBy.set(from.pid, o.project);
     settle(mine, take, out, { alone: true, made });
     const more = rest.length ? open(q.waits.get(o.folder)) : null;
-    const on = { chat: lane ?? r.on.chat, hooks: lane ? now.hear.hooks : r.on.hooks, follows: followsIn(o.project, o.folder), footage: r.on.footage || now.footage.length > 0 };
+    const on = { chat: lane ?? r.on.chat, hooks: lane ? now.hear.hooks : r.on.hooks, follows: followsIn(o.project, o.folder), words: saidTo(o.project), permissions: permissionsAt(origin, o.project), footage: r.on.footage || now.footage.length > 0 };
     return { state: 'on', id: o.id, project: o.project, title: r.title, on, by_itself: true, made, signed: signedIn(), url: linkTo(origin, [o.id]), ...(more ? { asks: { id: more.id, url: linkTo(origin, [more.id]), clips: rest.reduce((n, f) => n + f.clips, 0) } } : {}) };
   }
   const folderAs = (p) => { try { return folderPlace(p, { keep }).real; } catch { return null; } };
@@ -390,7 +424,7 @@ export function createOffers({
     const off = asks && stills && f.by !== 'chat' && (f.stills >= MANY_STILLS || took >= LONG_S);
     return {
       key: `footage:${i}`, name: `Read in the ${stills ? 'pictures' : 'footage'} in ${many ? `${f.folders.length} folders` : nameOf(f.folders[0])}`,
-      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
+      value: [counts[0] ?? 'Nothing cut0 reads', stills ? null : long].filter(Boolean).join(', '), n: (stills ? f.stills : f.clips) ?? 0, stills, both: { clips: f.clips ?? 0, stills: f.stills ?? 0 }, ...(took !== null ? { busy: Math.round(took) } : {}), ...(off ? { off } : {}),
       sentence: `${stills ? `This is mostly pictures: ${many ? 'these folders hold' : 'the folder holds'} ${listed(counts)}. ` : ''}cut0 looks at every ${stills ? 'one of them' : 'clip'} on this Mac, so that your agent can search them by what is in them. The files stay as they are.${off ? ' It is not ticked, since there are so many: tick it if the film is made of them.' : ''}`,
       facts: [
         // Every one of them: the yes is for what stands here.
@@ -402,13 +436,15 @@ export function createOffers({
     };
   }
   function itemsOf(o) {
-    const { hear, follow, footage } = o.offer;
+    const { hear, follow, footage, speech } = o.offer;
     const took = o.state === 'yes' ? footage.map(() => null) : busy(footage);
+    const around = hear && o.state !== 'yes' ? chatAround(o.project, o.folder, askedBy(hear)) : null;
     return [
       ...(hear ? [{
-        key: 'hear', name: 'Let this chat hear what you pick and write', value: hear.hooks ? 'Claude Code' : 'Your agent',
+        key: 'hear', name: 'Let this chat hear what you pick and write', value: nameOfProgram(askedBy(hear)) ?? 'Your agent',
         sentence: 'Your agent can save versions here and ask you things, and it hears your answers by itself.',
-        facts: [['Folder', o.state !== 'yes' && chatAround(o.project, o.folder)?.folder ? `${chatAround(o.project, o.folder).folder}, and every folder in it` : o.folder], ...(hear.hooks ? [['Writes', SETTINGS]] : []), ['Off again', 'Disconnect, in Your chats']],
+        ...(hear.program && !around ? { writes: filesOf(hear.program, { folder: o.folder, home }) } : {}),
+        facts: [['Folder', around ? `${around.folder}, and every folder in it` : o.folder], ...(hear.program ? around ? [] : [['Writes', filesOf(hear.program, { folder: o.folder, home }).join(', ')]] : hear.hooks ? [['Writes', SETTINGS]] : []), ['Off again', 'Disconnect, in Your chats']],
       }] : []),
       ...(follow ? [{
         key: 'follow', name: 'Show the versions it saves in this folder', value: follow.versions ? `${plural(follow.versions, 'version')} now` : 'None yet', n: follow.versions ?? 0,
@@ -416,6 +452,11 @@ export function createOffers({
         facts: [['Folder', follow.folder], ['Off again', 'Settings, Chats']],
       }] : []),
       ...footage.map((f, i) => footageItem(f, i, took[i], o.state !== 'yes')),
+      ...(speech ? [{
+        key: 'speech', name: 'Read what people say', value: 'Off', ...(o.state !== 'yes' ? { off: true } : {}),
+        sentence: 'Your agent reads what people say in the footage, so that it can find a line and cut to it. The words leave this Mac.',
+        facts: [['Off again', 'Settings, Permissions']],
+      }] : []),
     ];
   }
   // How each thing the person said yes to stands now.
@@ -439,18 +480,18 @@ export function createOffers({
     return {
       id: o.id, state: o.state, seen: stampOf(o), project: o.project, film, made: !made, items, time: o.time,
       // Whose question it is: the folder's name, and the program where cut0 knows it.
-      folder: nameOf(o.folder), program: (o.offer.hear ?? chatIn(o.folder))?.hooks ? PROGRAM : null,
+      folder: nameOf(o.folder), program: nameOfProgram(o.offer.hear ? askedBy(o.offer.hear) : chatIn(o.folder)?.program ?? null),
       question: o.title ? `Use cut0 for ${film}?` : `Add this to ${film}?`,
       line: o.state === 'no' ? `You said no to this, ${clock(o.answered, now())}. You can still say yes.`
-        : o.state === 'waiting' && !o.offer.footage.length ? `No footage is read in with this. To add ${hasFootage(o.project) ? 'more' : 'some'}, tell your agent which folder it is in, or choose it in Settings, Footage.` : null,
+        : o.state === 'waiting' && !o.offer.footage.length ? `No footage is read in with this. To add ${hasFootage(o.project) ? 'more' : 'some'}, tell your agent which folder it is in, or choose it in Settings, Folders.` : null,
     };
   }
 
   // What reading a folder of a place in leaves out, as an ingest is told it: by its path in the folder.
   const leaveOf = (f, folder) => { const skip = (f.leave ?? []).filter((x) => inside(x, folder)).map((x) => `./${path.relative(folder, x)}`); return skip.length ? { skip } : {}; };
   // What a question asks, as one short word: an agent may ask for something else under the same address while
-  // the page is open, and the press is for what the person saw.
-  const stampOf = (o) => createHash('sha256').update(JSON.stringify([o.project, o.title, o.folder, o.offer])).digest('base64url').slice(0, 16);
+  // the page is open, and the press is for what the person saw: of another program that is also which files are written.
+  const stampOf = (o) => createHash('sha256').update(JSON.stringify([o.project, o.title, o.folder, o.offer, ...(o.offer.hear?.program ? filesOf(o.offer.hear.program, { folder: o.folder, home }) : [])])).digest('base64url').slice(0, 16);
 
   // ---------- the press ----------
 
@@ -460,7 +501,7 @@ export function createOffers({
     const o = get(input?.offer);
     if (!o) bad('offer', 'cut0 asked no such thing: ask your agent for a new link.', 404);
     if (o.state === 'yes') bad('offer', 'you said yes to this already.', 409);
-    const CHANGED = 'your agent asked for something else meanwhile. This is what it asks now.';
+    const CHANGED = 'your agent asked for something else meanwhile, or it would write in another file. This is what it asks now.';
     if (input.seen !== stampOf(o)) bad('seen', CHANGED, 409);
     const things = thingsOf(o);
     const { take } = input;
@@ -473,7 +514,8 @@ export function createOffers({
       if (now?.state === 'yes') bad('offer', 'you said yes to this already.', 409);
       if (!now || stampOf(now) !== input.seen) bad('seen', CHANGED, 409);
     };
-    if (take.includes('hear') && !chatIn(o.folder) && !chatAround(o.project, o.folder)) drafts.push(connect.draft({ project: o.project }, request, { fresh: !store.getProject(o.project) }));
+    const by = askedBy(o.offer.hear);
+    if (take.includes('hear') && !chatIn(o.folder, by) && !chatAround(o.project, o.folder, by)) drafts.push(connect.draft({ project: o.project }, request, { fresh: !store.getProject(o.project) }));
     return drafts;
   });
   // What a yes writes: the answer, then each act it stands for.
@@ -488,6 +530,9 @@ export function createOffers({
     for (const [i, f] of o.offer.footage.entries()) {
       if (!take.includes(`footage:${i}`)) continue;
       for (const folder of f.folders) if (!readIn(project, folder)) drafts.push(ingest.draft({ project, folder, ...(fresh ? { title } : {}), ...leaveOf(f, folder) }, request));
+    }
+    if (take.includes('speech') && !saidTo(project)) {
+      drafts.push({ kind: 'setting', project, ref: null, about: null, class: 'D', payload: { name: SPEECH, value: true, request: request && requestMeta(request) } });
     }
     if (take.includes('follow') && !followsIn(project, o.offer.follow.folder)) drafts.push(workFolders.draft({ project, folder: o.offer.follow.folder, on: true }, request, { fresh }));
     return drafts;
@@ -517,6 +562,7 @@ export function createOffers({
   });
   function undone(o) {
     const lane = o.answer.chat;
+    if (lane) withdraw({ lane, keyDir, home });
     if (lane) keepFolders(keyDir, lane, foldersOf(keyDir, lane).filter((f) => f.folder !== o.folder));
     try { const p = planRemove(o.folder); if (p?.lanes.includes(lane)) remove(p); } catch (e) { if (!(e instanceof Said)) throw e; }
     for (const row of [o, ...q.open.all(o.folder).map(open)]) q.end.run('no', iso(), JSON.stringify({ take: [], took: [], left: thingsOf(row).flatMap((t) => t.on), ...(row.n === o.n ? { undone: true } : {}) }), row.n);
@@ -535,7 +581,7 @@ export function createOffers({
       clips: sum(o.offer.footage, 'clips'), stills: sum(o.offer.footage, 'stills'), ...(read ? { reading: read.line } : {}),
       ...(Object.values(o.answer.wrong ?? {}).length ? { wrong: Object.values(o.answer.wrong)[0] } : {}),
       ...(more?.project === project && more.offer.footage.length ? {
-        asks: { id: more.id, seen: stampOf(more), take: thingsOf(more).map((t) => t.key), clips: sum(more.offer.footage, 'clips'), stills: sum(more.offer.footage, 'stills'), from: [...new Set(more.offer.footage.flatMap((f) => f.folders))].map(nameOf) },
+        asks: { id: more.id, seen: stampOf(more), take: thingsOf(more).map((t) => t.key).filter((k) => k !== 'speech'), clips: sum(more.offer.footage, 'clips'), stills: sum(more.offer.footage, 'stills'), from: [...new Set(more.offer.footage.flatMap((f) => f.folders))].map(nameOf) },
       } : {}),
     };
   }
@@ -557,8 +603,11 @@ export function createOffers({
   }
   // The folder a chat hears in, beside those it has: by the lines that hold for every folder where the person
   // turned them on, unless the folder has cut0's own already; else by lines of its own.
-  function hears(lane, folder, { hooks, around = null }) {
+  function hears(lane, folder, { hooks, program = null, around = null, project }) {
     const others = foldersOf(keyDir, lane).filter((f) => f.folder !== folder && f.folder !== around);
+    // Another program reads its settings where the chat was connected: a folder inside that one is told in words.
+    if (program && !around) { connectProgram(program, { folder, home, lane, keyDir, project, end: endLine }); return; }
+    if (program) return;
     if (!hooks) { keepFolders(keyDir, lane, [...others, { folder, made: null, hooks: false, by: 'use' }]); return; }
     const had = (() => { try { return linesThere(around ?? folder).length > 0; } catch (e) { if (e instanceof Said) return false; throw e; } })();
     if (every?.stands() && (around || !had)) { keepFolders(keyDir, lane, [...others, { folder: around ?? folder, made: null, by: 'use', every: true, ...(around ? { inside: true } : {}) }]); return; }
@@ -570,13 +619,14 @@ export function createOffers({
     let chat = null;
     if (take.includes('hear')) {
       const c = out.connect;
-      const around = c ? null : chatAround(o.project, o.folder);
+      const { hear } = o.offer;
+      const around = c ? null : chatAround(o.project, o.folder, askedBy(hear));
       if (!around && (!c?.lane || c.refused)) wrong.hear = c?.refused ?? 'The chat could not be connected.';
       else {
         chat = around?.lane ?? c.lane;
         try {
           if (!around) chatKeys.keep({ lane: 'lead' }, { lane: chat });
-          hears(chat, o.folder, { hooks: o.offer.hear.hooks, around: around?.folder });
+          hears(chat, o.folder, { hooks: hear.hooks, program: hear.program, around: around?.folder, project: o.project });
         } catch (e) {
           if (!(e instanceof Refusal || e instanceof Said)) log(`setup: ${String(e?.message ?? e).slice(0, 200)}`);
           wrong.hear = e instanceof Refusal ? e.problems.map((x) => x.fix).join(' ') : String(e?.message ?? e);

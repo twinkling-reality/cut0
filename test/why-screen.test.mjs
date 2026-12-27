@@ -18,7 +18,7 @@ import { DAEMON } from '../src/store.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_WHY_SHOTS ?? null;
 const SIZES = [[1380, 800], [1180, 700]];
-const VIEWS = ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'];
+const VIEWS = ['story', 'film', 'footage', 'settings'];
 const KEYS = { e: ['e', 69, 'KeyE'], q: ['q', 81, 'KeyQ'], down: ['ArrowDown', 40], right: ['ArrowRight', 39], enter: ['Enter', 13], esc: ['Escape', 27] };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -71,9 +71,9 @@ const ONLY = `const e = document.querySelector('#board > .only'); if (!e || e.ha
 const EMPTY = `const e = document.querySelector('#board[data-first="nothing"] .plane.first .item.empty'); if (!e) return null; const r = e.getBoundingClientRect();
   return { at: [r.left, r.top, r.width, r.height].map(Math.round), name: document.querySelector('.plane.first .chapter-name')?.textContent ?? null, words: document.querySelector('.plane.first .chapter-chosen')?.textContent ?? '',
     commands: [...document.querySelectorAll('.plane.first .frame-command .frame-label')].map((x) => x.textContent) };`;
-const DETAIL = `const d = document.querySelector('.st-detail'); const t = (s) => d.querySelector(s)?.textContent ?? null;
-  return { name: t('.st-d-name'), value: t('.st-d-value'), fault: !!d.querySelector('.st-d-value.fault'), said: t('.st-d-said'), facts: [...d.querySelectorAll('.st-facts dt')].map((e) => [e.textContent, e.nextElementSibling.textContent]),
-    commands: [...document.querySelectorAll('.settings .frame-command .frame-label')].map((e) => e.textContent) };`;
+const DETAIL = `const d = document.querySelector('.st-detail'); const on = document.querySelector('.st-row.chosen'); const t = (s) => d.querySelector(s)?.textContent ?? null; const v = d.querySelector('.st-d-value') ?? on?.querySelector('.st-value');
+  return { name: t('.st-d-name') ?? on?.querySelector('.st-name').textContent ?? null, value: v?.textContent || null, fault: !!v?.matches('.fault'), said: t('.st-d-said'), facts: [...d.querySelectorAll('.st-facts dt')].map((e) => [e.textContent, e.nextElementSibling.textContent]),
+    commands: [...document.querySelectorAll('.page .frame-command .frame-label')].map((e) => e.textContent) };`;
 
 test('a person with no footage reaches Settings, adds a folder, reads what is missing, and tries again once it is there', { skip, timeout: 600000 }, async () => {
   const t = await madeTools('why-screen');
@@ -112,14 +112,14 @@ test('a person with no footage reaches Settings, adds a folder, reads what is mi
         await p.shot('empty-film');
 
         // ---- E goes along the row, the top line staying where it is, to Settings and back ----
-        for (const v of VIEWS.slice(1)) {
+        for (const v of VIEWS.slice(VIEWS.indexOf('film') + 1)) {
           await p.key('e', 300);
           await p.wait(`return [...document.querySelectorAll('.frame-line')].at(-1)?.querySelector('.frame-view.here')?.dataset.view === '${v}'`);
           const f = await p.ev(FRAME);
           assert.deepEqual([f.title, f.titleAt.slice(0, 2), f.titleLook, f.views, f.viewsAt, f.line], [film.title, film.titleAt.slice(0, 2), film.titleLook, film.views, film.viewsAt, film.line], `${size}, ${v}: the same top line`);
         }
 
-        // ---- Settings, Footage: a folder added by its path ----
+        // ---- Settings, Folders: a folder added by its path ----
         for (let i = 0; i < 3; i++) await p.key('down');
         for (let i = 0; i < 6 && (await p.ev(DETAIL)).name !== 'Add footage'; i++) await p.key('right');
         assert.equal((await p.ev(DETAIL)).name, 'Add footage');

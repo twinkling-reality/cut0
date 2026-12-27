@@ -21,7 +21,7 @@ import {
 } from './refusal.mjs';
 import { validateAnswer, validateComment, validateRelay } from './posts.mjs';
 import {
-  SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, settingsClash, parseSubject,
+  SCHEMA_VERSION, SCHEMA_KEYED, validateClaim, validateVerdict, validateOwnerWords, validateSetting, SETTINGS, parseSubject,
   mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, round6, checkSceneRole, checkSceneLine, checkPremise,
 } from './records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from './owner/owner.mjs';
@@ -37,6 +37,7 @@ import { LATEST_WITH } from './moment-search.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { fileLinks, forgetAll, newestRuns } from './newest.mjs';
 import { STAYS, anyOut, hide, moves, outAgain, rowsByRun, settle } from './clips-out.mjs';
+import { countsOf, fitting } from './word-fit.mjs';
 import { checkDraft, checkProposalDraft } from './learning.mjs';
 import { classFrom, eventClass } from './private-source.mjs';
 import { levelStore } from './levels.mjs';
@@ -45,7 +46,9 @@ import { relayGuard } from './relays.mjs';
 import { sceneStore } from './scenes.mjs';
 import { batchStore } from './batches.mjs';
 import { rangeFactStore, isRangeFactInput } from './range-facts-store.mjs';
+import { happeningStore } from './happenings/store.mjs';
 import { noteStateStore } from './notes-store.mjs';
+import { jobStore } from './jobs-store.mjs';
 import { askStore, checkAskInput, checkTargetLane } from './agent-asks.mjs';
 import { personNameStore, checkPersonNameInput, checkPlaceNameInput } from './presence-store.mjs';
 import { joinedFaces, laterFaces, namedAlike, namedFace, partedFaces } from './people.mjs';
@@ -55,36 +58,36 @@ import { formatOf, noteFormat } from './log-format.mjs';
 import { saidWhen, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import {
   SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS, ZERO, COLS,
-  JOB_PLAN, RESOURCES, DEFAULT_RESOURCE_SLOTS, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER, LATER_LENGTH_SQL, planOf, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
+  JOB_PLAN, RESOURCES, defaultResourceSlots, FIRST_ANALYSIS_TIER, LATER_TIER, VIEW_TABLES, SCHEMA_HASH, ensureSchema,
   PROGRESS_TABLE,
 } from './store-schema.mjs';
 import {
   CHECKPOINT_FILE, sha256, hashEvent, readHeadFile, removeCheckpoint,
   tryFastCheckpoint, writeCleanCheckpoint, closeWithCheckpoint, invalidateCheckpoint,
-  verifyChain as verifyChainRows, viewDigests as computeViewDigests, snapshotViews,
+  verifyChain as verifyChainRows, snapshotViews,
   holdIndex, applyHold, pairKey, prepApply, makerOf, applyEvent, rebuildAllViews, rebuildViews as rebuildViewsDiff,
 } from './store-chain.mjs';
-import { checkInParts, fillTables } from './store-parts.mjs';
+import { checkInParts, clearMade, fillTables } from './store-parts.mjs';
+import { filesNow, readLeft, removeLeft, sameFiles, writeLeft } from './as-left.mjs';
+import { diskFull, timesEmptied } from './sqlite-safe.mjs';
 import { filesOf, holdsToAdd, letGoWith, mayHold } from './held-copies.mjs';
 import { asTyped, heard } from './own-film.mjs';
 
 export {
   VERSION, SESSION_KINDS, OWNER_KINDS, AGENT_KINDS, RELAYED_KINDS,
   OWNER, DAEMON, extractorActor, agentActor, JOB_PLAN, RESOURCES,
-  DEFAULT_RESOURCE_SLOTS, defaultResourceSlots,
+  defaultResourceSlots,
   FIRST_ANALYSIS_TIER, LATER_TIER, VIEW_TABLES, PROGRESS_TABLE, requestMeta, CHECKPOINT_FILE,
   SCHEMA_HASH, readHeadFile, round6,
 };
 
-// Jobs that read only file headers and library databases, and decode no footage: they need not
-// wait for the media first.
-const UNGATED = new Set(['light']);
-const FINISHED = new Set(['done', 'failed', 'skipped']);
 // The owner's level ops and the kind of event each writes.
 const OWNER_LEVEL_OPS = {
   identity: 'identity', outlet: 'outlet', place: 'placement', lift: 'lift', override: 'override',
   arc: 'arc', series: 'series', reference: 'reference', fact: 'fact', setup: 'setup', payoff: 'payoff',
 };
+// How many threads check beside everything else: cut0 is used meanwhile, and so is the Mac.
+const BESIDE = 3;
 const AUTH_KINDS = ['token', 'revoke', 'setting', 'hold', 'passkey'];
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 const plain = (v) => JSON.parse(JSON.stringify(v ?? {}));
@@ -100,10 +103,15 @@ export function autoKey(p) {
 // onHead(head) is called after each commit that moved the log head; when it throws the write stands, log
 // is told, and it is called again later. onStep(what, done, total): how far it is when all of the log
 // is read (start-progress.mjs). now: the clock owner challenges expire by (tests move it). activityBytes: each lane's share of the activity log, unless its budget
-// gives one; activityTotal: what the whole activity log holds.
+// gives one; activityTotal: what the whole activity log holds. readOnly: for a program beside the cut0 that holds the
+// folder (cut0 kit): it reads what is there, checks and makes nothing, and SQLite itself refuses a write. The log is
+// one cut0's to write (folder-lock.mjs): an event another program adds is not signed, and cut0 saves nothing after it.
+// asLeftFrom: a log of that many events or more may be opened as this cut0 left it (as-left.mjs); who asks for that
+// has all of it checked beside (asLeft, checkBeside).
 export function openStore(file, {
   key = null, keyDir = null, verifyFull = false, expectedHead = undefined, requireHead = false,
   onHead = null, log = () => {}, now = () => Date.now(), activityBytes, activityTotal, asItIs = false, onStep = null, checksNext = false,
+  readOnly = false, asLeftFrom = Infinity,
 } = {}) {
   const hmacKey = key ? crypto.createSecretKey(key) : null;
   let realKeyDir = null;
@@ -112,7 +120,8 @@ export function openStore(file, {
   }
   const cpFile = realKeyDir ? path.join(realKeyDir, CHECKPOINT_FILE) : null;
 
-  const db = new DatabaseSync(file);
+  const kept = realKeyDir && !verifyFull && !asItIs && !readOnly && asLeftFrom !== Infinity ? readLeft(realKeyDir, hmacKey, file) : null;
+  const db = new DatabaseSync(file, { readOnly });
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA cache_size = -64000');
   db.exec('PRAGMA synchronous = FULL');
@@ -121,11 +130,20 @@ export function openStore(file, {
     db, file, cpFile, realKeyDir, hmacKey, verifyFull, expectedHead, requireHead,
   });
 
+  // As it was left: the head beside the key is this one too, and nobody wrote to the files while they were opened.
+  const leftAt = !fastCp && kept?.id >= asLeftFrom && (!expectedHead || (expectedHead.id === kept.id && expectedHead.hash === kept.hash)) && !(expectedHead === null && requireHead) ? asItWasLeft() : null;
+  function asItWasLeft() {
+    const others = db.prepare('PRAGMA data_version').get().data_version;
+    const last = db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1').get();
+    return last?.id === kept.id && last.hash === kept.hash && sameFiles(kept.files, filesNow(file)) ? { ...kept, others } : null;
+  }
+
   let stale = false;
-  if (!fastCp) {
+  if (!fastCp && !leftAt && !readOnly) {
     // Remove any stale or invalid checkpoint before full initialization so it can never validate a tampered DB.
     if (cpFile) removeCheckpoint(cpFile);
-    stale = ensureSchema(db, onStep, { later: checksNext });
+    if (realKeyDir) removeLeft(realKeyDir);
+    stale = ensureSchema(db, onStep, { later: checksNext, log });
   }
 
   const fastPath = fastCp !== null;
@@ -134,7 +152,9 @@ export function openStore(file, {
   let checkpointBlocked = false;
   let cachedViewDigestsHash = fastCp ? fastCp.view_digests_hash : null;
   let cachedViewDigestsAt = fastCp ? fastCp.last_event_hash : null;
-  let initialDataVersion = fastPath ? verifiedDv : null;
+  let initialDataVersion = fastPath ? verifiedDv : leftAt?.others ?? null;
+  // The log and the tables are as they were when all of it was checked last, but for what this cut0 wrote.
+  let asLeft = leftAt !== null;
   let closed = false;
 
   const q = {
@@ -166,30 +186,8 @@ export function openStore(file, {
     laneRow: db.prepare('SELECT * FROM lanes WHERE name = ?'),
     hold: db.prepare('SELECT * FROM holds WHERE key = ?'),
     token: db.prepare('SELECT * FROM tokens WHERE hash = ?'),
-    job: db.prepare('SELECT * FROM main.jobs WHERE id = ?'),
     lastJob: db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs WHERE project = ?'),
     projectAssetKinds: db.prepare("SELECT a.id, a.type, max(p.path NOT LIKE 'fcp://%') AS file FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.id"),
-    progGet: db.prepare('SELECT * FROM live_progress WHERE scope = ? AND key = ?'),
-    progUpsert: db.prepare(`INSERT INTO live_progress (
-      scope, key, project, done, total, failed, skipped, active, rate_per_min, eta_s, cost_usd, started_at, updated_at, note, extra
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (scope, key) DO UPDATE SET
-      project = coalesce(excluded.project, live_progress.project),
-      done = excluded.done,
-      total = excluded.total,
-      failed = excluded.failed,
-      skipped = excluded.skipped,
-      active = excluded.active,
-      rate_per_min = excluded.rate_per_min,
-      eta_s = excluded.eta_s,
-      cost_usd = excluded.cost_usd,
-      started_at = coalesce(live_progress.started_at, excluded.started_at),
-      updated_at = excluded.updated_at,
-      note = coalesce(excluded.note, live_progress.note),
-      extra = coalesce(excluded.extra, live_progress.extra)`),
-    progDel: db.prepare('DELETE FROM live_progress WHERE scope = ? AND key = ?'),
-    progStopJob: db.prepare("UPDATE live_progress SET active = 0, eta_s = 0, updated_at = ? WHERE scope = 'job' AND key = ?"),
-    progRequeueJobs: db.prepare("UPDATE live_progress SET active = 0, updated_at = ? WHERE scope = 'job' AND active > 0"),
   };
   q.verifyRows.setReturnArrays(true);
   const newestRun = newestRuns(db);
@@ -237,10 +235,11 @@ export function openStore(file, {
     if (ev.kind === 'passkey') { auth.passkey = true; return; }
     const p = JSON.parse(ev.payload);
     if (ev.kind === 'token') {
-      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: makerOf(ev, p), note: p.note ?? null, revoked: false, expires: p.expires ?? null, ...(p.classes ? { classes: p.classes } : {}), ...(Array.isArray(p.tools) ? { tools: p.tools } : {}) });
+      if (!auth.tokens.has(p.hash)) auth.tokens.set(p.hash, { lane: p.lane, scopes: p.scopes, budget: p.budget ?? {}, event: ev.id, time: ev.time, actor: makerOf(ev, p), note: p.note ?? null, revoked: false, expires: p.expires ?? null, ...(p.classes ? { classes: p.classes } : {}), ...(Array.isArray(p.tools) ? { tools: p.tools } : {}), ...(p.owner_event ? { by_person: true } : {}) });
     } else if (ev.kind === 'revoke') {
       for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) { t.revoked = true; t.revokedAt ??= ev.time; }
     } else if (ev.kind === 'setting') {
+      if (!Object.hasOwn(SETTINGS, p.name)) return;
       if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
       auth.settings.get(ev.project).set(p.name, p.value);
       settingsCache.delete(ev.project);
@@ -308,7 +307,7 @@ export function openStore(file, {
       viewsVerified = false;
       // All of the log, as at a start: what reached for the tables may have reached for the events too.
       if (!verifyChain().ok && !asItIs) { tablesAt = tablesNow(); return; }
-      ensureSchema(db);
+      ensureSchema(db, null, { log });
       readAgain();
       store.rebuild();
       othersAt = others;
@@ -426,101 +425,6 @@ export function openStore(file, {
       }
       return append(e.env, e.kind, e.payload ?? {});
     }));
-  }
-
-  // Non-chain live progress state on jobs, batches, and batch_tasks (outside events & VIEW_TABLES).
-  const PROGRESS_SCOPES = new Set(['job', 'batch', 'batch_task']);
-  const progressWatchers = new Set();
-  const nonNegInt = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : fallback);
-  const optNonNegNum = (v, scale = 100) => {
-    if (v === null || v === undefined) return null;
-    const n = Number(v);
-    if (!Number.isFinite(n) || n < 0) return null;
-    return Math.round(n * scale) / scale;
-  };
-  function progressOut(row, { includeMeta = false } = {}) {
-    if (!row) return null;
-    let extra = null;
-    if (row.extra) {
-      try {
-        const parsed = JSON.parse(row.extra);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) extra = parsed;
-      } catch { extra = null; }
-    }
-    const base = {
-      done: row.done ?? 0,
-      total: row.total ?? 0,
-      failed: row.failed ?? 0,
-      skipped: row.skipped ?? 0,
-      active: row.active ?? 0,
-      rate_per_min: row.rate_per_min ?? null,
-      eta_s: row.eta_s ?? null,
-      cost_usd: round6(row.cost_usd ?? 0),
-      updated_at: row.updated_at,
-      ...(row.note ? { note: row.note } : {}),
-      ...(extra ?? {}),
-    };
-    return includeMeta ? { scope: row.scope, key: row.key, project: row.project ?? null, ...base } : base;
-  }
-  function notifyProgress(entry) {
-    for (const fn of [...progressWatchers]) {
-      try { fn(entry); } catch { /* listener error never breaks store */ }
-    }
-  }
-  // The work for clips from before (LATER_TIER, store-schema.mjs): whether anything that goes before it is
-  // there, and the one of it that may start now. Null for none.
-  const beforeLater = () => !!db.prepare(`SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ${LATER_TIER} LIMIT 1`).get()
-    || !!db.prepare("SELECT 1 FROM preview_queue WHERE qos = 'owner' LIMIT 1").get();
-  const laterNow = () => (beforeLater() || db.prepare(`SELECT 1 FROM jobs WHERE status = 'running' AND tier >= ${LATER_TIER} LIMIT 1`).get() ? null
-    : db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier >= ${LATER_TIER} ORDER BY ${LATER_LENGTH_SQL}, id LIMIT 1`).get() ?? null);
-  function setProgress(scope, key, patch = {}) {
-    if (!PROGRESS_SCOPES.has(scope)) throw new Error(`unknown progress scope ${JSON.stringify(scope)}`);
-    const k = String(key);
-    const prev = q.progGet.get(scope, k);
-    const nowIso = typeof patch.updated_at === 'string' && patch.updated_at ? patch.updated_at : new Date(now()).toISOString();
-    const startedAt = typeof patch.started_at === 'string' && patch.started_at ? patch.started_at : (prev?.started_at ?? nowIso);
-    const project = patch.project !== undefined ? patch.project : (prev?.project ?? null);
-    const done = patch.done !== undefined ? nonNegInt(patch.done, 0) : (prev?.done ?? 0);
-    const total = patch.total !== undefined ? nonNegInt(patch.total, 0) : (prev?.total ?? 0);
-    const failed = patch.failed !== undefined ? nonNegInt(patch.failed, 0) : (prev?.failed ?? 0);
-    const skipped = patch.skipped !== undefined ? nonNegInt(patch.skipped, 0) : (prev?.skipped ?? 0);
-    const active = patch.active !== undefined ? nonNegInt(patch.active, 0) : (prev?.active ?? 0);
-    const costUsd = patch.cost_usd !== undefined ? round6(Math.max(0, Number(patch.cost_usd) || 0)) : round6(prev?.cost_usd ?? 0);
-    const completed = done + failed + skipped;
-    let ratePerMin;
-    if (patch.rate_per_min !== undefined) {
-      ratePerMin = optNonNegNum(patch.rate_per_min, 100);
-    } else {
-      const elapsedMs = Date.parse(nowIso) - Date.parse(startedAt);
-      if (completed > 0 && Number.isFinite(elapsedMs) && elapsedMs >= 50) {
-        ratePerMin = Math.round(((completed / elapsedMs) * 60000) * 100) / 100;
-      } else {
-        ratePerMin = prev?.rate_per_min ?? null;
-      }
-    }
-    let etaS;
-    if (patch.eta_s !== undefined) {
-      etaS = optNonNegNum(patch.eta_s, 10);
-    } else if (active === 0 && (total === 0 || completed >= total)) {
-      etaS = 0;
-    } else if (total > completed && ratePerMin !== null && ratePerMin > 0) {
-      etaS = Math.round((((total - completed) / ratePerMin) * 60) * 10) / 10;
-    } else {
-      etaS = null;
-    }
-    const note = patch.note !== undefined ? (patch.note === null ? null : String(patch.note).slice(0, 400)) : null;
-    let extraJson = null;
-    if (patch.extra !== undefined) {
-      if (patch.extra && typeof patch.extra === 'object' && !Array.isArray(patch.extra)) {
-        const prevExtra = prev?.extra ? (() => { try { return JSON.parse(prev.extra); } catch { return {}; } })() : {};
-        extraJson = JSON.stringify({ ...prevExtra, ...patch.extra });
-      }
-    }
-    q.progUpsert.run(scope, k, project, done, total, failed, skipped, active, ratePerMin, etaS, costUsd, startedAt, nowIso, note, extraJson);
-    const saved = q.progGet.get(scope, k);
-    const metaOut = progressOut(saved, { includeMeta: true });
-    notifyProgress(metaOut);
-    return progressOut(saved);
   }
 
   function needProject(id) {
@@ -641,28 +545,25 @@ export function openStore(file, {
     }
   }
 
-  function jobOut(row, liveProg = undefined) {
-    if (!row) return null;
-    const lp = liveProg !== undefined ? liveProg : progressOut(q.progGet.get('job', String(row.id)));
-    return {
-      id: row.id, project: row.project, ref: row.ref, kind: row.kind, status: row.status, after: JSON.parse(row.after),
-      progress: row.progress, ...(lp ? { live_progress: lp } : {}), attempts: row.attempts, error: row.error, note: row.note, data: JSON.parse(row.data),
-      created: row.created, started: row.started, ended: row.ended, resource: row.resource, tier: row.tier, waiting: row.waiting,
-    };
-  }
-
-  let verified = fastCp ? { id: fastCp.last_event_id, hash: fastCp.last_event_hash, keyed: fastCp.keyed } : { id: 0, hash: ZERO, keyed: false };
+  let verified = fastCp ? { id: fastCp.last_event_id, hash: fastCp.last_event_hash, keyed: fastCp.keyed } : leftAt ? { id: leftAt.id, hash: leftAt.hash, keyed: leftAt.keyed } : { id: 0, hash: ZERO, keyed: false };
   let back = null;
   const toldBack = new Set();
   // What is wrong with the log as last looked at: { event, line, saves }, or null; `saves` is whether
   // it is written to all the same. Nothing is added to a
   // log that does not hold together, unless the owner took it as it is (asItIs, --accept-log).
   let broken = null;
-  function verifyChain({ incremental = false } = {}) {
-    const res = verifyChainRows(db, q.verifyRows, hmacKey, verified, { incremental, initialDataVersion, onStep });
+  // after: an event that is known to be whole, like all before it, to go on from.
+  function verifyChain({ incremental = false, after = null } = {}) {
+    const res = verifyChainRows(db, q.verifyRows, hmacKey, after ?? verified, { incremental: incremental || !!after, initialDataVersion, onStep });
     if (!res.ok) {
       chainVerified = false;
       viewsVerified = false;
+      notAsLeft();
+      // What is asked next goes on from the last event that is whole, so it meets this one again.
+      if (after || verified.id >= res.bad) {
+        const whole = res.bad > 1 && db.prepare('SELECT id, hash FROM events WHERE id = ?').get(res.bad - 1);
+        verified = whole ? { ...whole, keyed: (after ?? verified).keyed } : { id: 0, hash: ZERO, keyed: false };
+      }
       const line = `the event log does not hold together at event ${res.bad}${asItIs ? '' : ', so cut0 writes nothing more to it'}. Stop cut0: cut0 doctor then says how to put it right.`;
       if (broken?.event !== res.bad) log(`THE LOG IS BROKEN: ${line}`);
       broken = { event: res.bad, line, saves: !!asItIs };
@@ -670,11 +571,49 @@ export function openStore(file, {
     }
     broken = null;
     verified = res.verified;
-    if (!incremental) {
+    if (!incremental && !after) {
       chainVerified = true;
+      // Something else wrote since the tables were looked at.
+      if (initialDataVersion !== null && initialDataVersion !== res.dvStart) { viewsVerified = false; asLeft = false; }
       initialDataVersion = res.dvStart;
     }
     return { ok: true, events: res.events, head: res.head, keyed: res.keyed, ...(res.since ? { since: res.since } : {}) };
+  }
+
+  // ---------- as it is left (as-left.mjs) ----------
+
+  let leftFiles = null;
+  function notAsLeft() {
+    asLeft = false;
+    leftFiles = null;
+    if (realKeyDir) try { removeLeft(realKeyDir); } catch { /* what it says is not so any more: it does not fit the files */ }
+  }
+  // Nothing but this cut0 wrote to the database since all of it was checked.
+  const provable = () => (asLeft || (chainVerified && viewsVerified)) && !!hmacKey && !!realKeyDir && file !== ':memory:' && !broken && !asItIs && !checkpointBlocked && !readOnly && !depth && !db.isTransaction
+    && writeCount.get().data_version === initialDataVersion && tablesNow() === tablesAt;
+  // SQLite counts what is written through it, and not bytes that somebody writes into the file itself. So files that
+  // moved although this cut0 wrote nothing since they were last looked at are not taken for its own.
+  const written = db.prepare('SELECT total_changes() AS n');
+  let seen = null;
+  function onlyOurs(files) {
+    const at = `${written.get().n} ${timesEmptied(db)} ${tablesNow()} ${writeCount.get().data_version}`;
+    const ours = !files || !seen || seen.at !== at || sameFiles(files, seen.files);
+    seen = files && { at, files };
+    if (ours) return;
+    log('The database file was written to while cut0 had nothing to write, and not in the way databases are. All of it is checked at the next start, before anything is shown.');
+    chainVerified = false;
+    viewsVerified = false;
+    notAsLeft();
+  }
+  // Keeps how the two files are now, when they are not as kept. Asked every moment (daemon.mjs); true when it did.
+  function keepLeft() {
+    if (closed || asLeftFrom === Infinity) return false;
+    const files = filesNow(file);
+    onlyOurs(files);
+    if (head.id < asLeftFrom || !files || sameFiles(files, leftFiles) || !provable()) return false;
+    writeLeft(realKeyDir, hmacKey, { head, keyed: verified.keyed || head.id > verified.id, files });
+    leftFiles = files;
+    return true;
   }
 
   // The check of a start whose log is long, by several threads while this one goes on (store-parts.mjs):
@@ -683,13 +622,16 @@ export function openStore(file, {
   let made = null;
   // Tables this cut0 emptied itself, to make them in its own way, were not changed by anybody.
   const changedOf = (changed) => { const own = stale; stale = false; return own ? [] : changed; };
+  let ends = null;
   async function checkParts(o = {}) {
     if (!key || file === ':memory:') return null;
     const others = writeCount.get().data_version;
-    const res = await checkInParts({ db, file, key, onStep, log, scratch: () => `${file}-made`, ...o });
-    if (closed) { if (res?.made) fs.rmSync(res.made, { force: true }); return null; }
-    made = res?.made ?? null;
-    if (!res || writeCount.get().data_version !== others || head.id !== res.events || head.hash !== res.head || tablesNow() !== tablesAt) return null;
+    const res = await checkInParts({ db, file, key, onStep, log, made: `${file}-made`, ...o });
+    if (!res) return null;
+    if (closed || writeCount.get().data_version !== others || tablesNow() !== tablesAt || (!res.bad && (head.id !== res.events || head.hash !== res.head))) { clearMade(res.made); return null; }
+    // The one pass says which event is not whole, from the last one on that is known to be.
+    if (res.bad) { const chain = verifyChain({ after: res.bad }); return chain.ok ? null : { chain }; }
+    made = res.made;
     broken = null;
     verified = { id: res.events, hash: res.head, keyed: res.keyed };
     initialDataVersion = others;
@@ -698,7 +640,15 @@ export function openStore(file, {
       chain: { ok: true, events: res.events, head: res.head, keyed: res.keyed },
       // The tables that were not as the log says are put right; the others stay as they are.
       views() {
-        if (made) { fillTables(db, res.fill, made, tx); forgetAll(db); }
+        if (res.fill.length || res.again.length) {
+          try { fillTables(db, res, tx, onStep); } catch (e) {
+            if (diskFull(e)) throw e;
+            log(`The tables are made again from the log in one pass: filling them in parts ended with ${e?.message ?? e}.`);
+            return store.rebuildViews();
+          }
+          vq = prepApply(db);
+          forgetAll(db);
+        }
         made = null;
         viewsVerified = true;
         cachedViewDigestsHash = res.digestHash;
@@ -707,6 +657,61 @@ export function openStore(file, {
       },
     };
   }
+
+  // The same check for a log that was opened as it was left (asLeft), beside everything else: of all events and
+  // tables as they are now, whatever is written meanwhile. Nothing may be written until it resolves. It gives
+  // { done }, a promise of { ok, events, changed }, or of null when the check could not be made or cut0 was stopped
+  // before its end; and it gives null when it could not be begun, and then all is to be checked first.
+  async function checkBeside(o = {}) {
+    if (!asLeft) return null;
+    const at = { ...head };
+    let up = null;
+    const begun = new Promise((resolve) => { up = resolve; });
+    const all = checkInParts({ db, file, key, log, threads: BESIDE, from: asLeftFrom, ...o, onPinned: (end) => { ends = end; up(true); } });
+    all.catch(() => {}).then(() => up(false));
+    const others = initialDataVersion;
+    if (!(await begun) || head.id !== at.id || writeCount.get().data_version !== others) { await stopBeside(); notAsLeft(); return null; }
+    const done = all.catch(() => null).then((res) => {
+      const stopped = !ends;
+      ends = null;
+      if (closed || stopped) return null;
+      // It could not be made: nothing says any more that all of it was checked, so the next start does that first.
+      if (!res) { notAsLeft(); return null; }
+      if (res.bad || res.head !== at.hash) { const chain = readFrom(res.bad ?? null); notAsLeft(); return { ok: chain.ok, events: chain.events, changed: [] }; }
+      const changed = [...res.changed];
+      if (res.fill.length || res.again.length) {
+        log(`The tables were not as the log says (${[...new Set([...changed, ...res.fill, ...res.again])].join(', ')}), so they are made again from it now. Until now cut0 showed them as they were.`);
+        try { store.rebuildViews(); } catch (e) {
+          log(`They could not be made again now: ${e?.message ?? e}. It is done at the next start.`);
+          notAsLeft();
+          return { ok: !broken, events: res.events, changed };
+        }
+      } else {
+        cachedViewDigestsHash = res.digestHash;
+        cachedViewDigestsAt = res.head;
+      }
+      // Something else wrote meanwhile: what was read is not all that is there now.
+      if (writeCount.get().data_version !== others || initialDataVersion !== others) { notAsLeft(); return { ok: !broken, events: res.events, changed }; }
+      if (broken) return { ok: false, events: res.events, changed };
+      chainVerified = true;
+      viewsVerified = true;
+      return { ok: true, events: res.events, changed };
+    });
+    return { done };
+  }
+  // The log from an event on that is known to be whole, for the one pass to name the one that is not. One the disk does
+  // not give back is no other: nothing is written after it.
+  function readFrom(after) {
+    try { return verifyChain({ after }); } catch (e) {
+      if (after) verified = after;
+      const event = (after?.id ?? 0) + 1;
+      const line = `the event log cannot be read from event ${event} on (${e?.message ?? e}), so cut0 writes nothing more to it. Stop cut0: cut0 doctor then says how to put it right.`;
+      log(`THE LOG IS BROKEN: ${line}`);
+      broken = { event, line, saves: false };
+      return { ok: false, events: event - 1 };
+    }
+  }
+  async function stopBeside() { const end = ends; ends = null; await end?.(); }
 
   // ---------- the owner's events: begin, then finish ----------
   //
@@ -749,14 +754,7 @@ export function openStore(file, {
     setting(input, request) {
       needProject(input?.project);
       const s = validateSetting(input || {});
-      const clash = (earlier = []) => {
-        const set = { ...settingsOf(input.project) };
-        for (const e of earlier) if (e.kind === 'setting' && e.project === input.project) set[e.payload.name] = e.payload.value;
-        const fix = settingsClash({ ...set, [s.name]: s.value }, input.project, s.name);
-        if (fix) throw new Refusal({ field: 'value', fix }, 409);
-      };
-      clash();
-      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) }, check: clash };
+      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
     },
     answer(input, request) {
       const post = getPost(input?.post);
@@ -957,6 +955,7 @@ export function openStore(file, {
           ...(ask.scene ? { scene: ask.scene } : {}),
           ...(ask.branch ? { branch: ask.branch } : {}),
           ...(ask.at ? { at: ask.at } : {}),
+          ...(ask.story ? { story: ask.story } : {}), ...(ask.happening ? { happening: ask.happening } : {}),
           request: requestMeta(request),
         },
       };
@@ -965,7 +964,7 @@ export function openStore(file, {
       const { project } = input ?? {};
       checkProjectId(project, 'project');
       needProject(project);
-      const { person, name, cls, face } = checkPersonNameInput(input);
+      const { person, name, letter, cls, face } = checkPersonNameInput(input);
       // Asked who somebody is, and not now: cut0 does not ask of them again.
       if (input.later === true) return linkOf(project, laterFaces(store, project, input), 'later', request);
       const known = namedFace(store, project, { person, face });
@@ -973,9 +972,16 @@ export function openStore(file, {
       const twin = known && name ? namedAlike(store, project, { person, face, name }) : null;
       if (twin && input.same === true) return linkOf(project, joinedFaces(store, project, { person: twin, with: person, withFace: face }), 'join', request);
       if (twin && input.same !== false) throw new Refusal({ field: 'same', fix: `${name} is somebody in this film already. If they are one person send "same": true, and if they are two of one name "same": false.` }, 409);
+      const payload = {
+        person: known?.key ?? person,
+        ...(input.name !== undefined ? { name } : {}),
+        ...(letter !== undefined ? { letter } : {}),
+        ...(known ? { faces: known.faces } : {}),
+        request: requestMeta(request),
+      };
       return {
         kind: 'person_name', project, ref: known?.key ?? person, about: null, class: cls,
-        payload: { person: known?.key ?? person, name, ...(known ? { faces: known.faces } : {}), request: requestMeta(request) },
+        payload,
       };
     },
     // Two people of the film are one, and somebody in a clip is not who they were taken for (people.mjs).
@@ -1057,6 +1063,8 @@ export function openStore(file, {
   const store = {
     db,
     fastPath,
+    get asLeft() { return asLeft && !(chainVerified && viewsVerified); },
+    checkBeside, stopBeside, keepLeft,
     get verifiedKeyed() { return verified.keyed; },
     getPost,
     postUnder: (lane, key) => postUnder(lane, key).post,
@@ -1121,6 +1129,22 @@ export function openStore(file, {
       const cls = raw.class ?? 'D';
       if (cls !== 'D' && cls !== 'P') throw new Refusal({ field: 'class', fix: 'class is "D" or "P".' });
       return tx(() => append({ ...env, project, ref: project, class: cls }, 'project_premise', { premise: clean }));
+    },
+    setStoryPlan(env, project, clean) {
+      needProject(project);
+      const cls = clean.class ?? 'D';
+      if (cls !== 'D' && cls !== 'P') throw new Refusal({ field: 'class', fix: 'class is "D" or "P".' });
+      return tx(() => append({ ...env, project, ref: project, class: cls }, 'story_plan', {
+        premise: clean.premise,
+        parts: clean.parts ?? [],
+        songs: clean.songs ?? [],
+      }));
+    },
+
+    // A story the film could be told by, and what is done with it (stories.mjs). ref: the story, or null for a new one.
+    storyWay(env, project, ref, payload) {
+      needProject(project);
+      return tx(() => append({ ...env, project, ref: ref ?? ((id) => `sw${id}`), class: 'D' }, 'story_way', payload));
     },
 
     addFolder(env, project, { path: folderPath, reference = false, owner_event }) {
@@ -1478,7 +1502,7 @@ export function openStore(file, {
       if (typeof raw !== 'string' || !raw.startsWith('cut0_')) return null;
       const t = auth.tokens.get(sha256(raw));
       if (!t || t.revoked || (t.expires && Date.now() >= Date.parse(t.expires))) return null;
-      return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event, ...(t.classes ? { classes: [...t.classes] } : {}), ...(t.tools ? { tools: [...t.tools] } : {}) };
+      return { lane: t.lane, scopes: [...t.scopes], budget: { ...t.budget }, event: t.event, ...(t.classes ? { classes: [...t.classes] } : {}), ...(t.tools ? { tools: [...t.tools] } : {}), ...(t.by_person ? { by_person: true } : {}) };
     },
     // Whether the key an event made still holds: a call that waits asks again before it answers.
     keyHolds(event) {
@@ -1549,7 +1573,6 @@ export function openStore(file, {
     },
 
     ownerAnswer(input, request) { return writeOwner([draftOf('answer', input, request)])[0]; },
-    ownerConfirm(input, request) { return writeOwner([draftOf('confirm', input, request)])[0]; },
     ownerComment(input, request) { return writeOwner([draftOf('comment', input, request)])[0]; },
     relay(lane, input, { model = null } = {}) {
       const post = getPost(input?.post);
@@ -1617,6 +1640,8 @@ export function openStore(file, {
               AND (json_type(j.value, '$.kept') IS NOT NULL OR json_type(j.value, '$.locked') IS NOT NULL)))
           OR (e.kind = 'precedent' AND (e.ref IN (SELECT id FROM ruled)
             OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.supersedes') s WHERE s.value IN (SELECT id FROM ruled))))
+          OR (e.kind = 'precedent' AND e.actor_type = 'owner' AND e.project IN (SELECT value FROM json_each(?))
+            AND (json_extract(e.payload, '$.origin') LIKE 'watch:%' OR json_extract(e.payload, '$.origin') LIKE 'made:%'))
           OR (e.kind = 'version_hold' AND (json_extract(e.payload, '$.to') = ? OR e.ref IN (SELECT id FROM mine)))
           OR (e.kind = 'lift' AND json_extract(e.payload, '$.proposal') IN (SELECT id FROM level_records WHERE kind = 'lift_proposal' AND author = ?))
           OR (e.kind = 'agent_ask' AND (
@@ -1624,7 +1649,7 @@ export function openStore(file, {
             OR (json_extract(e.payload, '$.lane') IS NULL AND ? IS NOT NULL AND json_extract(e.payload, '$.role') = ? AND (? IS NULL OR e.project = ?))
             OR (json_extract(e.payload, '$.lane') IS NULL AND json_extract(e.payload, '$.role') IS NULL AND e.project = ? AND json_extract(e.payload, '$.scene') IN (SELECT value FROM json_each(?)))
           ))) AND (? IS NULL OR e.project IS NULL OR e.project IN (SELECT value FROM json_each(?)))
-        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workProject, workParts, films, films, limit + 1);
+        ORDER BY e.id LIMIT ?`).all(lane, lane, after, ...OWNER_VOICES, lane, lane, films ?? JSON.stringify(workProject ? [workProject] : []), lane, lane, lane, roleKeyStr, roleKeyStr, workProject, workProject, workProject, workParts, films, films, limit + 1);
       const more = rows.length > limit;
       const versionAt = db.prepare('SELECT label, scene, class FROM branches WHERE id = ?');
       const items = rows.slice(0, limit).map((r) => {
@@ -1744,11 +1769,6 @@ export function openStore(file, {
       }
       return out;
     },
-    pendingPostMedia() {
-      return db.prepare('SELECT post, n, data FROM media').all()
-        .map((r) => ({ post: r.post, ...JSON.parse(r.data), n: r.n }))
-        .filter((m) => m.status === 'pending' || m.poster_status === 'pending');
-    },
     allMediaPaths() {
       return db.prepare('SELECT data FROM media').all().flatMap((r) => {
         const d = JSON.parse(r.data);
@@ -1758,392 +1778,41 @@ export function openStore(file, {
 
     // ---------- search (FTS5) ----------
 
-    // privateTypes: the types whose class P records are searched too, beside classes.
+    // The best of the records that have the words asked for, best first. privateTypes: the types whose class P
+    // records are searched too, beside classes. reasons: by why a version or a step was made, all that match, of
+    // which who asks passes over those its reader may not read. Neither these nor the private records move the
+    // order of the open ones, or that of each other (word-fit.mjs).
     search({ text, project, types, classes = ['D'], privateTypes = [], limit = 50, any = false, reasons = false } = {}) {
-      const from = reasons ? 'reason_search' : 'search';
       const terms = String(text ?? '').match(/[\p{L}\p{N}_]+/gu) ?? [];
       if (!terms.length) return [];
       const stem = (t) => t.replace(/(?:ings?|ed|es|s|ly)$/, '');
       // What is seen and heard is indexed as macOS names it, so a word cut0 says for it asks for that name too.
       const named = (t, begins = false) => (reasons ? [] : namesSaid(t, begins).map((n) => `"${n}"`));
-      const match = any
-        ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].flatMap((t) => [`"${t}"`, ...(t.length >= 5 && stem(t).length >= 4 ? [`"${stem(t)}"*`] : []), ...(STOP.has(t) ? [] : named(t))]).join(' OR ')
+      const ways = any
+        ? [...new Set(terms.slice(0, 64).map((t) => t.toLowerCase()))].map((t) => [`"${t}"`, ...(t.length >= 5 && stem(t).length >= 4 ? [`"${stem(t)}"*`] : []), ...(STOP.has(t) ? [] : named(t))])
         : terms.slice(0, 12).map((t, i, a) => {
           const begins = i === a.length - 1 && t.length >= 3;
-          return `(${[`"${t}"${begins ? '*' : ''}`, ...named(t, begins)].join(' OR ')})`;
-        }).join(' AND ');
+          return [`"${t}"${begins ? '*' : ''}`, ...named(t, begins)];
+        });
+      const match = ways.map((w) => `(${w.join(' OR ')})`).join(any ? ' OR ' : ' AND ');
+      const phrases = ways.flat();
       // The words of a clip that is out of its film are not found; why a version was made still is.
-      const where = [`${from} MATCH ?`, ...(reasons ? [] : [STAYS('search')])];
-      const args = [match];
-      if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
-      if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
-      where.push(`(class IN (${classes.map(() => '?').join(', ')})${privateTypes.length ? ` OR (class = 'P' AND type IN (${privateTypes.map(() => '?').join(', ')}))` : ''})`);
-      args.push(...classes, ...privateTypes);
-      return db.prepare(`SELECT ref, type, class, project, asset, bm25(${from}) AS score FROM ${from} WHERE ${where.join(' AND ')} ORDER BY score LIMIT ?`)
-        .all(...args, limit);
-    },
-
-    // ---------- jobs (worker bookkeeping, not events) ----------
-
-    // later: behind everything else (LATER_TIER). Asked for again in the usual way, it takes its usual place.
-    enqueueJob({ project = null, ref = null, kind, after = [], data = {}, later = false }) {
-      const live = kind === 'post-media' && Number.isInteger(data?.n)
-        ? db.prepare("SELECT id FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? AND json_extract(data, '$.n') = ? AND status IN ('queued', 'running')").get(kind, ref, project, data.n)
-        : db.prepare("SELECT id FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? AND status IN ('queued', 'running')").get(kind, ref, project);
-      if (live) {
-        if (!later) db.prepare("UPDATE main.jobs SET tier = ? WHERE id = ? AND status = 'queued' AND tier >= ?").run(planOf(kind, data)[1], live.id, LATER_TIER);
-        return jobOut(q.job.get(live.id));
-      }
-      return tx(() => {
-        const deps = [...new Set(after.filter((x) => Number.isInteger(x)))];
-        const open = deps.filter((id) => !FINISHED.has(q.job.get(id)?.status ?? 'done'));
-        const [resource, usual] = planOf(kind, data);
-        const tier = later ? LATER_TIER : usual;
-        const r = db.prepare('INSERT INTO main.jobs (project, ref, kind, status, after, data, created, resource, tier, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(project, ref, kind, 'queued', JSON.stringify(deps), JSON.stringify(data), new Date().toISOString(), resource, tier, open.length);
-        const id = Number(r.lastInsertRowid);
-        const dep = db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)');
-        for (const d of open) dep.run(id, d);
-        return jobOut(q.job.get(id));
-      });
-    },
-    // What waits or runs of one kind for new footage of a film: how many, since when, and how many of them wait
-    // for no step before them.
-    waitedFor: (kind, project) => db.prepare(`SELECT count(*) AS clips, count(CASE WHEN status = 'running' OR waiting = 0 THEN 1 END) AS ready, min(coalesce(started, created)) AS since
-      FROM jobs WHERE kind = ? AND project = ? AND status IN ('queued', 'running') AND tier < ${LATER_TIER}`).get(kind, project),
-    // only: of these kinds, for new footage, where all else is held back: what waits of another kind does not go
-    // before them then, only what runs. not: a kind that is left out.
-    nextJob(resources = RESOURCES, { only = null, not = null } = {}) {
-      if (only) {
-        const kinds = JSON.stringify(only);
-        const first = db.prepare("SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)))) LIMIT 1").get(FIRST_ANALYSIS_TIER, kinds);
-        return jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier <= ? AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ORDER BY tier, id LIMIT 1`)
-          .get(first ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds));
-      }
-      const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
-      const most = LATER_TIER - 1;
-      const top = media ? FIRST_ANALYSIS_TIER - 1 : most;
-      const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? AND kind IS NOT ? ORDER BY tier, id LIMIT 1");
-      let best = null;
-      for (const r of resources) {
-        const row = pick.get(r, UNGATED.has(r) ? most : top, not);
-        if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
-      }
-      best ??= laterNow();
-      return best && resources.includes(best.resource) ? jobOut(best) : null;
-    },
-    startJob(id) {
-      db.prepare("UPDATE main.jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
-      return jobOut(q.job.get(id));
-    },
-    jobProgress(id, progress, note, detail = null) {
-      db.prepare('UPDATE main.jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(Math.max(0, Math.min(1, progress)), note ?? null, id);
-      if (detail && typeof detail === 'object') {
-        const row = q.job.get(id);
-        setProgress('job', String(id), { project: row?.project ?? null, ...(note ? { note } : {}), ...detail });
-      }
-    },
-    setJobProgress(id, detail = {}) {
-      const row = q.job.get(id);
-      if (!row) return null;
-      const p = setProgress('job', String(id), { project: row.project ?? null, started_at: row.started ?? undefined, ...detail });
-      const completed = p.done + p.failed + p.skipped;
-      const frac = typeof detail.progress === 'number' && Number.isFinite(detail.progress)
-        ? Math.max(0, Math.min(1, detail.progress))
-        : (p.total > 0 ? Math.max(0, Math.min(1, completed / p.total)) : row.progress);
-      db.prepare('UPDATE main.jobs SET progress = ?, note = coalesce(?, note) WHERE id = ?').run(frac, detail.note ?? null, id);
-      return p;
-    },
-    setProgress,
-    setBatchProgress(batchId, detail = {}) {
-      const b = db.prepare('SELECT project, started_at FROM batches WHERE id = ?').get(batchId);
-      return setProgress('batch', batchId, { project: b?.project ?? null, started_at: b?.started_at ?? undefined, ...detail });
-    },
-    setBatchTaskProgress(batchId, taskKey, detail = {}) {
-      const b = db.prepare('SELECT project FROM batches WHERE id = ?').get(batchId);
-      return setProgress('batch_task', `${batchId}:${taskKey}`, { project: b?.project ?? null, ...detail });
-    },
-    getProgress(scope, key) {
-      return progressOut(q.progGet.get(scope, String(key)));
-    },
-    clearProgress(scope, key) {
-      return q.progDel.run(scope, String(key)).changes > 0;
-    },
-    listProgress({ project = null, scope = null, activeOnly = false, limit = 200 } = {}) {
-      const where = [];
-      const args = [];
-      if (project) { where.push('project = ?'); args.push(project); }
-      if (scope) { where.push('scope = ?'); args.push(scope); }
-      if (activeOnly) where.push('active > 0');
-      const lim = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 200)));
-      return db.prepare(`SELECT * FROM live_progress ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC LIMIT ?`)
-        .all(...args, lim).map((r) => progressOut(r, { includeMeta: true }));
-    },
-    watchProgress(fn) { progressWatchers.add(fn); },
-    unwatchProgress(fn) { progressWatchers.delete(fn); },
-    finishJob(id, status, { error = null, note = null, data } = {}) {
-      const row = q.job.get(id);
-      const merged = data ? JSON.stringify({ ...JSON.parse(row.data), ...data }) : row.data;
-      const out = tx(() => {
-        const endedAt = new Date().toISOString();
-        db.prepare('UPDATE main.jobs SET status = ?, ended = ?, error = ?, note = coalesce(?, note), progress = ?, data = ? WHERE id = ?')
-          .run(status, endedAt, error, note, status === 'done' ? 1 : row.progress, merged, id);
-        if (FINISHED.has(status)) {
-          db.prepare('UPDATE main.jobs SET waiting = waiting - 1 WHERE id IN (SELECT job FROM job_deps WHERE dep = ?)').run(id);
-          db.prepare('DELETE FROM job_deps WHERE dep = ?').run(id);
-          q.progStopJob.run(endedAt, String(id));
-        }
-        return jobOut(q.job.get(id));
-      });
-      if (out?.live_progress) notifyProgress({ scope: 'job', key: String(id), project: out.project ?? null, ...out.live_progress });
-      return out;
-    },
-    // later: behind everything else, as in enqueueJob.
-    retryJob(id, note, { later = false } = {}) {
-      const row = q.job.get(id);
-      if (!row || row.status !== 'failed') return false;
-      let data = null;
-      try { data = JSON.parse(row.data); } catch {}
-      const [resource, tier] = planOf(row.kind, data);
-      // Why it failed goes with the error: what it ends as now is not held against the run before.
-      return db.prepare(`UPDATE main.jobs SET status = 'queued', error = NULL, data = json_remove(data, '$.why', '$.saw'), note = ?, progress = 0, attempts = 0, started = NULL, ended = NULL, waiting = 0, resource = ?, tier = ?
-        WHERE id = ? AND status = 'failed'`).run(note ?? null, resource, later ? LATER_TIER : tier, id).changes === 1;
-    },
-    // A job that stepped back (ingest/scheduler.mjs): it waits again in its place, and that was no attempt at it.
-    // late: it ran out of time instead, which is counted.
-    putBack(id, note, { late = null } = {}) {
-      const n = db.prepare("UPDATE main.jobs SET status = 'queued', note = ?1, attempts = attempts - ?2, data = CASE WHEN ?3 IS NULL THEN data ELSE json_set(data, '$.late', ?3) END WHERE id = ?4 AND status = 'running'")
-        .run(note ?? null, late === null ? 1 : 0, late, id).changes;
-      if (n) q.progStopJob.run(new Date().toISOString(), String(id));
-      return n === 1;
-    },
-    // Whether work goes before what is queued for clips from before.
-    beforeLater,
-    waitOn(job, dep) {
-      if (job === dep || FINISHED.has(q.job.get(dep)?.status ?? 'done') || q.job.get(job)?.status !== 'queued') return false;
-      if (!db.prepare('INSERT OR IGNORE INTO job_deps (job, dep) VALUES (?, ?)').run(job, dep).changes) return false;
-      db.prepare('UPDATE main.jobs SET waiting = waiting + 1 WHERE id = ?').run(job);
-      return true;
-    },
-    requeueRunning() {
-      const n = db.prepare("UPDATE main.jobs SET status = 'queued', note = 'restarted after the daemon stopped' WHERE status = 'running'").run().changes;
-      if (n) q.progRequeueJobs.run(new Date().toISOString());
-      return n;
-    },
-    getJob(id) { return jobOut(q.job.get(id)); },
-    jobFor(kind, ref, project) {
-      return jobOut(db.prepare('SELECT * FROM main.jobs WHERE kind = ? AND ref IS ? AND project IS ? ORDER BY id DESC LIMIT 1').get(kind, ref, project ?? null));
-    },
-    listJobs({ project, ref, status, limit = 500 } = {}) {
-      const where = [];
-      const args = [];
-      if (project) { where.push('project = ?'); args.push(project); }
-      if (ref) { where.push('ref = ?'); args.push(ref); }
-      if (status) { where.push('status = ?'); args.push(status); }
-      const rows = db.prepare(`SELECT * FROM jobs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`).all(...args, limit);
-      if (!rows.length) return [];
-      const progMap = new Map();
-      const keys = rows.map((r) => String(r.id));
-      for (const pr of db.prepare(`SELECT * FROM live_progress WHERE scope = 'job' AND key IN (${keys.map(() => '?').join(', ')})`).all(...keys)) {
-        progMap.set(pr.key, progressOut(pr));
-      }
-      return rows.map((r) => jobOut(r, progMap.get(String(r.id)) ?? null));
-    },
-    jobProgressSummary(project = null) {
-      const sum = store.jobSummary(project);
-      return sum.progress;
-    },
-    // project: one, a list of them, or none for all. So is jobSummary's.
-    batchProgressSummary(project = null) {
-      const where = project ? 'WHERE b.project IN (SELECT value FROM json_each(?))' : '';
-      const args = project ? [JSON.stringify([project].flat())] : [];
-      const batches = db.prepare(`SELECT id, status, started_at, ended_at, updated_at, reported_cost_usd FROM batches b ${where} ORDER BY event DESC LIMIT 50`).all(...args);
-      if (!batches.length) {
-        return { done: 0, total: 0, failed: 0, skipped: 0, active: 0, rate_per_min: null, eta_s: 0, cost_usd: 0, updated_at: null };
-      }
-      const activeBatches = batches.filter((b) => b.status === 'running' || b.status === 'paused');
-      const scope = activeBatches.length ? activeBatches : batches;
-      const ids = scope.map((b) => b.id);
-      const tRows = db.prepare(`SELECT batch, status, cost_usd, updated_at FROM batch_tasks WHERE batch IN (${ids.map(() => '?').join(', ')})`).all(...ids);
-      let done = 0;
-      let failed = 0;
-      let skipped = 0;
-      let active = 0;
-      let costUsd = 0;
-      let updatedAt = null;
-      let earliestStart = null;
-      for (const b of scope) {
-        costUsd += Number(b.reported_cost_usd) || 0;
-        if (b.updated_at && (!updatedAt || b.updated_at > updatedAt)) updatedAt = b.updated_at;
-        if (b.started_at && (!earliestStart || b.started_at < earliestStart)) earliestStart = b.started_at;
-      }
-      for (const t of tRows) {
-        if (t.status === 'done') done += 1;
-        else if (t.status === 'failed' || t.status === 'blocked') failed += 1;
-        else if (t.status === 'skipped' || t.status === 'stopped') skipped += 1;
-        else if (t.status === 'running' || t.status === 'retrying') active += 1;
-        if (t.updated_at && (!updatedAt || t.updated_at > updatedAt)) updatedAt = t.updated_at;
-      }
-      const progRows = db.prepare(`SELECT * FROM live_progress WHERE scope = 'batch' AND key IN (${ids.map(() => '?').join(', ')})`).all(...ids);
-      for (const pr of progRows) {
-        if (pr.updated_at && (!updatedAt || pr.updated_at > updatedAt)) updatedAt = pr.updated_at;
-      }
-      const total = tRows.length;
-      const completed = done + failed + skipped;
-      let ratePerMin = null;
-      let etaS = active === 0 && completed >= total ? 0 : null;
-      if (completed > 0 && earliestStart) {
-        const elapsedMs = (activeBatches.length ? now() : Date.parse(updatedAt ?? new Date(now()).toISOString())) - Date.parse(earliestStart);
-        if (Number.isFinite(elapsedMs) && elapsedMs >= 50) {
-          ratePerMin = Math.round(((completed / elapsedMs) * 60000) * 100) / 100;
-          if (total > completed && ratePerMin > 0) etaS = Math.round((((total - completed) / ratePerMin) * 60) * 10) / 10;
-        }
-      }
-      return {
-        done,
-        total,
-        failed,
-        skipped,
-        active,
-        rate_per_min: ratePerMin,
-        eta_s: etaS,
-        cost_usd: round6(costUsd),
-        updated_at: updatedAt,
+      const among = (from) => {
+        const where = reasons ? [] : [STAYS(from)];
+        const args = [];
+        if (project) { where.push("(project = ? OR project = '')"); args.push(project); }
+        if (types?.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
+        where.push(`(class IN (${classes.map(() => '?').join(', ')})${privateTypes.length ? ` OR (class = 'P' AND type IN (${privateTypes.map(() => '?').join(', ')}))` : ''})`);
+        args.push(...classes, ...privateTypes);
+        return { where: where.join(' AND '), args };
       };
-    },
-    jobSummary(project) {
-      const of = project ? [JSON.stringify([project].flat())] : [];
-      const IN = 'IN (SELECT value FROM json_each(?))';
-      const rows = db.prepare(`SELECT kind, status, sum(n) AS n FROM (
-          SELECT kind, status, count(*) AS n FROM jobs ${project ? `WHERE project ${IN}` : ''} GROUP BY kind, status
-          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? `WHERE project ${IN}` : ''}) GROUP BY kind, status`).all(...of, ...of);
-      const byStatus = {};
-      const byKind = {};
-      for (const r of rows) {
-        byStatus[r.status] = (byStatus[r.status] ?? 0) + r.n;
-        (byKind[r.kind] ??= {})[r.status] = r.n;
-      }
-      const runningRows = db.prepare(`SELECT * FROM jobs WHERE status = 'running' ${project ? `AND project ${IN}` : ''}`).all(...of);
-      const runProgMap = new Map();
-      if (runningRows.length) {
-        const keys = runningRows.map((r) => String(r.id));
-        for (const pr of db.prepare(`SELECT * FROM live_progress WHERE scope = 'job' AND key IN (${keys.map(() => '?').join(', ')})`).all(...keys)) {
-          runProgMap.set(pr.key, progressOut(pr));
-        }
-      }
-      const running = runningRows.map((r) => jobOut(r, runProgMap.get(String(r.id)) ?? null));
-      const done = byStatus.done ?? 0;
-      const skipped = byStatus.skipped ?? 0;
-      // A failed job is never counted as finished. One whose step was queued again since is not
-      // counted at all: the newer run stands for it (by_status and by_kind still have both).
-      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? `AND j.project ${IN}` : ''} AND EXISTS (SELECT 1 FROM jobs k
-        WHERE k.kind = j.kind AND k.ref IS j.ref AND k.project IS j.project AND k.id > j.id AND json_extract(k.data, '$.n') IS json_extract(j.data, '$.n'))`).get(...of).n;
-      const failed = (byStatus.failed ?? 0) - past;
-      const total = Object.values(byStatus).reduce((a, b) => a + b, 0) - past;
-      const finished = done + skipped;
-      const ended = finished + failed;
-      const idle = total === ended;
-      const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? `AND project ${IN}` : ''}`).get(...of);
-      const lastJobRow = project
-        ? { time: [project].flat().map((x) => q.lastJob.get(x)?.time ?? null).filter(Boolean).sort().at(-1) ?? null }
-        : db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs').get();
-      let ratePerMin = null;
-      let etaS = idle ? 0 : null;
-      const activeRates = running.map((j) => j.live_progress?.rate_per_min).filter((x) => typeof x === 'number' && x > 0);
-      const activeEtas = running.map((j) => j.live_progress?.eta_s).filter((x) => typeof x === 'number' && Number.isFinite(x));
-      if (activeRates.length) {
-        ratePerMin = Math.round(activeRates.reduce((a, b) => a + b, 0) * 100) / 100;
-      } else if (!idle && ended > 0) {
-        const cutoff = new Date(now() - 300000).toISOString();
-        const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? `AND project ${IN}` : ''}`)
-          .get(cutoff, ...of);
-        if (rec?.n > 0 && rec.first_end) {
-          const spanMs = Math.max(1000, now() - Date.parse(rec.first_end));
-          ratePerMin = Math.round(((rec.n / spanMs) * 60000) * 100) / 100;
-        }
-      }
-      if (!idle) {
-        if (activeEtas.length && total - ended <= running.length) {
-          etaS = Math.round(Math.max(...activeEtas) * 10) / 10;
-        } else if (ratePerMin && ratePerMin > 0 && total > ended) {
-          etaS = Math.round((((total - ended) / ratePerMin) * 60) * 10) / 10;
-        } else if (activeEtas.length) {
-          etaS = Math.round(Math.max(...activeEtas) * 10) / 10;
-        }
-      }
-      const updatedAt = [costRow?.u ?? null, lastJobRow?.time ?? null].filter(Boolean).sort().at(-1) ?? null;
-      const progress = {
-        done,
-        total,
-        failed,
-        skipped,
-        active: running.length,
-        rate_per_min: ratePerMin,
-        eta_s: etaS,
-        cost_usd: round6(costRow?.c ?? 0),
-        updated_at: updatedAt,
-      };
-      return {
-        total,
-        finished,
-        failed,
-        by_status: byStatus,
-        by_kind: byKind,
-        progress,
-        running: running.map((j) => ({
-          id: j.id,
-          kind: j.kind,
-          ref: j.ref,
-          progress: j.progress,
-          note: j.note,
-          ...(j.live_progress ? { live_progress: j.live_progress } : {}),
-        })),
-        idle,
-      };
-    },
-
-    // ---------- preview queue (operational bookkeeping, not events) ----------
-
-    enqueuePreviewQueue({ kind, preview_id, render_key, qos = 'agent', lane = null, wait = false, first = false, spec = null }) {
-      const qVal = qos === 'owner' ? 'owner' : 'agent';
-      const lVal = qVal === 'owner' ? null : (lane ?? null);
-      const specJson = spec ? JSON.stringify(spec) : null;
-      db.prepare(`INSERT INTO preview_queue (kind, preview_id, render_key, qos, lane, wait, first, spec, created)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (kind, preview_id) DO UPDATE SET
-          render_key = excluded.render_key,
-          qos = CASE WHEN preview_queue.qos = 'owner' OR excluded.qos = 'owner' THEN 'owner' ELSE 'agent' END,
-          lane = CASE WHEN preview_queue.qos = 'owner' OR excluded.qos = 'owner' THEN NULL ELSE excluded.lane END,
-          wait = CASE WHEN preview_queue.wait = 0 OR excluded.wait = 0 THEN 0 ELSE 1 END,
-          first = CASE WHEN preview_queue.first = 1 OR excluded.first = 1 THEN 1 ELSE 0 END,
-          spec = coalesce(excluded.spec, preview_queue.spec)`).run(
-        kind, preview_id, render_key, qVal, lVal, wait ? 1 : 0, first ? 1 : 0, specJson, new Date().toISOString(),
-      );
-    },
-    removePreviewQueue(kind, preview_id) {
-      return db.prepare('DELETE FROM preview_queue WHERE kind = ? AND preview_id = ?').run(kind, preview_id).changes;
-    },
-    listPreviewQueue(kind = null) {
-      const sql = kind
-        ? "SELECT * FROM preview_queue WHERE kind = ? ORDER BY (qos = 'owner') DESC, first DESC, id ASC"
-        : "SELECT * FROM preview_queue ORDER BY (qos = 'owner') DESC, first DESC, id ASC";
-      return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()).map((r) => {
-        let spec = null;
-        let invalid = false;
-        if (r.spec !== null && r.spec !== undefined) {
-          try {
-            const parsed = JSON.parse(r.spec);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) spec = parsed;
-            else invalid = true;
-          } catch {
-            invalid = true;
-          }
-        }
-        return {
-          id: r.id, kind: r.kind, preview_id: r.preview_id, render_key: r.render_key, qos: r.qos,
-          lane: r.lane ?? null, wait: !!r.wait, first: !!r.first, spec, invalid, created: r.created,
-        };
-      });
+      const apart = (table, more) => fitting(db, { table, columns: ['text'], phrases, match, fields: ['ref', 'type', 'class', 'project', 'asset'], ...among(table), counts: () => countsOf(db, 'search', phrases), ...more })
+        .map(({ at: _, ...hit }) => hit);
+      if (reasons) return apart('reason_search');
+      const { where, args } = among('search');
+      const open = classes.includes('D') ? db.prepare(`SELECT ref, type, class, project, asset, bm25(search) AS score FROM search WHERE search MATCH ? AND ${where} ORDER BY score, rowid LIMIT ?`).all(match, ...args, limit) : [];
+      if (!privateTypes.length && classes.every((c) => c === 'D')) return open;
+      return [...open, ...apart('search_private', { limit })].sort((a, b) => a.score - b.score).slice(0, limit);
     },
 
     // ---------- views and the log ----------
@@ -2153,7 +1822,6 @@ export function openStore(file, {
       tx(() => { vq = rebuildAllViews(db, q.allEvents, onStep); hide(db); forgetAll(db); });
       viewsVerified = true;
     },
-    viewDigests() { return computeViewDigests(db); },
     rebuildViews() {
       const { changed, digestHash } = rebuildViewsDiff(db, () => store.rebuild(), onStep);
       cachedViewDigestsHash = digestHash;
@@ -2162,6 +1830,7 @@ export function openStore(file, {
     },
     invalidateCheckpoint() {
       checkpointBlocked = true;
+      notAsLeft();
       chainVerified = false;
       viewsVerified = false;
       invalidateCheckpoint(cpFile);
@@ -2188,10 +1857,19 @@ export function openStore(file, {
     atomic(fn) { return tx(fn); },
     close() {
       if (closed) return;
-      if (made) fs.rmSync(made, { force: true });
+      clearMade(made);
       try { store.activity?.flush?.(); } catch { /* db closing */ }
       if (headLate) keepHead();
+      if (asLeftFrom !== Infinity) onlyOurs(filesNow(file));
       const eligible = !!hmacKey && !!realKeyDir && !!cpFile && file !== ':memory:' && chainVerified && viewsVerified && !checkpointBlocked && tablesNow() === tablesAt;
+      const left = head.id >= asLeftFrom && provable() ? { head, keyed: verified.keyed || head.id > verified.id } : null;
+      // What stands beside the database goes into it, and nothing is written after the last look at the two files.
+      let files = null;
+      if (left) try { if (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy === 0) files = filesNow(file); if (writeCount.get().data_version !== initialDataVersion) files = null; } catch { files = null; }
+      // Kept before the whole file is read for its digest, which takes seconds with a long log: macOS ends a cut0 that
+      // takes too long to stop.
+      const keep = () => { try { writeLeft(realKeyDir, hmacKey, { ...left, files }); } catch { /* the next start checks all of it first */ } };
+      if (files) keep();
       closed = true;
       closeWithCheckpoint({
         db, file, realKeyDir, cpFile, headStmt: q.head, head, verified, hmacKey,
@@ -2200,6 +1878,7 @@ export function openStore(file, {
     },
   };
   store.activity = createActivity(db, store, { maxBytes: activityBytes, totalBytes: activityTotal });
+  Object.assign(store, jobStore(db, { tx, now }));
   Object.assign(store, roleStore({ db, tx, append, daemon: DAEMON, running: () => store.activity.running(), now }));
   Object.assign(store, sceneStore({ db, tx, append }));
   Object.assign(store, batchStore({ db, tx, append, needProject, head: () => head, daemon: DAEMON }));
@@ -2208,8 +1887,10 @@ export function openStore(file, {
     getAsset: (id) => assetOut(q.asset.get(id)),
     inProject: (project, id) => !!q.inProject.get(project, id),
   }));
+  Object.assign(store, happeningStore({ tx, append }));
   Object.assign(store, noteStateStore(db, { needProject }));
   Object.assign(store, askStore({ db, tx, append }));
+  store.readOnly = readOnly;
   Object.assign(store, personNameStore({ db }));
   Object.assign(store, clipLabelStore({ db }));
   Object.assign(store, levelStore({
@@ -2229,7 +1910,7 @@ export function openStore(file, {
   // The check that comes next fills them again (checksNext): checkInParts or rebuildViews.
   if (stale) { if (!checksNext) { store.rebuild(); stale = false; } }
   // Clips that are out of a film: with nothing written since the last stop, only the views are missing.
-  else if (!fastPath && anyOut(db)) tx(() => { if (outAgain(db)) cachedViewDigestsHash = null; });
+  else if (!fastPath && !leftAt && !readOnly && anyOut(db)) tx(() => { if (outAgain(db)) cachedViewDigestsHash = null; });
   hide(db);
   return store;
 }

@@ -13,6 +13,7 @@ import { DAEMON } from '../src/store.mjs';
 import { restore } from '../src/restore.mjs';
 import { createFcpWatch, readWatches } from '../src/fcp/watch.mjs';
 import { signed } from '../src/read-marks.mjs';
+import { unpack } from '../src/packed.mjs';
 
 const CHAT = '-made-up-harbour';
 const S1 = 'aa11bb22-0000-4000-8000-000000000001';
@@ -60,7 +61,7 @@ async function made(t, tag, { first = false, ...more } = {}) {
   w.say(w.typed('open on the water'), w.use('toolu_1'), w.result('toolu_1'));
   await w.look();
   assert.deepEqual([await w.names(), w.calls().length, await w.heard()], [['pier-v1.json'], 1, ['open on the water']]);
-  w.backup = () => { w.b = w.d.backup(); };
+  w.backup = async () => { w.b = await w.d.backup(); };
   w.putBack = async () => {
     await w.d.stop();
     const r = await restore({ dataDir: o.dataDir, given: o.keyDir, backup: w.b.name, replace: true });
@@ -75,7 +76,7 @@ async function made(t, tag, { first = false, ...more } = {}) {
     assert.ok(keptHead.length && head.length);
     fs.mkdirSync(path.join(dir, 'replaced'));
     for (const f of fs.readdirSync(o.dataDir).filter((x) => /^cut0\.db/.test(x))) fs.renameSync(path.join(o.dataDir, f), path.join(dir, 'replaced', f));
-    fs.copyFileSync(path.join(o.dataDir, 'backups', w.b.name), path.join(o.dataDir, 'cut0.db'));
+    await unpack(path.join(o.dataDir, 'backups', w.b.name), path.join(o.dataDir, 'cut0.db'));
     fs.chmodSync(path.join(o.dataDir, 'cut0.db'), 0o600);
   };
   // What a cut0 from before the marks leaves: no mark and no list of what was off in its state files,
@@ -131,7 +132,7 @@ async function backAgain(w) {
   assert.equal(w.d.store.verifyChain().ok, true);
 }
 async function since(w) {
-  w.backup();
+  await w.backup();
   w.save('pier-v2', { after: 'v1' });
   w.say(w.use('toolu_2', 'Read', { file_path: '/srv/made-up/harbour/a.txt' }), w.result('toolu_2'), w.typed('hold the last frame'));
   await w.look();
@@ -168,7 +169,7 @@ test('the same after a backup was put back by hand and accepted', async (t) => {
 
 test('calls and words come back also when the log itself had no event after the backup', async (t) => {
   const w = await made(t, 'no-event');
-  w.backup();
+  await w.backup();
   const end = w.d.store.head().id;
   w.say(w.use('toolu_2', 'Read', { file_path: '/srv/made-up/harbour/a.txt' }), w.result('toolu_2'), w.typed('hold the last frame'));
   w.d.claudeCode.tick();
@@ -352,7 +353,7 @@ test('data of an earlier cut0 whose log that cut0 had set back: versions come ba
 
 test('words that were off or dropped in the time the log lost stay out whatever file they are found in, and calls come back', async (t) => {
   const w = await made(t, 'copied-chat');
-  w.backup();
+  await w.backup();
   w.say(w.typed('drop these words'), w.use('toolu_2'), w.result('toolu_2'));
   await w.look();
   const id = async (text) => (await w.ok(boardGet(w.d, '/api/board/heard?project=harbour'))).items.find((i) => i.text === text).id;
@@ -400,7 +401,7 @@ test('this cut0, then an earlier one that carries its marks along and sets the l
   await w.d.stop();
   const [was, watched] = [file, watches].map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
   await w.start();
-  w.backup();
+  await w.backup();
   // The earlier one's days.
   w.say(w.typed('drop these words'), w.use('toolu_2'), w.result('toolu_2'));
   await w.look();
@@ -428,7 +429,7 @@ test('what was counted of a chat does not fall when its file is gone or its fold
     fs.writeFileSync(other, jsonl(w.use('toolu_3', 'Bash', { command: 'echo two' }, S2), w.result('toolu_3', S2)));
     await w.look();
     await w.owner('connector', { source: 'claude-code', folder: '-made-up-quay', on: false });
-    w.backup();
+    await w.backup();
     w.say(w.use('toolu_2'), w.result('toolu_2'));
     await w.look();
     const counts = async () => {
@@ -451,7 +452,7 @@ test('what was counted of a chat does not fall when its file is gone or its fold
 test('data of an earlier cut0 that this one sets back: the lost time stays out of the typed words, and restore says so', async (t) => {
   for (const hand of [false, true]) {
     const w = await made(t, `set-back-now-${hand}`);
-    w.backup();
+    await w.backup();
     w.save('pier-v2', { after: 'v1' });
     w.say({ ...w.use('toolu_2', 'Read', { file_path: '/srv/made-up/harbour/a.txt' }), ...nowAt() }, { ...w.result('toolu_2'), ...nowAt() }, w.typed('hold the last frame', nowAt()));
     await w.look();
@@ -498,7 +499,7 @@ test('a data folder copied whole, with its key folder, goes on where it stopped'
 
 test('what was off, and words that were dropped, stay out when the chats are read again', async (t) => {
   const w = await made(t, 'left-out');
-  w.backup();
+  await w.backup();
   const now = () => ({ timestamp: new Date().toISOString() });
   const pause = () => new Promise((r) => setTimeout(r, 15));
   w.say(w.typed('drop these words', now()), w.typed('keep these words', now()));
@@ -543,7 +544,7 @@ test('full text that was turned off for a session stays off for what is read aga
   const now = () => ({ timestamp: new Date().toISOString() });
   const write = (id, content) => w.say({ ...w.use(id, 'Write', { file_path: '/srv/made-up/harbour/note.txt', content }), ...now() }, { ...w.result(id), ...now() });
   await w.owner('connector', { source: 'claude-code', session: S1, full_text: true });
-  w.backup();
+  await w.backup();
   write('toolu_2', 'kept as text');
   await w.look();
   await new Promise((r) => setTimeout(r, 15));
@@ -563,7 +564,7 @@ test('full text that was turned off for a session stays off for what is read aga
 test('the movie of a version plays at once after a restore, and who made the version is known again', async (t) => {
   const w = await made(t, 'movie', { claudeCodeMs: 40, workFoldersMs: 40 });
   const { 'clip30.mp4': movie } = await makeMedia(path.join(w.dir, 'media'), ['clip30.mp4']);
-  w.backup();
+  await w.backup();
   const file = path.join(w.work, 'pier-v2.json');
   w.say(w.use('toolu_2', 'Write', { file_path: fs.realpathSync(w.work) + '/pier-v2.json', content: 'x' }), w.result('toolu_2'));
   w.d.claudeCode.tick();
@@ -593,7 +594,7 @@ test('1,000 version files are read again in a few seconds, and none is written t
   for (let i = 2; i <= 1000; i++) w.save(`pier-v${i}`);
   await w.look();
   assert.equal(w.branches(), 1000);
-  w.backup();
+  await w.backup();
   w.save('pier-v1001');
   await w.look();
   await w.putBack();
@@ -619,7 +620,7 @@ test('a version file waits only for followed chats that are to be read again, an
 
   // Put back, with the chats followed: both versions come once the chats are read, at the next look.
   const w = await made(t, 'waits');
-  w.backup();
+  await w.backup();
   w.save('pier-v2');
   await w.look();
   await w.putBack();
@@ -634,7 +635,7 @@ test('a version file waits only for followed chats that are to be read again, an
   // The same with no chat followed any more: there is nothing to wait for.
   const alone = await made(t, 'alone');
   await alone.owner('connector', { source: 'claude-code', folder: CHAT, on: false, project: 'harbour' });
-  alone.backup();
+  await alone.backup();
   alone.save('pier-v2');
   await alone.look();
   await alone.putBack();
@@ -657,7 +658,7 @@ test('a Final Cut library read after the backup is read again', async (t) => {
   const list = () => [{ finished: true, bundle: 'made-up', inode: 1, lastWriteMs: 5 }];
   const watch = () => createFcpWatch({ store: w.d.store, dataDir: w.o.dataDir, list });
   watch().set({ project: 'harbour' });
-  w.backup();
+  await w.backup();
   assert.equal(watch().tick().length, 1, 'read once');
   assert.equal(watch().tick().length, 0, 'and not again');
   await w.putBack();
@@ -676,7 +677,7 @@ test('a chat whose key works again after a restore is not shown as refused', asy
   const on = await w.owner('connect', { project: 'harbour', title: 'made up' });
   const lane = on.connect.lane;
   const of = async () => (await w.ok(boardGet(w.d, '/api/board/chats?project=harbour'))).chats.find((c) => c.lane === lane);
-  w.backup();
+  await w.backup();
   await w.d.stop();
   const file = path.join(w.o.dataDir, 'chats.json');
   fs.writeFileSync(file, JSON.stringify({ v: 1, unknown: { times: 0, last: null }, chats: { [lane]: { heard: null, refused: { times: 3, first: new Date().toISOString(), last: new Date().toISOString() } } } }), { mode: 0o600 });

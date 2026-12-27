@@ -55,12 +55,55 @@ import { scopeOf, writeScopeOf } from './scene-work.mjs';
 import { suggestionsFor } from './first-cut.mjs';
 import { createStoryChecks } from './continuity.mjs';
 import { keepsOf } from './keeps.mjs';
+import { unlookedChecker } from './happenings.mjs';
 import { seconds, onGrid, frameAtOrBefore } from './time.mjs';
 import { createQuestionPlays } from './question-media.mjs';
 import { forgettable } from './newest.mjs';
 import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
+import { readSentLedger, readLiveManifest, formatClock as formatFilmClock } from './sent-films.mjs';
+import { readStoryPlanSummary } from './story-plan.mjs';
+import { readStoredProjectFormat } from './work-folders/project-format.mjs';
+import { nameKey } from './work-folders/version-file.mjs';
 import { day } from './local-time.mjs';
+
+// The role and the line agents gave the scenes of a film, in one query: { role, line }, each a Map of a scene to its
+// claims, and when the owner answered one by the event of the answer (times).
+export function sceneClaims(store, project) {
+  const out = { role: new Map(), line: new Map(), times: new Map() };
+  const rows = store.db.prepare("SELECT * FROM claims WHERE project = ? AND predicate IN ('scene.role', 'scene.line') AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project);
+  const answered = [...new Set(rows.map((c) => c.verdict_event).filter((v) => v !== null))];
+  if (answered.length) {
+    for (const v of store.db.prepare(`SELECT event, time FROM verdicts WHERE event IN (${answered.map(() => '?').join(',')})`).all(...answered)) out.times.set(v.event, v.time);
+  }
+  for (const c of rows) {
+    const scene = /^cut0:\/\/scene\/[^/]+\/([^/]+)$/.exec(c.subject)?.[1];
+    if (!scene) continue;
+    const map = c.predicate === 'scene.line' ? out.line : out.role;
+    map.set(scene, [...(map.get(scene) ?? []), c]);
+  }
+  return out;
+}
+// What stands as a scene's role or line (col): the owner's word, an agent's he accepted among them, the newest of them,
+// else what an agent proposed last. { text, cls, by, time }, text null where the owner took it away; null where nobody
+// said one. row: the scene's; claims: sceneClaims; may: which of the proposed ones count.
+export function saidOfScene(row, col, claims, may = () => true) {
+  const list = claims[col].get(row.id) ?? [];
+  let best = null;
+  if (row[`${col}_by`] === OWNER.actor && Number.isInteger(row[`${col}_event`])) best = { event: row[`${col}_event`], text: row[col] ?? null, cls: row[`${col}_class`] ?? 'D', by: OWNER.actor, time: row[`${col}_time`] };
+  for (const c of list) {
+    if (!['accepted', 'edited', 'picked'].includes(c.status) || !Number.isInteger(c.verdict_event)) continue;
+    const text = JSON.parse(c.owner_value ?? c.value);
+    if (typeof text === 'string' && (!best || c.verdict_event > best.event)) best = { event: c.verdict_event, text, cls: c.class, by: OWNER.actor, time: claims.times.get(c.verdict_event) ?? c.time };
+  }
+  if (best) return best;
+  for (const c of list) {
+    if (c.status !== 'proposed' || !may(c)) continue;
+    const text = JSON.parse(c.value);
+    if (typeof text === 'string' && (!best || c.event > best.event)) best = { event: c.event, text, cls: c.class, by: c.author, time: c.time };
+  }
+  return best;
+}
 
 const VERSIONS = 'versions:';
 const RUN = 'run:';
@@ -124,13 +167,27 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const branches = store.listBranches({ project });
   const branchStates = new Map(store.branchStateRows(project).map((r) => [r.branch, r]));
   const branchById = new Map(branches.map((b) => [b.id, b]));
-  const wholeFilms = reader.owner ? followed?.films?.(project) ?? null : null;
+  const wholeFilms = followed?.films?.(project) ?? null;
+  const liveManifest = readLiveManifest(store, project, { followed });
+  const sentLedger = readSentLedger(store, project, { root: liveManifest?.root ?? null, format: liveManifest?.format ?? null, reader });
+  const projectFormat = liveManifest?.format ?? readStoredProjectFormat(store, project);
+  const storyPlan = scene === null ? readStoryPlanSummary(store, project, { reader }) : null;
   const picks = store.listPrecedents({ project, status: 'standing', kind: 'pick' });
   const picksById = new Map(picks.map((p) => [p.id, p]));
   const notes = store.listPrecedents({ project, status: 'standing', kind: 'note' });
   const film = filmOf(readStore, project, { decisions, branches, precedents: picks });
   const storyChecks = checked ? createStoryChecks(store, readStore, project, { reader, film, branches }) : { forVersion: () => null };
   const keepsView = keepsOf(store).viewFor(project, reader);
+  const unlooked = unlookedChecker(store, project, reader);
+  const unlookedAssets = (list, refBranch) => {
+    const ids = (list?.length ? list : []).map((r) => (typeof r === 'object' && r ? (r.asset ?? null) : typeof r === 'string' ? (/^cut0:\/\/(?:range|asset)\/([^/?#]+)/.exec(r)?.[1] ?? null) : null)).filter(Boolean);
+    if (!ids.length && refBranch) {
+      const fshots = versionShotsOf(store).shownBy(refBranch.id)?.shots ?? [];
+      for (const s of fshots) if (s.asset) ids.push(s.asset);
+    }
+    const u = ids.length ? unlooked(ids) : null;
+    return u ? { shots: u.shots, of: u.of } : null;
+  };
   let top = film.root;
   if (scene !== null) {
     const s = store.sceneFor(project, scene);
@@ -147,27 +204,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const stepsOf = new Map();
   for (const s of store.listSteps({ project })) if (s.branch) stepsOf.set(s.branch, [...(stepsOf.get(s.branch) ?? []), s]);
   const onVersions = store.listPrecedents({ project, status: 'standing', kind: Object.keys(RULING_STATUS), branchesOnly: true });
-  // Live scene.role and scene.line claims for this project, read in one query for O(1) lookup per scene.
-  const roleClaims = new Map();
-  const lineClaims = new Map();
-  const verdictTimes = new Map();
-  const sceneClaimRows = store.db.prepare("SELECT * FROM claims WHERE project = ? AND predicate IN ('scene.role', 'scene.line') AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event").all(project);
-  if (sceneClaimRows.length) {
-    const vids = [...new Set(sceneClaimRows.map((c) => c.verdict_event).filter((v) => v !== null))];
-    if (vids.length) {
-      for (const v of store.db.prepare(`SELECT event, time FROM verdicts WHERE event IN (${vids.map(() => '?').join(',')})`).all(...vids)) {
-        verdictTimes.set(v.event, v.time);
-      }
-    }
-    for (const c of sceneClaimRows) {
-      const m = /^cut0:\/\/scene\/[^/]+\/([^/]+)$/.exec(c.subject);
-      if (!m) continue;
-      const map = c.predicate === 'scene.line' ? lineClaims : roleClaims;
-      const list = map.get(m[1]) ?? [];
-      list.push(c);
-      map.set(m[1], list);
-    }
-  }
+  const said = sceneClaims(store, project);
 
   // ---------- options ----------
 
@@ -235,7 +272,14 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
         duration_s: round6(exportVersion(readStore, ex).length.toNumber()),
         steps: [],
         preview: held ? null : previewOf({ project, recipe: 'range', of: { export: ex.id } }),
-        ...(checks ? { checks } : {}),
+        ...(checks && (checks.count > 0 || checks.measured_notes?.count > 0) ? {
+          checks: {
+            count: checks.count,
+            fails: checks.fails ?? checks.count,
+            findings: checks.findings,
+            ...(checks.measured_notes?.count > 0 ? { measured_notes: checks.measured_notes } : {}),
+          },
+        } : {}),
         reasons: o.reasons([], told),
       };
     }
@@ -314,7 +358,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     return {
       id: o.id, label: o.label, direction: refBranch?.direction ?? null, why, by, time,
       ...(refBranch ? { branch: refBranch.id, parent: refBranch.parent ?? null } : {}),
-      ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true } : {}),
+      ...(refBranch?.sequence ? { sequence: refBranch.sequence, current: refBranch.current === true && rawVerdict?.status !== 'reject' && !(liveManifest && o.branch?.state === 'superseded') } : {}),
       state: o.branch?.state ?? null,
       built_s: o.branch?.built_s ?? null,
       date: o.branch?.date ?? (savedTime ? day(savedTime) : null),
@@ -332,10 +376,18 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
       preview: fol?.preview ?? (held || !shownSide ? null : previewOf({ project, recipe: 'range', of: shownSide })),
       ...(fol ? { followed: fol.followed } : {}),
       ...(refBranch && wholeFilms ? { films: wholeFilms.films.get(refBranch.id) ?? [] } : {}),
-      ...(checks ? { checks } : {}),
+      ...(checks ? {
+        checks: {
+          count: checks.count,
+          fails: checks.fails ?? checks.count,
+          findings: checks.findings,
+          ...(checks.measured_notes?.count > 0 ? { measured_notes: checks.measured_notes } : {}),
+        },
+      } : {}),
       // What it breaks of what the owner keeps, or that it holds it (keeps.mjs); left out when nothing
       // he keeps reaches it.
       ...(kept ? { keeps: kept } : {}),
+      ...((u) => (u ? { unlooked: u } : {}))(held ? null : unlookedAssets(o.list, refBranch)),
       reasons: o.reasons(steps, told),
       ...(o.plays ?? {}),
     };
@@ -675,43 +727,14 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
     return { lane, by: byOf(lane), scene: w.scene ?? rp?.scene ?? null, thread: w.thread, since: t?.time ?? null };
   });
-  function sceneFieldOf(n, col, claimsMap) {
-    const r = n.row;
-    let ownerBest = null;
-    if (r[`${col}_by`] === OWNER.actor && Number.isInteger(r[`${col}_event`])) {
-      ownerBest = { event: r[`${col}_event`], text: r[col] ?? null, cls: r[`${col}_class`] ?? 'D', by: { owner: true }, time: r[`${col}_time`] };
-    }
-    const claims = claimsMap.get(n.id) ?? [];
-    for (const c of claims) {
-      if (['accepted', 'edited', 'picked'].includes(c.status) && Number.isInteger(c.verdict_event)) {
-        const text = c.owner_value !== null ? JSON.parse(c.owner_value) : JSON.parse(c.value);
-        if (typeof text === 'string' && (!ownerBest || c.verdict_event > ownerBest.event)) {
-          ownerBest = { event: c.verdict_event, text, cls: c.class, by: { owner: true }, time: verdictTimes.get(c.verdict_event) ?? c.time };
-        }
-      }
-    }
-    if (ownerBest) {
-      if (ownerBest.text === null) return null;
-      return reader.seen(project, ownerBest.cls)
-        ? { text: ownerBest.text, by: ownerBest.by, time: ownerBest.time }
-        : { ...PRIVATE, by: ownerBest.by, time: ownerBest.time };
-    }
-    let agentBest = null;
-    for (const c of claims) {
-      if (c.status !== 'proposed') continue;
-      if (!reader.owner && c.class === 'N') continue;
-      const text = JSON.parse(c.value);
-      if (typeof text === 'string' && (!agentBest || c.event > agentBest.event)) {
-        agentBest = { event: c.event, text, cls: c.class, by: byOf(c.author), time: c.time };
-      }
-    }
-    if (!agentBest) return null;
-    return reader.seen(project, agentBest.cls)
-      ? { text: agentBest.text, by: agentBest.by, time: agentBest.time }
-      : { ...PRIVATE, by: agentBest.by, time: agentBest.time };
+  function sceneFieldOf(n, col) {
+    const x = saidOfScene(n.row, col, said, (c) => !!reader.owner || c.class !== 'N');
+    if (!x || x.text === null) return null;
+    const by = x.by === OWNER.actor ? { owner: true } : byOf(x.by);
+    return reader.seen(project, x.cls) ? { text: x.text, by, time: x.time } : { ...PRIVATE, by, time: x.time };
   }
-  const roleOfScene = (n) => sceneFieldOf(n, 'role', roleClaims);
-  const lineOfScene = (n) => sceneFieldOf(n, 'line', lineClaims);
+  const roleOfScene = (n) => sceneFieldOf(n, 'role');
+  const lineOfScene = (n) => sceneFieldOf(n, 'line');
   let count = 0;
   function sceneOut(n, idx = 0, siblings = null) {
     count++;
@@ -787,6 +810,41 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     return last ? { version: last.id, by: 'newest', film: null } : null;
   }
   const tree = sceneOut(top);
+  // If a live film manifest (e.g. FILM.tsv) defines the current film's parts, frames, and durations,
+  // project those authoritative dimensions onto the whole-film story so agents and the board never
+  // see a stale superseded FCP duration (e.g. 410 s vs 13:24).
+  if (scene === null && liveManifest?.parts?.length) {
+    tree.duration_s = liveManifest.total_duration_s;
+    tree.frames = liveManifest.total_frames;
+    tree.fps = liveManifest.fps;
+    tree.rate = liveManifest.rate;
+    tree.clock = formatFilmClock(liveManifest.total_duration_s);
+    tree.manifest_parts = liveManifest.parts.map((p) => ({
+      name: p.name,
+      frames: p.frames,
+      starts: p.starts,
+      start_s: p.start_s,
+      duration_s: p.duration_s,
+      end_s: p.end_s,
+      ...(reader.owner && p.preview_rel ? { preview_rel: p.preview_rel } : {}),
+      ...(reader.owner && p.table_rel ? { table_rel: p.table_rel } : {}),
+    }));
+    for (const child of tree.children ?? []) {
+      const ck = nameKey(typeof child.name === 'string' ? child.name : '');
+      const hit = liveManifest.parts.find((p) => p.key === ck || (ck === 'outtakes' && p.key === 'credits') || (ck === 'credits' && p.key === 'outtakes'));
+      if (hit) {
+        child.manifest_name = hit.name;
+        child.frames = hit.frames;
+        child.starts = hit.starts;
+        child.film_in_s = hit.start_s;
+        child.film_out_s = hit.end_s;
+        child.duration_s = hit.duration_s;
+        if (child.plays && typeof child.plays === 'object') {
+          child.plays = { ...child.plays, kind: 'manifest', current_film: sentLedger.current ?? null };
+        }
+      }
+    }
+  }
   const whole = scene === null;
   const everyScene = (x) => [x, ...x.children.flatMap(everyScene)];
   const inTree = new Set(everyScene(tree).map((x) => x.id));
@@ -824,10 +882,12 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     .filter(({ pieces }) => whole || pieces.some((pc) => pc.live_replaced_by.some((id) => inTree.has(id))))
     .map(priorRouteOut);
   const result = {
-    project, ...(whole ? {} : { scene: top.id }), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
+    project, ...(whole ? {} : { scene: top.id }), ...(whole && storyPlan ? { story_plan: storyPlan } : {}), film: tree, threads: threads.filter(({ spans }) => whole || spans.some((sp) => inTree.has(sp.scene))).map(threadOut), proposals, earlier,
     prior_routes,
+    ...(whole && sentLedger.count ? { sent_films: sentLedger.films, current_film: sentLedger.current } : {}),
+    ...(whole && projectFormat?.delivery ? { delivery: projectFormat.delivery } : {}),
     working: working.filter((w) => whole || [...w.scenes].some((x) => inTree.has(x))).map(workOut), ...(whole ? { connected } : {}), ...(whole && called && Object.keys(called).length ? { called } : {}), ...(whole && names && Object.keys(names).length ? { names } : {}), unplaced: whole && reader.owner && followed ? [...rest, ...followed.unplaced(project)] : rest,
-    line: `${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
+    line: `${liveManifest ? `${liveManifest.part_count} parts (${formatFilmClock(liveManifest.total_duration_s)}, ${liveManifest.total_frames} frames${sentLedger.current ? `, current ${sentLedger.current}` : ''}); ` : ''}${count} scene${count === 1 ? '' : 's'} in film order and ${all.length} choice${all.length === 1 ? '' : 's'}; ${waiting} wait${waiting === 1 ? 's' : ''} for the owner's pick`
       + `${proposals.length ? `, and ${proposals.length} scene change${proposals.length === 1 ? '' : 's'} for an answer` : ''}.`,
   };
   if (cacheSlot && cacheKey) {

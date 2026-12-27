@@ -11,8 +11,11 @@ import { tmpDir, startTestDaemon, boardGet, ownerPost, tool, mint, waitFor } fro
 import { openStore, DAEMON, extractorActor } from '../src/store.mjs';
 import { createExtractor } from '../src/extract.mjs';
 import { createIngest, probeOf } from '../src/ingest.mjs';
-import { contentId, inspect } from '../src/media.mjs';
+import { contentId, inspect, setQos } from '../src/media.mjs';
 import { underHold, mutedBy } from '../src/holds.mjs';
+
+// Its tools run as those of a test daemon do (helpers.mjs startTestDaemon): behind everything else, a busy Mac gives them next to no time.
+setQos(null);
 
 const ff = (...args) => promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...args]);
 
@@ -61,12 +64,16 @@ test('speech remake cuts and silences padded held ranges, records muted/held, co
 
   const realEx = createExtractor({ binDir: path.join(dir, 'bin'), workDir: path.join(dir, 'work') });
   const seenPieces = [];
+  const snapOf = (pieces) => pieces.map((p) => ({ offset: p.offset, peak997: maxLevel(p.file, 997), peak440: maxLevel(p.file, 440) }));
   const stubExtractor = {
     ...realEx,
     async info() { return { ffmpeg: 'test', extract: 'cut0-extract test', os: 'macOS', speech_available: true }; },
+    async isolate(files) { for (const f of files) fs.copyFileSync(f.from, f.to); return files; },
+    // The words with what else may have been said, of the sound as it is and of the voice alone: nothing more is understood.
+    async guesses(pieces) { seenPieces.push(snapOf(pieces)); return pieces.map(() => []); },
+    async wordTimes() { return null; },
     async speech(pieces) {
-      const snap = pieces.map((p) => ({ offset: p.offset, peak997: maxLevel(p.file, 997), peak440: maxLevel(p.file, 440) }));
-      seenPieces.push(snap);
+      seenPieces.push(snapOf(pieces));
       const files = pieces.map((p) => {
         const buf = fs.readFileSync(p.file);
         const dataAt = buf.indexOf(Buffer.from('data'));
@@ -110,9 +117,10 @@ test('speech remake cuts and silences padded held ranges, records muted/held, co
     ingest.remake('speech', 'demo', id);
     ingest.start();
     await waitFor(() => store.jobSummary('demo').idle, { timeoutMs: 30000 });
-    assert.equal(seenPieces.length, 1);
+    assert.equal(seenPieces.length, 2, 'heard for its words, and once more for what else may have been said');
     assert.ok(seenPieces[0].length >= 2, 'split into pieces before and after padded hold');
-    for (const p of seenPieces[0]) {
+    assert.equal(seenPieces[1].length, 2 * seenPieces[0].length, 'the second time as it is and as the voice alone');
+    for (const p of seenPieces.flat()) {
       assert.ok(p.peak997 < 0.01, `speech piece at ${p.offset}s leaked held 997 Hz: ${p.peak997}`);
       assert.ok(p.peak440 > 0.2, `speech piece at ${p.offset}s kept unheld 440 Hz: ${p.peak440}`);
     }

@@ -30,8 +30,6 @@ import { pieceKey } from './extras.mjs';
 
 // How many stretches a read for an agent lists; the counts say how many there are.
 export const MAX_STRETCHES = 200;
-// The kinds of thing a comparison finds that are warnings on the version, in the order said.
-export const WARNED = ['changed_not_said', 'said_not_changed', 'piece_missing', 'promised_not_seen'];
 
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -131,6 +129,13 @@ export async function runCompare(store, project, { ask, oldMovie, newMovie, name
   if (signal?.aborted) return null;
   const { project: _p, states: _s, stored, ...answer } = report;
   return { status: 'done', ...answer, picture_only, ran: !stored, took_ms: Date.now() - began };
+}
+
+// An answer where the two lists say themselves that the sound differs: a stretch that changed in nothing else is as said.
+export function soundSaid(r) {
+  const only = (p) => p.verdict === 'changed_not_said' && !p.length_changed && p.stretches?.length && p.stretches.every((s) => s.by.every((b) => b === 'sound'));
+  const pairs = (r.pairs ?? []).map((p) => (only(p) ? { ...p, verdict: 'as_said' } : p));
+  return { ...r, pairs, changed_not_said: pairs.filter((p) => p.verdict === 'changed_not_said').length };
 }
 
 // The stretches an answer flags, by number and seconds alone: what an agent may read of it.

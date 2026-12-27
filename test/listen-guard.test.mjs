@@ -84,7 +84,7 @@ test('the guard ends the browser at its own limit, whatever the page does', asyn
   parent.kill('SIGKILL');
 });
 
-test('profile folders left by a crash are swept once their Chrome is gone, newer and running ones kept', () => {
+test('profile folders left by a crash are swept once their Chrome is gone, newer and running ones kept', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-sweep-'));
   const old = path.join(root, 'cut0-listen-chrome-old');
   const fresh = path.join(root, 'cut0-listen-chrome-new');
@@ -96,7 +96,7 @@ test('profile folders left by a crash are swept once their Chrome is gone, newer
   fs.symlinkSync('host-999999', path.join(old, 'SingletonLock'));
   const t = new Date(Date.now() - 2 * 60000);
   for (const p of [old, live, other]) fs.utimesSync(p, t, t);
-  assert.equal(sweepProfiles(root), 1);
+  assert.equal(await sweepProfiles(root), 1);
   assert.deepEqual(fs.readdirSync(root).sort(), ['cut0-listen-chrome-live', 'cut0-listen-chrome-new', 'something-else']);
   fs.rmSync(root, { recursive: true, force: true });
 });

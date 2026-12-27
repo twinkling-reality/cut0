@@ -6,15 +6,19 @@ import { round6 } from '../../records.mjs';
 import {
   embedMediaKeyframes, upsertVisualEmbeddings, letGoOfPictures, defaultSiglipModelsDir, siglipAvailable, SIGLIP2_MODEL,
 } from '../../visual-search.mjs';
-import { HELD, NO_PICTURE_MODEL } from '../common.mjs';
+import { HELD, NO_PICTURE_MODEL, missed } from '../common.mjs';
 
 // Frames are looked at in lots, and each lot is kept before the next: a long clip is stopped without losing
 // what was done, goes on where it was, and between two lots makes room for what goes before it. A lot is what
 // takes about LOT_S at the pace of the last one, so it stays short when the Mac is busy.
 const LOT_S = 30;
 const FIRST_LOT = 8;
+// While other clips wait for their first look, a new clip has the frame in its middle looked at, and the rest when
+// all have had theirs: on a busy Mac a frame takes ten seconds, and a film of hundreds of clips could else be
+// searched by picture for its first days alone.
+const middleFirst = (list) => { const at = Math.floor(list.length / 2); return [list[at], ...list.slice(0, at), ...list.slice(at + 1)]; };
 const lotOf = (pace) => (pace ? Math.max(4, Math.min(32, Math.floor(LOT_S / pace / 4) * 4)) : FIRST_LOT);
-const STEPPED_BACK = { late: 'stepped back: the Mac was too busy to get on', memory: 'stepped back until the Mac has more memory free', first: 'stepped back for newer work' };
+const STEPPED_BACK = { late: 'stepped back: the Mac was too busy to get on', memory: 'stepped back until the Mac has more memory free', first: 'stepped back for newer work', turn: 'some of its pictures can be searched, the rest when each new clip has had its turn' };
 const milli = (t) => Math.round(Number(t) * 1000);
 
 // stepBack(job): why a job should make room now, or null (ingest/scheduler.mjs).
@@ -61,19 +65,22 @@ export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutM
     const there = new Set(store.db.prepare(
       'SELECT t FROM visual_embeddings WHERE project = ? AND asset = ? AND model = ?',
     ).all(job.project, asset.id, SIGLIP2_MODEL).map((r) => milli(r.t)));
-    const wanted = timestamps && !force ? timestamps.filter((t) => !there.has(milli(t))) : timestamps;
+    let wanted = timestamps && !force ? timestamps.filter((t) => !there.has(milli(t))) : timestamps;
     if (!force && there.size && !wanted?.length) return { status: 'skipped', note: `already embedded (${there.size} keyframes)` };
 
     const total = wanted?.length ?? 1;
+    const brief = !force && !there.size && total > 1 && store.firstTurnWaits(job);
+    if (brief) wanted = middleFirst(wanted);
     const report = progress(job);
     let written = 0;
+    let failed = 0;
     let ms = 0;
     let model = SIGLIP2_MODEL;
     for (let at = 0, pace = null; at < total;) {
       const why = at ? await stepBack(job) : null;
       if (why === 'memory') await letGoOfPictures();
       if (why) return { steppedBack: STEPPED_BACK[why] };
-      const lot = wanted?.slice(at, at + lotOf(pace)) ?? null;
+      const lot = wanted?.slice(at, at + (brief && !at ? 1 : lotOf(pace))).sort((a, b) => a - b) ?? null;
       let out;
       try {
         out = await embedMediaKeyframes(file, {
@@ -92,6 +99,7 @@ export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutM
       const many = lot?.length ?? 1;
       pace = (Number(out.ms) || 0) / 1000 / many;
       at += many;
+      failed += Math.max(0, many - (out.frames ?? []).length);
       // As it is held now: a hold may have come while these frames were looked at.
       const held = store.heldOf(asset.id);
       if (held === true || store.holdOf(asset.id, src) === true) return HELD;
@@ -104,7 +112,8 @@ export function createEmbedHandlers(ctx, { stepBack = async () => null, timeoutM
       ms += Number(out.ms) || 0;
       report(at / total, undefined, { done: at, total });
     }
-    return { note: `embedded ${written} keyframes with ${model} (${round6(ms)} ms)`, data: { frames: written, ms } };
+    if (failed === total && !there.size) throw new Error('no frame of this movie could be decoded for the search by picture');
+    return { note: `embedded ${written} keyframes with ${model} (${round6(ms)} ms)${missed({ failed })}`, data: { frames: written, ms } };
   }
 
   return { visualEmbed };

@@ -498,8 +498,6 @@ export class Timeline {
     const ends = [...(n ? [this.end(x.ids[x.mi[n - 1]])] : []), ...[...x.loose].map((id) => this.end(id))];
     return ends.length ? ends.reduce((p, q) => (q.cmp(p) > 0 ? q : p)) : null;
   }
-  // the connected items of a lane, in the order they start, then the loose ones
-  inLane(n) { const x = peek(this.lanes, n); return x ? [...x.ids, ...x.loose] : []; }
   // The connected items in a lane over a stretch of time (to null: to the end), other than those
   // named, in the order they start: a connected storyline holds its lane over all its clips. One
   // that shares less than a frame with the stretch only touches it.

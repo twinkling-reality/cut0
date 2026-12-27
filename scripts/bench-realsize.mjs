@@ -623,7 +623,7 @@ async function runCoreBench(workDir, { quick, port, wantStartup, wantReads, want
   const baseOpts = {
     port, dataDir: seeded.dataDir, keyDir: seeded.keyDir, binDir,
     quiet: true, pollMs: 100, loadLimit: Infinity,
-    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false,
+    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false, readerMs: null,
   };
 
   // Init start: full verify + seed concepts + attach check & rejected-branch standing no + mint tokens -> clean stop writes checkpoint.json.
@@ -1205,7 +1205,7 @@ async function runFcpBench(workDir, { quick, port }) {
   const d = await startDaemon({
     port, dataDir, keyDir, binDir, footage: [footageDir],
     quiet: true, pollMs: 100, loadLimit: Infinity,
-    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false,
+    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false, readerMs: null,
   });
   const httpAgent = new http.Agent({ keepAlive: true });
   try {
@@ -1509,7 +1509,7 @@ async function runUnattendedBench(workDir, { port }) {
   const mkDaemonOpts = (ka) => ({
     port, dataDir, keyDir, binDir, footage: [footageDir],
     quiet: true, pollMs: 100, loadLimit: Infinity,
-    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false,
+    fcpWatch: false, fcpBases: false, claudeCode: false, backup: false, readerMs: null,
     agent: { command: [...wrapper, scriptsDir], limits: { ask: 30, plan: 30, agent: 30 } },
     keepAwake: { spawnFn: ka.spawnFn, exists: () => true },
     batches: {

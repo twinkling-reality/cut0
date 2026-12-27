@@ -156,10 +156,10 @@ test('the small panel: the field lowest, one exchange at a time, who gets it, Re
   const p5 = story.film.children.find((c) => c.id === 'p5');
   p5.choices[0].options.forEach((o, k) => { o.branch = `b50${k + 1}`; });
   const asks = madeAsks();
-  // One run of cut0's own agent, answered, on the valley, through Fireworks.
-  const runs = [{ run: 'run-3', mode: 'ask', project: 'film', scene: 'p3', branch: null, request: 'Does the valley need its second scene?', status: 'done', state: 'done', reply_line: 'No: the rain carries over without it.', model: 'accounts/fireworks/models/kimi-k3', served: 'Fireworks, Kimi K3', time: new Date(Date.now() - 3 * 60000).toISOString(), ended: new Date(Date.now() - 2 * 60000).toISOString() }];
+  // One run of cut0's own agent, answered, on the valley.
+  const runs = [{ run: 'run-3', mode: 'ask', project: 'film', scene: 'p3', branch: null, request: 'Does the valley need its second scene?', status: 'done', state: 'done', reply_line: 'No: the rain carries over without it.', model: 'claude-sonnet-4-5', served: 'Anthropic, model claude-sonnet-4-5', time: new Date(Date.now() - 3 * 60000).toISOString(), ended: new Date(Date.now() - 2 * 60000).toISOString() }];
   const answers = { ...agentsAnswers(), '/api/board/asks': (q) => ({ project: q.get('project'), asks: asks.filter((a) => !q.get('scene') || a.scene === q.get('scene')) }), '/api/board/runs': { runs } };
-  const d = await serveReal(story, { answers, settings: { 'run.route': 'fireworks' }, refuse: (ops) => (ops.some((o) => o.op === 'ask_agent' && /refuse/.test(o.text)) ? { status: 422, line: 'text: asks about a part that plays nothing are refused here (made up).' } : null) });
+  const d = await serveReal(story, { answers, refuse: (ops) => (ops.some((o) => o.op === 'ask_agent' && /refuse/.test(o.text)) ? { status: 422, line: 'text: asks about a part that plays nothing are refused here (made up).' } : null) });
   const d7 = await serveReal(realFilm({ six: true }), { answers: { ...twoAgents(), '/api/board/asks': { project: 'film', asks: [] } } });
   const d0 = await serveReal(realFilm({ six: true }), { answers: noAgents });
   const chrome = await launchChrome();
@@ -259,7 +259,7 @@ test('the small panel: the field lowest, one exchange at a time, who gets it, Re
       // Tab: cut0's own agent, its route and model at the field's right end; Return starts one run.
       await p.key('T', 200);
       s = await p.ev(PROBE);
-      assert.deepEqual([s.placeholder, s.model], ["Ask cut0's own agent", 'Fireworks, Kimi K3'], `${size}: Tab gives it to cut0's own agent, its route and model from its last run`);
+      assert.deepEqual([s.placeholder, s.model], ["Ask cut0's own agent", 'Sonnet 4.5'], `${size}: Tab gives it to cut0's own agent, its model from its last run`);
       if (shots) await p.shot(`${sz}-4-own-agent`);
       const acts1 = d.acts.length;
       await p.type('Is the harbour too long?');
@@ -277,7 +277,7 @@ test('the small panel: the field lowest, one exchange at a time, who gets it, Re
       s = await openAsk();
       placed(s, 'part 3');
       assert.deepEqual([s.mine, s.answer], ['Does the valley need its second scene?', 'No: the rain carries over without it.'], `${size}: the run's answer, newest`);
-      assert.match(s.by, /^cut0's own agent, Fireworks, Kimi K3, (\d+ min ago|just now)$/, `${size}: who, the route and model, when`);
+      assert.match(s.by, /^cut0's own agent, Sonnet 4\.5, (\d+ min ago|just now)$/, `${size}: who, the model, when`);
       if (shots) await p.shot(`${sz}-5-own-answer`);
       await closeAsk();
       // Part 4's long answer: whole, wrapping; the top never above the words.

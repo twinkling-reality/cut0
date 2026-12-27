@@ -15,7 +15,45 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CHROME = process.env.CUT0_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+function findTestChrome() {
+  if (process.env.CUT0_CHROME) return process.env.CUT0_CHROME;
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH
+    || path.join(os.homedir(), process.platform === 'darwin' ? 'Library/Caches/ms-playwright' : '.cache/ms-playwright');
+  const revOf = (name) => Number(name.split('-').pop()) || 0;
+  const scan = (prefix, rels) => {
+    let entries;
+    try { entries = fs.readdirSync(cache); } catch { return null; }
+    const dirs = entries.filter((e) => e.startsWith(prefix)).sort((a, b) => revOf(b) - revOf(a));
+    for (const d of dirs) {
+      for (const rel of rels) {
+        const p = path.join(cache, d, rel);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+    return null;
+  };
+  return scan('chromium_headless_shell-', [
+    'chrome-headless-shell-mac-arm64/chrome-headless-shell',
+    'chrome-headless-shell-mac-x64/chrome-headless-shell',
+    'chrome-headless-shell-mac/chrome-headless-shell',
+    'chrome-headless-shell-linux64/chrome-headless-shell',
+    'chrome-linux/headless_shell',
+  ])
+    ?? scan('chromium-', [
+      'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+      'chrome-linux/chrome',
+    ])
+    ?? [
+      '/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ].find((p) => fs.existsSync(p))
+    ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+}
+
+export const CHROME = findTestChrome();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Features that make requests of their own, off by name.
@@ -43,7 +81,7 @@ export function chromeFlags(proxyPort) {
     // listener, and no name but localhost resolves.
     `--proxy-server=http://127.0.0.1:${proxyPort}`,
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE ::1',
-    '--disable-quic', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--disable-quic', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     // Nothing of Chrome's own: first run, default browser, sync and sign-in, component and
     // variations updates, background services, pings, domain reliability, crash reports.
     '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', '--disable-default-apps',
@@ -67,7 +105,8 @@ async function recordingProxy() {
       const [method = '', target = ''] = head.split('\r\n')[0].split(' ');
       let host = target;
       try { if (method !== 'CONNECT') host = new URL(target).host; } catch { /* kept as sent */ }
-      attempts.push({ method, host });
+      // What asks a proxy names a host. A path alone is a page of another test that still calls its closed cut0, whose port this one was given.
+      if (method === 'CONNECT' || !target.startsWith('/')) attempts.push({ method, host });
       sock.destroy();
     });
   });

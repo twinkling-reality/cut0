@@ -1,6 +1,6 @@
 // Play film in the top line never gives way (src/board/frame.js frameLine, chapters.js, board.css): when the line runs
 // out of room the film's length goes first, then the film's name is cut with its three dots, and Play film stays whole
-// in the line. In headless Chrome at 1024, 1100 and 1280 wide, with a made-up name of 12 letters and one of 31, on the Film
+// in the line. In headless Chrome at 1024, 1100 and 1280 wide, with a made-up name of 12 letters and a long one, on the Film
 // page and on Breakdown, where the line has no Play film and is as it was. Skipped with a reason when Chrome is not
 // installed, or with CUT0_TEST_CHROME=0.
 import { test } from 'node:test';
@@ -14,13 +14,13 @@ import { cardsFilm, painted } from './film-cards-made.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 
 const SHORT = 'Harbour days';
-const LONG = 'Imported from the earlier board';
+const LONG = 'Imported from the earlier board, with everything the summer left in it';
 // Where each thing of the top line stands, and whether it is seen in the line (its top inside the line's 22 px, give
 // or take the 3 px a button reaches past it).
 const LINE = (scope) => `const at = (e) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
   const line = document.querySelector('${scope} .frame-line'); const L = at(line);
   const seen = (e) => { const b = at(e); return !!b && b.top >= L.top - 4 && b.bottom <= L.bottom + 4; };
-  const name = line.querySelector('.film-name > span') ?? line.querySelector('.frame-title'); const count = line.querySelector('.frame-count, .bd-count'); const play = line.querySelector('.play-button'); const views = line.querySelector('.frame-views');
+  const name = line.querySelector('.film-name > span') ?? line.querySelector('.frame-title'); const count = line.querySelector('.frame-count, .pg-count'); const play = line.querySelector('.play-button'); const views = line.querySelector('.frame-views');
   return { text: name.textContent, whole: name.scrollWidth <= name.clientWidth + 1, dots: getComputedStyle(name).textOverflow, name: at(name), count: count && seen(count), play: play && { seen: seen(play), ...at(play) }, views: at(views) };`;
 
 test('Play film stays in the top line; the length and then the name give way', { skip, timeout: 240000 }, async (t) => {
@@ -47,11 +47,11 @@ test('Play film stays in the top line; the length and then the name give way', {
               if (!s.whole) assert.equal(s.dots, 'ellipsis', 'a name cut ends in its dots');
               t.diagnostic(`${w} ${title.length}: name ${s.whole ? 'whole' : 'cut'} ${Math.round(s.name.left)} to ${Math.round(s.name.right)}, length ${s.count ? 'shown' : 'gone'}, Play film ${Math.round(s.play.left)} to ${Math.round(s.play.right)} top ${Math.round(s.play.top)}, views from ${Math.round(s.views.left)}`);
               // Another view's line has no Play film and is as it was.
-              await p.ev("[...document.querySelectorAll('.frame-view')].find((v) => v.dataset.label === 'Breakdown' || v.textContent.trim() === 'Breakdown').click();");
-              await p.wait("return !!document.querySelector('body > .breakdown .frame-line .frame-title')");
+              await p.ev("[...document.querySelectorAll('.frame-view')].find((v) => v.dataset.view === 'footage').click();");
+              await p.wait("return !!document.querySelector('body > .page .frame-line .frame-title')");
               await pause(300);
-              const b = await p.ev(LINE('body > .breakdown'));
-              assert.equal(b.play, null, 'no Play film on Breakdown');
+              const b = await p.ev(LINE('body > .page'));
+              assert.equal(b.play, null, 'no Play film on Footage');
               assert.equal(b.text, title);
               assert.ok(b.name.right <= b.views.left, 'the name ends before the row of views');
               if (title === SHORT) assert.equal(b.whole, true);

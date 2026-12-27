@@ -13,8 +13,8 @@ import { NEEDS, needSaid } from '../needs.mjs';
 
 const LIMIT_AT = { 'job-memory': 'job_memory_gb', 'job-time': 'job_minutes' };
 // Whether a step that was stopped at a limit may go further by the limits that hold now. The Mac that ran
-// short is looked at when the step starts again: it waits until there is memory.
-export const raisedBy = (limits) => (why, saw) => why === 'mac-memory' || (Number.isFinite(saw?.limit) && limits?.()[LIMIT_AT[why]] > saw.limit);
+// short is looked at when the step starts again: it waits until there is memory. Whether it decodes shows then.
+export const raisedBy = (limits) => (why, saw) => why === 'mac-memory' || why === 'mac-pictures' || (Number.isFinite(saw?.limit) && limits?.()[LIMIT_AT[why]] > saw.limit);
 
 export function createNeeds({ options, deps = {}, extractor = null, run = runDoctor, ttlMs = 15000, now = Date.now, log = () => {}, limits = null }) {
   let kept = null;

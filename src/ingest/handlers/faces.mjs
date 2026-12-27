@@ -5,7 +5,7 @@ import { checkInput } from '../../media.mjs';
 import { overlaps } from '../../holds.mjs';
 import { extractorActor } from '../../store.mjs';
 import { round6 } from '../../records.mjs';
-import { HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE } from '../common.mjs';
+import { HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE, missed } from '../common.mjs';
 
 // The finer face reader's files, as the owner puts them in the data folder (cut0 doctor says which).
 export const finerFacesDir = (dataDir) => path.join(dataDir, 'models', 'auraface-v1');
@@ -46,7 +46,7 @@ export function createFaceHandlers(ctx) {
       value: { frames: kept, count, dims: out.dims ?? 128, local_only: true },
       text: count > 0 ? `${count} unnamed faces` : '',
     }]);
-    return { note: `${count} unnamed face detections across ${kept.length} frames` };
+    return { note: `${count} unnamed face detections across ${kept.length} frames${missed(out)}` };
   }
 
   // Opt-in local 512-d AuraFace/ArcFace face re-ID via onnxruntime CoreML EP (strictly local,

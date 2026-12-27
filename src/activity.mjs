@@ -378,7 +378,7 @@ function levelOf(sizes, need) {
 }
 
 export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes = TOTAL_BYTES, clock = () => performance.now() } = {}) {
-  // Keys cut0 keeps secret (the Fireworks key of runs): blanked in every row kept. A key holds only
+  // Keys cut0 keeps secret: blanked in every row kept. A key holds only
   // letters, digits and _ . -, so it is the same in JSON text as in the value. Every statement of
   // the log blanks them in each text it is given, so no column, now or added later, keeps one. cut0's
   // own keys are blanked by their shape (own-keys.mjs).
@@ -1042,7 +1042,6 @@ export function createActivity(base, store, { maxBytes = LANE_BYTES, totalBytes 
     },
 
     flush: flushPending,
-    pendingPushedSnapshot: () => pendingPushed,
     get(id) { flushed(); return callOut(db.prepare('SELECT * FROM calls WHERE id = ?').get(id), { records: RECORDS_MAX }); },
     // Calls after a call id, oldest first, as the calls list shows each one: where a reader of new rows goes on.
     after(id, limit = 100) { flushed(); return afterQ.all(id, limit).map((r) => callOut(r)); },

@@ -6,23 +6,21 @@ import { onlyTakes } from '../addresses.mjs';
 import { onlyFor, parseSince } from './among.mjs';
 import { LAUGHS_TAKE } from './laughs.mjs';
 import { ANGLES_TAKE, RETAKES_TAKE, TAKES_TAKE } from './together.mjs';
-import { ASSET_ID, round6, rangeUri } from '../records.mjs';
+import { ASSET_ID, round6 } from '../records.mjs';
 import { underHold, mutedBy } from '../holds.mjs';
 import { scopeOf } from '../scene-work.mjs';
-import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { visualEmbeddingStats } from '../visual-search.mjs';
 import {
-  OWNER_READER, DERIVED_ANALYZER_VERSION, DEFAULT_LIMIT, MAX_LIMIT,
-  round2, round3, canSeeSpeech, canSeeClass, safeJson, loadRunsIndex, analyzerMetaOfRun,
+  OWNER_READER, DEFAULT_LIMIT, MAX_LIMIT,
+  round2, round3, canSeeClass, safeJson, loadRunsIndex, analyzerMetaOfRun,
 } from './common.mjs';
 import {
   deriveVisionLabelFacts, deriveCameraMotionFacts, deriveVisualQualityFacts,
-  deriveShotChangeFacts, deriveShotFramingFacts, deriveVlmShotFacts,
+  deriveShotChangeFacts,
 } from './derived-vision.mjs';
 import {
   deriveMotionFacts, deriveLoudnessFacts, deriveSpeechSilenceFacts, deriveSoundEventFacts,
 } from './derived-audio.mjs';
-import { projectClipProfiles } from './profile-cache.mjs';
 import { readerKey } from '../reader-key.mjs';
 import { forgettable } from '../newest.mjs';
 
@@ -467,6 +465,9 @@ export function parseFootageQuery(q) {
     asset,
     q: q.get('q') ? String(q.get('q')).trim().slice(0, 400) : null,
     people: parsePeopleOpt(q),
+    people_has: parseListOpt(q, 'people_has'),
+    unused: parseBoolOpt(q.get('unused'), 'unused'),
+    dedupe_near: parseBoolOpt(q.get('dedupe_near'), 'dedupe_near'),
     faces: parseBoolOpt(q.get('faces'), 'faces'),
     time_of_day: parseTimeOfDay(q),
     person: q.get('person') ? String(q.get('person')).trim() : null,

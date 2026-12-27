@@ -21,11 +21,10 @@
 // audio). The stand-in answers them only once
 // `morning` turns them on; until then it answers 404, as an older daemon does.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import http from 'node:http';
-import { ROOT } from './helpers.mjs';
+import { ROOT, tmpDir } from './helpers.mjs';
 import { emptyRead } from './stand-in-empty.mjs';
 import { breakdownPart, mediaPart } from './stand-in-reads.mjs';
 
@@ -79,7 +78,7 @@ export function madeClips({ seed = 9 } = {}) {
     clips.push({
       id, type: 'video', duration, width, height, rate: 30, status: 'ready', url: null, poster: `/media/asset/${id}/poster?sig=made-up`,
       file: id, name: file, label: file, label_source: 'filename', label_parts: {}, file_name: file,
-      day: '2025-06-14', device: 'Apple iPhone 15 Pro', place: null, held: 'open', uses: film ? 1 : 0, sequences: [], library: false, has: ['meta.camera', 'vision.frames'], film, folder: null, tags: [], seen: [],
+      day: '2025-06-14', device: 'Apple iPhone 15 Pro', place: null, held: 'open', uses: film ? 1 : 0, sequences: [], library: false, has: ['meta.camera', 'vision.frames', ...(i % 3 ? [] : ['speech.text'])], film, folder: null, tags: [], seen: [],
     });
   }
   const see = (c, label, a, b) => { if (!c.seen.some((s) => s.label === label)) c.seen.push({ label, category: 'object', score: 0.7, max_score: 0.9, frames: Math.round(b - a), ranges: [[a, b]] }); };
@@ -358,24 +357,23 @@ function madePictures(dir) {
 // The shape a clip's pictures come in, by its name here.
 export const shapeName = (c) => (c.height > c.width ? 'up' : c.width === c.height ? 'square' : c.width / c.height > 2 ? 'long' : 'wide');
 
-// The test page: the board's sheet, then the Breakdown (or, with #library, the Library) opened on
+// The test page: the board's sheet, then Footage opened on the people (or, with #clips, on the clips) of
 // the made-up daemon, as the board opens it, with the board's row of views on the top line.
 // `window.made` counts closes.
 const PAGE = `<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>cut0</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cut0</title>
 <link rel="stylesheet" href="/board.css">
 <main id="board" class="canvas"></main>
 <script type="module">
 import { createApi } from '/api.js';
-import { openBreakdown, breakdownOpen } from '/breakdown.js';
-import { openLibrary } from '/library.js';
+import { openFootage, footageOpen } from '/footage.js';
 import { setViews } from '/frame.js';
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
+setViews(['Story', 'Film', 'Footage', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), () => {});
 const api = createApi();
-window.made = { closed: 0, breakdownOpen };
-const deps = { api, project: '${PROJECT}', title: '${TITLE}', closed: () => { window.made.closed++; } };
-if (location.hash === '#library') openLibrary(deps); else openBreakdown(deps);
-window.made.open = () => openBreakdown(deps);
+window.made = { closed: 0, footageOpen };
+const deps = { api, project: '${PROJECT}', title: '${TITLE}', open: location.hash === '#clips' ? 'clips' : 'people', film: () => null, closed: () => { window.made.closed++; } };
+openFootage(deps);
+window.made.open = () => openFootage(deps);
 </script>
 </html>`;
 
@@ -423,7 +421,7 @@ export async function serveBreakdown(presence, clipList = madeClips()) {
   const stillAsks = [];
   const stillPosts = [];
   const reads = [];
-  const media = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-breakdown-stills-'));
+  const media = tmpDir('breakdown-stills');
   madePictures(media);
   const board = path.join(ROOT, 'src', 'board');
   const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
@@ -472,6 +470,7 @@ export async function serveBreakdown(presence, clipList = madeClips()) {
       }));
     }
     if (at === '/api/board/presence') return failing ? json({ error: 'made up', line: 'cut0 could not read it.' }, 500) : json(p);
+    if (at === '/api/board/story/happenings') return json({ project: PROJECT, happenings: [], looked: 0, total: 0, looking: 0 });
     if (at === '/api/board/media') {
       if (failingClips) return json({ error: 'made up', line: 'cut0 could not read it.' }, 500);
       const limit = Math.min(1000, Number(q.get('limit') ?? 200));
@@ -483,8 +482,9 @@ export async function serveBreakdown(presence, clipList = madeClips()) {
       if (q.get('kind') === 'audio') { const audio = newer.songs?.audio ?? []; return json({ project: PROJECT, sources: 'files', total: clips.length + audio.length, matching: audio.length, offset, limit, filters: { kind: ['audio'] }, facets: {}, assets: audio.slice(offset, offset + limit) }); }
       return json({ project: PROJECT, sources: 'files', total: clips.length, matching: clips.length, offset, limit, filters: { kind: ['video'] }, facets: {}, assets: clips.slice(offset, offset + limit) });
     }
-    // The Library's other reads, for comparing its boxes.
+    // The clips' other reads.
     if (at === '/api/board/search') return json({ project: PROJECT, assets: 0, moments: 0, groups: [] });
+    if (at === '/api/board/footage') return json({ project: PROJECT, asked: {}, matches: [] });
     const rec = /^\/api\/board\/asset\/(a[0-9a-f]{16})\/record$/.exec(at);
     if (rec && byId.has(rec[1])) { const { c } = byId.get(rec[1]); return json({ project: PROJECT, file: c.id, name: c.name, label: c.label, label_source: c.label_source, file_name: c.file_name, film: c.film, observations: [] }); }
     if (at === '/api/board/stills') {

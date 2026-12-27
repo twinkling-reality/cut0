@@ -45,10 +45,10 @@ const nodes = (n) => [n, ...(n.children ?? []).flatMap(nodes)];
 const optionsOf = (s) => nodes(s.film).flatMap((n) => n.choices ?? []).flatMap((c) => c.options ?? []);
 const optionOf = async (branch) => optionsOf(await story()).find((o) => o.branch === branch);
 const events = () => d.store.db.prepare('SELECT count(*) AS n FROM events').get().n;
-// The same without what the daemon itself adds in the background (the camera tags and the prints of the
-// pictures of clips it has not read yet, and how a version stands against the owner's rules), which lands
-// whenever it does.
-const written = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE actor NOT IN ('cut0.meta', 'cut0.prints') AND kind <> 'version_result'").get().n;
+// The same without what the daemon itself adds in the background (the camera tags, the prints of the pictures, the
+// ends of the shots and what was put on them, of clips it has not read yet, and how a version stands against the
+// owner's rules), which lands whenever it does.
+const written = () => d.store.db.prepare("SELECT count(*) AS n FROM events WHERE actor NOT IN ('cut0.meta', 'cut0.prints', 'cut0.shots', 'cut0.marks') AND kind <> 'version_result'").get().n;
 const branches = () => d.store.listBranches({ project: 'film' });
 const versionOf = async (file) => (await folders()).versions.find((v) => v.file === file);
 const save = (rel, doc) => {
@@ -547,6 +547,28 @@ test('a movie a browser cannot play is made into one on this Mac, and a movie th
   await look();
   assert.equal((await versionOf(path.join('sheets', 'ending-v5.json'))).preview, null);
   assert.equal((await versionOf(path.join('sheets', 'ending-v6.json'))).preview, null);
+});
+
+test('versions that play one movie share one copy of it, and a copy nothing plays any more goes', async () => {
+  const dir = path.join(dataDir, 'work-folders', 'previews');
+  const before = new Set(fs.readdirSync(dir));
+  const mine = () => fs.readdirSync(dir).filter((f) => !before.has(f));
+  const movie = path.join(work, 'out', 'credits-now.mov');
+  fs.copyFileSync(media['hlg.mov'], movie);
+  asOld(movie, 3);
+  for (const n of [1, 2, 3]) save(`sheets/credits-v${n}.json`, { part: 'Credits', version: `v${n}`, preview: 'out/credits-now.mov', shots: [{ media: 'clip30.mp4', in: 0, out: 1 }] });
+  await look();
+  const each = async () => { for (const n of [1, 2, 3]) { const v = await versionOf(path.join('sheets', `credits-v${n}.json`)); assert.equal(v.preview.status, 'ready'); assert.equal((await signed(v.preview.url)).status, 200); } };
+  await each();
+  assert.equal(mine().length, 1, 'three versions, one copy');
+  const first = mine()[0];
+  // The movie is saved again: its copy is a new one, and the one of before and what a stop left behind are gone.
+  fs.writeFileSync(path.join(dir, `${first}.part-1-00000000.mp4`), 'half');
+  asOld(movie, 2);
+  await look();
+  await each();
+  assert.equal(mine().length, 1);
+  assert.notEqual(mine()[0], first);
 });
 
 test('the picture of a version comes out of its own movie, whatever cut0 has of its clips', async () => {
@@ -1488,8 +1510,7 @@ test('the edit table a version file names is checked with no call: what the chec
   assert.deepEqual(all.problems.filter((p) => p.version === h4.id).map((p) => [p.warning, p.check, p.reason]), [[true, 'edit table', missing]]);
   assert.equal(all.versions.find((x) => x.file === path.join('more', 'harbour-h5.json')).edit_table.status, 'missing');
 
-  // Its table arrives: two rows overlap, one runs past the end of its clip (cut0 knows the clip
-  // is 20 seconds long), a spoken line has no fade, and one line is of no kind the reader knows.
+  // With zero standing checks, speech_fade is a measured note (not a warning), while structural faults still report.
   save('more/tables/harbour-h4.tsv', tsv([
     ['pic', 'P1', 'a222000000000001', '', 1, 3, 0, 50, 0, '', '', 100, 'cut', 'video'],
     ['pic', 'P2', '', '/Volumes/Work/footage/pier.mov', 0, 2, 40, 90, 0, '', '', 100, 'cut', 'video'],
@@ -1497,6 +1518,23 @@ test('the edit table a version file names is checked with no call: what the chec
     ['snd', 'S1', '', 'sound/voice.wav', 0, 2, 0, 50, 1, 0, 0, 100, 'cut', 'dialogue'],
     ['wobble', 'X1', '', '', '', '', '', '', '', '', '', '', '', ''],
   ]));
+  await look();
+  all = await folders();
+  h4 = all.versions.find((x) => x.file === file);
+  assert.equal(h4.edit_table.faults, 2);
+  assert.equal(h4.edit_table.warnings, 0, 'speech_fade is not a warning without a standing owner check');
+
+  // Owner enables speech.fade check -> speech_fade now reports as a warning!
+  const fadePrec = ok(await ownerPost(d, 'precedent', { project: 'film', kind: 'rule', scope: 'rule', text: 'Put fades on spoken lines.' })).ref;
+  ok(await ownerPost(d, 'check', { project: 'film', precedent: fadePrec, measure: 'speech.fade', enabled: true }));
+  // Touch table mtime so work-folders re-checks it under the new owner rule.
+  save('more/tables/harbour-h4.tsv', tsv([
+    ['pic', 'P1', 'a222000000000001', '', 1, 3, 0, 50, 0, '', '', 100, 'cut', 'video'],
+    ['pic', 'P2', '', '/Volumes/Work/footage/pier.mov', 0, 2, 40, 90, 0, '', '', 100, 'cut', 'video'],
+    ['pic', 'P3', 'gull.mov', '', 19, 21, 90, 140, 0, '', '', 100, 'cut', 'video'],
+    ['snd', 'S1', '', 'sound/voice.wav', 0, 2, 0, 50, 1, 0, 0, 100, 'cut', 'dialogue'],
+    ['wobble', 'X1', '', '', '', '', '', '', '', '', '', '', '', ''],
+  ]) + '\n');
   await look();
   all = await folders();
   h4 = all.versions.find((x) => x.file === file);
@@ -1549,6 +1587,10 @@ test('the edit table a version file names is checked with no call: what the chec
 
 test('a version\'s movie is checked in the background when it appears: what is found is a warning, one line for each kind', async () => {
   const lane = await mint(d, 'movie-reader', ['read', 'propose']);
+  // Owner enables standing checks for black frames and silent stretches before movie checks run.
+  const movPrec = ok(await ownerPost(d, 'precedent', { project: 'film', kind: 'rule', scope: 'rule', text: 'Flag black frames and silent stretches.' })).ref;
+  ok(await ownerPost(d, 'check', { project: 'film', precedent: movPrec, measure: 'export.black', enabled: true }));
+  ok(await ownerPost(d, 'check', { project: 'film', precedent: movPrec, measure: 'export.silence', enabled: true }));
   // A made-up movie of six seconds: two with a picture and a tone, two black and silent, two with a picture and a tone.
   const gap = path.join(tmpDir('wf-gap'), 'gap.mp4');
   execFileSync('ffmpeg', [

@@ -5,9 +5,9 @@ import test, { after, before } from 'node:test';
 import { CLIPS, SEVEN, asset, makeAskedFilm, nameOf, putPictureModel } from './asked-made.mjs';
 import { mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
-import { askedWords, findWords } from '../src/footage/described.mjs';
 import { lengthOf, lookedLine, nextStep, picturesLine } from '../src/footage/looked.mjs';
 import { SIGLIP2_DIM, upsertVisualEmbeddings } from '../src/visual-search.mjs';
+import { SPEECH_AT } from '../src/speech-switch.mjs';
 
 let d; let token;
 const find = async (args) => { const r = await tool(d, token, 'find', { project: 'film', ...args }); assert.equal(r.status, 200, r.text); return r.json; };
@@ -33,8 +33,8 @@ test('asked in several ways, the shots are answered first, whatever type is name
       assert.ok(r.items.every((x) => x.type === 'shot'), said);
       assert.deepEqual(names(r).slice(0, shared ? 3 : 2).sort(), shared ? ['bench', 'dunes', 'girl'] : ['dunes', 'girl'], said);
       assert.equal(JSON.stringify(r).includes('the kite wants'), shared, said);
-      assert.equal(r.looked, `${READ} ${shared ? 'Private records are' : 'What people say and private records are'} not searched: the owner has not shared them for this film. ${FACES}`, said);
-      assert.match(r.line, /^\d clips? fits?(, \d more clips? ha(s|ve) a word or two of yours)?, best first\.$/, said);
+      assert.equal(r.looked, `${READ} ${shared ? 'Private records are' : 'What people say and private records are'} not searched: the owner has not shared them for this film. ${shared ? '' : `${SPEECH_AT} `}${FACES}`, said);
+      assert.match(r.line, /^\d clips? fits?, best first\.( \d clips? ha(s|ve) a part of it: near holds the best, each with what it lacks\.)?( Without .*, which could not be looked for\.)?$/, said);
       assert.ok(r.records.length && r.records.every((x) => x.type !== 'shot'), said);
       assert.ok(JSON.stringify(r).length <= 4000, said);
     }
@@ -72,7 +72,8 @@ test('nothing found says how much was looked through, never that there is none, 
   assert.equal(none.line, 'Nothing fits among what was looked through, which does not say that there is none.');
   assert.match(none.next, /^Next: ask again when the clips that are left are read: cut0:\/\/project\/film/);
   const far = await find({ phrasings: ['a submarine under an old pier at night'] });
-  assert.match(far.line, /^Nothing fits closely, which does not say that there is none: \d clips? ha(s|ve) a word or two of yours, best first\.$/);
+  assert.match(far.line, /^Nothing fits all of it, which does not say that there is none\. \d clips? ha(s|ve) a part of it: near holds the best, each with what it lacks\. No clip has "at night", "submarine" or "pier"\.$/);
+  assert.ok(!far.items.length && far.near.length && far.near.every((x) => x.why && x.without), JSON.stringify(far.near));
   assert.match(far.next, /^Next: /);
   assert.deepEqual((await find({ phrasings: ['what is it like', 'and then'] })).items, [], 'no word to look for finds nothing, not everything');
   // The address that searches the footage says the same, by the question it was asked.
@@ -82,7 +83,7 @@ test('nothing found says how much was looked through, never that there is none, 
   assert.equal((await read('?q=string')).looked, `${READ} ${FACES}`);
   assert.equal((await read('?q=string')).next, undefined);
   const said = await read('?speech_q=kite');
-  assert.deepEqual([said.line, said.looked], ['What people say is not searched: the owner has not shared it for this film.', 'None of the 9 clips (3 minutes) was looked through: the question is about what people say.']);
+  assert.deepEqual([said.line, said.looked], [`What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`, 'None of the 9 clips (3 minutes) was looked through: the question is about what people say.']);
   assert.match(said.next, /^Next: .*Ask the owner to share what is said/);
   const heard = async (q) => (await tool(d, token, 'read', { uri: `cut0://speech/film?q=${q}` })).json;
   assert.equal((await heard('kite')).looked, said.looked);
@@ -94,25 +95,41 @@ test('nothing found says how much was looked through, never that there is none, 
   const facts = (await tool(d, token, 'read', { uri: 'cut0://facts/film?q=periscope' })).json;
   assert.deepEqual([facts.looked, /^Nothing fits among/.test(facts.next)], [`${READ} ${FACES}`, true]);
   assert.equal((await read('', 'empty')).looked, `This film has no clips yet. ${FACES}`);
+  const kite = async () => (await read('?q=a kite', 'empty')).looked;
+  assert.equal(await kite(), `This film has no clips yet. ${FACES}`);
+  // While its folder is still gone through, that is no answer to what is in it.
+  const scan = d.store.startJob(d.store.enqueueJob({ project: 'empty', ref: '/made-up/footage', kind: 'scan' }).id);
+  const early = await read('?q=a kite', 'empty');
+  assert.equal(early.looked, `Nothing was looked through: cut0 is still finding the clips in the folder of this film. ${FACES}`);
+  assert.match(early.next, /Next: ask again when the clips are found: cut0:\/\/project\/empty says how far cut0 is\.$/);
+  const spoken = (await tool(d, token, 'read', { uri: 'cut0://speech/empty?q=kite' })).json;
+  assert.equal(spoken.looked, 'Nothing was looked through: cut0 is still finding the clips in the folder of this film.');
+  assert.match(spoken.next, /Next: ask again when the clips are found/);
+  const MORE = 'cut0 is still finding clips in a folder of this film, so more may come.';
+  assert.equal((await find({ project: 'empty', type: 'asset' })).looked, MORE);
+  for (const view of ['people', 'laughs', 'takes']) assert.ok((await read(`?view=${view}`, 'empty')).line.endsWith(MORE), view);
+  d.store.finishJob(scan.id, 'done', {});
+  assert.equal((await read('', 'empty')).looked, `This film has no clips yet. ${FACES}`);
+  assert.equal(await kite(), `This film has no clips yet. ${FACES}`, 'the same question, asked again');
+  assert.equal((await find({ project: 'empty', type: 'asset' })).looked, undefined);
+  // A film that has clips and gets another folder says that more may come, and of a folder that was taken out nothing.
+  const more = d.store.enqueueJob({ project: 'film', ref: '/made-up/more', kind: 'scan' });
+  assert.equal((await read('?q=string')).looked, `${READ} ${MORE} ${FACES}`);
+  assert.equal((await read('?q=string&asset=a0000000000000999')).looked, `That clip is not in this film. ${MORE} ${FACES}`);
+  d.store.finishJob(d.store.startJob(more.id).id, 'done', {});
+  assert.equal((await read('?q=string')).looked, `${READ} ${FACES}`);
   const anywhere = await tool(d, token, 'find', SEVEN[3]);
   assert.deepEqual([anywhere.json.items, anywhere.json.looked], [[], 'No footage was searched: it is searched in one film at a time, so name a project.']);
 });
 
-test('a rare word of a way fits closely and a common one does not, and the next step is one', () => {
-  const texts = (list) => list.map((text, i) => [`c${i}`, [{ from_s: 0, to_s: 1, text, stems: new Map(askedWords(text).words.map((w) => [w.stem, w.said])), fact: {} }]]);
-  const film = texts(['a kite on sand', ...Array.from({ length: 30 }, (_, i) => `a beach and sand ${i}`), ...Array.from({ length: 30 }, (_, i) => `a street ${i}`)]);
-  const ways = ['kite flying', 'a submarine near the beach'];
-  const { best } = findWords(askedWords(ways.join(' ')).words, film, ways.map((w) => askedWords(w).words.map((x) => x.stem)));
-  assert.equal(best.get('c0').close, true);
-  assert.equal(best.get('c1').close, false);
-  assert.ok(best.get('c0').score > best.get('c1').score);
-  assert.equal(best.get('c40'), undefined);
+test('how long, how much was looked through, and the next step is one', () => {
   assert.deepEqual([0.6, 1, 59, 125, 3600, 9000].map(lengthOf), ['1 second', '1 second', '59 seconds', '2 minutes', '1 hour', '2.5 hours']);
   assert.equal(lookedLine({ read: 3, read_s: 0, described: 3, unread: 1, unread_s: 0 }), 'Looked through 3 clips, each described in words. 1 more clip is not read yet.', 'photographs have no length');
   const all = { unread: 0 };
   assert.match(nextStep('film', { ways: 3, coverage: all, pictures: true, speech: true }), /visual_q=/);
   assert.match(nextStep('film', { ways: 3, coverage: all, speech: true }), /share what is said/);
   assert.match(nextStep('film', { ways: 3, coverage: all }), /view=clips&sort=time/);
+  assert.match(nextStep('film', { ways: 1, coverage: { read: 0, unread: 4 } }), /^Next: ask again when the clips are read/, 'no other words find what nobody read');
 });
 
 test('an answer with little in it says how many clips cannot be searched by picture, and why', async () => {
@@ -144,4 +161,18 @@ test('an answer with little in it says how many clips cannot be searched by pict
   assert.equal(picturesLine({ soon: 0, fileless: 0 }), null);
   assert.equal(picturesLine({ soon: 1, fileless: 0 }), '1 clip cannot be searched by picture: not done yet.');
   assert.equal(picturesLine({ soon: 0, fileless: 4 }), '4 clips cannot be searched by picture: known from a library only, with no file of their own.');
+});
+
+test('where every clip was listened to and nobody speaks, no one is sent to the owner for what is said', async () => {
+  const id = 'a00000000000000e1'; const E = extractorActor('sound', 'sound', '1');
+  const put = (project, spans) => {
+    d.store.createProject(DAEMON, { id: project, title: project });
+    d.store.recordAsset(extractorActor('probe', 'probe', '1'), project, { id, path: '/made-up/lake.mov', type: 'video', probe: { type: 'video', bytes: 1000, width: 1280, height: 720, duration: 9, duration_exact: '9', fps: 24, rate: '24', frames: 216, codec: 'h264' } });
+    d.store.atomic(() => d.store.observe(d.store.startRun(E, project, { asset: id, params: {} }), [{ name: 'sound.speech', value: { spans, seconds: spans.length ? 2 : 0, gate: 0.5 } }]));
+  };
+  put('quiet', []);
+  put('spoken', [[1, 3]]);
+  const next = async (project) => (await find({ project, phrasings: ['the water landing', 'waves', 'a splash'] })).next;
+  assert.match(await next('spoken'), /Ask the owner to share what is said/);
+  assert.match(await next('quiet'), /^Next: look through the clips in the order they were filmed: cut0:\/\/footage\/quiet\?view=clips&sort=time\.$/);
 });

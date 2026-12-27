@@ -1,25 +1,27 @@
 // The commands of a connected chat: what it hears by itself (cut0 inbox, check and brief with no project;
 // src/agent-loop/), the one command Claude Code runs for it (cut0 hook), and the owner putting that in a
 // project's settings and taking it out (cut0 hooks add, remove, show).
-import fs from 'node:fs';
 import path from 'node:path';
 import { Said } from './cli-said.mjs';
 import { LIMIT, askCut0 } from './agent-loop/ask.mjs';
+import { chatOf } from './setup/call.mjs';
 import { execFile } from 'node:child_process';
-import { foldersOf, isLaneName, keepFolders, readKey } from './agent-loop/connection.mjs';
+import { foldersOf, isLaneName, keepFolders, keptKeys, readKey } from './agent-loop/connection.mjs';
 
 // Printed and gone from this process, before anything is said to be heard.
 const out = (text, to = process.stdout) => new Promise((resolve) => { to.write(text, () => resolve()); });
 
-const NAMELESS = 'Say which chat: --lane <name>, as cut0 connect named it, or give its key in CUT0_LANE_TOKEN.';
-// Who asks: the chat named by --lane, whose key cut0 keeps while its hooks are on, or the one whose key is given.
+const NAMELESS = 'No chat of cut0 works in this folder. Run this in the folder cut0 is on in, say which chat with --lane <name>, or give its key in CUT0_LANE_TOKEN.';
+// Who asks: the chat named by --lane, whose key cut0 keeps while its hooks are on, or the one whose key is given; with
+// neither, the chat that works in this folder.
 async function whose(a, { keysOf, apiOf }) {
   const token = a.token ?? process.env.CUT0_LANE_TOKEN;
   if (token) return { given: { api: await apiOf(a), token } };
-  if (typeof a.lane !== 'string') throw new Said(NAMELESS);
   const keyDir = await keysOf(a);
-  if (!readKey(keyDir, a.lane)) throw new Said(`cut0 keeps no key of ${a.lane}: it keeps one only while the person has the chat's hooks on (cut0 hooks add). Give the key in CUT0_LANE_TOKEN.`);
-  return { keyDir, lane: a.lane };
+  const lane = typeof a.lane === 'string' ? a.lane : chatOf(keyDir, process.cwd());
+  if (!lane) throw new Said(NAMELESS);
+  if (!readKey(keyDir, lane)) throw new Said(`cut0 keeps no key of ${lane}: it keeps one only while the person has the chat's hooks on (cut0 hooks add). Give the key in CUT0_LANE_TOKEN.`);
+  return { keyDir, lane };
 }
 const of = (a) => ({ ...(typeof a.session === 'string' ? { session: a.session } : {}), ...(typeof a.helper === 'string' ? { helper: a.helper } : {}) });
 const ENDED = 'cut0 does not know this chat\'s key: it was disconnected, or it belongs to another cut0. The owner connects it in cut0.';
@@ -74,24 +76,30 @@ export async function hook(a, rest, { keysOf }) {
     const [lane] = rest;
     const { askFor, answerFor } = await import('./claude-code/hooks.mjs');
     const wait = a.wait === true;
-    const h = await readIn();
-    const q = askFor(h, { wait, again: a.again === true });
+    const given = await readIn();
+    // Another program than Claude Code says the same moments in words of its own (setup/program-hooks.mjs).
+    const other = typeof a.as === 'string' ? await import('./setup/program-hooks.mjs') : null;
+    const h = other ? other.asClaude(a.as, given) : given;
+    const say = (event, text) => (other ? other.sayTo(a.as, given, text) : answerFor(event, text));
+    const own = askFor(h, { wait, again: a.again === true });
+    const [q, ...then] = [...(own ? [own] : []), ...(other ? other.askMore(h) : [])];
     if (!q || !isLaneName(lane)) return 0;
     const keyDir = typeof a.keys === 'string' ? a.keys : await keysOf(a);
     const parent = process.ppid;
     for (;;) {
-      const r = await askCut0({ keyDir, lane, tool: q.tool, args: q.args, most: q.limit ? LIMIT[q.limit] : 0 });
+      let r = await askCut0({ keyDir, lane, tool: q.tool, args: q.args, most: q.limit ? LIMIT[q.limit] : 0 });
+      for (const more of then) if (!r.why && !r.text) r = await askCut0({ keyDir, lane, tool: more.tool, args: more.args, most: LIMIT[more.limit] });
       // The program that started it is gone, and nobody is left to wake.
       if (r.again === true && process.ppid === parent) continue;
       if (['ended', 'off'].includes(r.why) && h.hook_event_name === 'SessionStart') {
         const { removeLine } = await import('./agent-loop/lines.mjs');
-        await out(answerFor('SessionStart', `cut0 is not connected to this chat any more (${lane}), so nothing of it arrives here. The person can take its lines out of this project's settings: ${removeLine(lane, keyDir)}`));
+        await out(say('SessionStart', `cut0 is not connected to this chat any more (${lane}), so nothing of it arrives here. The person can take its lines out of this project's settings: ${removeLine(lane, keyDir)}`));
         return 0;
       }
       // Said once, as a chat starts: what it makes would reach nobody, and it could not know.
       if (r.why === 'none' && h.hook_event_name === 'SessionStart') {
         const { startLine } = await import('./agent-loop/lines.mjs');
-        await out(answerFor('SessionStart', `cut0, which keeps the record of this film, is not running, so the person sees nothing of what you make here. Start it: ${startLine(keyDir)} . If you may not, give the person that line to paste into Terminal.`));
+        await out(say('SessionStart', `cut0, which keeps the record of this film, is not running, so the person sees nothing of what you make here. Start it: ${startLine(keyDir)} . If you may not, give the person that line to paste into Terminal.`));
         return 0;
       }
       if (r.why || !r.text) return 0;
@@ -99,7 +107,7 @@ export async function hook(a, rest, { keysOf }) {
       // A chat turned on with one yes (cut0 use) has the tools from the command line.
       const tools = h.hook_event_name === 'SessionStart' && foldersOf(keyDir, lane).some((f) => f.by === 'use')
         ? `\ncut0's tools, when you have none of its own: ${(await import('./agent-loop/lines.mjs')).callLine(keyDir)} <tool> '<json>'. Without a tool it lists them.` : '';
-      await out(answerFor(h.hook_event_name, `${r.text}${tools}`));
+      await out(say(h.hook_event_name, `${r.text}${tools}`));
       await r.said();
       return 0;
     }
@@ -181,6 +189,16 @@ export async function hooks(a, [what, lane], { keysOf, asLead }) {
     return a.tools === true ? toolsToo(lane, keyDir, given) : 0;
   }
 
+  // Those of another program stand in its own settings (setup/programs.mjs).
+  const others = keyDir ? (lane !== undefined ? [lane] : keptKeys(keyDir).map((k) => k.lane)).filter((l) => record(l)?.program) : [];
+  for (const l of others) {
+    const { programName, takeProgram } = await import('./setup/programs.mjs');
+    const r = record(l);
+    const { left } = takeProgram(r.program, { folder, lane: l, keyDir, wrote: r.wrote ?? [] });
+    keepFolders(keyDir, l, foldersOf(keyDir, l).filter((f) => f.folder !== folder));
+    console.log(left.length ? `cut0's lines are still in ${left.join(', ')}: cut0 cannot take them out as they stand there. Take them out by hand.` : `Took cut0's lines for ${l} out of the settings of ${programName(r.program)}. The rest is as it was.`);
+  }
+  if (others.length && lane !== undefined) return 0;
   const plan = S.planRemove(folder, (l) => record(l)?.made ?? null);
   if (!plan || (lane !== undefined && !plan.lanes.includes(lane))) { console.log(`${path.join(folder, S.SETTINGS)} holds no lines of ${lane ?? 'cut0'}. Nothing was changed.`); return 0; }
   S.remove(plan);

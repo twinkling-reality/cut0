@@ -9,27 +9,12 @@ import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID } from './records.mjs';
 import { continuityOf } from './continuity.mjs';
+import { standingChecksFor } from './continuity/rules.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { briefOpenNotes } from './notes.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 export const CRITIC_ACTOR = Object.freeze({ actor: 'cut0.critic', type: 'daemon' });
-
-const BLOCKING_CHECKS = new Set([
-  'duplicate_footage',
-  'clip_used_twice',
-  'adjacent_same_moment',
-  'weak_drop_pick',
-  'song_fade_cut',
-  'song_mid_phrase_cut',
-  'join_level_jump',
-  'clipped_before_payoff',
-  'outside_group_face',
-  'camera_clash',
-  'placeholder_done',
-  'mid_word_cut',
-  'unducked_music',
-]);
 
 function capReason(s, max = 500) {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -47,16 +32,22 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
   }
 
   const cont = continuityOf(store, project, { version: versionRef.trim(), reader });
+  const standing = standingChecksFor(store, project);
+  const refRule = (measure) => standing.find((c) => c.measure === measure) ?? null;
   const defaultPin = cont.version_pin ?? { film_s: 0, part: cont.scene ? { id: cont.scene, name: null } : null, clip: null, source_s: null, song: null };
   const findings = [];
+  const measurements = [...(cont.measurements ?? [])];
+  const suggestions = [...(cont.suggestions ?? [])];
+  // Only measurements that break a standing owner rule become findings (and block when the rule blocks).
   for (const f of cont.findings ?? []) {
     const kind = f.check ?? f.kind ?? 'check';
-    // What comes back only in a version the film does not play yet holds nothing back, nor what is only said.
     const yet = f.ranges?.some((r) => r.film_in_s === null);
-    const severity = BLOCKING_CHECKS.has(kind) && !yet && f.severity !== 'info' ? 'blocking' : 'advisory';
+    const severity = f.rule && f.blocking !== false && !yet && f.severity !== 'info' ? 'blocking' : 'advisory';
     findings.push({
       source: 'check',
       kind,
+      ...(f.rule ? { rule: f.rule } : {}),
+      ...(f.measure ? { measure: f.measure } : {}),
       ...(f.alias ? { alias: f.alias } : {}),
       severity,
       summary: f.message ?? f.line ?? kind,
@@ -67,56 +58,74 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
     });
   }
 
-  // Compare against project reference videos (when any exist).
+  // Compare against project reference videos (neutral measurements unless the owner sets a reference rule).
   let refComparisons = [];
   const hasRefs = reference || !!store.db.prepare('SELECT 1 FROM asset_paths WHERE project = ? AND reference = 1 LIMIT 1').get(project);
   if (hasRefs) {
     try {
       const refOut = projectReferences(store, project, { asset: reference || null, version: versionRef.trim(), reader });
+      const pacingRule = refRule('reference.pacing');
+      const beatRule = refRule('reference.beat_sync');
+      const songRule = refRule('reference.song_change');
       for (const r of refOut.references ?? []) {
         const cmp = r.comparison;
         if (!cmp) continue;
         refComparisons.push(cmp);
         const ratio = cmp.avg_shot_ratio;
-        if (ratio !== null && (ratio >= 2.5 || ratio <= 0.4)) {
-          findings.push({
-            source: 'reference',
-            kind: 'reference_pacing',
-            severity: 'blocking',
-            reference: r.asset,
-            pin: defaultPin,
-            summary: `Shot pacing diverges sharply from reference ${r.asset} (${ratio}x: avg ${refOut.version?.shots?.avg_shot_s} s vs ${r.shots?.avg_shot_s} s).`,
-          });
-        } else if (ratio !== null && (ratio >= 1.6 || ratio <= 0.62)) {
-          findings.push({
-            source: 'reference',
-            kind: 'reference_pacing',
-            severity: 'advisory',
-            reference: r.asset,
-            pin: defaultPin,
-            summary: `Shot pacing differs from reference ${r.asset} (${ratio}x: avg ${refOut.version?.shots?.avg_shot_s} s vs ${r.shots?.avg_shot_s} s).`,
-          });
+        if (ratio !== null && (ratio >= 1.6 || ratio <= 0.62)) {
+          const summary = `Shot pacing differs from reference ${r.asset} (${ratio}x: avg ${refOut.version?.shots?.avg_shot_s} s vs ${r.shots?.avg_shot_s} s).`;
+          measurements.push({ source: 'reference', kind: 'reference_pacing', reference: r.asset, ratio, summary });
+          if (pacingRule && (ratio >= (pacingRule.condition.max_ratio ?? 2.5) || ratio <= (pacingRule.condition.min_ratio ?? 0.4))) {
+            findings.push({
+              source: 'reference',
+              kind: 'reference_pacing',
+              rule: pacingRule.id,
+              measure: 'reference.pacing',
+              severity: pacingRule.condition.blocking !== false ? 'blocking' : 'advisory',
+              reference: r.asset,
+              pin: defaultPin,
+              summary,
+            });
+          } else if (!pacingRule && (ratio >= 2.5 || ratio <= 0.4)) {
+            suggestions.push({ kind: 'reference_pacing', measure: 'reference.pacing', count: 1, prompt: 'Make this a rule for this film?', summary });
+          }
         }
         if (cmp.beat_cut_share_delta !== null && cmp.beat_cut_share_delta <= -0.35) {
           const pp = Math.round(cmp.beat_cut_share_delta * 100);
-          findings.push({
-            source: 'reference',
-            kind: 'reference_beat_sync',
-            severity: 'blocking',
-            reference: r.asset,
-            pin: defaultPin,
-            summary: `Beat-cut alignment is ${Math.abs(pp)} pp below reference ${r.asset}.`,
-          });
+          const summary = `Beat-cut alignment is ${Math.abs(pp)} pp below reference ${r.asset}.`;
+          measurements.push({ source: 'reference', kind: 'reference_beat_sync', reference: r.asset, delta: cmp.beat_cut_share_delta, summary });
+          if (beatRule && cmp.beat_cut_share_delta <= -(beatRule.condition.max_drop_share ?? 0.35)) {
+            findings.push({
+              source: 'reference',
+              kind: 'reference_beat_sync',
+              rule: beatRule.id,
+              measure: 'reference.beat_sync',
+              severity: beatRule.condition.blocking !== false ? 'blocking' : 'advisory',
+              reference: r.asset,
+              pin: defaultPin,
+              summary,
+            });
+          } else if (!beatRule) {
+            suggestions.push({ kind: 'reference_beat_sync', measure: 'reference.beat_sync', count: 1, prompt: 'Make this a rule for this film?', summary });
+          }
         }
         if (cmp.song_change_match === false && r.song_change_summary?.dominant_style === 'hard_cut' && refOut.version?.song_change_summary?.dominant_style === 'dip_fade') {
-          findings.push({
-            source: 'reference',
-            kind: 'reference_song_change',
-            severity: 'blocking',
-            reference: r.asset,
-            pin: defaultPin,
-            summary: `Song transitions use dip-fade where reference ${r.asset} uses hard cuts.`,
-          });
+          const summary = `Song transitions use dip-fade where reference ${r.asset} uses hard cuts.`;
+          measurements.push({ source: 'reference', kind: 'reference_song_change', reference: r.asset, summary });
+          if (songRule) {
+            findings.push({
+              source: 'reference',
+              kind: 'reference_song_change',
+              rule: songRule.id,
+              measure: 'reference.song_change',
+              severity: songRule.condition.blocking !== false ? 'blocking' : 'advisory',
+              reference: r.asset,
+              pin: defaultPin,
+              summary,
+            });
+          } else {
+            suggestions.push({ kind: 'reference_song_change', measure: 'reference.song_change', count: 1, prompt: 'Make this a rule for this film?', summary });
+          }
         }
       }
     } catch {
@@ -155,12 +164,15 @@ export function reviewVersion(store, project, versionRef, { reference = null, re
     blocking: blocking.length,
     advisory: advisory.length,
     findings,
+    measurements,
+    suggestions,
     song_joins: cont.song_joins ?? [],
+    ...(cont.shots_unread ? { shots_unread: cont.shots_unread } : {}),
     reference_comparisons: refComparisons,
     reason,
     line: verdict === 'hold'
       ? reason
-      : `Critic passed ${versionRef.trim()} (${advisory.length} advisory note${advisory.length === 1 ? '' : 's'}).`,
+      : `Critic passed ${versionRef.trim()} (${advisory.length} advisory note${advisory.length === 1 ? '' : 's'}, ${measurements.length} measured note${measurements.length === 1 ? '' : 's'}).`,
   };
 }
 

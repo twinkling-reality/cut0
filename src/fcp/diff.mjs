@@ -472,28 +472,6 @@ export function diffLibraryDocs(A, B, opts = {}) {
 }
 
 const short = (v) => (v === undefined ? '' : JSON.stringify(v));
-export function formatSteps(r) {
-  const lines = [`old: catalog ${r.old.catalogVersion}, backup ${r.old.backupDate ?? 'none'}; new: catalog ${r.new.catalogVersion}, backup ${r.new.backupDate ?? 'none'}`];
-  for (const s of r.library || []) lines.push(`${s.step} [${s.action}]${s.id ? ` ${s.id.slice(0, 8)}` : ` ${short(s.from)} -> ${short(s.to)}`}`);
-  for (const p of r.projects) {
-    lines.push('', `project ${p.project.old.name} ${p.project.old.id.slice(0, 8)} -> ${p.project.new.name} ${p.project.new.id.slice(0, 8)}`);
-    lines.push(`  saved ${p.project.old.modDate} -> ${p.project.new.modDate}; duration ${p.project.old.duration} -> ${p.project.new.duration}`);
-    lines.push(`  items ${p.items.old} -> ${p.items.new} (${p.items.sameId} same id); ${p.steps.length} steps; ${p.shifted} items only shifted by ripple`);
-    for (const s of p.steps) {
-      const where = `${s.kind} at ${s.tc}${s.lane !== undefined ? ` lane ${s.lane}` : ''}`;
-      let detail = '';
-      if (s.step === 'parameter.changed') detail = ` ${s.effect} ${s.param}: ${short(s.from)} -> ${short(s.to)}${s.display ? ` (display ${short(s.display.from)} -> ${short(s.display.to)})` : ''}`;
-      else if (s.from !== undefined || s.to !== undefined) detail = ` ${short(s.from)} -> ${short(s.to)}`;
-      if (s.effect && s.step !== 'parameter.changed') detail += ` ${s.effect}`;
-      if (s.template) detail += ` template ${s.template}`;
-      if (s.replaces) detail += ` replaces ${s.replaces.slice(0, 8)}`;
-      if (s.connectedTo) detail += ` connected to ${s.connectedTo.slice(0, 8)}`;
-      if (s.set?.length) detail += ` set ${short(s.set)}`;
-      lines.push(`  ${s.step} [${s.action}] ${where}${detail}`);
-    }
-  }
-  return lines.join('\n');
-}
 
 // ---------- two FCPXML versions ----------
 //

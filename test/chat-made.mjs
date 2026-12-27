@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { tool, ownerPost, waitFor } from './helpers.mjs';
+import { tool, ownerPost, waitFor, tmpDir } from './helpers.mjs';
 import { extractorActor } from '../src/store.mjs';
 
 export const PROJECT = 'harbour-weekend';
@@ -149,7 +149,7 @@ export async function makeFilm(keys = Object.keys(CLIPS)) {
 // gives them (a time a word). Answers each clip's id by its key.
 export async function fillFilm(d, { keys = Object.keys(CLIPS), dir = null, project = PROJECT, title = TITLE, words = true } = {}) {
   await makeFilm(keys);
-  const folder = dir ?? path.join(d.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-film-')), '..', `footage-${project}-${process.pid}`);
+  const folder = dir ?? path.join(d.dataDir ?? tmpDir('film'), '..', `footage-${project}-${process.pid}`);
   fs.mkdirSync(folder, { recursive: true });
   for (const k of keys) fs.copyFileSync(path.join(FOOTAGE, fileNameOf(k)), path.join(folder, fileNameOf(k)));
   const r = await tool(d, d.leadToken, 'ingest', { project, folder, title });

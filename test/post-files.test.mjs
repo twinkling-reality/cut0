@@ -27,7 +27,7 @@ test('a movie from a folder cut0 does not take files from is refused with the ru
   assert.equal(there.json.problems[0].field, 'media[0].path');
   const says = there.json.problems[0].fix;
   assert.match(says, /only from a folder the owner added as footage/);
-  assert.match(says, /ask the owner to add its folder in cut0 \(Settings, Footage, Add footage\)/);
+  assert.match(says, /ask the owner to add its folder in cut0 \(Settings, Folders, Add footage\)/);
   assert.match(says, /version file in a followed folder, under the same name with -preview at the end/);
   assert.ok(!says.includes('\n') && !there.text.includes(path.basename(dir)) && !there.text.includes('cut-seven'), there.text);
   assert.equal((await post(path.join(dir, 'never-made.mp4'))).text, there.text);

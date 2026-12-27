@@ -12,6 +12,7 @@ import { tmpDir, makeMedia, startTestDaemon, tool, waitFor } from './helpers.mjs
 import { openStore, DAEMON } from '../src/store.mjs';
 import { proxyRate, remuxable, niced, nicedCmd, setQos, withQos, run } from '../src/media.mjs';
 import { listMedia } from '../src/ingest.mjs';
+import { FIRST_STEPS } from '../src/ingest/scheduler.mjs';
 
 const ANALYSIS = new Set(['loudness', 'sound', 'speech', 'motion', 'vision', 'segment', 'hash']);
 
@@ -181,7 +182,7 @@ before(async () => {
   fs.mkdirSync(path.join(footage, 'extra'));
   fs.copyFileSync(path.join(footage, 'still.jpg'), path.join(footage, 'extra', 'other.jpg'));
   fs.appendFileSync(path.join(footage, 'extra', 'other.jpg'), 'different bytes');
-  d = await startTestDaemon('scheduling', { pressure: async () => level });
+  d = await startTestDaemon('scheduling', { qos: 'tier', pressure: async () => level });
   for (const op of ['startJob', 'finishJob']) {
     const real = d.store[op];
     d.store[op] = (...a) => {
@@ -190,7 +191,7 @@ before(async () => {
       return j;
     };
   }
-  dr = await startTestDaemon('scheduling-remux', { remuxHevc: true });
+  dr = await startTestDaemon('scheduling-remux', { qos: 'tier', remuxHevc: true });
 });
 after(async () => { await d?.stop(); await dr?.stop(); });
 
@@ -241,8 +242,8 @@ test('resource pools respect slot caps, run in parallel, and finish every proxy 
   }
   assert.equal(going.size, 0, 'every job started was ended');
   assert.ok(sideBySide, 'jobs of different resources ran side by side');
-  // Proxies at utility QoS, the first look only niced, the rest of the analysis at background.
-  for (const j of jobs) assert.equal(j.data.qos, j.tier < 2 ? 'utility' : j.kind === 'vision' ? 'nice' : 'background', `${j.kind} ran at ${j.data.qos}`);
+  // Proxies at utility QoS, the first look and what else a first cut is made from only niced, the rest of the analysis at background.
+  for (const j of jobs) assert.equal(j.data.qos, j.tier < 2 ? 'utility' : FIRST_STEPS.includes(j.kind) ? 'nice' : 'background', `${j.kind} ran at ${j.data.qos}`);
 });
 
 test('derived and named folders were left out; the WAV caches are gone; Vision read the proxy of the 4K clip with a tolerance', () => {

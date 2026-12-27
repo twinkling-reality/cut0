@@ -180,6 +180,15 @@ test('Assemble applies speech-pause cutting, J/L-cut split edits, and music duck
     assert.ok(contBad.json.counts.mid_word_cut >= 1, `expected mid_word_cut on naive cut: ${JSON.stringify(contBad.json.counts)}`);
     assert.ok(contBad.json.counts.unducked_music >= 1, `expected unducked_music on naive cut: ${JSON.stringify(contBad.json.counts)}`);
 
+    // Without standing owner rules, critic stays neutral ('pass') and records measurements only.
+    const criticNeutral = await boardGet(d, `/api/board/critic?project=doc&version=${badId}`);
+    assert.equal(criticNeutral.status, 200, criticNeutral.text);
+    assert.equal(criticNeutral.json.verdict, 'pass', JSON.stringify(criticNeutral.json));
+
+    // Once the owner sets standing rules for mid-word cuts and music ducking, critic HOLDS!
+    assert.equal((await ownerPost(d, 'check', { project: 'doc', measure: 'word.cut', text: 'do not cut mid-word' })).status, 201);
+    assert.equal((await ownerPost(d, 'check', { project: 'doc', measure: 'sound.duck', text: 'duck music under speech' })).status, 201);
+
     const criticBad = await boardGet(d, `/api/board/critic?project=doc&version=${badId}`);
     assert.equal(criticBad.status, 200, criticBad.text);
     assert.equal(criticBad.json.verdict, 'hold', JSON.stringify(criticBad.json));
@@ -288,7 +297,7 @@ test('Continuity and critic verify J/L-cut bridges, mid-word cuts, music ducking
     assert.equal(agContShared.json.counts.mid_word_cut, 2);
     assert.equal(agContShared.json.counts.unducked_music, 1);
 
-    // A D-only token (e.g. Fireworks route) must still see ZERO speech findings even when share.speech is ON!
+    // A D-only token must still see ZERO speech findings even when share.speech is ON!
     const dOnlyTok = d.store.mintToken(DAEMON, { lane: 'd-only-dlg', scopes: ['read'], classes: ['D'] }).token;
     const dOnlyCont = await readUri(d, dOnlyTok, `cut0://continuity/p?version=${badId}`);
     assert.equal(dOnlyCont.status, 200);

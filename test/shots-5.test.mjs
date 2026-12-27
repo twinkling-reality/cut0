@@ -32,11 +32,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, serveShots, madeStory, madeShots, madeChangesStory, madeChangesShots, madeFolderStory, madeFolderShots, madeLostStory, madeLostShots, shotsRead, LIKED_WAKE, LIKED_GULL, LIKED_SAID, FERRY_LINE } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,7 +118,7 @@ const numbers = [];
 
 
 test('what changed against the version before: the counts, the gone shots first in one row, a gone shot in hand, what he liked, a shot\'s change', { skip, timeout: 900000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots5-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots5-clip'));
   const shots = madeChangesShots();
   const read = (k) => shotsRead(k, shots[`version=${k}`]);
   const [v1, v2, v3, look, later, recut] = ['ferry-first', 'ferry-slow', 'ferry-rebuilt', 'ferry-look', 'night-later', 'ferry-recut'].map(read);

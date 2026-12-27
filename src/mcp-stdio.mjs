@@ -10,10 +10,14 @@
 // shows that it knows it (lead-door.mjs): it is in no command line, no setting and no message here. Since
 // that question comes first, a cut0 that is not there was sent nothing, and the message can wait for it.
 // Once a message is out and its answer is lost, only what leaves nothing behind is asked again.
+//
+// In a program that runs no hooks of cut0's, or none that were seen yet, what the chat has to know comes with
+// the answers of its tools: the short brief with the first, then what is wrong with a version it saved and what
+// the owner decided since (agent-loop/loop.mjs version_faults, beside). It is heard once the answer is written.
 import crypto from 'node:crypto';
 import { Said, lastPort } from './cli-said.mjs';
 import { askAsLead } from './lead-door.mjs';
-import { readKey } from './agent-loop/connection.mjs';
+import { readKey, toldBeside } from './agent-loop/connection.mjs';
 import { startLine } from './agent-loop/lines.mjs';
 import { readRecord } from './key-folder.mjs';
 import { folderHolder } from './folder-lock.mjs';
@@ -22,8 +26,8 @@ import { folderHolder } from './folder-lock.mjs';
 // is starting, under the two minutes after which Claude Code puts a call aside. gone: the same when none is
 // there, as between the stop and the start of an update. rest: how long after that nothing waits. open: the
 // most the chat's own first questions wait for an answer. watch: the longest between two looks nobody waits
-// for. list: how old the list of tools may be.
-export const LIMITS = { every: 1000, starting: 100000, gone: 20000, rest: 60000, open: 8000, watch: 15000, list: 600000 };
+// for. list: how old the list of tools may be. beside: the most an answer waits for what is said with it.
+export const LIMITS = { every: 1000, starting: 100000, gone: 20000, rest: 60000, open: 8000, watch: 15000, list: 600000, beside: 1500 };
 // The tools that leave nothing behind and count nothing.
 const READS = new Set(['find', 'read', 'read_many', 'brief', 'board_inbox', 'lane_resume']);
 const onlyReads = (m) => m.method !== 'tools/call' || READS.has(m.params?.name);
@@ -49,6 +53,7 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
   let lists = null;         // the chat's own question for the tools, to ask it again
   let tools = null;         // the tools as the chat has them, and when cut0 last said so
   let listAt = 0;
+  let sitting = `mcp-${crypto.randomUUID()}`; // this chat, from its start to its end
   let restUntil = 0;
   let watching = false;
   let ended = false;
@@ -115,7 +120,7 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     return handleMcp({ msg, headers: headersOf(msg), ctx: {}, door: { toolsFor } });
   }
   async function opening(msg) {
-    if (msg.method === 'initialize') version = session = null;
+    if (msg.method === 'initialize') { version = session = null; sitting = `mcp-${crypto.randomUUID()}`; }
     if (msg.method === 'tools/list') lists = msg;
     let r = await send(msg, limits.open);
     const said = !!r.body;
@@ -128,6 +133,21 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     }
     if (msg.method === 'tools/list' && result?.tools) { tools = result.tools; if (said) listAt = Date.now(); }
     return r;
+  }
+
+  // What the chat has to know, put with the answer of a tool: what says it was printed, or null. Some programs
+  // give the model the text of an answer and some its fields, so it stands in both.
+  async function besides(msg, result) {
+    const cwd = msg.method === 'tools/call' && Array.isArray(result?.content) ? toldBeside(keyDir, lane) : null;
+    const key = cwd && readKey(keyDir, lane);
+    if (!key) return null;
+    const port = lastPort(keyDir);
+    const loop = (route, body) => ask(port ? `http://127.0.0.1:${port}` : key.api, key.token, { method: 'POST', route: `/api/tools/${route}`, body, lane, waitMs: limits.beside }).catch(() => ({ why: 'none' }));
+    const r = await loop('version_faults', { session: sitting, at: 'step', cwd, beside: true });
+    if (r.why || r.status !== 200 || !r.out?.text) return null;
+    result.content.push({ type: 'text', text: r.out.text });
+    if (result.structuredContent && typeof result.structuredContent === 'object') result.structuredContent.from_cut0 = r.out.text;
+    return () => loop('turn_news', { heard: r.out.heard });
   }
 
   // Looks for a cut0 that was gone, then whether its tools are those the chat has: when not, the chat is
@@ -171,7 +191,8 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
       try {
         const r = msg.method === 'ping' ? { body: { jsonrpc: '2.0', id: msg.id, result: {} } }
           : ['initialize', 'server/discover', 'tools/list'].includes(msg.method) ? await opening(msg) : await passed(msg, w);
-        if (!w.dropped && !ended && (r.body || r.line)) write(r.body ?? refusal(msg, r.line));
+        const said = w.dropped || ended ? null : await besides(msg, r.body?.result);
+        if (!w.dropped && !ended && (r.body || r.line)) { write(r.body ?? refusal(msg, r.line)); await said?.(); }
       } catch (e) {
         if (!w.dropped && !ended) write(refusal(msg, `cut0's own program for this chat failed: ${e.message}`));
       } finally { open.delete(msg.id); }

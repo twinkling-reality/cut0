@@ -1,24 +1,11 @@
-// What a shot is found by: the words it is described with, and how many people were counted in it. The words
+// What a shot is found by (asked.mjs): the words it is described with, and how many people were counted in it. The words
 // are those a model wrote on watching the clip and the labels an agent or the person gave; the people are
 // counted in single pictures of it, one a second. A clip nobody described, or whose pictures nobody counted
 // people in, is said to be that, never to hold nothing.
-import { round6 } from '../records.mjs';
 import { vlmSearchText } from '../vlm.mjs';
 import { labelWays, mergeSpans, stem, wordsIn } from './common.mjs';
 
-const SMALL = new Set('a an the of with in on at and or is are was were be been being to by for from into onto over under near it its this that these those there their his her they he she as while where which who some any there no not very i me my we us our you your can could will would should have has had do does did just like so but what when how if than then too also really something up out off'.split(' '));
-// Words of a question that ask for nobody: they count people, so no description is looked through for them.
-const NOBODY = /\b(?:no ?(?:body|one)|(?:no|without|zero)(?: any)? (?:people|persons?|humans?)|unpeopled|deserted|uninhabited)(?: in(?: it| them)?)?\b/gi;
-
-// What is asked for: each word once, { said, stem }, and whether it asks for nobody.
-export function askedWords(q) {
-  const asked = new Map();
-  const without = String(q ?? '').replace(NOBODY, ' ');
-  for (const w of wordsIn(without)) if (!SMALL.has(w) && !asked.has(stem(w))) asked.set(stem(w), { said: w, stem: stem(w) });
-  return { words: [...asked.values()], nobody: without !== String(q ?? '') };
-}
-
-// Whether a word as it stands in a text is one that was asked for: an { stem } of askedWords, or a piece of
+// Whether a word as it stands in a text is one that was asked for: a { stem } of the question, or a piece of
 // a word as the other searches look for it.
 export const isAsked = (w, a) => (a.stem ? wordsIn(w).some((x) => stem(x) === a.stem) : String(w).toLowerCase().includes(a));
 
@@ -28,7 +15,7 @@ const ABSENT = /\b(?:no|without|zero|not any|free of|empty of|devoid of|absence 
 export const namesPeople = (text) => PERSON.test(String(text ?? '').replace(ABSENT, ' '));
 
 const DESCRIBES = new Set(['shot_description', 'description', 'action']);
-// One clip's descriptions as { from_s, to_s, text, stems, whole, fact }. whole: it says what the shot shows, not
+// One clip's descriptions as { from_s, to_s, text, whole, fact }. whole: it says what the shot shows, not
 // one thing in it alone. Kept beside the fact it is of, which stays the same while the film does.
 // all: what was recognised, heard and said in it too, each as it stands.
 const kept = new WeakMap();
@@ -44,49 +31,12 @@ export function describedIn(facts, backend = null, { all = false } = {}) {
     let d = kept.get(f);
     if (!d) {
       const text = model ? vlmSearchText(f.raw) : measured ? String(MEASURED[f.kind](f) ?? '').replace(/_/g, ' ') : [f.kind, f.label, f.note].filter(Boolean).join(' ').replace(/_/g, ' ');
-      d = { from_s: f.from_s, to_s: f.to_s, text, stems: new Map(wordsIn(text).filter((w) => !SMALL.has(w)).map((w) => [stem(w), w])), whole: model || (!measured && DESCRIBES.has(f.kind)), fact: f };
+      d = { from_s: f.from_s, to_s: f.to_s, text, whole: model || (!measured && DESCRIBES.has(f.kind)), fact: f };
       kept.set(f, d);
     }
     out.push(d);
   }
   return out;
-}
-
-// Which shots are described with the words asked for, over a whole film. clips: [[id, described]], as
-// describedIn gives them. Few shots are described with a word that says much, so that word weighs more.
-// ways: the stems of each way it was said, when it was said in several. Each way counts as much as any other,
-// by how much of it a shot has, and a shot that has much of one fits closely: those stand first. Much is two
-// fifths by what the words say: one rare word of two, where the other is nowhere in the film, and not a
-// common one.
-const MUCH = 0.4;
-export function findWords(words, clips, ways = null) {
-  const withWord = words.map(() => 0);
-  const said = new Map();
-  let shots = 0;
-  const hits = new Map();
-  for (const [id, described] of clips) {
-    for (const d of described) {
-      shots += 1;
-      for (const [s, w] of d.stems) { const e = said.get(s) ?? { word: w, n: 0 }; e.n += 1; said.set(s, e); }
-      const has = words.map((w) => d.stems.has(w.stem));
-      has.forEach((h, i) => { if (h) withWord[i] += 1; });
-      if (has.some(Boolean)) { const list = hits.get(id) ?? []; list.push({ ...d, has }); hits.set(id, list); }
-    }
-  }
-  const weight = withWord.map((n) => Math.log(1 + shots / Math.max(1, n)));
-  const at = new Map(words.map((w, i) => [w.stem, i]));
-  const sum = (stems, has) => stems.reduce((n, s) => n + (!has || has[at.get(s)] ? weight[at.get(s)] : 0), 0);
-  const shares = (h) => ways.map((stems) => sum(stems, h.has) / sum(stems));
-  const close = (h) => !!ways && shares(h).some((x) => x >= MUCH);
-  // Of each clip the shots that fit best: a clip of one shot about a beach and one about a car is found at the beach.
-  const best = new Map();
-  for (const [id, list] of hits) {
-    const score = ways ? (h) => shares(h).reduce((n, x) => n + x, 0) + (close(h) ? ways.length : 0) : (h) => h.has.reduce((n, x, i) => n + (x ? weight[i] : 0), 0);
-    const top = Math.max(...list.map(score));
-    best.set(id, { score: round6(top), all: list.some((h) => h.has.every(Boolean)), close: list.some(close), shots: list.filter((h) => score(h) >= top - 1e-9).map((h) => ({ from_s: h.from_s, to_s: h.to_s, fact: h.fact, words: words.filter((_, i) => h.has[i]).map((w) => w.said) })) });
-  }
-  const common = () => [...said.values()].filter((x) => x.word.length > 2).sort((a, b) => b.n - a.n || a.word.localeCompare(b.word)).slice(0, 30).map((x) => x.word);
-  return { best, shots_with: Object.fromEntries(words.map((w, i) => [w.said, withWord[i]])), common };
 }
 
 // ---------- how many people ----------

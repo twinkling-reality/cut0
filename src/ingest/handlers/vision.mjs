@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { checkInput } from '../../media.mjs';
 import {
-  HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE, isLivePhotoClip, topLabels,
+  HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE, isLivePhotoClip, missed, topLabels,
 } from '../common.mjs';
 
 export function createVisionHandlers(ctx, frames) {
@@ -73,7 +73,7 @@ export function createVisionHandlers(ctx, frames) {
       { name: 'vision.people', value: { max: Math.max(0, ...people), frames_with_people: people.filter((p) => p > 0).length, frames: people.length }, text: Math.max(0, ...people) > 0 ? 'people' : '' },
     ];
     store.observe(run, items);
-    return { note: `${visFrames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame` };
+    return { note: `${visFrames.length} frames, ${out.ms_per_frame ?? '?'} ms a frame${missed(out)}` };
   }
 
   const prints = async (job) => frames.printsJob(job, { actor, progress: progress(job), failedBefore });

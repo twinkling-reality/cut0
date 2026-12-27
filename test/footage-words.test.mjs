@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { boardGet, mint, ownerPost, startTestDaemon, tool } from './helpers.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
-import { askedWords, countedPeople, namesPeople } from '../src/footage/described.mjs';
+import { countedPeople, namesPeople } from '../src/footage/described.mjs';
 
 let d; let token;
 const E = Object.fromEntries(['probe', 'meta', 'vision', 'vlm'].map((n) => [n, extractorActor(n, n, '1')]));
@@ -45,18 +45,18 @@ after(() => d?.stop());
 
 test('the words of a shot and nobody in it, in one question', async () => {
   const r = await ask('q=sea%20waves&people=none');
-  assert.deepEqual(names(r).sort(), ['empty', 'untimed', 'walksIn', 'walksIn'], 'the sea, and no one counted in it');
-  assert.equal(names(r)[0] === 'untimed', false, 'what has both words stands before what has one');
-  assert.equal(names(r).at(-1), 'untimed');
+  assert.deepEqual(names(r).sort(), ['empty', 'walksIn', 'walksIn'], 'sea waves, and no one counted in it');
   assert.deepEqual(spans(r).filter((_, i) => names(r)[i] === 'walksIn').sort(), [[0, 2], [5, 8]], 'only the stretches between pictures without anyone');
-  assert.deepEqual(r.words.shots_with, { sea: 6, waves: 4 });
-  assert.equal(r.words.clips_with_all, 2);
-  assert.ok(r.matches.every((m) => m.counted.people === 0 && m.words.includes('sea')));
+  assert.deepEqual(r.words.clips_with, { 'sea waves': 4 });
+  assert.ok(r.matches.every((m) => m.counted.people === 0 && /sea waves/.test(m.why)));
   // Never given as empty: nobody counted, nobody described, or the words name somebody.
   assert.deepEqual(r.counted_apart, { not_described: 1, not_looked: 1, unsure: 1 });
   assert.match(r.line, /nobody counted people.*people=not_looked.*names? somebody.*people=unsure/s);
   assert.deepEqual(names(await ask('q=sea&people=not_looked')), ['unlooked']);
   assert.deepEqual(names(await ask('q=sea&people=unsure')), ['far']);
+  // A clip nobody described is found by what was recognised in its pictures, before those whose words only mean the same.
+  const seen = await ask('q=ocean');
+  assert.deepEqual([names(seen)[0], names(seen).length, seen.counted_apart?.not_described ?? 0], ['unsaid', 7, 0]);
   assert.ok(!JSON.stringify(r).includes(id(10)), 'a clip that is held back is in no list and no count');
 });
 
@@ -67,7 +67,7 @@ test('how many people, whose faces, what time of day and which place', async () 
   assert.deepEqual(names(await ask('people=any&faces=true')), ['woman']);
   assert.deepEqual(names(await ask('people=0&q=road')), ['road'], 'a number is understood');
   const morning = await ask('time_of_day=morning&people=none&q=sea');
-  assert.deepEqual([...new Set(names(morning))].sort(), ['empty', 'walksIn']);
+  assert.deepEqual([...new Set(names(morning))].sort(), ['empty', 'unsaid', 'walksIn']);
   assert.equal(morning.counted_apart.time_unknown, 1);
   assert.equal(morning.counted_apart.no_time_zone, 1);
   assert.deepEqual(names(await ask('time_of_day=night')), ['road']);
@@ -78,36 +78,38 @@ test('how many people, whose faces, what time of day and which place', async () 
 test('a question that finds nothing says why and what there is', async () => {
   const none = await ask('q=submarine');
   assert.equal(none.matches.length, 0);
-  assert.deepEqual(none.words.shots_with, { submarine: 0 });
+  assert.deepEqual(none.words.clips_with, { submarine: 0 });
   assert.ok(none.words.common_here.includes('sea') && none.words.common_here.includes('waves'), JSON.stringify(none.words));
   assert.ok(!none.words.common_here.includes('the'));
   const nobody = await ask('q=sea%20with%20nobody%20in%20it');
-  assert.match(nobody.line, /add people=none/);
-  assert.deepEqual(Object.keys(nobody.words.shots_with), ['sea']);
+  assert.deepEqual(names(nobody).sort(), names(await ask('q=sea&people=none')).sort(), 'said in the sentence or beside it, it is the same question');
+  assert.deepEqual([nobody.asked.pieces, Object.keys(nobody.words.clips_with)], [{ people: 'none', words: ['sea'] }, ['sea']]);
   for (const [query, says] of [['people=lots', /people is none, one, two, more/], ['time_of_day=noon', /time_of_day is morning, afternoon, evening, night/]]) {
     const r = await tool(d, token, 'read', { uri: `cut0://footage/film?${query}` });
     assert.ok(r.status === 422 && says.test(r.json.line), r.text);
   }
   const found = await tool(d, token, 'find', { project: 'film', text: 'submarine harbour' });
   assert.equal(found.json.count, 0);
-  assert.match(found.json.next, /^Nothing fits among what was looked through, .* Next: say it 3 to 5 ways/);
-  assert.ok(!found.text.includes('submarine'));
+  assert.deepEqual([found.json.items, found.json.near.map((m) => m.asset)], [[], [id(7)]], 'words no record has are asked of the footage, as one sentence');
+  assert.match(found.json.next, /^Next: say it 3 to 5 ways/);
   assert.equal((await tool(d, token, 'find', { project: 'film', text: 'submarine', type: 'claim' })).json.next, undefined, 'not where no shot was looked for');
-  assert.deepEqual(names(await ask('q=submarine%20harbour')), ['walksIn']);
+  // What has a part of it is not given as fitting: it stands apart, with what it lacks.
+  const part = await ask('q=submarine%20harbour');
+  assert.deepEqual([part.matches, part.near.map((m) => [m.asset, m.why, m.without])], [[], [[id(7), 'its description says harbour', 'nothing says submarine']]]);
+  assert.match(part.line, /Nothing fits all of it: near holds what comes nearest/);
 });
 
 test('the person\'s own read searches the same way, and a clip they hold back is found by nothing in it', async () => {
   const own = async () => { const r = await boardGet(d, '/api/board/footage?project=film&q=sea&people=none'); assert.equal(r.status, 200, r.text); return [...new Set(names(r.json))].sort(); };
   const act = async (op, also) => { const r = await ownerPost(d, op, { project: 'film', asset: id(10), ...also }); assert.equal(r.status, 201, r.text); };
-  assert.deepEqual(await own(), ['empty', 'untimed', 'walksIn']);
+  assert.deepEqual(await own(), ['empty', 'unsaid', 'untimed', 'walksIn']);
   await act('release');
-  assert.deepEqual(await own(), ['empty', 'held', 'untimed', 'walksIn'], 'there again once it is let go');
+  assert.deepEqual(await own(), ['empty', 'held', 'unsaid', 'untimed', 'walksIn'], 'there again once it is let go');
   await act('hold', { hold: true });
-  assert.deepEqual(await own(), ['empty', 'untimed', 'walksIn']);
+  assert.deepEqual(await own(), ['empty', 'unsaid', 'untimed', 'walksIn']);
 });
 
 test('words, and pictures counted one by one', () => {
-  assert.deepEqual(askedWords('A wide beach with nobody in it, waves crashing').words.map((w) => w.said), ['wide', 'beach', 'waves', 'crashing']);
   for (const text of ['No people are visible', 'a car drives; nobody is around', 'a shore without any visible people or animals', 'No one is on the pier', 'waves on a shore']) assert.equal(namesPeople(text), false, text);
   for (const text of ['A man walks', 'hands pour tea', 'no cars, two hikers']) assert.equal(namesPeople(text), true, text);
   // Pictures that are missing between two others are not said to be empty.

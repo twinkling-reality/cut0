@@ -30,7 +30,8 @@ open, superseded or reversed. A no keeps its scope: one item, a kind of item, or
 It is never widened without the owner. A pick or a no is on a decision's options, or on versions
 of one scene (`branches`) the owner compared without a decision; a newer ruling on the same decision,
 or on that scene's versions, supersedes the older. A ruling relayed from chat never replaces one of
-the owner's own, nor a standing no: only the owner rules again, on the board. A ruling reaches, in
+the owner's own, nor a standing no: only the owner rules again, on the board. (The chat that relayed a no may put the same
+words on another shot of the same cut, where they went to the wrong one, until the next cut is sent.) A ruling reaches, in
 their inboxes, the lane that asked the decision and every lane that made a version among those
 compared.
 
@@ -168,7 +169,8 @@ and reaches agents only when the owner shares class P. Names taken from Final Cu
 event folders) are kept only when the library read keeps names, and shown only to readers of class
 P; the owner may also give a scene a class P name. An agent that may not read class P cannot find a
 scene by such a name: to it, the name is no scene's, and naming it gets the same answer as a name no
-scene has, also when it proposes a scene added or renamed to it. The owner's accept of such a
+scene has, also when it proposes a scene added or renamed to it. Where the lists of a cut have a part
+of that name, such an agent is told the part by the scene's id. The owner's accept of such a
 proposal is worked out as the owner's, and refused there as a name taken.
 
 Agents propose the same changes in `propose`, each with its reason. A proposal changes nothing until
@@ -301,9 +303,9 @@ lists 40. Past that it says how many it leaves out and where they all are (`stan
 `count`, `uri`, `line`); a no or a locked rule is never left out, however many there are. `brief` for
 the whole film and `cut0://precedents/<project>` list every one.
 
-`find` takes several phrasings of one question and searches their union, in the footage and in the
-records (with the `type` of a record, that record first),
-and `cut0://vocabulary` lists the owner's words, topics, scene names and concept names to write
+`find` takes one plain sentence, or several phrasings of one question, and searches the footage
+([Asking the footage](media.md#asking-the-footage)) and the records (with the `type` of a record,
+that record first), and `cut0://vocabulary` lists the owner's words, topics, scene names and concept names to write
 them with.
 
 ## Levels: person, identity, outlet and work
@@ -340,7 +342,35 @@ Each precedent counts, from events, how often it was pushed to a lane, followed,
 overridden. When three or more precedents of one kind and topic agree, the board offers the owner
 a rule or a check that cites them. Nothing changes until the owner writes it.
 
-In Techniques the owner sees these as one thing, his rules: My rules for all his work, Film rules for
+Nor does it take a topic, or an agent that proposes one. cut0 reads which way each thing he said goes
+("too short" of a shot in the lake part), what is in that shot (a face, nobody, somebody who speaks, what is seen),
+and what he kept, had thrown out and changed in a version of his own, or in Final Cut Pro. What comes back in three places and two cuts at the
+least, and hardly ever the other way, is told to agents before they cut, with his words: how he wants it, how long those
+shots were where he spoke of one at a time, and which shots of the newest cut are as he asked not to have them. That is no rule. It is never a fault, and
+nothing is stopped by it. Somebody who says much of many things says some of it alike by chance, so of them it takes more
+before anything is told. What an agent changed from one cut to the next is not counted as his.
+
+A change in Final Cut Pro is read from the library, which cut0 reads again after each. It counts only in a timeline that was one
+of the cuts, or a part of one, shot for shot, when it was first read: longer or shorter by more than a trim of the edge, taken out, or
+put back from an earlier cut. It counts for less than a word, as a shot is also made shorter so that the next one falls right. Of a film he puts together by hand nothing is made, as there every clip is made shorter, also where a cut was made of it later. Nor is anything made
+of a timeline that is another film by now, that is nearer to a later cut, or in which an agent said it worked.
+
+When it is surer still, he is asked: "You asked five times for longer shots with a face in them: in Lake, in Car and in
+Evening." It waits under Suggested with what he said, one at a time, and an agent may ask him the same in the chat. There he
+says yes in his own words: the rule then stands for this film as passed on, holds his yes beside what he was asked, is
+checked by nothing, and he drops it as any other. An agent cannot say it for him where cut0 hears that chat
+([heard](../how-to/claude-code-sessions.md)): the words have to be among what he typed since there was something to ask, what he typed once answers one such question alone, and a "but" or a "wait, no" beside it makes it no yes. It cannot take a suggestion
+that rests on something private it was not told of either, and to all his films only he puts it, in cut0. A no ends the
+asking.
+
+A rule he goes against twice, with nothing said its way after that, is not kept in silence: agents are told what he
+said since and to ask him whether it still holds, and he finds it with the rule in cut0, under Since then. cut0 changes
+nothing. A rule he put to all his films counts in each of them, here too: it is not asked for again in the next one.
+
+What holds for one part of the film is kept by the part and not by its name. Where he keeps that name to himself, the rule
+as agents read it names the part by its id; on his own page it has its name.
+
+In Settings the owner sees these as one thing, his rules: My rules for all his work, Film rules for
 this film, and Suggested while one waits, which come into the open page as agents make them. A
 suggestion shows his words it rests on, word for word, only when they are on record as his; then who
 suggested it and when. He takes it for this film or for all his work, puts it in his own words, or
@@ -348,7 +378,7 @@ drops it, and a suggestion he drops is not offered again from the same words of 
 
 Most of what he does comes with no words: he keeps a shot, asks one back, locks a part, picks a version
 over another. Agents read these acts as facts (`cut0://acts/<project>`), each with what was measured of
-it and what stood beside it. cut0 draws nothing from them and never says what his taste is: an agent
+it and what stood beside it. cut0 counts what comes back in them, as above, and never says what his taste is: an agent
 may suggest a rule that cites at least three of them, and he decides. Such a suggestion says what it
 rests on in the same line ("You kept 4 shots like this, 4 to 5.9 s"; the seconds only for a rule about a
 shot's length, and an agent whose number lies outside them has to say why), and the shots he acted on come first among
@@ -385,7 +415,7 @@ no role, and what any chat there works on, are not in it. The owner can merge tw
 
 ## Editing concepts
 
-45 editing concepts are seeded at start from `src/concepts.json`: definitions, what each is for,
+50 editing concepts are seeded at start from `src/concepts.json`: definitions, what each is for,
 steps in Final Cut Pro, and source links.
 
 ## Markdown views

@@ -1,10 +1,15 @@
 // A made-up film in which every kind of record that can be private (class P) holds one private text,
 // each with a word of its own that is nowhere else: PRIVATE and the name of the kind.
+import fs from 'node:fs';
 import path from 'node:path';
 import { makeMedia, mint, ownerPost, tool } from './helpers.mjs';
 import { contentId } from '../src/media.mjs';
 import { keepHeard } from '../src/claude-code/heard.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
+import { EDIT_TABLE_COLUMNS } from '../src/edit-table.mjs';
+import { keepAsBefore } from '../src/as-before-told.mjs';
+import { asBefore } from '../src/kit/as-before.mjs';
+import { saveProjectFormat } from '../src/work-folders/project-format.mjs';
 
 export const PRIVATE = /quokka[a-z]+/gi;
 
@@ -13,8 +18,9 @@ export const PRIVATE = /quokka[a-z]+/gi;
 // faces: two people are seen in it, one in each clip, and the name is said of the face of one of them.
 // film, title, mark, lanes: what the film is called, the word its texts begin with, and what the names of its
 // lanes begin with, so that one cut0 can hold two of them. beside: the film next to it, null for none.
-// open: the same texts with nothing private about them.
-export async function makePrivateFilm(d, dir, { twin = false, faces = false, film = 'film', title = 'The film', mark = 'quokka', lanes = '', beside = 'other', open = false, identity = 'harbour' } = {}) {
+// open: the same texts with nothing private about them. softly: the word that all of them end in.
+// cuts: two cuts of it were sent, whose lists have the part with the private name, and things were said of them there.
+export async function makePrivateFilm(d, dir, { twin = false, faces = false, film = 'film', title = 'The film', mark = 'quokka', lanes = '', beside = 'other', open = false, identity = 'harbour', softly = 'softly', cuts = false } = {}) {
   const { store } = d;
   const word = (kind) => `${mark}${kind}`;
   const P = { class: open ? 'D' : 'P' };
@@ -30,7 +36,7 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
   const range = (id, from, to) => `cut0://range/${id}/${from}-${to}`;
 
   const kinds = new Set();
-  const say = (kind) => { kinds.add(word(kind)); return `${word(kind)} ${twin ? 'not a word of it' : 'said softly'}`; };
+  const say = (kind) => { kinds.add(word(kind)); return `${word(kind)} ${twin ? 'not a word of it' : `said ${softly}`}`; };
   const either = (one, other) => (twin ? other : one);
   const own = async (op, body) => {
     const r = await ownerPost(d, op, { project: film, ...body });
@@ -60,7 +66,7 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
   // What people say, and what was read of the film's library.
   const runs = ['1', '2'].map((version) => {
     const run = store.startRun(extractorActor('speech', 'SpeechAnalyzer', version), film, { asset: a, params: { muted: [], held: [] } });
-    store.observe(run, [{ name: 'speech.text', ...P, about: { asset: a, in: '1', out: '2' }, value: { text: say('speech'), speaker: 'speaker-1', words: [[1, 1.5, word('speech')], [1.5, 2, either('softly', 'loudly')]] }, text: word('speech') }]);
+    store.observe(run, [{ name: 'speech.text', ...P, about: { asset: a, in: '1', out: '2' }, value: { text: say('speech'), speaker: 'speaker-1', words: [[1, 1.5, word('speech')], [1.5, 2, either(softly, 'loudly')]] }, text: word('speech') }]);
     return run;
   });
 
@@ -73,7 +79,7 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
   const hidden = await scene(say('scene'), P);
   await own('scene', { action: 'role', scene: opening, role: word('role'), ...P }); kinds.add(word('role'));
   await own('scene', { action: 'line', scene: opening, line: say('line'), ...P });
-  const branch = (label, more = {}) => made('propose', { project: film, branches: [{ scene: opening, label, rationale: 'it opens calmly', ranges: [range(a, 0, 2), range(b, 0, 1)], ...more }] }).then((r) => r.records.branches[0]);
+  const branch = (label, more = {}) => made('propose', { project: film, branches: [{ scene: opening, label, rationale: `it opens calmly, as ${label} does`, ranges: [range(a, 0, 2), range(b, 0, 1)], ...more }] }).then((r) => r.records.branches[0]);
   const v1 = await branch('First');
   const v2 = await branch('Second', { ranges: [range(a, 1, 3)], parent: v1 });
   const v3 = await branch('Third', { ranges: [range(b, 0, 2)], parent: v2 });
@@ -139,6 +145,7 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
     }
     // Now, with the faces there: cut0 looks for those of a clip that has none by itself.
     await own('setting', { name: 'vision.faces', value: true });
+    await own('setting', { name: 'presence.say', value: true });
   }
   await own('name_person', { person: either('person-1', 'person-2'), name: word('person') });
   await own('name_place', { cell: '37.8,-122.4', name: word('place') });
@@ -165,6 +172,8 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
   await own('place', { identity });
   await own('batch', { action: 'start', title: 'Two checks', tasks: [{ key: 'a', mode: 'ask', text: 'ready?' }], policy: { auto_go: false } });
 
+  if (cuts) await sendCuts({ store, own, made, chat: chats[0], dir: path.join(dir, `${twin ? 'twin' : film}-lists`), film, media, hidden, ids: { 'clip30.mp4': a, 'clip25.mov': b } });
+
   // A chat given work in the other film, with a key that is bound to none.
   if (beside) {
     await own('scene', { project: beside, action: 'add', name: 'Elsewhere' });
@@ -187,4 +196,52 @@ export async function makePrivateFilm(d, dir, { twin = false, faces = false, fil
     { name: 'fcp.name', about: { asset: seq.slice(0, 17), in: '0', out: '2' }, value: { item: 'i1', name: say('item'), of: 'item' }, text: word('item'), ...P },
   ]);
   return { film, chats, a, b, song, sequence: seq.slice(0, 17), media, runs, kinds, reasons, ofSpeech, toOneLane, own, made, maker, opening, hidden, inHidden, v1, v2, v3, v4, v5, vp };
+}
+
+// Two cuts as cut0 kit leaves them, with the lists that are being worked on and a version of the hidden part that was tried.
+// In that part they said not to touch a stretch, kept a shot that the second cut has not, and wrote of a third one.
+async function sendCuts({ store, own, made, chat, dir, film, media, hidden, ids }) {
+  const FPS = 25, at = path.join(dir, 'film');
+  const name = store.db.prepare('SELECT name FROM scenes WHERE project = ? AND id = ?').get(film, hidden).name;
+  const list = (rows) => {
+    let rec = 0;
+    const one = ([m, from, to], i) => { const row = { kind: 'pic', row: `V${i + 1}`, media: m, file: media[m], src_in: from, src_out: to, rec_in: rec, rec_out: rec += Math.round((to - from) * FPS), lane: 0, level_db: 0 }; return EDIT_TABLE_COLUMNS.map((k) => row[k] ?? '').join('\t'); };
+    return `${[EDIT_TABLE_COLUMNS.join('\t'), ...rows.map(one)].join('\n')}\n`;
+  };
+  const long = (rows) => rows.reduce((n, [, from, to]) => n + Math.round((to - from) * FPS), 0);
+  const write = (parts) => {
+    fs.mkdirSync(at, { recursive: true });
+    let starts = 0;
+    const rows = Object.entries(parts).map(([part, shots]) => { fs.writeFileSync(path.join(at, `${part}.tsv`), list(shots)); starts += long(shots); return { name: part, starts: starts - long(shots), frames: long(shots) }; });
+    fs.writeFileSync(path.join(at, 'FILM.tsv'), `${['part\ttable\tstart_f\tframes', ...rows.map((p) => `${p.name}\tfilm/${p.name}.tsv\t${p.starts}\t${p.frames}`)].join('\n')}\n`);
+    return rows;
+  };
+  const send = (cut, day, parts, replies = []) => {
+    const rows = write(parts);
+    const to = path.join(at, 'sent', cut);
+    fs.mkdirSync(to, { recursive: true });
+    for (const part of Object.keys(parts)) fs.copyFileSync(path.join(at, `${part}.tsv`), path.join(to, `${part}.tsv`));
+    fs.writeFileSync(path.join(to, 'SENT.json'), JSON.stringify({ name: cut, told: `${cut}, as it is.`, date: `2026-01-0${day}T10:00:00.000Z`, fps: FPS, parts: rows, replies }));
+    fs.writeFileSync(path.join(at, 'LAST-SENT.txt'), `${cut}\n`);
+  };
+  const [A, B] = ['clip30.mp4', 'clip25.mov'];
+  // Opening is 0 to 3 s of the first cut, the hidden part 3 to 9.
+  send('harbour-v1', 1, { Opening: [[A, 0, 2], [B, 0, 1]], [name]: [[A, 0, 2], [B, 1, 2], [A, 2, 3], [B, 0, 2]], Ending: [[B, 0, 2]] });
+  saveProjectFormat(store, DAEMON, film, { manifest: 'film/FILM.tsv', parts_dir: 'film', part_tables: 'film/*.tsv', fps: FPS, sent_dir: 'film/sent', last_sent_file: 'film/LAST-SENT.txt', project_root: dir });
+  // One after the other: records of one moment are listed in either order.
+  for (const v of [{ text: "don't touch it", verdict: 'lock', t: '0:03 to 0:05' }, { text: 'keep that one', verdict: 'yes', t: '0:06.5' }, { text: 'the music is too loud there', verdict: 'reversal', t: '0:04', lets_go: 'sound' }]) await made('relay', { project: film, verdicts: [v] }, chat);
+  const note = await own('precedent', { kind: 'note', scope: 'item', origin: 'watch:harbour-v1:7.50', text: 'This shot is too long.' });
+  send('harbour-v2', 2, { Opening: [[A, 1, 3]], [name]: [[A, 0, 2], [B, 0, 2]], Ending: [[B, 0, 1], [A, 0, 1]] }, [{ note: note.ref, text: 'It is shorter now.', at_s: 3 }]);
+  // What of the second is as it was in the first is kept beside it, as the kit does when it is made, the part with the private name in it.
+  const cut = (n) => ({ name: n, movie: null, parts: ['Opening', name, 'Ending'].map((p) => ({ name: p, table: path.join(at, 'sent', n, `${p}.tsv`) })) }); const held = await asBefore({ was: cut('harbour-v1'), now: cut('harbour-v2'), root: dir, fps: FPS });
+  held.wrong.push({ of: 'sound', shot: `${name} V1`, at_s: 2.5, to_s: 4, what: 'late', says: `all of it comes later in ${name}` }); keepAsBefore(path.join(at, 'sent', 'harbour-v2'), held, { parts: ['Opening', name, 'Ending'], clipOf: (file) => ids[path.basename(file ?? '')] ?? null });
+  await own('precedent', { kind: 'note', scope: 'item', origin: 'watch:harbour-v2:4.50', text: 'Make this shot shorter.' });
+  // What is worked on now: the shot is longer again, and the stretch begins later.
+  write({ Opening: [[A, 1, 3]], [name]: [[A, 0.5, 2], [B, 0, 2.5]], Ending: [[B, 0, 1], [A, 0, 1]] });
+  fs.mkdirSync(path.join(at, 'tries', 'work'), { recursive: true });
+  fs.writeFileSync(path.join(at, 'tries', 'calmer.tsv'), list([[A, 0, 3]]));
+  fs.writeFileSync(path.join(at, 'tries', 'calmer.json'), JSON.stringify({ part: name, version: 'calmer', line: 'one shot alone' }));
+  const begun = path.join(at, 'tries', 'work', 'faster.start.json');
+  fs.writeFileSync(begun, JSON.stringify({ part: name, name: 'faster', why: 'three short shots' }));
+  fs.utimesSync(begun, new Date(), new Date(Date.now() - 60000));
 }

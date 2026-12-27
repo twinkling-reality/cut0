@@ -96,7 +96,7 @@ export function exchangesOf(st, partId, { titleOf, agoOf, waitsFor }) {
     const state = spentOut(r) ? 'limit' : r.reply_line ? 'answered' : stopped ? 'stopped' : r.status === 'running' && r.phase !== 'plan' ? 'working' : ENDED.has(r.status) || r.status === 'done' ? 'ended' : 'waiting';
     return {
       key: r.run, run: r.run, time: r.time, text: r.request ?? r.title ?? '', state, answer: state === 'stopped' ? null : r.reply_line ?? null,
-      who: OWN, model: r.served ?? modelName(r.model), when: agoOf(stopped ?? r.ended ?? r.time), waits: { name: OWN }, since: r.time,
+      who: OWN, model: modelName(r.model) ?? r.served, when: agoOf(stopped ?? r.ended ?? r.time), waits: { name: OWN }, since: r.time,
       ...(spentOut(r) ? { limit: r.limit_usd, most: r.again?.op?.cost_max_usd ?? null } : {}),
     };
   });

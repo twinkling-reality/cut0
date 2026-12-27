@@ -14,7 +14,7 @@ back to the default.
 | Jobs at once | More jobs than this wait for their turn. | As many as cut0's own kinds of work run side by side, at most one for every 2 GB of memory, at most 16 | 8 |
 | Memory per job | A job that takes more, with every program it started, is stopped. | A quarter of the memory, 8 GB at least, 32 at most; half of it on a Mac with less than 16 GB | 8 GB |
 | Time per job | A job that runs longer is stopped. Where one job works through many clips or pieces, each counts by itself. Time while the Mac sleeps does not count. | 120 minutes, 240 with fewer than 8 cores | 120 min |
-| Memory kept free | No new job starts while less memory than this is free, or while macOS warns that memory is short. | A fifth of the memory | 6 GB |
+| Memory kept free | No new job starts while less memory than this is free, or while macOS warns that memory is short. Only the list of new clips is still made, one file after the other, as it takes next to none: down to half of this. | A fifth of the memory | 6 GB |
 
 A change counts from the next job on; a job that runs keeps the limits it began with. Only you set them: no
 agent can. They are kept for this Mac alone, so a cut0 that moves to another one works them out anew.

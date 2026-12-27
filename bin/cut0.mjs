@@ -44,7 +44,7 @@ const USAGE = `usage: cut0 <command> [options]
   listen-check --url <page> [--start <s>] [--seconds 10] [--browser default|<bundle id>] | --app <bundle id> | --pid <pid>
              [--separate <dir>] [--separate-device mps|cpu]
                                             (listens once on this Mac and prints the numbers; nothing is kept)
-  backup                                    (a backup of the database now, with the lead token; kept until you delete it)
+  backup                                    (a backup of the database now, with the lead token; kept for 30 days)
   restore    [<backup>] [--data <dir>] [--keys <dir>] [--backups <dir>] [--replace]
                                             (puts a backup in the place of the database, with cut0 stopped; without
                                              one it lists them. --replace: also when the database holds anything newer)
@@ -62,11 +62,14 @@ const USAGE = `usage: cut0 <command> [options]
                                              nothing unless --start-new-chain is given)
   token      mint --lane <name> [--scopes read,propose,post,export] [--model <name>] [--role <job>] [--title <work>] [--goal <team goal>]
              [--project <id> [--scene <scene> | --thread <thread>]] | revoke --lane <name>
-  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--wait] [--again]
+  use        [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again]
                                             (run by an agent in the folder it works in, when the person says "use cut0":
                                              it looks at the folder, and prints the line with the one page on which they
                                              say yes to all of it. Nothing is on before that. --wait stays until they have
-                                             answered; --again asks once more after a no)
+                                             answered; --again asks once more after a no. --for: which program the
+                                             agent runs in, where cut0 cannot tell (codex, gemini, cursor, zed,
+                                             antigravity, claude-desktop); --show prints what would be written in that
+                                             program's settings, and asks nothing)
   call       [<tool>] ['<json>' | --file <args.json>] [--about] [--lane <chat>]
                                             (one of cut0's tools, as the chat that is on in this folder; without one it
                                              lists them, and --about says what one takes)
@@ -80,7 +83,9 @@ const USAGE = `usage: cut0 <command> [options]
                                             (what lets a Claude Code chat hear cut0 by itself, in the settings of the
                                              project in this folder: shown, then put in with your yes, and taken out;
                                              with --tools the chat's tools come through cut0 mcp from then on)
-  hook       <chat> [--wait] [--again]      (what those lines run; it reads Claude Code's words on its standard input)
+  hook       <chat> [--wait] [--again] [--as <program>]
+                                            (what those lines run; it reads Claude Code's words on its standard input,
+                                             or those of the program named)
   ingest     --project <id> --folder <dir> [--title <text>] [--reference] [--skip a,b] [--derived]
              --project <id> --retry-failed [all | <cause>]
                                             (queue failed jobs again, finished work never: those whose cause is put
@@ -112,6 +117,28 @@ const USAGE = `usage: cut0 <command> [options]
   resume
   export     --project <id> --name <name> --ranges <id or address>,... [--rate 25]
   relay      --post <id> --text <the owner's words> [--option <id>] [--chat-time <iso time>]
+  kit        begin <dir> [--asked <file>] [--day "<yyyy-mm-dd> [<hh:mm>]"] [--wait] [--project <id>]   (all a first cut needs, on one page)
+             | init <dir> [--title <text>] [--project <id>] [--fps <rate>] [--parts <a,b>] [--parts-dir <rel>] [--width <px>] [--height <px>] [--loud <LUFS>] [--force] [--data <dir>]
+             | columns                      (what goes into each column of a list)
+             | clips <dir> [--project <id>]
+             | footage <dir> [--sheets <folder>] [--day <yyyy-mm-dd> | --happening <name>] [--limit <n>] [--project <id>]
+             | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
+             | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
+             | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
+             | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--project <id>]
+             | voices <dir> [--since <cut>] [--project <id>]
+             | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--no-clock] [--project <id>] [--force]
+             | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--project <id>] [--force]
+             | try <dir> --part <part> --name <name> --why <text> [--asked <their words>] [--from <cut or version>] [--list <file>] [--project <id>] [--force]
+             | next <dir> [--use "<part>=<version>"]... [--from <cut>] [--name <ver>] [--told <text>] [--no-clock] [--project <id>]
+             | export <dir> [--to <file>] [--name <ver>] [--res 720p|1080p|4k] [--color hlg|sdr] [--codec h264|prores] [--preview <file>] [--no-verify] [--project <id>] [--force]
+             | inspect <dir> [--prev <ver>] [--cur <ver>] [--declared <parts>] [--project <id>]
+             | helpers <voice-clean|stabilize|vertical|contact-sheet|crop-sheet|credits-table>
+               [--in <file>] [--out <file>] [--much <0..100>] [--strength <name>] [--loudnorm] [--smoothing <n>] [--zoom <n>] [--compare <file>]
+               [--start <s>] [--end <s>] [--width <px>] [--height <px>] [--cols <n>] [--rows <n>] [--sheet <file>] [--asset <id>] [--project <id>]
+                                            (project-agnostic film kit: scaffold TSVs, render < 30 MB phone
+                                             previews, enforce declared changes, export full MP4/MOV without
+                                             Final Cut, and run local real-footage helpers)
 
   Every command but run, serve, demo, doctor, service, board-link, passkeys, lost-key, restore and listen-check talks to the
   daemon at --api or on --port, or to the one that runs on --data <dir>, and to no other when one of these is given (by
@@ -183,6 +210,10 @@ async function apiOf(a) {
   if (port) return `http://127.0.0.1:${port}`;
   if (!process.env.CUT0_API) {
     const keys = await keysOf(a);
+    if (typeof a.keys === 'string' && typeof a.data !== 'string') {
+      const port = keys && lastPort(keys);
+      if (port) return `http://127.0.0.1:${port}`;
+    }
     const at = await ownPort(a);
     if (!at) await notStarting(a);
     const port = at ?? (keys && lastPort(keys));
@@ -204,10 +235,16 @@ function keyOf(a) {
 
 // One request to the daemon: { status, out }, or { why, cause } when it was not made or not answered.
 // The lead's key goes only to the cut0 that shows it knows it (src/lead-door.mjs).
-async function ask(a, method, route, body) {
+// here: with no key given it is asked as the chat that works in this folder, as `cut0 call` is, where there is one.
+async function ask(a, method, route, body, { here = false } = {}) {
+  const other = typeof a.api === 'string';
   const api = a.api = await apiOf(a);
   const { token, from } = keyOf(a);
   if (from === 'lead') return (await import('../src/lead-door.mjs')).askAsLead(api, token, { method, route, body });
+  if (here && !token && !a.lead && !other) {
+    const r = await (await import('../src/setup/call.mjs')).askHere(await keysOf(a), api, { method, route, body });
+    if (r) return r;
+  }
   let res;
   try {
     res = await fetch(api + route, {
@@ -220,7 +257,7 @@ async function ask(a, method, route, body) {
 
 // One request to the daemon. Returns { code } on failure (said on stderr), or { code: 0, out }.
 async function send(a, method, route, body) {
-  const r = await ask(a, method, route, body);
+  const r = await ask(a, method, route, body, { here: true });
   const { from } = keyOf(a);
   const data = dataOf(a);
   if (r.why) {
@@ -533,13 +570,15 @@ async function main(argv) {
   const [cmd, ...rest] = a._;
   const tool = (name, args) => call(a, 'POST', `/api/tools/${name}`, args);
   const old = cmd === undefined || cmd === 'help' || cmd === 'doctor' ? null : nodeLine();
-  if (a.help !== undefined && Object.hasOwn(COMMANDS, cmd ?? 'help')) { console.log(USAGE); return 0; }
-  const bad = old ?? optionsLine(a);
+  if (a.help !== undefined && cmd !== 'kit' && Object.hasOwn(COMMANDS, cmd ?? 'help')) { console.log(USAGE); return 0; }
+  const bad = old ?? (a.help !== undefined && cmd === 'kit' ? null : optionsLine(a));
   if (bad) return refused(cmd, bad);
   switch (cmd) {
     case 'run': {
       if (!command.length) return refused(cmd, 'Say which command: cut0 run ffmpeg -i in.mov out.mp4.');
       const { runCommand } = await import('../src/heavy/run.mjs');
+      // `cut0 run cut0 kit ...` runs this very one, with the key folder it was given: also where no command cut0 is on the PATH.
+      if (command[0] === 'cut0') command.splice(0, 1, process.execPath, fileURLToPath(import.meta.url), ...(typeof a.keys === 'string' && !command.includes('--keys') ? ['--keys', a.keys] : []));
       // The usual place of the limits is the key root itself, so no key folder is looked for.
       return endNow(await runCommand(command, { keyDir: a.keys || a.data ? await keysOf(a) : null }));
     }
@@ -698,7 +737,7 @@ async function main(argv) {
     case 'withdraw':
       if (!rest.length) return refused(cmd, 'Say which: cut0 withdraw d12 p7 --project <id> --why "...".');
       a.lead = true;
-      return tool('propose', { project: a.project, withdraw: rest.map((question) => ({ question, why: a.why })) });
+      return tool('propose', { project: a.project, withdraw: rest.map((question) => ({ question, why: a.why.at(-1) })) });
     case 'inbox':
       if (a.after === undefined && a.json === undefined) return endNow(await (await import('../src/cli-chat.mjs')).inbox(a, { keysOf, apiOf }));
       return tool('board_inbox', a.after !== undefined ? { after: Number(a.after) } : {});
@@ -712,6 +751,10 @@ async function main(argv) {
     case 'resume': return tool('lane_resume', {});
     case 'export': return tool('export_fcpxml', { project: a.project, name: a.name, ranges: String(a.ranges ?? '').split(',').filter(Boolean), ...(a.rate ? { rate: String(a.rate) } : {}) });
     case 'relay': return tool('relay', { post: a.post, text: a.text, ...(a.option ? { option: a.option } : {}), chat_time: a['chat-time'] ?? new Date().toISOString() });
+    case 'kit': {
+      const [usualData, keyDir] = [await dataHere(a) ?? defaultData(), await keysOf(a)];
+      return endNow(await (await import('../src/kit/cli.mjs')).runKitCli(a, rest, { usualData, port: lastPort(keyDir), keyDir }));
+    }
     default: break;
   }
   if (cmd !== undefined && cmd !== 'help') { console.error(unknownCommand(cmd, Object.keys(COMMANDS))); return 2; }

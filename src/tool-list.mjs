@@ -7,14 +7,15 @@
 // what: the tool in a line or two. fields: what a field is, only where its name does not say it.
 // {a*, b}: an object with a and b, a needed.
 import { nearestField } from './refusal.mjs';
+import { STORIES_SHORT } from './door-tools/stories.mjs';
 
 const SCENE = 'a scene id ("sc12") or key';
 const ASKS = 'owner ask ids ("k12") this answers';
 const SAY = {
   find: {
-    what: 'Ask a film for anything in your own words, said 3 to 5 ways (phrasings): the shots that fit best come first, with how much was looked through, and the owner\'s rules and decisions beside them; or list one type.',
+    what: 'Ask a film for anything in one plain sentence, in phrasings: ["quiet moments by the water with two people, not used yet"], or said a few ways. Each shot comes with its seconds and why, the best first, with how the sentence was read, how much was looked through, and the owner\'s rules and decisions beside them; or list one type.',
     fields: {
-      text: 'a name you know: every word must appear', phrasings: 'what it is called, what one sees, what one hears', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
+      text: 'a name you know: every word must appear', phrasings: 'a sentence with all of it: what is seen, said and heard, who, where, when, how it moves and feels', pieces: 'or taken apart, as asked.pieces gives it back', scene: `${SCENE}: brings its standing rules too`, topics: 'names from cut0://vocabulary', in: 'with asset: seconds', name: 'observations: start of the name, e.g. "speech"',
     },
   },
   read_many: { what: 'Read up to 50 cut0:// addresses in one call.', fields: {} },
@@ -29,14 +30,14 @@ const SAY = {
   propose: {
     what: 'Add what you made or concluded; the owner decides. Give any of the lists, all land together or none does. The ones you need most are spelled out, with * after what is needed; for another, read cut0://ask/propose/<list> first. A range is {asset, in, out} in seconds on the clip, or its address. Nothing you add overwrites anything; only the owner records rules, picks and lifts them.',
     fields: {
-      model: 'the model you run on', premise: 'the film in one sentence', answers_asks: ASKS, scene: `${SCENE}: its standing rules come back`, topics: 'names from cut0://vocabulary',
+      model: 'the model you run on', premise: 'the film in one sentence', story_plan: 'story & songs plan: {premise*, parts?, songs?}', stories: STORIES_SHORT, answers_asks: ASKS, scene: `${SCENE}: its standing rules come back`, topics: 'names from cut0://vocabulary',
       branches: 'versions of a part: {scene*, label*, ranges* [range, ...] in order, parent: the version it comes from, rationale*: why it is so, direction: 1 to 8 words, song, option: {decision, option}}',
       decisions: 'questions for the owner: {choice*: a key, question*, options* [{id*, label*, branch, note, recommended, media}] 2 or more, scene, context}',
       claims: '{subject*, predicate*, value*, confidence, basis, how, evidence}. subject: "project", an asset or range address, or {asset, in, out}; predicate: dotted words; confidence 0 to 1; basis: measured | judged; evidence: ids',
       steps: 'what you did: {do*, why*, check*: how to see it worked, branch, decision}',
       range_facts: 'labels on footage: {kind*, label, asset, from_s, to_s, note}',
       check_proposals: 'suggest a rule to the owner: {measure*, quote, said, acts, why}, with the numbers of the measure; it rests on quote or on acts',
-      version_states: 'how far a version of yours is, or why it is there when it was saved without a reason', scenes: 'a change to the film\'s parts, for the owner to accept', threads: 'what runs across parts', prior_routes: 'an earlier whole film', withdraw: 'a question of yours nobody needs to answer any more: {question*: its id, why*}',
+      version_states: 'how far a version of yours is, or why it is there', scenes: 'a change to the film\'s parts, for the owner to accept', threads: 'what runs across parts', prior_routes: 'an earlier whole film', withdraw: 'a question of yours nobody needs to answer any more: {question*: its id, why*}',
       concepts: 'editing ideas', links: 'from footage to a concept', guides: 'how a technique is done', actions: 'a log of what was done',
       setups: '', payoffs: '', facts: 'what a platform asks for', fact_checks: '', lifts: 'ask for a rule to reach further', conflicts: 'rules that clash', references: '',
     },
@@ -53,7 +54,7 @@ const SAY = {
   },
   board_inbox: { what: 'What the owner said since you last asked: answers, comments, verdicts and rules, word for word, and any version of yours that loses a shot they keep. Pass next back as after.', fields: {} },
   lane_checkpoint: { what: 'Save where you are, so that a fresh session goes on from it.', fields: { cursor: 'next of your last board_inbox', scene: 'the part you work on, or null' } },
-  lane_resume: { what: 'Call first in a session: who you are here, where you were, what the owner said since and the questions that wait for you.', fields: { model: 'the model you run on' } },
+  lane_resume: { what: 'Call first in a session: who you are here, where you were, what the owner said since and the questions that wait for you.', fields: { project: 'which film, where you work on several', model: 'the model you run on' } },
   ingest: {
     what: 'Add a folder of footage, stills or sound to a project (made if new) and start measuring it. Or, in place of folder: retry_failed, or layer to measure one thing again. Progress: cut0://project/<id>.',
     fields: { folder: 'absolute path', reference: 'true: not the project\'s own footage', skip: 'names in the folder to leave out', derived: 'true: renders and proxies too', retry_failed: 'true, "all" or one cause', layer: '', assets: 'with layer: only these', downstream: '' },
@@ -78,6 +79,14 @@ const SAY = {
     what: 'Make a short clip for a board_post: range (of), change (before, after, or step), pair (left, right) or grid (cells, 2 to 4). Each is an address, {asset*, in*, out*}, {branch*, in, out} or {decision*, option*}; at most 60 s, 30 s a side. You get its id and what it does not show, never the clip. With id alone: its status.',
     fields: { step: 'a step id', sound: 'whose sound plays', loop: 'repeats cleanly, 3 to 10 s', fade: '', labels: 'a name a side', id: '', of: '', before: '', after: '', left: '', right: '', cells: '' },
   },
+  lay_shots: {
+    what: 'The first cut from a story in words, one line for each shot: "a34d43c28a0a42d1a, 3-9 | why". cut0 works out the frames. With a shell, use cut0 kit lay instead. What a line can say: cut0://ask/lay_shots.',
+    fields: { story: '', lists: 'as it gave them, to change what the story names', cut_list: 'true: also as export_fcpxml takes it' },
+  },
+  look_at_happenings: {
+    what: 'New footage: look once, write a line a clip, and every search finds by what happens. Without form: the next happenings nobody looked at, and how to fill in the form. With form: writes it down. With a shell, use cut0 kit look instead: it makes sheets.',
+    fields: { form: 'the lines', most: '', from: '', to: '', looking: '', again: 'happenings by name' },
+  },
   listen: {
     what: 'Measure the sound of a public video page as it plays on this Mac: when music enters, how it rises, how far under the voices it sits. Give url, start_s, seconds and label; it runs once the owner says yes. Call again with id for the numbers.',
     fields: { url: '', start_s: '', label: 'a few words', id: '' },
@@ -88,7 +97,7 @@ const SAY = {
   },
   relay: {
     what: 'For the lead only: record the owner\'s words from chat, word for word. With post: the answer to it (text*, chat_time, option or yes). With precedent: a rule, pick or no, with exactly the scope they gave. Else: their words on a project. For the rest, and what each holds, read cut0://ask/relay.',
-    fields: { text: 'the owner\'s words', about: '', model: '', precedent: '{kind*, scope: item | kind | rule, text*, words_kind: verbatim | paraphrase, ...}', practice: '', identity: '', outlet: '', placement: '', override: '', arc: '', series: '', reference: '' },
+    fields: { text: 'the owner\'s words', story: '{choose} or {story, change}: what they said of the ways to tell the film', about: '', model: '', precedent: '{kind*, scope: item | kind | rule, text*, words_kind: verbatim | paraphrase, ...}', practice: '', identity: '', outlet: '', placement: '', override: '', arc: '', series: '', reference: '' },
   },
 };
 

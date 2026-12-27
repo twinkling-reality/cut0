@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore, DAEMON, RESOURCES, JOB_PLAN, extractorActor } from '../src/store.mjs';
-import { createExtractor } from '../src/extract.mjs';
+import { createExtractor, SWIFT_SOURCE } from '../src/extract.mjs';
+import { withQos } from '../src/media.mjs';
 import { createIngest } from '../src/ingest.mjs';
 import { startLocalVlmServer, parseVlmJson } from '../src/vlm.mjs';
 import { tmpDir, makeMedia, BIN_DIR } from './helpers.mjs';
@@ -171,4 +172,28 @@ test('auto-managed llama-server falls back cleanly when binary/models unavailabl
   const truncatedSingle = parseVlmJson('{"segments":[{"from_s":0,"to_s":4,"shot_description":"Waves crash on basalt rocks","action":"waves crashing","framing":"wide","camera_motion":"handheld","place_setting":"coastline","ocr_signs":[');
   assert.equal(truncatedSingle.segments.length, 1);
   assert.equal(truncatedSingle.segments[0].shot_description, 'Waves crash on basalt rocks');
+});
+
+test('what someone waits for is not worked on by a tool that runs behind everything else, nor the other way round', async (t) => {
+  const dir = tmpDir('worker-levels'); const binDir = path.join(dir, 'bin'); fs.mkdirSync(binDir, { recursive: true });
+  // A made-up tool that says how it was started: at nice 10, as what is read of footage, or as the owner's own work.
+  const tag = crypto.createHash('sha256').update(fs.readFileSync(SWIFT_SOURCE)).digest('hex').slice(0, 12);
+  const says = String.raw`#!/bin/zsh
+nice=$(ps -o nice= -p $$)
+print '{"ready":true}'
+while read -r line; do
+  [[ $line =~ '"id":([0-9]+)' ]] && printf '{"_id":%d,"done":true,"nice":%d,"pid":%d}\n' $match[1] $nice $$
+done
+`;
+  fs.writeFileSync(path.join(binDir, `cut0-extract-${tag}`), says, { mode: 0o755 });
+  const file = path.join(dir, 'a.mov'); fs.writeFileSync(file, 'made up');
+  const ex = createExtractor({ binDir, workDir: path.join(dir, 'work'), cacheDir: null, batchWorkers: 1 }); t.after(() => ex.closeWorkers());
+  const at = (level) => withQos(level, () => ex.meta(file));
+  const behind = await at('background'); const waited = await at('owner'); const again = await at('owner');
+  assert.equal(behind.nice - waited.nice, 10, JSON.stringify([behind, waited]));
+  assert.equal(again.pid, waited.pid, 'the same tool goes on for work of the same kind');
+  assert.equal(ex.workerStats().swift_workers, 1, 'and there are no more of them than may be');
+  // One that waits for its turn is not handed to another's tool at the end of that one's work either.
+  const both = await Promise.all([at('background'), at('owner'), at('background')]);
+  assert.deepEqual(both.map((x) => x.nice), [behind.nice, waited.nice, behind.nice]);
 });

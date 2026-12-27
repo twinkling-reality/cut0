@@ -116,7 +116,7 @@ test('its address opens the same clips on the board, in order, and they play the
     await until('const v = document.querySelector("[data-view=shown] video"); return v && !v.paused && v.currentTime > 0.2');
     assert.equal((await ev(words))[0], CLIPS.door.name);
     await key('Escape');
-    assert.equal(await ev('return document.querySelectorAll("[data-view=shown], video").length'), 0);
+    assert.deepEqual(await ev('return [document.querySelectorAll("[data-view=shown]").length, [...document.querySelectorAll("video")].filter((v) => !v.paused).length]'), [0, 0], 'gone, and nothing plays on under it');
     // One cut0 no longer has says so, and the board is still there.
     await tab.navigate(open.replace(shown, 'show-0000000000000000'));
     await until('return document.querySelector("[data-view=shown] .only")?.textContent === "This is no longer hereAsk your agent to show it again."');

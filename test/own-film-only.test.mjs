@@ -9,6 +9,7 @@ import path from 'node:path';
 import { test, before, after } from 'node:test';
 import { everyRead, given } from './every-read.mjs';
 import { bearer, ownerPost, request, startTestDaemon, tool, waitFor } from './helpers.mjs';
+import { madeTrip } from './happenings-made.mjs';
 import { makePrivateFilm } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { LANE_SCOPES, ROUTE_KINDS } from '../src/door.mjs';
@@ -23,6 +24,15 @@ const own = async (on, op, body) => { const r = await ownerPost(on, op, body); a
 // A key that may ask as often as this test does.
 const LOTS = { calls_per_minute: 1000000, posts_per_hour: 1000000, claims_per_hour: 1000000 };
 const key = (on, lane, scopes = [...LANE_SCOPES, 'relay', 'ingest']) => on.store.mintToken(DAEMON, { lane, scopes, budget: LOTS }).token;
+// What was filmed one after another, days apart: what a story of the film is made of.
+const TRIP = [1, 2, 3, 4].map((day) => ({ name: `thing${day}`, at: `2024-06-0${day}T09:00:00+02:00`, clips: 2 }));
+// The sheet of each happening nobody looked at: how its lines begin, and its name.
+const sheets = async (on, token, project) => (await tool(on, token, 'look_at_happenings', { project, most: 20 })).json.happenings.map((h) => ({ begins: h.begins, id: /hp[0-9a-f]+/.exec(h.begins)[0], letter: h.begins.split(' ')[0], rows: Object.keys(h.rows).length }));
+const storyOf = (ids, word) => ({ name: `The ${word}`, does: `They wait for the ${word}.`, costs: `The ${word} is short.`, moments: ids.map((happening, i) => ({ happening, job: ['A wish', 'It fails', 'It comes'][i], feel: [0, -0.6, 0.8][i], why: `The ${word} is seen there.` })) });
+// What was seen in some of them, written down.
+const lookedAt = (list, word) => list.map((x) => `${x.begins}The ${word} | The ${word} flies over the hill.\n${x.letter}1-${x.rows} | A ${word} is seen. | 1`).join('\n');
+// Two that differ, as they have to be offered.
+const pair = (list, word) => [storyOf(list.slice(-3).map((x) => x.id), word), storyOf([list.at(-4), list.at(-1), list.at(-2)].map((x) => x.id), `${word}song`)];
 // A chat as the owner connects one.
 const connect = async (on, lane, project) => {
   await own(on, 'connect', { project, lane, title: 'Cutting the meadow' });
@@ -35,6 +45,7 @@ before(async () => {
     const on = await startTestDaemon(name, { dataDir: path.join(dir, name, 'data'), keyDir: path.join(dir, name, 'keys'), claudeProjects: path.join(dir, 'none') });
     const made = await makePrivateFilm(on, dir, { film: MINE, title: 'The meadow', mark: 'wombat', lanes: 'meadow-', beside: null, faces: true }).catch(async (e) => { await on.stop(); throw e; });
     const token = await connect(on, 'cutter', MINE);
+    madeTrip(on.store, MINE, TRIP, { create: false });
     for (const [k, v] of [['share.speech', true], ['share.private', true], ['share.frames', true], ['chat.pictures', true]]) await own(on, 'setting', { project: MINE, name: k, value: v });
     return { on, made, token };
   };
@@ -46,14 +57,30 @@ before(async () => {
   for (const [k, v] of [['share.speech', true], ['share.private', true]]) await own(both.on, 'setting', { project: THEIRS, name: k, value: v });
   await makePrivateFilm(both.on, dir, { film: THIRD, title: 'Quokkaother', mark: 'quokkath', lanes: 'quokkath-', beside: null, identity: 'quokkaidentity', open: true });
   chat = [alone.token, both.token];
+  // What happened in the other film was looked at, a story of it was offered, and the owner chose it.
+  madeTrip(both.on.store, THEIRS, TRIP, { create: false, first: 500, seed: 9 });
+  const maker = await connect(both.on, 'quokkalane-teller', THEIRS);
+  const seen = await sheets(both.on, maker, THEIRS);
+  const form = lookedAt(seen, 'quokkakite');
+  const wrote = await tool(both.on, maker, 'look_at_happenings', { project: THEIRS, form });
+  assert.ok(wrote.status < 300, wrote.text);
+  const told = await tool(both.on, maker, 'propose', { project: THEIRS, stories: pair(seen, 'quokkastory') });
+  assert.ok(told.status < 300, told.text);
+  theirs.happening = seen.at(-1).id;
+  theirs.story = (await tool(both.on, maker, 'read', { uri: `cut0://stories/${THEIRS}` })).json.stories[0].id;
+  await own(both.on, 'story_choose', { project: THEIRS, story: theirs.story });
   // A lane made for no film hears of all of them, as the lead does.
   free = [alone, both].map(({ on }) => key(on, 'free'));
-  every = await everyRead(both.on, mine, { films: [MINE, THEIRS, NONE], more: { run_a: theirs.runs, sequence: [theirs.sequence], song: [theirs.song], identity: ['quokkaidentity'], person: ['person-2'], question: ['quokkaquestion'], text: ['quokkalock'], q: ['quokkaspeech'] } });
+  every = await everyRead(both.on, mine, { films: [MINE, THEIRS, NONE], more: { run_a: theirs.runs, sequence: [theirs.sequence], song: [theirs.song], identity: ['quokkaidentity'], person: ['person-2'], question: ['quokkaquestion'], happening: [theirs.happening], story: [theirs.story], text: ['quokkalock'], q: ['quokkaspeech'] } });
 });
 after(async () => { await alone?.on.stop(); await both?.on.stop(); });
 
 const timeless = (text) => text.replace(/("id":"v[0-9a-f]{16}","status":)"[a-z ]+"/g, '$1"MADE OR NOT"').replace(/\b(show|send)-[0-9a-f]{16}\b/g, '$1-ID').replace(/"heard":"[0-9a-f-]{36}"/g, '"heard":"ID"').replace(/http:\/\/(127\.0\.0\.1|localhost):\d+/g, 'HERE').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'WHEN').replace(/cut0_[A-Za-z0-9_-]+/g, 'KEY')
-  .replace(/"(load|pressure|elapsed_s|duration_ms|took_ms|uptime_s)":[0-9.]+/g, '"$1":0').replace(/"(head|nonce|sig|signature|digest|batch)":(\["[^"]*"\]|"[^"]*")/g, '"$1":"PROOF"');
+  .replace(/"(load|pressure|elapsed_s|duration_ms|took_ms|uptime_s|rate_per_min)":(?:null|[0-9.]+)/g, '"$1":0').replace(/"(head|nonce|sig|signature|digest|batch)":(\["[^"]*"\]|"[^"]*")/g, '"$1":"PROOF"')
+  // Whether reading in waits, and why: how busy this computer is at that moment, and no film's.
+  .replace(/"paused":\{"now":[^{}]*\}/g, '"paused":"AS THE COMPUTER IS"')
+  // The minute a thing was made at, as an answer writes it: the two were not made in the same one.
+  .replace(/\d{4}-\d\d-\d\d \d\d:\d\d/g, 'WHEN').replace(/( \(|saved )\d\d:\d\d\b/g, '$1WHEN');
 // How well a hit matches is reckoned over all that is searched, so the order of a list of hits may differ.
 const inOrder = (asked, text) => {
   if (!asked.startsWith('find ')) return text;
@@ -139,7 +166,7 @@ test('so do the routes of the agents and the lists of the connection', async () 
 // says, and what each of its fields is sent in its place. The fields are those the door says it takes, of a
 // record and of what is inside it, so a new one falls in by itself; a new tool or list needs a first call here.
 const writes = (f) => {
-  const range = `cut0://range/${f.a}/0-2`, why = 'made up';
+  const range = `cut0://range/${f.a}/0-2`, why = 'made up to open on the water';
   const lists = {
     decisions: { choice: 'opening.light', scene: f.opening, question: 'Which light?', options: [{ id: 'A', label: 'warm' }, { id: 'B', label: 'cold' }] },
     branches: { scene: f.opening, label: 'Again', rationale: why, ranges: [range], parent: f.v1 },
@@ -162,6 +189,7 @@ const writes = (f) => {
     scenes: { action: 'rename', scene: f.opening, name: 'Start', reason: why },
     threads: { action: 'add', name: 'Kite', purpose: why, spans: [{ scene: f.opening, line: 'it flies' }] },
     prior_routes: { action: 'add', name: 'By boat', why, pieces: [{ name: 'the pier', why, replaced_by: f.opening }] },
+    stories: { ...storyOf([f.sheets.at(-1), f.sheets.at(-3), f.sheets.at(-4)].map((x) => x.id), 'kite'), from: f.story },
     claims: { subject: range, predicate: 'mood', value: 'calm', confidence: 0.5, evidence: [`cut0://branch/${f.v1}`] },
   };
   const left = new Set(Object.entries(TOOLS.find((t) => t.name === 'propose').inputSchema.properties).filter(([k, v]) => v.type === 'array' && !['topics', 'answers_asks'].includes(k) && !lists[k]).map(([k]) => k));
@@ -174,6 +202,12 @@ const writes = (f) => {
     ['ingest', { project: MINE, assets: [f.a], layer: 'music' }], // which passes a video over, so that nothing is run
     ['export_fcpxml', { project: MINE, name: 'start', ranges: [range], version: f.v1, dry_run: true, answers_notes: [f.of.t] }],
     ['relay', { project: MINE, kind: 'words', text: 'calm please', about: range }],
+    ['relay', { project: MINE, text: 'put it first', story: { story: f.story, change: { do: 'move', happening: f.sheets.at(-1).id, at: 0, place: 2 } } }],
+    ['relay', { project: MINE, text: 'that one', story: { choose: f.story } }],
+    ['look_at_happenings', { project: MINE, looking: [f.sheets[0].id] }],
+    ['look_at_happenings', { project: MINE, most: 2, from: f.sheets[0].id, to: f.sheets.at(-1).id }],
+    ['look_at_happenings', { project: MINE, again: [f.sheets[0].id] }],
+    ['look_at_happenings', { project: MINE, form: lookedAt([f.sheets[0]], 'kite') }],
     ...[['precedent', { kind: 'rule', text: 'calm', topics: ['light'] }], ['practice', { guide: 'g1', step: '1', state: 'done' }], ['override', { project: MINE, rule: 't1', reason: why }], ['placement', { project: MINE, identity: 'harbour' }]].map(([k, v]) => ['relay', { project: MINE, [k]: v }]),
     ['preview', { project: MINE, recipe: 'range', of: { asset: f.a, in: 0, out: 1 } }],
     ['preview', { id: `v${'0'.repeat(16)}` }],
@@ -200,17 +234,22 @@ test('what a chat writes, and what it asks a picture of, is answered as if there
   assert.deepEqual(first[0], first[1]);
   // The numbers of what is written from here on are the same in both, past all that the other films hold.
   evenUp();
-  const made = await Promise.all([alone, both].map(({ on }, i) => tool(on, chat[i], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }], decisions: [{ choice: 'opening.sound', scene: mine.opening, question: 'Which sound?', options: [{ id: 'A', label: 'waves' }, { id: 'B', label: 'wind' }] }] })));
+  const made = await Promise.all([alone, both].map(({ on }, i) => tool(on, chat[i], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'It opens on the boats, before the lunch.', ranges: [`cut0://range/${mine.a}/0-2`] }], decisions: [{ choice: 'opening.sound', scene: mine.opening, question: 'Which sound?', options: [{ id: 'A', label: 'waves' }, { id: 'B', label: 'wind' }] }] })));
   for (const r of made) assert.ok(r.status < 300, r.text);
   const of = {};
   for (const ref of first[0]) of[/^[a-z]+/.exec(ref)[0]] ??= ref;
   const rules = alone.on.store.db.prepare("SELECT id FROM precedents WHERE project = ? ORDER BY event LIMIT 2").all(MINE).map((r) => r.id);
-  const { calls, left } = writes({ ...mine, of, rules, own: made[0].json.records.branches[0], asked: made[0].json.records.decisions[0] });
+  const mySheets = await Promise.all([alone, both].map(({ on }, i) => sheets(on, chat[i], MINE)));
+  assert.deepEqual(mySheets[0], mySheets[1]);
+  assert.ok(mySheets[0].length >= 4, 'there is something to tell a story of');
+  for (const [i, { on }] of [alone, both].entries()) { const w = await tool(on, chat[i], 'look_at_happenings', { project: MINE, form: lookedAt(mySheets[0].slice(1), 'boat') }); assert.ok(w.status < 300, w.text); const o = await tool(on, chat[i], 'propose', { project: MINE, stories: pair(mySheets[0], 'water') }); assert.ok(o.status < 300, o.text); }
+  const story = (await tool(alone.on, chat[0], 'read', { uri: `cut0://stories/${MINE}` })).json.stories.find((s) => s.name === 'The water').id;
+  const { calls, left } = writes({ ...mine, sheets: mySheets[0], story, of, rules, own: made[0].json.records.branches[0], asked: made[0].json.records.decisions[0] });
   assert.deepEqual(left, [], 'give a first call of it, so that what it takes is tried too');
   // One record of each kind of the other film, its names, and the addresses of both.
   const kinds = new Map();
   for (const { ref } of both.on.store.db.prepare("SELECT ref FROM events WHERE project = ? AND ref GLOB '[a-z]*[0-9]' ORDER BY id").all(THEIRS)) { const k = /^[a-z]+/.exec(ref)[0]; if (!kinds.has(k)) kinds.set(k, ref); }
-  const its = [...kinds.values(), theirs.opening, theirs.v2, theirs.sequence, THEIRS];
+  const its = [...kinds.values(), theirs.opening, theirs.v2, theirs.sequence, theirs.happening, theirs.story, THEIRS];
   const named = [...its.filter((x) => /^[bstdgpc]\d/.test(x)).map((x) => `cut0://${{ b: 'branch', s: 'step', t: 'precedent', d: 'decision', g: 'guide', p: 'post', c: 'claim' }[x[0]]}/${x}`), `cut0://story/${THEIRS}`, `cut0://scene/${THEIRS}/${theirs.opening}`, `cut0://range/${theirs.sequence}/0-1`, 'Quokkatitle', 'quokkaidentity', 'quokkalane-maker'];
   const told = [], words = [], broken = [], held = [], asked = new Set();
   let written = 0;
@@ -227,7 +266,7 @@ test('what a chat writes, and what it asks a picture of, is answered as if there
   };
   // A part it gives a name that reads like an id of the other film is found by that name.
   const name = kinds.get('s');
-  assert.ok((await send('propose', { project: MINE, branches: [{ scene: name, label: 'Named', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }] })).status < 300);
+  assert.ok((await send('propose', { project: MINE, branches: [{ scene: name, label: 'Named', rationale: 'It opens on the water alone.', ranges: [`cut0://range/${mine.a}/0-2`] }] })).status < 300);
   assert.equal((await send('show_footage', { project: MINE, version: name })).status, 200);
   for (const uri of [`cut0://shots/${MINE}/${name}`, `cut0://resolve/${MINE}/${name}?t=1`]) assert.equal((await send('read', { uri })).status, 200, uri);
   // So is what it says of a clip, by the version and the run it gave for it.
@@ -363,13 +402,14 @@ test('what the owner sets above another film reaches a chat of this one, and not
   // What this film says itself, an id the chat has typed into it among it, is no word of the other.
   const ours = on.store.db.prepare('SELECT payload FROM events WHERE project = ?').all(MINE).map((e) => e.payload).join(' ').toLowerCase();
   const now = await given(on, chat[1], [...uris, `cut0://precedent/${rule}`, `cut0://reference/${look}`, `cut0://reference/${clip}`], asks);
-  const wrote = await tool(on, chat[1], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'made up', ranges: [`cut0://range/${mine.a}/0-2`] }] });
+  const wrote = await tool(on, chat[1], 'propose', { project: MINE, branches: [{ scene: mine.opening, label: 'Mine', rationale: 'It opens on the lunch and leaves the boats out.', ranges: [`cut0://range/${mine.a}/0-2`] }] });
   now.answers.set('propose', wrote.text);
   assert.ok(wrote.json.checks.failed.some((x) => x.check === whole), 'and is measured here');
   const words = [];
   for (const [asked, text] of now.answers) {
     const known = `${asked} ${was.answers.get(asked) ?? ''}`.toLowerCase();
-    const said = [...new Set([...(text.match(MARK) ?? []), ...(text.match(/\b(?:a[0-9a-f]{16}|[a-z]{1,2}\d+)\b/g) ?? []).filter((x) => theirsAll.has(x))])].filter((w) => !known.includes(w.toLowerCase()) && !ours.includes(w.toLowerCase()));
+    // The number an answer is known by is drawn by lot, and four signs of it can be the name of a version there (b225).
+    const said = [...new Set([...(text.match(MARK) ?? []), ...(timeless(text).match(/\b(?:a[0-9a-f]{16}|[a-z]{1,2}\d+)\b/g) ?? []).filter((x) => theirsAll.has(x))])].filter((w) => !known.includes(w.toLowerCase()) && !ours.includes(w.toLowerCase()));
     if (said.length) words.push(`${asked}: ${said.slice(0, 8).join(' ')}`);
   }
   assert.deepEqual({ words: words.slice(0, 40), of: words.length, broken: now.broken }, { words: [], of: 0, broken: [] });

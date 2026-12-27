@@ -13,6 +13,9 @@ const read = async (uri, status = 200) => { const r = await tool(d, token, 'read
 before(async () => {
   d = await startTestDaemon('problems', { workFolders: false, claudeCode: false, fcpWatch: false });
   film = makeRealSize(d.store);
+  for (const measure of ['footage.repeat', 'clip.adjacent', 'sound.level_jump', 'camera.clash', 'export.silence', 'export.black']) {
+    assert.equal((await ownerPost(d, 'check', { project: 'film', measure, text: `rule for ${measure}` })).status, 201);
+  }
   token = await mint(d, 'cutter', ['read', 'propose', 'post']);
 });
 after(async () => { await d?.stop(); });
@@ -71,7 +74,7 @@ test('every place that says part of it leads there, and the owner\'s reads keep 
 test('a shot the owner keeps comes first when a version loses it, and the inbox leads there', async () => {
   const scene = film.scenes[2];
   const make = async (label, ranges, parent) => {
-    const r = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label, rationale: 'made up', ranges, ...(parent ? { parent } : {}) }] });
+    const r = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label, rationale: `made up to show ${label}`, ranges, ...(parent ? { parent } : {}) }] });
     assert.equal(r.status, 201, r.text);
     return r.json.records.branches[0];
   };

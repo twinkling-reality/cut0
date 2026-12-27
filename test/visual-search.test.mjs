@@ -5,12 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openStore } from '../src/store.mjs';
+import { findOnnxPython } from '../src/extract.mjs';
 import { queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
 import {
   SIGLIP2_DIM,
   SIGLIP2_MODEL,
   encodeFloat32ToFloat16Buf,
   decodeFloat16BufInto,
+  encodeFloat32ToInt8Buf,
+  decodeInt8BufInto,
+  decodeEmbeddingBufInto,
   upsertVisualEmbeddings,
   visualEmbeddingStats,
   searchVisualEmbeddings,
@@ -51,6 +55,51 @@ test('float16 roundtrip preserves unit vectors within 1e-3', () => {
   let dot = 0;
   for (let i = 0; i < SIGLIP2_DIM; i++) dot += v[i] * dec[i];
   assert.ok(dot > 0.9999, `expected cosine > 0.9999, got ${dot}`);
+});
+
+test('int8 roundtrip, mixed float16 + int8 search, and 4 KB page size on new DBs', () => {
+  const v = unitVec(77);
+  const buf = encodeFloat32ToInt8Buf(v);
+  assert.equal(buf.length, SIGLIP2_DIM + 4);
+  const dec = new Float32Array(SIGLIP2_DIM);
+  decodeInt8BufInto(buf, dec, 0, SIGLIP2_DIM);
+  let dot = 0;
+  let mae = 0;
+  for (let i = 0; i < SIGLIP2_DIM; i++) { dot += v[i] * dec[i]; mae += Math.abs(v[i] - dec[i]); }
+  mae /= SIGLIP2_DIM;
+  assert.ok(dot > 0.999, `expected cosine > 0.999, got ${dot}`);
+  assert.ok(mae < 0.002, `expected MAE < 0.002, got ${mae}`);
+
+  // decodeEmbeddingBufInto handles both int8 and legacy float16 buffers cleanly.
+  const f16 = encodeFloat32ToFloat16Buf(v);
+  const decF16 = new Float32Array(SIGLIP2_DIM);
+  assert.equal(decodeEmbeddingBufInto(buf, dec, 0, SIGLIP2_DIM), true);
+  assert.equal(decodeEmbeddingBufInto(f16, decF16, 0, SIGLIP2_DIM), true);
+
+  // Mixed int8 and legacy float16 rows coexist and rank accurately in the same table.
+  const dir = makeTempDir('cut0-int8-mix-');
+  const store = openStore(path.join(dir, 'cut0.db'));
+  try {
+    assert.equal(store.db.prepare('PRAGMA page_size').get().page_size, 4096);
+    const actor = { actor: 'lead', type: 'agent' };
+    const ext = { actor: 'cut0.probe', type: 'extractor', tool: 'ffprobe', version: 'test' };
+    store.createProject(actor, { id: 'mix', title: 'Mixed' });
+    const a1 = 'a1000000000000001';
+    const a2 = 'a1000000000000002';
+    for (const id of [a1, a2]) store.recordAsset(ext, 'mix', { id, path: path.join(dir, `${id}.mp4`), type: 'video', probe: { duration: 4, width: 640, height: 360, rate: '24/1' } });
+    const v1 = unitVec(11);
+    const v2 = unitVec(22);
+    upsertVisualEmbeddings(store, 'mix', a1, [{ t: 1.0, vec: v1 }]);
+    upsertVisualEmbeddings(store, 'mix', a2, [{ t: 1.0, vec: encodeFloat32ToFloat16Buf(v2) }]);
+    const stats = visualEmbeddingStats(store, 'mix');
+    assert.equal(stats.frames, 2);
+    assert.equal(stats.bytes, (SIGLIP2_DIM + 4) + (SIGLIP2_DIM * 2));
+    assert.equal(searchVisualEmbeddings(store, 'mix', v1, { reader: OWNER_READER }).topFrames[0].asset, a1);
+    assert.equal(searchVisualEmbeddings(store, 'mix', v2, { reader: OWNER_READER }).topFrames[0].asset, a2);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('visual_embeddings storage, cosine ranking, hold filtering, and compound queryFootageAsync', async () => {
@@ -120,6 +169,28 @@ test('visual_embeddings storage, cosine ranking, hold filtering, and compound qu
     assert.ok(res.matches[0].from_s >= 2.5, 'matched range respects partial hold');
     assert.ok(res.matches.every((m) => m.asset !== aHeld), 'held asset never returned');
     assert.equal(res.looked, 'Looked through the pictures of 2 clips.', 'a search of the pictures says of how many');
+    const scan = store.enqueueJob({ project: 'proj', ref: '/made-up/more', kind: 'scan' });
+    const early = await queryFootageAsync(store, 'proj', parseFootageQuery(new URLSearchParams('visual_q=blue+sky&limit=5')), AGENT_READER, { queryVec: vBlue });
+    assert.equal(early.looked, 'Looked through the pictures of 2 clips. cut0 is still finding clips in a folder of this film, so more may come.');
+    store.finishJob(store.startJob(scan.id).id, 'done', {});
+    // Clips whose pictures were not looked at yet, or in part: said also where much is found, for the shots do not tell.
+    const [aLate, aPart] = ['a0000000000000044', 'a0000000000000055'];
+    for (const id of [aLate, aPart]) {
+      fs.writeFileSync(path.join(dir, `${id}.mp4`), id);
+      store.recordAsset(ext, 'proj', { id, path: path.join(dir, `${id}.mp4`), type: 'video', probe: { duration: 6, width: 1280, height: 720, rate: '24/1' } });
+    }
+    const looks = [aLate, aPart].map((ref) => store.enqueueJob({ project: 'proj', ref, kind: 'visual-embed' }));
+    upsertVisualEmbeddings(store, 'proj', aPart, [{ t: 1.5, vec: vBlue }]);
+    store.startJob(looks[1].id);
+    store.putBack(looks[1].id, 'its turn is over');
+    const ask = async (more = '') => (await queryFootageAsync(store, 'proj', parseFootageQuery(new URLSearchParams(`visual_q=blue+sky&limit=5${more}`)), AGENT_READER, { queryVec: vBlue })).looked;
+    const MORE = 'cut0 goes on looking at them: what is not here now may be found later, or in words (q).';
+    assert.equal(await ask(), `Looked through the pictures of 3 clips, of 1 the first ones alone. 1 clip cannot be searched by picture: not done yet. ${MORE}`);
+    assert.equal(await ask(`&asset=${aPart}`), `Looked through the pictures of 1 clip, the first ones of each alone. ${MORE}`);
+    assert.equal(await ask(`&asset=${aBlue}`), 'Looked through the pictures of 1 clip.', 'nothing of the others where one clip was asked for');
+    for (const j of looks) store.finishJob(store.startJob(j.id).id, 'done', {});
+    assert.equal(await ask(), 'Looked through the pictures of 3 clips. 1 clip cannot be searched by picture: not done yet.', 'and none is said to come where none waits');
+    store.db.prepare('DELETE FROM visual_embeddings WHERE asset = ?').run(aPart);
 
     // Analyzers view exposes visual_embeddings count
     const an = analyzersOfProject(store, 'proj', parseAnalyzersQuery(new URLSearchParams('')), OWNER_READER);
@@ -172,6 +243,43 @@ test('end-to-end local SigLIP 2 ONNX vision + text search ranks matching synthet
   } finally {
     closeVisualWorkers();
     store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('native/siglip2.py compiles and selects CoreML provider with CPU fallback', () => {
+  const script = path.resolve('native/siglip2.py');
+  execFileSync('python3', ['-m', 'py_compile', script]);
+  const py = findOnnxPython();
+  if (!py) return;
+  const dir = makeTempDir('cut0-siglip2-prov-');
+  try {
+    const out = execFileSync(py, ['-c', [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("siglip2", sys.argv[1])',
+      'mod = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(mod)',
+      'print(json.dumps({',
+      '  "text": mod.select_providers(use_coreml=False, device="auto"),',
+      '  "cpu": mod.select_providers(use_coreml=True, device="cpu"),',
+      '  "auto": mod.select_providers(use_coreml=True, device="auto", cache_dir=sys.argv[2]),',
+      '  "avail": list(mod.ort.get_available_providers()),',
+      '}))',
+    ].join('\n'), script, dir], { encoding: 'utf8' });
+    const res = JSON.parse(out.trim());
+    assert.deepEqual(res.text, ['CPUExecutionProvider']);
+    assert.deepEqual(res.cpu, ['CPUExecutionProvider']);
+    if (res.avail.includes('CoreMLExecutionProvider')) {
+      assert.equal(Array.isArray(res.auto[0]), true);
+      assert.equal(res.auto[0][0], 'CoreMLExecutionProvider');
+      assert.equal(res.auto[0][1].MLComputeUnits, 'ALL');
+      assert.equal(res.auto[0][1].ModelFormat, 'MLProgram');
+      assert.equal(res.auto[0][1].ModelCacheDirectory, dir);
+      assert.equal(res.auto[1], 'CPUExecutionProvider');
+    } else {
+      assert.deepEqual(res.auto, ['CPUExecutionProvider']);
+    }
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

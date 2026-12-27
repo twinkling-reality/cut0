@@ -378,6 +378,22 @@ test('a version made before the owner kept a shot is left alone unless it is the
   await letGo();
 });
 
+test('a shot liked in a version is told as liked, with that version and its part, and no version made before has lost it', async () => {
+  const a = await propose(S.Evening, 'Dusk v1', [shot(C.lamp, 0, 2)]);
+  const b = await propose(S.Evening, 'Dusk v2', [shot(C.lamp, 0, 2), shot(C.gull, 1, 3)]);
+  await owned('precedent', { kind: 'pick', scene: S.Evening, pick: a.id });
+  const k = await owned('keep', { asset: C.gull, in: 1, out: 3, origin: `made:${b.id}:2.40` });
+  const told = async () => (await brief({ scene: S.Evening }, other)).kept_shots.find((x) => x.id === k.ref);
+  const one = await told();
+  assert.deepEqual([one.liked_in, one.in_film, one.broken_in], [{ version: b.id, shot: 2, part: 'Evening', label: 'Dusk v2' }, false, []]);
+  assert.match(one.line, new RegExp(`^Keep: .*1 to 3 s of ${C.gull}, whole, anywhere in the film\\. Liked as shot 2 of Dusk v2 \\(${b.id}\\), a version of Evening\\.$`));
+  assert.equal((await versionRead(a.id)).keeps, null, 'the one in the film never had it');
+  const c = await propose(S.Evening, 'Dusk v3', [shot(C.lamp, 0, 2)]);
+  assert.deepEqual(c.reply.warnings.map((w) => [w.check, w.kept.state]), [[k.ref, 'gone']], 'one made since is told');
+  assert.deepEqual((await told()).broken_in, [c.id]);
+  await letGo();
+});
+
 test('a version of a locked part says it is locked and what it changed: nothing, trimmed, reordered, rebuilt', async () => {
   const v = await propose(S.Opening, 'Lock v1', [shot(C.boat, 0, 3), shot(C.gull, 4, 7), shot(C.net, 0, 2)]);
   const l = await owned('lock', { version: v.id, text: 'leave it' });

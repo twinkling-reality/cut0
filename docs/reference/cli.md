@@ -7,14 +7,16 @@ node bin/cut0.mjs <command> [options]
 `npm start` runs `cut0 serve`. `node bin/cut0.mjs help` prints the usage.
 
 Every command but `run`, `serve`, `demo`, `doctor`, `service`, `board-link`, `restore`, `lost-key`, `passkeys` and
-`listen-check` talks to a running cut0, with the token in `CUT0_LANE_TOKEN` or `--token`.
+`listen-check` talks to a running cut0, with the token in `CUT0_LANE_TOKEN` or `--token`; with neither, as the chat
+that works in the folder you are in, where `cut0 use` turned it on.
 It goes to the one you name, and to no other: `--api <address>`, `--port <number>` for one on this Mac, or
 `--data <dir>` for the one that runs on that data folder. When none runs there it says so and asks
 nothing. With none of these it goes to `CUT0_API`, else to the port the cut0 of the usual data folder
 last started on, else to `http://127.0.0.1:4756`.
 `token`, `connect`, `disconnect`, `ingest`, `status`, `backup`, `withdraw`, `import-board` and
 `import-fcp` use the lead's token from `<data>/lead.token` when no token is given. `--data` defaults to `cut0-data`
-next to the repository, and `--keys` names its key folder when it is not the default one. `--json`
+next to the repository, and `--keys` names its key folder when it is not the default one. `cut0 kit` finds the records
+of a film by either of the two: `cut0 use` prints it with `--keys` where that is needed. `--json`
 prints the daemon's reply as JSON.
 
 The lead's token goes only to the cut0 it belongs to, on this Mac: before it is sent, what answers has to
@@ -53,7 +55,8 @@ a job may, or runs more than 200 programs at once. A program it leaves running i
 
 What cut0 says goes to standard error, each line starting with `cut0 run:`. It needs no cut0 to run and no
 token. The options of cut0 stand before the command: all that follows it is the command's own. `--keys` or
-`--data` is for a cut0 that was started with them.
+`--data` is for a cut0 that was started with them. `cut0 run cut0 ...` runs one of cut0's own commands, by that word also where no program
+of the name is on the `PATH`, and with the same `--keys`.
 
 | Code | Meaning |
 | --- | --- |
@@ -80,12 +83,12 @@ has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). Exit code 2 
 | `--notes <dir>` | A folder of the owner's notes (Markdown or text). Repeat for more. When a precedent quotes a note, cut0 finds the quote's current line there. |
 | `--board <dir>` | Serve the board page's files from this folder instead of `src/board`. A folder that is, holds or sits in cut0's data, key, footage or notes folders, or holds the home folder, is refused. |
 | `--cache <dir>` | Shared build cache folder for the built footage reader (`CUT0_EXTRACT_CACHE` sets the same default). Reuses the cached binary across fresh data folders and skips recompiling with `swiftc`. |
-| `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait: by default the number of cores, at most 20. What the owner is looking at never waits. Without this option, the first steps of footage that was just added (its clips are found, copied small and looked at) go by how busy the cores are instead. |
+| `--load-limit <n>` | One-minute load average above which ingest jobs and agents' preview renders wait: by default the number of cores, at most 20. What the owner is looking at never waits. Without this option, the first steps of footage that was just added (its clips are found, copied small, looked at and listened to, and the beats of the songs are found) never wait for the load: two of each kind at a time go on, and one while the cores are all in use. |
 | `--accept-log` | Start even when the log does not match its chain or head, and say so in the log. It does not help with a log whose key is not to be found, and never begins an empty log. |
 | `--new` | Start an empty log, for one start, where cut0 would ask about the one that was there before: the data folder was moved away, or the clone was moved and its data was not. |
-| `--verify-full` | Bypass the signed startup checkpoint and run full hash-chain verification and view rebuilds on startup, refreshing the checkpoint on clean close. |
+| `--verify-full` | Bypass the signed startup checkpoint, and what the key folder says of how the database was left, and run full hash-chain verification and view rebuilds before the board opens, refreshing the checkpoint on clean close. |
 | `--backups <dir>` | Folder for nightly backups, `backups/` in the data folder by default. |
-| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the footage reader. `tier`, the default, runs proxies at utility and analysis at background, with the look at the pictures of new footage only niced. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
+| `--qos tier\|background\|utility\|off` | QoS of ffmpeg and the footage reader. `tier`, the default, runs proxies at utility and analysis at background, with the first look at new footage, what else a first cut is made from, and what somebody asked for and waits for, only niced; over the load limit the small copies are too. What the owner is looking at (first frames, the owner's previews) runs unclamped and not niced. |
 | `--remux-hevc` | Copy HEVC video into an MP4 instead of encoding an H.264 proxy, for files that need no other change. Off by default. |
 | `--claude-projects <dir>` | Where Claude Code keeps session transcripts, `~/.claude/projects` by default. |
 | `--claude-skip <dir>` | A working folder whose Claude Code sessions are never read. |
@@ -94,11 +97,6 @@ has the folder ([One cut0 at a time](files.md#one-cut0-at-a-time)). Exit code 2 
 | `--max-runs <n>` | How many runs may go at the same time, 1 by default and 32 at most. A batch that asks for several at once gets up to 4 without this option, and up to this number with it. |
 | `--separate <dir>` | The local model that splits sound into speech, music and effects for `listen`: a folder holding `.venv/bin/python`, the model code in `code/` and `weights/checkpoint-multi.ckpt`. Without it, `listen` is refused. |
 | `--separate-device mps\|cpu` | Where the model runs, `mps` (the Mac's GPU) by default. |
-
-The key for runs of projects whose `run.route` is `"fireworks"` is best kept in the file
-`fireworks.key` in the key folder, mode 600. `CUT0_FIREWORKS_KEY` in the daemon's environment wins
-over the file; the daemon removes it from its environment once read, but the process listing shows
-it for as long as the daemon runs ([Runs](runs.md#route)).
 
 `CUT0_CHOOSER=0` in the daemon's environment keeps it from opening the Mac's own window for choosing a
 folder; the board then takes the folder's full path in a field. Nor is Finder opened for a held clip, nor a
@@ -143,7 +141,8 @@ cut0 from starting, 1 when something does, 2 for an option it does not know or c
 cut0 keeps what it worked out of a film in memory and brings it up to date as the log goes on. Once a day,
 first ten minutes after its start, it compares that with a full read of the log. What is not the same it
 empties and reads anew. The list says when this was done last and what was found, which is kept in
-`kept.json` in the data folder.
+`kept.json` in the data folder. When many films were opened and half of the memory this program may have
+is in use, cut0 lets go of all it keeps there, says so in its log, and reads a film again when it is asked for.
 
 When tasks of ingest failed for a tool that is there now, the list ends with "To try again": how many,
 in which project, and the command that queues them. It is only said; nothing is started.
@@ -295,25 +294,32 @@ See [Connect an agent](../how-to/connect-an-agent.md).
 ## use
 
 ```sh
-cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--wait] [--again] [--json]
+cut0 use [<folder>] [--footage <dir>]... [--project <id>] [--title <name>] [--for <program>] [--show] [--wait] [--again] [--json]
 ```
 
 What an agent runs when the person says "use cut0", in the folder they work in (or `<folder>`). It looks
 at the folder: which folders hold footage, how many clips and how long, and whether versions are saved
 there. Then it puts one question to the person and prints the line with the page that asks it. `--footage`
-names a folder elsewhere that the chat uses clips from. Nothing is on, and the daemon reads nothing in the
+names a folder elsewhere that the chat uses clips from. Where a chat is to be connected, the page also offers that it reads
+what people say in the footage (`share.speech`); that is off there until the person turns it on. Nothing is on, and the daemon reads nothing in the
 folder, before the person's press on that page; no option of this command takes its place. Once they have
 pressed Connect Claude, a chat of Claude Code that runs this in its own folder is connected at once instead,
 its film shows on the page that is open, or opens on their screen, and only what [is not its own](../explanation/security.md#claude-connected-once)
 is asked.
 
 Run again it says how things stand: the same question while it waits, how to work with cut0 once it is on,
-or that the person said no. Run by the chat of Claude Code that is connected there, it also shows the film
+or that the person said no. With the question it names the one command that comes next, [`cut0 kit begin`](#kit-begin). Run by the chat of Claude Code that is connected there, it also shows the film
 on the page of cut0 that is open, or opens one where none is, for one chat not again within ten minutes. `--wait` stays until they have answered. `--again` asks once more after a no,
 for when the person asks for it. Footage they took out of the film again counts as a no. Takes the lead's token. When cut0 is not running it says the line that
 starts it and ends with 1.
 
-See [Tell the agent to use cut0](../how-to/connect-an-agent.md#tell-the-agent-to-use-cut0).
+Which program the agent runs in is taken from what that program sets for the commands it runs, else from the
+programs over this one. Where that says nothing, `CUT0_PROGRAM` or `--for` does: `claude-code`, `codex`, `gemini`,
+`cursor`, `zed`, `antigravity` or `claude-desktop`. `--show` prints what a yes would write in the settings of that
+program, file by file, and asks and writes nothing.
+
+See [Tell the agent to use cut0](../how-to/connect-an-agent.md#tell-the-agent-to-use-cut0) and [In another
+program](../how-to/connect-an-agent.md#in-another-program).
 
 ### What counts as footage
 
@@ -336,6 +342,71 @@ agent names it with `--footage`, or a version uses a clip of it that the film do
 not write. While a film has none, the command also names to the agent what it left out. A folder named with
 `--footage` is asked for as it is, but for folders and files in it that are called as output.
 
+## kit begin
+
+```sh
+cut0 kit begin [<folder>] [--asked <file>] [--day "<yyyy-mm-dd> [<hh:mm>]"] [--wait] [--project <id>] [--json]
+```
+
+What an agent runs right after `cut0 use`: one command between the person's yes and a first cut. It waits up to a minute for
+the yes and for the folder to be gone through (`--wait`: as long as it takes), and ends within two minutes, as long as the
+shells of agents let a command run. Then it says on one page of less than 10 KB:
+
+- what only the person can allow, with the sentence to ask and the address where they turn it on, all at once;
+- what they asked for. `--asked` takes their message as they wrote it (`-` for what is typed in) and keeps each wish of it in
+  their own words, as `relay` does: a point of a list with the line over it, a paragraph, a sentence or two of a long one.
+  A line that begins with `rule:` holds in every cut. The same message again keeps nothing twice;
+- what was filmed in one go, a line for each happening, or for each day with what each is called where there are over a hundred, where there are more clips than fit, and how many of them nobody looked at yet, with the command for it ([`cut0 kit look`](#kit-look));
+- each clip on a line: when, how long, who and what is seen, what happens at which second, what is said (once it is shared), the best
+  seconds, and what is held back. Where they do not fit, less is said of each, and then they stand in groups by day and hour;
+  `--day` gives the lines of one day, or from a time of that day on;
+- the songs, with their bars, their biggest place, stops and end;
+- what is still being read, and whether that is worth waiting for, by how much was finished in the last minutes;
+- the command that lays and makes the first cut, with a song and clips of this film in it.
+
+It makes up to four pages of stills in `<folder>/frames/` (`all-1.jpg`), 1948 by 1880 dots at most: all clips in the order
+they were filmed, each under its name and each still with its second. A page that stands is not made again. What the person
+holds back is on none, and a page that shows it is taken away the next time.
+
+It reads cut0's records itself, with the rights of an agent, and turns nothing on. Without the person's yes it says how to ask
+for it, or that they said no.
+
+## kit look
+
+```sh
+cut0 kit look <folder> [--pages 3] [--from <happening>] [--to <happening>] [--shares 4] [--project <id>] [--json]
+cut0 kit look <folder> --happening <happening>[,<another>]
+cut0 kit look <folder> --write <file>
+```
+
+The footage looked at once, so that every clip is found by what happens in it from then on
+([Happenings](../explanation/happenings.md)). It makes pages of stills of the happenings nobody looked at yet, up to three at a
+time, a row for each clip, and prints the form to fill in: a line for each happening, a line for each row. `--write` takes the
+form back (`-` for what is typed in), writes all of it or nothing, says each fault with its line, and gives the next pages. It
+begins by saying how much there is and about how many tokens that is: 400 clips are about 23 pages.
+
+- `--shares 4` parts what is left into four shares for four agents, each with its own command. `--from` and `--to` are the first and the
+  last happening of a share.
+- `--happening` shows one that was looked at once more, as many of them as it is given; the newer line stands over the older one.
+- One of more than 48 clips comes in parts of 48, each with a form of its own. Only the first part needs the line for the whole.
+- Stop whenever you like: what is left is what has no words yet. Footage that comes later is all there is to look at then.
+- The same form puts things right: `P2 = P1` (one person), `join hp.. hp..`, `part A4` (a new happening from row 4 on),
+  `move A2 to hp..`, `take back A` or `take back A3`. What the person wrote or put together, an agent does not change.
+- What is held back is on no page. Whether an agent looks at stills is the person's to say, and the page has the sentence to ask them.
+
+## kit stories
+
+```sh
+cut0 kit stories [<folder>] [<story> | chosen] [--project <id>] [--json]
+```
+
+What an agent reads before it offers [several ways to tell the film](../explanation/stories.md): what the person kept, turned
+down, asked for and ruled, each with what happened it is about; what happened; what to ask of it; and how two or three
+stories are offered. With a story, or `chosen`, that story as the lines `cut0 kit lay` reads, to put more shots into its parts.
+
+`cut0 kit lay [<folder>] --story [<story>]` lays the story the person chose, or the one named: a part for each of its places,
+with the best seconds and why it stands there. `--say "song <file>, 90 s"` gives it its song.
+
 ## call
 
 ```sh
@@ -349,7 +420,8 @@ One of cut0's MCP tools from the command line, as the chat that is on in this fo
 no MCP server of cut0's, such as one turned on a moment ago with `use`. The chat is the one connected in
 this folder or the nearest one above it; `--lane` names another that is kept. The key is the chat's own,
 read from the key folder and never printed, so a call can do what that chat may do and no more. It prints
-the tool's answer as JSON.
+the tool's answer as JSON. In a chat whose program runs no hooks of cut0's, what was decided since and what is wrong
+with a version it saved follow on the standard error, once.
 
 ## mcp
 
@@ -409,8 +481,10 @@ Claude Code then starts `cut0 mcp` (above) for the chat and no longer holds the 
 where the chat was connected. When Claude Code does not take it, the line to run by hand is printed, and it
 ends with 1.
 
-`cut0 hook <chat> [--wait] [--again]` is what those lines run: it reads what Claude Code says on its
-standard input and never fails.
+`remove` with a name also takes out the lines of a chat in [another program](../how-to/connect-an-agent.md#in-another-program).
+
+`cut0 hook <chat> [--wait] [--again] [--as <program>]` is what those lines run: it reads what Claude Code, or
+the program named, says on its standard input and never fails.
 
 ## backup
 
@@ -498,7 +572,8 @@ cut0 brief --session <id> [--helper <id>] [--lane <chat>]
 ```
 
 The short brief of [a chat that hears by itself](../how-to/agents-hear-by-themselves.md), at most 320
-words. `--helper` alone prints the part a helper needs. `--lane` names a chat whose hooks are on, in the
+words, or one page on [where the film stands](../how-to/agents-hear-by-themselves.md#where-the-film-stands) once a cut was
+sent. `--helper` alone prints the part a helper needs. `--lane` names a chat whose hooks are on, in the
 place of its token.
 
 ## check
@@ -576,10 +651,40 @@ node scripts/learning-eval.mjs --data <dir> | --db <cut0.db> [--project <id>] [-
 Replays the owner's decisions in time order and reports how often earlier precedents would have
 found and agreed with each one. Reads the database only.
 
+## scripts/fits-eval.mjs
+
+```sh
+node scripts/fits-eval.mjs --data <dir> [--aside <file>] [--project <id>] [--cut <name>] [--root <folder>] [--code <folder>] [--worlds 10] [--parts 4] [--memory 2200] [--kinds] [--others] [--today] [--no-hidden] [--seconds] [--signs] [--json <file>]
+```
+
+Measures how well what fits a place in a film agrees with the person who cut it: every shot of the newest cut is
+gone in turn, what could stand there is asked for, and it is counted how often the shot they chose is among the first five, its
+seconds with it, or another take of the same moment. Beside it stand plain ways of choosing (a guess, the clips filmed nearest in
+time, the most used), the reads cut0 had before, and how much of a difference between two ways is luck. A second table hides only the in and
+out of each shot. The data folder is never opened: a clone without anything that was said of a shot is asked. It prints numbers and
+nothing of the film, so somebody can run it on a private film and pass on what it says. What came of a third of the shots, whole
+scenes of them, goes only to the file `--aside` names. `--parts` processes ask side by side, each holding at most `--memory` MB, and
+their numbers together are those of one. Every minute it says how many places are asked.
+
+`--seconds` asks the second table alone: the clip is known, which of its seconds were taken is not. Each way stands beside a guess, several pieces beside as many
+guesses spread evenly, and `fits` beside itself with nothing learned from the rest of the cut and beside the place alone, each difference over the
+same shots and with its range. `--signs` says where the seconds that were taken stand in their clip by each single thing that is measured.
+
+## scripts/seconds-eval
+
+```sh
+node scripts/seconds-eval/run.mjs --film <made film>,... --data <its data folder>,... [--project <id>,...] [--long 3] [--code <folder>] [--today] [--unfollowed] [--show <file>]
+node scripts/seconds-eval/persons.mjs --data <data folder>,... [--reps 6] [--code <folder>]
+```
+
+The first measures [what happens when in a clip](../explanation/media.md#what-happens-when-in-a-clip) on footage drawn by a program: how many
+of the things that happen are found within half a second, how many are told that do not happen, and how often a piece lies over the true one. The second has
+made-up persons take seconds of the clips by one thing each, and by nothing, and says how much of it is learned from how many shots.
+
 ## scripts/music-eval.mjs
 
 ```sh
-node scripts/music-eval.mjs [--set core|stress|stress-2|all] [--rate 44100] [--channels 1|2] [--cases <names>] [--json]
+node scripts/music-eval.mjs [--set core|stress|stress-2|songs|all] [--rate 44100] [--channels 1|2] [--cases <names>] [--json]
 ```
 
 Scores the music analysis on synthetic songs with known beats, downbeats, tempo, sections, stops,
@@ -587,7 +692,31 @@ lifts and drops, as ingest runs it: beat F-measure at 70 ms and continuity (CMLt
 defines them, tempo accuracy 1 and 2, downbeat F-measure, section hit rates at 0.5 s and 3 s, and
 marks within 0.5 s, and the mean signed beat error. The core cases are the ones the analysis was
 designed on; the stress and stress-2 cases are harder ones that show where it fails. Both sets were
-held out while it was designed and have been used to check changes to it, so neither is held out.
+held out while it was designed and have been used to check changes to it, so neither is held out. The songs are ten
+whole ones with one tempo each, of which a part counts as easily at twice or half of it.
 Builds the Swift tool into `cut0-bin` in the system's
 temporary folder, kept and used again while its source is the same; writes the songs to a temporary
 folder, deleted after.
+
+## scripts/song-cut-eval.mjs
+
+```sh
+node scripts/song-cut-eval.mjs --make <folder> [--only <style>] [--again <n>]
+node scripts/song-cut-eval.mjs --teach [--with <folder>] [--save [<file>]] [--rows <file>] [--only <styles>] [--quick]
+node scripts/song-cut-eval.mjs --joins <folder> [--aside|--all] [--rows <file>]
+node scripts/song-cut-eval.mjs --prove <folder> [--only <names>] [--json <file>]
+node scripts/song-cut-eval.mjs --songs <folder> [--aside|--all] [--how beat,bar,cut0,rows,laybar,lay] [--only <names>] [--length <s> [--big-at <s>]] [--keep <folder>] [--json <file>]
+```
+
+Measures the cutting of songs to a length (`src/song-cut.mjs`) with a program that is given the result alone and says where it
+was joined (`src/song-cut-listener.mjs`): a click, sounds gone at once, a beat that comes late, a bar that begins elsewhere, a step in loudness,
+music that never follows that music in the song. `--make` writes 44 songs in 22 styles of which every bar, chord and sung word is known, half of
+them with the sampled instruments of the Mac. `--teach` teaches the listener on twelve kinds of joins made badly on purpose
+and proves it on songs that nobody cut and on styles kept aside; `--with` adds the recordings of a folder, and proves it on each by a listener that
+was not taught with that one. `--joins` listens to joins of every cost, to see that what is said of how likely
+one is heard is so. `--prove` joins any recordings badly on purpose, ten ways six times each, and says how often the listener finds that, and
+how often it takes the same places for joined where nobody cut. `--songs` asks for up to eleven lengths of each song, five of them with a big moment, and listens to each: as
+an agent would cut it at the nearest beat (`beat`) or the nearest bar (`bar`), as cut0 does (`cut0`), as the rows of a list play it from the song itself
+(`rows`), and as `cut0 kit lay` lies it under a film (`lay`; `laybar` is how it did before it looked for the same music: a whole number of bars taken out). The styles marked aside are left out unless `--aside` or `--all` is given. `--songs` takes a folder of any recordings too; of these only
+what the listener finds and the lengths are measured. `--length` and `--big-at` ask for that one alone. The listener is
+`scripts/song-cut-listener.json`, or the file at `--listener`. Four songs at a time (`--workers`).

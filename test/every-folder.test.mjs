@@ -123,6 +123,19 @@ test('told "use cut0" in its own folder, a chat has its film at once, and cut0 o
   const again = await use(film);
   assert.match(again.out, /^cut0 is on in this folder/);
   assert.equal(openedNow().length, 1);
+  // Where cut0 is, is said once. Each line below it is short, and runs as it stands in the folder: which chat works there is
+  // found by the folder.
+  assert.equal(again.out.split('bin/cut0.mjs').length - 1, again.out.includes('claude mcp add') ? 2 : 1, again.out);
+  assert.match(again.out, /^Below, cut0 is short for: .*node .*bin\/cut0\.mjs$/m);
+  const begin = /nothing new\): cut0 (inbox.*)$/m.exec(again.out)[1];
+  const end = /nothing to add\): cut0 (check --at end.*)$/m.exec(again.out)[1];
+  assert.ok(!/--lane/.test(begin + end));
+  for (const line of [begin, end]) {
+    const words = line.match(/'[^']*'|\S+/g).map((w) => w.replace(/^'|'$/g, ''));
+    assert.deepEqual(await cut0(words, { cwd: film, env: {} }).then(({ code, err }) => ({ code, err })), { code: 0, err: '' }, line);
+    const away = await cut0(words, { cwd: root, env: {} });
+    assert.equal(away.code !== 0 && /No chat of cut0 works in this folder/.test(away.err), true, away.err);
+  }
 });
 
 test('it hears cut0 by itself there, and a folder of no film is never looked at', async () => {

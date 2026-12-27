@@ -1,0 +1,55 @@
+/* One technique at its place in the cut (craft.js): the clips over the picture, their switch among the player's own
+   controls, and what stands of it in the panel. */
+.craft-stage { position: absolute; inset: 0; background: #000; cursor: pointer; }
+.craft-stage[hidden] { display: none; }
+.craft-stage > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.craft-stage > video.seen { opacity: 1; }
+.cut-picture:has(> .craft-stage) { position: relative; }
+/* Play is the clips' own while they are there. */
+.cut-player.crafting [data-control="play"] { display: none; }
+.craft-switch { display: flex; pointer-events: auto; }
+/* In the middle of the picture, whether the others stand beside it or have gone, and dark enough over a bright one. */
+.cut-glass.craft-switch { background: rgb(22 24 26 / 0.78); }
+.cut-controls > .craft-switch { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); }
+.craft-switch[hidden] { display: none; }
+.craft-side { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 40px; padding: 0 14px; border: 0; border-radius: 20px; background: none; color: inherit; font: inherit; cursor: pointer; opacity: 0.9; transition: background 120ms ease-out, opacity 120ms ease-out; }
+.craft-side:hover { opacity: 1; }
+/* As wide as when it is the one, so that neither moves. */
+.craft-side::after { content: attr(data-name); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.craft-side[aria-pressed="true"] { background: rgb(255 255 255 / 0.2); opacity: 1; font-weight: 600; }
+.craft-side[aria-busy] { opacity: 0.5; }
+.cut .craft-side:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
+/* It stays while the film plays: it is what is watched for. So does the button that says whether it plays. */
+.cut-player.playing:not(.awake) .cut-controls:has(> .craft-switch:not([hidden])):not(:has(:focus-visible)) > :is(.craft-switch, .cut-glass:has(> [data-control="play"])) { opacity: 1; translate: none; pointer-events: auto; }
+
+/* One sentence, in the room of the longest of those that take its place. */
+.story-is { display: grid; flex: none; margin: 0 0 8px; }
+.story-is > p { grid-area: 1 / 1; margin: 0; visibility: hidden; opacity: 0; }
+.story-is > p.on { visibility: visible; opacity: 1; transition: opacity 160ms ease-out; }
+.craft-here { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px; color: var(--ink-2); }
+.craft-here > p { margin: 0; }
+.craft-here.bare { visibility: hidden; }
+.craft-here > .craft-none { color: var(--ink-3); }
+.craft-said { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.craft-by { font-size: var(--label-size); white-space: nowrap; }
+/* The two that open, one at a time, marked as Story and Notes are. */
+.craft-acts { flex: none; display: flex; flex-wrap: wrap; }
+.craft-all { margin-left: 8px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.craft-more { display: flex; align-items: center; height: 36px; margin-right: 18px; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--ink-3); cursor: pointer; }
+.craft-more::before { content: ''; width: 5px; height: 14px; margin-right: 8px; background: var(--rule); transition: background 160ms ease-out; }
+.craft-more:hover, .craft-more[aria-expanded="true"] { color: var(--ink); }
+.craft-more[aria-expanded="true"]::before { background: var(--here); }
+.craft-try { height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }
+.craft-asked { margin: 0; color: var(--ink-2); }
+.craft-how, .craft-next { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 0 -8px; padding: 6px 8px 12px; }
+.craft-how > p, .craft-why { margin: 0 0 10px; }
+.craft-how > ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 10px; }
+.craft-how li { counter-increment: step; position: relative; padding-left: 22px; }
+.craft-how li::before { content: counter(step); position: absolute; left: 0; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.craft-next > .story-places { grid-template-columns: repeat(3, 1fr); margin: 0 0 4px; padding: 0; overflow: visible; }
+.craft-next img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cut.small .craft-more { height: 44px; }
+.cut.small .craft-try { height: 44px; border-radius: 22px; }
+.cut.small .craft-side { padding: 0 9px; }
+.cut.small :is(.craft-how, .craft-next) { overflow: visible; }
+@media (prefers-reduced-motion: reduce) { .craft-side, .story-is > p.on { transition: none; } }

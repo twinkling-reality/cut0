@@ -38,14 +38,13 @@ tools) says so and counts as not ready.
 | --- | --- |
 | To start cut0 | Node.js 24; a data folder you can write to, with a database this cut0 can read and write, not one a [newer cut0](update.md#go-back-to-the-earlier-version) wrote to; the key folder that goes with it; a free port, or the cut0 of this data folder already on it. |
 | Ingest | `ffmpeg` and `ffprobe`; 5 GB free where the data folder is, the space under which an unattended batch stops too. |
-| Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its footage reader with them at the first ingest. |
+| Footage analysis | macOS 26 and Xcode or the Command Line Tools. cut0 builds its footage reader with them soon after its first start. |
 | Face matching | Python with `numpy`, `opencv-python` and `onnxruntime`; the two AuraFace files in `models/auraface-v1` in the data folder. With them there, and `vision.faces` on, each new clip is read for who is in it with them, and those from before are done at the next start, one at a time, while cut0 has nothing else to do. cut0 does not bring them, and they have licenses of their own: the AuraFace pack is published under Apache 2.0, but a face detector with the same file name as the one in it is InsightFace's, which allows its models for non-commercial research only. Settle that before you use face matching in paid work. |
 | Visual search | Python with those three, `sentencepiece` and `pillow`; the SigLIP 2 files in `models/siglip2-so400m` in the data folder. With them there, each new clip and photo is made searchable by what is in the picture, and those from before are done at the next start, one at a time, while cut0 has nothing else to do. |
-| Local clip descriptions | `llama-mtmd-cli`; the two Qwen3-VL files in `models/qwen3-vl-8b` in the data folder. |
+| Local clip descriptions | `llama-mtmd-cli` and `llama-server`; the two Qwen3-VL files in `models/qwen3-vl-8b` in the data folder. With them there, and `look.here` on, the clips nobody looked at are [described by themselves](../explanation/happenings.md#where-nobody-looks). |
 | Cloud clip descriptions | `ANTHROPIC_API_KEY`, or Claude Code. Off unless you turn `vlm.cloud` on: in Settings, under Permissions, "Let Claude describe clips from stills". What it sends is in [The owner, agents and privacy](../explanation/security.md#stills-of-clips). |
 | Listen | macOS 14.2, the developer tools, the separation model's folder and Google Chrome. See [Listen to a clip](listen-to-a-clip.md). |
 | Ask and Agent runs | Claude Code on your `PATH`, signed in. `doctor` does not start it, so it cannot see whether it is signed in. |
-| Fireworks runs | A Fireworks key. See [Runs](../reference/runs.md#route). |
 | Backups | A backup from the last day and a half, or one that holds everything in the log. Better: in a folder on [another disk](back-up-and-restore.md#keep-them-on-another-disk). |
 | The service | Nothing more: the list says whether cut0 is installed to [start at login](start-at-login.md). |
 

@@ -20,22 +20,27 @@ Footage: "Sparks", [Netflix Open Content](https://opencontent.netflix.com/), [CC
 
 ## What you do with it
 
-- **Find the moment.** Search your footage by what is seen or said, and play it there.
+- **Find the moment.** Say what you look for in one sentence, "quiet moments by the water with two people, not used
+  yet", and play each one there, with why it was found.
 - **Try, keep, ask.** Press a part and its other versions open under it. Play them, keep a shot, use one, or ask
   for another in your own words.
 - **Learn the technique.** cut0 names the editing techniques it finds in your film and shows each place, so
   next time you can ask for it.
 - **See who and what is in the film.** For how long each thing and place is seen, each person too once you turn
   on Find faces, and what has not been used yet.
-- **Catch what slipped through.** Footage used twice, a cut in the middle of a word, music over speech, a
-  jump in level.
+- **Story and songs first.** Agree on the film's premise, parts, and analyzed song maps on the Film page before cutting, so every cut starts from the same story.
+- **The cut, in one place.** The Film page plays the newest cut your agent sent, with its shots under it and the cuts before it beside it. Stop on a shot to see whose clip it is, keep it, or say what you think. The same on a phone.
+- **Your rules judge, cut0 measures.** Unruled measurements stay quiet under Measured notes with one-tap rule creation, and what you say in the chat counts at once.
+- **What you keep stays.** A shot you keep is looked for in every later cut, and one that lost it says so, with where it was.
+- **Catch what slipped through.** Repeated footage, a cut in the middle of a word, music over speech, or a jump in level, judged only by the standing rules you choose.
 - **Say it once.** A rule you make is told to every agent of the film, for this film or for all your work.
 
 ## What your agents do with it
 
 cut0 works with any agent that connects over MCP. They search the footage, save versions with a reason, ask
 you questions, and read what you chose and wrote. Claude Code hears your choices by itself, and the faults of a
-version as it saves one ([other agents](docs/how-to/agents-hear-by-themselves.md#any-other-agent) can too). When
+version as it saves one. So do Codex, Gemini CLI, Cursor, Zed and Antigravity once [one press connected
+them](docs/how-to/connect-an-agent.md#in-another-program). When
 there is something worth looking at, the agent gives you a link that opens it.
 
 Footage is analysed on your Mac. Agents get what cut0 found and `cut0://` addresses, never a clip or a file
@@ -86,6 +91,25 @@ library, and the chat puts its projects in order. The [command line](docs/refere
 A press on the film's name, on any page, shows all your films, with "New film" after them.
 
 The [tutorial](docs/getting-started.md) goes through each step.
+
+## Film Kit (no Final Cut required)
+
+For TSV-driven films, `cut0 kit` scaffolds a project, builds `< 30 MB` phone previews, checks declared changes against `LAST-SENT.txt`, exports full 1080p/4K MP4/MOV with frame-by-frame and 0.1 s audio verification, and runs local non-generative footage helpers (run heavy commands through `cut0 run`):
+
+```sh
+node bin/cut0.mjs kit init ./my-film --title "My Film" --project my-film --fps 24000/1001
+node bin/cut0.mjs kit begin ./my-film --asked asked.txt
+node bin/cut0.mjs kit look ./my-film
+node bin/cut0.mjs kit footage ./my-film --project my-film --sheets ./my-film/frames
+node bin/cut0.mjs kit preview ./my-film --name cut-v1 --project my-film
+node bin/cut0.mjs kit send ./my-film --name cut-v2 --declared "Opening" --told "Tightened intro" --project my-film
+node bin/cut0.mjs kit export ./my-film --to ./my-film/cuts/cut-1.mp4 --res 1080p --color sdr --project my-film
+node bin/cut0.mjs kit inspect ./my-film --prev cut-v1 --cur cut-v2 --declared "Opening"
+```
+
+The phone copy carries a small running clock, so you can answer with times ([notes from your phone](docs/how-to/notes-from-chat.md)); `--no-clock` leaves it out.
+
+Local real-footage helpers under `cut0 kit helpers` include `voice-clean`, `stabilize`, `vertical` (face-guided 9:16 crop `< 30 MB`), `contact-sheet`, `crop-sheet`, and `credits-table`.
 
 ## Requirements
 

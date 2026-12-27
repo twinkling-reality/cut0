@@ -55,7 +55,7 @@ async function makeOn(d, data, name, { rules = 3, suggested = 1, longest = false
   let k = 0;
   const version = async (project, scene, label, lengths) => {
     const ranges = lengths.map((s) => { const c = clips[k++ % clips.length]; return { asset: c.id, in: 1 + (k % 4), out: 1 + (k % 4) + s }; });
-    const r = await tool(d, lane, 'propose', { project, branches: [{ scene, label, rationale: 'made up', ranges }] });
+    const r = await tool(d, lane, 'propose', { project, branches: [{ scene, label, rationale: `made up to hold ${label} longer`, ranges }] });
     assert.equal(r.status, 201, r.text);
     return r.json.records.branches[0];
   };

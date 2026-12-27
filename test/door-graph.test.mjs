@@ -254,7 +254,7 @@ test('the daemon seeds the editing concepts once; agents find them by name, alia
   const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'concepts.json'), 'utf8')).concepts;
   const kinds = seed.filter((c) => !c.broader?.length);
   const techniques = seed.filter((c) => c.broader?.length > 0);
-  assert.equal(techniques.length, 45);
+  assert.equal(techniques.length, 50);
   assert.ok(kinds.length >= 5 && kinds.length <= 7, `expected 5 to 7 broader kinds, got ${kinds.length}`);
   const kindIds = new Set(kinds.map((k) => k.id));
   for (const c of techniques) assert.ok(c.broader.every((b) => kindIds.has(b)), `${c.id} broader must point to a seeded kind`);
@@ -290,7 +290,7 @@ test('the skill for agents is served as Markdown and names only tools the door h
 
 test('a version may hold a whole file: propose writes it once and answers', async () => {
   const before = d.store.listBranches({ project: 'demo' }).length;
-  const res = await tool(d, lane, 'propose', { project: 'demo', branches: [{ scene: 'Whole', label: 'all of it', rationale: 'the whole take', ranges: [`cut0://asset/${tone}`, { asset: tone }] }] });
+  const res = await tool(d, lane, 'propose', { project: 'demo', branches: [{ scene: 'Whole', label: 'all of it', rationale: 'nothing of the take is left out', ranges: [`cut0://asset/${tone}`, { asset: tone }] }] });
   assert.ok(res.status < 300, res.text);
   assert.equal(d.store.listBranches({ project: 'demo' }).length, before + 1);
 });

@@ -157,6 +157,12 @@ test('where a post is about: the part it names, its section, its time, else the 
 test('a suggested rule comes after everything else, and says nobody when the read names nobody', () => {
   const rule = { project: 'film', waiting: 3, since: agoIso(900), next: { id: 'y7', text: 'No shot under 1.5 seconds in the opening' } };
   const r = read(waitingFilm(7));
+  // Two cuts went out since: what was asked before them waits no more; with one it does, as it may be about that one.
+  const all = waitingOf(r);
+  const late = new Date(Math.max(...all.map((x) => Date.parse(x.time))) + 60000).toISOString();
+  const later = new Date(Date.parse(late) + 60000).toISOString();
+  assert.deepEqual(waitingOf({ ...r, cuts: [late] }).map((x) => x.stale), all.map((x) => x.stale));
+  assert.ok(waitingOf({ ...r, cuts: [later, late] }).every((x) => x.stale));
   const list = waitingOf({ ...r, rule });
   assert.deepEqual(list.map((x) => x.key), [...waitingOf(r).map((x) => x.key), 'rule:y7'], 'last, though the oldest');
   const x = list.at(-1);

@@ -8,9 +8,10 @@
 import { mutedBy, overlaps, underHold } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { SPEECH_AT } from './speech-switch.mjs';
 import { sayings } from './board/label-words.js';
 
-export const SPOKEN_LEFT_OUT = 'How often somebody or something is spoken of is left out: the owner has not shared what people say for this film.';
+export const SPOKEN_LEFT_OUT = `How often somebody or something is spoken of is left out: the owner has not shared what people say for this film. ${SPEECH_AT}`;
 const MOST_THINGS = 12;
 const round2 = (x) => Math.round(x * 100) / 100;
 const tokens = (s) => String(s ?? '').toLowerCase().normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);

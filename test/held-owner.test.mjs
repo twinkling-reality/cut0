@@ -15,11 +15,11 @@ const act = async (op, body) => { const r = await ownerPost(d, op, body); assert
 const row = async (id) => (await read(`media?ids=${id}`)).assets[0];
 const bits = async (id) => { const r = await read('media?kind=video&index=1'); const [, , , n] = r.clips.find((c) => c[0] === id); return r.bits.filter((_, i) => (n >> i) & 1); };
 const found = async (q, more = '') => (await read(`search?q=${encodeURIComponent(q)}${more}`)).groups.map((g) => [g.asset.id, g.moments.map((m) => m.kind)]);
-const seen = async () => Object.fromEntries((await read('breakdown?list=seen')).items.map((x) => [x.label, x.seconds]));
-// Every read the Library, the Breakdown, Techniques and Review are made of.
+const seen = async () => Object.fromEntries((await Promise.all(['objects', 'places'].map((k) => read(`breakdown?list=unused:${k}`)))).flatMap((r) => r.items).map((x) => [x.label, x.seconds]));
+// Every read Footage, Settings and Review are made of.
 const all = async () => {
   const out = {};
-  for (const at of ['media?kind=video&index=1', `media?ids=${Object.values(A).join(',')}`, 'media', `asset/${A.market}/record`, 'search?q=stall', 'search?q=4410', 'breakdown', 'breakdown?list=seen', 'breakdown?list=people',
+  for (const at of ['media?kind=video&index=1', `media?ids=${Object.values(A).join(',')}`, 'media', `asset/${A.market}/record`, 'search?q=stall', 'search?q=4410', 'breakdown', 'breakdown?list=unused:people',
     'breakdown?list=unused:objects', 'breakdown?list=unused:places', 'ledger?view=unused', 'speech-meta?clips=1', 'techniques', 'flags', 'findings', 'speech', 'people-moments', 'facts?include_measured=1', 'places']) out[at] = await read(at);
   return out;
 };
@@ -67,6 +67,8 @@ test('a clip held back whole says which clip it is and nothing of what is in it,
   assert.equal(open.label_source, 'analysis', 'the clip is called by what is seen in it');
   assert.ok((await bits(A.market)).includes('speech.text'));
   const seenBefore = await seen();
+  const shows = async (label) => (await read(`breakdown?list=unused:objects&clips=${label}`)).clips;
+  assert.deepEqual(await shows('fruit'), [A.market]);
 
   await act('hold', { project: 'film', asset: A.market, hold: true });
   const held = await row(A.market);
@@ -86,6 +88,7 @@ test('a clip held back whole says which clip it is and nothing of what is in it,
   assert.deepEqual(await found('img 441'), [[A.market, ['name']], [A.dog, ['name']]]);
   const now = await seen();
   assert.equal(now.fruit, undefined, 'what is seen only in it is in no list');
+  assert.deepEqual(await shows('fruit'), [], 'nor in the clips of one');
   assert.equal(now.market, seenBefore.market / 2, 'and what another clip shows too is counted without it');
   const there = await all();
   assert.deepEqual([there['speech-meta?clips=1'].clips, there['ledger?view=unused'].unused_moments.map((m) => m.asset), there.flags.proposals ?? []].flatMap((x) => JSON.stringify(x).match(new RegExp(A.market)) ?? []), []);

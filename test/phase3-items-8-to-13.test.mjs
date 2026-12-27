@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { startTestDaemon, boardGet, ownerPost, mint, tool } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, mint, tool, tmpDir } from './helpers.mjs';
 import { DAEMON, OWNER, extractorActor } from '../src/store.mjs';
 import { isLivePhotoClip } from '../src/ingest.mjs';
 import { detectNameMentionLocal, placeWordsOf } from '../src/speech-meta.mjs';
@@ -135,7 +134,7 @@ test('people-moments, word-free speech-meta, flag proposals, and GPS-free place 
 });
 
 test('Live Photo motion detection and >300 picks + overlapping ranges on one clip', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-lp-'));
+  const tmp = tmpDir('lp');
   const d = await startTestDaemon('p3-12-13');
   try {
     // Live Photo detection (paired .HEIC + .MOV and short <= 3.6 s video)

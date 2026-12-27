@@ -4,8 +4,8 @@
 // words with the path still typed; a tool that is missing is named with its fix, and trying again is the
 // one act until it is there; the first folder makes the film, named after it; a folder with
 // nothing cut0 can read in it says so and is offered again with its path; the footage arrives with no
-// reload, by the pointer alone; then the corner names the next act each time: connect a chat, say what
-// the film is, ask for a first cut; a question an agent asks before anything is cut is answered there;
+// reload, by the pointer alone; then the corner names the next act each time: connect a chat, or tell it
+// what to make beside the story, which is written there; a question an agent asks before anything is cut is answered there;
 // and the first part it plans brings the film. At 1380 by 800, 1180 by 700 and 1728 by 1000. Every
 // folder, clip, name and chat is made up.
 import { test } from 'node:test';
@@ -20,8 +20,8 @@ import { madeTools } from './made-tools.mjs';
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const LOOK = `const t = (s) => document.querySelector(s)?.textContent ?? null; const pn = document.querySelector('.chapter-ask'); const open = pn?.dataset.open === '1';
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
-  return { state: document.querySelector('.plane.first') ? document.querySelector('#board').dataset.first : 'film', title: t('.frame-title'), count: t('.frame-count'), names: [...document.querySelectorAll('.chapter-name, .part .card-name')].map((e) => e.textContent), line: t('.chapter-count:not(.clip-words)'),
-    pics: document.querySelectorAll('.item img').length, words: [...document.querySelectorAll('.first-said, .chapter-chosen dt, .chapter-chosen dd, .film-known dt, .film-known dd, .reading-question, .reading-who')].map((e) => e.textContent), views: document.querySelectorAll('.frame-view').length,
+  return { state: document.querySelector('.plane.first, .before') ? document.querySelector('#board').dataset.first : 'film', title: t('.frame-title'), count: t('.before .cut-player .cut-name'), names: [...document.querySelectorAll('.chapter-name, .part .card-name')].map((e) => e.textContent), line: t('.chapter-count:not(.clip-words)'),
+    pics: document.querySelectorAll('.item img, .before-clip img').length, told: t('.before .cut-told'), next: t('.before-go'), field: document.querySelector('.before .cut-field')?.placeholder ?? null, story: [...document.querySelectorAll('.lines .line-field')].filter((e) => e.checkVisibility()).map((e) => e.value || e.placeholder), words: [...document.querySelectorAll('.first-said, .chapter-chosen dt, .chapter-chosen dd, .film-known dt, .film-known dd, .reading-question, .reading-who')].map((e) => e.textContent), views: document.querySelectorAll('.frame-view').length,
     cmds: [...document.querySelectorAll('.frame-command')].map((c) => [...c.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + c.querySelector('.frame-label').textContent), bar: document.querySelector('.frame-command') ? box(document.querySelector('.frame-commands')) : null,
     panel: open ? { fields: pn.querySelectorAll('input').length, typed: pn.querySelector('input').value, hint: pn.querySelector('input').placeholder, said: pn.querySelector('.ask-by').textContent, focus: document.activeElement === pn.querySelector('input'), box: box(pn), whole: pn.scrollHeight <= pn.clientHeight + 1 } : null,
     out: [...document.querySelectorAll('.card, .chapter-name, .chapter-count, .chapter-chosen, .film-known, .frame-command, .chapter-ask')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth || r.bottom > innerHeight || r.left < 0 || r.top < 0); }).length };`;
@@ -35,9 +35,9 @@ async function empty(chrome, name, size, more = {}) {
   left.add(d);
   const p = await openPage(chrome, d.bootstrap, { width: size[0], height: size[1], hash: '', pictures: false });
   const look = () => p.ev(LOOK);
-  const until = (state, ms = 60000) => p.wait(`const b = document.querySelector('#board'); return ${state === 'film' ? "!document.querySelector('.plane.first') && !!document.querySelector('.part .card-name')" : `!!document.querySelector('.plane.first') && b.dataset.first === '${state}'`}`, ms);
+  const until = (state, ms = 60000) => p.wait(`const b = document.querySelector('#board'); return ${state === 'film' ? "!document.querySelector('.plane.first, .before') && !!document.querySelector('.part .card-name')" : `!!document.querySelector('.plane.first, .before') && b.dataset.first === '${state}'`}`, ms);
   // Right after the footage was added the act that takes it out again stands beside the next step.
-  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label')].some((e) => e.textContent === ${JSON.stringify(label)})`);
+  const corner = (label) => p.wait(`return [...document.querySelectorAll('.frame-command .frame-label, .before-go')].some((e) => e.textContent === ${JSON.stringify(label)})`);
   await until('nothing');
   // The page is never loaded again: what is set on its window stays to the end.
   await p.ev('window.same = true; return true;');
@@ -88,7 +88,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await p.key('Return');
       await until('wrong');
       const none = await look();
-      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage', 'Z Take out'], 6], `${at}: the film is there, with its views, the act again, and the folder can go`);
+      assert.deepEqual([none.title, none.cmds, none.views], ['Only notes', ['J Add footage', 'Z Take out'], 4], `${at}: the film is there, with its views, the act again, and the folder can go`);
       assert.equal(await about(), 'Only notes', `${at}: the film's own name in its place`);
       assert.match(none.words.join(' '), /^No clips, stills or sound were found in the folder/);
       await p.key('j');
@@ -98,9 +98,9 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
       await p.key('Return');
       await until('ready');
       await corner('Connect a chat');
-      await p.wait("return document.querySelectorAll('.item img').length === 3", 40000);
+      await p.wait("return document.querySelectorAll('.before-clip img').length === 3", 40000);
       const there = await look();
-      assert.deepEqual([there.count, there.names, there.out, there.panel], ['3 clips', ['Your footage'], 0, null], `${at}: his own pictures, and a count by the film's name`);
+      assert.deepEqual([there.count, there.story, there.next, there.out, there.panel], ['3 clips', ['What is it about?', 'Add a part', 'Add a song'], 'Connect a chat', 0, null], `${at}: his own pictures, how many, the story to write, and what comes next`);
       const projects = (await boardGet(d, '/api/board/state')).json.projects;
       assert.deepEqual(projects.map((x) => [x.id, x.title]), [['only-notes', 'Only notes']], `${at}: one film`);
       await p.key('j', 900);
@@ -110,7 +110,7 @@ test('from nothing to footage, by the keyboard alone, with a refusal and a folde
   } finally { await chrome.close(); await stopAll(); }
 });
 
-test('by the pointer alone, then a chat, the film in a sentence, a first cut asked for, a question, a plan', { skip, timeout: 240000 }, async () => {
+test('by the pointer alone, then a chat, the film in a sentence, what to make, a question, a plan', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   try {
     const { dir, d, p, look, until, corner, close } = await empty(chrome, 'first-pointer', [1380, 800]);
@@ -122,36 +122,31 @@ test('by the pointer alone, then a chat, the film in a sentence, a first cut ask
     await until('ready');
     assert.equal((await look()).title, 'Made-up trip');
     const token = (await request(`${d.api}/api/tokens`, { method: 'POST', headers: bearer(d.leadToken), body: { lane: 'lane-story', project: 'made-up-trip', role: 'Story', title: 'Story' } })).json.token;
-    await corner('Say what the film is');
-    assert.deepEqual((await look()).words, ['Chat', 'Story, not heard from yet']);
+    await p.wait("return document.querySelector('.before .cut-field')?.placeholder === 'Tell Story what to make'");
     assert.equal((await tool(d, token, 'brief', { project: 'made-up-trip' })).status, 200);
-    await p.wait("return /heard from just now/.test(document.querySelector('.chapter-chosen')?.textContent ?? '')");
-    await p.press('.frame-command[data-command="next"]');
-    assert.equal((await look()).panel.hint, 'What the film is, in one sentence');
+    await p.press('.story-premise .line-field');
     await p.type('Two people cross an island before the rain.');
-    await p.press('.frame-command[data-command="send"]');
-    await corner('Ask for a first cut');
-    await p.press('.frame-command[data-command="next"]');
-    assert.equal((await look()).panel.hint, 'What Story should cut first', 'and who it goes to is named');
+    await p.key('Return', 600);
+    assert.equal((await boardGet(d, '/api/board/story-plan?project=made-up-trip')).json.status, 'none', 'a sentence alone is no plan an agent has to keep to');
+    await p.press('.before .cut-field');
     await p.type('Two minutes, quiet at the start.');
-    await p.press('.frame-command[data-command="send"]', 900);
-    const asked = await look();
-    assert.deepEqual(asked.words.slice(2), ['Film', 'Two people cross an island before the rain.', 'Asked', 'Two minutes, quiet at the start.', 'Answer', 'Not yet']);
-    assert.deepEqual(asked.cmds, [], 'nothing is left for him to do');
+    await p.key('Return', 900);
+    assert.deepEqual(await p.ev("return [document.querySelector('.before-ask .cut-told').textContent, document.querySelector('.before-ask .cut-under').textContent]"), ['Two minutes, quiet at the start.', 'To Story, just now']);
+    assert.deepEqual((await look()).story[0], 'Two people cross an island before the rain.');
     const inbox = await tool(d, token, 'board_inbox', { after: 0 });
     assert.ok(inbox.text.includes('Two minutes, quiet at the start.'), 'the chat has it');
     // It asks him something before anything is cut.
     const made = { how: 'written', basis: 'judged' };
     assert.equal((await tool(d, token, 'board_post', { project: 'made-up-trip', kind: 'decision', title: 'Where it opens', made, detail: { type: 'taste', question: 'Does it open on the boat or on the road?', answer: 'pick', options: [{ id: 'a', label: 'On the boat' }, { id: 'b', label: 'On the road' }] } })).status, 201);
-    await corner('Answer Made-up trip');
-    await p.press('.frame-command[data-command="next"]');
+    await corner('Answer a question');
+    await p.press('.before-go');
     assert.ok((await look()).words.includes('Does it open on the boat or on the road?'));
     await p.press('.reading-choice[data-answer="2"]', 900);
     const answered = await look();
     assert.deepEqual([answered.words[0], answered.words[1], answered.cmds], ['You, now', 'On the road', ['Esc Back']]);
     assert.equal((await boardGet(d, '/api/board/state')).json.posts[0].status, 'answered');
-    await p.press('.frame-command[data-command="escape"]');
-    assert.ok((await look()).words.includes('Asked'), 'back to his footage');
+    await p.press('.frame-command[data-command="back"]');
+    assert.equal((await look()).story[0], 'Two people cross an island before the rain.', 'back to his story');
     // The first part planned: the film is there, its place empty until something is cut.
     assert.equal((await tool(d, token, 'propose', { project: 'made-up-trip', branches: [{ scene: 'The boat', label: 'First idea', rationale: 'Opens quietly', state: 'not built', ranges: [] }] })).status, 201);
     await until('film');
@@ -193,17 +188,19 @@ test('with ffmpeg missing the empty place tries the folder again, and goes on on
     await p.key('Return');
     await corner('Try again');
     const s = await look();
-    assert.deepEqual([s.cmds, s.pics, s.words.length], [['J Try again', 'Z Take out'], 0, 1]);
-    assert.match(s.words[0], /^\d+ tasks failed: ffmpeg is missing\. Fix: brew install ffmpeg\.$/);
+    assert.deepEqual([s.cmds, s.pics], [['J Try again', 'Z Take out'], 0]);
+    assert.match(s.told, /^\d+ tasks failed: ffmpeg is missing\. Fix: brew install ffmpeg\.$/);
     await p.key('j');
-    await p.wait("return document.querySelector('.first-said')?.textContent === 'Not tried.'");
-    assert.deepEqual([(await look()).words, (await look()).cmds], [['Not tried.', s.words[0]], ['J Try again']], 'what is wrong and its fix stay there');
+    await p.wait("return document.querySelector('.before .cut-told')?.textContent.startsWith('Not tried.')");
+    assert.deepEqual([(await look()).told, (await look()).cmds], [`Not tried. ${s.told}`, ['J Try again']], 'what is wrong and its fix stay there');
     tools.put('ffmpeg');
     await p.key('j');
     await corner('Connect a chat');
-    await p.wait("return document.querySelectorAll('.item img').length > 0", 90000);
+    await p.wait("return document.querySelectorAll('.before-clip img').length > 0", 90000);
     await until('ready', 90000);
-    assert.deepEqual((await look()).words, [], 'nothing is wrong any more');
+    // That it still goes through the folder may stand there a moment; then nothing does, as nothing is wrong any more.
+    assert.doesNotMatch((await look()).told, /failed|missing|Not tried/);
+    await p.wait("return document.querySelector('.before .cut-told')?.textContent === ''", 20000);
     await close();
   } finally {
     await stopAll();

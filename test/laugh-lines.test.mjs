@@ -96,7 +96,7 @@ test('the words only where they are shared; without them the answer says by whic
   const off = await read(LAUGHS);
   assert.ok(!/bakery|ladder|wardrobe|pier|goat|secret|hahaha/.test(off.text), off.text);
   assert.ok(off.laughs.every((l) => !('said' in l)));
-  assert.match(off.words, /places and the seconds stand.*Settings.*share\.speech/);
+  assert.match(off.words, /places and the seconds stand.*Settings, Permissions, "Read what people say"/);
   assert.equal((await ownerPost(d, 'setting', { project: 'film', name: 'share.speech', value: true })).status, 201);
   const on = await read(LAUGHS);
   assert.deepEqual(on.laughs.map(({ said: _, ...l }) => l), off.laughs);

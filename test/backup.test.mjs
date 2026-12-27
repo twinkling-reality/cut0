@@ -13,13 +13,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawnSync } from 'node:child_process';
 import { tmpDir, startTestDaemon, request, tool, mint, bearer, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
-import { backupNow, backupsSeen, listBackups, nextRun, nightMissed, scheduleBackups } from '../src/backup.mjs';
+import { backupNow, backupsSeen, listBackups, nextRun, nightMissed, scheduleBackups, tidyBackups } from '../src/backup.mjs';
 import { DAEMON, openStore } from '../src/store.mjs';
 import { chainBreak } from '../src/log-check.mjs';
+import { labelOf, packedSame, unpack } from '../src/packed.mjs';
 import { restore } from '../src/restore.mjs';
 import { runDoctor } from '../src/doctor.mjs';
 
 const ok = (r) => { assert.ok(r.status < 300, `${r.status} ${r.text}`); return r.json; };
+// The database in a packed backup, beside it.
+const opened = async (file) => { const to = `${file}.opened`; fs.rmSync(to, { force: true }); await unpack(file, to); return to; };
 const eventsIn = (file) => {
   const db = new DatabaseSync(file, { readOnly: true });
   try { return db.prepare('SELECT count(*) AS n, max(id) AS head FROM events').get(); } finally { db.close(); }
@@ -40,12 +43,12 @@ test('the lead backs up the running daemon; the copy holds every event, private 
     assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
     const head = d.store.db.prepare('SELECT max(id) AS id FROM events').get().id;
     assert.equal(b.head, head);
-    assert.deepEqual({ ...eventsIn(file) }, { n: head, head });
+    assert.deepEqual({ ...eventsIn(await opened(file)) }, { n: head, head });
     assert.match(b.line, new RegExp(`Backed up ${head} events`));
     // The copy verifies with the daemon's key.
     const key = Buffer.from(fs.readFileSync(path.join(d.keyDir, 'log.key'), 'utf8').trim(), 'hex');
     const copy = path.join(dir, 'copy.db');
-    fs.copyFileSync(file, copy);
+    await unpack(file, copy);
     const s = openStore(copy, { key });
     assert.deepEqual([s.verifyChain().ok, s.verifyChain().events], [true, head]);
     s.close();
@@ -57,7 +60,7 @@ test('the lead backs up the running daemon; the copy holds every event, private 
     assert.equal(cli.code, 0, cli.stderr);
     assert.match(cli.stdout, /Backed up \d+ events/);
     // Every backup is named by its time and its last event; each holds every event up to it.
-    for (const k of listBackups(path.join(dataDir, 'backups'))) assert.equal(eventsIn(path.join(dataDir, 'backups', k.name)).head, k.head);
+    for (const k of listBackups(path.join(dataDir, 'backups'))) assert.equal(eventsIn(await opened(path.join(dataDir, 'backups', k.name))).head, k.head);
   } finally {
     await d.stop();
   }
@@ -71,14 +74,14 @@ test('restoring a backup: the daemon will not start on it until --accept-log, th
   let saved;
   try {
     ok(await tool(d, d.leadToken, 'ingest', { project: 'demo', folder: path.join(dir, 'footage') }));
-    saved = d.backup();
+    saved = await d.backup();
     const lane = await mint(d, 'lane-later');
     ok(await tool(d, lane, 'propose', { project: 'demo', claims: [{ subject: 'project', predicate: 'mood', value: 'calm' }] }));
   } finally {
     await d.stop();
   }
   for (const f of ['cut0.db', 'cut0.db-wal', 'cut0.db-shm']) fs.rmSync(path.join(dataDir, f), { force: true });
-  fs.copyFileSync(path.join(dataDir, 'backups', saved.name), path.join(dataDir, 'cut0.db'));
+  await unpack(path.join(dataDir, 'backups', saved.name), path.join(dataDir, 'cut0.db'));
   await assert.rejects(startTestDaemon('restore', { dataDir }), /events were cut off the end/);
   d = await startTestDaemon('restore', { dataDir, acceptLog: true });
   try {
@@ -360,4 +363,140 @@ test('what a backup that was cut off left behind is taken away by the next one',
   for (const f of [...left, '.cut0-20260601T030000Z-e3.db.part-1']) fs.writeFileSync(path.join(w.backups, f), 'cut off');
   const r = w.night(2);
   assert.deepEqual(fs.readdirSync(w.backups).sort(), ['.cut0-20260601T030000Z-e3.db.part-1', r.name], 'one still being written by another program is left');
+});
+
+// ---------- packed ----------
+
+const tidy = (w, name, o = {}) => tidyBackups(w.backups, name, { now: w.now, whole, ...o });
+
+test('a backup is packed once it is made, comes back the same to the byte, and says what is in it without being opened', async () => {
+  const w = real(tempDir('backup-packed'), 'a');
+  w.write(400);
+  const n = w.night(2);
+  const file = path.join(w.backups, n.name);
+  const was = fs.readFileSync(file);
+  const r = await tidy(w, n.name);
+  assert.deepEqual([r.packed, r.pruned], [[`${n.name}.zst`], []]);
+  assert.deepEqual(fs.readdirSync(w.backups), [`${n.name}.zst`], 'the unpacked one is gone, and nothing half made is left');
+  const packed = `${file}.zst`;
+  assert.equal(fs.statSync(packed).mode & 0o777, 0o600);
+  assert.ok(fs.statSync(packed).size < was.length / 2, `${fs.statSync(packed).size} of ${was.length}`);
+  assert.equal(r.bytes, was.length - fs.statSync(packed).size);
+  assert.deepEqual(fs.readFileSync(await opened(packed)), was);
+  const head = w.store.head();
+  assert.deepEqual([labelOf(packed).last, labelOf(packed).whole, labelOf(packed).size], [{ id: head.id, hash: head.hash }, true, was.length]);
+  // Any zstd reads it, also one that knows nothing of the label.
+  if (spawnSync('zstd', ['--version']).status === 0) assert.deepEqual(spawnSync('zstd', ['-dc', '--long=27', packed], { maxBuffer: 1 << 28 }).stdout, was);
+  // Nothing new since: no second one is made, whichever way the first is kept.
+  assert.equal(backupNow(w.store.db, w.backups, { now: at(3, 3), whole }).skipped, true);
+});
+
+test('a packed backup that is cut short or has a changed byte is never taken for a good one', async () => {
+  const w = real(tempDir('backup-torn'), 'a');
+  w.write(300);
+  const n = w.night(2);
+  const db = path.join(w.backups, 'as-it-was');
+  fs.copyFileSync(path.join(w.backups, n.name), db);
+  await tidy(w, n.name);
+  const file = path.join(w.backups, `${n.name}.zst`);
+  const good = fs.readFileSync(file);
+  assert.equal(await packedSame(file, db), true);
+  const short = path.join(w.backups, 'short.db.zst');
+  fs.writeFileSync(short, good.subarray(0, good.length - 40));
+  assert.equal(labelOf(short), null);
+  await assert.rejects(unpack(short, path.join(w.backups, 'out')), (e) => e.damaged === true);
+  const bad = path.join(w.backups, 'bad.db.zst');
+  const bytes = Buffer.from(good);
+  bytes[bytes.length - 500] ^= 1;
+  fs.writeFileSync(bad, bytes);
+  await assert.rejects(unpack(bad, path.join(w.backups, 'out-2')), (e) => e.damaged === true);
+  assert.equal(await packedSame(bad, db), false);
+  // One that does not come back the same is not kept in the place of the one it was made of.
+  w.night(3);
+  const other = path.join(w.backups, 'other');
+  fs.copyFileSync(db, other);
+  fs.appendFileSync(other, 'x');
+  assert.equal(await packedSame(file, other), false);
+});
+
+test('what an earlier cut0 left is packed and named, what a newer whole one holds goes, and another log is left alone', async () => {
+  const dir = tempDir('backup-tidy');
+  const w = real(dir, 'a');
+  for (let d = 2; d <= 8; d++) w.night(d);
+  // Three from before the name said the log, older than the seven nights, and one of another log in the same folder.
+  const first = w.names().at(-1);
+  for (const [i, d] of [['1', '20260501'], ['2', '20260502'], ['3', '20260503']]) fs.copyFileSync(path.join(w.backups, first), path.join(w.backups, `cut0-${d}T030000Z-e${i}.db`));
+  const b = real(dir, 'b', { backups: w.backups });
+  const others = b.night(2).name;
+  w.now = at(9, 3);
+  w.write();
+  const n = w.night(9);
+  const r = await tidy(w, n.name);
+  assert.equal(r.pruned.length, 3, 'the three oldest go: the newest night holds everything in them');
+  assert.deepEqual(w.names().filter((f) => f !== others).map((f) => /\.db\.zst$/.test(f)), Array(7).fill(true));
+  assert.ok(fs.existsSync(path.join(w.backups, others)), 'the other log is not packed by this one, and stays');
+  assert.deepEqual(w.days().filter((d) => d !== '2'), ['9', '8', '7', '6', '5', '4', '3']);
+  // Again: nothing is left to do.
+  assert.deepEqual(await tidy(w, w.names()[0]), { packed: [], pruned: [], bytes: 0 });
+});
+
+test('one made by hand stays 30 days, and longer when no newer one holds everything in it', async () => {
+  const w = real(tempDir('backup-hand-days'), 'a');
+  w.night(2);
+  const h = w.hand(2);
+  const early = w.night(20);
+  assert.deepEqual((await tidy(w, early.name, { now: at(20) })).pruned, []);
+  // The log goes another way from here on, as after an older backup was put back.
+  const other = path.join(w.backups, `cut0-20260603T120000Z-e999-${h.name.slice(-16, -8)}-hand.db`);
+  const db = new DatabaseSync(path.join(w.backups, 'made'));
+  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT, time TEXT, hash TEXT)');
+  db.prepare('INSERT INTO events VALUES (1, ?, ?, ?)').run('x', '2026-06-01', w.store.db.prepare('SELECT hash FROM events WHERE id = 1').get().hash);
+  db.prepare('INSERT INTO events VALUES (999, ?, ?, ?)').run('x', '2026-06-03', 'f'.repeat(64));
+  db.close();
+  fs.renameSync(path.join(w.backups, 'made'), other);
+  w.now = new Date(2026, 6, 20, 3);
+  w.write();
+  const late = backupNow(w.store.db, w.backups, { now: w.now, whole });
+  const r = await tidy(w, late.name);
+  assert.deepEqual(r.pruned, [`${h.name}.zst`]);
+  assert.ok(w.names().some((f) => /-e999-/.test(f)), 'nothing else holds what is in it');
+  assert.ok(w.names().some((f) => f === `${early.name}.zst`), 'a night among the newest seven stays, however old');
+});
+
+test('a disk that fills up while a backup is packed: the unpacked one stays, and the next time goes on', async (t) => {
+  const w = real(tempDir('backup-full'), 'a');
+  const n = w.night(2);
+  const m = t.mock.method(fs, 'fsyncSync', () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); });
+  await assert.rejects(tidy(w, n.name), /ENOSPC/);
+  m.mock.restore();
+  assert.deepEqual(fs.readdirSync(w.backups), [n.name]);
+  assert.deepEqual((await tidy(w, n.name)).packed, [`${n.name}.zst`]);
+});
+
+test('restore puts a packed backup back, also by the name it had before it was packed, and refuses a damaged one', async () => {
+  const dir = tempDir('backup-packed-back');
+  const root = path.join(dir, 'keys');
+  const start = (o = {}) => startTestDaemon('packed-back', { dataDir: path.join(dir, 'data'), keyDir: undefined, keysRoot: root, backup: false, ...o });
+  let d = await start();
+  let saved;
+  try {
+    d.store.createProject(DAEMON, { id: 'before', title: 'Made up' });
+    saved = await d.backup();
+    d.store.createProject(DAEMON, { id: 'after', title: 'Made up' });
+  } finally { await d.stop(); }
+  assert.match(saved.name, /-hand\.db\.zst$/);
+  const file = path.join(dir, 'data', 'backups', saved.name);
+  const bytes = fs.readFileSync(file);
+  const back = (backup) => restore({ dataDir: path.join(dir, 'data'), backup, root, replace: true });
+  fs.writeFileSync(file, bytes.subarray(0, bytes.length - 100));
+  const bad = await back(saved.name);
+  assert.equal(bad.code, 2);
+  assert.match(bad.lines.join(' '), /This backup cannot be used: it is not all there.*Nothing was changed/);
+  fs.writeFileSync(file, bytes);
+  const good = await back(saved.name.replace(/\.zst$/, ''));
+  assert.equal(good.code, 0, good.lines.join('\n'));
+  d = await start();
+  try { assert.deepEqual(d.store.listProjects().map((p) => p.id), ['before']); } finally { await d.stop(); }
+  const listed = await restore({ dataDir: path.join(dir, 'data'), root });
+  assert.match(listed.lines.join('\n'), new RegExp(`${saved.name}.*made by hand`));
 });

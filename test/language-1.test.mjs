@@ -16,7 +16,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
@@ -30,6 +29,7 @@ import { madeTechniques, serveTechniques } from './techniques-made.mjs';
 import { serveChats } from './agents-made.mjs';
 import { serveShots, madeFolderStory, madeFolderShots, madeChangesStory, madeChangesShots, madePointsStory, madePointsShots, FOLDER_ID } from './shots-made.mjs';
 import { madeKeptFilm, madeKeeper } from './keeps-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,7 +47,9 @@ const ALLOW = {
   // locked part changed, on the film's one line for a version that did that, on those of Settings that
   // say what is wrong, in a row, beside it and in its left list, and nowhere else.
   fault: '194,65,12',
-  fill: ['246,246,246', '255,255,255', '237,237,237', '234,235,235', '226,226,226', '17,18,18'],
+  // The last two: the glass the signs of a player lie on, over a picture alone (board.css .cut-glass), and
+  // the line's grey (--rule) in a switch that is off, and nowhere else (board.css .switch-sign).
+  fill: ['246,246,246', '255,255,255', '237,237,237', '234,235,235', '226,226,226', '17,18,18', '22,24,26@0.62', '198,198,199'],
 };
 const WALL = 10;
 // CUT0_LANGUAGE_SHOTS=<folder> keeps a picture of every state looked at.
@@ -98,7 +100,7 @@ const SNAP = `(() => {
     flush();
   }
   // The commands shown: those with an Esc key cap are the way out, the rest are what the state offers.
-  const scope = document.querySelector('body > .library:not(.leaving), body > .breakdown, body > .review, body > .techniques, body > .settings, body > .shots-view') ?? document.getElementById('board') ?? document.body;
+  const scope = document.querySelector('body > .page:not(.leaving), body > .shots-view') ?? document.getElementById('board') ?? document.body;
   const cmds = [...scope.querySelectorAll('.frame-command')].filter(vis).map((b) => ({ esc: [...b.querySelectorAll('.frame-key')].some((k) => k.textContent === 'Esc'), label: (b.querySelector('.frame-label')?.textContent ?? '').trim().toLowerCase() }));
   const commands = { others: cmds.filter((x) => !x.esc).length, esc: cmds.filter((x) => x.esc).length, escFilm: cmds.filter((x) => x.esc && x.label === 'film').length };
   const flat = (bag) => Object.fromEntries(Object.entries(bag).map(([k, v]) => [k, [...v]]));
@@ -149,14 +151,14 @@ function strays(s) {
   // Where he is: the blue fills the page bar and the open section's
   // bar, the sign grey (--sign) a closed section's bar, the tint a chosen row's band; the page's own
   // colour, thinned, lies over the page behind the panel.
-  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar'], '140,141,141': ['grp-bar'], '1,1,1@0.76': ['place-behind'] };
+  const only = { [ALLOW.blue]: ['frame-view-bar', 'grp-bar'], '140,141,141': ['grp-bar'], '1,1,1@0.76': ['place-behind'], '198,198,199': ['switch-sign'] };
   const fill = Object.fromEntries(Object.entries(s.fill).filter(([k]) => k !== '236,240,248').map(([k, v]) => [k, only[k] ? v.filter((c) => !only[k].includes(c)) : v]).filter(([, v]) => v.length));
   return [...off(s.size, ALLOW.size).map((x) => `size ${x}`), ...off(s.weight, ALLOW.weight).map((x) => `weight ${x}`), ...text,
     ...off(fill, ALLOW.fill).map((x) => `fill ${x}`), ...s.grad.map((c) => `gradient on ${c}`)];
 }
 
 test('one design language in every view, and no wall of like lines', { skip, timeout: 1500000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-language-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('language-clip'));
   // The film's versions with their shots, as the shots read counts them (made up).
   const shots = (q) => ({ project: 'film', total_shots: 12 + ((q.get('version') ?? q.get('part') ?? '').length % 7) * 5, shots: [] });
   const real = realFilm({ six: true });
@@ -223,19 +225,19 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       const l = await open(chrome, `${library.url}#code=made-up`, { width: w, height: h });
       await l.wait("return document.querySelectorAll('.chapters .item').length >= 1");
       await l.key('l');
-      await l.wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-rows dd') && document.querySelector('.lib-large img')");
+      await l.wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-facts [data-row]') && document.querySelector('.lib-large img')");
       await pause(500);
       look(`library, ${size}, at rest`, await l.snap(`library, ${size}, at rest`));
       for (let k = 1; k <= 6; k++) { await l.key('ArrowDown', 300); look(`library, ${size}, down ${k}`, await l.snap(`library, ${size}, down ${k}`)); }
-      for (const [group, row] of [['said', 'camera'], ['said', 'background'], ['film', 'best']]) {
-        await l.wait(`return !!document.querySelector('.lib-groups .grp-strip[data-section=${group}]')`);
-        if (!(await l.ev(`return !!document.querySelector('.lib-groups .grp-row[data-row="${group}:${row}"]')`))) await l.ev(`document.querySelector('.lib-groups .grp-strip[data-section=${group}]').click();`);
-        await l.wait(`return !!document.querySelector('.lib-groups .grp-row[data-row="${group}:${row}"]')`);
-        await l.ev(`document.querySelector('.lib-groups .grp-row[data-row="${group}:${row}"]').click();`);
-        await l.wait(`return document.querySelector('.lib-groups .grp-row[data-row="${group}:${row}"]')?.classList.contains('chosen-band') && document.querySelectorAll('.lib-cell img').length >= 6`);
+      for (const [group, row, head = group] of [['said', 'camera'], ['said', 'background'], ['film', 'best', 'clips']]) {
+        await l.wait(`return !!document.querySelector('.pg-groups .grp-strip[data-section=${head}]')`);
+        if (!(await l.ev(`return !!document.querySelector('.pg-groups .grp-row[data-row="${group}:${row}"]')`))) await l.ev(`document.querySelector('.pg-groups .grp-strip[data-section=${head}]').click();`);
+        await l.wait(`return !!document.querySelector('.pg-groups .grp-row[data-row="${group}:${row}"]')`);
+        await l.ev(`document.querySelector('.pg-groups .grp-row[data-row="${group}:${row}"]').click();`);
+        await l.wait(`return document.querySelector('.pg-groups .grp-row[data-row="${group}:${row}"]')?.classList.contains('chosen-band') && document.querySelectorAll('.lib-cell img').length >= 6`);
         await pause(500);
         look(`library, ${size}, ${group} ${row}`, await l.snap(`library, ${size}, ${group} ${row}`));
-        await l.ev(`document.querySelector('.lib-groups .grp-row[data-row="${group}:${row}"]').click();`);
+        await l.ev(`document.querySelector('.pg-groups .grp-row[data-row="${group}:${row}"]').click();`);
         await pause(300);
       }
       assert.deepEqual(l.errors, [], `${size}: no page errors in the Library`);
@@ -248,10 +250,10 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       await b.wait("return document.querySelector('.bd-moments')");
       await pause(500);
       look(`breakdown, ${size}, at rest, a person's moments`, await b.snap(`breakdown, ${size}, at rest, a person's moments`));
-      for (const list of ['film:places', 'unused:places', 'film:songs']) {
-        await b.wait(`return !!document.querySelector('.bd-groups .grp-strip[data-section="${list.split(':')[0]}"]')`);
-        await b.ev(`const row = () => document.querySelector('.bd-groups .grp-row[data-row="${list}"]'); if (!row()) document.querySelector('.bd-groups .grp-strip[data-section="${list.split(':')[0]}"]').click(); row().click();`);
-        await b.wait(`return document.querySelector('.bd-groups .grp-row.chosen-band')?.dataset.row === '${list}' && document.querySelector('.bd-rows dd')`);
+      for (const [list, head] of [['film:places', 'places'], ['unused:places', 'places'], ['film:songs', 'sound']]) {
+        await b.wait(`return !!document.querySelector('.pg-groups .grp-strip[data-section=${head}]')`);
+        await b.ev(`const row = () => document.querySelector('.pg-groups .grp-row[data-row="${list}"]'); if (!row()) document.querySelector('.pg-groups .grp-strip[data-section=${head}]').click(); row().click();`);
+        await b.wait(`return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row === '${list}' && document.querySelector('.bd-rows dd')`);
         await pause(800);
         look(`breakdown, ${size}, ${list}`, await b.snap(`breakdown, ${size}, ${list}`));
       }
@@ -263,10 +265,10 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       look(`review, ${size}, at rest`, await r.snap(`review, ${size}, at rest`));
       // Review's headings: each open, and in Export and Taste a kind as pictures and a kind as rows.
       for (const [group, row, tiles] of [['export', 'export:black_frames', true], ['export', 'export:silent_stretch', false], ['taste', 'taste:long_hold_no_payoff', true], ['taste', 'taste:duplicate_scenery_reveal', false], ['flags', 'flags:number_plate', true], ['flags', 'flags:strangers', true], ['cut', 'cut:faults', false]]) {
-        await r.wait(`return !!document.querySelector('.rv-groups .grp-strip[data-section=${group}]')`);
-        if (!(await r.ev(`return !!document.querySelector('.rv-groups .grp-row[data-row="${row}"]')`))) await r.ev(`document.querySelector('.rv-groups .grp-strip[data-section=${group}]').click();`);
-        await r.wait(`return !!document.querySelector('.rv-groups .grp-row[data-row="${row}"]')`);
-        await r.ev(`document.querySelector('.rv-groups .grp-row[data-row="${row}"]').click();`);
+        await r.wait(`return !!document.querySelector('.pg-groups .grp-strip[data-section=${group}]')`);
+        if (!(await r.ev(`return !!document.querySelector('.pg-groups .grp-row[data-row="${row}"]')`))) await r.ev(`document.querySelector('.pg-groups .grp-strip[data-section=${group}]').click();`);
+        await r.wait(`return !!document.querySelector('.pg-groups .grp-row[data-row="${row}"]')`);
+        await r.ev(`document.querySelector('.pg-groups .grp-row[data-row="${row}"]').click();`);
         await r.wait(tiles ? "return document.querySelectorAll('.rv-tile').length >= 1" : "return document.querySelectorAll('.rv-line').length >= 1 && !document.querySelector('.rv-tile')");
         await pause(800);
         look(`review, ${size}, ${row} as ${tiles ? 'pictures' : 'rows'}`, await r.snap(`review, ${size}, ${row} as ${tiles ? 'pictures' : 'rows'}`));
@@ -284,7 +286,7 @@ test('one design language in every view, and no wall of like lines', { skip, tim
 
       // Techniques at rest; Settings at rest and down every group it has.
       const t = await open(chrome, techniques.url, { width: w, height: h });
-      await t.wait("return !!document.querySelector('.tq-groups .grp-strip[data-section=film]') && !!document.querySelector('.tq-name')");
+      await t.wait("return !!document.querySelector('.pg-groups .grp-row[data-row=film]') && !!document.querySelector('.tq-name')");
       await pause(800);
       look(`techniques, ${size}, at rest`, await t.snap(`techniques, ${size}, at rest`));
       for (let k = 1; k <= 6; k++) { await t.key('ArrowDown', 300); look(`techniques, ${size}, down ${k}`, await t.snap(`techniques, ${size}, down ${k}`)); }
@@ -294,7 +296,7 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       await pause(800);
       look(`settings, ${size}, at rest`, await g.snap(`settings, ${size}, at rest`));
       // Every part, until Down comes round to the first again.
-      const part = () => g.ev("return (document.querySelector('.st-groups .grp-row.chosen-band') ?? document.querySelector('.st-groups .grp-strip[aria-current=true]')).textContent;");
+      const part = () => g.ev("return (document.querySelector('.pg-groups .grp-row.chosen-band') ?? document.querySelector('.pg-groups .grp-strip[aria-current=true]')).textContent;");
       const first = await part();
       for (let k = 2; k < 20; k++) {
         await g.key('ArrowDown', 300);
@@ -308,8 +310,12 @@ test('one design language in every view, and no wall of like lines', { skip, tim
       await a.wait("return document.querySelectorAll('.chapters .item').length >= 1");
       await pause(500);
       await a.key('a', 600);
-      await a.wait("return document.querySelectorAll('.place .place-chat').length >= 1 && document.fonts.status === 'loaded'");
+      await a.wait("return !!document.querySelector('.place .place-question') && document.fonts.status === 'loaded'");
       await pause(800);
+      look(`the panel, ${size}, a question`, await a.snap(`the panel, ${size}, a question`));
+      for (let i = 0; i < 20; i++) if (await a.ev("const b = document.querySelector('.place [data-act=Later]'); b?.click(); return !b;")) break;
+      await a.wait("return document.querySelectorAll('.place .place-chat').length >= 1");
+      await pause(300);
       look(`the panel, ${size}, at rest`, await a.snap(`the panel, ${size}, at rest`));
       await a.ev("document.querySelector('.place-chat .place-row').click(); return true;");
       await pause(400);

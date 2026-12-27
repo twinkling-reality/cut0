@@ -8,7 +8,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
@@ -152,7 +151,7 @@ async function sends(p, where, field) {
 
 const SIZE = { width: 1440, height: 760 };
 const browser = async () => (chrome ??= await launchChrome());
-const clips = async () => (clips.dir ??= await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-press-clip-'))));
+const clips = async () => (clips.dir ??= await makeCanvasMedia(tmpDir('press-clip')));
 const of = (d) => { closing.push(() => (d.close ?? d.stop).call(d)); return d; };
 const opened = async (url, ready, how = {}) => { const p = await openPage(await browser(), url, { ...SIZE, hash: '', pictures: false, ...how }); await p.wait(ready); await pause(700); return p; };
 const none = (lost, p) => { assert.deepEqual(lost, []); assert.deepEqual(p.errors, []); };
@@ -201,18 +200,18 @@ test('the film page, its versions, a question, the ask', { skip, timeout: 300000
   await p.close();
 });
 
-test('the Library', { skip, timeout: 300000 }, async () => {
+test('Footage, its clips', { skip, timeout: 300000 }, async () => {
   const d = of(await serveLibrary(madeLibrary(), { clipDir: await clips() }));
   const p = await opened(d.url, "return document.querySelectorAll('.chapters .item').length >= 1", { hash: '#code=made-up' });
   await p.key('l');
-  await p.wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-rows dd') && document.querySelector('.lib-large img')");
+  await p.wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-facts [data-row]') && document.querySelector('.lib-large img')");
   await pause(500);
-  const lost = await cost(p, 'the Library');
+  const lost = await cost(p, 'the clips');
   await p.key('Right');
   lost.push(...await cost(p, 'a clip in hand'));
   assert.deepEqual(await passedOver(p, 'button frame-command command=rename', 'Right'), [], 'RENAME pressed on one clip does not rename the next');
   await p.key('/', 400);
-  lost.push(...await typed(p, 'its search', '.library input'));
+  lost.push(...await typed(p, 'its search', '.pg-field'));
   await p.ev("document.activeElement.value = '';");
   await p.type('boat');
   await p.key('Return', 400);
@@ -227,13 +226,13 @@ test('the Library', { skip, timeout: 300000 }, async () => {
   await p.close();
 });
 
-test('the Breakdown', { skip, timeout: 300000 }, async () => {
+test('Footage, who and what is in it', { skip, timeout: 300000 }, async () => {
   const presence = madePresence();
   const list = madeClips();
   const d = of(await serveBreakdown(presence, list));
   d.morning({ faces: madeFaces(presence), moments: madeMoments(presence), places: madePlaces(list), songs: madeSongs(presence) });
   const p = await opened(d.url, "return document.querySelectorAll('.bd-cell').length >= 1 && document.querySelector('.bd-moments')");
-  const lost = await cost(p, 'the Breakdown');
+  const lost = await cost(p, 'who and what is in it');
   none(lost, p);
   await p.close();
 });
@@ -243,7 +242,7 @@ test('Review', { skip, timeout: 300000 }, async () => {
   const p = await opened(`${d.url}review-test.html`, "return document.querySelectorAll('.rv-line').length >= 1");
   const lost = await cost(p, 'Review');
   for (const row of ['export:black_frames', 'taste:long_hold_no_payoff', 'flags:number_places']) {
-    const there = await p.ev(`kept.through = true; const q = () => document.querySelector('.rv-groups .grp-row[data-row="${row}"]'); if (!q()) document.querySelector('.rv-groups .grp-strip[data-section=${row.split(':')[0]}]')?.click(); q()?.click(); kept.through = false; return !!q();`);
+    const there = await p.ev(`kept.through = true; const q = () => document.querySelector('.pg-groups .grp-row[data-row="${row}"]'); if (!q()) document.querySelector('.pg-groups .grp-strip[data-section=${row.split(':')[0]}]')?.click(); q()?.click(); kept.through = false; return !!q();`);
     await pause(700);
     if (there) lost.push(...await cost(p, `Review, ${row}`));
   }
@@ -251,16 +250,16 @@ test('Review', { skip, timeout: 300000 }, async () => {
   await p.close();
 });
 
-test('Techniques', { skip, timeout: 300000 }, async () => {
+test('Footage, its techniques', { skip, timeout: 300000 }, async () => {
   const d = of(await serveTechniques(madeTechniques(), { clipDir: await clips() }));
-  const p = await opened(d.url, "return !!document.querySelector('.tq-groups .grp-strip[data-section=film]') && !!document.querySelector('.tq-name')");
-  const lost = await cost(p, 'Techniques');
+  const p = await opened(d.url, "return !!document.querySelector('.pg-groups .grp-row[data-row=film]') && !!document.querySelector('.tq-name')");
+  const lost = await cost(p, 'the techniques');
   for (let k = 0; k < 3; k++) await p.key('Down', 400);
   lost.push(...await cost(p, 'a technique in hand'));
   for (let k = 0; k < 12 && !(await p.ev("return !!document.querySelector('.tq-line');")); k++) await p.key('Down', 300);
   lost.push(...await cost(p, 'techniques by their names'));
   await p.key('/', 400);
-  lost.push(...await typed(p, 'its search', '.techniques input'));
+  lost.push(...await typed(p, 'its search', '.pg-field'));
   none(lost, p);
   await p.close();
 });
@@ -268,7 +267,7 @@ test('Techniques', { skip, timeout: 300000 }, async () => {
 test('his rules, and one an agent suggests', { skip, timeout: 300000 }, async () => {
   const m = of(await madeRules('press-kept'));
   const d = of(await serveRules(m));
-  const p = await opened(d.url, "return !!document.querySelector('.tq-groups .grp-strip[data-section=film]') && !!document.querySelector('.tq-name')");
+  const p = await opened(`${d.url}?view=rules`, "return !!document.querySelector('.pg-groups .grp-strip[data-section=suggested]')");
   await p.press('.grp-strip[data-section=suggested]');
   await p.press('.grp-row[data-row^="s:"]');
   await p.wait("return !!document.querySelector('.tq-asked .reading-choice:not(:disabled)')");
@@ -284,7 +283,7 @@ test('Settings', { skip, timeout: 300000 }, async () => {
   for (let k = 1; k <= 8; k++) await p.key('Up', 200);
   await p.ev("kept.through = true; document.querySelector('.st-row[data-row=title]').click(); kept.through = false;");
   await p.key('Return', 400);
-  lost.push(...await typed(p, 'a field of Settings', '.settings input, .settings textarea'));
+  lost.push(...await typed(p, 'a field of Settings', '.settings-page input, .settings-page textarea'));
   none(lost, p);
   await p.close();
 });
@@ -294,13 +293,19 @@ test('the panel of the one button', { skip, timeout: 300000 }, async () => {
   of(d);
   const p = await opened(d.url, "return document.querySelectorAll('.chapters .item').length >= 1", { hash: '#code=made-up' });
   await p.key('a', 600);
-  await p.wait("return document.querySelectorAll('.place .place-chat').length >= 1");
+  await p.wait("return !!document.querySelector('.place .place-question')");
   await pause(600);
-  const lost = await cost(p, 'the panel');
-  await p.press('.place-chat .place-row', 400);
+  const lost = await cost(p, 'the panel', 2);
+  // A real press now: it reaches the page.
+  const real = async (go) => { await p.ev('kept.through = true;'); await go(); await p.ev('kept.through = false;'); };
+  await real(() => p.press('.place [data-act="Later"]', 400));
+  lost.push(...await cost(p, 'the panel, another question', 2));
+  await real(async () => { for (let i = 0; i < 20 && await p.ev("return !!document.querySelector('.place [data-act=Later]')"); i++) await p.press('.place [data-act="Later"]', 60); });
+  await p.wait("return document.querySelectorAll('.place .place-chat').length >= 1");
+  await pause(400);
+  lost.push(...await cost(p, 'the panel, those at work', 2));
+  await real(() => p.press('.place-chat .place-row', 400));
   lost.push(...await cost(p, 'the panel, a chat open'));
-  await p.press('.place-row.one', 400);
-  lost.push(...await cost(p, 'the panel, another question'));
   none(lost, p);
   await p.close();
 });

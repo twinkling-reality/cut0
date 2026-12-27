@@ -66,18 +66,18 @@ Steps 4 and 5 are done either way. Go on with step 6, or do the two by hand:
 ## 4. Add your footage
 
 Press "Add footage without Claude", or `J` where the page names it, and choose the folder your footage is in, in the
-Mac's own window. Choosing it adds it. The first folder makes the film and gives it its name; Settings, Film, "Title"
-changes it. The wrong folder? `Z` takes it out again right after, and Settings, Footage, Folders at any time.
+Mac's own window. Choosing it adds it. The first folder makes the film and gives it its name; Settings, "Title"
+changes it. The wrong folder? `Z` takes it out again right after, and Settings, Folders at any time.
 
 macOS may ask once whether the program cut0 was started from (Terminal, for example) may read the place
 the folder is in, such as Documents, Downloads or an external disk. Say yes, or cut0 cannot read it.
 
 The files stay where they are. cut0 makes a copy of each clip that a browser can play, then looks at
 what is seen, said and heard in it. The board says how far it is and shows the clips as they come. The
-first folder takes a little longer, as cut0 builds its footage reader.
+first folder may take a little longer: soon after its first start cut0 builds its footage reader.
 
-Press `L` to see the clips in the Library. To add more folders, go to Settings, Footage, Folders, "Add
-footage", and choose the folder there.
+Press `L` to see the clips in Footage. To add more folders, go to Settings, Folders, "Add footage", and choose the
+folder there.
 
 From a terminal, the same is:
 

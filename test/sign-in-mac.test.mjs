@@ -258,7 +258,7 @@ test('on the page: one press, the number of the window, and on to the address it
   await p.press('.only-action');
   await waitFor(() => mac.started().length === 4);
   mac.answer('Allow');
-  await p.wait("return document.querySelector('.library .frame-title')?.textContent");
+  await p.wait("return document.querySelector('.page .frame-title')?.textContent");
   assert.equal(await p.ev("return localStorage.getItem('cut0.since')?.slice(0, 4)"), String(new Date().getFullYear()));
 
   // Signed out in this browser while the film is on the page: the top line says it and has the way back in.

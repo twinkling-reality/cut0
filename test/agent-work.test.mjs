@@ -7,6 +7,10 @@ import assert from 'node:assert/strict';
 import { madeActs, FILM, OTHER } from './acts-made.mjs';
 import { boardGet, mint, ownerPost, tool } from './helpers.mjs';
 import { createAgentWork, sentenceOf, ACTIVE_MS, FOLDER } from '../src/agent-work.mjs';
+import { nowLooking, doneLooking } from '../src/happenings/working.mjs';
+import { sheetsOf, writeForm } from '../src/happenings/write.mjs';
+import { madeTrip } from './happenings-made.mjs';
+import { agentActor } from '../src/store.mjs';
 
 let m;
 let d;
@@ -187,4 +191,28 @@ test('one sentence, whole where it fits', () => {
   assert.equal(sentenceOf(''), null);
   const long = sentenceOf('word '.repeat(80));
   assert.ok(long.length <= 160 && long.endsWith('…'), long);
+});
+
+test('a working chat looking through footage says how far along it is', () => {
+  const proj = 'look-progress';
+  madeTrip(d.store, proj);
+  const reader = { owner: false, seen: (p, cls) => cls === 'D', shown: () => true, speechSeen: () => false, lane: 'looker-prog' };
+  const sheets = sheetsOf(d.store, proj, reader);
+  const total = sheets.length;
+  const now = Date.now();
+  const w = createAgentWork({ store: d.store, now: () => now, began: (t) => t - 6 * 60 * MIN });
+  nowLooking(d.store, proj, [sheets[0].h.id], 'looker-prog', { now: () => now });
+  let c = w.view(proj, []).chats.find((x) => x.keys.includes('looker-prog'));
+  assert.equal(c.working, true);
+  assert.equal(c.doing?.text, `Looks through your footage, 0 of ${total} scenes`);
+  assert.deepEqual(c.progress, { done: 0, total });
+
+  const s = sheets[0];
+  const form = [`A ${s.h.id}.${s.code} | Boat trip | Rowing out | calm | opening`, ...s.rows.map((r) => `A${r.n} | rowing`)].join('\n');
+  writeForm(d.store, agentActor('looker-prog', { tool: 'test' }), proj, form, reader);
+  nowLooking(d.store, proj, [sheets[1].h.id], 'looker-prog', { now: () => now + 1000 });
+  c = w.view(proj, []).chats.find((x) => x.keys.includes('looker-prog'));
+  assert.equal(c.doing?.text, `Looks through your footage, 1 of ${total} scenes`);
+  assert.deepEqual(c.progress, { done: 1, total });
+  doneLooking(d.store, proj, [sheets[1].h.id]);
 });

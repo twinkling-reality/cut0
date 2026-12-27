@@ -3,6 +3,8 @@
    references: a third of the window, 12 between the sheets, rows parted by hairlines. */
 .place { position: fixed; inset: 0; z-index: 30; pointer-events: none; font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); color: var(--ink); }
 .place-behind { position: absolute; inset: 0; pointer-events: auto; background: color-mix(in srgb, var(--page) 76%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+/* On a phone the button in the corner closes what it opened (one-place.js). */
+.place-button.closes { display: grid; place-items: center; width: 44px; padding: 0; }
 .place-column { position: absolute; outline: none; display: flex; flex-direction: column; gap: var(--gap); pointer-events: none; }
 .place-column > * { pointer-events: auto; }
 /* The room round the sheets keeps their shadows whole; what is longer than the panel scrolls, and ends with a
@@ -17,7 +19,7 @@
 .place h2 { font-size: inherit; line-height: inherit; font-weight: 600; }
 .place-head, .place-fold { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); height: 44px; }
 .place button { font: inherit; letter-spacing: inherit; color: inherit; text-align: left; cursor: pointer; }
-.place-fold, .place-row, .place-step, .place-more { box-sizing: border-box; width: 100%; padding: 0; border: 0; background: none; }
+.place-fold, .place-row, .place-step { box-sizing: border-box; width: 100%; padding: 0; border: 0; background: none; }
 .place button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .place-when, .place-who { font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .place-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--gap); border-top: 1px solid var(--hair); }
@@ -27,6 +29,9 @@
 .place-row > .place-when { align-self: flex-start; padding-top: 2px; }
 .place-name { font-weight: var(--name-weight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .place-doing { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.place-progress { position: relative; display: block; width: 100%; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--hair); overflow: hidden; }
+.place-progress-fill { position: absolute; left: 0; top: 0; bottom: 0; display: block; border-radius: 2px; background: var(--ink); opacity: 0.72; transition: width 240ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .place-progress-fill { transition: none; } }
 /* One that stopped, and one that does not hear him, are quieter than those at work. */
 .place-chat:is(.rest, .deaf) :is(.place-name, .place-doing) { color: var(--ink-3); }
 .place-chat.open > .place-row :is(.place-name, .place-doing) { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -57,40 +62,52 @@
 .place-once { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: 12px 0; border-top: 1px solid var(--hair); }
 .place-open > .place-once { margin-top: var(--gap); padding-bottom: 0; border-top: 0; }
 .place-once > button { flex: none; }
-.place-more { height: 40px; border-top: 1px solid var(--hair); }
-.place-inside > .place-more { height: auto; margin-top: 14px; border-top: 0; }
-.place .place-more { color: var(--ink-3); }
-.place .place-more:hover { color: var(--ink); }
+.place-acts.rest { margin: 0; padding: 12px 0; border-top: 1px solid var(--hair); }
+/* What opens has a sign at its end, turned while it is open. */
+:is(.place-row, .place-fold, .place-who-gets) > .icon { width: 16px; height: 16px; color: var(--ink-3); transition: rotate 150ms ease-out; }
+:is(.place-row, .place-fold, .place-who-gets)[aria-expanded=true] > .icon { rotate: 180deg; }
+.place-fold > .place-when { margin-left: auto; }
+/* What goes to the thing itself points there. */
+.place-step > .icon { width: 16px; height: 16px; rotate: -90deg; color: var(--ink-3); }
 .place-open { padding: 14px 0 20px; border-top: 1px solid var(--hair); overflow-wrap: anywhere; }
-.place-who { margin-bottom: 4px; }
+/* A card with no heading begins with its first thing, with no line over it. */
+.place-card > :is(.place-open, .place-chat):first-child { border-top: 0; }
+.place-who { display: flex; justify-content: space-between; gap: var(--gap); margin-bottom: 4px; }
+.place-about > :last-child { flex: 1; min-width: 0; }
 .place-question { font-weight: var(--name-weight); }
-.place-lines { list-style: none; margin: var(--gap) 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); }
-.place-lines li { display: flex; justify-content: space-between; gap: var(--gap); }
-.place-lines li.out > span { color: var(--ink-3); text-decoration: line-through; }
-.place-leave { padding: 0; border: 0; background: none; opacity: 0; }
-.place .place-leave { color: var(--ink-3); }
-.place-lines li:is(:hover, :focus-within, .out) .place-leave { opacity: 1; }
+.place .place-from { color: var(--ink-3); }
+.place .place-does { margin-top: var(--gap); color: var(--ink-2); }
+/* What can be turned on and off: the whole row is the switch, and it shows how it stands without the pointer. On is
+   filled, off is an outline, so the two differ by more than the side the knob is on. */
+.place-choices { list-style: none; margin: var(--gap) 0 0; padding: 0; }
+.place-choices > li { border-top: 1px solid var(--hair); }
+.place-choices > li > .place-choice { padding: 10px 0; }
+.place-turn { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; padding: 10px 0; border: 0; background: none; }
+.place-choice { display: flex; flex-direction: column; min-width: 0; }
+.place-how { color: var(--ink-3); text-wrap: pretty; }
+.place-turn:disabled { cursor: default; }
 .place-fault { margin-top: var(--gap); color: var(--fault); }
 .place-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--row); margin-top: 16px; }
-.place-act { box-sizing: border-box; min-height: 32px; padding: 7px 14px; border: 0; border-radius: 10px; background: var(--button); font-weight: var(--name-weight) !important; transition: background-color 200ms ease-out, transform 120ms ease-out; }
-@supports (corner-shape: squircle) { .place-act { corner-shape: squircle; border-radius: 16px; } }
+/* One button everywhere: round ends, in ink for the one thing to do and grey for the rest. */
+.place-act { box-sizing: border-box; min-height: 32px; padding: 7px 16px; border: 0; border-radius: 16px; background: var(--button); font-weight: var(--name-weight) !important; transition: background-color 200ms ease-out, transform 120ms ease-out; }
 .place-act:hover { background: var(--hair); }
 .place-act:active { transform: scale(0.97); }
 .place-act:disabled { opacity: 0.5; cursor: default; }
-.place .place-act.first { background: var(--here); color: var(--page); padding-inline: 20px; }
-.place .place-act.quiet { background: none; color: var(--ink-3); font-weight: 400 !important; }
-.place .place-act.quiet:hover { color: var(--ink); }
-.place-row.one { display: flex; align-items: center; height: 40px; border-top: 1px solid var(--hair); }
-.place-row.one .place-name { font-weight: 400; color: var(--ink-2); }
-.place-row.one:hover .place-name { color: var(--ink); }
+.place .place-act.first { background: var(--ink); color: var(--card); }
+.place .place-act.first:not(:disabled):hover { opacity: 0.85; }
+/* What ends a card stands at its right edge, under a line: a no and a yes, or what puts a question off. */
+.place-acts.ends { justify-content: flex-end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.place-choices + .place-acts.ends { margin-top: 0; }
 /* Answers that each say what they are: one under the other, its words under its name. */
 .place-acts.told { flex-direction: column; align-items: stretch; }
-.place-acts.told .place-act.quiet { align-self: flex-start; }
 .place-note { display: block; font-weight: 400; color: var(--ink-3); }
 .place .place-act.on { background: var(--ink); color: var(--page); }
+.place-act.on > .place-note { color: inherit; }
 .place-ask { flex: none; padding: 0; }
 .place-asked:empty { display: none; }
 .place-asked { max-height: 240px; padding: 14px 20px 2px; overflow-y: auto; scrollbar-width: none; overflow-wrap: anywhere; }
+/* The clip an ask is about. */
+.place .place-of { margin: 0 0 var(--row); font-weight: var(--name-weight); }
 /* His own words stand at the right, what came back at the left, as in frames b3 and b4. */
 .place .place-mine { margin: 0 0 var(--row) 25%; text-align: right; color: var(--ink-3); }
 .place .place-reply { margin-bottom: 4px; white-space: pre-line; }
@@ -108,4 +125,6 @@
 .place .place-get.on { font-weight: var(--name-weight); }
 .place-field { box-sizing: border-box; flex: 1; min-width: 0; height: 44px; padding: 0 0 0 20px; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; text-overflow: ellipsis; outline: none; }
 .place-field::placeholder { color: var(--ink-3); }
-@media (prefers-reduced-motion: reduce) { .place-act { transition: none; } .place-act:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .place-act { transition: none; } .place .icon { transition: none; } .place-act:active { transform: none; } }
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) { .place-act { min-height: 44px; padding-inline: 20px; border-radius: 22px; } }

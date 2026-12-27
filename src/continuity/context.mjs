@@ -2,11 +2,11 @@
 import { Refusal } from '../refusal.mjs';
 import { round6 } from '../records.mjs';
 import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mjs';
-import { FILM } from '../scenes.mjs';
-import { Q, seconds } from '../time.mjs';
-import { clipLoudness, round2 } from '../timeline-expand.mjs';
+import { Q } from '../time.mjs';
+import { round2 } from '../timeline-expand.mjs';
 import { forgettable } from '../newest.mjs';
 import { fineIn } from '../finding-fine.mjs';
+import { wordsByLoudness } from '../word-times.mjs';
 
 export const DEFAULT_LOUDNESS_LU = 8;
 export const FLASH_FRAME_LIMIT = new Q(4n);
@@ -18,6 +18,8 @@ export const DROP_MARK_KINDS = new Set(['drop', 'lift', 'accent']);
 export const WORD_CUT_MARGIN_S = 0.04;
 // A cut goes through a word where it is more than this far inside it: the times of a recognised word are rough.
 export const WORD_INSIDE_S = 0.1;
+// The same of a word whose times are taken from the sound (word-times.mjs).
+export const HEARD_INSIDE_S = 0.06;
 // A fade this long or longer is no hard cut of a sound.
 export const SOUND_FADE_S = 0.1;
 export const DUCK_OVERLAP_MIN_S = 0.5;
@@ -267,23 +269,26 @@ export function createCheckHelpers(store, project, ctx, reader) {
   let fine = null;
   const fineOf = () => (fine ??= fineIn(db, project));
 
-  // Spoken words and dialogue spans on an asset, strictly gated on share.speech (Class P) and holds.
+  // Spoken words ([in_s, out_s, word, the line it is of, whether the sound gives its times]), dialogue spans and voice, the
+  // stretches in which somebody is heard, their words understood or not (null where that was never told; untold: those that
+  // run into a held range), on an asset, strictly gated on share.speech (Class P) and holds.
   const speechCache = new Map();
   function speechInfoOf(assetId) {
-    if (!assetId) return { words: [], spans: [] };
-    if (!speechAllowed(reader, project, 'P')) return { words: [], spans: [] };
+    if (!assetId) return { words: [], spans: [], voice: null };
+    if (!speechAllowed(reader, project, 'P')) return { words: [], spans: [], voice: null };
     const can = ctx.canonicalAsset(assetId);
     if (speechCache.has(can)) return speechCache.get(can);
     const hold = ctx.mergedHoldOf(can);
     if (!isOwner && hold === true) {
-      const empty = { words: [], spans: [] };
+      const empty = { words: [], spans: [], voice: null };
       speechCache.set(can, empty);
       return empty;
     }
     const obs = latestAssetObs(can, 'speech.text');
     const words = [];
+    const rough = []; // written down before cut0 took the times of the words from the sound
     const rawSpans = [];
-    for (const o of obs) {
+    for (const [n, o] of obs.entries()) {
       if (!isOwner) {
         if (!speechAllowed(reader, project, o.class)) continue;
         if (Array.isArray(hold) && heardHeld(hold, muted(o.run))) continue;
@@ -291,14 +296,14 @@ export function createCheckHelpers(store, project, ctx, reader) {
       const list = Array.isArray(o.value?.words) ? o.value.words : null;
       let addedWord = false;
       if (list && list.length) {
-        for (const w of list) {
+        for (const [k, w] of list.entries()) {
           if (!Array.isArray(w) || w.length < 2) continue;
           const w0 = Number(w[0]);
           const w1 = Number(w[1]);
           if (!Number.isFinite(w0) || !Number.isFinite(w1) || w0 < 0 || !(w1 > w0)) continue;
           if (!isOwner && Array.isArray(hold) && overlaps(w0, w1, hold)) continue;
-          words.push([w0, w1, typeof w[2] === 'string' ? w[2] : '']);
-          rawSpans.push([w0, w1]);
+          const said = [w0, w1, typeof w[2] === 'string' ? w[2] : '', n];
+          if (o.value.times === 'sound') words.push([...said, !o.value.rough?.includes?.(k)]); else rough.push(said);
           addedWord = true;
         }
       }
@@ -308,6 +313,9 @@ export function createCheckHelpers(store, project, ctx, reader) {
         if (isOwner || !Array.isArray(hold) || !overlaps(s0, s1, hold)) rawSpans.push([s0, s1]);
       }
     }
+    rough.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    words.push(...wordsByLoudness(rough.filter((w, i) => !i || w[0] !== rough[i - 1][0] || w[1] !== rough[i - 1][1]), ctx.getLoudness?.(can), { sure: true }));
+    for (const w of words) rawSpans.push([w[0], w[1]]);
     words.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const dedupWords = [];
     for (const w of words) {
@@ -325,7 +333,11 @@ export function createCheckHelpers(store, project, ctx, reader) {
         spans.push([a, b]);
       }
     }
-    const info = { words: dedupWords, spans };
+    // Of the time it was heard last, as the words are. What runs into a held range is not told, only that it is not still there.
+    const [v] = latestAssetObs(can, 'speech.voice'); const list = (!obs.length || obs[0].run === v?.run) && Array.isArray(v?.value?.stretches) ? v.value.stretches.filter(([x, y]) => y > x) : null;
+    const seen = list && (isOwner || (speechAllowed(reader, project, v.class) && !(Array.isArray(hold) && heardHeld(hold, muted(v.run)))));
+    const open = ([x, y]) => isOwner || !Array.isArray(hold) || !overlaps(x, y, hold);
+    const info = { words: dedupWords, spans, voice: seen ? list.filter(open) : null, untold: seen ? list.filter((x) => !open(x)) : [] };
     speechCache.set(can, info);
     return info;
   }
@@ -454,6 +466,13 @@ export function createCheckHelpers(store, project, ctx, reader) {
   }
 
   return { latestAssetObs, seqObs, cameraOf, shotEnergy, songMarksOf, songStructureOf, isMusicTrack, speechInfoOf, meantTwice, fineOf, trackVolumeDb, exportedBranches, exportedScenes };
+}
+
+// Those of one context, made once for it: the owner's lasts until the next event (filmNow).
+const helped = new WeakMap();
+export function helpersOf(ctx) {
+  if (!helped.has(ctx)) helped.set(ctx, createCheckHelpers(ctx.store, ctx.project, ctx, ctx.reader));
+  return helped.get(ctx);
 }
 
 export function rangeEntry(it, sceneNameOf) {

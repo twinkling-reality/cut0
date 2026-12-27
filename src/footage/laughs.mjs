@@ -4,6 +4,7 @@
 // reader; the words only for one who may have what is said.
 import { heardHeld, mutedBy, overlaps } from '../holds.mjs';
 import { newestRuns } from '../newest.mjs';
+import { SPEECH_AT } from '../speech-switch.mjs';
 import { OWNER_READER, SOUND_EVENT_FLOOR, SOUND_MERGE_GAP_S, SPEECH_GATE, canSeeSpeech, mergeSpans, n, round2, safeJson } from './common.mjs';
 
 const LAUGH = /laugh|giggl|chuckl|snicker|cackle/i;
@@ -196,7 +197,7 @@ export function laughsOfFilm(store, project, prof, reader = OWNER_READER) {
 }
 
 export const LAUGHS_TAKE = Object.freeze(['asset', 'device', 'day', 'from', 'to', 'in_film', 'folder', 'since', 'version', 'sort', 'limit']);
-export const WORDS_LEFT_OUT = 'The words are left out, the places and the seconds stand: the owner has not shared what is said with agents. The switch is in cut0, Settings, "Read what is said in the footage" (share.speech).';
+export const WORDS_LEFT_OUT = `The words are left out, the places and the seconds stand: the owner has not shared what is said with agents. ${SPEECH_AT}`;
 
 // The answer to view=laughs. fits: among.mjs's test of a clip.
 export function laughsView(store, project, prof, reader, { fits, some, has, against }, { limit, sort } = {}) {

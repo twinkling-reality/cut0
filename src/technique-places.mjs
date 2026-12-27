@@ -1,4 +1,4 @@
-// Where each editing technique stands in a film, for the Techniques view: the shots of the film as it is
+// Where each editing technique stands in a film, for Techniques on the Footage page: the shots of the film as it is
 // now that use one, and those of its other versions.
 //
 //   GET /api/board/techniques?project=<id>   owner board read
@@ -14,11 +14,12 @@
 // listed of the other versions is what they have and the film has not.
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { FILM } from './scenes.mjs';
-import { filmOf, madeOf } from './scene-tree.mjs';
+import { madeOf } from './scene-tree.mjs';
+import { filmNow } from './timeline-expand.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { namedFor, playedShots, rankOf, techniquesWith } from './played.mjs';
 import { sincePicked, versionShotsOf } from './version-shots.mjs';
-import { projectClipProfiles } from './footage/profile-cache.mjs';
+import { cameraMoves } from './footage/camera-moves.mjs';
 
 const READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 // How many places of one technique are given; the count is of all.
@@ -41,13 +42,14 @@ async function read(store, project, followed) {
   const names = new Map(store.db.prepare('SELECT id, name FROM scenes WHERE project = ?').all(project).map((s) => [s.id, s.name]));
   const all = store.listBranches({ project });
   const newest = new Map(all.map((b) => [b.scene ?? FILM, b.id]));
-  const film = filmOf(store, project);
+  const { film } = filmNow(store, project, READER);
+  await breathe();
   const made = madeOf(film, (scene) => newest.get(scene));
   const copies = copyIndexOf(store, project);
   const same = (id) => copies.canonicalOf.get(id) ?? id;
-  const { clips } = projectClipProfiles(store, project, READER);
+  await breathe();
   const versions = versionShotsOf(store);
-  const techniquesOf = techniquesWith(store, clips);
+  const techniquesOf = techniquesWith(store, cameraMoves(store, project, READER));
   const branches = new Map(all.map((b) => [b.id, b]));
   const links = store.db.prepare('SELECT * FROM concept_links WHERE (project = ? OR project IS NULL) AND retracted_by IS NULL ORDER BY event').all(project);
   const steps = new Map();

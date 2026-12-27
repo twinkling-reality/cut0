@@ -18,8 +18,10 @@ import { MAC_FOLDER } from '../src/key-folder.mjs';
 const closing = [];
 after(async () => { for (const f of closing.reverse()) await f(); });
 const made = (name) => { const w = world(name); closing.push(w.end); return w; };
-// What is in the data folder, but for what a running cut0 and SQLite move by themselves.
-const kept = (dir) => fs.readdirSync(dir).filter((n) => !/^cut0\.db/.test(n)).sort();
+// What is in the data folder, but for what a running cut0 and SQLite move by themselves, and the program that looks at footage, which
+// the first cut0 makes for itself some seconds after it is up.
+const kept = (dir) => fs.readdirSync(dir).filter((n) => !/^cut0\.db/.test(n) && n !== 'bin').sort();
+const logOf = (w) => w.handLog().split('\n').filter((l) => !/ cut0-extract \([0-9a-f]+\)$/.test(l)).join('\n');
 // What a second start ends with; one that came up all the same is told apart by its time.
 const endOf = (child) => Promise.race([child.ended, sleep(15000).then(() => 'still running')]);
 const ALARM = /cut off|differed|changed outside|does not match|--accept-log|UNIQUE|rebuilt/i;
@@ -32,7 +34,7 @@ test('a second cut0 on the same data folder, by any road, changes nothing, says 
   assert.equal(await w.mint(p1, 'before'), 201);
   const events = w.events();
   const files = kept(w.data);
-  const log = w.handLog();
+  const log = logOf(w);
   fs.symlinkSync(w.data, w.at('a link'));
   const other = path.join(w.dir, path.basename(w.data).toUpperCase());
   const sameDisk = fs.existsSync(other);
@@ -56,7 +58,7 @@ test('a second cut0 on the same data folder, by any road, changes nothing, says 
   assert.equal(await isUp(p1), true);
   assert.equal(w.events(), events, 'the others wrote nothing');
   assert.deepEqual(kept(w.data), files, 'the others left nothing in the data folder');
-  assert.equal(w.handLog(), log);
+  assert.equal(logOf(w), log);
   for (let n = 0; n < 6; n++) assert.equal(await w.mint(p1, `after-${n}`), 201);
   assert.equal(await w.stop(first), 0);
   // With the first one gone the folder is free again, and its log is whole.

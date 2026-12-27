@@ -128,7 +128,26 @@ test('craft checks: song_mid_phrase_cut, join_level_jump, clipped_before_payoff,
     assert.equal(expRes.status, 201, expRes.text);
     const expId = expRes.json.id;
 
-    // 1. With vision.faces OFF (default), outside_group_face MUST be 0, while all other checks fire!
+    // 0. With ZERO standing owner checks, measurements exist neutrally without failing anything!
+    const contNeutral = await boardGet(d, `/api/board/continuity?project=doc&version=${expId}`);
+    assert.equal(contNeutral.status, 200, contNeutral.text);
+    assert.equal(contNeutral.json.findings.length, 0, 'no hardcoded findings before owner sets checks');
+    assert.ok((contNeutral.json.measurements?.length ?? 0) >= 5, 'measurements are reported neutrally');
+
+    // Now the owner records a standing precedent and enables standing checks for this film.
+    const rulePrec = (await ownerPost(d, 'precedent', { project: 'doc', kind: 'rule', scope: 'rule', text: 'Enforce continuity craft checks for this film.' })).json.ref;
+    for (const chk of [
+      { project: 'doc', precedent: rulePrec, measure: 'footage.repeat', min_overlap_s: 0.2 },
+      { project: 'doc', precedent: rulePrec, measure: 'music.phrase_cut', max_margin_s: 0.5 },
+      { project: 'doc', precedent: rulePrec, measure: 'sound.level_jump', max_db: 6 },
+      { project: 'doc', precedent: rulePrec, measure: 'payoff.clipped', enabled: true },
+      { project: 'doc', precedent: rulePrec, measure: 'face.outside_group', enabled: true },
+    ]) {
+      const cr = await ownerPost(d, 'check', chk);
+      assert.equal(cr.status, 201, cr.text);
+    }
+
+    // 1. With vision.faces OFF (default), outside_group_face MUST be 0, while all other standing checks fire!
     const contOff = await boardGet(d, `/api/board/continuity?project=doc&version=${expId}`);
     assert.equal(contOff.status, 200, contOff.text);
     assert.equal(contOff.json.counts.outside_group_face, 0, 'outside_group_face must not run when vision.faces is off');

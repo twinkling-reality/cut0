@@ -106,7 +106,7 @@ function createOverTime({ store }) {
     fine: db.prepare("SELECT count(*) AS n, max(event) AS m FROM findings_fine WHERE project = ? AND check_name = 'mid_word_cut'"),
     asks: db.prepare("SELECT a.id, a.time, a.branch, a.text, e.payload FROM agent_asks a JOIN events e ON e.id = a.event WHERE a.project = ? AND a.status <> 'taken_back' AND a.shot_back IS NULL AND e.actor_type = 'owner' ORDER BY a.event"),
     faces: db.prepare("SELECT max(event) AS n FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid')"),
-    speech: db.prepare("SELECT max(event) AS n FROM observations WHERE project = ? AND name IN ('speech.text', 'sound.speech')"),
+    speech: db.prepare("SELECT max(event) AS n FROM observations WHERE project = ? AND name IN ('speech.text', 'speech.voice', 'sound.speech')"),
     hadWord: db.prepare("SELECT 1 FROM checks WHERE project = ? AND measure = 'word.cut' LIMIT 1"),
     declined: db.prepare("SELECT 1 FROM events WHERE project = ? AND kind = 'check' AND json_extract(payload, '$.decline') LIKE 'film:%' LIMIT 1"),
     picked: db.prepare("SELECT entry FROM learned_did WHERE project = ? AND entry GLOB 'w[0-9]*' GROUP BY entry ORDER BY max(event) DESC"),
@@ -140,7 +140,7 @@ function createOverTime({ store }) {
       const all = shotsOfVersion(store, project, ref, { limit: 2000 }, READER).shots;
       const shots = all.filter((s) => !s.withheld && s.clip);
       const at = new Map(shots.map((s) => [s.index, s]));
-      const place = (s, more = {}) => ({ shot: s.index, clip: more.clip ?? s.clip, film_in_s: s.film_in_s, film_out_s: s.film_out_s, source_in_s: s.source_in_s, source_out_s: s.source_out_s, at_s: more.at_s ?? s.film_in_s, source_at_s: more.source_at_s ?? s.source_in_s, ...(more.edge ? { edge: more.edge, word_in_s: more.word_in_s, word_out_s: more.word_out_s } : {}) });
+      const place = (s, more = {}) => ({ shot: s.index, clip: more.clip ?? s.clip, film_in_s: s.film_in_s, film_out_s: s.film_out_s, source_in_s: s.source_in_s, source_out_s: s.source_out_s, at_s: more.at_s ?? s.film_in_s, source_at_s: more.source_at_s ?? s.source_in_s, ...(more.edge ? { edge: more.edge, word_in_s: more.word_in_s, word_out_s: more.word_out_s, ...(more.voice ? { voice: true } : {}) } : {}) });
       const taste = list.filter((c) => MEASURES[c.measure].taste);
       if (taste.length) {
         const { film } = filmOf(store, project, ref, READER);
@@ -459,7 +459,8 @@ function createOverTime({ store }) {
     const got = measuredOf(project, v, WORD);
     if (got === undefined) { want(project, v, WORD); return undefined; }
     const lost = (p) => Math.min(p.source_at_s - p.word_in_s, p.word_out_s - p.source_at_s);
-    const clear = (got?.places ?? []).filter((p) => p.edge && lost(p) >= CLEAR_S).sort((a, b) => lost(b) - lost(a) || a.at_s - b.at_s).slice(0, MOST_TRIED);
+    // A voice of which no word was understood is no word: the rule counts it, and nothing is said of it here.
+    const clear = (got?.places ?? []).filter((p) => p.edge && !p.voice && lost(p) >= CLEAR_S).sort((a, b) => lost(b) - lost(a) || a.at_s - b.at_s).slice(0, MOST_TRIED);
     const part = versionsOf(project).filter((x) => x.scene === v.scene && x.id !== v.id);
     const others = [...part.filter((x) => x.time > v.time).sort((a, b) => (a.time < b.time ? -1 : 1)), ...part.filter((x) => x.time <= v.time).sort((a, b) => (a.time > b.time ? -1 : 1))];
     let alone = null;

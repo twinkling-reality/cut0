@@ -69,8 +69,8 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
   await q.wait("return document.querySelectorAll('.once p').length === 3", 60000);
   await pause(800);
   await q.shot('once 3 the film');
-  assert.deepEqual(await q.ev(sheet), ['Your chat is connected', 'cut0 read 1 version and 2 clips from Harbour film.', '1 more clip is in Card, outside this folder.', 'Add 1 clip from Card', 'Undo', 'Close']);
-  await q.wait("return document.querySelector('.place-button')?.textContent === '1 needs you'", 30000);
+  assert.deepEqual(await q.ev(sheet), ['Your chat is connected', 'cut0 read 1 version of a part and 2 clips from Harbour film.', '1 more clip is in Card, outside this folder.', 'Add 1 clip from Card', 'Undo', 'Close']);
+  await q.wait("return document.querySelector('.place-button')?.textContent === '1 question'", 30000);
   console.log(`# presses ${count.presses}, letters ${count.letters}, pages ${count.pages}, lines for Terminal 0`);
   assert.deepEqual(count, { presses: 1, letters: 0, pages: 1 });
 
@@ -99,10 +99,10 @@ test('a stranger: open it, one press, "use cut0" in a chat, and the film is ther
 test('what the sheet says while footage is still being read in, and once it is', () => {
   const x = { versions: 12, clips: 263, stills: 0, folder: 'Harbour film', reading: 'Reading in, 40 percent' };
   const says = (more) => { const y = { ...x, ...more }; return [TOOK.line(y), y.reading ? TOOK.reading(y.reading) : null]; };
-  assert.deepEqual(says(), ['cut0 read 12 versions and is reading 263 clips from Harbour film.', '40 percent']);
+  assert.deepEqual(says(), ['cut0 read 12 versions of its parts and is reading 263 clips from Harbour film.', '40 percent']);
   assert.deepEqual(says({ versions: 0 }), ['cut0 is reading 263 clips from Harbour film.', '40 percent']);
-  assert.deepEqual(says({ versions: 1, stills: 1, reading: 'Waiting to start' }), ['cut0 read 1 version and is reading 263 clips and 1 picture from Harbour film.', 'Waiting to start']);
-  assert.deepEqual(says({ reading: undefined }), ['cut0 read 12 versions and 263 clips from Harbour film.', null]);
+  assert.deepEqual(says({ versions: 1, stills: 1, reading: 'Waiting to start' }), ['cut0 read 1 version of a part and is reading 263 clips and 1 picture from Harbour film.', 'Waiting to start']);
+  assert.deepEqual(says({ reading: undefined }), ['cut0 read 12 versions of its parts and 263 clips from Harbour film.', null]);
   assert.deepEqual(says({ versions: 0, clips: 0, reading: undefined }), ['Versions your chat saves in Harbour film appear here.', null]);
 });
 

@@ -1,0 +1,249 @@
+{
+  "about": "What is said of each technique to somebody who has never cut a film, beside what it is and what it is for (concepts.json). without: what is lost at the place in hand without it, as it is heard or seen there; what stands in braces is named where it is known (the voice, the birds). steps: how it is done by hand in Final Cut Pro, in steps that hold for 12.0 and 13.0, each checked against the pages of Apple's Final Cut Pro User Guide named in pages (read 23 December 2026 at https://support.apple.com/guide/final-cut-pro/<page>/12.0/mac/15.6). ask: what is written to the agent when somebody wants to try it at a place; {shot}, {before} and {clip} are filled in. none: why there is no clip without it.",
+  "app": { "name": "Final Cut Pro", "version": "12.0", "guide": "https://support.apple.com/guide/final-cut-pro/" },
+  "techniques": {
+    "l-cut": {
+      "without": "Without it, {the sound of the shot before} stops at the cut.",
+      "steps": [
+        "In Final Cut Pro, select the two shots and choose Clip > Expand Audio (Control-S).",
+        "Put the playhead on the cut between them (Up or Down Arrow).",
+        "Press Shift-Backslash. The edges of the sound light up on both sides of the cut: now only the sound is caught.",
+        "Press Period: each time the edge goes one frame to the right, and the first shot is heard longer under the second. Comma goes a frame back. With Shift each goes ten.",
+        "Choose Clip > Collapse Audio (Control-S)."
+      ],
+      "pages": ["create-split-edits-ver1632d82c"],
+      "ask": "Try an L-cut here: let the sound of shot {before} go on for a moment under shot {shot}."
+    },
+    "j-cut": {
+      "without": "Without it, {the sound of this shot} comes in only with the picture.",
+      "steps": [
+        "In Final Cut Pro, select the two shots and choose Clip > Expand Audio (Control-S).",
+        "Put the playhead on the cut between them (Up or Down Arrow).",
+        "Press Shift-Backslash. The edges of the sound light up on both sides of the cut: now only the sound is caught.",
+        "Press Comma: each time the edge goes one frame to the left, and the second shot is heard earlier. Period goes a frame back. With Shift each goes ten.",
+        "Choose Clip > Collapse Audio (Control-S)."
+      ],
+      "pages": ["create-split-edits-ver1632d82c"],
+      "ask": "Try a J-cut here: let the sound of shot {shot} be heard a moment before its picture, under shot {before}."
+    },
+    "hold": {
+      "without": "Without it, this shot is over as fast as the ones around it.",
+      "steps": [
+        "In Final Cut Pro, click the end of the shot in the timeline.",
+        "Press Period to let it stay longer, a frame at a time. With Shift it goes ten frames at a time.",
+        "Or select the shot, choose Modify > Change Duration (Control-D), type how long it should last and press Return."
+      ],
+      "pages": ["extend-or-shorten-clips-ver9847ec25"],
+      "ask": "Try a hold here: let shot {shot} stay about twice as long as the shots around it."
+    },
+    "match-cut": {
+      "without": "Without it, the movement stops at the cut.",
+      "steps": [
+        "In Final Cut Pro, put two shots side by side in which the camera goes the same way, or the same shape stands in the same place.",
+        "Choose Trim in the Tools menu at the top left of the timeline (T) and click the middle of the cut.",
+        "Drag it left or right until the movement of the first runs on in the second."
+      ],
+      "pages": ["make-roll-edits-ver1632d9ae"],
+      "ask": "Try a match cut here: go from shot {before} to a shot in which the camera moves the same way, so that the movement runs on."
+    },
+    "jump-cut": {
+      "without": "Without it, the shot plays straight on and nothing jumps.",
+      "steps": [
+        "In Final Cut Pro, select the shot, put the playhead where it should jump, and choose Trim > Blade (Command-B).",
+        "Do the same where it should go on.",
+        "Select the piece between and press Delete. The two ends close up."
+      ],
+      "pages": ["cut-clips-in-two-ver4e30479", "remove-clips-from-projects-verc5d34129"],
+      "ask": "Try a jump cut in shot {shot}: leave out the dull middle and let it jump, with the camera where it stood."
+    },
+    "pan-tilt": {
+      "without": "Without it, the camera stands still, as at another moment of this clip.",
+      "steps": [
+        "It is best done with the camera. In Final Cut Pro, take a shot that stands still: select it and put the playhead on it.",
+        "Choose Crop in the menu at the lower left of the viewer (Shift-C), then click Ken Burns.",
+        "Put the green frame where the look should begin and the red one, just as large, where it should end.",
+        "Click Done."
+      ],
+      "pages": ["pan-and-zoom-clips-verb8e5de9c"],
+      "ask": "Try a pan here: use the stretch of this clip in which the camera turns."
+    },
+    "push-in": {
+      "without": "Without it, the camera stands still, as at another moment of this clip.",
+      "steps": [
+        "It is best done with the camera. In Final Cut Pro, take a shot that stands still: select it and put the playhead on it.",
+        "Choose Crop in the menu at the lower left of the viewer (Shift-C), then click Ken Burns.",
+        "Leave the green frame large and draw the red one closer around what matters.",
+        "Click Done."
+      ],
+      "pages": ["pan-and-zoom-clips-verb8e5de9c"],
+      "ask": "Try a push-in here: use the stretch of this clip in which the view moves closer."
+    },
+    "pull-back": {
+      "without": "Without it, the camera stands still, as at another moment of this clip.",
+      "steps": [
+        "It is best done with the camera. In Final Cut Pro, take a shot that stands still: select it and put the playhead on it.",
+        "Choose Crop in the menu at the lower left of the viewer (Shift-C), then click Ken Burns.",
+        "Draw the green frame close around what matters and leave the red one large. Swap turns the two around.",
+        "Click Done."
+      ],
+      "pages": ["pan-and-zoom-clips-verb8e5de9c"],
+      "ask": "Try a pull-back here: use the stretch of this clip in which the view moves away."
+    },
+    "handheld": {
+      "without": "Without it, the camera stands still, as at another moment of this clip.",
+      "steps": [
+        "It is done with the camera. In Final Cut Pro you can calm it: select the shot and open the Video inspector (Command-4).",
+        "Select Stabilization."
+      ],
+      "pages": ["correct-shaky-video-verbacf92b"],
+      "ask": "Try the shot held by hand here."
+    },
+    "cutaway": {
+      "without": "Without it, the picture stays on the shot before.",
+      "steps": [
+        "In Final Cut Pro, select in the browser the stretch of the clip you want to look away to.",
+        "Put the playhead on the shot where the picture should leave it.",
+        "Choose Edit > Connect to Primary Storyline (Q). It lies over the shot, which goes on underneath."
+      ],
+      "pages": ["connect-clips-ver7a77ef9e"],
+      "ask": "Try a cutaway in shot {shot}: look at something else for a moment while its sound goes on, then come back."
+    },
+    "punch-in": {
+      "without": "Without it, the view stays as wide as in the shot before.",
+      "steps": [
+        "In Final Cut Pro, select the shot, put the playhead where it should come closer, and choose Trim > Blade (Command-B).",
+        "Select the second piece and choose Transform in the menu at the lower left of the viewer (Shift-T).",
+        "Drag a blue corner outwards, move the picture so that what matters is in it, and click Done."
+      ],
+      "pages": ["cut-clips-in-two-ver4e30479", "resize-move-and-rotate-clips-verfc8a4713"],
+      "ask": "Try a punch-in in shot {shot}: the same view, closer, from the moment that matters."
+    },
+    "dissolve": {
+      "without": "Without it, one shot ends and the next is there at once.",
+      "steps": [
+        "In Final Cut Pro, click the cut between the two shots.",
+        "Choose Edit > Add Cross Dissolve (Command-T).",
+        "To make it longer or shorter, select it, choose Modify > Change Duration (Control-D), type how long and press Return."
+      ],
+      "pages": ["add-transitions-and-fades-ver761c7432", "adjust-transitions-in-the-timeline-vercf3c662c"],
+      "ask": "Try a dissolve here, from shot {before} into shot {shot}."
+    },
+    "fade": {
+      "without": "Without it, the picture is there to the last frame and then gone.",
+      "steps": [
+        "In Final Cut Pro, click the end of the last shot, or the start of the first.",
+        "Choose Edit > Add Cross Dissolve (Command-T).",
+        "To make it longer or shorter, select it, choose Modify > Change Duration (Control-D), type how long and press Return."
+      ],
+      "pages": ["add-transitions-and-fades-ver761c7432", "adjust-transitions-in-the-timeline-vercf3c662c"],
+      "ask": "Try a fade to black at the end of shot {shot}."
+    },
+    "dip-to-color": {
+      "without": "Without it, one shot ends and the next is there at once.",
+      "steps": [
+        "In Final Cut Pro, open the Transitions browser at the top right of the timeline (Control-Command-5).",
+        "Find the one that fades to a colour and drag it onto the cut.",
+        "To make it longer or shorter, select it, choose Modify > Change Duration (Control-D), type how long and press Return."
+      ],
+      "pages": ["add-transitions-and-fades-ver761c7432", "adjust-transitions-in-the-timeline-vercf3c662c"],
+      "ask": "Try a dip to black here, between shot {before} and shot {shot}."
+    },
+    "slow-motion": {
+      "without": "Without it, this moment is over as fast as it happened.",
+      "steps": [
+        "In Final Cut Pro, select the shot, or only a stretch of it.",
+        "Open the Retime menu below the viewer, choose Slow, then how slow.",
+        "If it was filmed with more frames a second than the film has, choose Automatic Speed instead: every frame is shown once, and it stays smooth."
+      ],
+      "pages": ["change-clip-speed-ver40b00150"],
+      "ask": "Try slow motion here: this clip was filmed with enough frames for it."
+    },
+    "time-lapse": {
+      "without": "Without it, the shot goes as slowly as it happened.",
+      "steps": [
+        "In Final Cut Pro, select the shot, or only a stretch of it.",
+        "Open the Retime menu below the viewer, choose Fast, then how fast.",
+        "For any other speed choose Custom in the same menu, type it under Rate and press Return."
+      ],
+      "pages": ["change-clip-speed-ver40b00150"],
+      "ask": "Try a time-lapse here: this clip is long and the camera stands still in it."
+    },
+    "speed-ramp": {
+      "without": null,
+      "steps": [
+        "In Final Cut Pro, put the playhead where the speed should change.",
+        "Open the Retime menu below the viewer and choose Blade Speed (Shift-B). The shot is now in two stretches.",
+        "Drag the right edge of a stretch above the clip: to the right it plays slower, to the left faster."
+      ],
+      "pages": ["create-variable-speed-effects-ver95783cbbc"],
+      "ask": "Try a speed ramp in shot {shot}: go into slow motion at its strongest moment."
+    },
+    "freeze-frame": {
+      "without": "Without it, the shot moves on and the moment is gone.",
+      "steps": [
+        "In Final Cut Pro, put the playhead on the frame that should stand still.",
+        "Choose Edit > Add Freeze Frame (Option-F). It stands for four seconds.",
+        "To change that, select it, choose Modify > Change Duration (Control-D), type how long and press Return."
+      ],
+      "pages": ["create-freeze-frames-verc6b56b42", "extend-or-shorten-clips-ver9847ec25"],
+      "ask": "Try a freeze frame in shot {shot}, on its best moment."
+    },
+    "cut-on-beat": {
+      "without": "Without it, the cuts come between the beats.",
+      "steps": [
+        "In Final Cut Pro, select the song and choose Clip > Enable Beat Detection (Option-B). Lines show where its beats are.",
+        "Turn on View > Snapping.",
+        "Choose Trim in the Tools menu at the top left of the timeline (T), click the middle of a cut and drag it to the nearest line."
+      ],
+      "pages": ["edit-to-the-beat-ver65b55a2b7", "make-roll-edits-ver1632d9ae"],
+      "ask": "Try this cut on the beat: move the cut into shot {shot} to the nearest beat of the song."
+    },
+    "hit-point": {
+      "without": "Without it, the picture comes a second after the music.",
+      "steps": [
+        "In Final Cut Pro, play the song and press M the moment it gets big. A marker stands there.",
+        "Turn on View > Snapping.",
+        "Choose Trim in the Tools menu at the top left of the timeline (T), click the middle of the cut before your strongest picture and drag it to the marker."
+      ],
+      "pages": ["add-and-remove-markers-verf3fd3b5c", "make-roll-edits-ver1632d9ae"],
+      "ask": "Try a hit here: let the strongest picture land where the song gets big."
+    },
+    "montage": {
+      "without": "Without it, only the first of these shots are there, each for longer.",
+      "steps": [
+        "In Final Cut Pro, select the clips in the browser, in the order you want, and choose Edit > Append to Storyline (E).",
+        "Select them in the timeline, choose Modify > Change Duration (Control-D), type a second or two and press Return.",
+        "Lay one song under all of them, and let the cuts fall with it."
+      ],
+      "pages": ["append-clips-to-your-project-ver7a77f584", "extend-or-shorten-clips-ver9847ec25"],
+      "ask": "Try a montage here."
+    },
+    "cold-open": {
+      "without": "Without it, the film begins with the title.",
+      "steps": [
+        "In Final Cut Pro, find a strong moment from later in the film and cut it out: choose Trim > Blade (Command-B) at its start and at its end.",
+        "Drag it to the very start, before the title. The other clips make room.",
+        "Let it end before it is explained."
+      ],
+      "pages": ["cut-clips-in-two-ver4e30479", "arrange-clips-in-the-timeline-verc147f195"],
+      "ask": "Try a cold open: begin with a strong moment from later in the film, before the title."
+    }
+  },
+  "calm": "Without it, the camera hardly moves, as at another moment of this clip.",
+  "none": {
+    "unknown": null,
+    "short": "It cannot be shown without it: its clip has no more to show.",
+    "made": "It cannot be shown without it: it is part of a piece that was made whole.",
+    "alike": "It cannot be shown without it: there is no moment in its clip in which the camera goes another way.",
+    "moves": "It cannot be shown without it: there is no moment in its clip in which the camera is much calmer.",
+    "unseen": "It cannot be shown without it: how the camera moves in its clip is not known.",
+    "unsaid": "It cannot be shown without it: the cut does not say how it was made.",
+    "rises": "It cannot be shown without it: it comes up out of black by itself.",
+    "long": "It goes on for too long to be shown twice.",
+    "gone": "It cannot be shown without it: {what} of this place is not on this Mac.",
+    "away": "It cannot be shown without it: {what} of this place lies outside the folders of this film.",
+    "held": "It cannot be shown without it: {what} of this place is held back.",
+    "broken": "It cannot be shown without it: {what} of this place cannot be read.",
+    "later": "It cannot be shown without it yet: {what} of this place is not ready to play."
+  }
+}

@@ -15,13 +15,19 @@ import { activeGuidanceFactsByAsset } from '../range-facts-store.mjs';
 import { peopleOf } from '../people.mjs';
 import {
   DEFAULT_LOUDNESS_LU, OWNER_READER, speechAllowed, checkLoudnessThreshold,
-  createCheckHelpers, continuityFullCache, contShownKey,
+  createCheckHelpers, helpersOf, continuityFullCache, contShownKey, rangeEntry,
 } from './context.mjs';
 import { timesSaid, askSameWords, checkDuplicateFootage, checkAdjacentSameMoment, checkPlaceholderDone } from './duplicates.mjs';
 import { leaveFine } from './fine.mjs';
 import { checkFlashFramesAndGaps, checkCameraClash, checkMidWordCut, checkClippedBeforePayoff, checkOutsideGroupFace } from './transitions.mjs';
+import { checkShotEnds } from './shot-ends.mjs';
+import { checkLinesCut } from './lines-cut.mjs';
+import { putOnItsClips } from './put-on.mjs';
+import { askedOutUses } from '../asks-out.mjs';
+import { endWords } from '../clip-cuts.mjs';
 import { checkLoudnessJumps, checkUnduckedMusic, checkJoinLevelJump } from './loudness.mjs';
 import { checkBeatSync, checkWeakDropPick, checkSongFadeCut, checkSongMidPhraseCut, buildSongJoins } from './beat-sync.mjs';
+import { evaluateMeasurements } from './rules.mjs';
 import { heardKey } from '../own-film.mjs';
 
 export function continuityOf(store, project, { scene = null, version = null, loudnessLu = DEFAULT_LOUDNESS_LU, reader, allowedScenes = null, preloaded = null, asks = false } = {}) {
@@ -55,7 +61,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
 
   const at = preloaded ?? filmNow(store, project, reader);
   const { ctx, film } = at;
-  const helpers = at.helpers ??= createCheckHelpers(store, project, ctx, reader);
+  const helpers = at.helpers ?? helpersOf(ctx);
 
   let targetSceneId = null;
   let targetVersion = null;
@@ -222,7 +228,8 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   if (rangeStart === null) rangeStart = ZERO;
 
   allItems.sort((a, b) => a.at.cmp(b.at) || a.end.cmp(b.end));
-  const findings = [];
+  const rawFindings = [];
+  const findings = rawFindings;
   const activeItems = allItems.filter((it) => it.enabled !== false);
   const mediaActive = activeItems.filter((it) => it.kind !== 'gap' && it.kind !== 'transition' && it.kind !== 'title' && it.kind !== 'generator');
   const canSeeSpeech = speechAllowed(reader, project, 'P');
@@ -232,6 +239,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   const clipOf = (a) => copies.get(a) ?? a;
   const duplicate_footage = checkDuplicateFootage({ uses, isOwner, helpers, ctx, clipOf, sceneNameOf, targetSceneId, targetVersion, findings });
   const { flash_frames, gaps } = checkFlashFramesAndGaps({ allItems, isOwner, timelineRate, ctx, sceneNameOf });
+  const { shot_ends, shots_unread } = checkShotEnds({ uses, isOwner, helpers, ctx, sceneNameOf, timelineRate, store, project });
   const loudness_jumps = checkLoudnessJumps({ activeItems, isOwner, ctx, threshold, sceneNameOf });
   const beat_sync = checkBeatSync({ ctx, allAudio, allSongs, rangeStart, rangeEnd, activeItems, isOwner, timelineRate, sceneNameOf });
   const adjacent_same_moment = checkAdjacentSameMoment({ mediaActive, isOwner, reader, project, helpers, ctx, clipOf, sceneNameOf, targetVersion, findings });
@@ -404,6 +412,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   for (const um of unducked_music) {
     if (!um.pin) um.pin = pinAt({ localS: um.film_in_s, sceneId: um.scene });
   }
+  for (const e of shot_ends) e.pin ??= e.film_in_s === null ? offFilm(e, e.detail.ends[0].at_s) : pinAt({ localS: e.film_at_s, sceneId: e.scene ?? null, sourceS: e.detail.ends[0].at_s, clip: activeItems.find((it) => it.asset === e.asset && Math.abs(it.at.toNumber() - e.film_in_s) < 0.001) ?? null });
   for (const ob of beat_sync.off_beat_cuts ?? []) {
     if (!ob.pin) ob.pin = pinAt({ localS: ob.film_at_s, sceneId: ob.scene, sourceS: ob.to_source_in_s ?? null });
   }
@@ -411,7 +420,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   // What the owner said is fine as it is leaves every list here until it changes.
   const { left, fine, marked } = leaveFine({
     lists: {
-      duplicate_footage, flash_frames, gaps, join_level_jump, adjacent_same_moment, weak_drop_pick, song_fade_cut, song_mid_phrase_cut,
+      duplicate_footage, flash_frames, shot_ends, gaps, join_level_jump, adjacent_same_moment, weak_drop_pick, song_fade_cut, song_mid_phrase_cut,
       clipped_before_payoff, outside_group_face, camera_clash, placeholder_done, mid_word_cut, unducked_music, off_beat_cuts: beat_sync.off_beat_cuts ?? [],
     },
     findings, said: helpers.fineOf(), marks: isOwner && !version,
@@ -434,6 +443,7 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     const t = fmtClock(ff.film_in_s);
     plainRaw.push({ kind: 'flash_frame', at_s: ff.film_in_s, time: t, sentence: `At ${t}, a shot flashes by for less than half a second.`, pin: ff.pin });
   }
+  for (const e of shot_ends) plainRaw.push({ kind: 'shot_ends', at_s: e.film_at_s, time: fmtClock(e.film_at_s ?? e.part_at_s), sentence: `At ${fmtClock(e.film_at_s ?? e.part_at_s)}, a shot ${endWords(e.detail)}.`, pin: e.pin });
   for (const g of gaps) {
     const t = fmtClock(g.film_in_s);
     plainRaw.push({ kind: 'gap', at_s: g.film_in_s, time: t, sentence: `At ${t}, there is an empty black gap in the timeline.`, pin: g.pin });
@@ -480,20 +490,56 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     plainRaw.push({ kind: 'placeholder_done', at_s: pd.range?.film_in_s ?? 0, time: t, sentence: `At ${t}, a placeholder clip is still in the cut.`, pin: pd.pin });
   }
   plainRaw.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0) || a.kind.localeCompare(b.kind));
-  const plain_findings = [];
+  const plainMeasurements = [];
   for (const pf of plainRaw) {
-    const dup = pf.at_s !== null && plain_findings.some((e) => e.kind === pf.kind && e.at_s !== null && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
-    if (!dup) plain_findings.push(pf);
+    const dup = pf.at_s !== null && plainMeasurements.some((e) => e.kind === pf.kind && e.at_s !== null && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
+    if (!dup) plainMeasurements.push(pf);
   }
 
-  const totalIssues = twice.length + flash_frames.length + gaps.length + loudness_jumps.length
+  // Separate neutral measurements, rule-gated findings (broken standing owner rules), and quiet
+  // suggestions (unruled measurements offered with "Make this a rule for this film?").
+  const measuredByKind = {
+    duplicate_footage: twice,
+    flash_frames,
+    shot_ends,
+    gaps,
+    join_level_jump,
+    adjacent_same_moment,
+    weak_drop_pick,
+    song_fade_cut,
+    song_mid_phrase_cut,
+    clipped_before_payoff,
+    outside_group_face,
+    camera_clash,
+    placeholder_done,
+    mid_word_cut,
+    unducked_music,
+    off_beat_cuts: beat_sync.off_beat_cuts ?? [],
+  };
+  const evalRes = evaluateMeasurements({
+    store,
+    project,
+    reader,
+    rawFindings,
+    measuredByKind,
+    sceneNameOf,
+    clipOf,
+    totalDurationS: rangeEnd.sub(rangeStart).toNumber(),
+  });
+  const ruleFindings = evalRes.findings;
+  const ruleKinds = new Set(ruleFindings.map((f) => f.check ?? f.kind));
+  const plain_findings = plainMeasurements.filter((pf) => ruleKinds.has(pf.kind) || (pf.kind === 'loudness_jump' && ruleKinds.has('join_level_jump')) || (pf.kind === 'flash_frame' && ruleKinds.has('flash_frames')) || (pf.kind === 'gap' && ruleKinds.has('gaps')));
+
+  const measuredTotal = twice.length + flash_frames.length + shot_ends.length + gaps.length + loudness_jumps.length
     + join_level_jump.filter((x) => x.join_kind === 'song').length + adjacent_same_moment.length + weak_drop_pick.length + song_fade_cut.length
     + camera_clash.length + placeholder_done.length + mid_word_cut.length + unducked_music.length
     + song_mid_phrase_cut.length + clipped_before_payoff.length + outside_group_face.length;
+  const totalIssues = ruleFindings.length;
   const counts = {
     duplicate_footage: twice.length,
     clip_used_twice: twice.length,
     flash_frames: flash_frames.length,
+    shot_ends: shot_ends.length,
     gaps: gaps.length,
     loudness_jumps: loudness_jumps.length,
     join_level_jump: join_level_jump.length,
@@ -508,8 +554,12 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     mid_word_cut: mid_word_cut.length,
     unducked_music: unducked_music.length,
     song_joins: song_joins.length,
-    findings: findings.length,
+    findings: ruleFindings.length,
+    fails: ruleFindings.length,
     plain_findings: plain_findings.length,
+    measured_notes: measuredTotal,
+    measured_total: evalRes.measurements.length,
+    suggestions: evalRes.suggestions.length,
     off_beat_cuts: beat_sync.available ? beat_sync.off_beat - (left.off_beat_cuts ?? 0) : 0,
     total_issues: totalIssues,
     ...(twice.length < duplicate_footage.length ? { meant_twice: duplicate_footage.length - twice.length } : {}),
@@ -526,16 +576,24 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     ...(targetVersion ? { version: targetVersion } : {}),
     threshold_lu: threshold,
     counts,
-    findings,
+    findings: ruleFindings,
+    measurements: evalRes.measurements,
+    measured_counts: evalRes.measured_counts,
+    suggestions: evalRes.suggestions,
+    ...(evalRes.exempted.length ? { exempted: evalRes.exempted } : {}),
+    standing_rules: evalRes.standing_rules,
     plain_findings,
+    plain_measurements: plainMeasurements,
     duplicate_footage,
     clip_used_twice: duplicate_footage,
     flash_frames,
+    shot_ends,
+    ...(shots_unread.waiting || shots_unread.not_read ? { shots_unread } : {}),
     gaps,
     loudness_jumps,
     join_level_jump,
     adjacent_same_moment,
-    ...(asks ? { same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
+    ...(asks ? { lines_cut: checkLinesCut({ mediaActive, isOwner, canSeeSpeech, helpers, sceneNameOf }), asked_out: askedOutUses({ uses, project, store, reader, placeOf: (it) => rangeEntry(it, sceneNameOf) }), put_on: putOnItsClips({ uses, isOwner, helpers, ctx, sceneNameOf }), same_words: askSameWords({ uses, near: adjacent_same_moment, isOwner, helpers, ctx, clipOf, sceneNameOf }) } : {}),
     weak_drop_pick,
     song_fade_cut,
     song_mid_phrase_cut,
@@ -549,7 +607,9 @@ export function continuityOf(store, project, { scene = null, version = null, lou
     beat_sync,
     ...(fine.length ? { fine } : {}),
     version_pin: pinAt({ localS: 0, sceneId: targetSceneId }),
-    line: `${totalIssues} continuity issue${totalIssues === 1 ? '' : 's'} (${counts.duplicate_footage} duplicate footage, ${counts.flash_frames} flash frame${counts.flash_frames === 1 ? '' : 's'}, ${counts.gaps} gap${counts.gaps === 1 ? '' : 's'}, ${counts.loudness_jumps} loudness jump${counts.loudness_jumps === 1 ? '' : 's'} > ${threshold} LU, ${findings.length} cut check finding${findings.length === 1 ? '' : 's'})${beatText}.`,
+    line: ruleFindings.length
+      ? `${ruleFindings.length} owner-rule finding${ruleFindings.length === 1 ? '' : 's'} (${measuredTotal} measured note${measuredTotal === 1 ? '' : 's'})${beatText}.`
+      : `0 owner-rule findings (${measuredTotal} measured note${measuredTotal === 1 ? '' : 's'}; no standing rules broken)${beatText}.`,
   };
   // Every finding by its mark, for what he says of one: no part of what is read.
   Object.defineProperty(result, 'marked', { value: marked, enumerable: false });
@@ -583,6 +643,7 @@ export function continuitySummary(store, project, { scene = null, reader, allowe
   const out = {
     duplicate_footage: full.counts.duplicate_footage,
     flash_frames: full.counts.flash_frames,
+    shot_ends: full.counts.shot_ends,
     gaps: full.counts.gaps,
     loudness_jumps: full.counts.loudness_jumps,
     adjacent_same_moment: full.counts.adjacent_same_moment,
@@ -633,7 +694,7 @@ function dbReadStore(store) {
     },
   });
 }
-const BULK_CHECK_OBS = ['motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
+const BULK_CHECK_OBS = ['clip.shots', 'clip.marks', 'motion.ydif', 'loudness.momentary', 'segment.moment', 'meta.taken', 'speech.text', 'speech.voice', 'music.phrase', 'music.ending', 'music.entry', 'music.section', 'fcp.audio_fades', 'fcp.volume', 'fcp.marker', 'fcp.marker_text', 'fcp.placement', 'fcp.sequence'];
 const storyChecksCache = forgettable();
 
 // Build a shared, constant-query per-version checker for storyOf() so checking 60 versions runs
@@ -744,9 +805,18 @@ export function createStoryChecks(rawStore, readStore, project, { reader = OWNER
       let out;
       try {
         const res = continuityOf(bulkStore, project, { version: versionRef, reader, preloaded });
-        out = { count: res.findings.length, findings: res.findings };
+        out = {
+          count: res.findings.length,
+          fails: res.findings.length,
+          findings: res.findings,
+          measured_notes: {
+            count: res.counts.measured_notes ?? 0,
+            counts: res.measured_counts ?? {},
+            suggestions: res.suggestions ?? [],
+          },
+        };
       } catch {
-        out = { count: 0, findings: [] };
+        out = { count: 0, fails: 0, findings: [], measured_notes: { count: 0, counts: {}, suggestions: [] } };
       }
       memo.set(versionRef, out);
       return out;
@@ -769,9 +839,18 @@ export function versionChecksFor(store, project, versionRef, reader = OWNER_READ
   let out = null;
   try {
     const res = continuityOf(m.readStore, project, { version: versionRef, reader });
-    out = { count: res.findings.length, findings: res.findings };
+    out = {
+      count: res.findings.length,
+      fails: res.findings.length,
+      findings: res.findings,
+      measured_notes: {
+        count: res.counts.measured_notes ?? 0,
+        counts: res.measured_counts ?? {},
+        suggestions: res.suggestions ?? [],
+      },
+    };
   } catch {
-    out = { count: 0, findings: [] };
+    out = { count: 0, fails: 0, findings: [], measured_notes: { count: 0, counts: {}, suggestions: [] } };
   }
   if (m.entries.size >= SUMMARY_CACHE_MAX) m.entries.clear();
   m.entries.set(key, out);

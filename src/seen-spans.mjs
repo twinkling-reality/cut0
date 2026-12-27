@@ -22,8 +22,6 @@ export function seenSpans(times, { step = 1, duration = null } = {}) {
   return out.map(([a, b]) => [ms(a), ms(duration > 0 ? Math.min(duration, b) : b)]).filter(([a, b]) => b > a);
 }
 
-export const secondsIn = (spans) => spans.reduce((s, [a, b]) => s + (b - a), 0);
-
 // How far apart the looks of one run were: what the run says of itself, else the distance of the looks
 // it lists where it lists them all (every), else a second.
 export function stepOf(params, { duration = null, held = null, looks = null } = {}) {

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { openStore } from '../src/store.mjs';
+import { openStore, OWNER } from '../src/store.mjs';
+import { checkDraft } from '../src/learning.mjs';
 import { createStory } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
 import { reviewVersion } from '../src/critic.mjs';
@@ -30,6 +31,10 @@ function open() {
 {
   const { s } = open();
   makeRealSize(s, { size: { clips: 24, parts: 3, versions: 3, shots: 6, rules: 4, reads: 2 } });
+  for (const measure of ['footage.repeat', 'clip.adjacent', 'sound.level_jump', 'camera.clash']) {
+    const payload = checkDraft(s.db, 'film', { measure, text: `rule for ${measure}` });
+    s.appendEvents([{ env: { ...OWNER, project: 'film', ref: (id) => `q${id}`, class: 'D' }, kind: 'check', payload }]);
+  }
   s.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   s.close();
 }

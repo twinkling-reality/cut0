@@ -46,8 +46,8 @@ export async function runCommand(command, {
     });
     child.on('exit', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 0)));
   });
-  // Ctrl-C in a terminal reaches the command by itself.
-  const hand = (child) => (s) => { if (s !== 'SIGINT' || apart) child.kill(s); };
+  // Ctrl-C in a terminal reaches the command by itself. One that is paused hears it only once it goes on.
+  const hand = (child) => (s) => { if (s !== 'SIGINT' || apart) child.kill(s); child.kill('SIGCONT'); };
   let told = null;
   let onTold = () => {};
   const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'];

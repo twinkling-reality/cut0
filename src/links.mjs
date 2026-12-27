@@ -19,6 +19,12 @@ const MOST_AGAIN = 100;
 // The ids in an address or in words, each once, in their order.
 export const idsOf = (text) => [...new Set(String(text ?? '').match(ANY) ?? [])].slice(0, MOST_LINKED);
 export const linkTo = (origin, ids) => `${origin}/#/see/${ids.slice(0, MOST_LINKED).join('-')}`;
+// A film as the person watches it, and the line that gives them a cut of it: the same from `cut0 kit send`, which makes
+// the cut, and as the turn of the chat that made it ends.
+export const filmAt = (origin, project) => `${origin}/?project=${encodeURIComponent(project)}`;
+// Settings at the switches that only the owner turns, for an agent that asks for one: it opens them and turns none.
+export const permissionsAt = (origin, project) => `${filmAt(origin, project)}&view=settings&at=permissions`;
+export const cutLine = (origin, project, name) => `${name} is ready to watch: ${filmAt(origin, project)}`;
 
 // setup(id): a setup question as it stands, or null.
 export function createLinks({ store, setup = () => null, now = () => Date.now() }) {

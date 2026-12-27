@@ -12,6 +12,17 @@
 //            Vision on frames taken every <every> seconds (a still is one frame): labels, an
 //            aesthetics score, counts of people and faces (never who), the change from the frame
 //            before (feature print distance), and how the picture moved over the next <pair> seconds.
+//        cut0-extract mouths --spans <a:b,c:d> [--fps <n>] [--size <pixels>] <movie>
+//            In each of the spans, <fps> times a second (15): where every face is and how far its
+//            lips are apart, as a share of the height of the face (never who). One line per frame
+//            that shows a face: {"t", "faces": [{"box", "open", "sure", "yaw"}]}.
+//        cut0-extract follow [--step <seconds>] [--people <n>] [--size <pixels>] [--skip <a:b,c:d>] <movie>
+//            What moves in a movie, every <step> seconds (0.1): the way the camera turned, what moves by itself and
+//            where, and at every <n>th of them (2) where people, faces (never who) and their joints are. One line
+//            {"follow": {"step", "moves": [[t, x, y, grow, turn, share, own, of, at x, at y]], "people": [{"t",
+//            "p": [[x, y, w, h, own]], "f": [[x, y, w, h, yaw, pitch]], "j": [joints]}]}}: x and y in widths and
+//            heights a second, to the right and down; grow and turn a second; share of the picture that goes with it;
+//            own, how much is left when that is taken off, in `of` of the picture. No frame inside a --skip range is looked at.
 //        cut0-extract meta <still>
 //            What a picture says about itself (ImageIO): the camera's make and model, the software
 //            and lens, when it was taken, and where (latitude, longitude, altitude) when it holds a
@@ -34,6 +45,10 @@
 //            viewer Vision finds in it, and for a big screenshot a grid of 16:9 windows; then checks
 //            the closest clips by decoding their frames around the best times. One line with the
 //            answer, the checked clips and the closest ones by their prints.
+//        cut0-extract words --size <w>x<h> --frames <n,n,...> <frames file>
+//            The words that stand in frames, and where: the frames file holds grey frames of w by h, a byte a
+//            pixel, one after the other. One line a frame named: its number, and each line of words with its
+//            place in the frame (0 to 1, from the top left) and how sure the reading is.
 //        cut0-extract music <audio file>
 //            The shape of a song (Accelerate): tempo and its changes, beats, downbeats and meter,
 //            sections, stops and silences, lifts and drops, each with a confidence. Any sample
@@ -58,9 +73,10 @@ import UniformTypeIdentifiers
 import Vision
 import simd
 
-let TOOL_VERSION = "6"
+let TOOL_VERSION = "7"
 let SOUND_FLOOR = 0.3       // a sound class is reported from this confidence up
-let LABEL_FLOOR: Float = 0.3
+let LABEL_FLOOR: Float = 0.3  // the five surest names of a picture are kept from this confidence up
+let LABEL_SURE: Float = 0.4   // and every further one from this up: the first five are often one thing five times (outdoor, sky, blue_sky)
 
 struct CommandFailure: Error {
     let message: String
@@ -88,6 +104,13 @@ func emit(_ obj: [String: Any]) {
     }
     FileHandle.standardOutput.write(d)
     FileHandle.standardOutput.write(Data([0x0A]))
+}
+
+/// What a look at a movie ends with where none of its pictures could be decoded, which is as often this Mac at that moment as
+/// the movie: with what the reader of them said last.
+func noFrame(_ why: Error?) throws -> Never {
+    let e = why.map { $0 as NSError }
+    try failThrow("no frame of this movie could be decoded" + (e.map { ": \($0.domain) \($0.code), \($0.localizedDescription)" } ?? ""))
 }
 
 func failThrow(_ s: String, code: Int32 = 2) throws -> Never {
@@ -636,7 +659,8 @@ func look(_ img: CGImage) -> ([String: Any], VNFeaturePrintObservation?) {
         out["error"] = error.localizedDescription
         return (out, nil)
     }
-    let labels = (classify.results ?? []).filter { $0.confidence >= LABEL_FLOOR }.prefix(5)
+    let labels = (classify.results ?? []).filter { $0.confidence >= LABEL_FLOOR }.enumerated()
+        .filter { $0.offset < 5 || $0.element.confidence >= LABEL_SURE }.map { $0.element }
     out["labels"] = labels.map { [$0.identifier, round3(Double($0.confidence))] as [Any] }
     let faceObs = faces.results ?? []
     let humanObs = people.results ?? []
@@ -720,8 +744,11 @@ func vision(_ args: [String]) async throws {
     while t < seconds { times.append(t); t += every }
     var previous: VNFeaturePrintObservation? = nil
     var frames = 0
+    var failed = 0
+    var why: Error? = nil
     for (i, at) in times.enumerated() {
-        guard let (img, actual) = try? await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) else { continue }
+        let img: CGImage, actual: CMTime
+        do { (img, actual) = try await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) } catch { failed += 1; why = error; continue }
         var (f, print) = look(img)
         f["t"] = round3(actual.seconds)
         if let p = print, let q = previous {
@@ -742,9 +769,327 @@ func vision(_ args: [String]) async throws {
         frames += 1
         emit(["progress": round3(Double(i + 1) / Double(times.count))])
     }
+    if frames == 0 { try noFrame(why) }
     let wall = Date().timeIntervalSince(t0)
-    emit(["done": true, "frames": frames, "seconds": round3(seconds), "wall_s": round3(wall),
+    emit(["done": true, "frames": frames, "failed": failed, "seconds": round3(seconds), "wall_s": round3(wall),
           "ms_per_frame": round3(frames > 0 ? wall * 1000 / Double(frames) : 0)])
+}
+
+// ---------- what moves, a tenth of a second at a time ----------
+
+/// A small grey picture: `w` by `h`, a byte a pixel, rows one after the other.
+struct Grey {
+    var w: Int, h: Int
+    var p: [UInt8]
+    init(_ w: Int, _ h: Int) { self.w = w; self.h = h; p = [UInt8](repeating: 0, count: w * h) }
+    /// Half as wide and half as high, the mean of four.
+    func half() -> Grey {
+        var out = Grey(w / 2, h / 2)
+        for y in 0..<out.h {
+            for x in 0..<out.w {
+                let a = (2 * y) * w + 2 * x
+                out.p[y * out.w + x] = UInt8((Int(p[a]) + Int(p[a + 1]) + Int(p[a + w]) + Int(p[a + w + 1]) + 2) >> 2)
+            }
+        }
+        return out
+    }
+}
+
+/// The light of a decoded picture, made small: long side `long`.
+func greyOf(_ buf: CVPixelBuffer, long: Int) -> Grey? {
+    CVPixelBufferLockBaseAddress(buf, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddressOfPlane(buf, 0) else { return nil }
+    let w = CVPixelBufferGetWidthOfPlane(buf, 0), h = CVPixelBufferGetHeightOfPlane(buf, 0)
+    let scale = Double(long) / Double(max(w, h))
+    var out = Grey(max(16, Int((Double(w) * scale / 4).rounded()) * 4), max(16, Int((Double(h) * scale / 4).rounded()) * 4))
+    var src = vImage_Buffer(data: base, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: CVPixelBufferGetBytesPerRowOfPlane(buf, 0))
+    let (ow, oh) = (out.w, out.h)
+    let ok = out.p.withUnsafeMutableBytes { q -> Bool in
+        var dst = vImage_Buffer(data: q.baseAddress!, height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow)
+        return vImageScale_Planar8(&src, &dst, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+    }
+    return ok ? out : nil
+}
+
+/// How far each piece of a picture has moved since the one before: found coarse, then fine, then between the pixels.
+struct Piece { var x: Double, y: Double, dx: Double, dy: Double, sure: Double }
+
+func piecesMoved(_ a: Grey, _ b: Grey, _ a2: Grey, _ b2: Grey) -> [Piece] {
+    let P = 12, S = 10, R = 9
+    var out: [Piece] = []
+    let w = a.w, h = a.h, w2 = a2.w, h2 = a2.h
+    a.p.withUnsafeBufferPointer { ap in b.p.withUnsafeBufferPointer { bp in a2.p.withUnsafeBufferPointer { ap2 in b2.p.withUnsafeBufferPointer { bp2 in
+        // The picture in `a` around (x, y) against the one in `b` moved by (dx, dy).
+        func far(_ p: UnsafeBufferPointer<UInt8>, _ q: UnsafeBufferPointer<UInt8>, _ w: Int, _ h: Int, _ x: Int, _ y: Int, _ n: Int, _ dx: Int, _ dy: Int, _ stop: Int) -> Int {
+            if x + dx < 0 || y + dy < 0 || x + dx + n > w || y + dy + n > h { return Int.max }
+            var s = 0
+            for j in 0..<n {
+                let u = (y + j) * w + x, v = (y + dy + j) * w + x + dx
+                var row = 0
+                for i in 0..<n { row += abs(Int(p[u + i]) - Int(q[v + i])) }
+                s += row
+                if s >= stop { return s }
+            }
+            return s
+        }
+        var y = 3
+        while y + P <= h - 2 {
+            var x = 3
+            while x + P <= w - 2 {
+                // Where a piece is one plain tone nothing can be told of it.
+                var sum = 0, sq = 0
+                for j in 0..<P { for i in 0..<P { let v = Int(ap[(y + j) * w + x + i]); sum += v; sq += v * v } }
+                let n = P * P, spread = (Double(sq) / Double(n) - pow(Double(sum) / Double(n), 2)).squareRoot()
+                if spread >= 5 {
+                    var best = Int.max, bx = 0, by = 0
+                    let c = P / 2
+                    for dy in -R...R { for dx in -R...R {
+                        let d = far(ap2, bp2, w2, h2, x / 2, y / 2, c, dx, dy, best)
+                        // Of two that are alike the nearer one.
+                        let e = d == Int.max ? d : d + abs(dx) + abs(dy)
+                        if e < best { best = e; bx = dx; by = dy }
+                    } }
+                    var fine = Int.max, fx = 2 * bx, fy = 2 * by
+                    for dy in (2 * by - 2)...(2 * by + 2) { for dx in (2 * bx - 2)...(2 * bx + 2) {
+                        let d = far(ap, bp, w, h, x, y, P, dx, dy, fine)
+                        if d < fine { fine = d; fx = dx; fy = dy }
+                    } }
+                    if fine < Int.max {
+                        func between(_ l: Int, _ m: Int, _ r: Int) -> Double {
+                            guard l < Int.max, r < Int.max else { return 0 }
+                            let d = Double(l + r - 2 * m)
+                            return d > 0 ? max(-0.5, min(0.5, Double(l - r) / (2 * d))) : 0
+                        }
+                        let ox = between(far(ap, bp, w, h, x, y, P, fx - 1, fy, Int.max), fine, far(ap, bp, w, h, x, y, P, fx + 1, fy, Int.max))
+                        let oy = between(far(ap, bp, w, h, x, y, P, fx, fy - 1, Int.max), fine, far(ap, bp, w, h, x, y, P, fx, fy + 1, Int.max))
+                        let left = Double(fine) / Double(n)
+                        out.append(Piece(x: Double(x) + Double(P) / 2, y: Double(y) + Double(P) / 2, dx: Double(fx) + ox, dy: Double(fy) + oy, sure: spread / (spread + 4 * left)))
+                    }
+                }
+                x += S
+            }
+            y += S
+        }
+    } } } }
+    return out
+}
+
+/// The one movement most of the picture shares: how far its middle went, how much it grew and turned. That is the camera.
+struct Moved { var x = 0.0, y = 0.0, grow = 0.0, turn = 0.0, share = 0.0 }
+
+func sharedMove(_ list: [Piece], w: Int, h: Int) -> Moved? {
+    guard list.count >= 6 else { return nil }
+    let cx = Double(w) / 2, cy = Double(h) / 2
+    func middle(_ v: [Double]) -> Double { let s = v.sorted(); return s[s.count / 2] }
+    var m = Moved(x: middle(list.map { $0.dx }), y: middle(list.map { $0.dy }))
+    for reach in [3.0, 1.6, 1.0, 0.8] {
+        var sw = 0.0, sx = 0.0, sy = 0.0, sr = 0.0, su = 0.0, sv = 0.0, sg = 0.0, st = 0.0
+        for q in list {
+            let px = q.x - cx, py = q.y - cy
+            let ex = q.dx - (m.x + m.grow * px - m.turn * py), ey = q.dy - (m.y + m.grow * py + m.turn * px)
+            let d = (ex * ex + ey * ey).squareRoot() / reach
+            if d >= 1 { continue }
+            let k = q.sure * pow(1 - d * d, 2)
+            sw += k; sx += k * px; sy += k * py; sr += k * (px * px + py * py)
+            su += k * q.dx; sv += k * q.dy; sg += k * (px * q.dx + py * q.dy); st += k * (px * q.dy - py * q.dx)
+        }
+        guard sw > 1 else { return m.share > 0 ? m : nil }
+        let mx = sx / sw, my = sy / sw, r = sr - sw * (mx * mx + my * my)
+        let g = r > 1 ? (sg - mx * su - my * sv) / r : 0, t = r > 1 ? (st - mx * sv + my * su) / r : 0
+        m = Moved(x: su / sw - g * mx + t * my, y: sv / sw - g * my - t * mx, grow: g, turn: t, share: 0)
+        let near = list.filter { q in let px = q.x - cx, py = q.y - cy; return hypot(q.dx - (m.x + g * px - t * py), q.dy - (m.y + g * py + t * px)) < reach }
+        m.share = near.reduce(0) { $0 + $1.sure } / max(1e-6, list.reduce(0) { $0 + $1.sure })
+    }
+    return m
+}
+
+/// What is left of the change between two pictures when the movement of the camera is taken off, in blocks of 8 pixels.
+struct Left { var w = 0, h = 0; var v: [Float] = [] }
+
+func leftOver(_ a: Grey, _ b: Grey, _ m: Moved, scale: Double) -> Left {
+    let w = b.w, h = b.h, B = 8
+    var out = Left(w: w / B, h: h / B, v: [Float](repeating: 0, count: (w / B) * (h / B)))
+    let cx = Double(w) / 2, cy = Double(h) / 2
+    a.p.withUnsafeBufferPointer { ap in b.p.withUnsafeBufferPointer { bp in
+        for y in 1..<(out.h * B - 1) {
+            for x in 1..<(out.w * B - 1) {
+                // Where this pixel was in the picture before.
+                let px = Double(x) - cx, py = Double(y) - cy
+                let u = Double(x) - (m.x * scale + m.grow * px - m.turn * py), v = Double(y) - (m.y * scale + m.grow * py + m.turn * px)
+                let x0 = Int(u.rounded(.down)), y0 = Int(v.rounded(.down))
+                if x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h { continue }
+                let fx = Float(u - Double(x0)), fy = Float(v - Double(y0)), i = y0 * w + x0
+                let was = (Float(ap[i]) * (1 - fx) + Float(ap[i + 1]) * fx) * (1 - fy) + (Float(ap[i + w]) * (1 - fx) + Float(ap[i + w + 1]) * fx) * fy
+                let k = y * w + x, now = Float(bp[k])
+                // An edge that lies half a pixel beside where it was is no movement.
+                let edge = abs(Float(bp[k + 1]) - Float(bp[k - 1])) + abs(Float(bp[k + w]) - Float(bp[k - w]))
+                let d = abs(now - was) - 3 - 0.3 * edge
+                if d > 0 { out.v[(y / B) * out.w + x / B] += d }
+            }
+        }
+    } }
+    let n = Float(B * B)
+    for i in out.v.indices { out.v[i] /= n }
+    return out
+}
+extension Left {
+    /// How much is left in a part of the picture (0 to 1, from the top left), the mean of its blocks.
+    func inside(_ r: CGRect) -> Double {
+        let x0 = max(0, Int(r.minX * Double(w))), x1 = min(w, max(x0 + 1, Int((r.maxX * Double(w)).rounded(.up))))
+        let y0 = max(0, Int(r.minY * Double(h))), y1 = min(h, max(y0 + 1, Int((r.maxY * Double(h)).rounded(.up))))
+        var s: Float = 0, n: Float = 0
+        if x0 < x1 && y0 < y1 { for y in y0..<y1 { for x in x0..<x1 { s += v[y * w + x]; n += 1 } } }
+        return n > 0 ? Double(s / n) : 0
+    }
+}
+
+/// A film a phone wrote lies as its sensor stood, with a note how to turn it: what is told is as one sees it.
+struct Turned {
+    var quarter = 0   // quarter turns to the right
+    init(_ t: CGAffineTransform) { quarter = (Int((atan2(t.b, t.a) / (.pi / 2)).rounded()) + 4) % 4 }
+    var exif: CGImagePropertyOrientation { [.up, .right, .down, .left][quarter] }
+    func move(_ x: Double, _ y: Double) -> (Double, Double) { switch quarter { case 1: return (-y, x); case 2: return (-x, -y); case 3: return (y, -x); default: return (x, y) } }
+    func point(_ x: Double, _ y: Double) -> (Double, Double) { switch quarter { case 1: return (1 - y, x); case 2: return (1 - x, 1 - y); case 3: return (y, 1 - x); default: return (x, y) } }
+    /// From as one sees it back to as it lies.
+    func back(_ r: CGRect) -> CGRect {
+        switch quarter {
+        case 1: return CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
+        case 2: return CGRect(x: 1 - r.maxX, y: 1 - r.maxY, width: r.width, height: r.height)
+        case 3: return CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+        default: return r
+        }
+    }
+}
+
+let JOINTS: [VNHumanBodyPoseObservation.JointName] = [.nose, .neck, .root, .leftWrist, .rightWrist, .leftAnkle, .rightAnkle]
+
+func followCommand(_ args: [String]) async throws {
+    guard let path = args.last, args.count >= 3 else { try failThrow("usage: cut0-extract follow [--step s] [--people n] [--size px] [--skip a:b,c:d] <movie>") }
+    let step = max(0.05, Double(option(args, "--step") ?? "0.1") ?? 0.1)
+    let each = max(1, Int(option(args, "--people") ?? "2") ?? 2)
+    let size = max(160, Int(option(args, "--size") ?? "640") ?? 640)
+    let skip = rangesOption(option(args, "--skip"))
+    let t0 = Date()
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+          let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform),
+          let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0, natural.width > 0, natural.height > 0 else {
+        try failThrow("not a movie this Mac can read")
+    }
+    let turned = Turned(transform)
+    let scale = min(1, Double(size) / Double(max(natural.width, natural.height)))
+    let even = { (x: Double) in max(16, Int((x / 2).rounded()) * 2) }
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        kCVPixelBufferWidthKey as String: even(Double(natural.width) * scale), kCVPixelBufferHeightKey as String: even(Double(natural.height) * scale),
+    ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { try failThrow("not a movie this Mac can read") }
+    reader.add(output)
+    guard reader.startReading() else { try failThrow("not a movie this Mac can read: \(reader.error?.localizedDescription ?? "it does not open")") }
+
+    var moves: [[Any]] = [], people: [[String: Any]] = []
+    var before: (t: Double, big: Grey, mid: Grey, small: Grey)? = nil
+    var next = 0.0, taken = 0, frames = 0, told = 0.0
+    let humans = VNDetectHumanRectanglesRequest(); humans.upperBodyOnly = false
+    let faces = VNDetectFaceRectanglesRequest(), pose = VNDetectHumanBodyPoseRequest()
+    let r4 = { (x: Double) in x.isFinite ? (x * 10000).rounded() / 10000 : 0 }
+    while let sample = output.copyNextSampleBuffer() {
+        let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        guard t.isFinite, let buf = CMSampleBufferGetImageBuffer(sample) else { continue }
+        frames += 1
+        if t < next - 0.002 { continue }
+        next = max(next + step, t + step / 2)
+        if within(t, skip) { before = nil; continue }
+        autoreleasepool {
+            guard let big = greyOf(buf, long: 320) else { return }
+            let mid = big.half(), small = mid.half()
+            var left: Left? = nil
+            if let was = before, t - was.t < step * 3 {
+                let dt = t - was.t
+                if let m = sharedMove(piecesMoved(was.mid, mid, was.small, small), w: mid.w, h: mid.h) {
+                    let l = leftOver(was.big, big, m, scale: 2)
+                    left = l
+                    // Where what moves by itself is, and how much of the picture.
+                    var s = 0.0, x = 0.0, y = 0.0, on = 0
+                    for j in 0..<l.h { for i in 0..<l.w { let v = Double(l.v[j * l.w + i]); if v > 0.6 { s += v; x += v * (Double(i) + 0.5) / Double(l.w); y += v * (Double(j) + 0.5) / Double(l.h); on += 1 } } }
+                    let at = s > 0 ? turned.point(x / s, y / s) : (0.5, 0.5)
+                    // The way the camera turned: what is in the picture goes the other way.
+                    let (vx, vy) = turned.move(-m.x / Double(mid.w) / dt, -m.y / Double(mid.h) / dt)
+                    moves.append([round3(t), r4(vx), r4(vy), r4(m.grow / dt), r4(m.turn / dt), round3(m.share), round3(s / Double(l.w * l.h) * 10), round3(Double(on) / Double(l.w * l.h)), round3(at.0), round3(at.1)])
+                } else { moves.append([round3(t)]) }
+            }
+            if taken % each == 0 {
+                let handler = VNImageRequestHandler(cvPixelBuffer: buf, orientation: turned.exif, options: [:])
+                try? handler.perform([humans, faces, pose])
+                let as1 = { (b: CGRect) in CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height) }
+                let bodies = (humans.results ?? []).map { as1($0.boundingBox) }.sorted { $0.height > $1.height }.prefix(6)
+                let heads = (faces.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }.prefix(6)
+                let poses = (pose.results ?? []).compactMap { o -> (Double, [Any])? in
+                    guard let all = try? o.recognizedPoints(.all) else { return nil }
+                    let pts = JOINTS.map { j -> Any in if let p = all[j], p.confidence > 0.2 { return [round3(Double(p.location.x)), round3(1 - Double(p.location.y))] }; return NSNull() }
+                    let ys = all.values.filter { $0.confidence > 0.2 }.map { Double($0.location.y) }
+                    return ys.count >= 4 ? (ys.max()! - ys.min()!, pts) : nil
+                }.sorted { $0.0 > $1.0 }.prefix(4)
+                var one: [String: Any] = ["t": round3(t)]
+                if !bodies.isEmpty { one["p"] = bodies.map { b in [round3(b.minX), round3(b.minY), round3(b.width), round3(b.height), round3(left.map { $0.inside(turned.back(b)) } ?? -1)] } }
+                if !heads.isEmpty { one["f"] = heads.map { f -> [Double] in let b = as1(f.boundingBox); return [round3(b.minX), round3(b.minY), round3(b.width), round3(b.height), round3(f.yaw?.doubleValue ?? 9), round3(f.pitch?.doubleValue ?? 9)] } }
+                if !poses.isEmpty { one["j"] = poses.map { $0.1 } }
+                people.append(one)
+            }
+            taken += 1
+            before = (t, big, mid, small)
+        }
+        if t - told > 2 { told = t; emit(["progress": round3(min(1, t / duration.seconds))]) }
+    }
+    if reader.status == .failed && taken == 0 { try failThrow("its pictures could not be read: \(reader.error?.localizedDescription ?? "unknown")") }
+    let wall = Date().timeIntervalSince(t0)
+    emit(["follow": ["step": step, "moves": moves, "people": people, "upright": turned.quarter % 2 == 1]])
+    emit(["done": true, "frames": frames, "looked": taken, "seconds": round3(duration.seconds), "wall_s": round3(wall)])
+}
+
+// ---------- words in a picture ----------
+
+/// Every frame is read: asking first where words may stand is quicker, and leaves out words that stand over a busy picture.
+func wordsIn(_ img: CGImage) throws -> [[String: Any]] {
+    let handler = VNImageRequestHandler(cgImage: img, options: [:])
+    let read = VNRecognizeTextRequest()
+    read.recognitionLevel = .accurate
+    read.usesLanguageCorrection = false
+    read.automaticallyDetectsLanguage = true
+    read.minimumTextHeight = 0.018
+    try handler.perform([read])
+    return (read.results ?? []).compactMap { line in
+        guard let best = line.topCandidates(1).first else { return nil }
+        let b = line.boundingBox
+        let place = [b.origin.x, 1.0 - b.origin.y - b.height, b.width, b.height].map { (v: Double) in (v * 100000).rounded() / 100000 }
+        return ["words": best.string, "sure": round3(Double(best.confidence)), "box": place]
+    }
+}
+
+func wordsCommand(_ args: [String]) throws {
+    let usage = "usage: cut0-extract words --size <w>x<h> --frames <n,n,...> <frames file>"
+    let side = (option(args, "--size") ?? "").split(separator: "x").compactMap { Int($0) }
+    let frames = (option(args, "--frames") ?? "").split(separator: ",").compactMap { Int($0) }
+    guard let path = args.last, side.count == 2, side[0] > 15, side[1] > 15, side[0] * side[1] < 100_000_000 else { try failThrow(usage) }
+    let (w, h) = (side[0], side[1])
+    guard let file = FileHandle(forReadingAtPath: path) else { try failThrow("the frames file is not there") }
+    defer { try? file.close() }
+    let t0 = Date()
+    for (i, n) in frames.enumerated() {
+        try autoreleasepool {
+            try file.seek(toOffset: UInt64(n) * UInt64(w * h))
+            guard let bytes = try file.read(upToCount: w * h), bytes.count == w * h, let from = CGDataProvider(data: bytes as CFData),
+                  let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: from, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+            else { try failThrow("frame \(n) is not in the frames file") }
+            emit(["frame": n, "lines": try wordsIn(img)])
+        }
+        emit(["progress": round3(Double(i + 1) / Double(frames.count))])
+    }
+    emit(["done": true, "frames": frames.count, "wall_s": round3(Date().timeIntervalSince(t0))])
 }
 
 /// Detect faces in one frame, measure Apple Vision capture quality and head pose, and compute a
@@ -831,8 +1176,11 @@ func facesCommand(_ args: [String]) async throws {
     while t < seconds { times.append(t); t += every }
     var frames = 0
     var totalFaces = 0
+    var failed = 0
+    var why: Error? = nil
     for (i, at) in times.enumerated() {
-        guard let (img, actual) = try? await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) else { continue }
+        let img: CGImage, actual: CMTime
+        do { (img, actual) = try await gen.image(at: CMTime(seconds: at, preferredTimescale: 600)) } catch { failed += 1; why = error; continue }
         let found = facePrintsInFrame(img)
         if !found.isEmpty {
             emit(["t": round3(actual.seconds), "faces": found])
@@ -841,8 +1189,60 @@ func facesCommand(_ args: [String]) async throws {
         frames += 1
         emit(["progress": round3(Double(i + 1) / Double(times.count))])
     }
+    if frames == 0 { try noFrame(why) }
     let wall = Date().timeIntervalSince(t0)
-    emit(["done": true, "frames": frames, "faces": totalFaces, "dims": 128, "seconds": round3(seconds), "wall_s": round3(wall)])
+    emit(["done": true, "frames": frames, "failed": failed, "faces": totalFaces, "dims": 128, "seconds": round3(seconds), "wall_s": round3(wall)])
+}
+
+// ---------- how far the lips are apart ----------
+
+func mouthsInFrame(_ img: CGImage) -> [[String: Any]] {
+    let req = VNDetectFaceLandmarksRequest()
+    guard (try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])) != nil else { return [] }
+    return (req.results ?? []).compactMap { f -> [String: Any]? in
+        let bb = f.boundingBox
+        guard bb.height >= 0.05, let marks = f.landmarks, let lips = marks.innerLips?.normalizedPoints, lips.count >= 4 else { return nil }
+        let ys = lips.map { Double($0.y) }
+        var item: [String: Any] = [
+            "box": [round3(bb.origin.x), round3(1.0 - bb.origin.y - bb.height), round3(bb.width), round3(bb.height)],
+            "open": (((ys.max() ?? 0) - (ys.min() ?? 0)) * 10000).rounded() / 10000,
+            "sure": round3(Double(marks.confidence)),
+        ]
+        if let yaw = f.yaw?.doubleValue { item["yaw"] = round3(yaw) }
+        return item
+    }
+}
+
+func mouthsCommand(_ args: [String]) async throws {
+    guard let path = args.last, args.count >= 5, let text = option(args, "--spans") else { try failThrow("usage: cut0-extract mouths --spans a:b,c:d [--fps n] [--size px] <movie>") }
+    let fps = min(30, max(5, Double(option(args, "--fps") ?? "15") ?? 15))
+    let size = max(128, Int(option(args, "--size") ?? "768") ?? 768)
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    guard let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 else { try failThrow("not a movie this Mac can read") }
+    let gen = AVAssetImageGenerator(asset: asset)
+    gen.appliesPreferredTrackTransform = true
+    gen.requestedTimeToleranceBefore = CMTime(seconds: 0.5 / fps, preferredTimescale: 600)
+    gen.requestedTimeToleranceAfter = CMTime(seconds: 0.5 / fps, preferredTimescale: 600)
+    gen.maximumSize = CGSize(width: size, height: size)
+    var times: [CMTime] = []
+    for (a, b) in rangesOption(text) {
+        var t = max(0, a)
+        while t < min(b, duration.seconds) { times.append(CMTime(seconds: t, preferredTimescale: 600)); t += 1 / fps }
+    }
+    var seen = 0
+    var looked = 0
+    var why: Error? = nil
+    // Asked for no picture, the list of them never ends.
+    if times.isEmpty { emit(["done": true, "frames": 0, "failed": 0, "with_faces": 0, "fps": fps]); return }
+    for await r in gen.images(for: times) {
+        if case .failure(_, let error) = r { why = error }
+        guard case .success(_, let img, let at) = r else { continue }
+        let faces = autoreleasepool { mouthsInFrame(img) }
+        looked += 1
+        if !faces.isEmpty { emit(["t": round3(at.seconds), "faces": faces]); seen += 1 }
+    }
+    if looked == 0 { try noFrame(why) }
+    emit(["done": true, "frames": looked, "failed": times.count - looked, "with_faces": seen, "fps": fps])
 }
 
 // ---------- what a file says about itself ----------
@@ -1007,19 +1407,24 @@ func printsCommand(_ args: [String]) async throws {
         let times = Array(stride(from: 0.0, to: max(0.01, seconds - 0.05), by: every)).filter { !within($0, skip) }
         var seen = Set<Int>()
         var n = 0
-        for await r in gen.images(for: times.map { CMTime(seconds: $0, preferredTimescale: 60000) }) {
-            n += 1
-            switch r {
-            case .success(requestedTime: _, image: let img, actualTime: let at):
-                let t = at.seconds
-                let key = Int((t * 1000).rounded())
-                if t.isFinite && !within(t, skip) && !seen.contains(key) { seen.insert(key); add(t, img) }
-            case .failure(requestedTime: _, error: _):
-                failed += 1
+        var why: Error? = nil
+        // Asked for no picture, the list of them never ends.
+        if !times.isEmpty {
+            for await r in gen.images(for: times.map { CMTime(seconds: $0, preferredTimescale: 60000) }) {
+                n += 1
+                switch r {
+                case .success(requestedTime: _, image: let img, actualTime: let at):
+                    let t = at.seconds
+                    let key = Int((t * 1000).rounded())
+                    if t.isFinite && !within(t, skip) && !seen.contains(key) { seen.insert(key); add(t, img) }
+                case .failure(requestedTime: _, error: let error):
+                    failed += 1
+                    why = error
+                }
+                if n % 10 == 0 { emit(["progress": round3(Double(n) / Double(times.count))]) }
             }
-            if n % 10 == 0 { emit(["progress": round3(Double(n) / Double(max(1, times.count)))]) }
+            if frames == 0 { try noFrame(why) }
         }
-        if frames == 0 && !times.isEmpty { try failThrow("no frame of this movie could be decoded") }
     }
     do { try writePrints(out, entries: entries) } catch { try failThrow("cannot write the prints: \(error.localizedDescription)") }
     let wall = Date().timeIntervalSince(t0)
@@ -1484,6 +1889,7 @@ let M_LOW_HZ = 30.0, M_TOP_HZ = 11025.0, M_BASS_HZ = 150.0, M_DOWNBEAT_HZ = 2000
 let M_GAIN: Float = 1e6
 let M_SMOOTH_S = 0.010
 let M_MIN_BPM = 40.0, M_MAX_BPM = 300.0, M_PRIOR_S = 0.5, M_PRIOR_OCTAVES = 1.0, M_SONG_OCTAVES = 0.5
+let M_FASTEST_BPM = 185.0
 let M_WINDOW_S = 8.0, M_WINDOW_HOP_S = 1.0, M_SWITCH = 1.0, M_EXCURSION = 12, M_OFFBEAT = 0.5
 let M_ALPHA = 400.0
 let M_CONFIDENCE = 0.3
@@ -1807,6 +2213,24 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
         } else {
             f0 += 1
         }
+    }
+    // Twice and half a tempo are one tempo counted in two ways, so a song keeps one of them: a verse of plucked eighths
+    // under a band that comes later is no change of tempo. A pace over M_FASTEST_BPM, where the beats of half of it stand
+    // as firm, is counted in half. Then, of the paces that stand an octave apart, the one that weighs most (the flux it is
+    // held through, the general prior on it) is taken for the windows of the other.
+    let fastest = Int((60 * fps / M_FASTEST_BPM).rounded(.up))
+    let firm = { (j: Int, l: Int) -> Double in l + 1 <= rhoMax ? (max(1, l - 1)...l + 1).map { rhos[j][$0] }.max()! : 0 }
+    var paces = [(lag: Int, windows: [Int])]()
+    for j in 0..<J {
+        if let k = paces.firstIndex(where: { same(path[j], $0.lag) }) { paces[k].windows.append(j) } else { paces.append((path[j], [j])) }
+    }
+    for (l, windows) in paces where l < fastest && 2 * l <= maxLag && windows.reduce(0.0, { $0 + firm($1, 2 * path[$1]) }) >= 0.75 * windows.reduce(0.0, { $0 + firm($1, path[$1]) }) {
+        for j in windows { path[j] = 2 * path[j] }
+    }
+    let weight = { (l: Int) -> Double in (0..<J).filter { same(path[$0], l) }.reduce(0.0) { $0 + energy[$1].squareRoot() * general[path[$1]] } }
+    for l in Set(path).sorted(by: { weight($0) > weight($1) }) {
+        for j in 0..<J where 2 * l <= maxLag && same(path[j], 2 * l) && weight(l) >= weight(2 * l) { path[j] = Int((Double(path[j]) / 2).rounded()) }
+        for j in 0..<J where l / 2 >= minLag && same(2 * path[j], l) && weight(l) >= weight(l / 2) { path[j] = 2 * path[j] }
     }
     var lags = [Double](), rho = [Double](), rho12 = [Double](), halfSupport = [Double](), doubleSupport = [Double]()
     for j in 0..<J {
@@ -2559,11 +2983,17 @@ func dispatchBatch(_ cmd: String, _ args: [String]) async throws {
         try await vision(full)
     case "faces":
         try await facesCommand(full)
+    case "mouths":
+        try await mouthsCommand(full)
+    case "follow":
+        try await followCommand(full)
     case "meta":
         guard let file = args.last, !args.isEmpty else { try failThrow("usage: cut0-extract meta <file>") }
         try meta(file)
     case "prints":
         try await printsCommand(full)
+    case "words":
+        try wordsCommand(full)
     case "music":
         guard let file = args.last, !args.isEmpty else { try failThrow("usage: cut0-extract music <file>") }
         try musicCommand(file)
@@ -2629,11 +3059,17 @@ do {
         try await vision(mainArgs)
     case "faces":
         try await facesCommand(mainArgs)
+    case "mouths":
+        try await mouthsCommand(mainArgs)
+    case "follow":
+        try await followCommand(mainArgs)
     case "meta":
         guard mainArgs.count >= 3 else { try failThrow("usage: cut0-extract meta <file>") }
         try meta(mainArgs[2])
     case "prints":
         try await printsCommand(mainArgs)
+    case "words":
+        try wordsCommand(mainArgs)
     case "lookup":
         await lookupCommand()
     case "music":

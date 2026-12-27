@@ -1,12 +1,12 @@
 // The one place between him and his agents: a button at the top right of every page, whose words are the
-// most important true thing, and the panel it opens under itself, over the page:
+// most important true thing, and the panel it opens under itself, over the page. The panel holds one thing at a time:
 //
-//   Needs you    what waits for him, the first one open in full with its answers as buttons, the others a
-//                line each; a connection that waits is one of them and is answered here
-//   Your chats   a row each: its name, what it does now in its own words, since when, those that work first;
-//                one that does not hear him carries Connect; pressed, a row opens what it made today in itself
-//   Done today   one line, opened by a press
-//   the field    ask, always at the foot, with who gets it at its right, and the last thing he asked over it
+//   a question   what waits for him, one in full with its answers as buttons and the field for his own words; Later
+//                goes on to the next. A connection that waits is one of them and is answered here
+//   ask          who works now, a row each, what it does in its own words; pressed, a row opens what it made
+//                today. Under them the field, with who gets it at its right and the last thing he asked over it
+//   his chats    every one, those that work first; one that does not hear him carries Connect; and what was made
+//                today, one line. Settings opens it, and the button does while no chat hears him
 //
 // It closes with Escape or a press outside and keeps its place. Reads: /api/board/agent-work, /api/board/chats
 // and /api/board/setup. What waits, its words and the sending of an answer are the film's own (app.js).
@@ -17,14 +17,18 @@ import { calmNow, MOVE, SPRING } from './motion.js';
 import { agoOf } from './chapters-agents.js';
 import { nameOfLane } from './chat-words.js';
 import { calledIn, doingOf, forOf, madeWords, recordOf } from './agents-words.js';
+import { icon } from './icons.js';
+import { opensLonger } from './more.js';
+import { SMALL } from './page.js';
 import { answersOf } from './question.js';
 import { onceOn, oncePress } from './claude-once.js';
 import { ONCE } from './claude-words.js';
 import { setPicture, shapeOf } from './picture.js';
 import { stillsKeeper } from './grid.js';
 import { fadeHead } from './fade.js';
-import { askRows, buttonWords, chatRows } from './place-rows.js';
-import { HEADINGS, CONNECTION, QUESTION, CHAT, NOBODY, FIELD, AWAY, countsOf } from './place-words.js';
+import { upper } from './kept.js';
+import { askRows, buttonWords, chatRows, works } from './place-rows.js';
+import { BUTTON, HEADINGS, CONNECTION, QUESTION, CHAT, NOBODY, FIELD, AWAY, countsOf, whom } from './place-words.js';
 
 // A third of the window (frame b4 of the references: 480 px of a window 1440 wide), within what reads well.
 const WIDE = [400, 520];
@@ -33,7 +37,6 @@ const UNDER = 12;
 const HIGH = 32;
 // Rows before the rest is folded behind one, and what a chat made.
 const CHATS = 5;
-const WAITS = 4;
 const STEPS = 5;
 const DONE = 8;
 // The reads are made again at most this often while something goes on, and at least this often; a footage
@@ -41,6 +44,8 @@ const DONE = 8;
 const REST_MS = 4000;
 const EVERY_MS = 20000;
 const READ_IN_MS = 3000;
+// How long it says that a chat is connected before it goes, and the film stands there.
+const GOES_MS = 2500;
 // An ask and its answer stand over the field for this long.
 const ASKED_MS = 24 * 3600 * 1000;
 const OFFER = /^s\d{1,12}$/;
@@ -54,14 +59,16 @@ export const placeOpen = () => !!P;
 // answer(x, question, a) sends one and gives the line it was refused with or null, see(thing) goes to it on
 // the film, pictures(thing) the stills that show what waits or was made, first choice first, nameOf(made) a
 // version's name there, receiver() who hears an ask where he is, modelOf(lane), own() whether cut0's own agent
-// can be asked, asked() what he asked, the newest first, ask(text, to) sends one and gives the line it was
+// can be asked, typesHere() whether the page under it has the field to tell them on it, asked() what he asked, the newest first, ask(text, to) sends one and gives the line it was
 // refused with or null, about() what is in
-// hand on the film, { name }, or null, film(project) opens a film that was not there, settings(lane), opened() once it is open.
+// hand, { name } on the film, or null; of a moment found in Footage (ask-moment.js) also { alone } that the
+// panel is its card alone, { at } its seconds, { asks } the question that goes at one press or null, { field } the words in the field and tell(text) what is sent: what came of it stands there and not here. film(project) opens a film that was not there, settings(lane), opened() once it is open,
+// came() once who works was read again.
 export function startPlace(deps) {
   D = { ...deps, timer: 0, at: 0, reading: false };
   setCorner(button);
   addEventListener('keydown', onKey, true);
-  addEventListener('resize', () => draw());
+  addEventListener('resize', () => redraw());
   away(() => { F.away = true; redraw(); });
   back(() => { F.away = false; read(); });
   read();
@@ -95,6 +102,7 @@ async function read() {
     if (work || chats || setup) F.at = Date.now();
   }
   redraw();
+  D.came?.();
   clearTimeout(D.timer);
   D.timer = setTimeout(read, D.again ? 0 : EVERY_MS);
   D.again = false;
@@ -106,6 +114,11 @@ const offersNow = () => F.offers.filter((o) => o.state === 'waiting' && !P?.left
 // Of the film he is in alone: what was read of the one he left is nobody's.
 const ofHere = () => F.of === D.project();
 const rowsNow = () => (ofHere() ? chatRows(F) : []);
+// What a chat is called in the panel, by its lane, for a page that names it.
+export const nameNow = (lane) => (D && lane ? rowsNow().find((r) => r.lane === lane || r.keys?.includes(lane))?.name : null) ?? null;
+// What is worked on now, in the words of the chat that does it, for a page that says it in a line. That one works, the
+// button says.
+export const workNow = () => (D ? rowsNow().filter((x) => works(x) && !x.waits).map(doingOf).find(Boolean) ?? null : null);
 
 // ---------- the button ----------
 
@@ -116,7 +129,11 @@ function button() {
   const rows = rowsNow();
   const toConnect = offersNow().filter((o) => o.items.some((i) => i.key === 'hear')).length;
   const w = buttonWords({ offers: toConnect, rows, waits: asks().length + offersNow().length - toConnect, first: !rows.some((r) => r.connected) && !!oncePress() });
-  return h('button', { class: `place-button${w.connect && !P ? ' connect' : ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': String(!!P), 'aria-label': w.aloud, text: w.text, onmousedown: (ev) => ev.preventDefault(), onclick: () => (P ? closePlace() : openPlace()) });
+  // The film's own page has the field: with nothing else to say, it stands there alone.
+  if (!P && w.text === BUTTON.rest && D.typesHere()) return null;
+  // On a phone nothing else says how the panel closes: the button that opened it is then the sign for that.
+  const closes = !!P && innerWidth <= SMALL;
+  return h('button', { class: `place-button${w.connect && !P ? ' connect' : ''}${closes ? ' closes' : ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': String(!!P), 'aria-label': closes ? 'Close' : w.aloud, onmousedown: (ev) => ev.preventDefault(), onclick: () => (P ? closePlace() : openPlace()) }, closes ? icon('remove') : w.text);
 }
 function redraw() {
   for (const el of document.querySelectorAll('.frame-line')) {
@@ -124,9 +141,9 @@ function redraw() {
     const now = button();
     if (!was !== !now) { if (was) was.remove(); else el.append(now); continue; }
     if (!now) continue;
+    if (was.className !== now.className || was.textContent !== now.textContent) was.replaceChildren(...now.childNodes);
     was.className = now.className;
-    if (was.textContent !== now.textContent) was.textContent = now.textContent;
-    for (const a of ['aria-label', 'aria-expanded']) was.setAttribute(a, now.getAttribute(a));
+    for (const a of ['aria-label', 'aria-expanded']) if (now.hasAttribute(a)) was.setAttribute(a, now.getAttribute(a)); else was.removeAttribute(a);
   }
   draw();
 }
@@ -134,27 +151,28 @@ function redraw() {
 // ---------- the panel ----------
 
 let sheets = null;
-// `on`: what it opens on, the key of a thing that waits or the id of a connection; 'ask' for the field,
-// with the words he had typed there (`text`).
+// `on`: what it opens on, the key of a thing that waits or the id of a connection; 'ask' for the field, with the
+// words he had typed there (`text`); 'chats' for all his chats; else what matters now.
 export const placeTyped = () => P?.field?.value.trim() || null;
 export async function openPlace(on = null, text = '') {
   if (!D) return;
-  if (P) { if (on) { P.open = on; draw(); askedFor(on); } return; }
-  P = { open: on, row: null, left: new Map(), off: new Map(), unfolded: new Set(), to: null, about: null, chooses: false, said: new Map(), busy: null, sent: null, refused: null, whole: false, back: document.activeElement, timer: 0 };
+  const mode = ['ask', 'chats'].includes(on) ? on : null;
+  if (P) { if (on) { Object.assign(P, { open: mode ? null : on, mode }); draw(); askedFor(on); } return; }
+  P = { open: mode ? null : on, mode, passed: new Set(), row: null, left: new Map(), off: new Map(), unfolded: new Set(), to: null, chooses: false, said: new Map(), busy: null, sent: null, refused: null, whole: false, back: document.activeElement, timer: 0 };
   const me = P;
   me.k = stillsKeeper(D.api, () => { if (P === me) draw(); });
   await (sheets ??= sheet('one-place'));
   if (P !== me) return;
-  me.field = h('input', { class: 'place-field', type: 'text', autocomplete: 'off', spellcheck: 'true', 'aria-label': FIELD.ask, onkeydown: typed });
+  me.field = h('input', { class: 'place-field', type: 'text', autocomplete: 'off', spellcheck: 'true', 'aria-label': FIELD.ask });
   me.field.value = text;
   Object.assign(me, { list: h('div', { class: 'place-list' }), asked: h('div', { class: 'place-asked' }), to_el: h('div', { class: 'place-to' }) });
   me.behind = h('div', { class: 'place-behind', onclick: closePlace });
-  me.column = h('div', { class: 'place-column', role: 'dialog', 'aria-label': HEADINGS.chats, tabindex: '-1' }, me.list, h('div', { class: 'place-card place-ask' }, me.asked, h('div', { class: 'place-line' }, me.field, me.to_el)));
+  me.column = h('div', { class: 'place-column', role: 'dialog', tabindex: '-1' }, me.list, me.foot = h('div', { class: 'place-card place-ask' }, me.asked, h('div', { class: 'place-line' }, me.field, me.to_el)));
   me.el = h('section', { class: 'place' }, me.behind, me.column);
   document.body.append(me.el);
   redraw();
-  // With nothing that waits and nobody at work he came to ask.
-  if (on === 'ask' || (!needs().length && !rowsNow().some((r) => r.working))) me.field.focus(); else me.column.focus();
+  // With nothing that waits and nobody at work he came to ask. cut0 that reads in new footage is no chat at work.
+  if (!me.foot.hidden && modeNow() !== 'needs' && (mode || !rowsNow().some((r) => r.working && !r.own))) me.field.focus(); else me.column.focus();
   if (!calmNow()) {
     me.behind.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
     me.column.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: MOVE.picture, easing: SPRING });
@@ -178,6 +196,7 @@ export function closePlace() {
   const was = P;
   P = null;
   clearTimeout(was.timer);
+  clearTimeout(was.goes);
   was.k?.stop();
   was.el?.remove();
   if (was.back?.isConnected) was.back.focus({ preventScroll: true });
@@ -196,11 +215,23 @@ function draw() {
   Object.assign(P.column.style, { top: `${top}px`, left: `${fr.right - wide}px`, width: `${wide}px`, maxHeight: `${fr.barTop + fr.keys - top}px` });
   P.el.classList.toggle('away', F.away);
   const rows = rowsNow();
-  fill(P.list, [F.away ? h('p', { class: 'place-away', text: AWAY(F.at ? agoOf(F.at) : 'now') }) : null, needsCard(rows), chatsCard(rows), doneCard(rows)]);
+  const mode = modeNow();
+  P.column.setAttribute('aria-label', HEADINGS[mode]);
+  fill(P.list, [F.away ? h('p', { class: 'place-away', text: AWAY(F.at ? agoOf(F.at) : 'now') }) : null,
+    ...(aboutHere()?.alone ? [] : mode === 'needs' ? [needsCard()] : mode === 'chats' ? [chatsCard(rows), doneCard(rows)] : [rows.some((r) => r.connected || works(r)) ? workingCard(rows) : chatsCard(rows)])]);
   P.list.classList.add('scroll-fade');
   fadeHead(P.list);
   drawField(rows);
   P.k.askSoon();
+}
+
+// Which of the three it holds: what he asked to see, else a question while one waits, else his chats while none hears him
+// or works, or one went quiet, else who works and the field.
+function modeNow() {
+  if (P.mode) return P.mode;
+  if (needs().some((t) => !P.passed.has(t.key))) return 'needs';
+  const rows = rowsNow();
+  return !rows.some((r) => r.connected || works(r)) || rows.some((r) => r.since_deaf) ? 'chats' : 'ask';
 }
 
 // The picture of a thing, its place kept while it is on its way; none where the film has none for it.
@@ -216,8 +247,8 @@ function picture(thing, at) {
 }
 const called = (m) => madeWords(m, calledIn(D.nameOf(m) ?? m.text, m.place));
 const step = (m, who = null) => h('button', { class: 'place-step', type: 'button', 'data-step': `${m.kind}:${m.id}`, onclick: leave(() => D.see(m)) },
-  m.kind === 'version' ? picture(m, `${who ? 'done' : 'chat'}:${m.id}`) : null, h('span', { class: 'place-what', text: `${who ? `${who}: ` : ''}${called(m)}` }), h('span', { class: 'place-when', text: agoOf(m.time) }));
-const rest = (key, text) => h('button', { class: 'place-more', type: 'button', 'data-more': key, text, onclick: () => { P.unfolded.add(key); draw(); } });
+  m.kind === 'version' ? picture(m, `${who ? 'done' : 'chat'}:${m.id}`) : null, h('span', { class: 'place-what', text: `${who ? `${who}: ` : ''}${called(m)}` }), h('span', { class: 'place-when', text: agoOf(m.time) }), icon('down'));
+const rest = (key, text) => h('div', { class: 'place-acts rest' }, h('button', { class: 'place-act place-more', type: 'button', 'data-more': key, text, onclick: () => { P.unfolded.add(key); draw(); } }));
 const card = (key, ...kids) => h('section', { class: 'place-card', 'data-card': key }, ...kids);
 const head = (text) => h('div', { class: 'place-head' }, h('h2', { text }));
 
@@ -228,12 +259,17 @@ function doneCard(rows) {
   const open = P.unfolded.has('done');
   const made = open ? rows.flatMap((r) => r.made.map((m) => ({ r, m }))).sort((a, b) => b.m.time.localeCompare(a.m.time)).slice(0, DONE) : [];
   return card('done', h('button', { class: 'place-fold', type: 'button', 'aria-expanded': String(open), onclick: () => { if (!P.unfolded.delete('done')) P.unfolded.add('done'); draw(); } },
-    h('h2', { text: HEADINGS.done }), h('span', { class: 'place-when', text: counts })),
+    h('h2', { text: HEADINGS.done }), h('span', { class: 'place-when', text: counts }), icon('down')),
   open ? h('div', { class: 'place-steps' }, ...made.map(({ r, m }) => step(m, r.name))) : null);
 }
 
 // ---------- his chats ----------
 
+// Those that work now, and nothing of the rest.
+function workingCard(rows) {
+  const at = rows.filter(works);
+  return at.length ? card('working', ...at.map(chatRow)) : null;
+}
 function chatsCard(rows) {
   if (!rows.length) return (ofHere() && F.chats) || !D.project() ? nobody() : null;
   const shown = P.unfolded.has('chats') || rows.length <= CHATS + 1 ? rows : rows.slice(0, CHATS);
@@ -261,19 +297,20 @@ const waitsOf = (r) => D.waiting().some((x) => F.work?.asked?.[recordOf(x)] === 
 function doingWords(r) {
   if (P.busy === r.key) return CHAT.connecting;
   if (P.said.has(r.key)) return P.said.get(r.key);
+  if (works(r)) return doingOf(r) ?? CHAT.working;
   if (!r.connected) return r.since_deaf ? CHAT.since(clock(r.since_deaf)) : CHAT.notConnected;
-  if (r.working) return doingOf(r) ?? CHAT.working;
   return waitsOf(r) ? CHAT.waits : r.made[0] ? called(r.made[0]) : r.doing?.text ?? CHAT.none;
 }
 function chatRow(r) {
   const open = P.row === r.key;
   // One he has just connected again says so, and no longer since when it was quiet.
-  const when = r.waits || P.said.has(r.key) ? '' : r.working && r.since ? forOf(r.since) : r.last ? agoOf(r.last) : '';
+  const when = r.waits || P.said.has(r.key) ? '' : works(r) && r.since ? forOf(r.since) : r.last ? agoOf(r.last) : '';
   // The part it works on is the one it made something in last.
   const pic = picture(r.made.find((m) => m.kind === 'version'), `row:${r.key}`);
-  return h('div', { class: `place-chat${open ? ' open' : ''}${r.connected ? '' : ' deaf'}${(r.working && !r.waits) || P.said.has(r.key) ? '' : ' rest'}`, 'data-chat': r.key },
+  const bar = works(r) && r.progress?.total > 0 ? h('span', { class: 'place-progress', 'aria-hidden': 'true' }, h('i', { class: 'place-progress-fill', style: { width: `${Math.max(0, Math.min(100, (r.progress.done / r.progress.total) * 100))}%` } })) : null;
+  return h('div', { class: `place-chat${open ? ' open' : ''}${r.connected ? '' : ' deaf'}${(works(r) && !r.waits) || P.said.has(r.key) ? '' : ' rest'}`, 'data-chat': r.key },
     h('button', { class: 'place-row', type: 'button', 'aria-expanded': String(open), onclick: () => { P.row = open ? null : r.key; draw(); if (!open) P?.list.querySelector('.place-chat.open')?.scrollIntoView({ block: 'nearest' }); } },
-      pic, h('span', { class: 'place-words-of' }, h('span', { class: 'place-name', text: r.name }), h('span', { class: 'place-doing', text: doingWords(r) })), r.connected ? h('span', { class: 'place-when', text: when }) : null),
+      pic, h('span', { class: 'place-words-of' }, h('span', { class: 'place-name', text: r.name }), h('span', { class: 'place-doing', text: doingWords(r) }), bar), r.connected ? h('span', { class: 'place-when', text: when }) : null, r.own ? null : icon('down')),
     r.connected ? null : act(r.since_deaf && !offersNow().length ? 'first' : '', P.busy === r.key ? CHAT.connecting : r.lane ? CHAT.reconnect : CHAT.connect, () => connectChat(r), { disabled: !!P.busy || F.away }),
     open && !r.own ? opened(r, pic) : null);
 }
@@ -287,9 +324,9 @@ function opened(r, pic) {
     h('div', { class: 'place-steps' }, ...made.map((m) => step(m)), made.length ? null : h('p', { class: 'place-quiet', text: CHAT.none }), more > 0 ? h('p', { class: 'place-quiet', text: CHAT.more(more) }) : null),
     h('div', { class: 'place-acts' },
       made.length ? act('', CHAT.show, leave(() => D.see(made[0]))) : null,
-      r.connected && (r.lane || r.run) ? act('', CHAT.ask, () => { Object.assign(P, { to: r.key, about: null }); draw(); P.field.focus(); }) : null,
-      run ? act('', P.busy === run ? CHAT.stopping : CHAT.stop, () => send(run, () => D.api.post('/api/owner/run/stop', { run }), r.key), { disabled: !!P.busy || F.away }) : null),
-    r.lane ? h('button', { class: 'place-more', type: 'button', 'data-act': CHAT.settings, text: CHAT.settings, onclick: leave(() => D.settings(r.lane)) }) : null);
+      r.connected && (r.lane || r.run) ? act('', CHAT.ask, () => { Object.assign(P, { to: r.key, mode: 'ask' }); draw(); P.field.focus(); }) : null,
+      run ? act('', P.busy === run ? CHAT.stopping : CHAT.stop, () => send(run, () => D.api.post('/api/owner/run/stop', { run }), r.key), { disabled: !!P.busy || F.away }) : null,
+      r.lane ? act('', CHAT.settings, leave(() => D.settings(r.lane))) : null));
 }
 // One act on its way: what it was refused with, or what it did, stands at `at` until the panel closes.
 async function send(busy, run, at, done = () => null) {
@@ -320,18 +357,20 @@ async function connectChat(r) {
 
 // The connections first, then the film's own; one he has just answered stays until he goes on.
 const needs = () => [...[...offersNow(), ...(P?.left.values() ?? [])].map((o) => ({ key: o.id, offer: o })), ...asks()];
-const asks = () => askRows(D.waiting(), (x) => (x.kind === 'rule' ? QUESTION.rule(D.words(x).question) : D.words(x).question));
+const asks = () => askRows(D.waiting(), (x) => D.words(x).question);
+// The one in hand: the one he came to, else the first he did not put off.
+const atHand = (things = needs()) => things.find((t) => t.key === P.open && !P.passed.has(t.key)) ?? things.find((t) => !P.passed.has(t.key) && !P.left.has(t.key)) ?? things.find((t) => !P.passed.has(t.key)) ?? null;
 function needsCard() {
   const things = needs();
   if (!things.length) return null;
-  const at = things.find((t) => t.key === P.open) ?? things[0];
-  const others = things.filter((t) => t !== at && !P.left.has(t.key));
-  const shown = P.unfolded.has('needs') || others.length <= WAITS + 1 ? others : others.slice(0, WAITS);
-  return card('needs', head(HEADINGS.needs), at.offer ? connection(at.offer) : question(at),
-    ...shown.map((t) => h('button', { class: 'place-row one', type: 'button', 'data-waits': t.key, onclick: () => { Object.assign(P, { open: t.key, whole: false }); if (P.about !== t.key) P.about = null; draw(); } }, h('span', { class: 'place-name', text: t.offer ? askOf(t.offer) : t.row }))),
-    shown.length < others.length ? rest('needs', QUESTION.older(others.length - shown.length)) : null);
+  const at = atHand(things);
+  if (!at) return null;
+  return card('needs', at.offer ? connection(at.offer) : question(at, things.length > 1 ? QUESTION.at(things.indexOf(at) + 1, things.length) : null));
 }
-const askOf = (o) => (o.state === 'gone' ? CONNECTION.gone : !o.items.some((x) => x.key === 'hear' || x.key === 'follow') ? CONNECTION.footageOnly(o.film) : o.made ? CONNECTION.question(o.film) : CONNECTION.newFilm(o.film));
+// Put off: the next one stands there, and after the last the field.
+function later(key) { P.passed.add(key); Object.assign(P, { open: null, whole: false }); draw(); }
+const connects = (o) => o.items.some((x) => x.key === 'hear' || x.key === 'follow');
+const askOf = (o) => (o.state === 'gone' ? CONNECTION.gone : connects(o) ? CONNECTION.question(o.program, o.film) : CONNECTION.footageOnly(o.film));
 // What he leaves out of one; a large place of pictures is left out from the start.
 function offOf(o) {
   const had = P.off.get(o.id);
@@ -341,44 +380,45 @@ function offOf(o) {
   return keys;
 }
 const takeOf = (o) => { const off = offOf(o); return o.items.map((x) => x.key).filter((k) => !off.has(k)); };
-// What it hears, its versions, and all the footage together; a large place that is left out from the start has
-// a line of its own, so that what the line says is read in is.
-function linesOf(o) {
-  const of = (k) => o.items.filter((x) => x.key === k || x.key.startsWith(`${k}:`));
-  const [hear, follow] = [of('hear'), of('follow')];
-  const many = (xs) => xs.reduce((s, x) => s + (x.n ?? 0), 0);
-  const out = [[hear, CONNECTION.hear], [follow, CONNECTION.follow(follow[0]?.n)],
-    ...[false, true].flatMap((stills) => [false, true].map((off) => { const xs = of('footage').filter((x) => !!x.stills === stills && !!x.off === off); return [xs, CONNECTION.footage(many(xs), stills)]; }))];
-  return out.filter(([x]) => x.length).map(([x, text]) => ({ keys: x.map((i) => i.key), text }));
+// What he can turn on and off: all the footage together, where a large place that is left out from the start has a
+// line of its own, and last the words said in it, which are off at first.
+const kindsOf = (x) => x.both ?? { [x.stills ? 'stills' : 'clips']: x.n ?? 0 };
+function choicesOf(o) {
+  const all = o.items.filter((x) => x.key.startsWith('footage:'));
+  const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
+  const footage = [false, true].flatMap((stills) => [false, true].map((off) => all.filter((x) => !!x.stills === stills && !!x.off === off))).filter((xs) => xs.length)
+    .map((xs) => ({ keys: xs.map((x) => x.key), name: CONNECTION.footage({ clips: sum(xs.map(kindsOf), 'clips'), stills: sum(xs.map(kindsOf), 'stills') }), how: CONNECTION.footageHow(sum(xs, 'busy')) }));
+  return [...footage, ...(o.items.some((x) => x.key === 'speech') ? [{ keys: ['speech'], name: CONNECTION.speech, how: CONNECTION.speechHow }] : [])];
 }
 function connection(o) {
   if (o.state === 'gone') return h('div', { class: 'place-open', 'data-waits': o.id }, h('p', { class: 'place-question', text: CONNECTION.gone }), sayThis(CONNECTION.sayAgain));
-  const who = h('p', { class: 'place-who', text: CONNECTION.who(o.program, o.folder, agoOf(o.time)) });
-  const asks = h('p', { class: 'place-question', text: askOf(o) });
+  const asks = [h('p', { class: 'place-question', text: askOf(o) }), h('p', { class: 'place-from', text: CONNECTION.from(o.folder, agoOf(o.time), connects(o) && !o.made) })];
   const said = P.said.get(o.id);
-  if (o.state !== 'waiting' && !o.again) return h('div', { class: 'place-open', 'data-waits': o.id }, who, asks, h('p', { class: 'place-answered', text: o.state === 'no' ? CONNECTION.declined : standsOf(o) }));
-  const lines = linesOf(o);
+  if (o.state !== 'waiting' && !o.again) return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks, h('p', { class: 'place-answered', text: o.state === 'no' ? CONNECTION.declined : standsOf(o) }));
   const off = offOf(o);
-  const out = (l) => l.keys.every((k) => off.has(k));
+  const isOff = (c) => c.keys.every((k) => off.has(k));
   const take = takeOf(o);
   const busy = P.busy === o.id;
-  const takes = o.items.reduce((s, x) => s + (off.has(x.key) ? 0 : x.busy ?? 0), 0);
-  const turn = (l) => { const on = out(l); for (const k of l.keys) if (on) off.delete(k); else off.add(k); draw(); };
-  return h('div', { class: 'place-open', 'data-waits': o.id }, who, asks,
-    h('ul', { class: 'place-lines' }, ...lines.map((l) => h('li', { class: out(l) ? 'out' : '', 'data-line': l.keys[0] }, h('span', { text: l.text }),
-      lines.length > 1 ? h('button', { class: 'place-leave', type: 'button', text: out(l) ? CONNECTION.putBack : CONNECTION.leaveOut, onclick: () => turn(l) }) : null))),
-    takes >= 60 ? h('p', { class: 'place-quiet place-takes', text: CONNECTION.takes(takes) }) : null,
+  const has = (key) => o.items.some((x) => x.key === key);
+  const does = CONNECTION.does(has('hear'), has('follow'));
+  const turn = (c) => { const on = isOff(c); for (const k of c.keys) if (on) off.delete(k); else off.add(k); draw(); };
+  const choices = choicesOf(o);
+  // One lone thing to say yes to is the question itself: there is nothing to turn off.
+  const one = choices.length === 1 && !does;
+  const words = (c) => h('span', { class: 'place-choice' }, h('span', { text: c.name }), h('span', { class: 'place-how', text: c.how }));
+  return h('div', { class: 'place-open', 'data-waits': o.id }, ...asks,
+    does ? h('p', { class: 'place-does', text: does }) : null,
+    choices.length ? h('ul', { class: 'place-choices' }, ...choices.map((c) => h('li', { 'data-line': c.keys[0] }, one ? words(c)
+      : h('button', { class: 'place-turn', type: 'button', role: 'switch', 'aria-checked': String(!isOff(c)), disabled: busy, onclick: () => turn(c) }, words(c), h('span', { class: 'switch-sign' }))))) : null,
+    // The settings of another program than Claude Code, by their files: the yes is for these.
+    ...o.items.filter((x) => x.writes && !off.has(x.key)).map((x) => h('p', { class: 'place-quiet place-takes', text: CONNECTION.writes(x.writes) })),
     said ? h('p', { class: 'place-fault', text: said }) : null,
-    h('div', { class: 'place-acts' }, act('first', busy ? CONNECTION.busy : lines.some((l) => /^(?:hear|follow)$/.test(l.keys[0])) ? CONNECTION.yes : CONNECTION.add, () => connect(o, take), { disabled: !!P.busy || !take.length || F.away }),
-      act('quiet', CONNECTION.notNow, () => connect(o, []), { disabled: !!P.busy || F.away })));
+    h('div', { class: 'place-acts ends' }, act('', CONNECTION.notNow, () => connect(o, []), { disabled: !!P.busy || F.away }),
+      act('first', busy ? CONNECTION.busy : connects(o) ? CONNECTION.yes : CONNECTION.add, () => connect(o, take), { disabled: !!P.busy || !take.length || F.away })));
 }
-// How a yes stands: what did not go, how far the footage is, or that it is done.
-function standsOf(o) {
-  const wrong = o.items.find((x) => x.done?.wrong);
-  if (wrong) return CONNECTION.failed(wrong.done.wrong);
-  const line = o.items.find((x) => x.key.startsWith('footage:') && !x.done?.off)?.done?.value;
-  return line ? CONNECTION.read(line) : CONNECTION.done;
-}
+// How a yes stands: what did not go, or that it is done. How far the footage is, the film says.
+const wrongIn = (o) => o.items.find((x) => x.done?.wrong)?.done.wrong ?? null;
+const standsOf = (o) => (wrongIn(o) ? CONNECTION.failed(wrongIn(o)) : CONNECTION.done);
 async function connect(o, take) {
   const me = P;
   me.open = o.id;
@@ -402,9 +442,18 @@ function stand(me, id) {
   if (!now) return;
   draw();
   clearTimeout(me.timer);
+  if (now.state === 'yes' && !wrongIn(now)) me.goes ??= setTimeout(() => goOn(me, id), GOES_MS);
   if (now.state === 'yes' && now.items.some((x) => x.key.startsWith('footage:'))) {
     me.timer = setTimeout(async () => { const r = await D.api.read(`/api/board/setup?${new URLSearchParams({ id })}`).catch(() => null); if (r?.state === 'yes') me.left.set(id, r); stand(me, id); }, READ_IN_MS);
   }
+}
+
+// Connected, there is nothing left to press: the next thing that waits stands there, or the film does.
+function goOn(me, id) {
+  me.goes = null;
+  if (P !== me || me.field.value || wrongIn(me.left.get(id) ?? { items: [] })) return;
+  me.left.delete(id);
+  if (needs().some((t) => !me.passed.has(t.key))) later(id); else closePlace();
 }
 
 // What he answered stands over the field as what he asks does, with who has it: the chat, or that it waits for it.
@@ -418,11 +467,10 @@ async function answerAll(t, of) {
   for (const [x, w] of [t.x, ...t.also].map((y) => [y, D.words(y)])) { const a = of(w, x); if (a) line = (await D.answer(x, w.question, a)) ?? line; }
   return line;
 }
-function question(t) {
+function question(t, at) {
   const { x } = t;
   const w = D.words(x);
   const answers = answersOf(w).filter((a) => a.send);
-  const told = answers.some((a) => a.note);
   const said = P.said.get(x.key);
   const press = async (a) => {
     const me = P;
@@ -435,16 +483,15 @@ function question(t) {
     draw();
   };
   return h('div', { class: 'place-open', 'data-waits': x.key },
-    h('div', { class: 'place-about' }, picture(x, `waits:${x.key}`), h('div', {}, h('p', { class: 'place-who', text: w.who }), h('p', { class: 'place-question', text: w.question }))),
+    h('div', { class: 'place-about' }, picture(x, `waits:${x.key}`), h('div', {}, h('p', { class: 'place-question', text: w.question }), h('p', { class: 'place-who' }, h('span', { text: w.who }), at ? h('span', { class: 'place-at', text: at }) : null))),
     w.said ? h('p', { class: 'place-his', text: w.said }) : null,
     w.lines.length ? h('ul', { class: 'place-lines' }, ...w.lines.map((t) => h('li', { text: t }))) : null,
     ...(w.notes ?? []).map((t) => h('p', { class: 'place-quiet', text: t })),
-    w.more ? h('button', { class: `place-context${P.whole ? ' whole' : ''}`, type: 'button', 'aria-expanded': String(P.whole), text: w.more, onclick: () => { P.whole = !P.whole; draw(); } }) : null,
+    w.more ? opensLonger(h('button', { class: `place-context${P.whole ? ' whole' : ''}`, type: 'button', 'aria-expanded': String(P.whole), text: w.more, onclick: () => { P.whole = !P.whole; draw(); } }), 'whole') : null,
     said ? h('p', { class: 'place-fault', text: said }) : null,
-    h('div', { class: `place-acts${told ? ' told' : ''}` },
-      ...answers.map((a) => h('button', { class: `place-act${a.on ? ' on' : ''}`, type: 'button', 'data-act': a.label, disabled: P.busy === x.key || F.away, onclick: () => press(a) }, h('span', { text: a.label }), a.note ? h('span', { class: 'place-note', text: a.note }) : null)),
-      w.words ? act('quiet', QUESTION.inWords, () => { P.about = x.key; draw(); P.field.focus(); }) : null,
-      act('quiet', QUESTION.show, leave(() => D.see({ key: x.key })))));
+    // Every answer is a button as wide as the card, one under the other. What only moves on stands apart, at the card's foot.
+    answers.length ? h('div', { class: 'place-acts told' }, ...answers.map((a) => h('button', { class: `place-act${a.on ? ' on' : ''}`, type: 'button', 'data-act': a.label, disabled: P.busy === x.key || F.away, onclick: () => press(a) }, h('span', { text: a.label }), a.note ? h('span', { class: 'place-note', text: a.note }) : null))) : null,
+    h('div', { class: 'place-acts ends' }, act('', QUESTION.show, leave(() => D.see({ key: x.key }))), act('', QUESTION.later, () => later(x.key))));
 }
 
 // ---------- the field ----------
@@ -465,28 +512,45 @@ function receiver(rows = rowsNow()) {
 const toWords = (r) => (r.own ? FIELD.own : r.name ? FIELD.to(r.name) : FIELD.next);
 // Who gets it, and the model beside it, which stays whole when the name is long.
 const toKids = (r) => [h('span', { class: 'place-to-name', text: toWords(r) }), r.model ? h('span', { class: 'place-to-model', text: r.model }) : null];
+// The question his typing answers: the one in hand, where it takes his own words.
+function answering() {
+  if (modeNow() !== 'needs') return null;
+  const t = atHand();
+  return t?.x && D.words(t.x).words ? t : null;
+}
+const answered = () => answering()?.x ?? null;
 const ownName = () => FIELD.own.replace(/^to /, '');
 const calledLane = (rows, lane) => rows.find((r) => r.lane === lane || r.keys?.includes(lane))?.name ?? nameOfLane(lane);
 function drawField(rows) {
-  const x = P.about ? D.waiting().find((y) => y.key === P.about) : null;
-  if (P.about && !x) P.about = null;
+  const mode = modeNow();
+  const x = answered();
+  // It is there where it can be typed in: under a question that takes his own words, and to ask; among his chats only
+  // while there is none.
+  P.foot.hidden = mode === 'needs' ? !x : mode === 'chats' ? rows.length > 0 : D.typesHere();
   const to = receiver(rows);
   const all = receivers(rows);
-  const about = x ? null : D.about();
-  P.field.placeholder = x ? FIELD.answer : about ? FIELD.askOf(about.name) : FIELD.ask;
+  const about = x ? null : aboutHere();
+  P.field.placeholder = x ? FIELD.answer : about ? about.field ?? FIELD.askOf(about.name) : FIELD.ask;
   P.field.disabled = F.away;
   const many = !x && all.some((r) => r.key !== to.key);
-  fill(P.to_el, [many ? h('button', { class: 'place-who-gets', type: 'button', 'aria-expanded': String(P.chooses), onclick: () => { P.chooses = !P.chooses; draw(); } }, ...toKids(to))
-    : h('span', { class: 'place-who-gets' }, ...toKids(x ? { name: x.who ?? CHAT.notConnected } : to))]);
+  fill(P.to_el, [many ? h('button', { class: 'place-who-gets', type: 'button', 'aria-expanded': String(P.chooses), onclick: () => { P.chooses = !P.chooses; draw(); } }, ...toKids(to), icon('down'))
+    : about?.alone && to.name ? null : h('span', { class: 'place-who-gets' }, ...toKids(x ? { name: x.who ?? CHAT.notConnected } : to))]);
   if (!many) P.chooses = false;
-  const last = P.refused ? null : lastAsked(rows);
+  const last = P.refused || x || about?.alone ? null : lastAsked(rows);
+  const offered = !P.chooses && !(P.refused && P.field.value) && offer();
   const gets = P.chooses ? h('div', { class: 'place-gets' }, ...all.map((r) => h('button', { class: `place-get${r.key === to.key ? ' on' : ''}`, type: 'button', 'aria-pressed': String(r.key === to.key), 'data-to': r.key, onclick: () => { Object.assign(P, { to: r.key, chooses: false }); draw(); P.field.focus(); } },
     h('span', { class: 'place-what', text: r.own ? ownName() : r.name }), r.model ? h('span', { class: 'place-when', text: r.model }) : null))) : null;
-  fill(P.asked, [gets, P.refused ? h('p', { class: 'place-fault', text: P.refused }) : null,
-    last && !P.chooses ? h('p', { class: 'place-mine', text: last.text }) : null,
+  fill(P.asked, [gets, about?.alone && !P.chooses ? h('p', { class: 'place-of', text: about.name }) : null, about?.at && !P.chooses ? h('p', { class: 'place-who', text: about.at }) : null, P.refused ? h('p', { class: 'place-fault', text: P.refused }) : null,
+    last && !P.chooses ? h('p', { class: 'place-mine', text: last.text.replace(/\s*cut0:\/\/\S+$/, '') }) : null,
     last && !P.chooses ? h('p', { class: last.answer ? 'place-reply' : 'place-quiet', text: last.answer ?? (last.heard ? QUESTION.sent(last.to) : last.ended ? FIELD.ended : FIELD.waits(last.to)) }) : null,
-    last?.answer && !P.chooses ? h('p', { class: 'place-who', text: [last.by, last.when ? agoOf(last.when) : null].filter(Boolean).join(', ') }) : null]);
+    last?.answer && !P.chooses ? h('p', { class: 'place-who', text: [last.by && upper(whom(last.by)), last.when ? agoOf(last.when) : null].filter(Boolean).join(', ') }) : null,
+    offered ? h('div', { class: 'place-acts' }, act('first', offered, () => sendAsk(offered), { disabled: F.away })) : null]);
 }
+// What the field is about. A moment found in Footage is that only where he asked to ask about it: the panel is then its
+// card alone, and the one he opens at the button is of all his chats, as on every page.
+function aboutHere() { const about = D.about(); return about?.alone && P.mode !== 'ask' ? null : about; }
+// The question that goes at one press, while nothing was asked of what is in hand.
+const offer = () => (answered() || P.sent ? null : aboutHere()?.asks) ?? null;
 // What he asked last and what came back: the one on its way until the reads have it, else the newest of today.
 function lastAsked(rows) {
   const list = D.asked();
@@ -496,20 +560,26 @@ function lastAsked(rows) {
   return { ...a, to: a.own ? ownName() : a.lane ? calledLane(rows, a.lane) : null, by: a.own ? ownName() : a.by ? calledLane(rows, a.by) : null };
 }
 async function typed(ev) {
-  ev.stopPropagation();
-  if (ev.key === 'Escape') { ev.preventDefault(); if (P.about || P.chooses) { Object.assign(P, { about: null, chooses: false }); draw(); } else closePlace(); return; }
-  const text = P.field.value.trim();
-  if (ev.key !== 'Enter' || ev.isComposing || !text) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); if (P.chooses) { P.chooses = false; draw(); } else closePlace(); return; }
+  if (ev.key !== 'Enter' || ev.isComposing) return;
+  const text = P.field.value.trim() || offer();
+  if (!text) return;
   ev.preventDefault();
+  await sendAsk(text);
+}
+async function sendAsk(text) {
   const me = P;
-  const x = me.about ? asks().find((t) => t.key === me.about) : null;
+  const x = answering();
   const to = receiver();
+  const about = x ? null : aboutHere();
   me.field.value = '';
-  Object.assign(me, { refused: null, about: null });
-  if (!x) me.sent = { text, at: Date.now(), time: new Date().toISOString(), to: to.own ? ownName() : to.name };
+  me.refused = null;
+  const told = about?.tell?.(text) ?? text;
+  if (!x) me.sent = { text: told, at: Date.now(), time: new Date().toISOString(), to: to.own ? ownName() : to.name };
   draw();
-  const line = x ? await answerAll(x, (w) => ({ send: w.write(text), done: text })) : await D.ask(text, to);
-  if (!line) { if (x) { tell(me, x.x, text); draw(); } return; }
+  const line = x ? await answerAll(x, (w) => ({ send: w.write(text), done: text })) : await D.ask(told, to);
+  // What came of one of a moment stands under its clip.
+  if (!line) { if (x) { tell(me, x.x, text); draw(); } else if (about?.alone && P === me) closePlace(); return; }
   // What was refused is back in the field, to send again once that is put right.
   Object.assign(me, { refused: line, sent: null });
   if (!me.field.value) me.field.value = text;
@@ -525,8 +595,10 @@ function onKey(ev) {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const a = ev.key.toLowerCase() === 'a' && !typing(ev.target);
   const take = () => { ev.preventDefault(); ev.stopImmediatePropagation(); };
-  if (!P) { if (a && isThere()) { take(); openPlace(); } return; }
-  if (ev.target === P.field) return;
+  if (!P) { if (a && isThere()) { take(); openPlace(D.about()?.alone ? 'ask' : null); } return; }
+  // Every page over the film hears the window's keys too, after this: what is typed here is not for it.
+  ev.stopImmediatePropagation();
+  if (ev.target === P.field) { typed(ev); return; }
   if (ev.key === 'Escape' || a) { take(); closePlace(); return; }
   if (ev.key === '/') { take(); P.field?.focus(); return; }
   if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
@@ -534,8 +606,5 @@ function onKey(ev) {
     const all = [...(P.column?.querySelectorAll('button:not(:disabled), input:not(:disabled)') ?? [])];
     const at = all.indexOf(document.activeElement);
     all[Math.min(all.length - 1, Math.max(0, at + (ev.key === 'ArrowDown' ? 1 : -1)))]?.focus();
-    return;
   }
-  if (!['Tab', 'Enter', ' ', 'Shift'].includes(ev.key)) ev.stopImmediatePropagation();
-  else if (P.el?.contains(ev.target)) ev.stopPropagation();
 }

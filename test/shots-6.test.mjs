@@ -23,12 +23,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, serveShots, shotsRead, madeFolderStory, madeFolderShots, madeChangesStory, madeChangesShots, madePointsStory, madePointsShots, FOLDER_ID, FOLDER_PART, CAIRN, HIDDEN, PIER, MOVIE_LONG } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -144,7 +144,7 @@ test('the part\'s name is said once: a version is written by its own name after 
 });
 
 test('a shot with no time is still shown: after the timed ones, in the file\'s order, a tile like any other with the pale words "No time"', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots6-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots6-clip'));
   const shots = madePointsShots();
   const cairn = shotsRead('ridge-cairn', shots['version=ridge-cairn']);
   const notes = shotsRead('ridge-notes', shots['version=ridge-notes']);
@@ -325,7 +325,7 @@ test('one wording for a value kept back until he picks: "Hidden until picked", p
 });
 
 test('where the movie starts: the shot on screen is found from what the engine gives for a followed version; the guess only without it', { skip, timeout: 600000 }, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots6-long-'));
+  const dir = tmpDir('shots6-long');
   const long = path.join(dir, 'long.mp4');
   execFileSync('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', long]);
   const story = madePointsStory();

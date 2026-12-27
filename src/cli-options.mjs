@@ -34,7 +34,7 @@ export const COMMANDS = {
   restore: takes({ values: 'data keys backups', flags: 'replace', count: 1 }),
   token: takes({ sub: { mint: asks({ values: MINT }), revoke: asks({ values: 'lane' }) } }),
   // Turning cut0 on in a folder with one yes of the person's, and a tool of cut0's as the chat there.
-  use: asks({ values: 'project title', lists: 'footage', flags: 'wait again', count: 1 }),
+  use: asks({ values: 'project title for', lists: 'footage', flags: 'wait again show', count: 1 }),
   call: takes({ values: 'lane keys data file', flags: 'about', count: 2 }),
   mcp: takes({ values: 'lane keys' }),
   connect: asks({ values: MINT }),
@@ -48,23 +48,44 @@ export const COMMANDS = {
   md: takes({ values: 'project out api port token data keys' }),
   propose: asks({ values: 'project file' }),
   post: asks({ values: 'file' }),
-  withdraw: asks({ values: 'project why', count: Infinity }),
+  withdraw: asks({ values: 'project', lists: 'why', count: Infinity }),
   inbox: asks({ values: 'after lane session helper' }),
   check: asks({ values: 'lane session helper at', count: Infinity }),
   // What Claude Code runs for a connected chat, and the owner putting it in a project's settings.
-  hook: takes({ values: 'keys data', flags: 'wait again', count: 1 }),
-  hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes tools', count: 1 }), remove: takes({ values: 'keys data folder', count: 1 }) } }),
+  hook: takes({ values: 'keys data as', flags: 'wait again', count: 1 }),
+  hooks: takes({ sub: { show: takes({ values: 'keys data', count: 1 }), add: takes({ values: 'keys data folder', flags: 'yes tools', count: 1 }), remove: takes({ values: 'keys data folder', flags: 'yes', count: 1 }) } }),
   checkpoint: asks({ values: 'done next cursor' }),
   // What follows its own options is another program's command (commandOf).
   run: takes({ values: 'keys data' }),
   resume: asks(),
   export: asks({ values: 'project name ranges rate' }),
   relay: asks({ values: 'post text option chat-time' }),
+  kit: takes({
+    sub: {
+      begin: takes({ values: 'asked day data keys project', flags: 'json wait', count: 1 }),
+      init: takes({ values: 'title project fps parts parts-dir width height loud data keys', flags: 'force json', count: 1 }),
+      columns: takes({ count: 0 }),
+      clips: takes({ values: 'data keys project', flags: 'json', count: 1 }),
+      footage: takes({ values: 'sheets day happening limit data keys project', flags: 'json', count: 1 }),
+      look: takes({ values: 'write shares from to pages happening data keys project', flags: 'json', count: 1 }),
+      song: takes({ values: 'song length within big-at big ends start data keys project', lists: 'keep without use', flags: 'json', count: 1 }),
+      stories: takes({ values: 'data keys project', flags: 'json', count: 2 }),
+      lay: takes({ values: 'name told replies set-ups data keys project', lists: 'say why happens', flags: 'story make instead no-clock json', count: 2 }),
+      voices: takes({ values: 'data keys project since', flags: 'json', count: 1 }),
+      preview: takes({ values: 'name declared told replies set-ups data keys project', lists: 'why happens', flags: 'sent no-clock force json', count: 1 }),
+      send: takes({ values: 'name declared told replies set-ups data keys project', lists: 'why happens', flags: 'instead no-clock force json', count: 1 }),
+      try: takes({ values: 'part name asked from list data keys project', lists: 'why', flags: 'force json', count: 1 }),
+      next: takes({ values: 'from name told data keys project', lists: 'use', flags: 'no-clock json', count: 1 }),
+      export: takes({ values: 'name res color codec preview to data keys project', flags: 'no-verify force json', count: 1 }),
+      inspect: takes({ values: 'prev cur declared data keys project', flags: 'json', count: 1 }),
+      helpers: takes({ values: 'in out much strength smoothing zoom compare start end width height cols rows sheet data keys project asset', flags: 'loudnorm json', count: Infinity }),
+    },
+  }),
   help: takes({ count: Infinity }),
 };
 const all = Object.values(COMMANDS).flatMap((c) => (c.sub ? Object.values(c.sub) : [c]));
 const LISTS = [...new Set(all.flatMap((c) => c.lists))];
-const FLAGS = new Set(all.flatMap((c) => c.flags));
+const FLAGS = new Set([...all.flatMap((c) => c.flags), 'help']);
 export const optionsOf = (c) => [...c.values, ...c.lists, ...c.flags, ...c.maybe];
 
 // The command line as { _: [words], <option>: value }, with true for one given bare or with nothing in
@@ -76,7 +97,7 @@ export function parse(argv) {
   const after = new Map();
   Object.defineProperty(out, AFTER, { value: after });
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    const a = argv[i] === '-h' ? '--help' : argv[i];
     if (!a.startsWith('--')) { out._.push(a); continue; }
     const eq = a.indexOf('=');
     const key = a.slice(2, eq < 0 ? undefined : eq);
@@ -97,8 +118,10 @@ export function parse(argv) {
 // `cut0 run` is followed by the command of another program, whose options are not cut0's: the words of
 // cut0, to be parsed, and that command; null for every other.
 export function commandOf(argv) {
-  if (argv[0] !== 'run') return { own: argv, command: null };
-  let i = 1;
+  // Which cut0 is meant may stand before the command: `cut0 --keys <folder> run ffmpeg ...`.
+  let i = 0;
+  while (argv[i] === '--keys' || argv[i] === '--data') i += 2;
+  if (argv[i++] !== 'run') return { own: argv, command: null };
   while (i < argv.length && argv[i].startsWith('-') && argv[i] !== '--') i += COMMANDS.run.values.includes(argv[i].slice(2)) ? 2 : 1;
   return { own: argv.slice(0, i), command: argv.slice(argv[i] === '--' ? i + 1 : i) };
 }

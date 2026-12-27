@@ -152,8 +152,8 @@ test('nothing sure is left: the question stands without footage, and the page sa
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^No footage is asked about: .* Left out as made by an edit: .*scene.* If you know the folder it is in: .* use --footage '<that folder>'/m);
   const v = await view(idIn(r.out));
-  assert.deepEqual(v.items.map((x) => x.key), ['hear', 'follow']);
-  assert.equal(v.line, 'No footage is read in with this. To add some, tell your agent which folder it is in, or choose it in Settings, Footage.');
+  assert.deepEqual(v.items.map((x) => x.key), ['hear', 'follow', 'speech']);
+  assert.equal(v.line, 'No footage is read in with this. To add some, tell your agent which folder it is in, or choose it in Settings, Folders.');
 });
 
 test('a film that has footage: only what the chat names or a version uses is asked for, and nothing again after the yes', async () => {
@@ -201,7 +201,7 @@ test('what is left out of a place is said on the page, and the yes leaves it out
   for (const n of many(6, (i) => i)) png(path.join(dir, 'k7', `${n}.png`));
   copy(shot, path.join(dir, 'Day 2', 'k7', 'pier.mov'));
   const v = await view(idIn((await use(dir)).out));
-  const item = v.items.at(-1);
+  const item = v.items.find((x) => x.key === 'footage:0');
   assert.deepEqual([item.value.split(',')[0], item.facts.find(([k]) => k === 'Left out')], ['2 clips', ['Left out', 'frame_#.png, exports, k7']]);
   await press(v.id, ['footage:0']);
   const job = await waitFor(() => { const j = d.store.jobFor('scan', dir, 'tide'); return j?.status === 'done' && j; }, { timeoutMs: 30000 });
@@ -225,6 +225,15 @@ test('mostly pictures: the page says so, a large one has no tick at first, and o
   assert.equal(v.items.some((x) => 'busy' in x || x.facts.some(([k]) => k === 'Takes')), false, 'nothing is said of a time nobody knows');
 });
 
+test('a folder of photos with clips in it is asked for by both numbers', async () => {
+  const dir = path.join(root, 'A phone');
+  for (const n of many(9, (i) => i)) jpg(path.join(dir, 'DCIM', `IMG_${n}.JPG`), { camera: 'Camera Co' });
+  for (const n of many(3, (i) => i)) copy(shot, path.join(dir, 'DCIM', `MVI_${n}.MOV`));
+  const v = await view(idIn((await use(dir)).out));
+  const item = v.items.find((x) => x.key === 'footage:0');
+  assert.deepEqual([item.n, item.stills, item.both], [9, true, { clips: 3, stills: 9 }]);
+});
+
 test('how long cut0 will be busy with it, from what this Mac took before', { skip: noPage }, async () => {
   // Ten clips of a minute and ten pictures, as if read in: two steps side by side of 30 s for a clip, 6 s for a picture.
   const asset = d.store.db.prepare("INSERT INTO assets (id, event, time, type, data, media) VALUES (?, 0, '', ?, ?, '{}')");
@@ -242,7 +251,9 @@ test('how long cut0 will be busy with it, from what this Mac took before', { ski
   const v = await view(idIn(r.out));
   const of = (name) => v.items.find((x) => x.name.endsWith(` ${name}`));
   // 1200 pictures of 6 s each are two hours; a clip of 4 s half of that.
-  assert.deepEqual([Math.round(of('Boxes').busy / 60), of('Boxes').off, of('Reel').busy], [120, true, 2]);
+  // What cut0 itself finishes meanwhile counts too, so within a few minutes on a busy Mac.
+  assert.ok(Math.abs(of('Boxes').busy / 60 - 120) <= 4, `${of('Boxes').busy / 60} minutes`);
+  assert.deepEqual([of('Boxes').off, of('Reel').busy], [true, 2]);
   assert.deepEqual(of('Boxes').facts.at(-1), ['Takes', 'about 2 h, as this Mac took for other footage']);
   const chrome = await launchChrome();
   try {
@@ -255,17 +266,14 @@ test('how long cut0 will be busy with it, from what this Mac took before', { ski
     await until('return /Sign in with a link/.test(document.body.textContent)');
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((x) => x.status)`);
     // In the panel: all the clips in one line, all the pictures in another, which is left out from the start.
-    const lines = 'return [...document.querySelectorAll(".place-lines li")].map((x) => [x.querySelector("span").textContent, x.className])';
-    const takes = 'return document.querySelector(".place-takes")?.textContent ?? null';
+    const lines = 'return [...document.querySelectorAll(".place-choices > li:not([data-line=speech])")].map((e) => [e.querySelector(".place-choice > span").textContent, e.querySelector(".place-how").textContent, e.querySelector("[role=switch]").getAttribute("aria-checked")])';
     const waits = (id) => until(`return document.querySelector(".place .place-open")?.dataset.waits === "${id}"`);
     const at = (u) => /s\d+$/.exec(new URL(u).hash)[0];
     await waits(at(url));
-    assert.deepEqual((await ev(lines)).at(-1), ['1,200 new pictures are read in, on this Mac only.', 'out']);
-    assert.equal(await ev(takes), 'It takes about 4 min.');
+    assert.deepEqual((await ev(lines)).at(-1), ['1,200 new photos', 'Read on this Mac only, in about 2 h', 'false']);
     await pic('a large place of pictures');
-    await ev('document.querySelector(".place-lines li:last-child .place-leave").click()');
-    assert.equal((await ev(lines)).at(-1)[1], '');
-    assert.equal(await ev(takes), 'It takes about 2 h.');
+    await ev('document.querySelector(".place-choices > li:not([data-line=speech]) [aria-checked=false]").click()');
+    assert.equal((await ev(lines)).at(-1)[2], 'true');
     await pic('put back');
     // The one with nothing sure in it: no line about footage, and the agent says how to add some.
     const bare = path.join(root, 'Nothing sure');
@@ -273,8 +281,8 @@ test('how long cut0 will be busy with it, from what this Mac took before', { ski
     const other = /http\S+/.exec((await use(bare)).out)[0];
     await ev(`location.hash = ${JSON.stringify(new URL(other).hash)}`);
     await waits(at(other));
-    assert.equal(await ev('return document.querySelector(".place .place-question").textContent'), 'Start Nothing sure with this chat?');
-    assert.ok((await ev(lines)).every(([x]) => !/read in/.test(x)));
+    assert.equal(await ev('return document.querySelector(".place .place-question").textContent'), 'Connect Claude Code to Nothing sure?');
+    assert.deepEqual(await ev(lines), []);
     await pic('no footage');
   } finally { await chrome.close(); }
 });

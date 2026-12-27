@@ -16,7 +16,7 @@ let f;
 let c;
 const origin = () => `http://localhost:${f.d.port}`;
 const propose = (token, body) => f.ask(token, 'propose', { project: P, ...body });
-const branch = (label, part, more = {}) => ({ label, scene: f.S[part], rationale: 'made up', ranges: [{ asset: CLIPS.boat, in: 0, out: 2 }], ...more });
+const branch = (label, part, more = {}) => ({ label, scene: f.S[part], rationale: `made up to hold ${label} longer`, ranges: [{ asset: CLIPS.boat, in: 0, out: 2 }], ...more });
 const question = (choice, scene) => ({ choice, question: `${choice}?`, scene, options: [{ id: 'a', label: 'One' }, { id: 'b', label: 'Other' }] });
 before(async () => {
   f = await madeFilm('hand-over', { parts: ['Opening', 'Market', 'Evening'], loopTiming: { stepMs: 300 } });
@@ -40,7 +40,7 @@ test('three openings: one line with one address as the turn ends, once, and no w
   }
   const [a, b, d] = [1, 2, 3].map((n) => f.branch(`opening-v${n}`));
   const told = await cc.stop();
-  assert.match(told, /(?:New for the person to look at\. Say only this line to them now|Then end your answer to the person with this line, and say before it what you left as it is), in the language you speak with them, the address as it stands:\nThree/);
+  assert.match(told, /(?:New for the person to look at\. Say only this line to them now|Then end your answer to the person with this line, and say before it what you left as it is), in their language, the address as it stands:\nThree/);
   assert.equal(line(told), `Three versions of Opening are ready to compare: ${origin()}/#/see/${a}-${b}-${d}`);
   assert.ok(!told.includes(f.root), 'no path in it');
   nothing(await cc.stop(), 'once');
@@ -92,7 +92,7 @@ test('what is wrong comes first, and the line is for after it; a line it gave it
   await cc.wrote(f.write('evening-v1', f.cut(['boat', 0, 4])));
   const told = await cc.stop();
   assert.match(told, /no preview movie beside its file/);
-  assert.match(told, /\nThen end your answer to the person with this line, and say before it what you left as it is, in the language you speak with them, the address as it stands:\nA new version of Evening is ready to look at: \S+$/);
+  assert.match(told, /\nThen end your answer to the person with this line, and say before it what you left as it is, in their language, the address as it stands:\nA new version of Evening is ready to look at: \S+$/);
 
   const said = (await propose(c.token, { branches: [branch('E2', 'Evening')] })).records.branches[0];
   const rest = (await propose(c.token, { branches: [branch('E3', 'Evening')] })).records.branches[0];
@@ -120,7 +120,7 @@ test('a chat with no hooks has the line in the answer of propose, all of its tur
   const one = await propose(free.token, { branches: [branch('O7', 'Opening')] });
   const url = (...ids) => `${origin()}/#/see/${ids.join('-')}`;
   assert.deepEqual(one.for_person, { line: `A new version of Opening is ready to look at: ${url(one.records.branches[0])}`, url: url(one.records.branches[0]), say: one.for_person.say });
-  assert.match(one.for_person.say, /^As you end your turn, give the person this line/);
+  assert.match(one.for_person.say, /^End your turn with this line to the person/);
   const two = await propose(free.token, { branches: [branch('O8', 'Opening')] });
   assert.equal(two.for_person.line, `Two versions of Opening are ready to compare: ${url(one.records.branches[0], two.records.branches[0])}`, 'the turn so far, so that there is one address');
   assert.equal((await propose(free.token, { branches: [branch('O9', 'Opening', { state: 'building' })] })).for_person, undefined, 'nothing new to see');

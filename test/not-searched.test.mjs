@@ -8,6 +8,7 @@ import { makePrivateFilm } from './private-made.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { notSearched } from '../src/not-searched.mjs';
+import { SPEECH_AT } from '../src/speech-switch.mjs';
 
 let d, keys;
 const key = (lane, project = null, classes = ['D', 'P']) => d.store.mintToken(DAEMON, { lane, scopes: ['read'], classes, budget: { calls_per_minute: 100000, ...(project ? { project } : {}) } }).token;
@@ -16,13 +17,14 @@ const share = async (name, value) => { const r = await ownerPost(d, 'setting', {
 before(async () => {
   const dir = tempDir('not-searched');
   d = await startTestDaemon('not-searched', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), claudeProjects: path.join(dir, 'none') });
-  await makePrivateFilm(d, dir);
+  await makePrivateFilm(d, dir, { softly: SAID });
+  assert.deepEqual([SAID, UNSAID].flatMap((text) => d.store.search({ text })), [], 'neither word is in an open record, as in one that says what a technique is');
   keys = { 'no film': key('stranger'), 'this film': key('inside', 'film'), 'another film': key('outside', 'other'), 'work in another film': key('guest'), 'no class P': key('capped', null, ['D']) };
 });
 after(() => d?.stop());
 
-// Every private text of the made-up film holds the word "softly". No text holds "zeppelin".
-const SAID = 'softly', UNSAID = 'zeppelin';
+// Every private text of the made-up film holds the first word. No text holds the other.
+const SAID = 'murmured', UNSAID = 'zeppelin';
 const ASKS = {
   'find in the film': (w) => ['find', { text: w, project: 'film' }],
   'find on a clip': (w, a) => ['find', { text: w, project: 'film', asset: a }],
@@ -52,11 +54,11 @@ const line = async (who, ask) => (await answer(who, ask, SAID)).line ?? '';
 test('a search that covers what the owner has not shared says so, whatever word it looks for', async () => {
   for (const who of Object.keys(keys)) await alike(who);
 
-  const speech = 'What people say is not searched: the owner has not shared it for this film.';
+  const speech = `What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`;
   for (const ask of ['speech?q', 'footage?speech_q']) assert.equal(await line('this film', ask), speech, ask);
-  assert.equal(await line('this film', 'find in the film'), "What people say, the owner's private words and private records are not searched: the owner has not shared them for this film.");
+  assert.equal(await line('this film', 'find in the film'), `What people say, the owner's private words and private records are not searched: the owner has not shared them for this film. ${SPEECH_AT}`);
   assert.equal(await line('this film', "find the owner's words"), "The owner's private words are not searched: the owner has not shared them for this film.");
-  assert.match(await line('this film', 'facts?q'), /^0 range facts in film\. What people say and private records are not searched: the owner has not shared them for this film\.$/);
+  assert.match(await line('this film', 'facts?q'), /^0 range facts in film\. What people say and private records are not searched: the owner has not shared them for this film\. The owner can share what people say in cut0: Settings, Permissions, "Read what people say"\.$/);
 
   // Where sharing would change nothing, it says what would.
   assert.equal(await line('no class P', 'speech?q'), 'What people say is not searched: this key may not read it.');
@@ -83,11 +85,11 @@ test('once what people say is shared it is searched, and the line names only wha
   // Private records alone: a search does not tell which lines were said.
   await share('share.speech', false);
   await alike('this film', ['find what is said', 'speech?q', 'footage?speech_q']);
-  assert.equal(await line('this film', 'find what is said'), 'What people say is not searched: the owner has not shared it for this film.');
+  assert.equal(await line('this film', 'find what is said'), `What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`);
 });
 
-test('the line is one sentence, and none when nothing is left out', () => {
+test('the line says what is left out and where it can be shared, and there is none when nothing is', () => {
   assert.equal(notSearched([]), null);
-  assert.equal(notSearched(['speech']), 'What people say is not searched: the owner has not shared it for this film.');
-  assert.equal(notSearched(['records', 'speech']), 'What people say and private records are not searched: the owner has not shared them for this film.');
+  assert.equal(notSearched(['speech']), `What people say is not searched: the owner has not shared it for this film. ${SPEECH_AT}`);
+  assert.equal(notSearched(['records', 'speech']), `What people say and private records are not searched: the owner has not shared them for this film. ${SPEECH_AT}`);
 });

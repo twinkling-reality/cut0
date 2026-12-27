@@ -797,7 +797,6 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       const row = recordRow(id, LEVEL_TYPES[type]);
       return row ? recordOut(row) : null;
     },
-    precedentLevel: (id) => precedentLevelOf(db, id),
     // Open check proposals for a work, oldest first.
     checkProposals: (project) => records('check_proposal', "AND project = ? AND status = 'open'", project),
     overridesIn, conflictsOf, checksFor, levelsOf, identityView, skills, referencesFor, openSetups,

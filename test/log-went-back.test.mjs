@@ -30,7 +30,7 @@ async function made(t, tag) {
   w.kept = box.next;
   assert.equal((await tool(w.d, w.tok, 'lane_checkpoint', { done: 'asked', cursor: box.next })).status, 201);
   w.second = await w.ask('two');
-  const b = w.d.backup();
+  const b = await w.d.backup();
   w.end = b.head;
   for (let i = 0; i < 6; i++) w.d.store.createProject(DAEMON, { id: `late-${i}`, title: 'Made up' });
   await w.answer(w.second, 'after the backup');

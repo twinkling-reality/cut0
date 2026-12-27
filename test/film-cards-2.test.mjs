@@ -99,7 +99,7 @@ test('the Film page: the film as cards, a part opened by a press, its versions a
         await p.press('.card.version[data-key$="p3-v5"]', 600);
         assert.deepEqual((await seen()).known.rows.filter(([k]) => k === 'You said'), [['You said', 'You cut him off in the middle of a wordLearned']]);
         await p.press('.facts-note', 900);
-        assert.equal(await p.ev("return [...document.querySelectorAll('.frame-views')].at(-1)?.dataset.here ?? null;"), 'techniques');
+        assert.equal(await p.ev("return [...document.querySelectorAll('.frame-views')].at(-1)?.dataset.here ?? null;"), 'settings');
       });
       const guess = structuredClone(film.answers['/api/board/learned']);
       guess.entries[0].note.guess = true;

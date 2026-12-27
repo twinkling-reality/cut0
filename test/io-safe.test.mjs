@@ -206,12 +206,11 @@ test('public exports of store, door, runner, and fcp/reader stay intact', async 
       'checkShape', 'TOOL_SCOPES', 'TOOL_KINDS', 'ROUTE_KINDS', 'createDoor', 'DAEMON',
     ],
     'src/runner.mjs': [
-      'MODES', 'PHASES', 'MODE_SCOPES', 'MODE_TOOLS', 'RUN_BUDGET',
+      'MODES', 'PHASES', 'RUN_BUDGET',
       'DEFAULT_VERSIONS_MAX', 'DEFAULT_LIMITS', 'ENV_KEEP', 'MAX_LINE_BYTES',
       'PENDING_MAX', 'USES_KEPT', 'USES_MAX', 'SYSTEM', 'promptFor', 'agentArgs',
       'stepsOf', 'parseReply', 'versionsOf', 'planOf', 'titleOf', 'MANAGED_SETTINGS',
-      'managedOf', 'providerOf', 'FIREWORKS_URL', 'FIREWORKS_KEY_FILE', 'ROUTE_LOGIN',
-      'routeOf', 'fireworksKeyOf', 'createRunner',
+      'managedOf', 'providerOf', 'createRunner',
     ],
     'src/fcp/reader.mjs': [
       'VERSION', 'PORT_VERSION', 'MOVIES', 'MAX_ITEMS', 'builtInEffect',

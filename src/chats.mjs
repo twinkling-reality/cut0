@@ -157,6 +157,7 @@ export function createChats({ store, dataDir, keyDir = null, log = () => {}, now
       store.needProject(project);
       return view(project);
     },
+    view,
     stop() { stopped = true; if (timer) write(); },
   };
 }

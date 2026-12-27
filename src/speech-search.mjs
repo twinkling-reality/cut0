@@ -3,18 +3,28 @@
 // and context snippet, strictly enforcing share.speech (Class P), token class caps, holds,
 // scene/project scope, and bound-token 404 isolation. Memoized by log head hash.
 //
-//   GET /api/board/speech?project=<id>[&q=<query>][&asset=<aid>][&speaker=speaker-1][&limit=<n>]
-//   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&limit=<n>]")
+// who, on a match: the person_key of the face that says it, where the pictures settle that (speech-faces.mjs).
+//
+// clear, on a match: how clear its line is said (voice-clear.mjs). takes=1 gives what is said more than once instead, each time
+// with that beside it (said-again.mjs).
+//
+//   GET /api/board/speech?project=<id>[&q=<query>][&asset=<aid>][&speaker=speaker-1][&takes=1][&limit=<n>]
+//   read("cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&limit=<n>]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { ASSET_ID, round6, rangeUri } from './records.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { scopeOf } from './scene-work.mjs';
 import { notSearched } from './not-searched.mjs';
+import { SPEECH_WITHHELD } from './speech-switch.mjs';
 import { forgettable } from './newest.mjs';
+import { facesOfProject } from './faces.mjs';
+import { speakersOf } from './speech-faces.mjs';
+import { copyIndexOf, looksOf } from './copies.mjs';
+import { onlySoundParts } from './copy-look.mjs';
+import { saidAgain } from './said-again.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
-const SPEECH_WITHHELD = 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project';
 const SPEAKER_RE = /^speaker-\d{1,3}$/;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
@@ -41,7 +51,9 @@ export function parseSpeechQuery(q) {
     }
     limit = Math.min(MAX_LIMIT, Number(rawLim));
   }
-  return { q: text, asset, speaker, limit };
+  const takes = q.get('takes');
+  if (takes !== null && !['1', 'true', '0', 'false', ''].includes(takes)) throw new Refusal({ field: 'takes', fix: 'takes=1 gives what is said more than once, with each time it is said.' });
+  return { q: text, asset, speaker, limit, takes: takes === '1' || takes === 'true' };
 }
 
 function canSeeSpeech(reader, project, cls = 'P') {
@@ -50,6 +62,9 @@ function canSeeSpeech(reader, project, cls = 'P') {
   if (typeof reader.speechSeen === 'function') return reader.speechSeen(project, cls);
   return !!reader.seen?.(project, cls);
 }
+
+// Of how clear a line is said only what is known, and only as numbers.
+const clearOf = (c) => { const x = Object.fromEntries(['over_db', 'alike', 'full_ms'].filter((k) => Number.isFinite(c?.[k])).map((k) => [k, c[k]])); return Object.keys(x).length ? x : null; };
 
 const speechCache = forgettable();
 
@@ -110,6 +125,7 @@ function buildSpeechCorpus(store, project, reader) {
       text,
       text_lower: text.toLowerCase(),
       locale: val?.locale ?? null,
+      clear: clearOf(val?.clear),
       words,
     });
   }
@@ -223,7 +239,7 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
   }
   store.needProject(project);
 
-  const { q = null, asset = null, speaker = null, limit = DEFAULT_LIMIT } = opts;
+  const { q = null, asset = null, speaker = null, limit = DEFAULT_LIMIT, takes = false } = opts;
   const corpus = cachedCorpus(store, project, reader);
   if (!corpus.shared) {
     return {
@@ -242,6 +258,7 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
   }
 
   const tokens = q ? tokenize(q) : [];
+  if (takes) return takesOf(store, project, corpus.segments, { q, tokens, asset, speaker, limit });
   const speakerStats = new Map();
   const matched = [];
 
@@ -269,12 +286,19 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
       snippet: hit.snippet,
       text: seg.text,
       locale: seg.locale,
+      ...(seg.clear ? { clear: seg.clear } : {}),
       _score: hit.score,
     });
   }
 
   matched.sort((a, b) => b._score - a._score || a.asset.localeCompare(b.asset) || a.match_in_s - b.match_in_s);
-  const hits = matched.slice(0, limit).map(({ _score, ...rest }) => rest);
+  // Who says it, where that was looked for: the person whose mouth moves with it, or why it is not known.
+  const says = matched.length ? speakersOf(store, project, facesOfProject(store, project, { reader }).clusters ?? []) : new Map();
+  const whoOf = (h) => {
+    const t = (says.get(h.asset) ?? []).find((x) => x.speaker === h.speaker && x.in_s < h.match_out_s && x.out_s > h.match_in_s);
+    return t ? { who: { person_key: t.person_key, ...(t.person_key ? { moves_with: t.moves_with, by_chance: t.by_chance } : { not_known: t.why }) } } : {};
+  };
+  const hits = matched.slice(0, limit).map(({ _score, ...rest }) => ({ ...rest, ...whoOf(rest) }));
   const speakers = [...speakerStats.values()].sort((a, b) => a.speaker.localeCompare(b.speaker, undefined, { numeric: true }));
 
   return {
@@ -289,6 +313,21 @@ export function searchSpeech(store, project, opts = {}, reader = OWNER_READER) {
     hits,
     line: `${matched.length} speech match${matched.length === 1 ? '' : 'es'}${q ? ` for "${q}"` : ''} in ${project}${speaker ? ` (${speaker})` : ''}.`,
   };
+}
+
+// The clip whose words these are: of copies the best, and of a clip and the cleaned one beside it, or one with other sound laid under
+// it, either. Their pictures are the same from end to end, so what is said in both is said once.
+function sameMoments(store, project) {
+  const of = new Map(copyIndexOf(store, project).canonicalOf); const root = (id) => { while ((of.get(id) ?? id) !== id) id = of.get(id); return id; };
+  for (const { asset, value } of looksOf(store.db, project)) for (const x of value.looked ?? []) {
+    if (value.undone?.of === x.asset ? !onlySoundParts(value.undone) : x.pictures !== 'same') continue; const [a, b] = [root(asset), root(x.asset)]; if (a !== b) of.set(a, b);
+  }
+  return root;
+}
+function takesOf(store, project, segments, { q, tokens, asset, speaker, limit }) {
+  const sameClip = sameMoments(store, project); const all = saidAgain(segments, { tokens, sameClip }).filter((g) => g.takes.some((t) => (!asset || sameClip(t.asset) === sameClip(asset)) && (!speaker || t.speaker === speaker)));
+  return { project, q, asset, speaker, shared: true, total: all.length, count: Math.min(limit, all.length), said_again: all.slice(0, limit),
+    line: all.length ? `${all.length} ${all.length === 1 ? 'sentence is' : 'sentences are'} said more than once${q ? ` with "${q}"` : ''} in ${project}. clearest is the take that is heard clearer than each other one, null where none is: which one is the best is for who cuts to hear.` : `Nothing${q ? ` with "${q}"` : ''} is said more than once in ${project}, as far as the words were heard.` };
 }
 
 export function createSpeechViews({ store }) {

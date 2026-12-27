@@ -94,6 +94,8 @@ function timed(store, project, profiles, reader, includeInferred) {
   return out;
 }
 
+export { timed as timesOf };
+
 const long = (s) => {
   const x = Math.abs(s); const [d, h, m] = [Math.floor(x / 86400), Math.floor(x / 3600) % 24, Math.floor(x / 60) % 60];
   const words = [d && n(d, 'day'), h && n(h, 'hour'), m && n(m, 'minute'), !d && (x % 60 >= 0.05 || x < 60) && `${Math.round((x % 60) * 10) / 10} seconds`].filter(Boolean);
@@ -299,12 +301,18 @@ export function anglesView(store, project, { includeInferred = true, asset = nul
 
 // ---------- the same thing filmed again by one camera ----------
 
+function againIn(t, pictures) {
+  if (t.retakes?.pictures !== pictures) t.retakes = { pictures, ...filmedAgain(pictures, t.items) };
+  return t.retakes;
+}
+// The clips that show one thing again, each list in the order it was filmed (what fits a place counts them as one).
+export const retakesOf = (store, project, profiles, reader) => againIn(timed(store, project, profiles, reader, true), picturesByClip(store, project)).groups.map((g) => g.takes.map((x) => x.asset));
+
 export function retakesView(store, project, { includeInferred = true, limit = 50 } = {}, reader = OWNER_READER, { fits, some, has, against } = every(store, project, reader)) {
   const profiles = projectClipProfiles(store, project, reader);
   const t = timed(store, project, profiles, reader, includeInferred);
   const pictures = picturesByClip(store, project);
-  if (t.retakes?.pictures !== pictures) t.retakes = { pictures, ...filmedAgain(pictures, t.items) };
-  const { groups, without } = t.retakes;
+  const { groups, without } = againIn(t, pictures);
   const all = some ? groups.filter((g) => g.takes.some((x) => x.files.some(fits))) : groups;
   const given = all.slice(0, limit).map((g) => {
     const takes = g.takes.map((x) => ({ asset: x.asset, duration_s: x.c.duration_s, in_film: has(x.c), measured: measuresOf(x.c, profiles.faces.get(x.asset)) }));

@@ -1,9 +1,9 @@
-// A Library search result shows the frame of the moment found (src/board/library.js), in headless
-// Chrome. On the stand-in daemon (test/library-made.mjs), whose stills can be held, failed or
+// A clip that a sentence found on Footage shows the frame of the moment it was found at (src/board/library.js,
+// found.js), in headless Chrome. On the stand-in daemon (test/library-made.mjs), whose stills can be held, failed or
 // missing: the picture asked is at the moment; the clip's poster stands in while it is made, with
-// nothing empty in between, and stays when there is no frame; "throughout" for a stretch that is the
-// whole clip; a search typed over and a list scrolled fast ask only for what is left in view. On the
-// real daemon, with made-up clips that turn a new shade each second: the row's and the large
+// nothing empty in between, and stays when there is no frame; where in its clip the one in hand was
+// found, and why; a search typed over and a list scrolled fast ask only for what is left in view. On the
+// real daemon, with made-up clips that turn a new shade each second: the small and the large
 // picture's own pixels are the moment's, not the poster's, and playing starts there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +23,8 @@ const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.e
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEYS = { l: ['l', 76, 'KeyL'], slash: ['/', 191, 'Slash'], enter: ['Enter', 13], right: ['ArrowRight', 39], space: [' ', 32, 'Space'] };
 
-// The page open on its Library, with what each row shows: the pictures in it, bottom first.
+// The page open on Footage, with what each clip found shows: the pictures in it, bottom first; and what is said of
+// the one in hand.
 async function library(chrome, url, { width = 1380, height = 800 } = {}) {
   const tab = await chrome.tab();
   const errors = [];
@@ -42,15 +43,20 @@ async function library(chrome, url, { width = 1380, height = 800 } = {}) {
     await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: kk, code: code ?? kk, windowsVirtualKeyCode: vk, modifiers });
   };
   const search = async (q) => { await key('slash'); await tab.send('Input.insertText', { text: q }); await key('enter'); };
-  const rows = () => ev(`return [...document.querySelectorAll('.lib-result')].map((e) => ({ clip: e.dataset.clip, at: e.querySelector('.lib-result-at').textContent, pics: [...e.querySelectorAll('.lib-pic img')].map((i) => new URL(i.src).pathname) }));`);
-  // A film with no parts yet has nothing to wait for, so L is pressed until the Library opens.
+  const rows = () => ev(`return [...document.querySelectorAll('.lib-result')].map((e) => ({ clip: e.dataset.clip, pics: [...e.querySelectorAll('.lib-pic img')].map((i) => new URL(i.src).pathname) }));`);
+  const inHand = async (id) => {
+    await ev(`document.querySelector('.lib-result[data-clip="${id}"]').click();`);
+    await wait(`return document.querySelector('.lib-words').dataset.clip === '${id}'`);
+    return ev("const t = (s) => document.querySelector(s)?.textContent ?? null; return [t('.lib-clip-sub'), t('.lib-why')];");
+  };
+  // A film with no parts yet has nothing to wait for, so L is pressed until Footage opens.
   for (let i = 0; i < 5; i++) {
     await pause(800);
     await key('l');
-    if (await wait("return !!document.querySelector('.library')", 3000).catch(() => false)) break;
+    if (await wait("return !!document.querySelector('.page')", 3000).catch(() => false)) break;
   }
   await wait("return document.querySelectorAll('.lib-cell img').length >= 3");
-  return { tab, errors, ev, wait, key, search, rows, close: () => tab.send('Page.close').catch(() => {}) };
+  return { tab, errors, ev, wait, key, search, rows, inHand, close: () => tab.send('Page.close').catch(() => {}) };
 }
 const isStill = (p) => p.startsWith('/media/still/');
 const isPoster = (p) => p.endsWith('/poster');
@@ -61,42 +67,54 @@ test('a result shows the moment found: the poster stands in until it is made and
   const dur = (i) => Number(lib.clips[i].duration);
   for (const c of found) c.duration = Math.max(8, Number(c.duration));
   // The stretch each clip is found at. Clip 1's still is held until let go, clip 2's fails, clip 3
-  // has none, clip 8's is named but does not load; clip 4 is found from end to end to within a second, clips 5 and 6 short of one end.
+  // has none, clip 8's is named but does not load; clip 4 is found from end to end, clips 5 and 6 short of one end.
   const at = (i) => (i === 4 ? { in_s: 0.5, out_s: dur(i) } : i === 5 ? { in_s: 0.5, out_s: dur(i) - 1.5 } : i === 6 ? { in_s: 2, out_s: dur(i) } : i === 7 ? null : { in_s: 2 + (i % 5), out_s: 7.5 });
-  lib.search = (q, offset, limit) => ({ project: 'film', q, assets: 60, groups: found.map((c, i) => ({ asset: { id: c.id }, count: 1, moments: [{ kind: 'vision', text: 'cloudy', marks: [], at: at(i) }] })).slice(offset, offset + limit) });
+  // Its picture is of half a second on, where the frame was looked at that it was found in.
+  const seen = (i) => (at(i) ? at(i).in_s + 0.5 : null);
+  // One is found by its name, with no time in it.
+  lib.found = () => ({ asked: {}, matches: found.flatMap((c, i) => (at(i) ? [{ asset: c.id, from_s: at(i).in_s, to_s: at(i).out_s, why: 'cloudy, quieter than most' }] : [])) });
+  lib.search = () => ({ words: ['cloudy'], groups: [{ asset: { id: found[7].id }, moments: [{ kind: 'name', text: 'cloudy', matched: 1, at: null }] }] });
+  // As the page has them: the one with that name first.
+  const order = [7, 0, 1, 2, 3, 4, 5, 6, 8];
   let held = true;
-  const d = await serveLibrary(lib, { say: ({ i, in: t }) => (at(i)?.in_s !== t ? null : i === 1 && held ? 'pending' : i === 2 ? 'failed' : i === 3 ? 'none' : i === 8 ? 'lost' : null) });
+  const d = await serveLibrary(lib, { say: ({ i, in: t }) => (seen(i) !== t ? null : i === 1 && held ? 'pending' : i === 2 ? 'failed' : i === 3 ? 'none' : i === 8 ? 'lost' : null) });
   const chrome = await launchChrome();
   try {
     const p = await library(chrome, `${d.url}#code=made-up`);
     d.calls.length = 0;
-    // Watched at every frame: what row 1 shows, from the first picture in it.
-    await p.ev(`window.seen = []; const look = () => { const e = document.querySelectorAll('.lib-result')[1]; if (e) { const s = [...e.querySelectorAll('.lib-pic img')].map((i) => (i.complete && i.naturalWidth ? new URL(i.src).pathname.split('/').at(-2) === 'still' ? 'still' : 'poster' : 'loading')).join('+') || 'empty'; if (window.seen.at(-1) !== s) window.seen.push(s); } requestAnimationFrame(look); }; look();`);
+    // Watched at every frame: what clip 1 shows, from the first picture in it.
+    await p.ev(`window.seen = []; const look = () => { const e = document.querySelector('.lib-result[data-clip="${found[1].id}"]'); if (e) { const s = [...e.querySelectorAll('.lib-pic img')].map((i) => (i.complete && i.naturalWidth ? new URL(i.src).pathname.split('/').at(-2) === 'still' ? 'still' : 'poster' : 'loading')).join('+') || 'empty'; if (window.seen.at(-1) !== s) window.seen.push(s); } requestAnimationFrame(look); }; look();`);
     await p.search('cloudy');
-    await p.wait("return document.querySelectorAll('.lib-result').length >= 8 && [0, 4, 5, 6].every((i) => { const im = document.querySelectorAll('.lib-result')[i].querySelectorAll('.lib-pic img'); return im.length === 1 && im[0].src.includes('/media/still/'); })");
+    await p.wait("return document.querySelectorAll('.lib-result').length >= 8 && [1, 5, 6, 7].every((i) => { const im = document.querySelectorAll('.lib-result')[i].querySelectorAll('.lib-pic img'); return im.length === 1 && im[0].src.includes('/media/still/'); })");
     await pause(600);
-    let rows = await p.rows();
+    const sorted = async () => { const r = await p.rows(); return found.slice(0, 9).map((c) => r.find((x) => x.clip === c.id)); };
+    assert.deepEqual((await p.rows()).slice(0, 9).map((x) => x.clip), order.map((i) => found[i].id), 'in the order they were found, the one of that name first');
+    let rows = await sorted();
     const asks = d.calls.flat().filter((x) => !x.face);
-    for (const i of [0, 1, 2, 3, 4, 5, 6]) assert.ok(asks.some((x) => x.i === i && x.in === at(i).in_s), `clip ${i} asked at the moment found, ${at(i).in_s} s`);
-    assert.ok(asks.filter((x) => x.i < 10 && x.i !== 0 && x.i !== 7).every((x) => x.in === at(x.i).in_s), `no other second asked for a result (${JSON.stringify(asks)})`);
+    for (const i of [0, 1, 2, 3, 4, 5, 6]) assert.ok(asks.some((x) => x.i === i && x.in === seen(i)), `clip ${i} asked at the moment found, ${seen(i)} s`);
+    assert.ok(asks.filter((x) => x.i < 10 && x.i !== 0 && x.i !== 7).every((x) => x.in === seen(x.i)), `no other second asked for a result (${JSON.stringify(asks)})`);
     for (const i of [1, 2, 3, 7, 8]) assert.ok(rows[i].pics.length === 1 && isPoster(rows[i].pics[0]), `clip ${i} shows its poster (${rows[i].pics})`);
-    assert.deepEqual(rows.slice(0, 8).map((r) => r.at), ['0:02', '0:03', '0:04', '0:05', 'throughout', '0:01', '0:02', ''], 'the time, "throughout" for the whole clip only, nothing for one found with no time');
+    const clock = (t) => { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    const long = (i) => clock(dur(i));
+    assert.equal(await p.ev("return document.querySelector('.lib-results-head').textContent;"), '60 clips.');
     // Let go: the moment comes over the poster, then alone; the row was never empty once it had one.
     held = false;
-    await p.wait("const im = document.querySelectorAll('.lib-result')[1].querySelectorAll('.lib-pic img'); return im.length === 1 && im[0].src.includes('/media/still/')");
-    const seen = await p.wait("return window.seen.at(-1) === 'still' && window.seen;");
-    const first = seen.indexOf('poster');
-    assert.ok(first >= 0 && seen.slice(first).every((s) => s.includes('poster') || s === 'still'), `the poster, then the moment over it, then the moment: ${seen}`);
-    assert.ok(seen.includes('poster+still') && seen.at(-1) === 'still', `${seen}`);
-    // The one that failed and the one with none keep the poster and the time.
-    rows = await p.rows();
-    for (const i of [2, 3, 8]) assert.ok(rows[i].pics.length === 1 && isPoster(rows[i].pics[0]) && /^0:0[45]$/.test(rows[i].at), `clip ${i} keeps its poster and its time (${JSON.stringify(rows[i])})`);
-    assert.equal(d.calls.flat().filter((x) => x.i === 3 && x.in === at(3).in_s).length, 1, 'one with no frame is asked for once');
+    await p.wait("const im = document.querySelectorAll('.lib-result')[2].querySelectorAll('.lib-pic img'); return im.length === 1 && im[0].src.includes('/media/still/')");
+    const shown = await p.wait("return window.seen.at(-1) === 'still' && window.seen;");
+    const first = shown.indexOf('poster');
+    assert.ok(first >= 0 && shown.slice(first).every((s) => s.includes('poster') || s === 'still'), `the poster, then the moment over it, then the moment: ${shown}`);
+    assert.ok(shown.includes('poster+still') && shown.at(-1) === 'still', `${shown}`);
+    // The one that failed and the one with none keep the poster.
+    rows = await sorted();
+    for (const i of [2, 3, 8]) assert.ok(rows[i].pics.length === 1 && isPoster(rows[i].pics[0]), `clip ${i} keeps its poster (${JSON.stringify(rows[i])})`);
+    assert.equal(d.calls.flat().filter((x) => x.i === 3 && x.in === seen(3)).length, 1, 'one with no frame is asked for once');
     // The one in hand: large at the moment found, and asked for once for the row and the large one.
-    await p.ev("document.querySelectorAll('.lib-result')[0].click();");
-    await p.wait("const im = document.querySelectorAll('.lib-large img'); return im.length === 1 && im[0].src === document.querySelector('.lib-result .lib-pic img').src");
+    assert.deepEqual(await p.inHand(found[0].id), ['0:02 to 0:08', 'Cloudy, quieter than most'], 'where in it, and why, in a line each');
+    await p.wait(`const im = document.querySelectorAll('.lib-large img'); return im.length === 1 && im[0].src === document.querySelector('.lib-result[data-clip="${found[0].id}"] .lib-pic img').src`);
     assert.equal(await p.ev("return document.querySelectorAll('.lib-moment.on').length;"), 0, 'none of its own moments is marked as the one in hand');
-    assert.equal(d.calls.flat().filter((x) => x.i === 0 && x.in === at(0).in_s).length, 1, 'asked for once');
+    assert.equal(d.calls.flat().filter((x) => x.i === 0 && x.in === seen(0)).length, 1, 'asked for once');
+    // The seconds it was found at, also where they are the whole of the clip; one found by its name says so.
+    assert.deepEqual([(await p.inHand(found[4].id))[0], (await p.inHand(found[5].id))[0], await p.inHand(found[7].id)], [`0:01 to ${clock(dur(4))}`, `0:01 to ${clock(dur(5) - 1.5)}`, [`${long(7)}, moment 1 of ${lib.records.get(found[7].id).obs.filter((o) => o.name === 'segment.moment').length}`, 'Found by its name']]);
     assert.ok(d.calls.every((c) => c.length <= 24), 'at most 24 in a call');
     assert.deepEqual([p.errors, d.refusedStills], [[], []]);
     await p.close();
@@ -118,47 +136,48 @@ test('a search typed over and a list scrolled fast ask only for what is left in 
   const found = lib.clips.slice(0, 200);
   for (const c of found) c.duration = Math.max(12, Number(c.duration));
   // Each length of search finds every clip at its own second, so an ask says which search it is of.
-  lib.search = (q, offset, limit) => ({ project: 'film', q, assets: 200, groups: found.map((c) => ({ asset: { id: c.id }, count: 1, moments: [{ kind: 'vision', text: 'cloudy', marks: [], at: { in_s: q.length + 0.25, out_s: q.length + 2 } }] })).slice(offset, offset + limit) });
+  lib.found = (q) => ({ asked: {}, matches: found.map((c) => ({ asset: c.id, from_s: q.length + 0.25, to_s: q.length + 2, why: 'cloudy' })) });
+  lib.search = () => ({ words: [], groups: [] });
   const d = await serveLibrary(lib);
   const chrome = await launchChrome();
   try {
     const p = await library(chrome, `${d.url}#code=made-up`);
     const index = new Map(found.map((c, i) => [c.id, i]));
     const sorted = (clips) => clips.map((id) => index.get(id)).sort((a, b) => a - b);
-    const moments = () => d.calls.flat().filter((x) => !x.face && x.in % 1 === 0.25);
+    const moments = () => d.calls.flat().filter((x) => !x.face && x.in % 1 === 0.75);
     // Every row in view has its still; a timer already due may go, and no time passes.
     const settled = "window.tick(0); const r = window.rowsInView(); return r.length >= 8 && r.every((e) => e.querySelector('.lib-pic img:last-child')?.src.includes('/media/still/')) && r.map((e) => e.dataset.clip);";
     await p.ev(HELD);
     // A search per letter, 40 ms apart on the held clock, each answered and drawn before the next.
     d.calls.length = 0;
-    await p.ev(`const box = document.querySelector('.lib-search');
+    await p.ev(`const box = document.querySelector('.pg-field');
       for (const q of ['c', 'cl', 'clo', 'clou', 'cloud', 'cloudy']) {
         window.tick(40); box.focus(); box.value = q; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-        while (!document.querySelector('.lib-results-head')?.textContent.endsWith('"' + q + '"') || !window.rowsInView().length) await new Promise(requestAnimationFrame);
+        while (document.querySelector('.lib-results-head')?.dataset.of !== q || !window.rowsInView().length) await new Promise(requestAnimationFrame);
       }
       window.tick(120);`);
     const view = sorted(await p.wait(settled));
-    assert.deepEqual(moments().filter((x) => x.in !== 6.25), [], 'nothing asked for a search already typed over');
+    assert.deepEqual(moments().filter((x) => x.in !== 6.75), [], 'nothing asked for a search already typed over');
     assert.deepEqual(moments().map((x) => x.i).sort((a, b) => a - b), view, 'the last search: the rows in view, each asked for once');
-    // Scrolled from the first to the last, three rows every 16 ms of the held clock, with one stop a
+    // Scrolled from the first to the last, a row every 16 ms of the held clock, with one stop a
     // millisecond short of the rest. What the first scroll brings comes after a quiet moment and is
     // asked for at once; of all the rows after it, only those in view once it rests.
     d.calls.length = 0;
-    const first = sorted(await p.ev(`const b = document.querySelector('.lib-results'); const end = b.scrollHeight - b.clientHeight; const row = window.rowsInView()[1].getBoundingClientRect().top - window.rowsInView()[0].getBoundingClientRect().top;
+    const first = sorted(await p.ev(`const b = document.querySelector('.lib-results'); const end = b.scrollHeight - b.clientHeight; const tops = [...new Set(window.rowsInView().map((e) => Math.round(e.getBoundingClientRect().top)))]; const row = tops[1] - tops[0];
       const had = new Set(window.rowsInView().map((e) => e.dataset.clip)); let first = null; let step = 0;
       window.tick(400);
       while (b.scrollTop < end - 1) {
         const told = new Promise((r) => b.addEventListener('scroll', r, { once: true }));
-        b.scrollTop = Math.min(end, b.scrollTop + 3 * row);
+        b.scrollTop = Math.min(end, b.scrollTop + row);
         await told;
         first ??= window.rowsInView().map((e) => e.dataset.clip).filter((c) => !had.has(c));
-        window.tick(++step === 30 ? 119 : 16);
+        window.tick(++step === 20 ? 119 : 16);
       }
       window.tick(120);
       return first;`));
     const last = sorted(await p.wait(settled));
     const asked = moments().map((x) => x.i);
-    assert.ok(first.length >= 1 && first.length <= 4, `the first scroll brings three rows or four (${first})`);
+    assert.ok(first.length >= 1 && first.length <= 8, `the first scroll brings a row or two of four (${first})`);
     assert.deepEqual(asked.filter((i) => !last.includes(i) && !first.includes(i)), [], 'no row scrolled past is asked for');
     assert.deepEqual(asked.filter((i) => last.includes(i)).sort((a, b) => a - b), last, 'every row at rest, each asked for once');
     assert.deepEqual([p.errors, d.refusedStills], [[], []]);
@@ -206,11 +225,10 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
       const c = clips.get(r.clip);
       const g = await grey(`.lib-result[data-clip="${r.clip}"] .lib-pic img`);
       assert.ok(isStill(r.pics[0]) && close(g, c.from), `${c.name}: the shade of second ${c.from} (${shade(c.from)}), not the poster's (${shade(1)}): ${g}`);
-      assert.equal(r.at, c.name === 'whole' ? 'throughout' : c.from === 5 ? '0:06' : '0:04', c.name);
     }
     // In hand: large at the moment found, though the clip has moments of its own.
     const wide = [...clips].find(([, c]) => c.name === 'wide')[0];
-    await p.ev(`document.querySelector('.lib-result[data-clip="${wide}"]').click();`);
+    assert.deepEqual(await p.inHand(wide), ['0:05 to 0:07', 'Cloudy']);
     await p.wait("const im = document.querySelectorAll('.lib-large img'); return document.querySelectorAll('.lib-moment').length === 3 && im.length === 1 && im[0].complete && im[0].src.includes('/media/still/')", 30000);
     const large = await grey('.lib-large img');
     assert.ok(close(large, 5), `large at second 5 (${shade(5)}): ${large}`);
@@ -218,7 +236,7 @@ test('the moment\'s own pixels, on the real daemon: in the row, large and playin
     await p.key('space');
     await p.wait("const v = document.querySelector('.lib-large video'); if (!v || v.seeking || !v.currentTime) return false; v.pause(); return true;", 30000);
     const from = await p.ev("return document.querySelector('.lib-large video').currentTime;");
-    assert.ok(from >= 5.49 && from < 7.5, `plays from the moment found, 5.5 s: ${from}`);
+    assert.ok(from >= 4.99 && from < 7.5, `plays from where the moment begins, 5 s: ${from}`);
     // Shift and Right from there: the clip's own next moment, at 6 s.
     await p.key('right', true);
     await p.wait("return document.querySelector('.lib-moment.on')?.dataset.moment === '2' && document.querySelector('.lib-large img')?.complete", 30000);
@@ -245,9 +263,9 @@ test('what was seen and heard in a clip is said in plain words, each once', { sk
   const chrome = await launchChrome();
   try {
     const p = await library(chrome, `${d.url}#code=made-up`);
-    const said = await p.wait("const of = (r) => document.querySelector(`.lib-rows dd[data-row=${r}]`)?.textContent; return of('seen') && of('sound') ? [of('seen'), of('sound')] : null;");
-    assert.equal(said[0], 'sunset or sunrise, cake, dirt road');
-    assert.match(said[1], /^crying, dog bark(;|$)/);
+    const said = await p.wait("const of = (r) => document.querySelector(`.lib-facts [data-row=${r}]`)?.textContent; return of('seen') && of('sound') ? [of('seen'), of('sound')] : null;");
+    assert.equal(said[0], 'Sunset or sunrise, cake, dirt road');
+    assert.match(said[1], /^((Quiet|Loud) s|S)ounds of crying, dog bark$/);
     assert.deepEqual(p.errors, []);
   } finally { await chrome.close(); await d.close(); }
 });

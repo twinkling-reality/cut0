@@ -56,6 +56,7 @@ test('a name an address does not take: all it takes, and the one meant', async (
 });
 
 test('an address that is none: the nearest, and what there is', async () => {
+  token = await mint(d, 'miss', ['read', 'propose', 'post', 'export']);
   for (const [kind, { forms }] of Object.entries(ADDRESSES)) {
     if (kind.length > 4) {
       const r = await read(filled(forms[0]).replace(kind, less(kind)));

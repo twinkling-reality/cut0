@@ -8,6 +8,7 @@
 // (work-folders/follower.mjs), and the answer is as an agent may read them: numbers and times of shots,
 // no word of the file, no path, nothing of a clip held back from agents. A finding is advice; nothing is
 // ever refused for it.
+import fs from 'node:fs';
 import { Refusal } from '../refusal.mjs';
 import { FILM } from '../scenes.mjs';
 import { checkWordsClass, inPart, keptWords, notMeasured } from '../learning.mjs';
@@ -15,11 +16,23 @@ import { shotsOfVersion } from '../shots.mjs';
 import { continuityOf } from '../continuity.mjs';
 import { OWNER_READER, speechAllowed } from '../continuity/context.mjs';
 import { sharedMoment } from '../continuity/duplicates.mjs';
+import { standingChecksFor } from '../continuity/rules.mjs';
 import { CHECKS } from '../continuity/same.mjs';
+import { endWords } from '../clip-cuts.mjs';
+import { markWords } from '../clip-marks-told.mjs';
+import { askedLine } from '../asks-out.mjs';
+import { lineCutSays } from '../continuity/lines-cut.mjs';
 import { outstanding } from '../presence.mjs';
 import { marksOf } from '../marks.mjs';
+import { keptInFilm } from '../kept-in-film.mjs';
+import { readSentFilmTimeline } from '../sent-films.mjs';
+import { stretchLine, stretchesOf } from '../stretches.mjs';
+import { undoneIn } from '../undone.mjs';
+import { nextUseOf } from '../next-use.mjs';
+import { listKey } from '../work-folders/version-file.mjs';
 import { versionResultsOf } from '../version-results.mjs';
 import { askInFile } from '../says-why.mjs';
+import { SPEECH_AT } from '../speech-switch.mjs';
 import { clock, listed, numbers, place, plural, round2, MOST_TITLE, safeWords } from './words.mjs';
 
 // The most places one rule is told at, the rest counted.
@@ -28,14 +41,27 @@ const MOST_PLACES = 4;
 const USE_FOOTAGE = 'cut0 use --footage';
 // The most one check of the film is told of, worst first, the rest counted.
 const MOST_FOUND = 2;
+// Pieces that run into another shot are told one by one, each with where to end or start it instead.
+const MOST_ENDS = 8;
+// The checks that are told with no rule of the owner's: what was counted, or a question, and no verdict on the cut.
+const UNRULED = new Set(['asked_out', 'lines_cut', 'same_words', 'shot_ends', 'put_on']);
+// Things that were put on the footage before it came here, each told once with the clip it is on.
+const MOST_PUT_ON = 4;
 // What the checks of the film find is a thing to know, by these names: with nothing else left, what was
 // wrong is put right.
-export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words']);
+export const TO_KNOW = new Set(['twice', 'word', 'near', 'level', 'words', 'stands', 'hole', 'ends', 'ends yet', 'put on', 'asks out', 'line']);
+
+// A file by its one place on this Mac, however a folder above it is named.
+const whole = (file) => { try { return fs.realpathSync(file); } catch { return file; } };
 
 // What is told at a save, each by what tells one finding of it from another (continuity/same.mjs).
 const spanOf = (r) => ({ from: r.source_in_s, to: r.source_out_s });
 const bySame = {
-  ...Object.fromEntries(['duplicate_footage', 'mid_word_cut', 'adjacent_same_moment', 'join_level_jump'].map((k) => [k, CHECKS[k].same])),
+  ...Object.fromEntries(['duplicate_footage', 'mid_word_cut', 'adjacent_same_moment', 'join_level_jump', 'shot_ends'].map((k) => [k, CHECKS[k].same])),
+  // Asked at every version that has it, until the person has said (asks-out.mjs).
+  asked_out: () => false,
+  lines_cut: (a, b) => a.asset === b.asset && a.edge === b.edge && a.not_heard === b.not_heard,
+  put_on: (a, b) => a.asset === b.asset && a.what === b.what && a.where === b.where,
   same_words: (a, b) => [0, 1].every((i) => a.occurrences[i].asset === b.occurrences[i].asset && !!sharedMoment(spanOf(a.occurrences[i]), spanOf(b.occurrences[i]))),
 };
 
@@ -60,19 +86,32 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     return JSON.parse(c.data).text ?? (from?.words?.kind === 'verbatim' && graph.ruleSeen(from) ? from.words.text : null);
   };
 
-  // What the checks of the film find in a version (continuity.mjs), as a lane may read it: by check, only
-  // what the version before did not have already (then; none to say all). Null when it may not read it.
+  // What the owner's standing rules find in a version (continuity.mjs), as a lane may read it:
+  // never calls an unruled measurement a problem. Only measurements backed by a standing owner check
+  // are returned, and only those new since `then`.
   function found(project, b, reader, then) {
+    const standing = standingChecksFor(store, project, reader);
+    const hasMeasure = (m) => standing.some((c) => c.measure === m);
     const read = (branch, as) => aside(project, 'What the checks find in a version', () => continuityOf(store, project, { version: branch, reader: as, asks: true }));
     const fresh = (as, shown = () => true) => {
       const now = read(b.id, as);
       if (!now) return null;
       const was = then ? read(then, as) : null;
-      return Object.fromEntries(Object.entries(bySame).map(([k, same]) => [k, now[k].filter((x) => shown(x) && !was?.[k].some((y) => same(x, y)))]));
+      const ruleOnly = (k, list) => {
+        if (UNRULED.has(k)) return list;
+        const mapMeasure = { duplicate_footage: 'footage.repeat', mid_word_cut: 'word.cut', adjacent_same_moment: 'clip.adjacent', join_level_jump: 'sound.level_jump' };
+        if (!hasMeasure(mapMeasure[k])) return [];
+        const active = new Set((now.findings ?? []).filter((f) => (f.check ?? f.kind) === k).map((f) => JSON.stringify(f.ranges ?? f.detail ?? f.at_s ?? null)));
+        if (active.size) return list;
+        if (k === 'duplicate_footage') return list.filter((x) => !!x.meant);
+        return [];
+      };
+      return Object.fromEntries(Object.entries(bySame).map(([k, same]) => [k, ruleOnly(k, now[k]).filter((x) => shown(x) && !was?.[k].some((y) => same(x, y)))]));
     };
     const out = fresh(reader);
-    // Cuts inside a word are told only when what is said is shared: else that there are some.
-    if (out && !speechAllowed(reader, project, 'P')) {
+    if (out) out.shots_unread = read(b.id, reader)?.shots_unread?.waiting ?? 0;
+    // Cuts inside a word are mentioned only when the owner has a standing word.cut rule AND speech is unshared.
+    if (out && !speechAllowed(reader, project, 'P') && hasMeasure('word.cut')) {
       out.unsaid = fresh(OWNER_READER, (x) => !x.word_in_s || reader.shown({ asset: x.asset, in_s: x.clip.source_in_s, out_s: x.clip.source_out_s }))?.mid_word_cut.length ?? 0;
     }
     return out;
@@ -80,6 +119,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
   // The same in words, worst first: what and where, never that it is wrong.
   function foundWords(project, branch, c, say) {
     if (!c) return [];
+    const here = store.getBranch(branch)?.scene ?? null;
     const shot = (n, at) => `${n ? `shot ${n}` : 'a shot'} (${place(at)})`;
     const some = (list, words) => {
       const left = list.length - MOST_FOUND;
@@ -91,17 +131,45 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     // What its file says is meant is counted, not told: meant is also what a file lists as changed.
     const twice = c.duplicate_footage.filter((x) => !x.meant);
     const meant = c.duplicate_footage.filter((x) => x.meant?.by === 'version').length;
-    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, same_words: words, unsaid = 0 } = c;
+    const { mid_word_cut: word, adjacent_same_moment: near, join_level_jump: level, same_words: words, shot_ends: ends, shots_unread: yet = 0, put_on: put = [], asked_out: out = [], lines_cut: lines = [], unsaid = 0 } = c;
     const loud = [...level].sort((a, b) => b.abs_delta_lu - a.abs_delta_lu);
+    const seen = (x) => `${x.shots.length === 1 ? 'It is' : 'They are'} ${listed([...x.shots.slice(0, MOST_PLACES).map((o) => where(o, x.shots[0].scene)), ...(x.shots.length > MOST_PLACES ? [`${x.shots.length - MOST_PLACES} more`] : [])])}.`;
     return [
+      out.length ? { key: 'asks out', text: askedLine(out.map((x) => ({ clip: x.asset, ...x })), { seen }) } : null,
+      ends.length ? { key: 'ends', text: `${ends.length === 1 ? 'One piece has' : `${ends.length} pieces have`} a few frames of another shot of the same clip (times and frames of the clip): ${ends.slice(0, MOST_ENDS).map((x) => `${x.scene && here && x.scene !== here ? `in ${say.part(x.scene)}, ` : ''}${shot(x.shot, x.part_at_s ?? x.film_at_s)} ${endWords(x.detail, { short: true })}`).join('; ')}${ends.length > MOST_ENDS ? `; and ${ends.length - MOST_ENDS} more: cut0://continuity/${project}?version=${branch}` : ''}.` } : null,
+      yet ? { key: 'ends yet', text: `Not known yet for ${plural(yet, 'clip')} of it: whether a piece runs into the next shot. cut0 is still reading where the shots end inside ${yet === 1 ? 'it' : 'them'}.` } : null,
       twice.length ? { key: 'twice', text: `Shown twice: ${some(twice, all)}${meant ? ` ${meant} more in a stretch its file says is meant.` : ''}` }
         : meant ? { key: 'twice', text: `Shown twice in a stretch its file says is meant: ${plural(meant, 'moment')}.` } : null,
-      word.length ? { key: 'word', text: `Cut inside a spoken word: ${some(word, (x) => `the ${x.edge === 'in' ? 'start' : 'end'} of ${shot(x.clip.shot, x.film_at_s)}`)}` } : null,
-      unsaid ? { key: 'word', text: 'Something about its spoken words is left out here: the owner does not share what is said with agents.' } : null,
+      word.length ? { key: 'word', text: `Cut inside a spoken word: ${some(word, (x) => `the ${x.edge === 'in' ? 'start' : 'end'} of ${shot(x.clip.shot, x.film_at_s)}${x.voice ? ' (a voice, no word of it understood)' : ''}`)}` } : null,
+      unsaid ? { key: 'word', text: `Something about its spoken words is left out here: the owner does not share what is said with agents. ${SPEECH_AT}` } : null,
+      lines.length ? { key: 'line', text: `Cut inside what somebody says, to know and no fault if it is meant: ${some(lines, (x) => lineCutSays(x, shot(x.clip.shot, x.film_at_s)))}` } : null,
       near.length ? { key: 'near', text: `The same clip again ${near.some((x) => x.between) ? 'within a few shots' : 'in the next shot, at the same moment'}: ${some(near, (x) => `${shot(x.clips[0].shot, x.clips[0].film_in_s)} and ${shot(x.clips[1].shot, x.clips[1].film_in_s)}`)}` } : null,
       loud.length ? { key: 'level', text: `The sound changes at a cut: ${some(loud, (x) => `${x.delta_lu < 0 ? 'falls' : 'rises'} ${Math.round(x.abs_delta_lu)} dB at ${shot(x.shot, x.film_at_s)}`)}` } : null,
+      put.length ? { key: 'put on', text: `Put on its footage before it came here, to know and no fault (times of the clip): ${put.slice(0, MOST_PUT_ON).map((x) => `${x.asset} has ${markWords(x)}, seen in ${listed([...x.shots.slice(0, MOST_PLACES).map((o) => where(o, x.shots[0].scene)), ...(x.shots.length > MOST_PLACES ? [`${x.shots.length - MOST_PLACES} more`] : [])])}`).join('; ')}${put.length > MOST_PUT_ON ? `; and ${put.length - MOST_PUT_ON} more, each with its clip: cut0://asset/<id>` : ''}.` } : null,
       words.length ? { key: 'words', text: `To look at, the same words in two clips, which may be two takes of one moment: ${some(words, (x) => listed(x.occurrences.map((o) => where(o, x.occurrences[0].scene))))}` } : null,
     ].filter(Boolean);
+  }
+
+  // What they said in the chat of a cut, held against the version: a stretch not to be touched (stretches.mjs), and, for a
+  // list the film is made of now, a shot to keep that no part of the film has any more (kept-in-film.mjs), and what they asked
+  // for that the newest cut has and this list has not (undone.mjs).
+  function saidStays(project, b, reader) {
+    const from = follows?.fileOf?.(project, b.id) ?? null;
+    const names = [from?.part, b.scene && store.sceneRow(project, b.scene)?.name, b.scene].filter(Boolean);
+    const seen = (x) => reader.seen(project, x.private ? 'P' : 'D');
+    const all = stretchesOf(store).inVersion(project, b.id, { file: from?.file, names });
+    const line = (x) => stretchLine(x, { plain, quoted, shown: reader.shown, words: seen(x) });
+    const out = all.filter((x) => x.state === 'touched').map((x) => ({ key: x.id, text: line(x) }));
+    const stands = all.map((x) => (x.state === 'whole' ? line(x) : null)).filter(Boolean);
+    if (stands.length) out.push({ key: 'stands', text: stands.join(' ') });
+    if (!from) return out;
+    // As it is now, which is no cut that was sent.
+    const film = readSentFilmTimeline(store, project, { working: true, lists: true });
+    if (!film.parts.some((p) => p.list && whole(p.list) === whole(from.file))) return out;
+    const mine = new Set(names.map(listKey));
+    for (const x of keptInFilm(store, project, { ...film, name: null }, { agent: true }).lost) if (x.said?.includes(x.id) && x.was && mine.has(listKey(x.was.part))) out.push({ key: x.id, text: `${x.id}: ${plain(x.line)}${x.text ? ` In their words: ${quoted(x.text, 80)}` : ''}` });
+    for (const x of undoneIn(store, project, { reader, plain, quoted }).undone) if (x.part && mine.has(listKey(x.part))) out.push({ key: `undone ${x.id}`, text: x.line });
+    return out;
   }
 
   // The faults of one version, each { key, text }, the gravest first. end: the turn is ending, or a
@@ -120,6 +188,7 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     if (broke.some((r) => r.shots.length)) {
       try { at = new Map(shotsOfVersion(store, project, branch, { limit: 2000 }, reader).shots.map((s) => [s.index, s.film_in_s])); } catch (e) { if (!(e instanceof Refusal)) throw e; }
     }
+    out.push(...aside(project, 'What they said to keep', () => saidStays(project, b, reader)) ?? []);
     const gone = broke.filter((x) => x.kept?.moment);
     if (gone.length) out.push({ key: `moments ${gone.map((x) => x.check).join(' ')}`, text: marks.lostLine(gone.map((x) => x.kept), reader) });
     const down = marks.outLine(project, branch, reader);
@@ -157,12 +226,23 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     else if (lacks) out.push({ key: 'missing', text: `${lacks}, so ${file.missing.length === 1 ? 'it was' : 'they were'} not measured. When the clips are in a folder cut0 has not read in, ${USE_FOOTAGE} <that folder> asks the person, once.` });
     const finds = foundWords(project, branch, found(project, b, { ...reader, lane }, all ? null : file ? file.before : b.parent), say);
     out.push(...finds.filter((f) => f.key !== 'words'));
-    const why = file ? askInFile({ line: file.line, shots: file.shots, missing: file.no_why, before: file.before }) : null;
+    // Where nothing is seen between two shots, which may be meant, and what could stand there.
+    const hole = file ? aside(project, 'What could fill a hole', () => nextUseOf(store, project, { ...reader, lane }).holes(branch, all ? null : file.before)) : null;
+    if (hole) out.push({ key: 'hole', text: hole });
+    const why = file ? askInFile({ line: file.line, empty: file.empty ?? null, shots: file.shots, missing: file.no_why, before: file.before, format: file.format ?? 'json', reasonColumn: file.reason_column ?? 'note' }) : null;
     if (why) out.push({ key: 'why', text: why });
     if (end && file) {
       if (file.preview === 'none') out.push({ key: 'preview', text: `It has no preview movie beside its file${b.ranges.length ? ': the owner sees its clips one after the other, and nothing that only the movie has' : ', so the owner cannot play it'}.` });
       if (file.preview === 'failed') out.push({ key: 'preview', text: 'The preview movie beside its file cannot be played.' });
-      if (file.movie?.findings) out.push({ key: 'movie', text: `The checks on its movie found ${plural(file.movie.findings, 'thing')} (${listed(Object.entries(file.movie.kinds).map(([k, n]) => `${plain(k)} ${n}`))}).` });
+      // Movie checks only fail when a standing owner rule covers them (export.black / export.silence / cut.beat / sound.level_jump).
+      if (file.movie?.findings) {
+        const standing = standingChecksFor(store, project, reader);
+        const movieMeasures = new Set(standing.map((c) => c.measure));
+        const kindMap = { black_frames: 'export.black', silent_stretch: 'export.silence', off_beat_cut: 'cut.beat', loudness_jump: 'sound.level_jump', fade_in_speech: 'word.cut', music_stops_early: 'export.silence' };
+        const ruledKinds = Object.entries(file.movie.kinds ?? {}).filter(([k, n]) => n > 0 && movieMeasures.has(kindMap[k]));
+        const ruledN = ruledKinds.reduce((s, [, n]) => s + n, 0);
+        if (ruledN > 0) out.push({ key: 'movie', text: `The owner's movie rules failed ${plural(ruledN, 'time')} (${listed(ruledKinds.map(([k, n]) => `${plain(k)} ${n}`))}).` });
+      }
     }
     // Two takes of one moment are a question, and no fault: after what is missing.
     out.push(...finds.filter((f) => f.key === 'words'));
@@ -211,16 +291,16 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     } : null;
   }
 
-  // Edit lists cut0 found in a followed folder and shows nowhere, [{ name, why, loose }]: what each lacks, and
-  // how it is seen. loose: it is an edit, and of no part the film has.
+  // Edit lists cut0 found in a followed folder and shows nowhere, [{ name, why, loose }]: what each lacks.
+  // Never tells an agent to rewrite the owner's working format to suit cut0.
   function unread(project, lists) {
     const called = (of) => listed(of.length > 3 ? [...of.slice(0, 2).map((x) => quoted(x.name, 40)), `${of.length - 2} more`] : of.map((x) => quoted(x.name, 40)));
     const out = [];
     const unsure = lists.filter((x) => !x.loose);
-    if (unsure.length) out.push(`cut0 does not show the edit list${unsure.length === 1 ? '' : 's'} ${called(unsure)} as a version: ${unsure.at(-1).why}. It reads a table with one row to a shot that names the clip, its start and its end in the clip in seconds, its place in the film and the reason (columns clip, in, out, rec_in, rec_out, why), or a version file. Saved so, it is in cut0 at once.`);
+    if (unsure.length) out.push(`cut0 skipped ${called(unsure)} (${unsure.at(-1).why}). If it is a working format, describe it in the project format descriptor; if it is a backup/scratch file, mark it ignored.`);
     const loose = lists.filter((x) => x.loose);
     const names = loose.length ? ownNames(project) : '';
-    if (loose.length) out.push(`cut0 can read the edit list${loose.length === 1 ? '' : 's'} ${called(loose)}, but the film has no part of that name, so ${loose.length === 1 ? 'it is' : 'they are'} not shown. If ${loose.length === 1 ? 'it is' : 'one is'} for the person to see, name it for a part and a version, such as "ending-v2"${names ? `; the parts are ${names}` : ''}.`);
+    if (loose.length) out.push(`cut0 read ${called(loose)}, which does not match a known part${names ? ` (${names})` : ''}. If it belongs to a part, link it in the project format descriptor, or ignore it if it is scratch.`);
     return out.join('\n');
   }
 

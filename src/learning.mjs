@@ -172,10 +172,171 @@ export const MEASURES = {
     params: {}, need: [], dflt: {}, taste: 'cut_in_word', words: true, cuts: true,
     says: () => 'no cut inside a spoken word',
     find(film, c, add) {
-      for (const x of film.words?.cuts ?? []) add(x.shot, `At ${film.clock(x.at_s)}, a shot ${x.edge === 'in' ? 'begins' : 'ends'} in the middle of a spoken word.`, { edge: x.edge, at_s: x.at_s, source_at_s: x.source_at_s, clip: x.clip, word_in_s: x.word_in_s, word_out_s: x.word_out_s });
+      for (const x of film.words?.cuts ?? []) add(x.shot, `At ${film.clock(x.at_s)}, a shot ${x.edge === 'in' ? 'begins' : 'ends'} ${x.voice ? 'while a voice is heard' : 'in the middle of a spoken word'}.`, { edge: x.edge, at_s: x.at_s, source_at_s: x.source_at_s, clip: x.clip, word_in_s: x.word_in_s, word_out_s: x.word_out_s, ...(x.voice ? { voice: true } : {}) });
     },
     unread: (film) => [...(film.words?.unread ?? []), ...missingIn(film).map((s) => s.index)],
     looked: (film) => film.words?.looked ?? 0,
+  },
+  // Continuity, export, table, and reference rule shapes: each detector measures neutrally and
+  // fails ONLY when a standing owner check of its measure reaches the work (continuity/rules.mjs).
+  'footage.repeat': {
+    params: { min_overlap_s: [0, 60] },
+    booleans: ['cross_part', 'include_credits', 'include_outtakes', 'exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_overlap_s: 4 / 24, cross_part: true, include_credits: true, include_outtakes: true, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `no moment twice${c.cross_part === false ? ' in the same part' : ' across the film'}${c.include_credits === false ? ' (outside credits)' : ''}${c.include_outtakes === false ? ' (outside outtakes)' : ''}`,
+  },
+  'clip.adjacent': {
+    params: { min_shots_between: [0, 50] }, whole: ['min_shots_between'],
+    booleans: ['same_clip_only', 'exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_shots_between: 2, same_clip_only: true, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => (c.min_shots_between ? `at least ${c.min_shots_between} shots between uses of one clip` : 'never the same clip twice in a row'),
+  },
+  'cut.beat': {
+    params: { tolerance_frames: [0, 12], min_aligned_share: [0, 1] }, whole: ['tolerance_frames'],
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { tolerance_frames: 2, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `cuts on the beat (within ${c.tolerance_frames} frames)`,
+  },
+  'sound.level_jump': {
+    params: { max_delta_lu: [1, 60] },
+    enums: { boundary: ['any', 'cut', 'scene', 'song'] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { max_delta_lu: 8, boundary: 'any', exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `no ${c.boundary === 'any' ? '' : `${c.boundary} `}level jump over ${c.max_delta_lu} LU`,
+  },
+  'sound.duck': {
+    params: { min_overlap_s: [0.1, 30], max_music_db: [-60, 0] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_overlap_s: 0.5, max_music_db: -4, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `duck music to ${c.max_music_db} dB or lower over dialogue`,
+  },
+  'music.phrase_cut': {
+    params: { tolerance_s: [0.05, 5] },
+    enums: { edge: ['any', 'entry', 'exit'] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { edge: 'any', tolerance_s: 0.35, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `songs ${c.edge === 'exit' ? 'leave at a phrase end' : c.edge === 'entry' ? 'enter at a phrase start' : 'enter and leave at phrase boundaries'}`,
+  },
+  'music.fade_cut': {
+    params: { max_fade_s: [0.1, 20] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { max_fade_s: 3.5, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'no quick fade-out / fade-in between songs',
+  },
+  'music.real_start': {
+    params: { tolerance_s: [0.05, 5] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { tolerance_s: 0.5, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'songs play as recorded from a real start',
+  },
+  'music.drop_energy': {
+    params: { min_motion: [0, 20], min_loudness: [-70, 0] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_motion: 0.8, min_loudness: -24, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'musical drops land on moving shots',
+  },
+  'export.black': {
+    params: { min_s: [0.04, 60], allow_head_s: [0, 60], allow_tail_s: [0, 60] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_s: 0.25, allow_head_s: 0, allow_tail_s: 0, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `no black passages over ${c.min_s} s${c.allow_head_s || c.allow_tail_s ? ' (outside allowed head/tail)' : ''}`,
+  },
+  'export.silence': {
+    params: { min_s: [0.1, 60], threshold_db: [-80, -10], allow_head_s: [0, 60], allow_tail_s: [0, 60] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_s: 1.5, threshold_db: -48, allow_head_s: 0, allow_tail_s: 0, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `no silence over ${c.min_s} s`,
+  },
+  'shot.flash': {
+    params: { min_frames: [1, 30] }, whole: ['min_frames'],
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_frames: 4, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: (c) => `no accidental flash frames under ${c.min_frames} frames`,
+  },
+  'camera.clash': {
+    params: { require_bridge_s: [0.05, 5] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { require_bridge_s: 0.25, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'bridge cuts between different cameras with sound or transition',
+  },
+  'face.outside_group': {
+    params: { min_box_h: [0, 1] },
+    booleans: ['featured_only', 'exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_box_h: 0.08, featured_only: true, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'no featured person outside the group',
+  },
+  'payoff.clipped': {
+    params: { margin_s: [0.04, 10] },
+    booleans: ['exempt_marked_intent', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { margin_s: 0.08, exempt_marked_intent: true, blocking: true },
+    continuity: true,
+    says: () => 'do not cut before a recorded payoff finishes',
+  },
+  'placeholder.done': {
+    params: {},
+    booleans: ['check_gaps', 'check_titles', 'check_markers', 'check_held', 'blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { check_gaps: true, check_titles: false, check_markers: true, check_held: true, blocking: true },
+    continuity: true,
+    says: () => 'no placeholders left in finished parts',
+  },
+  'speech.fade': {
+    params: { min_frames: [0, 60], max_frames: [1, 120] }, whole: ['min_frames', 'max_frames'],
+    booleans: ['blocking'],
+    lists: { parts: [50, 80], exclude_parts: [50, 80] },
+    need: [], dflt: { min_frames: 2, max_frames: 16, blocking: false },
+    continuity: true,
+    says: (c) => `dialogue fades between ${c.min_frames} and ${c.max_frames} frames`,
+  },
+  'reference.pacing': {
+    params: { max_ratio: [1.1, 10], min_ratio: [0.1, 0.9] },
+    booleans: ['blocking'],
+    need: [], dflt: { max_ratio: 2.5, min_ratio: 0.4, blocking: true },
+    continuity: true,
+    says: (c) => `shot pacing within ${c.min_ratio}x to ${c.max_ratio}x of reference`,
+  },
+  'reference.beat_sync': {
+    params: { max_drop_share: [0.05, 1] },
+    booleans: ['blocking'],
+    need: [], dflt: { max_drop_share: 0.35, blocking: true },
+    continuity: true,
+    says: (c) => `beat-cut alignment within ${Math.round(c.max_drop_share * 100)} pp of reference`,
+  },
+  'reference.song_change': {
+    params: {},
+    booleans: ['blocking'],
+    need: [], dflt: { blocking: true },
+    continuity: true,
+    says: () => 'song transitions match reference style',
   },
 };
 // The shots of a version (taste-rules.mjs filmOf) that could not be read; the numbers of those of which it is not
@@ -215,8 +376,9 @@ export function readTogether(list) {
   for (const { unmeasured = 0, of = unmeasured } of list) { out.of += of; out.unmeasured += Math.min(of, unmeasured); }
   return out;
 }
-// Whether a rule is told of versions: how long an export is, is measured on exports alone.
-export const ofVersions = (c) => c.measure !== 'export.duration';
+// Whether a rule is told of versions: how long an export is, is measured on exports alone, and
+// continuity/export/reference measures are evaluated by continuity/rules.mjs rather than range checks.
+export const ofVersions = (c) => c.measure !== 'export.duration' && !MEASURES[c.measure]?.continuity;
 export const TASTE_MEASURES = Object.keys(MEASURES).filter((k) => MEASURES[k].taste);
 
 // What the owner keeps, in the same records as his checks: a shot (the owner action keep) and a part
@@ -244,6 +406,24 @@ export function conditionOf(measure, input, fail) {
     if (!num(input[k]) || input[k] < lo || input[k] > hi) fail(k, `${k} is a number from ${lo} to ${hi}.`);
     else if ((m.whole ?? []).includes(k) && !Number.isInteger(input[k])) fail(k, `${k} is a whole number from ${lo} to ${hi}.`);
     else condition[k] = input[k];
+  }
+  for (const k of m.booleans ?? []) {
+    if (input[k] === undefined) continue;
+    if (typeof input[k] !== 'boolean') fail(k, `${k} is true or false.`);
+    else condition[k] = input[k];
+  }
+  for (const [k, allowed] of Object.entries(m.enums ?? {})) {
+    if (input[k] === undefined) continue;
+    if (!isStr(input[k]) || !allowed.includes(input[k])) fail(k, `${k} is one of ${allowed.join(', ')}.`);
+    else condition[k] = input[k];
+  }
+  if (input.scene !== undefined && m.continuity) {
+    if (!isStr(input.scene) || input.scene.length > 80) fail('scene', 'scene is a part id or name.');
+    else condition.scene = input.scene.trim();
+  }
+  if (input.person !== undefined && m.continuity) {
+    if (!isStr(input.person) || input.person.length > 80) fail('person', 'person is a person key or letter.');
+    else condition.person = input.person.trim();
   }
   for (const [k, [most, longest]] of Object.entries(m.lists ?? {})) {
     if (input[k] === undefined) continue;
@@ -700,11 +880,12 @@ export function countersOf(db, project) {
   }
   const madeIn = db.prepare("SELECT c.id, c.args FROM call_records r JOIN calls c ON c.id = r.call WHERE r.record = ? AND r.change = 'created'");
   const pushedIn = db.prepare("SELECT record FROM call_records WHERE call = ? AND change = 'pushed'");
-  const made = db.prepare('SELECT payload FROM events WHERE ref = ? ORDER BY id LIMIT 1');
+  // A record is named after the event that made it, and nothing before that event speaks of it.
+  const made = db.prepare('SELECT payload FROM events WHERE ref = ? AND id >= ? ORDER BY id LIMIT 1');
   const credit = (record, how) => {
     const calls = madeIn.all(record);
     if (!calls.length) return;
-    const body = made.get(record)?.payload ?? '{}';
+    const body = made.get(record, Number(/^[a-z]+(\d+)/.exec(record)?.[1] ?? 0))?.payload ?? '{}';
     const p = JSON.parse(body);
     const named = new Set([...body.matchAll(/\bt\d+\b/g)].map((m) => m[0]).filter((id) => mine.has(id)));
     const got = new Set();

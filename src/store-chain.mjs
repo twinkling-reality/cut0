@@ -22,7 +22,10 @@ import { applyAssetLabels } from './clip-labels-store.mjs';
 import { applyFindingsFine } from './finding-fine.mjs';
 import { applyLearnedDid } from './learned-did.mjs';
 import { applyLearnedKept } from './learned-kept.mjs';
-import { COLS, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
+import { applyStoryPlan } from './story-plan-store.mjs';
+import { applyStoryWay } from './stories-store.mjs';
+import { applyHappening } from './happenings/store.mjs';
+import { COLS, NUMBERED, ZERO, VIEWS, VIEW_TABLES, SCHEMA_HASH, makeIndexes } from './store-schema.mjs';
 import { OUT, folderIn, folderOut, settleAll, show } from './clips-out.mjs';
 
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -320,6 +323,9 @@ export function chainPayload(text) {
 // How many events are read between two looks at how far it is (onStep, start-progress.mjs).
 const STEP_ROWS = 2048;
 
+// The first event with a number below 1, or null: cut0 gives none, so another program added it.
+export const beforeFirst = (db) => db.prepare('SELECT id FROM events WHERE id < 1 ORDER BY id LIMIT 1').get()?.id ?? null;
+
 // Check every event's hash against the one before it. Returns { ok, events, head, keyed, verified, dvStart } or failure.
 //
 // When a new chain was begun after a key was lost, the newest event of kind "chain" is its first.
@@ -327,6 +333,8 @@ const STEP_ROWS = 2048;
 // gone, so they are checked against the digest that event holds of all of them; it is itself under
 // the present key, like everything after it. since: the id of that event, when there is one.
 export function verifyChain(db, verifyStmt, hmacKey, verified, { incremental = false, initialDataVersion = null, onStep = null } = {}) {
+  const odd = beforeFirst(db);
+  if (odd !== null) return { ok: false, events: 0, bad: odd };
   const turn = db.prepare("SELECT id FROM events WHERE kind = 'chain' ORDER BY id DESC LIMIT 1").get()?.id ?? null;
   if (incremental && turn !== null && turn > verified.id) incremental = false;
   const before = turn !== null && !incremental ? crypto.createHash('sha256') : null;
@@ -372,7 +380,7 @@ export function rowSum(row) {
 export function tableSum(db, table, where = '', ...args) {
   let sum = 0n;
   let n = 0;
-  const stmt = db.prepare(`SELECT * FROM ${table} ${where}`);
+  const stmt = db.prepare(`SELECT ${NUMBERED.includes(table.replace('main.', '')) ? 'rowid, ' : ''}* FROM ${table} ${where}`);
   stmt.setReturnArrays(true);
   for (const row of stmt.iterate(...args)) {
     sum = (sum + rowSum(row)) & ROW_SUM;
@@ -395,8 +403,8 @@ export const digestsHash = (of) => sha256(JSON.stringify(VIEW_TABLES.map((t) => 
 export function snapshotViews(db) {
   const out = {};
   for (const t of VIEW_TABLES) {
-    out[t] = t === 'search'
-      ? db.prepare('SELECT * FROM search ORDER BY ref, type, text').all()
+    out[t] = t === 'search' || t === 'search_private'
+      ? db.prepare(`SELECT * FROM ${t} ORDER BY ref, type, text`).all()
       : t === 'moment_search'
         ? db.prepare('SELECT * FROM moment_search ORDER BY ref, kind, in_s, text').all()
         : db.prepare(`SELECT * FROM main.${t} ORDER BY 1, 2`).all();
@@ -516,6 +524,7 @@ export function prepApply(db) {
     laneCheckpoint: db.prepare('UPDATE lanes SET checkpoint = ? WHERE name = ?'),
     laneCursor: db.prepare('UPDATE lanes SET cursor = ? WHERE name = ?'),
     fts: db.prepare('INSERT INTO search (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
+    ftsPrivate: db.prepare('INSERT INTO search_private (text, ref, type, project, class, asset) VALUES (?, ?, ?, ?, ?, ?)'),
     moment: db.prepare('INSERT INTO moment_search (text, kind, ref, project, asset, in_s, out_s, post, n) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     assetGet: db.prepare('SELECT * FROM assets WHERE id = ?'),
     claimGet: db.prepare('SELECT * FROM main.claims WHERE id = ?'),
@@ -531,7 +540,7 @@ export const makerOf = (ev, p) => (ev.actor_type === 'daemon' && Number.isIntege
 export function applyEvent(db, vq, ev, lastWorked = null) {
   const index = (text, ref, type, project, cls, asset) => {
     const t = String(text ?? '').trim();
-    if (t) vq.fts.run(t.slice(0, 20000), ref, type, project ?? '', cls, asset ?? null);
+    if (t) (cls === 'D' ? vq.fts : vq.ftsPrivate).run(t.slice(0, 20000), ref, type, project ?? '', cls, asset ?? null);
   };
   const momentIndex = (kind, p, e, asset = e.about_asset, inS = undefined, outS = undefined) => {
     if (inS === undefined) {
@@ -570,6 +579,15 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
         p.premise === null || p.premise === undefined ? null : ev.id,
         ev.project,
       );
+      break;
+    case 'story_plan':
+      applyStoryPlan(db, ev, p);
+      break;
+    case 'story_way':
+      applyStoryWay(db, ev, p);
+      break;
+    case 'happening':
+      applyHappening(db, ev, p);
       break;
     case 'setting':
       vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);

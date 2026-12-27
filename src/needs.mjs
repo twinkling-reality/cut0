@@ -36,7 +36,7 @@ export const NEEDS = Object.freeze({
   },
   extractor: {
     name: 'Footage reader',
-    when: { missing: { ...unbuilt, fix: 'Fix macOS and Developer tools above, then run cut0 doctor again.' }, broken: { ...unbuilt, fix: UPDATE_TOOLS }, slow: { ...unbuilt, fix: 'Building it took more than 5 minutes: try again.' } },
+    when: { missing: { ...unbuilt, fix: 'Fix macOS and Developer tools above, then run cut0 doctor again.' }, broken: { ...unbuilt, fix: UPDATE_TOOLS }, slow: { ...unbuilt, fix: 'Building it took more than 20 minutes, as this Mac has much to do: try again when it has less.' } },
     now: 'the footage reader is built now',
   },
 });

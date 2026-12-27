@@ -27,7 +27,7 @@ const INK3 = 'rgb(106, 107, 107)';
 const RULE = 'rgb(198, 198, 199)';
 const SIGN = 'rgb(140, 141, 141)';
 const EMPTY = 'rgb(234, 235, 235)';
-const PAGES = ['film', 'library', 'breakdown', 'review', 'techniques', 'settings'];
+const PAGES = ['film', 'footage', 'settings'];
 const KEYS = { q: ['q', 81, 'KeyQ'], e: ['e', 69, 'KeyE'], ArrowDown: ['ArrowDown', 40, 'ArrowDown'], ArrowUp: ['ArrowUp', 38, 'ArrowUp'], Tab: ['Tab', 9, 'Tab'] };
 
 // The page's own files from src/board on a port of its own, nothing else.
@@ -141,7 +141,7 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
         // Never over a neighbour's letters or a key cap.
         const others = [...s.words.filter((w) => !w.here).map((w) => ({ what: w.id, l: w.letters.l, r: w.letters.r })), ...s.caps.map((c, k) => ({ what: k ? 'E' : 'Q', l: c.l, r: c.r }))];
         for (const o of others) assert.ok(o.r <= s.mark.l - 0.5 || o.l >= s.mark.r + 0.5, `${size}, ${id}: the bar and its mark clear of ${o.what} (${JSON.stringify([s.mark.l, s.mark.r, o.l, o.r])})`);
-        if (id === 'film' || id === 'review' || id === 'settings') await p.shot(`row-${id}`, '[data-demo=bar]');
+        await p.shot(`row-${id}`, '[data-demo=bar]');
       }
       // No word moves: every word's left edge, the row's ends and the caps the same on every page.
       const first = seen[0];
@@ -153,17 +153,17 @@ test('the page bar and the left list, one piece each, on made-up data', { skip, 
       // Q and E step along the row, stopping at the ends.
       await p.key('e');
       assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'settings', `${size}: E on the last page stays`);
-      for (const want of ['techniques', 'review']) { await p.key('q'); assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), want, `${size}: Q steps left to ${want}`); }
+      for (const want of ['footage', 'film']) { await p.key('q'); assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), want, `${size}: Q steps left to ${want}`); }
       await p.key('e');
-      assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'techniques', `${size}: E steps right`);
+      assert.equal(await p.ev("return document.querySelector('[data-demo=bar] .frame-views').dataset.here;"), 'footage', `${size}: E steps right`);
       // Under the pointer another word goes to the second ink; the word on the bar stays.
-      await p.mouse('[data-demo=bar] .frame-view[data-view=library]');
-      assert.equal(await p.ev("return getComputedStyle(document.querySelector('[data-demo=bar] .frame-view[data-view=library]')).color;"), INK2, `${size}: the pointer over a page's word`);
+      await p.mouse('[data-demo=bar] .frame-view[data-view=settings]');
+      assert.equal(await p.ev("return getComputedStyle(document.querySelector('[data-demo=bar] .frame-view[data-view=settings]')).color;"), INK2, `${size}: the pointer over a page's word`);
       await p.mouse('[data-demo=bar] .frame-view.here');
       assert.equal(await p.ev("return getComputedStyle(document.querySelector('[data-demo=bar] .frame-view.here')).color;"), PAGE, `${size}: the pointer over the page he is on changes nothing`);
       await p.away();
       // A word takes a visible ring when Tab reaches it.
-      const ring = await p.ev("const w = document.querySelector('[data-demo=bar] .frame-view[data-view=library]'); w.focus({ focusVisible: true }); const s = getComputedStyle(w); const out = [w.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; w.blur(); return out;");
+      const ring = await p.ev("const w = document.querySelector('[data-demo=bar] .frame-view[data-view=settings]'); w.focus({ focusVisible: true }); const s = getComputedStyle(w); const out = [w.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; w.blur(); return out;");
       assert.deepEqual(ring, [true, 'solid', '1px', INK], `${size}: a word's focus ring`);
 
       // ---- The left list, open and chosen.
@@ -325,6 +325,17 @@ test('the blue and its tint are named only on the parts that mark where he is', 
     }
   }
   assert.deepEqual(uses.sort(), ['board.css: :is(#chosen-band, .chosen-band) uses --here-tint', 'board.css: .frame-view-bar uses --here', 'board.css: .grp-strip.open .grp-bar.here uses --here',
-    // The one thing to do: the button that connects a chat, and the Connect in its panel.
-    'board.css: .place-button.connect uses --here', 'one-place.css: .place .place-act.first uses --here'].sort());
+    // On a phone, the heading that is open, over what it holds.
+    'page.css: .page.small .pg-at > .grp-bar uses --here',
+    // On a phone, the page he is on; on a cut, where it plays, and the version in hand.
+    'board.css: .phone-dock-btn.on > span uses --here', 'cut.css: .cut-now uses --here', 'cut.css: .cut-comment.now > .cut-at uses --here', 'cut.css: .ver-lines > circle.now uses --here --here', 'cut.css: .ver.held.now::before uses --here',
+    // Beside the film: the heading that is open, how far the story has played, and the place of a technique that plays.
+    'film-shape.css: .shape-now uses --here',
+    'cut.css: .cut-tab[aria-selected="true"]::before uses --here', 'cut.css: .story-part::before uses --here', 'cut.css: .story-part.begun .story-dot uses --here --here', 'cut.css: .cut-place.on::before uses --here',
+    // And of a technique, how it is done or where to try it, the one that is open.
+    'craft.css: .craft-more[aria-expanded="true"]::before uses --here',
+    // On Story: the one in hand, where it plays, and what an agent looks at now.
+    'story-page.css: .sp-story.on > .grp-bar uses --here', 'story-page.css: .sp-now uses --here --here', 'story-page.css: .sp-cell.looks .sp-pic uses --here',
+    // On Footage: what an agent looks at now.
+    'library.css: .library .lib-cell.lib-looking .lib-pic uses --here', 'library.css: .library .lib-look-pip uses --here', 'library.css: .library .lib-looking-now uses --here'].sort());
 });

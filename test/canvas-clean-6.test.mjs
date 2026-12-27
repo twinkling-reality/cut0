@@ -1,22 +1,22 @@
 // One frame for every view (src/board/frame.js) in headless Chrome on stand-in daemons with made-up
 // films and a made-up library (test/canvas-clean-made.mjs, test/library-made.mjs). In every view and
-// state (the film at rest, its versions, the ask, playing, the agents open, the Library at rest, its
+// state (the film at rest, its versions, the ask, playing, the agents open, Footage at rest, its
 // search, its results, a clip playing in it, and the page without a session) the top line and the
 // command row have the same box: the same left margin, y, height and right edge, at 1380 by 800 and
-// 1100 by 700. The way out (Esc) is the last command wherever there is one, and the Library shows it
+// 1100 by 700. The way out (Esc) is the last command wherever there is one, and Footage shows it
 // once. The row of views (Q FILM LIBRARY BREAKDOWN REVIEW TECHNIQUES AGENTS SETTINGS E) sits at the top line's right end, at the same box in every view; L does nothing while the ask line has the keys;
-// "/" on the main screen reaches the ask line and "/" in the Library its search. No answer of 400 or
+// "/" on the main screen reaches the ask line and "/" on Footage its search. No answer of 400 or
 // more. Set CUT0_CLEAN_SHOTS to a folder for one shot of each view at 1380 by 800.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { realFilm, PICS } from './canvas-clean-real.mjs';
 import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,7 +46,7 @@ async function open(chrome, url, { width, height, pics = true }) {
   tab.on('Network.responseReceived', (p) => { if (p.response.status >= 400 && !/\/favicon\.ico$/.test(p.response.url)) refused.push(`${p.response.status} ${new URL(p.response.url).pathname}`); });
   tab.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
   await tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  // The film's made-up pictures; the Library's stand-in makes its own, so they are left to it.
+  // The film's made-up pictures; that of Footage makes its own, so they are left to it.
   if (pics) await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: stillsFrom(PICS) });
   await tab.navigate(url);
   const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
@@ -68,10 +68,10 @@ async function open(chrome, url, { width, height, pics = true }) {
     const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  // The frame in sight: the Library's when it is open, else the board's.
+  // The frame in sight: the page's when one is open, else the board's.
   const frame = () => ev(`
     const rect = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), h: Math.round(r.height), r: Math.round(r.right) }; };
-    const scope = document.querySelector('body > .library:not(.leaving), body > .breakdown, body > .review, body > .techniques, body > .settings') ?? document.getElementById('board');
+    const scope = document.querySelector('body > .page:not(.leaving)') ?? document.getElementById('board');
     const cmds = [...scope.querySelectorAll('.frame-commands .frame-command')].map((b) => b.textContent);
     const line = scope.querySelector('.frame-line');
     const row = scope.querySelector('.frame-views');
@@ -80,7 +80,7 @@ async function open(chrome, url, { width, height, pics = true }) {
 }
 
 test('one frame for every view: the top line and the command row never move', { skip, timeout: 900000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-frame-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('frame-clip'));
   const lib = madeLibrary();
   const film = await serveReal(realFilm({ six: true }), { clip: path.join(clipDir, 'c1.mp4'), answers: oneAgent() });
   const library = await serveLibrary(lib, { clipDir });
@@ -109,7 +109,7 @@ test('one frame for every view: the top line and the command row never move', { 
       await pause(600);
       const rest = await look(p, 'film-rest');
       assert.deepEqual(rest.lineKeys, ['Q', 'E'], `${size}: Q and E at the ends of the row of views`);
-      assert.deepEqual(rest.views, ['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'], `${size}: the views' names in the row`);
+      assert.deepEqual(rest.views, ['Story', 'Film', 'Footage', 'Settings'], `${size}: the views' names in the row`);
       assert.equal(rest.here, 'film', `${size}: FILM is where he is`);
       assert.ok(await p.ev("const l = document.querySelector('.frame-line').getBoundingClientRect(); const b = document.querySelector('.frame-line .place-button').getBoundingClientRect(); const d = document.querySelector('.frame-line .frame-views').getBoundingClientRect(); return Math.abs(l.right - b.right) < 1 && d.right < b.left;"), `${size}: the one button at the right end, the row before it`);
       await p.key('ArrowDown');
@@ -118,7 +118,7 @@ test('one frame for every view: the top line and the command row never move', { 
       await p.key('/');
       assert.ok(await p.ev("return document.activeElement?.classList.contains('chapter-ask-field');"), `${size}: "/" reaches the ask line`);
       await p.key('l');
-      assert.ok(!(await p.ev("return !!document.querySelector('body > .library');")), `${size}: L in the ask line opens nothing`);
+      assert.ok(!(await p.ev("return !!document.querySelector('body > .page');")), `${size}: L in the ask line opens nothing`);
       assert.equal(await p.ev("return document.querySelector('.chapter-ask-field').value;"), 'l', `${size}: L is typed`);
       await look(p, 'film-asking');
       await p.key('Escape');
@@ -137,75 +137,81 @@ test('one frame for every view: the top line and the command row never move', { 
       assert.deepEqual(p.refused, [], `${size}: no answer of 400 or more on the film`);
       await p.close();
 
-      // The Library: at rest, its search, its results, a clip playing.
+      // Footage: at rest, its search, its results, a clip playing.
       const q = await open(chrome, `${library.url}#code=made-up`, { width: w, height: h, pics: false });
       await q.wait("return document.querySelectorAll('.chapters .item').length >= 1");
       await pause(400);
-      const main = await look(q, 'library-film');
+      const main = await look(q, 'footage-film');
       await q.key('l');
-      await q.wait("return document.querySelector('body > .library') && document.querySelectorAll('.lib-cell img').length >= 6");
+      await q.wait("return document.querySelector('body > .page') && document.querySelectorAll('.lib-cell img').length >= 6");
       // The clip in hand has its picture and its moments theirs.
       await q.wait("const m = [...document.querySelectorAll('.lib-moment')]; return document.querySelector('.lib-large img') && m.length && m.every((e) => e.querySelector('img'));", 20000);
       await pause(300);
-      const at = await look(q, 'library-rest');
-      assert.ok(!at.cmds.some((c) => c.startsWith('Esc')), `${size}: no Esc FILM in the Library's corner row; FILM in the row of pages is the way out`);
-      assert.deepEqual(at.lineKeys, ['Q', 'E'], `${size}: only Q and E in the Library's top line`);
-      assert.equal(at.here, 'library', `${size}: LIBRARY is where he is`);
-      assert.deepEqual(at.row, rest.row, `${size}: the row of views at the same box in the Library`);
+      const at = await look(q, 'footage-rest');
+      assert.ok(!at.cmds.some((c) => c.startsWith('Esc')), `${size}: no Esc FILM in the corner row; FILM in the row of pages is the way out`);
+      assert.deepEqual(at.lineKeys, ['Q', 'E'], `${size}: only Q and E in its top line`);
+      assert.equal(at.here, 'footage', `${size}: FOOTAGE is where he is`);
+      assert.deepEqual(at.row, rest.row, `${size}: the row of views at the same box on Footage`);
       await q.key('/');
-      assert.ok(await q.ev("return document.activeElement === document.querySelector('.library .lib-search');"), `${size}: "/" in the Library reaches its search`);
+      assert.ok(await q.ev("return document.activeElement === document.querySelector('.page .pg-field');"), `${size}: "/" on Footage reaches its search`);
       assert.equal(await q.ev("return document.querySelector('.chapter-ask-field')?.value ?? '';"), '', `${size}: nothing typed in the ask line`);
-      await look(q, 'library-search');
+      await look(q, 'footage-search');
       await q.type('sky');
       await q.key('Enter', 600);
       await q.wait("return document.querySelector('.lib-results .lib-result')", 10000).catch(() => null);
-      await look(q, 'library-results');
+      await look(q, 'footage-results');
       await q.key('Escape', 300);
       await q.key(' ', 600);
-      await look(q, 'library-playing');
+      await look(q, 'footage-playing');
       await q.key('Escape', 300);
-      // A click on FILM in the row of pages closes it; L LIBRARY opens it again; Escape closes it.
-      await q.ev("document.querySelector('.library .frame-view[data-view=film]').click(); return true;");
-      await q.wait("return !document.querySelector('body > .library')");
-      await q.ev("document.querySelector('.frame-line .frame-view[data-view=library]').click(); return true;");
-      await q.wait("return document.querySelector('body > .library')");
+      // A click on FILM in the row of pages closes it; FOOTAGE opens it again; Escape closes it.
+      await q.ev("document.querySelector('.page .frame-view[data-view=film]').click(); return true;");
+      await q.wait("return !document.querySelector('body > .page')");
+      await q.ev("document.querySelector('.frame-line .frame-view[data-view=footage]').click(); return true;");
+      await q.wait("return document.querySelector('body > .page')");
       await q.key('Escape');
-      await q.wait("return !document.querySelector('body > .library')");
+      await q.wait("return !document.querySelector('body > .page')");
       assert.deepEqual((await q.frame()).line, main.line, `${size}: the film's top line back in place`);
-      // E steps right to the Library, Q steps back left to the film; Q on the film's end does nothing.
+      // E steps right to Footage, Q steps back left to the film; Q on the film's end does nothing.
       await q.key('e');
-      await q.wait("return document.querySelector('body > .library:not(.leaving) .frame-views')?.dataset.here === 'library'");
+      await q.wait("return document.querySelector('body > .page:not(.leaving) .frame-views')?.dataset.here === 'footage'");
       await q.key('q');
-      await q.wait("return !document.querySelector('body > .library')");
+      await q.wait("return !document.querySelector('body > .page')");
       await q.key('q', 300);
       assert.equal(await q.ev("return document.querySelector('#board .frame-views').dataset.here;"), 'film', `${size}: Q on the first view stays on the film`);
-      // BREAKDOWN and REVIEW open from the row, one view at a time, the row at the same box in each;
+      // FOOTAGE and SETTINGS open from the row, one page at a time, the row at the same box in each;
       // Escape goes back to FILM.
-      const rowIn = (sel) => q.ev(`const r = document.querySelector('${sel} .frame-views'); if (!r) return null; const b = r.getBoundingClientRect(); return { here: r.dataset.here, x: Math.round(b.left), y: Math.round(b.top), h: Math.round(b.height), r: Math.round(b.right) };`);
-      await q.ev("document.querySelector('#board .frame-view[data-view=breakdown]').click(); return true;");
-      await q.wait("return document.querySelector('body > .breakdown .frame-views')");
-      const bd = await rowIn('body > .breakdown');
-      assert.deepEqual(bd, { here: 'breakdown', x: rest.row.x, y: rest.row.y, h: rest.row.h, r: rest.row.r }, `${size}: BREAKDOWN, the row in place`);
-      await look(q, 'breakdown');
+      const rowIn = (of, sel) => of.ev(`const r = document.querySelector('${sel} .frame-views'); if (!r) return null; const b = r.getBoundingClientRect(); return { here: r.dataset.here, x: Math.round(b.left), y: Math.round(b.top), h: Math.round(b.height), r: Math.round(b.right) };`);
+      const inPlace = (here) => ({ here, x: rest.row.x, y: rest.row.y, h: rest.row.h, r: rest.row.r });
+      await q.ev("document.querySelector('#board .frame-view[data-view=footage]').click(); return true;");
+      await q.wait("return document.querySelector('body > .footage-page .frame-views')");
       await q.key('e');
-      await q.wait("return document.querySelector('body > .review .frame-views') && !document.querySelector('body > .breakdown')");
-      const rv = await rowIn('body > .review');
-      assert.deepEqual(rv, { here: 'review', x: rest.row.x, y: rest.row.y, h: rest.row.h, r: rest.row.r }, `${size}: REVIEW, the row in place`);
-      assert.equal(await q.ev("return document.querySelectorAll('body > .library:not(.leaving), body > .breakdown, body > .review').length;"), 1, `${size}: one view at a time`);
-      await look(q, 'review');
-      await q.key('e');
-      await q.wait("return document.querySelector('body > .techniques .frame-views') && !document.querySelector('body > .review')");
-      assert.deepEqual(await rowIn('body > .techniques'), { here: 'techniques', x: rest.row.x, y: rest.row.y, h: rest.row.h, r: rest.row.r }, `${size}: TECHNIQUES, the row in place`);
-      await look(q, 'techniques');
-      await q.key('e');
-      await q.wait("return document.querySelector('body > .settings .frame-views') && !document.querySelector('body > .techniques')");
-      assert.deepEqual(await rowIn('body > .settings'), { here: 'settings', x: rest.row.x, y: rest.row.y, h: rest.row.h, r: rest.row.r }, `${size}: SETTINGS, the row in place`);
+      await q.wait("return document.querySelector('body > .settings-page .frame-views') && !document.querySelector('body > .footage-page')");
+      assert.deepEqual(await rowIn(q, 'body > .settings-page'), inPlace('settings'), `${size}: SETTINGS, the row in place`);
       await look(q, 'settings');
+      await q.key('e', 300);
+      assert.equal(await q.ev("return document.querySelectorAll('body > .settings-page').length;"), 1, `${size}: E on the last page stays`);
       await q.key('Escape');
-      await q.wait("return !document.querySelector('body > .settings')");
+      await q.wait("return !document.querySelector('body > .settings-page')");
       assert.equal(await q.ev("return document.querySelector('#board .frame-views').dataset.here;"), 'film', `${size}: Escape goes back to FILM`);
-      assert.deepEqual(q.errors, [], `${size}: no page errors in the Library`);
-      assert.deepEqual(q.refused, [], `${size}: no answer of 400 or more in the Library`);
+      // What belongs to the film is reached by its address, with FILM where he is; pressed, FILM goes back to it.
+      const v = await open(chrome, `${library.url}?view=review#code=made-up`, { width: w, height: h, pics: false });
+      await v.wait("return document.querySelector('body > .page .frame-views')");
+      assert.deepEqual(await rowIn(v, 'body > .review-page'), inPlace('film'), `${size}: the checks, the row in place`);
+      await look(v, 'review');
+      await v.ev("document.querySelector('body > .page .frame-view[data-view=film]').click(); return true;");
+      await v.wait("return !document.querySelector('body > .review-page')");
+      assert.deepEqual([v.errors, v.refused], [[], []], size);
+      await v.close();
+      // Where the pages that were one each are now: an address kept from before opens there.
+      for (const [was, page, heading] of [['library', 'footage', 'clips'], ['breakdown', 'footage', 'people'], ['techniques', 'footage', 'techniques'], ['settings', 'settings', 'film']]) {
+        const o = await open(chrome, `${library.url}?view=${was}#code=made-up`, { width: w, height: h, pics: false });
+        await o.wait(`return document.querySelector('body > .${page}-page .grp-strip.open')?.dataset.section === '${heading}'`);
+        assert.equal((await rowIn(o, `body > .${page}-page`)).here, page, `${size}: ?view=${was}`);
+        await o.close();
+      }
+      assert.deepEqual(q.errors, [], `${size}: no page errors on the pages`);
+      assert.deepEqual(q.refused, [], `${size}: no answer of 400 or more on the pages`);
       await q.close();
 
       // The page without a session: the same side margin, its name and its button on it.

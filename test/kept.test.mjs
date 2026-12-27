@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore, DAEMON, OWNER, agentActor, extractorActor } from '../src/store.mjs';
@@ -12,10 +11,12 @@ import { OWNER_KINDS, AGENT_KINDS, EXTRACTOR_KINDS, DAEMON_KINDS } from '../src/
 import { compareKept, fileLinks, found } from '../src/newest.mjs';
 import { analyzersOfProject, loadRunsIndex, projectClipProfiles } from '../src/footage-analysis.mjs';
 import { copyIndexOf } from '../src/copies.mjs';
+import { loadShotSignals } from '../src/shot-signals.mjs';
 import { projectCoverage } from '../src/coverage.mjs';
 import { boardFind } from '../src/board-find.mjs';
 import { createOwnerViews } from '../src/owner-views.mjs';
 import { createVersionResults } from '../src/version-results.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const EVENTS = Number(process.env.CUT0_EVENTS) || 3000;
 const SEEDS = process.env.CUT0_SEED ? [Number(process.env.CUT0_SEED)] : [1, 20, 300];
@@ -52,6 +53,7 @@ const ANY = {
 };
 const OWN = {
   precedent: { source: [], kind: 'note', scope: 'item' }, practice: { source: [] }, verdict: { target: 'b1', verdict: 'reject' },
+  happening: { act: 'take_back' },
   branch: { ranges: [{ asset: clipId(1), in: 0, out: 1 }], sources: [] }, asset: { type: 'video', probe: { duration: 9, width: 1920, height: 1080 } }, run: { params: {} },
 };
 const ACTORS = {
@@ -79,7 +81,7 @@ const answer = (fn) => { try { return JSON.stringify(fn()); } catch (e) { return
 async function live(seed) {
   const rnd = numbers(seed);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-kept-'));
+  const dir = tmpDir('kept');
   let file = path.join(dir, 'cut0.db');
   const copy = path.join(dir, 'copy.db');
   let store = null;
@@ -95,12 +97,14 @@ async function live(seed) {
   const look = () => {
     for (const p of FILMS) {
       for (const read of [fileLinks, found, loadRunsIndex, copyIndexOf, projectCoverage]) read(store, p);
+      signals(store, p);
       boardFind(store, new URLSearchParams({ project: p, q: 'made' }));
       createVersionResults({ store }).learning(p);
       for (const read of [fileLinks, found, loadRunsIndex]) read(beside, p);
     }
   };
   const clip = () => clipId(1 + Math.floor(rnd() * Math.max(1, clips)));
+  const signals = (s, p) => [...loadShotSignals(s.db, p, new Set(Array.from({ length: clips }, (_, i) => clipId(i + 1))))].map(([id, of]) => [id, [...of]]);
   const extractors = ['prints', 'speech', 'fcp-library', 'vlm-sent', 'loudness'].map((x) => extractorActor(x, 'made', 'test'));
   const newClip = (p) => { clips++; const id = clipId(clips); store.recordAsset(extractorActor('probe', 'made', 'test'), p, { id, path: `/made/${id}.mov`, type: 'video', probe: { duration: 1 + (clips % 7), width: 1920, height: 1080, rate: '25' } }); };
   const steps = [
@@ -173,7 +177,7 @@ async function live(seed) {
   };
   const hold = async () => {
     look();
-    for (const [who, s, least] of [['the store', store, 14], ['another reader', beside, 6]]) {
+    for (const [who, s, least] of [['the store', store, 16], ['another reader', beside, 6]]) {
       const { compared, differed } = await compareKept(s, { between: () => {} });
       assert.deepEqual(differed, [], `${who}: what is kept is not what a full read says`);
       assert.ok(compared >= least, `${who}: only ${compared} things were held beside a full read`);
@@ -190,6 +194,7 @@ async function live(seed) {
           analyzers: (s) => analyzersOfProject(s, p),
           clips: (s) => [...projectClipProfiles(s, p).clips],
           coverage: (s) => projectCoverage(s, p),
+          signals: (s) => signals(s, p),
         })) assert.equal(answer(() => say(store)), answer(() => say(other)), `${what} of ${p} is not what a cut0 that was just started says`);
       }
     } finally { other.close(); }

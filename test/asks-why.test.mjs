@@ -102,7 +102,7 @@ test('versions saved as records: the answer asks with the first of them as the e
 
   const form = await tool(f.d, token, 'propose', { project: Q, version_states: [{ branch: a, why: '<why this version: what it is for>' }] });
   assert.equal(form.status, 422);
-  assert.match(form.text, /still holds the form/);
+  assert.match(form.text, /the form with nothing filled in/);
   assert.equal(await obeyRecords(token, made.line), 2);
   assert.equal(reasons([a, b, c]), 3);
   assert.equal(f.d.store.getBranch(c).state, 'done', 'what else is known of it stands');
@@ -191,6 +191,9 @@ test('three versions in one step, each with all there is to say: what is wrong, 
   try {
     await g.owned('setting', { name: 'vision.faces', value: true });
     await g.owned('setting', { name: 'share.speech', value: true });
+    await g.owned('setting', { name: 'presence.say', value: true });
+    const repRule = (await g.owned('precedent', { kind: 'rule', scope: 'rule', text: 'No repeated moments.' })).ref;
+    await g.owned('check', { precedent: repRule, measure: 'footage.repeat', min_overlap_s: 0.2 });
     says('lamp', 'well we took the long road over the hill');
     says('rope', 'so we took the long road over a bridge');
     seen('boat', [1, 0, 0, 0]);
@@ -209,11 +212,13 @@ test('three versions in one step, each with all there is to say: what is wrong, 
     assert.deepEqual(blocks.map((b) => /^cut0 checked (b\d+)/.exec(b)[1]), ids, 'every one of them is told of');
     for (const b of blocks) assert.match(b, /\n- Shown twice: /, 'the gravest of each');
 
+    // Also enable the standing word-cut rule so late-v1 reports mid-word cuts alongside repeats.
+    await g.owned('check', { precedent: repRule, measure: 'word.cut' });
     const one = await hear([bad('late-v1')]);
     const order = ['- Shown twice: ', '- Cut inside a spoken word: ', '- This version and ', '- To look at, the same words in two clips', 'Counted in '].map((x) => one.indexOf(x));
     assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), `${order}\n${one}`);
-    // With a reason on it, only what is to know and to look at is left: what was wrong is put right.
-    g.write('late-v1', g.cut(['lamp', 0, 4.2], ['rope', 0, 4.2], ['gull', 1, 5]));
+    // With a reason on it and the cut word fixed (at 4.0 between words), only what is to know and to look at is left: what was wrong is put right.
+    g.write('late-v1', g.cut(['lamp', 0, 4.0], ['rope', 0, 4.0], ['gull', 1, 5]));
     const right = await hear([g.file('late-v1')]);
     assert.match(right, /what it found before is put right\./);
     assert.doesNotMatch(right, /no reason/);

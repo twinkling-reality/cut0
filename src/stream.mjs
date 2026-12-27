@@ -21,6 +21,8 @@
 //            pick, agents' scene changes waiting for an answer,
 //            and agents' requests to listen to a clip
 //   jobs     ingest progress
+//   sent     a mark for each film that moves when a cut of it is sent (sent-films.mjs): that is done by
+//            another program, and an open page plays the cut as it comes
 //   log      only when the event log does not hold together: the first event that shows it, the line
 //            for the owner, and whether cut0 writes to it all the same; whole again, it says so
 //   followed the Claude Code sessions followed now, each with its lanes and its task list (only
@@ -54,14 +56,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal } from './refusal.mjs';
 import { boardCall } from './reasons.mjs';
 import { callLine } from './activity-lines.mjs';
+import { createSentMarks } from './sent-films.mjs';
 
 // opensPerMinute: the streams the owner's session opens in a minute in place of another (with
 // maxClients open); past them one more is refused.
 const STREAM = Object.freeze({ heartbeatMs: 15000, stateMs: 1000, rosterMs: 30000, progressThrottleMs: 250, pauseMs: 60000, retryMs: 2000, batch: 100, backlogMax: 1000, maxClients: 4, opensPerMinute: 12, now: Date.now });
-const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label'];
+const EVENT_KINDS = ['role', 'role_join', 'role_merge', 'post', 'answer', 'comment', 'run_decision', 'scene', 'scene_proposal', 'thread', 'scene_work', 'listen_decision', 'version_state', 'version_hold', 'prior_route', 'batch', 'batch_state', 'export_download', 'asset_tag', 'project', 'project_title', 'project_premise', 'story_plan', 'story_way', 'happening', 'range_fact', 'range_fact_check', 'note_status', 'agent_ask', 'agent_ask_reply', 'person_name', 'person_link', 'place_name', 'asset_label'];
 // A scene change's fields as the scene op takes them (scene-plan.mjs); a proposal's reason waits.
 const SCENE_FIELDS = ['action', 'scene', 'scenes', 'parent', 'after', 'planned_after', 'at_s', 'name', 'names', 'children', 'sequences', 'role', 'line'];
-const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log'];
+const STATES = ['running', 'agents', 'waiting', 'jobs', 'progress', 'log', 'sent'];
 // The states an event can change, and those a row of the activity log or a call in flight can.
 const ON_EVENT = ['agents', 'waiting'];
 const ON_CALL = ['running', 'agents', 'waiting'];
@@ -102,6 +105,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   const states = [...STATES, ...(followed ? ['followed'] : []), ...(workFolders ? ['work_folders'] : [])];
   const onCall = followed ? [...ON_CALL, 'followed'] : ON_CALL;
   const db = store.db;
+  const sentMarks = createSentMarks(store);
   const q = {
     events: db.prepare(`SELECT id, time, kind, project, actor, ref, class, payload FROM events WHERE id > ? AND id <= ? AND ${KEPT_SQL} AND class != 'N' ORDER BY id LIMIT ?`),
     lastCall: db.prepare('SELECT coalesce(max(id), 0) AS id FROM calls'),
@@ -180,6 +184,9 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
     project: (p) => pick(p, ['title']),
     project_title: (p) => pick(p, ['title']),
     project_premise: (p) => pick(p, ['premise']),
+    story_plan: (p) => pick(p, ['premise', 'parts', 'songs']),
+    story_way: (p) => pick(p, ['action', 'from', 'name']),
+    happening: (p) => pick(p, ['act', 'happening']),
     range_fact: (p) => pick(p, ['asset', 'subject', 'from_s', 'to_s', 'kind', 'label', 'source', 'checked']),
     range_fact_check: (p) => pick(p, ['fact', 'checked', 'dispute']),
     note_status: (p) => pick(p, ['note', 'status', 'version', 'verified', 'reason']),
@@ -242,6 +249,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
       batches: store.batchProgressSummary?.() ?? null,
       items: store.listProgress?.({ limit: 100 }) ?? [],
     }),
+    sent: () => ({ films: sentMarks() }),
     // Nothing while cut0 can save, so nothing is sent.
     log: () => {
       const t = store.logTrouble?.();
@@ -370,7 +378,7 @@ export function createStream({ store, guard = (x) => x, waiting = () => [], list
   }
   function tick() {
     if (stopped) return;
-    compute(['jobs', 'progress', 'log']);
+    compute(['jobs', 'progress', 'sent', 'log']);
     for (const c of [...clients]) safely(c, () => sendState(c));
   }
   // Paused clients get no heartbeat: nothing is written to them until they drain.

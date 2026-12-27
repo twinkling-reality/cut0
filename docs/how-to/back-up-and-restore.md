@@ -14,16 +14,23 @@ in it, and the tables built from it. It does not hold:
 
 At 3:00 local time, when the log has new events, the daemon copies the database into `backups/` in
 the data folder (mode 600). When the Mac was asleep or cut0 was not running at 3:00, it makes up for
-that night as soon as it can.
+that night as soon as it can. A process of its own makes the copy and reads the log in it from end to
+end, so cut0 goes on answering for as long as that takes.
 
-A backup's name says when it was made, how many events it holds and which log it is of:
-`cut0-20260102T020000Z-e1240-3f9a0c21.db`. One made [by hand](#make-a-backup-now) ends in `-hand`.
+Then it packs the copy, to about a sixth of its size, reads it back, and keeps it only when it is the same to
+the byte. A backup's name says when it was made, how many events it holds and which log it is of:
+`cut0-20260102T020000Z-e1240-3f9a0c21.db.zst`. One made [by hand](#make-a-backup-now) ends in `-hand`.
 After making one, cut0 checks the log in it with the key. One that fails ends in `-broken`: it cannot
 be put back, and cut0 then says that the log does not hold together.
 
-cut0 keeps the newest seven nights, and the newest one whose log holds together however old it is.
-It deletes nothing else: not the ones made by hand, and not those an earlier cut0 made, whose names do
-not say which log they are of. Delete those yourself when you do not need them.
+cut0 keeps the newest seven nights, and the newest one whose log holds together however old it is. One made
+by hand is kept for 30 days. After each night cut0 also packs what an earlier cut0 left unpacked, and takes away
+its older nights. Except for the nights before the newest seven, it deletes a backup only when a newer one that
+was read from end to end holds everything in it, and never one of another log.
+
+`restore` unpacks a backup by itself. To have the database in it as a file of its own:
+`node src/packed.mjs <backup> <new file>`, or `zstd -d --long=27 <backup>`. A cut0 from before 27 December 2026
+cannot read a packed one: unpack it first, then give it that file.
 
 `node bin/cut0.mjs doctor` opens the newest one. It says when it was made, where it is, and how many
 events were written since, or that it cannot be used.
@@ -49,7 +56,8 @@ node bin/cut0.mjs backup --data ../cut0-data
 ```
 
 This needs a running daemon and the lead's token, which the command reads from the data folder. cut0
-never deletes it, and it takes the place of no night.
+keeps it for 30 days, and longer when no newer backup holds everything in it. It takes the place of no night. To
+keep one for good, copy it somewhere else.
 
 ## Keep the key folder too
 
@@ -141,11 +149,12 @@ new one.
 mkdir ../cut0-data/replaced && mv ../cut0-data/cut0.db* ../cut0-data/replaced/
 ```
 
-3. Copy the backup in. `ls ../cut0-data/backups` lists them, the newest last:
+3. Unpack the backup into its place. `ls ../cut0-data/backups` lists them, the newest last. One that ends in `.db`
+   is not packed: copy it there with `cp -n`.
 
 <!-- steps: put -->
 ```sh
-cp -n ../cut0-data/backups/cut0-20260101T030000Z-e1200-3f9a0c21.db ../cut0-data/cut0.db
+node src/packed.mjs ../cut0-data/backups/cut0-20260101T030000Z-e1200-3f9a0c21.db.zst ../cut0-data/cut0.db
 chmod 600 ../cut0-data/cut0.db
 ```
 

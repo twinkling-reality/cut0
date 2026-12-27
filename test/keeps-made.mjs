@@ -15,10 +15,10 @@
 // both cut0's own, made by the story agent. Every name, word and picture is made up.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { holdingOf } from '../src/keeps.mjs';
 import { matchShots, changesOf, removedOf } from '../src/work-folders/changes.mjs';
+import { tmpDir } from './helpers.mjs';
 import { launchChrome } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, serveShots, madeStory, madeShots, madeChangesShots, changedVersions, folderVersion, folderShots, folderOption, fileShot, versions, P } from './shots-made.mjs';
@@ -300,7 +300,7 @@ export async function stage(chrome, movie, [width, height], version, { with: mor
 export const command = (id) => `document.querySelector('.shots-view .frame-command[data-command="${id}"]')`;
 // `run` with headless Chrome and the made-up movie.
 export async function inChrome(run) {
-  const clips = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-keeps-clip-')));
+  const clips = await makeCanvasMedia(tmpDir('keeps-clip'));
   const chrome = await launchChrome();
   try { await run(chrome, path.join(clips, 'c1.mp4')); } finally { await chrome.close(); for (const d of open) await d.close(); open.clear(); }
 }

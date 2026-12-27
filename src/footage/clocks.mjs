@@ -114,11 +114,14 @@ function compare(a, b, c, into) {
 
 // ---------- one difference that many pairs agree on ----------
 
+// The half seconds of a difference, all at nothing: one list for every asking, which is left at nothing again.
+let halves = new Float32Array(0);
+const halfSeconds = (n) => { if (halves.length < n) halves = new Float32Array(n); return halves; };
 // mine: clips of one camera, { start, env }, start in seconds as its clock says. others: clips whose time is
 // settled. What to add to the clock of mine, looked for within `half` seconds of `around`: { add, score,
 // next }, with the agreement there and at the next best place, or null where there is nothing to compare.
 export function differenceOf(mine, others, { around = 0, half = FAR_S } = {}) {
-  const sum = new Float32Array(Math.ceil((2 * half) / BIN_S) + 1);
+  const long = Math.ceil((2 * half) / BIN_S) + 1; const sum = halfSeconds(long); const heard = [];
   const far = half + PIECE * STEP_S;
   const pieces = others.flatMap((o) => piecesOf(o.env).map((p) => ({ p, start: o.start + p.at }))).sort((a, b) => a.start - b.start);
   let compared = 0;
@@ -139,20 +142,21 @@ export function differenceOf(mine, others, { around = 0, half = FAR_S } = {}) {
         const d = pieces[i].start - t - around + half; let bin = -1; let top = 0;
         for (let x = 0; x <= peaks.length; x += 2) {
           const at = x < peaks.length ? Math.round((d + peaks[x] * STEP_S) / BIN_S) : -1;
-          if (at !== bin) { if (bin >= 0 && bin < sum.length) sum[bin] += (top - BY_CHANCE) ** 2; bin = at; top = 0; }
+          if (at !== bin) { if (bin >= 0 && bin < long) { if (!sum[bin]) heard.push(bin); sum[bin] += (top - BY_CHANCE) ** 2; } bin = at; top = 0; }
           if (x < peaks.length && peaks[x + 1] > top) top = peaks[x + 1];
         }
       }
     }
   }
   if (!compared) return null;
-  let best = -1; let score = 0;
-  const run = (i) => { let s = 0; for (let k = 0; k < SPREAD; k += 1) s += sum[i + k] ?? 0; return s; };
-  for (let i = 0; i < sum.length; i += 1) { const s = run(i); if (s > score) { score = s; best = i; } }
+  // Only where a pair said something, and just before it: of two days in half seconds that is next to nothing.
+  const run = (i) => { let v = 0; for (let k = 0; k < SPREAD; k += 1) v += i + k < long ? sum[i + k] : 0; return v; };
+  const places = [...new Set(heard.flatMap((b) => Array.from({ length: SPREAD }, (_, k) => b - k)))].filter((i) => i >= 0).sort((a, b) => a - b); const runs = places.map(run);
+  let best = -1; let score = 0; places.forEach((i, n) => { if (runs[n] > score) { score = runs[n]; best = i; } });
+  let next = 0; places.forEach((i, n) => { if (Math.abs(i - best) > SPREAD + 1) next = Math.max(next, runs[n]); });
+  let at = 0; for (let k = 0; k < SPREAD; k += 1) at += (best + k) * (best + k < long ? sum[best + k] : 0);
+  for (const b of heard) sum[b] = 0;
   if (best < 0) return { add: around, score: 0, next: 0, compared };
-  let next = 0;
-  for (let i = 0; i < sum.length; i += 1) if (Math.abs(i - best) > SPREAD + 1) next = Math.max(next, run(i));
-  let at = 0; for (let k = 0; k < SPREAD; k += 1) at += (best + k) * (sum[best + k] ?? 0);
   return { add: around - half + (at / score) * BIN_S, score, next, compared };
 }
 const isClear = (d) => !!d && d.score >= ENOUGH && d.score >= CLEARER * d.next;

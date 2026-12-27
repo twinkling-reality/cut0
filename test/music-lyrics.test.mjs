@@ -8,7 +8,8 @@ import path from 'node:path';
 import { tmpDir, startTestDaemon, makeMedia, boardGet, ownerPost, mint, request, bearer, BIN_DIR } from './helpers.mjs';
 import { contentId } from '../src/media.mjs';
 import { createExtractor } from '../src/extract.mjs';
-import { extractorActor, DAEMON } from '../src/store.mjs';
+import { extractorActor, openStore, DAEMON } from '../src/store.mjs';
+import { alignLyricsLocal } from '../src/lyrics-align.mjs';
 
 const readUri = (d, token, uri) => request(`${d.api}/api/read?uri=${encodeURIComponent(uri)}`, { headers: bearer(token) });
 
@@ -250,7 +251,7 @@ test('Zero-log local lyric alignment: aligns speech & music phrases, enforces ho
     // 4. FORENSIC SECURITY AUDIT: flush WAL and scan EVERY SQLite table and raw DB/WAL file bytes.
     d.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     const allCanaries = [...CANARIES, CANARY_S2];
-    const tablesToScan = ['events', 'observations', 'claims', 'range_facts', 'calls', 'search', 'moment_search'];
+    const tablesToScan = ['events', 'observations', 'claims', 'range_facts', 'calls', 'search', 'search_private', 'moment_search'];
     for (const tbl of tablesToScan) {
       const rows = d.store.db.prepare(`SELECT * FROM ${tbl}`).all();
       const dump = JSON.stringify(rows);
@@ -273,4 +274,22 @@ test('Zero-log local lyric alignment: aligns speech & music phrases, enforces ho
   } finally {
     await d.stop();
   }
+});
+
+test('a line in Korean, Japanese or Chinese takes the time of its syllables, not of its words', () => {
+  const store = openStore(path.join(tmpDir('lyrics-signs'), 'cut0.db'));
+  try {
+    const asset = `a${'1'.repeat(16)}`;
+    store.createProject(DAEMON, { id: 'mv', title: 'Music Video' });
+    store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), 'mv', { id: asset, path: '/nowhere/song.wav', type: 'audio', probe: { duration: 20, sound: true } });
+    const lines = (lyrics) => alignLyricsLocal(store, { project: 'mv', asset, lyrics, persist: false }).lines;
+    const counts = (...lyrics) => lines(lyrics).map((l) => l.syllables);
+    assert.deepEqual(counts('안녕하세요', '안녕하세요'.normalize('NFD'), '오늘 밤 바다', 'k팝 2024년'), [5, 5, 5, 4]);
+    assert.deepEqual(counts('きゃりー', 'がっこう', 'キャット', 'ファン'), [3, 4, 3, 2], 'a small kana goes with the one before it');
+    assert.deepEqual(counts('東京', '夜曲 夜曲'), [2, 4]);
+    assert.deepEqual(counts('hello harbor', 'the 24'), [4, 2], 'as before');
+    // Seven syllables and one share the song as seven and one.
+    const [long, short] = lines(['바다위의작은배', '밤']);
+    assert.deepEqual([long.from_s, long.to_s, short.to_s], [0, 17.5, 20]);
+  } finally { store.close(); }
 });

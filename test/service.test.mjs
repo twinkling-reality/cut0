@@ -250,12 +250,12 @@ test('install holds the data folder from before it stops or writes anything unti
 
 test('no key or token of the environment is in the file or in what install says; the ones left out are named', async () => {
   const w = world('secrets');
-  const env = { CUT0_FIREWORKS_KEY: 'made-up-fireworks', ANTHROPIC_API_KEY: 'made-up-anthropic', CUT0_LANE_TOKEN: 'made-up-lane', SOME_TOKEN: 'made-up-other', CUT0_PYTHON: '/made/python', CLAUDE_CONFIG_DIR: '/made/claude' };
+  const env = { ANTHROPIC_API_KEY: 'made-up-anthropic', CUT0_LANE_TOKEN: 'made-up-lane', SOME_TOKEN: 'made-up-other', CUT0_PYTHON: '/made/python', CLAUDE_CONFIG_DIR: '/made/claude' };
   const r = await w.install({ env });
   const text = fs.readFileSync(w.file, 'utf8');
-  for (const v of ['made-up-fireworks', 'made-up-anthropic', 'made-up-lane', 'made-up-other']) assert.ok(!text.includes(v) && !JSON.stringify(r).includes(v), v);
+  for (const v of ['made-up-anthropic', 'made-up-lane', 'made-up-other']) assert.ok(!text.includes(v) && !JSON.stringify(r).includes(v), v);
   assert.deepEqual(plist(w.file).EnvironmentVariables, { PATH: '/made/node/bin:/usr/bin:/bin', CUT0_SERVICE: '1', CUT0_PYTHON: '/made/python', CLAUDE_CONFIG_DIR: '/made/claude' });
-  assert.match(r.lines.join('\n'), /CUT0_FIREWORKS_KEY and ANTHROPIC_API_KEY are set here and not kept in the file/);
+  assert.match(r.lines.join('\n'), /ANTHROPIC_API_KEY is set here and not kept in the file/);
 });
 
 test('when launchd does not load it, or cut0 does not come up, the install fails and says what is there now', async () => {

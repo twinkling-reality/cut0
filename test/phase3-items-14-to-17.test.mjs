@@ -90,7 +90,7 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
             { asset: c6, in: 1, out: 3 }, // empty view 3 of the shop front
           ],
         },
-        { scene: scId, label: 'Intro alt', rationale: 'alt', ranges: [{ asset: c1, in: 5, out: 7 }] },
+        { scene: scId, label: 'Intro alt', rationale: 'alt, for the light', ranges: [{ asset: c1, in: 5, out: 7 }] },
       ],
     });
     assert.equal(br.status, 201, br.text);
@@ -123,16 +123,29 @@ test('song-maps, edit-table checker, advisory taste rules, and FCP readback', as
       'snd\tE2\tbed\t/tmp/bed.mov\t0.000\t2.002\t48\t96\t-3\t-18\t\t4\t4\tstereo\t\t\t\t\t\t\t\t\t100\t\teffects\tbed 2 duplicate',
     ].join('\n');
     const parsed = parseEditTableTsv(syntheticTsv, { part: 'INTRO' });
+    const chkNeutral = checkEditTables([parsed], {
+      fps: 24000 / 1001,
+      songRealStartsByKey: new Map([['song', [0, 12.84]]]),
+    });
+    assert.equal(chkNeutral.ok, true, 'without standing owner rules, taste checks stay neutral measurements');
+    assert.ok(chkNeutral.measurement_count >= 5, 'all taste metrics are recorded neutrally');
+
     const chk = checkEditTables([parsed], {
       fps: 24000 / 1001,
       songRealStartsByKey: new Map([['song', [0, 12.84]]]),
+      ownerChecks: [
+        { measure: 'export.black' },
+        { measure: 'footage.repeat' },
+        { measure: 'music.real_start' },
+        { measure: 'speech.fade' },
+      ],
     });
     assert.equal(chk.ok, false);
     assert.ok(chk.faults.some((f) => f.check === 'gap'), 'detects unstated storyline gap');
     assert.ok(chk.faults.some((f) => f.check === 'clip_used_twice'), 'detects duplicate clip');
     assert.ok(chk.faults.some((f) => f.check === 'song_real_start'), 'detects non-real song start');
-    assert.ok(chk.warnings.some((w) => w.check === 'speech_fade'), 'warns on 0f dialogue fade');
-    assert.ok(chk.warnings.some((w) => w.check === 'duplicate_sound_bed'), 'warns on duplicate effects bed');
+    assert.ok(chk.warnings.some((w) => w.check === 'speech_fade') || chk.faults.some((f) => f.check === 'speech_fade'), 'flags 0f dialogue fade when owner rule stands');
+    assert.ok(chk.warnings.some((w) => w.check === 'duplicate_sound_bed') || chk.faults.some((f) => f.check === 'duplicate_sound_bed'), 'flags duplicate effects bed when owner rule stands');
 
     // The owner's taste rules (advisory only, never blocking): none until he records them.
     const none = await boardGet(d, `/api/board/taste?project=reel&version=${b1Id}`);

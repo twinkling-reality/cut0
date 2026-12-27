@@ -264,6 +264,10 @@ test('per-version cut checks detect all six findings, cross-film duplicates, and
     });
     assert.equal(laid.status, 201, laid.text);
 
+    for (const measure of ['footage.repeat', 'clip.adjacent', 'music.drop_energy', 'music.fade_cut', 'camera.clash', 'placeholder.done']) {
+      assert.equal((await ownerPost(d, 'check', { project: 'edit', measure, text: `rule for ${measure}` })).status, 201);
+    }
+
     const story = (await boardGet(d, '/api/board/story?project=edit')).json;
     const part1Opt = story.film.children[0].choices[0].options[0];
     const b1 = part1Opt.branch;

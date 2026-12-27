@@ -6,11 +6,14 @@ import { subjectOf } from '../rulings.mjs';
 import { FILM, THREAD_ID } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { pointedRight } from '../question-fields.mjs';
+import { ORIGIN, ruleAsked } from '../learned-yes.mjs';
 import { classFrom } from '../private-source.mjs';
 import { checkHeardQuote } from '../claude-code/heard.mjs';
+import { parseNoteOrigin } from '../note-origin.mjs';
+import { countsOver, fitting } from '../word-fit.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
-  OPTION_ID, CHOICE, ISO, LINE_NO, terms, anyOf, check, branchLabels, onePick,
+  OPTION_ID, CHOICE, terms, anyOf, check, branchLabels, onePick,
 } from './schema.mjs';
 
 // The rules of the owner's that no limit ever cuts: every no, and every rule he locked.
@@ -102,7 +105,7 @@ export function createPrecedentStore(ctx, h) {
       c.problems.push(...unknownFields(input, [
         'kind', 'decision', 'branches', 'scene', 'thread', 'topics', 'question', 'options', 'pick', 'rejected',
         'scope', 'kind_of', 'text', 'words_kind', 'supersedes', 'cites', 'feeling', 'source', 'origin',
-        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock', 'heard',
+        'said_at', 'chat_time', 'context', 'from', 'class', 'level', 'lock', 'heard', 'as_is', 'frees',
       ], { what: 'precedent', skip: ['part'] }));
     }
     const kind = c.oneOf(input.kind, 'kind', PRECEDENT_KINDS, { required: true });
@@ -180,7 +183,15 @@ export function createPrecedentStore(ctx, h) {
       // A relayed record never changes what the owner decided, and never loosens a standing no,
       // whoever recorded it: a relay only makes things stricter. Only the owner does, on the board.
       if (env.actor !== 'owner' && row.author === 'owner') return c.fail(f, `${id} is the owner's own: only the owner replaces or reverses it; the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
+      // The very words this chat passed on before, sent again for another time: they were put on the wrong shot. Only of the newest
+      // cut (env.newest_cut, relay-verdicts.mjs): once another was sent, that one was made by them, and moved they would hold no
+      // cut to come. What they said not to touch is no such note: only a reversal lets go of it (below).
+      const was = JSON.parse(row.data);
+      const [first, now] = [was, input].map((x) => parseNoteOrigin(x.origin)?.film);
+      if (env.actor === 'relayed' && row.author === 'relayed' && row.kind === kind && text && was.text === text && was.relayed_by === env.relayed_by && !was.as_is && input.as_is !== true && REACH.indexOf(scope) === REACH.indexOf(row.scope) && first && first === now && first === env.newest_cut) return null;
       if (env.actor !== 'owner' && row.kind === 'rejection' && row.status === 'standing') return c.fail(f, `${id} is a standing no, and a relay only makes things stricter: the owner lifts it on the board. Relay the owner's words without supersedes, or post a decision asking the owner.`);
+      // What they said not to touch is let go of in so many words, or a send that breaks it would go out unseen.
+      if (env.actor !== 'owner' && kind !== 'reversal' && row.status === 'standing' && was.as_is) return c.fail(f, `${id} is what they said not to touch, and only a reversal lets go of it, once they say so. Relay these words without supersedes.`);
       if (REACH.indexOf(scope) > REACH.indexOf(row.scope) && env.actor !== 'owner') {
         return c.fail('scope', `${id} has scope "${row.scope}"; only the owner, on the board, widens a precedent to "${scope}". Record scope "${row.scope}" and post a decision asking the owner.`);
       }
@@ -196,6 +207,8 @@ export function createPrecedentStore(ctx, h) {
     const feeling = c.list(input.feeling, 'feeling', { max: 12 }).map((w, i) => c.text(w, `feeling[${i}]`, { required: true, max: 60 })).filter(Boolean);
     const source = c.source(input.source, 'source', { strict: relayed });
     const origin = c.text(input.origin, 'origin', { max: 300 });
+    // What came of a suggestion of cut0's is said with the suggestion (relay, `suggestion`): written by hand it would hide it from the owner.
+    if (origin?.startsWith(ORIGIN) && env.actor !== 'owner' && !env.of_suggestion) c.fail('origin', 'leave origin out: a yes or a no to a suggestion is passed on with relay, a verdict with its id in suggestion.');
     let saidAt = c.time(input.said_at ?? input.chat_time, input.said_at !== undefined ? 'said_at' : 'chat_time');
     // Words from a heard record (claude-code/heard.mjs): checked against its text, kept either way;
     // matched, said_at is the record's time.
@@ -207,6 +220,12 @@ export function createPrecedentStore(ctx, h) {
         if (heard.quote_verified) saidAt = heard.said_at;
       }
     }
+    // What it points at stays as it is there, whole (stretches.mjs).
+    const asIs = input.as_is === true;
+    if (asIs && (kind !== 'pick' || !parseNoteOrigin(origin))) c.fail('as_is', 'as_is goes with a pick of a time or a stretch of a cut that was sent.');
+    // It stays, but for its sound at the place this note names.
+    const frees = c.oneOf(input.frees, 'frees', ['sound']);
+    if (frees && (kind !== 'note' || !parseNoteOrigin(origin))) c.fail('frees', 'frees goes with a note at a time or a stretch of a cut that was sent.');
     const context = c.text(input.context, 'context', { max: 4000 });
     const { source: from, src } = sourceKey(input.from, c, 'from');
     // A ruling relayed on a decision, or on versions compared, that the owner ruled on already, or
@@ -244,7 +263,7 @@ export function createPrecedentStore(ctx, h) {
         ...lv.fields, kind, ...(d ? { decision: d.id } : {}), ...(asked && !d ? { branches: ids } : {}), ...scene, ...(thread ? { thread } : {}), topics,
         ...(question ? { question } : {}), ...(options?.length ? { options } : {}), ...(pick ? { pick } : {}), ...(rejected.length ? { rejected } : {}),
         scope, ...(kindOf ? { kind_of: kindOf } : {}), ...(text ? { text, words_kind: wordsKind } : {}), ...(feeling.length ? { feeling } : {}),
-        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
+        ...(source.length ? { source } : {}), ...(origin ? { origin } : {}), ...(asIs ? { as_is: true } : {}), ...(frees ? { frees } : {}), ...(saidAt ? { said_at: saidAt } : {}), ...(heard ? { heard: heard.heard, quote_verified: heard.quote_verified } : {}), ...(supersedes.length ? { supersedes } : {}), ...(cites.length ? { cites: [...new Set(cites)] } : {}),
         ...(context ? { context } : {}), ...(from ? { from, src } : {}), ...(relayed && env.relayed_by ? { relayed_by: env.relayed_by } : {}), ...(relayed && env.relayed_model ? { model: env.relayed_model } : {}),
       },
     };
@@ -299,36 +318,43 @@ export function createPrecedentStore(ctx, h) {
       pick: p.pick ? (named ? { id: p.pick, label: label(p.pick), ...since(p.pick) } : { label: p.pick }) : null,
       rejected: (p.rejected ?? []).map((r) => (named ? { id: r.option, label: label(r.option), reason: r.reason ?? null, ...since(r.option) } : { label: r.option, reason: r.reason ?? null })),
       scope: p.scope, kind_of: p.kind_of ?? null,
-      words: p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null, feeling: p.feeling ?? [],
-      source: p.source ?? [], origin: p.origin ?? null, said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,
+      words: ruleAsked(p) ?? (p.text ? { text: p.text, kind: p.words_kind ?? 'verbatim' } : null), feeling: p.feeling ?? [],
+      // Said at a time of a cut or a version (resolve.mjs, the act `note`).
+      ...(p.sequence ? { sequence: p.sequence, t: p.t ?? null } : {}),
+      source: p.source ?? [], origin: p.origin ?? null, ...(p.as_is ? { as_is: true } : {}), ...(p.frees ? { frees: p.frees } : {}), said_at: p.said_at ?? null, ...(p.heard ? { heard: p.heard, quote_verified: p.quote_verified === true } : {}), supersedes: p.supersedes ?? [], context: p.context ?? null,
       ...(p.from ? { from: p.from } : {}),
     };
   }
 
-  // Precedents ranked for the words given: an OR of their words, best first by bm25, with
-  // superseded and reversed ones after what replaced them. Topics, when given, keep precedents that
-  // share one (or that carry none).
+  // Precedents ranked for the words given: an OR of their words, best first, with superseded and
+  // reversed ones after what replaced them. Those this reader may not read are as if they were not there, also in
+  // how much a word weighs (word-fit.mjs). Topics, when given, keep precedents that share one (or that carry none).
   function searchPrecedents({ phrasings = [], project, scene, topics = [], classes = ['D'], limit = 10, projects } = {}) {
     const ts = [...new Set(phrasings.flatMap(terms))];
     if (!ts.length) return [];
-    const rows = all('SELECT rowid, bm25(precedent_search) AS score FROM precedent_search WHERE precedent_search MATCH ? ORDER BY score LIMIT 400', anyOf(ts));
+    const readable = new Map();
+    for (const type of ['decision', 'precedent']) {
+      for (const g of all(`SELECT DISTINCT project, class FROM ${type}s`)) {
+        if (projects ? projects(g.project, g.class) : classes.includes(g.class)) for (const r of all(`SELECT event, id FROM ${type}s WHERE project = ? AND class = ?`, g.project, g.class)) readable.set(r.event, { type, id: r.id, project: g.project });
+      }
+    }
+    const rows = fitting(db, {
+      table: 'precedent_search', columns: ['words', 'question', 'options', 'pick', 'rejected', 'context', 'scene', 'topics'], stems: true, phrases: ts.map((t) => anyOf([t])), fields: [],
+      may: (at) => readable.has(at), counts: () => countsOver(db, 'precedent_search', (at) => readable.has(at)),
+    });
     const want = new Set(topics);
     const near = scene && project ? ctx.scenesAround(project, scene) : null;
     const out = [];
     for (const r of rows) {
-      const p = get('SELECT * FROM precedents WHERE event = ?', r.rowid);
-      const d = p ? null : get('SELECT * FROM decisions WHERE event = ?', r.rowid);
-      const rec = p ?? d;
-      if (!rec) continue;
-      if (project && rec.project !== project) continue;
-      if (projects && !projects(rec.project, rec.class)) continue;
-      if (!projects && !classes.includes(rec.class)) continue;
+      const { type, id, project: of } = readable.get(r.at);
+      if (project && of !== project) continue;
+      const rec = get(`SELECT * FROM ${type}s WHERE id = ?`, id);
       const data = JSON.parse(rec.data);
       if (near && rec.scene !== null && rec.scene !== FILM && !near.has(rec.scene)) continue;
       const tp = data.topics ?? [];
       if (want.size && tp.length && !tp.some((t) => want.has(t))) continue;
-      const status = p ? p.status : 'open';
-      out.push({ type: p ? 'precedent' : 'decision', id: rec.id, project: rec.project, status, score: r.score, rank: ['superseded', 'reversed'].includes(status) ? 1 : 0 });
+      const status = type === 'precedent' ? rec.status : 'open';
+      out.push({ type, id, project: of, status, score: r.score, rank: ['superseded', 'reversed'].includes(status) ? 1 : 0 });
     }
     out.sort((a, b) => a.rank - b.rank || a.score - b.score);
     return out.slice(0, limit);

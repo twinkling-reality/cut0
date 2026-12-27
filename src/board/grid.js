@@ -52,14 +52,16 @@ const STILLS_ASKED = 24;
 const REST_MS = 120;
 const AGAIN_MS = 1500;
 const FAILED_MS = 15000;
-export function stillsKeeper(api, draw) {
+// What an ask is of: a stretch of a clip or a version, or a frame of a cut by its id.
+const keyOf = (ask) => JSON.stringify(ask.of ?? ask.movie);
+export function stillsKeeper(api, draw, { fade = true } = {}) {
   const k = { stills: new Map(), wants: new Map(), asking: false, pics: { stills: new Map(), media: new Map(), row: { byKey: new Map() } }, coming: new Set(), rest: 0, later: 0, done: false };
   // A picture at a place on the screen from the first of `asks` that has a still: the still once
   // decoded (null while it is on its way). `pic` when none has (a still with none is passed over).
   // `wanted`: a still not there yet is put among those to ask for.
   k.pick = (asks, place, wanted = true, pic = null) => {
     for (const ask of asks) {
-      const key = JSON.stringify(ask.of);
+      const key = keyOf(ask);
       const s = k.stills.get(key);
       if (s?.status === 'none') continue;
       if (s?.url) return { img: decoded(place, key, s.url) };
@@ -71,17 +73,17 @@ export function stillsKeeper(api, draw) {
   // Why an ask has no still and will have none: the daemon's own word for it ("not in cut0" for a
   // clip it does not hold), '' where it gave none; null while the still is there, on its way or
   // not asked yet.
-  k.none = (ask) => { const s = k.stills.get(JSON.stringify(ask.of)); return s?.status === 'none' ? s.why ?? '' : null; };
+  k.none = (ask) => { const s = k.stills.get(keyOf(ask)); return s?.status === 'none' ? s.why ?? '' : null; };
   // A still wanted for what it answers and not for a place on the screen: asked with the others,
   // after them, and never decoded here.
   k.want = (ask) => {
-    const key = JSON.stringify(ask.of);
+    const key = keyOf(ask);
     const s = k.stills.get(key);
     if (!s?.url && s?.status !== 'none' && s?.status !== 'asked' && !k.wants.has(key)) k.wants.set(key, { ask, next: s?.next ?? 0 });
   };
   // A still decoded, kept as the film keeps its own (canvas.js still), once for each place it shows
   // at: black bars inside it are cut off, so an upright clip in a wide frame shows at its own shape.
-  // It fades in when it arrives, as the Library's pictures do. One that does not decode is no picture.
+  // It fades in when it arrives, as the Library's pictures do (`fade`: not where it takes the place of another). One that does not decode is no picture.
   const decoded = (place, key, url) => {
     k.pics.stills.set(key, { url });
     const at = `${place}\u0000${key}`;
@@ -93,7 +95,7 @@ export function stillsKeeper(api, draw) {
         if (k.done) return;
         k.coming.delete(coming);
         draw();
-        if (coming.isConnected && !calmNow()) coming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
+        if (fade && coming.isConnected && !calmNow()) coming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
       };
       // One that did not load because cut0 was not there is on its way still, and comes once it is.
       coming.decode().then(come, async () => {

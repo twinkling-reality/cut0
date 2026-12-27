@@ -11,9 +11,15 @@ project, its actor (with tool and version), what it is about, what it was derive
 class and its schema.
 
 Each event is chained to the one before with HMAC-SHA256, under a key kept in the key folder, with
-the newest event's id and hash beside it. At every start the daemon checks the chain and that
-head, refuses to start if either does not match, and rebuilds every view from the log and
-compares. Tokens, settings and holds are read from the log, never from view rows.
+the newest event's id and hash beside it. At a start the daemon checks the chain and that head,
+refuses to start if either does not match, and compares every view with what the log says; one that
+differs is built again. Tokens, settings and holds are read from the log, never from view rows.
+
+Two starts need not read a long log first. After a stop, the database is compared with a signed digest
+of it. And when cut0 was ended without a stop, with 50,000 events or more, it opens at once if its two
+database files are the very ones it wrote last, unchanged by anybody since, as macOS says of them to
+the nanosecond; it then checks every event and view while it runs, and says in its log when it is
+through. [What that check can find later](security.md#what-this-does-not-cover) is said there.
 
 One daemon writes one log. Before it looks at the log or the key folder, the daemon takes a lock on
 each of the two folders, and a second one on either of them changes nothing and ends

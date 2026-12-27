@@ -20,18 +20,22 @@ the folder of your film, say to it:
 
 The agent runs `node bin/cut0.mjs use` from that folder and gives you one line with a link. The link opens
 the film with the question over it, and the same question stands behind the button at the top right of every
-page, which then says "Connect your chat". It says in a few lines what cut0 would do:
+page, which then says "Connect your chat". It says what a yes means, and has a switch for each thing you can leave out:
 
-- **It hears what you pick and say here**: the chat gets a key of its own, and Claude Code gets the lines that
-  let it [hear cut0 by itself](agents-hear-by-themselves.md).
-- **Its versions appear here**: [the folder it saves them in is followed](work-folders.md), read only.
-- **263 new clips are read in, on this Mac only**: all the footage found there, with how long cut0 will be busy
-  with it once this Mac has read in some footage before. Pictures have a line of their own, and a large place of
-  them is left out until you put it back.
+- **It sees your comments and choices**: the chat gets a key of its own, and the program it runs in gets the
+  lines that let it [hear cut0 by itself](agents-hear-by-themselves.md): Claude Code, or [another one](#in-another-program).
+- **Its versions show up here**: [the folder it saves them in is followed](work-folders.md), read only.
+- **263 new clips**, a switch: all the footage found there, with how long cut0 will be busy
+  with it once this Mac has read in some footage before. Photos have a switch of their own, and a large place of
+  them is off until you turn it on.
+- **Read what people say**, a switch that is off: with it on the chat reads the words said in the footage, so they leave
+  this Mac.
 
-Press Connect, and all of it is done. Leave out takes one line away first, and Not now leaves the chat as it
-is: its row under Your chats keeps a Connect. Nothing is on before that press, and no agent can press it for
-you. The chat goes on by itself after it: there is no path to type, no line to paste and nothing to restart.
+Press Connect, and all of it is done. Not now leaves the chat as it
+is: Settings, Chats, Connect a chat keeps a Connect for it. Nothing is on before that press, and no agent can press it for
+you. The chat goes on by itself after it: there is no path to type, no line to paste and nothing to restart. The
+command it runs meanwhile, `cut0 kit begin`, waits for that press, keeps each wish of the message you wrote it, and gives it all
+it needs for a first cut on one page: what to ask you, every clip, the songs, pages of stills, and what is still being read.
 What you left out, a no, and footage you took out of the film again are remembered: the agent is told so, and
 asks again only when you tell it to.
 
@@ -39,7 +43,7 @@ What an edit made is never asked for, wherever it lies in the folder: renders, e
 animation, contact sheets, rendered pieces, the movies of versions. How cut0 tells them is in [the command's
 page](../reference/cli.md#what-counts-as-footage). Where nothing is left that is sure to be footage, the question
 asks about the rest, and the agent says how to add some: tell the agent which folder it is in, or choose it yourself in
-Settings, Footage.
+Settings, Folders.
 
 When the chat later uses clips from a folder that cut0 has not read in, or saves versions in one that it
 does not follow, it gives you a link to the same question with only that in it, once.
@@ -50,6 +54,50 @@ cloned it into>", or give it the address of the repository.
 Two things stay yours. A browser that has never been signed in asks you to sign in once: press Sign in on the
 page, then Allow in the window your Mac shows. The agent never does that for you. And cut0 has to run: the agent can
 start it, or gives you the one line that does.
+
+## In another program
+
+Say the same words in Codex, Gemini CLI, Cursor, Zed or Antigravity: "Use cut0 for this film." cut0 finds out
+which of them the agent runs in, the question says its name and every file it would write, and your one press
+connects it. From its next start it has cut0's tools in its own list, and hears what you decide:
+
+| Program | What cut0 writes, in the folder of the film | How it hears |
+| --- | --- | --- |
+| Codex | `.codex/config.toml`, `.codex/hooks.json` | by its hooks, once you trusted them there: it asks, or type `/hooks` |
+| Gemini CLI | `.gemini/settings.json` | by its hooks |
+| Cursor | `.cursor/mcp.json`, `.cursor/hooks.json` | by its hooks: what you decided comes with the first tool it uses in a turn |
+| Antigravity | `.agents/mcp_config.json`, `.agents/hooks.json` | by its hooks, once you trusted the folder there |
+| Zed | `.zed/settings.json`, and a few lines at the end of the instructions it reads (`AGENTS.md` where there are none) | with the answers of cut0's tools, once you trusted the folder there |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json`: it has no settings for a folder | with the answers of cut0's tools; quit it and open it again |
+
+Claude Desktop runs no commands, so another agent, or you in Terminal, runs `cut0 use --for claude-desktop` in the
+folder of the film. When cut0 cannot tell which program an agent runs in, it says so, names those that are on this
+Mac, and the agent runs `cut0 use --for <program>`.
+
+- **See it first.** `cut0 use --show --for <program>` prints every character it would write, and asks and writes nothing.
+- **Nothing of yours changes.** The rest of each file stays as it is, with its comments and its layout. No key is in
+  any of them. A file cut0 cannot read to its end, one that is a link, read only or not UTF-8, and one that has a
+  server called `cut0` you put there yourself are left alone, and the agent is told so before you are asked.
+- **One press for each.** That Claude is connected for every folder counts for Claude Code alone: another program is
+  asked about, with its files, each time.
+- **Undo it whole.** Disconnect in Your chats takes all of it out, and the files and folders it had to make; Reconnect
+  puts it back. What you wrote among cut0's lines stays. `cut0 hooks remove <chat>` in the folder takes them out for
+  good, and names a file they are still in.
+- **Leave them out of a commit.** Those files hold paths of this Mac, and a project you share may have them in it.
+- Two programs in one folder are two chats, each with its own name.
+
+Until its hooks have run once, and always where a program has none, what the agent has to know comes with the answers
+of cut0's tools: the short brief with the first one, then what you decided and what is wrong with a version it saved.
+
+Where each program keeps this is from its own documentation, read on 23 December 2026: [Codex, MCP](https://learn.chatgpt.com/docs/extend/mcp)
+and [hooks](https://learn.chatgpt.com/docs/hooks); [Gemini CLI, MCP](https://geminicli.com/docs/tools/mcp-server/) and
+[hooks](https://geminicli.com/docs/hooks/reference/); [Cursor, MCP](https://docs.grok.com/build/agents-window/mcp) and
+[hooks](https://docs.grok.com/build/agents-window/hooks), where cursor.com/docs leads; [Zed, MCP](https://zed.dev/docs/ai/mcp),
+[trust](https://zed.dev/docs/worktree-trust) and [instructions](https://zed.dev/docs/ai/instructions); [Antigravity,
+MCP](https://antigravity.google/docs/cli/mcp) and [hooks](https://antigravity.google/docs/hooks); [Claude
+Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers). cut0 is tested against what those pages
+say, with stand-ins for the programs. Of the programs themselves only Codex (0.151.0) was tried: it lists cut0's server from
+that file, and lists none once the chat is disconnected. Its hooks were not run in it.
 
 ## Connect a Claude Code chat with a line to paste
 
@@ -116,7 +164,8 @@ same folder, with `hooks remove` behind it when the chat's hooks are on.
 
 ## Your chats on the board
 
-The button at the top right of every page opens them, as `A` does. Each chat is one row: its name, what it
+Settings, Chats, Connect a chat opens them all; the button at the top right of every page shows those at work.
+Each chat is one row: its name, what it
 does now in its own words, and since when. Those at work stand first. Press a row for what it made today, to
 see that in the film, or to ask the chat something. Settings for this chat opens its switches, and Disconnect,
 which ends its token and those of the lanes it minted.
@@ -295,8 +344,9 @@ Or name the address, and keep the token in `CUT0_LANE_TOKEN`:
 }
 ```
 
-`cut0://skill` (the same text as [skills/cut0/SKILL.md](../../skills/cut0/SKILL.md)) says more on
-how to start a session, follow the owner's precedents, search, propose and ask the owner.
+`cut0://skill` (the same text as [skills/cut0/SKILL.md](../../skills/cut0/SKILL.md)) is a short page on how to
+work with cut0. How to start a session, follow the owner's precedents, search, propose and ask the owner are parts of their
+own ([skills/cut0/PARTS.md](../../skills/cut0/PARTS.md)), read when they are needed: `cut0://skill/parts` lists them.
 
 ## Connect any other MCP client
 

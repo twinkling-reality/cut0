@@ -7,6 +7,7 @@
 //   wrong/missing log.key, schema upgrade, --verify-full, and --accept-log never signs broken log
 // - Sub-250ms cold start at 250,000 events and sub-30ms real-size read hot paths across
 //   1,000 media files, 20 FCP projects, 300s film, 60 scenes, 250,000 events, 5,000 standing noes.
+// test-all: alone, it measures time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from '../src/fcp/connecto
 import { createStory } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
 import { continuitySummary } from '../src/continuity.mjs';
-import { sweepProfilesAsync } from '../src/listen-browser.mjs';
+import { sweepProfiles } from '../src/listen-browser.mjs';
 
 const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
 const F25 = '1/25';
@@ -484,7 +485,7 @@ test('FIFO checkpoint.json and head.json never hang startup and fall back immedi
   assert.equal(fs.lstatSync(s2.headFile).isFile(), true);
 });
 
-test('cache guards: continuitySummary validates reader, brief.standing is immutable, and sweepProfilesAsync skips symlinks/files', async () => {
+test('cache guards: continuitySummary validates reader, brief.standing is immutable, and sweepProfiles skips symlinks/files', async () => {
   const s = await seedSmallDaemon('cache-guards');
   await withDaemon('cache-guards-2', s.opts, async (d) => {
     // Warm continuitySummary cache with a non-owner reader whose visKey matches an omitted reader, then omit reader -> must still throw!
@@ -504,7 +505,7 @@ test('cache guards: continuitySummary validates reader, brief.standing is immuta
     assert.ok(!b2.standing.some((x) => x.id === 'mutated'));
   });
 
-  // sweepProfilesAsync must use lstat + isDirectory: skip symlinks and regular files, remove only real dirs.
+  // sweepProfiles must use lstat + isDirectory: skip symlinks and regular files, remove only real dirs.
   const dir = tmpDir('sweep-lstat');
   const outsideTarget = path.join(dir, 'outside-target');
   fs.mkdirSync(outsideTarget, { recursive: true });
@@ -514,8 +515,8 @@ test('cache guards: continuitySummary validates reader, brief.standing is immuta
   fs.writeFileSync(fileProfile, 'not a dir');
   const realProfile = path.join(dir, 'cut0-listen-chrome-real');
   fs.mkdirSync(realProfile, { recursive: true });
-  const removed = await sweepProfilesAsync(dir, -1);
-  assert.equal(removed, 1, 'sweepProfilesAsync should remove only real directories');
+  const removed = await sweepProfiles(dir, -1);
+  assert.equal(removed, 1, 'sweepProfiles should remove only real directories');
   assert.equal(fs.existsSync(realProfile), false, 'real stale profile dir should be removed');
   assert.equal(fs.existsSync(outsideTarget), true, 'symlink target must never be removed');
   assert.equal(fs.lstatSync(symProfile).isSymbolicLink(), true, 'symlink itself must not be removed');

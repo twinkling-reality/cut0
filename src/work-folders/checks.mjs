@@ -15,6 +15,7 @@
 // counted: a followed version's movie is one part's, and those boundaries are not in it.
 import { parseEditTableTsv, checkEditTables } from '../edit-table.mjs';
 import { runExportChecks, measureExportFile, buildPlainExportFindings, formatClock } from '../export-checks.mjs';
+import { standingChecksFor, evaluateMeasurements } from '../continuity/rules.mjs';
 import { projectSongMaps } from '../song-maps.mjs';
 import { copyIndexOf } from '../copies.mjs';
 import { withJobSignal } from '../media.mjs';
@@ -41,7 +42,7 @@ export function createChecks({ store }) {
       try {
         for (const s of projectSongMaps(store, project, {}, OWNER_READER).songs ?? []) starts.set(s.asset, (s.real_starts ?? []).map((r) => r.at_s));
       } catch { /* no song maps to go by: that check is then not made */ }
-      known.projects.set(project, { lengths, starts, copies: copyIndexOf(store, project).canonicalOf });
+      known.projects.set(project, { lengths, starts, copies: copyIndexOf(store, project).canonicalOf, ownerChecks: standingChecksFor(store, project) });
     }
     return known.projects.get(project);
   }
@@ -71,7 +72,7 @@ export function createChecks({ store }) {
     let res;
     try {
       res = checkEditTables([{ part, rows }], {
-        fps: rate, checkFiles: false, durationsByKey: k.lengths, songRealStartsByKey: k.starts.size ? k.starts : null, canonicalMap: k.copies,
+        fps: rate, checkFiles: false, durationsByKey: k.lengths, songRealStartsByKey: k.starts.size ? k.starts : null, canonicalMap: k.copies, ownerChecks: k.ownerChecks,
       });
     } catch (e) {
       // The checker refused the table as a whole: said as it says it, and nothing is made up.
@@ -107,9 +108,14 @@ export function createChecks({ store }) {
     const report = await withJobSignal(signal, async () => {
       if (branch) return runExportChecks(store, project, { file, version: branch }, OWNER_READER);
       const measured = await measureExportFile(file);
+      const rawFindings = measured ? buildPlainExportFindings({ cont: null, measured }) : [];
+      const evalRes = rawFindings.length
+        ? evaluateMeasurements({ store, project, reader: OWNER_READER, rawFindings, totalDurationS: measured?.duration_s ?? 0 })
+        : { findings: [], suggestions: [] };
       return {
         measured_file: Boolean(measured), duration_s: measured?.duration_s ?? null, loudness: measured?.loudness ?? null,
-        findings: measured ? buildPlainExportFindings({ cont: null, measured }) : [],
+        findings: evalRes.findings,
+        measurements: rawFindings,
       };
     });
     // A stopped measurement comes back empty, not refused: it is never kept as a result.

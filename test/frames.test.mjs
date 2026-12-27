@@ -14,6 +14,8 @@ import { mcpClient } from './chat-host.mjs';
 import { FRAMES, FRAMES_AT, A_CALL, A_DAY, EDGE } from '../src/frames.mjs';
 import { SWITCH } from '../src/chat-view.mjs';
 import { DAEMON } from '../src/store.mjs';
+import { writeKey } from '../src/agent-loop/connection.mjs';
+import { callTool } from '../src/setup/call.mjs';
 
 const FPS = 25;
 let d;
@@ -40,7 +42,7 @@ function numberIn(jpeg) {
 
 before(async () => {
   dir = tmpDir('frames');
-  d = await startTestDaemon('frames', { dataDir: path.join(dir, 'data'), framesNow: () => Date.now() + later });
+  d = await startTestDaemon('frames', { dataDir: path.join(dir, 'data'), keyDir: path.join(dir, 'keys'), framesNow: () => Date.now() + later });
   const folder = path.join(dir, 'footage');
   fs.mkdirSync(folder);
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=black:s=640x360:r=${FPS}:d=8`, '-vf', "geq=lum='if(mod(floor(N/pow(2,floor(X/80))),2),235,16)':cb=128:cr=128", '-c:v', 'libx264', '-g', '50', '-crf', '16', '-pix_fmt', 'yuv420p', path.join(folder, 'count-take.mp4')]);
@@ -108,7 +110,7 @@ test('each picture is the very frame at the time it is given with, small, in ord
 test('words come only with share.speech, beside the loud moments of the same range', async () => {
   const off = await look({ asset: ids.kite, in: 3, out: 8, count: 2 });
   assert.equal(JSON.stringify(off.content.filter((c) => c.type === 'text')).includes('Pull it'), false);
-  assert.match(facts(off).words, /share\.speech off/);
+  assert.match(facts(off).words, /^not shared by the owner, who can in cut0: Settings, Permissions, "Read what people say"$/);
   assert.equal(facts(off).loud.length, 1);
   assert.ok(Math.abs(facts(off).loud[0].in_s - 3.4) < 0.3, JSON.stringify(facts(off).loud));
   await set('share.speech', true);
@@ -223,6 +225,26 @@ test('a chat given work in another film gets none of this one, whatever this one
   assert.equal(pictures(await look({ asset: count, count: 1 })).length, 1, 'it is on for this film');
   refused(await look({ asset: count, count: 1 }, guest), /project "harbour-weekend" does not exist/);
   assert.equal(await total(), n + 1);
+});
+
+test('from the command line the pictures come as files, let go and counted the same, and none while it is off', async () => {
+  const keyDir = path.join(dir, 'keys');
+  const { lane, line } = (await ownerPost(d, 'connect', { project: PROJECT })).json.connect;
+  writeKey(keyDir, { lane, api: d.api, token: /Bearer (\S+?)"/.exec(line)[1] });
+  const lines = [];
+  const call = (args) => callTool({ lane }, ['look_at_frames', JSON.stringify({ project: PROJECT, ...args })], { keysOf: () => keyDir, readJson: null, out: (l) => lines.push(l) });
+  const sends = () => fs.readFileSync(recordOf(), 'utf8').trim().split('\n');
+  const before = sends().length;
+  await call({ asset: count, in: 1, out: 3, count: 2 });
+  const said = JSON.parse(lines[0]);
+  assert.deepEqual(said.frames.map((f) => numberIn(fs.readFileSync(f.file))), said.frames.map((f) => Math.round(f.at_s * FPS)));
+  assert.equal(fs.statSync(path.dirname(said.frames[0].file)).mode & 0o077, 0, 'nobody else on this Mac reads them');
+  assert.deepEqual([sends().length, JSON.parse(sends().at(-1)).chat], [before + 1, lane]);
+  fs.rmSync(path.dirname(said.frames[0].file), { recursive: true });
+  await set(FRAMES, false);
+  await assert.rejects(call({ asset: count }), (e) => /^Refused\. still pictures for agents are off/.test(e.message));
+  assert.equal(lines.length, 1);
+  await set(FRAMES, true);
 });
 
 test('an agent cannot turn it on, raise a limit, nor reach it with a run\'s key', async () => {

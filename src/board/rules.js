@@ -98,15 +98,23 @@ const checkedLine = (checked, text, stands = false) => {
 // The measures a shot's own length decides: its length then stands with its name.
 export const byLength = (checked) => checked.some((c) => ['shot.length', 'hold.payoff'].includes(c.measure));
 
+// His words a suggestion rests on, one saying or a few, as they stand inside one pair of quotation marks.
+export function hisWords(s) {
+  const all = (s.quote ? [s.quote] : s.quotes ?? []).map(tidy);
+  return all.length ? `${all.slice(0, -1).join('\u201d, \u201c')}${all.length > 1 ? '\u201d and \u201c' : ''}${all.at(-1)}` : null;
+}
+
 // A suggestion in the words of the one question block (question.js), with what each answer sends: who
 // suggests it and when, the rule, what it rests on (what he did, what he said), what will check it and
 // what it clashes with, the answers, and the agent's own reason last. An agent that asks to widen a rule
 // he has is not answered with a drop: it stays in this film, or goes as far as it asks.
 export function ruleWords(s, { project = null } = {}) {
   const did = youDid(s.acts, s.lengths);
-  const said = s.quote ? `\u201c${tidy(s.quote)}\u201d` : null;
+  const his = hisWords(s), said = his ? `\u201c${his}\u201d` : null;
   const when = day(s.time);
-  const who = s.from === 'said' ? `You said it ${s.times} times, last on ${day(s.last)}`
+  const who = s.from === 'seen' ? tidy(s.line).replace(/\.$/, '')
+    : s.from === 'said' ? `You said it ${s.times} times, last on ${day(s.last)}`
+    : s.from === 'lift' && s.works?.length >= 2 ? `Seen in ${s.works.join(' and ')}: apply to ${reachName(s.reach)}?`
     : s.from === 'lift' ? `${s.by ?? 'An agent'} asks for it in ${s.reach?.level === 'person' ? 'all your work' : reachName(s.reach)}, ${when}`
       : s.from === 'film' ? [`From ${s.film?.title ?? 'an earlier film'}`, when].filter(Boolean).join(', ')
       : [`Suggested${s.by ? ` by ${s.by}` : ''}`, when].filter(Boolean).join(', ');
@@ -337,6 +345,8 @@ export function createRules({ api, project, changed, went }) {
     put('Reaches', `${reachName(r.reach)}${r.made_in ? `, from ${r.made_in}` : ''}`, 'reach');
     put('Checked', checkedFact(r.checked, r.text), 'checked');
     put('Clashes with', clashFact(r), 'clash', true);
+    // What they said since that goes the other way, twice and more with nothing for it after.
+    put('Since then', r.against, 'against', true);
     // The film first, with the number its row says; then what other versions have.
     const [now, others] = [r.broken.filter((b) => b.in_film), r.broken.filter((b) => !b.in_film)];
     const by = (list, what) => {
@@ -526,7 +536,7 @@ export function createRules({ api, project, changed, went }) {
     const opened = !el;
     if (!el) {
       const field = fieldOf(p);
-      el = h('div', { class: 'tq-asked', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } }, h('div', {}), field);
+      el = h('div', { class: 'tq-asked pg-one', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } }, h('div', {}), field);
       el.owner = p;
       box.append(el);
     }
@@ -547,7 +557,7 @@ export function createRules({ api, project, changed, went }) {
     fillField(field, p);
     Object.assign(el.style, { left: `${x}px`, top: `${top}px`, width: `${w}px`, maxHeight: `${bottom - top}px` });
     const his = el.querySelector('.reading-his');
-    if (his) quote(his, s.quote ? tidy(s.quote) : null, youDid(s.acts, s.lengths), p);
+    if (his) quote(his, hisWords(s), youDid(s.acts, s.lengths), p);
     if (opened && !calm) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
     return el.offsetHeight;
   }
@@ -563,7 +573,7 @@ export function createRules({ api, project, changed, went }) {
     const opened = !el;
     if (!el) {
       const field = fieldOf(p);
-      el = h('section', { class: 'tq-panel', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
+      el = h('section', { class: 'tq-panel pg-one', onmousedown: (ev) => { if (ev.target !== field) ev.preventDefault(); } },
         h('div', { class: 'tq-panel-head' }, h('span', { class: 'tq-panel-name' })), h('p', { class: 'tq-panel-by' }), h('p', { class: 'tq-panel-rule' }), h('p', { class: 'tq-panel-checked' }), h('p', { class: 'tq-panel-clash' }),
         h('div', { class: 'tq-choices' }), field);
       el.owner = p;

@@ -17,14 +17,16 @@ export const pageOf = (uri, path) => (/^cut0:\/\/footage\//.test(uri) && path.le
 
 // The part of a text that has the words asked for, at most 150 characters: the sentence with most of them,
 // from just before the first one when the sentence is longer.
-export function partWith(text, asked) {
+export function partWith(text, asked, own = []) {
   const all = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (all.length <= MOST) return all;
-  const hits = (s) => new Set(s.split(' ').flatMap((w) => asked.filter((a) => isAsked(w, a)))).size;
+  // A word in it that was typed counts, and only where there is none another name for it.
+  const typed = own.length && own.some((a) => all.split(' ').some((w) => isAsked(w, a))) ? own : asked;
+  const hits = (s) => new Set(s.split(' ').flatMap((w) => typed.filter((a) => isAsked(w, a)))).size;
   const said = all.split(/(?<=[.!?]) /).map((s) => ({ s, n: hits(s) })).sort((a, b) => b.n - a.n)[0].s;
   if (said.length <= MOST) return said;
   const words = said.split(' ');
-  let from = Math.max(0, words.findIndex((w) => asked.some((a) => isAsked(w, a))) - 4);
+  let from = Math.max(0, words.findIndex((w) => typed.some((a) => isAsked(w, a))) - 4);
   // What stands at the end of a sentence is given with as much before it as there is room for.
   while (from > 0 && words.slice(from - 1).join(' ').length <= MOST - 8) from -= 1;
   let out = from ? '...' : '';
@@ -38,20 +40,23 @@ const first = (list, asked, n) => { const has = (x) => asked.some((a) => isAsked
 // m: the shot as the search made it. text: the description that fits best, or none. said: what is spoken
 // there, when the question was about that. by: the thing recognised or heard that made it fit, when that did.
 // asked: the words looked for.
-export function shortMatch(m, { opts, asked, text, said, by = {} }) {
-  const shows = partWith(text, asked);
+export function shortMatch(m, { opts, asked, own = [], text, said, by = {} }) {
+  const shows = partWith(text, asked, own);
   const named = (key, n) => [...new Set([by[key], ...first(m[key], opts[key] ?? [], n)].filter(Boolean))].slice(0, n);
   return {
     asset: m.asset, from_s: m.from_s, to_s: m.to_s,
     ...(shows ? { shows } : {}),
     ...(m.seen.length && (opts.seen?.length || by.seen || !shows) ? { seen: named('seen', 4) } : {}),
     ...(m.sound.length && (opts.sound?.length || by.sound || !shows) ? { sound: named('sound', 2) } : {}),
-    ...(said ? { said: partWith(said, asked) } : {}),
+    ...(said ? { said: partWith(said, asked, own) } : {}),
     ...(opts.person && m.people.length ? { people: m.people.slice(0, 4) } : {}),
     ...(m.place ? { place: m.place } : {}),
     ...(m.measurements.visual_search ? { peak_s: m.measurements.visual_search.peak_t } : {}),
     ...(m.counted ? { counted: m.counted } : {}),
-    ...(m.words ? { words: m.words } : {}),
+    ...(m.why ? { why: m.why } : {}),
+    ...(m.without ? { without: m.without } : {}),
+    ...(m.in_short ? { in_short: m.in_short } : {}),
+    ...(m.happening ? { happening: m.happening } : {}),
     in_film: m.clip.in_film === true,
   };
 }

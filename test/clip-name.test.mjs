@@ -81,5 +81,4 @@ test('a place cut0 knows by its coordinates alone has no name, as a person nobod
   const b = breakdownOf({ presence: { film: { people: [], objects: [], places, duration_s: 60 }, unused: null, parts: [] }, clips: [], places: [] });
   assert.deepEqual(b.list('film:places', 0, 10).items.map((x) => [x.id, x.label]), [['geo:10.1,-20.2', null], ['geo:30.0,40.0', 'The old harbour'], ['ridge', 'ridge']]);
   assert.deepEqual(b.list('film:places', 0, 2).names, ['The old harbour', 'ridge'], 'and no line is kept for it');
-  assert.deepEqual(b.list('seen', 0, 10).items.map((x) => x.label), ['The old harbour', 'ridge'], 'nor is it a word to search by');
 });

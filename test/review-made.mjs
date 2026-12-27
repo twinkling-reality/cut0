@@ -380,7 +380,7 @@ async function listen(server) {
 
 // The test page: the board's sheet, the row of views as the app sets it (app.js), then Review
 // opened on this daemon.
-const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>cut0</title>
+const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cut0</title>
 <link rel="stylesheet" href="/board.css"><main id="board"></main>
 <script type="module">
 import { createApi } from '/api.js';
@@ -390,8 +390,8 @@ setCorner(() => { const b = document.createElement('button'); b.className = 'pla
 import { openReview } from '/review.js';
 window.gotos = [];
 window.views = [];
-setViews(['Film', 'Library', 'Breakdown', 'Review', 'Techniques', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
-openReview({ api: createApi(), project: 'film', title: 'A made-up trip', onGoto: (x) => window.gotos.push(x), closed: () => { window.reviewClosed = true; } });
+setViews(['Story', 'Film', 'Footage', 'Settings'].map((label) => ({ id: label.toLowerCase(), label })), (id) => window.views.push(id));
+openReview({ api: createApi(), project: 'film', title: 'A made-up trip', at: new URLSearchParams(location.search).get('at'), onGoto: (x) => window.gotos.push(x), closed: () => { window.reviewClosed = true; } });
 </script></html>`;
 
 // A stand-in daemon: the page's files from src/board, the test page, the three reads, the stills

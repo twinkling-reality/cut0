@@ -1,7 +1,6 @@
 // Ingest barrel: composes the multi-worker resource pool scheduler, per-layer handlers, and
 // startup backfill/retry helpers while preserving all existing exports.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { RESOURCES } from './store.mjs';
 import { createFrameLookup } from './frame-lookup.mjs';
@@ -19,8 +18,12 @@ import { createCopyHandlers } from './ingest/handlers/copy.mjs';
 import { createMediaHandlers } from './ingest/handlers/media.mjs';
 import { createAudioHandlers } from './ingest/handlers/audio.mjs';
 import { createVisionHandlers } from './ingest/handlers/vision.mjs';
+import { createFollow } from './ingest/handlers/follow.mjs';
+import { createShotsHandlers } from './ingest/handlers/shots.mjs';
 import { createFaceHandlers } from './ingest/handlers/faces.mjs';
+import { createMouths } from './ingest/handlers/mouths.mjs';
 import { createVlmHandlers } from './ingest/handlers/vlm.mjs';
+import { createLookHere } from './ingest/handlers/look-here.mjs';
 import { createEmbedHandlers } from './ingest/handlers/embed.mjs';
 import { createFcpHandlers } from './ingest/handlers/fcp.mjs';
 import { openGate } from './heavy/gate.mjs';
@@ -31,10 +34,13 @@ export {
   isLivePhotoClip, heardShares, speechSpans, topLabels, moments, holdTag,
 };
 
+// How often it is looked whether a step may be tried again whose pictures this Mac could not decode or make.
+const AGAIN_EVERY_MS = 60 * 1000;
+
 export function createIngest({
   store, extractor, dataDir, keyDir = null, log = () => {}, loadLimit, pollMs = 5000, cores, loadOf,
   remuxHevc = false, pressure = memoryPressure, resources = RESOURCES, pools = null, fcpWait, reads = null,
-  doctor = {}, agent = null, heavy = openGate, sideBySide,
+  doctor = {}, agent = null, heavy = openGate, sideBySide, again = {}, copies = null,
 } = {}) {
   const dirs = {
     proxies: path.join(dataDir, 'proxies'), posters: path.join(dataDir, 'posters'), work: path.join(dataDir, 'work'),
@@ -58,8 +64,11 @@ export function createIngest({
   const mediaH = createMediaHandlers(ctx);
   const audioH = createAudioHandlers(ctx);
   const visionH = createVisionHandlers(ctx, frames);
+  const shotsH = createShotsHandlers(ctx);
   const faceH = createFaceHandlers(ctx);
+  const andMouths = createMouths(ctx);
   const vlmH = createVlmHandlers(ctx, { isStopping: () => scheduler?.isStopping() ?? false });
+  const lookH = createLookHere(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const embedH = createEmbedHandlers(ctx, { stepBack: (job) => scheduler?.stepBack(job) ?? null });
   const fcpH = createFcpHandlers(ctx, { queueAsset: mediaH.queueAsset, wakeAll });
 
@@ -70,21 +79,33 @@ export function createIngest({
     loudness: audioH.loudness,
     motion: visionH.motion,
     sound: carried('sound', audioH.sound),
-    speech: carried('speech', audioH.speech),
+    speech: carried('speech', andMouths(audioH.speech)),
     vision: carried('vision', visionH.vision),
-    faces: carried('faces', faceH.faces),
+    faces: carried('faces', andMouths(faceH.faces)),
     'faces-reid': carried('faces-reid', faceH.facesReid),
     vlm: carried('vlm', vlmH.vlm),
     'vlm-batch': vlmH.vlmBatch,
+    'look-here': lookH.lookHere,
     'visual-embed': carried('visual-embed', embedH.visualEmbed),
     music: carried('music', audioH.music),
     segment: carried('segment', audioH.segment),
     hash: mediaH.hash,
     meta: mediaH.meta,
     prints: visionH.prints,
+    shots: shotsH.shots,
+    marks: shotsH.marks,
+    follow: carried('follow', createFollow(ctx)),
     'post-media': mediaH.postMedia,
     'fcp-read': fcpH.fcpRead,
   };
+
+  // These read a clip's playback copy where it has one: one that was put away (space.mjs) is made again first.
+  if (copies) {
+    for (const kind of ['motion', 'speech', 'vision', 'faces', 'faces-reid', 'vlm', 'visual-embed', 'prints', 'shots', 'marks', 'follow']) {
+      const step = handlers[kind];
+      handlers[kind] = async (job) => { await copies.here(job.ref, { brief: true }); return step(job); };
+    }
+  }
 
   scheduler = createScheduler({
     store,
@@ -144,8 +165,14 @@ export function createIngest({
     await needs.look();
     for (const p of store.listProjects()) {
       const ready = problemsOf(store, p.id, { needs }).filter((x) => x.ready);
-      if (ready.length) log(`${p.id}: ${ready.map(problemSaid).join(' ')} Nothing was started: in Settings, Footage, press Return on the folder, or run: node bin/cut0.mjs ingest --project ${p.id} --retry-failed`);
+      if (ready.length) log(`${p.id}: ${ready.map(problemSaid).join(' ')} Nothing was started: in Settings, Folders, press Return on the folder, or run: node bin/cut0.mjs ingest --project ${p.id} --retry-failed`);
     }
+  };
+
+  let lookingAgain = null;
+  const takeUpUndecoded = (opts = {}) => {
+    const n = backfills.takeUpUndecoded({ now: again.now?.() ?? Date.now(), ...opts });
+    if (n) log(`queued ${n} step${n === 1 ? '' : 's'} again whose pictures this Mac could not decode or make`);
   };
 
   const api = {
@@ -170,6 +197,11 @@ export function createIngest({
       if (u) log(`queued ${u} steps again that an older cut0 did not know, behind all other work`);
       const late = backfills.takeUpLate();
       if (late) log(`queued ${late} files again that a busy Mac had no time to look at`);
+      takeUpUndecoded({ start: true });
+      lookingAgain ??= setInterval(() => { try { takeUpUndecoded(); } catch (e) { log(`what can be tried again could not be looked up: ${e.message}`); } }, again.everyMs ?? AGAIN_EVERY_MS);
+      lookingAgain.unref();
+      const un = backfills.backfillUndecoded();
+      if (un) log(`queued a new look at ${un} video${un === 1 ? '' : 's'} of which no picture could be decoded, behind all other work`);
       const m = backfills.backfillMeta();
       if (m) log(`queued the file details of ${m} files ingested before, behind all other work`);
       const fp = backfills.backfillPrints();
@@ -180,18 +212,25 @@ export function createIngest({
       if (co) log(`queued a look at ${co} videos ingested before: whether each is another file of one that is here`);
       const pi = backfills.backfillPictures();
       if (pi) log(`queued ${pi} files ingested before to be searched by picture, behind all other work`);
+      const sh = backfills.backfillShots();
+      if (sh) log(`queued a look at where the shots end in ${sh} videos ingested before, those that play in a cut first, behind all other work`);
+      const ma = backfills.backfillMarks();
+      if (ma) log(`queued a look at what was put on ${ma} videos ingested before, those that play in a cut first, behind all other work`);
+      const lk = lookH.queueAll();
+      if (lk) log(`${lk === 1 ? 'one film has' : `${lk} films have`} clips the model on this Mac may describe: when nothing else is to be done`);
       const mu = backfills.backfillMusic();
       if (mu) log(`queued the music analysis of ${mu} songs ingested before`);
       const mh = backfills.remeasureHeard();
       if (mh) log(`queued the music analysis of ${mh} songs measured with other ranges silent than are held now`);
       scheduler.startLoops();
+      backfills.backfillWords().then((w) => { if (w) log(`queued the words of ${w} clips again that no speech model was there for`); }, (e) => log(`whether a speech model is there now could not be asked: ${e.message}`));
       sayReady().catch((e) => log(`what can be tried again could not be looked up: ${e.message}`));
     },
     kick() { wakeAll(); },
     running: scheduler.running,
     stopHidden: scheduler.stopHidden,
     idle: scheduler.idle,
-    stop: scheduler.stop,
+    stop() { clearInterval(lookingAgain); lookingAgain = null; return scheduler.stop(); },
     folder,
     queuePostMedia(post) {
       for (const m of post.media) {
@@ -223,6 +262,7 @@ export function createIngest({
     },
     reanalyseLayer: backfills.reanalyseLayer,
     backfillFaces: backfills.backfillFaces,
+    lookHere(project) { const job = lookH.queue(project); wakeAll(); return job; },
     queueAsset(project, asset, after = null) {
       if (!asset) return;
       mediaH.queueAsset(project, asset, after);

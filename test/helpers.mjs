@@ -18,7 +18,7 @@ export const BIN_DIR = path.join(os.tmpdir(), 'cut0-test-bin');
 // No test reaches the person's own Claude Code or their keys, by any road: a stand-in that refuses is the
 // first claude on the PATH, here and in every command a test starts with this environment.
 process.env.PATH = [path.join(ROOT, 'test', 'fixtures', 'no-agent'), process.env.PATH].filter(Boolean).join(path.delimiter);
-for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CUT0_FIREWORKS_KEY']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[k];
 // Stand-ins for the listen capture tool and the separation model (test/fixtures).
 export const STUB_CAPTURE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-capture.mjs')];
 // A name lookup that answers every name with a public documentation-free address, so no test asks DNS.
@@ -27,10 +27,14 @@ export const PUBLIC_LOOKUP = async () => [{ address: '93.184.215.14', family: 4 
 export const STUB_BROWSERS = { 'com.test.player': 'Test Browser', 'com.test.browser': 'Other Browser', 'com.test.untied': 'Untied Browser', 'com.test.absent': 'Absent Browser' };
 export const STUB_SEPARATE = [process.execPath, path.join(ROOT, 'test', 'fixtures', 'stub-separate.mjs')];
 
+// A folder of its own for a test, taken away with the keys beside it when the process that asked for it ends.
+const tmpDirs = [];
 export function tmpDir(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `cut0-${name}-`));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `cut0-${name}-`)));
   fs.chmodSync(dir, 0o700);
-  return fs.realpathSync(dir);
+  if (!tmpDirs.length) process.once('exit', () => { for (const d of tmpDirs) for (const x of [d, `${d}-keys`]) try { fs.rmSync(x, { recursive: true, force: true }); } catch { /* left for macOS to clear */ } });
+  tmpDirs.push(dir);
+  return dir;
 }
 
 const ff = (args) => execFileP('nice', ['-n', '10', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...args], { maxBuffer: 1 << 24 });
@@ -68,13 +72,15 @@ export async function startTestDaemon(name, opts = {}) {
   const dataDir = opts.dataDir ?? tmpDir(name);
   // Keys of a test daemon sit beside its data folder, never in the owner's Library. The load gate
   // is off unless a test sets loadLimit, and the memory of this Mac is not looked at unless a test hands
-  // in a reading (heavy.gate.memory), so results never depend on how busy the machine is.
+  // in a reading (heavy.gate.memory, and pressure for the analysis), so results never depend on how busy the machine is.
+  // Its media tools run behind the apps in front and on every core that is free: held to the few cores a busy
+  // Mac leaves for later work, one step takes minutes. A test about those levels asks for them: qos: 'tier'.
   // It starts no agent unless the test names a made-up one (agent.command): see src/agent-program.mjs.
-  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, pollMs: 100, loadLimit: Infinity, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
+  return startDaemon({ port: 0, dataDir, keyDir: `${dataDir}-keys`, quiet: true, binDir: BIN_DIR, readerMs: null, pollMs: 100, loadLimit: Infinity, qos: null, pressure: async () => 1, ...opts, heavy: { ...opts.heavy, gate: { memory: async () => ({ level: 100, pressure: 1 }), ...opts.heavy?.gate } } });
 }
 
 // One HTTP request with exactly these headers (fetch would add or refuse some).
-export function request(url, { method = 'GET', headers = {}, body, raw } = {}) {
+export function request(url, { method = 'GET', headers = {}, body, raw } = {}, tries = 60) {
   const u = new URL(url);
   const data = raw ?? (body === undefined ? undefined : Buffer.from(JSON.stringify(body)));
   const h = { ...headers };
@@ -91,7 +97,13 @@ export function request(url, { method = 'GET', headers = {}, body, raw } = {}) {
         resolve({ status: res.statusCode, headers: res.headers, body: buf, text: buf.toString('utf8'), json });
       });
     });
-    req.on('error', reject);
+    // cut0 runs in the test's own process. Where that stood still for longer than an idle connection is kept (a command run and waited
+    // for), cut0 closes the connection just as it is taken again. The request did not come in, so it is sent once more, on a new one.
+    // And where another program of this Mac has used up its port numbers for new connections, nothing was sent: they come back within a minute.
+    req.on('error', (e) => {
+      const again = () => request(url, { method, headers, body, raw }, tries - 1).then(resolve, reject);
+      if (req.reusedSocket && e.code === 'ECONNRESET') again(); else if (e.code === 'EADDRNOTAVAIL' && tries > 0) setTimeout(again, 1000); else reject(e);
+    });
     if (data !== undefined) req.write(data);
     req.end();
   });

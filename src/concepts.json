@@ -124,8 +124,8 @@
     "split edit (sound first)",
     "pre-lap"
    ],
-   "definition": "The sound of the next shot starts before its picture appears, so you hear the new moment while still seeing the old one.",
-   "scopeNote": "Pulls the viewer forward into the next moment and makes a scene change feel motivated rather than abrupt.",
+   "definition": "The next shot is heard before it is seen, which pulls us over the cut without a jolt.",
+   "scopeNote": "Pulls us into the next moment before we see it, so that the change is no jolt.",
    "broader": [
     "sound"
    ],
@@ -158,8 +158,8 @@
     "split edit (picture first)",
     "audio overlap"
    ],
-   "definition": "The picture cuts to the next shot while the sound of the previous shot carries on underneath it for a moment.",
-   "scopeNote": "Lets a feeling, a laugh or a line linger after we have moved on, smoothing the change.",
+   "definition": "The picture moves on but the sound of the shot before stays, so a laugh or a feeling lasts longer.",
+   "scopeNote": "Lets a laugh, a line or a feeling last a little longer than its picture.",
    "broader": [
     "sound"
    ],
@@ -224,8 +224,8 @@
     "form cut",
     "match dissolve (when done with a dissolve)"
    ],
-   "definition": "A join where the shape, position, colour or movement in the first shot lines up with something similar in the next shot.",
-   "scopeNote": "Links two moments by their look, which can make a leap in time or place feel meaningful or witty.",
+   "definition": "A shape or a movement in one shot goes on in the next, which ties the two moments together.",
+   "scopeNote": "Ties two moments together by how they look, even across time and place.",
    "broader": [
     "cut"
    ],
@@ -289,8 +289,8 @@
    "altLabel": [
     "time jump inside one shot"
    ],
-   "definition": "A cut between two moments of the same shot, taken from the same position, so the subject seems to jump in place.",
-   "scopeNote": "Compresses time and adds energy or restlessness; in personal films it often reads as playful.",
+   "definition": "A piece of one shot is left out and it jumps, which makes time pass fast and feels lively.",
+   "scopeNote": "Makes time pass quickly, and feels lively or restless.",
    "broader": [
     "cut"
    ],
@@ -388,8 +388,8 @@
     "cut-in",
     "digital zoom cut"
    ],
-   "definition": "A cut to a tighter framing of the same view along the same line, as if the camera jumped forward.",
-   "scopeNote": "Adds emphasis to a reaction, a word or a detail, often with comic timing.",
+   "definition": "The same view is suddenly closer, to point at a face, a word or a detail, often for a laugh.",
+   "scopeNote": "Points at a face, a word or a detail, often for a laugh.",
    "broader": [
     "cut"
    ],
@@ -422,8 +422,8 @@
     "insert",
     "B-roll"
    ],
-   "definition": "A short shot of something other than the main action, after which the film returns to the main action.",
-   "scopeNote": "Gives context or a detail, hides a join in the main shot, or lets time pass.",
+   "definition": "The picture goes elsewhere for a moment and comes back, to show what is spoken of or hide a cut.",
+   "scopeNote": "Shows what is spoken of, or hides a cut in the shot.",
    "broader": [
     "cut"
    ],
@@ -518,8 +518,8 @@
     "mix",
     "lap dissolve"
    ],
-   "definition": "The first shot fades out while the next fades in, so for a moment both are seen on top of each other.",
-   "scopeNote": "Softens a change and often marks time passing or a shift into memory.",
+   "definition": "One shot fades away while the next comes up through it, which says gently that time has passed.",
+   "scopeNote": "Softens the change, and often says that time has passed.",
    "broader": [
     "transition"
    ],
@@ -549,8 +549,8 @@
     "fade to black",
     "fade from black"
    ],
-   "definition": "The picture gradually darkens to black, or rises out of black, over several frames.",
-   "scopeNote": "Opens or closes a section with a sense of beginning, ending or rest.",
+   "definition": "The picture goes slowly to black or comes up out of it: something is over, or begins.",
+   "scopeNote": "Says that something begins, or is over.",
    "broader": [
     "transition"
    ],
@@ -585,8 +585,8 @@
     "flash",
     "Fade To Color"
    ],
-   "definition": "The picture passes briefly through a flat colour, often white or black, on its way to the next shot.",
-   "scopeNote": "A white dip feels like a flash, a memory or a burst of light; a black dip is a short breath.",
+   "definition": "The picture goes through black or white for an instant between two shots, like a breath or a flash.",
+   "scopeNote": "Black is like a breath between two shots; white is like a flash or a memory.",
    "broader": [
     "transition"
    ],
@@ -649,8 +649,8 @@
     "cutting to music",
     "beat sync"
    ],
-   "definition": "Placing cuts so they fall on beats or strong accents in the music.",
-   "scopeNote": "Makes the picture feel driven by the music; too many beat cuts feel mechanical.",
+   "definition": "The cuts come on the beats of the music, so that picture and music feel like one.",
+   "scopeNote": "Makes picture and music feel like one; on every beat it soon feels like a machine.",
    "broader": [
     "cut"
    ],
@@ -681,8 +681,8 @@
     "sync point",
     "music hit"
    ],
-   "definition": "A specific frame where a strong musical event and a strong picture event are meant to land together.",
-   "scopeNote": "Gives a moment its punch: the music and picture confirm each other.",
+   "definition": "The strongest picture comes just when the music is strongest, which gives the moment its punch.",
+   "scopeNote": "Gives the moment its punch.",
    "broader": [
     "cut"
    ],
@@ -715,8 +715,8 @@
     "letting a shot breathe",
     "long take"
    ],
-   "definition": "Staying on a shot noticeably longer than the shots around it, often with the camera still.",
-   "scopeNote": "Gives the viewer time to feel something, or lets a moment land before moving on.",
+   "definition": "A shot stays much longer than the ones around it, to give us time to look and to feel.",
+   "scopeNote": "Gives time to look and to feel before the film goes on.",
    "broader": [
     "pace"
    ],
@@ -778,8 +778,8 @@
    "altLabel": [
     "montage sequence"
    ],
-   "definition": "A run of short shots, usually under music, that together sum up a stretch of time or an idea.",
-   "scopeNote": "Covers a lot of time or experience quickly, and carries a mood more than a plot.",
+   "definition": "Many short shots in a row, mostly under one song, tell a long time in a few seconds.",
+   "scopeNote": "Tells a long time, or a whole day, in a few seconds.",
    "broader": [
     "pace"
    ],
@@ -843,8 +843,8 @@
     "time ramp",
     "variable speed"
    ],
-   "definition": "The playback speed changes smoothly within a shot, for example from normal into slow motion.",
-   "scopeNote": "Draws attention to a peak moment and gives it weight or style.",
+   "definition": "The shot changes its speed while it plays, as from normal into slow, to point at its strongest moment.",
+   "scopeNote": "Points at its strongest moment.",
    "broader": [
     "pace"
    ],
@@ -876,8 +876,8 @@
     "slo-mo",
     "overcranking"
    ],
-   "definition": "Action plays slower than real time.",
-   "scopeNote": "Stretches a moment so it feels precious, dreamy or important.",
+   "definition": "The shot plays slower than it happened, so that a short moment lasts and we see all of it.",
+   "scopeNote": "Makes a short moment last, so that we see all of it.",
    "broader": [
     "pace"
    ],
@@ -908,8 +908,8 @@
     "hold frame",
     "Hold (Final Cut's name for a held segment)"
    ],
-   "definition": "One frame is held still for a while, stopping the action.",
-   "scopeNote": "Stops time on a face or moment, for emphasis, a joke or an ending.",
+   "definition": "One picture stands still for a while and stops time on a face or a moment.",
+   "scopeNote": "Stops time on a face or a moment.",
    "broader": [
     "pace"
    ],
@@ -940,8 +940,8 @@
     "fast motion",
     "undercranking"
    ],
-   "definition": "Time is sped up so that slow changes, like clouds or light, happen in seconds.",
-   "scopeNote": "Shows the passing of time or the scale of a place.",
+   "definition": "The shot plays many times as fast as it happened and shows what is too slow to see, like clouds.",
+   "scopeNote": "Shows what is too slow to see: clouds, light, a crowd.",
    "broader": [
     "pace"
    ],
@@ -1039,8 +1039,8 @@
     "slow zoom in",
     "Ken Burns move in"
    ],
-   "definition": "The view moves steadily closer to the subject during a shot.",
-   "scopeNote": "Builds attention, intimacy or tension; a push through a screen or window carries us into another world.",
+   "definition": "The view comes slowly closer during the shot and draws us to what matters in it.",
+   "scopeNote": "Draws us to what matters in the picture.",
    "broader": [
     "camera"
    ],
@@ -1073,8 +1073,8 @@
     "dolly out",
     "reveal"
    ],
-   "definition": "The view moves away from the subject during a shot, showing more of the surroundings.",
-   "scopeNote": "Reveals context, often with a twist (what we were watching was on a screen) or a sense of ending and distance.",
+   "definition": "The view moves away during the shot and shows where we are, as a surprise or a goodbye.",
+   "scopeNote": "Shows where we are, often as a surprise or as a goodbye.",
    "broader": [
     "camera"
    ],
@@ -1105,8 +1105,8 @@
     "pan",
     "tilt"
    ],
-   "definition": "The camera turns sideways (pan) or up and down (tilt) from a fixed spot.",
-   "scopeNote": "Follows action or reveals space gradually.",
+   "definition": "The camera stays in its place and turns, to follow something or to show a place bit by bit.",
+   "scopeNote": "Follows something, or shows a place bit by bit.",
    "broader": [
     "camera"
    ],
@@ -1137,8 +1137,8 @@
     "handheld",
     "shaky cam"
    ],
-   "definition": "The camera is held by hand, so the frame moves with small, irregular shakes.",
-   "scopeNote": "Feels immediate, personal and real, like being there.",
+   "definition": "The camera is held by hand and moves a little all the time, as if we were there.",
+   "scopeNote": "Feels as if we were there.",
    "broader": [
     "camera"
    ],
@@ -1399,8 +1399,8 @@
     "teaser",
     "start in the middle"
    ],
-   "definition": "The film starts straight into a striking moment, often from later in the story, before any titles or setup.",
-   "scopeNote": "Hooks the viewer at once and sets a question the rest of the film answers.",
+   "definition": "The film starts in a strong moment before its title, so we want to know how it came to that.",
+   "scopeNote": "Makes us want to know how it came to that.",
    "broader": [
     "story"
    ],
@@ -1488,6 +1488,155 @@
     "https://support.apple.com/guide/final-cut-pro/add-and-remove-markers-verf3fd3b5c/13.0/mac/27",
     "https://support.apple.com/guide/final-cut-pro/connect-clips-ver7a77ef9e/13.0/mac/27",
     "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "wish",
+   "prefLabel": "A wish",
+   "altLabel": [
+    "what somebody wants"
+   ],
+   "definition": "Early on we see what somebody wants, so we hope with them until we know whether they get it.",
+   "scopeNote": "Gives whoever watches something to hope for.",
+   "broader": [
+    "story"
+   ],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Move the playhead to the place in the primary storyline, then choose Edit > Insert (W).",
+      "Then put the moment that shows whether they get it late in the film: select it in the timeline and drag it there."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Motivation_(narrative)",
+    "https://en.wikipedia.org/wiki/Conflict_(narrative)",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "set-up",
+   "prefLabel": "Set-up and pay-off",
+   "altLabel": [
+    "plant and pay-off"
+   ],
+   "definition": "Something is shown early and hardly noticed; later it matters, and we remember that we saw it.",
+   "scopeNote": "Makes a later moment feel earned and not like luck.",
+   "broader": [
+    "story"
+   ],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Choose Mark > Markers > Add Marker and Modify (Option-M) to mark and name the first instance.",
+      "Move the playhead to the place in the primary storyline, then choose Edit > Insert (W).",
+      "Select the clip that pays it off and drag it to a later place in the project."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Chekhov%27s_gun",
+    "https://en.wikipedia.org/wiki/Foreshadowing",
+    "https://support.apple.com/guide/final-cut-pro/add-and-remove-markers-verf3fd3b5c/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "contrast",
+   "prefLabel": "Contrast",
+   "altLabel": [
+    "opposite moods side by side"
+   ],
+   "definition": "Two moments of opposite mood stand right beside each other, so that each is felt more than alone.",
+   "scopeNote": "Says with two happenings what neither says by itself.",
+   "broader": [
+    "story"
+   ],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips in the timeline and drag them to their new place in the project."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Kuleshov_effect",
+    "https://en.wikipedia.org/wiki/Juxtaposition",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "low-point",
+   "prefLabel": "Low point",
+   "altLabel": [
+    "the lowest moment"
+   ],
+   "definition": "The moment where most has gone wrong and nothing looks as if it will still come right.",
+   "scopeNote": "Makes the turn after it matter.",
+   "broader": [
+    "story"
+   ],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Select the clips in the timeline and drag them to their new place in the project.",
+      "Or select the clips, choose Modify > Change Duration (Control-D) and type a new duration."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Three-act_structure",
+    "https://support.apple.com/guide/final-cut-pro/arrange-clips-in-the-timeline-verc147f195/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/extend-or-shorten-clips-ver9847ec25/13.0/mac/27"
+   ],
+   "measurable": "human"
+  },
+  {
+   "id": "breath",
+   "prefLabel": "A breath",
+   "altLabel": [
+    "breathing space"
+   ],
+   "definition": "A quiet moment after a strong one, in which nothing new happens and what was just seen can sink in.",
+   "scopeNote": "Gives time to feel what just happened before the film goes on.",
+   "broader": [
+    "story"
+   ],
+   "related": [],
+   "app_steps": [
+    {
+     "app": "Final Cut Pro",
+     "version": "13.0",
+     "steps": [
+      "Move the playhead to the place in the primary storyline, then choose Edit > Insert (W).",
+      "Or select the clips, choose Modify > Change Duration (Control-D) and type a new duration."
+     ]
+    }
+   ],
+   "sources": [
+    "https://en.wikipedia.org/wiki/Pace_(narrative)",
+    "https://en.wikipedia.org/wiki/Scene_and_sequel",
+    "https://support.apple.com/guide/final-cut-pro/insert-clips-ver4e2eff6/13.0/mac/27",
+    "https://support.apple.com/guide/final-cut-pro/extend-or-shorten-clips-ver9847ec25/13.0/mac/27"
    ],
    "measurable": "human"
   },

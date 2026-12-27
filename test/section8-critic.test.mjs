@@ -93,8 +93,11 @@ test('critic stage reviews versions against craft checks and references, and hol
     assert.equal((await ownerPost(d, 'scene', { project: 'reel', action: 'add', name: 'Intro' })).status, 201);
     const scId = (await boardGet(d, '/api/board/story?project=reel')).json.film.children[0].id;
 
-    // Enable the critic stage on project reel.
+    // Enable the critic stage and standing owner checks on project reel (taste checks only hold when the owner enables them).
     assert.equal((await ownerPost(d, 'setting', { project: 'reel', name: 'run.critic', value: true })).status, 201);
+    const critRule = (await ownerPost(d, 'precedent', { project: 'reel', kind: 'rule', scope: 'rule', text: 'No repeats and match reference pacing.' })).json.ref;
+    assert.equal((await ownerPost(d, 'check', { project: 'reel', precedent: critRule, measure: 'footage.repeat', min_overlap_s: 0.2 })).status, 201);
+    assert.equal((await ownerPost(d, 'check', { project: 'reel', precedent: critRule, measure: 'reference.pacing', enabled: true })).status, 201);
 
     // 1) Proposing a flawed branch (duplicate range + slow 8 s shot vs 2 s ref) is auto-held by critic!
     const edTok = await mint(d, 'editor-1', ['read', 'propose']);

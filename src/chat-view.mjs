@@ -38,6 +38,7 @@ import { checkShape, looksLikeFile } from './door-filter.mjs';
 import { kindsOf, MAX_RANGE_S } from './preview-plan.mjs';
 import { createMomentSearch } from './moment-search.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
+import { SPEECH_AT } from './speech-switch.mjs';
 import { wordsIn, loudIn, momentOf, clock } from './stretch-facts.mjs';
 
 export const SWITCH = 'chat.pictures';
@@ -103,8 +104,6 @@ export const OPEN_TOOL = {
   annotations: { readOnlyHint: true },
   _meta: { ui: { resourceUri: VIEW_URI, visibility: ['app'] } },
 };
-// For the view only: never in a list a model reads.
-export const forViewOnly = (t) => Array.isArray(t?._meta?.ui?.visibility) && !t._meta.ui.visibility.includes('model');
 // Whether what a client says it can do has views in it.
 export const showsViews = (caps) => {
   const x = caps?.extensions?.[UI];
@@ -125,7 +124,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
   const dir = path.join(dataDir, 'shown');
   const board = fs.realpathSync(new URL('./board/', import.meta.url));
   const here = fs.realpathSync(new URL('./chat-view/', import.meta.url));
-  const search = createMomentSearch({ store });
+  const search = createMomentSearch({ store, agent: true });
   const tickets = new Map(); // hash of a ticket: { shown, until, taken }
   const passes = new Map(); // hash of a pass: { rec, until }
   const isOn = (project) => store.settingOf(project, SWITCH) === true;
@@ -252,7 +251,6 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     for (const { asset, m } of all) {
       if (out.items.length >= MOST_CLIPS) break;
       if (asset.type !== 'video' || !(asset.duration > 0)) continue;
-      if (m.kind === 'claim' && store.getClaim(m.ref)?.class !== 'D') continue;
       let [a, b] = m.at ? [m.at.in_s - 0.5, m.at.out_s + 0.5] : [0, STRETCH_LEAST];
       if (b - a < STRETCH_LEAST) { const mid = (a + b) / 2; [a, b] = [mid - STRETCH_LEAST / 2, mid + STRETCH_LEAST / 2]; }
       b = Math.min(b, a + STRETCH_MOST);
@@ -534,7 +532,7 @@ export function showLines(r, { views = false } = {}) {
   if (!views && r.of === 'clips' && r.items.some((x) => !x.name)) you.push('Give each clip a name, a few words, when you call this: here the person has no picture to tell them apart by.');
   if (!views && r.items.length) you.push(`The clips, in order: ${r.items.map((x) => x.clip ?? `version ${x.version}`).join(', ')}.`);
   if (r.missing.length) you.push(`cut0 knows clips by the ids find gives. To bring a clip in, ask the person with: ${r.bring_in}`);
-  if (r.unsearched) you.push('What is said in the footage was not searched: the owner has share.speech off.');
+  if (r.unsearched) you.push(`What is said in the footage was not searched: the owner has not shared it. ${SPEECH_AT}`);
   if (you.length) lines.push('', 'For you, not the person:', ...you);
   return lines.join('\n');
 }

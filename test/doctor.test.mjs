@@ -18,7 +18,7 @@ import { whichOn, runProgram, probePort, quoted } from '../src/doctor-probes.mjs
 import { agentText, AGENT_NAME } from '../src/service.mjs';
 
 const CLI = path.join(ROOT, 'bin', 'cut0.mjs');
-const SECRETS = { lead: 'cut0_made-up-lead-token', log: 'made-up-log-key'.padEnd(64, '0'), fireworks: 'made-up-fireworks-key', link: 'made-up-board-link', session: 'made-up-session', managed: 'made-up-managed-value', chat: 'made-up-chat-line', anthropic: 'made-up-anthropic-key', envkey: 'made-up-env-fireworks', host: 'made-up-host.example', proxy: 'made-up-proxy.example' };
+const SECRETS = { lead: 'cut0_made-up-lead-token', log: 'made-up-log-key'.padEnd(64, '0'), link: 'made-up-board-link', session: 'made-up-session', managed: 'made-up-managed-value', chat: 'made-up-chat-line', anthropic: 'made-up-anthropic-key', host: 'made-up-host.example', proxy: 'made-up-proxy.example' };
 const closing = [];
 after(async () => { for (const f of closing.reverse()) await f(); });
 // A folder of the test's, taken away at the end.
@@ -67,7 +67,6 @@ function world(name) {
   // The doctor says when the log key cannot be read, so this one can be: that it is not is tested below.
   put(path.join(w.keys, 'log.key'), SECRETS.log);
   put(path.join(w.keys, 'head.json'), JSON.stringify({ id: 3, hash: 'a'.repeat(64) }));
-  put(path.join(w.keys, 'fireworks.key'), SECRETS.fireworks, 0o000);
   put(path.join(w.keys, 'board-link'), SECRETS.link, 0o000);
   put(path.join(w.data, 'lead.token'), SECRETS.lead, 0o000);
   for (const f of FACE_MODELS) put(path.join(w.data, 'models', 'auraface-v1', f));
@@ -119,6 +118,19 @@ test('good backups on the disk of the data folder are ready, and the line says t
   assert.equal(c.state, 'ready');
   assert.match(c.line, /so these backups do not survive it: start cut0 with --backups <folder on another disk> to make them there\.$/);
   assert.equal(r.ok, true);
+});
+
+test('a log head with nothing in it, as after a crash, stops nothing where the next start has the copy of it', async () => {
+  const w = world('empty-head');
+  const file = path.join(w.keys, 'head.json');
+  const was = fs.readFileSync(file);
+  const looks = async (head) => { fs.writeFileSync(file, head); return (await w.check('keys')).c; };
+  assert.match((await looks('')).line, /cannot be read/, 'without a copy');
+  fs.writeFileSync(path.join(w.keys, 'head.before.json'), was);
+  assert.equal((await looks('')).state, 'ready');
+  assert.equal((await looks(Buffer.alloc(80))).state, 'ready');
+  assert.match((await looks('{}')).line, /cannot be read/, 'no crash writes something else');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}', 'it is only looked at');
 });
 
 // Each need taken away: its state, that it stops the start or not, its line and its fix.
@@ -186,8 +198,6 @@ const ABSENT = [
   ['listen.chrome', (w) => { fs.rmSync(w.parts.CHROME); }, 'not_needed', false, /Not in \/Applications/, /Install Google Chrome/],
   ['runs.agent', (w) => { delete w.programs.claude; }, 'not_needed', false, /not on your PATH/, /Install Claude Code/],
   ['route.anthropic', (w) => { delete w.programs.claude; }, 'not_needed', false, /needs Claude Code/, /sign in/],
-  ['route.fireworks', (w) => { fs.rmSync(path.join(w.keys, 'fireworks.key')); }, 'not_needed', false, /No Fireworks key/, /chmod 600/],
-  ['route.fireworks', (w) => { fs.chmodSync(path.join(w.keys, 'fireworks.key'), 0o044); }, 'not_needed', false, /can be read by others/, /^chmod 600 /],
   ['backups', (w) => { fs.rmSync(w.lastBackup); }, 'missing', false, /There is no backup in .*\/backups: 3 events of the log are kept in this data folder only\./, /^With cut0 running: node bin\/cut0\.mjs backup --data /],
   ['backups', (w) => { fs.rmSync(w.lastBackup); w.backup(75, 2); }, 'missing', false, /^The newest of 1 in .* was made 3 days ago; 1 event was written since\.$/, /makes up for a night it missed/],
   ['backups', (w) => { fs.rmSync(w.lastBackup); w.opts.backupDir = path.join(w.dir, 'elsewhere', 'backups'); }, 'missing', false, /There is no backup in .*\/elsewhere\/backups.* on a disk you take away, connect it\./, /cut0\.mjs backup/],
@@ -313,7 +323,7 @@ test('no key, token, link, address or chat is ever opened or printed', async () 
   put(w.parts.MANAGED_SETTINGS, SECRETS.managed, 0o000);
   put(path.join(w.keys, 'session'), SECRETS.session, 0o000);
   put(path.join(w.chats, '-made-up-folder', `${SECRETS.chat}.jsonl`), SECRETS.chat, 0o000);
-  Object.assign(w.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, CUT0_FIREWORKS_KEY: SECRETS.envkey, ANTHROPIC_BASE_URL: `https://name:pass@${SECRETS.host}/v1`, HTTPS_PROXY: `http://${SECRETS.proxy}:8080`, PATH: '/usr/bin:/bin' });
+  Object.assign(w.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, ANTHROPIC_BASE_URL: `https://name:pass@${SECRETS.host}/v1`, HTTPS_PROXY: `http://${SECRETS.proxy}:8080`, PATH: '/usr/bin:/bin' });
   const opened = [];
   const ways = [[fs, 'readFileSync'], [fs, 'openSync'], [fs, 'createReadStream'], [fsp, 'readFile'], [fsp, 'open']].map(([o, name]) => [o, name, o[name]]);
   for (const [o, name, was] of ways) o[name] = function (file, ...rest) { opened.push(String(file)); return was.call(this, file, ...rest); };
@@ -327,12 +337,11 @@ test('no key, token, link, address or chat is ever opened or printed', async () 
   const line = (id) => r.checks.find((c) => c.id === id).line;
   assert.match(line('route.environment'), /ANTHROPIC_BASE_URL, HTTPS_PROXY.*managed settings/);
   assert.match(line('route.anthropic'), /ANTHROPIC_API_KEY is set here/);
-  assert.match(line('route.fireworks'), /CUT0_FIREWORKS_KEY is set here/);
   assert.equal(r.checks.filter((c) => c.state !== 'ready').length, 0);
   // The same through the command, with the files readable: still nothing of them.
-  for (const f of [path.join(w.keys, 'fireworks.key'), path.join(w.keys, 'log.key'), path.join(w.keys, 'board-link'), path.join(w.keys, 'session'), path.join(w.data, 'lead.token')]) fs.chmodSync(f, 0o600);
+  for (const f of [path.join(w.keys, 'log.key'), path.join(w.keys, 'board-link'), path.join(w.keys, 'session'), path.join(w.data, 'lead.token')]) fs.chmodSync(f, 0o600);
   for (const json of [[], ['--json']]) {
-    const out = await cli(w, json, { ANTHROPIC_API_KEY: SECRETS.anthropic, CUT0_FIREWORKS_KEY: SECRETS.envkey, ANTHROPIC_BASE_URL: `https://${SECRETS.host}` });
+    const out = await cli(w, json, { ANTHROPIC_API_KEY: SECRETS.anthropic, ANTHROPIC_BASE_URL: `https://${SECRETS.host}` });
     assert.equal(out.code, 0, out.stdout + out.stderr);
     for (const [k, v] of Object.entries(SECRETS)) assert.ok(!(out.stdout + out.stderr).includes(v), `${k} is not in the command's output`);
   }
@@ -383,7 +392,7 @@ test('the command ends 0 when nothing stops the start and 1 when something does,
 
 test('the programs it asks are given none of the keys and tokens this shell has', async () => {
   const before = { ...process.env };
-  Object.assign(process.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, CUT0_FIREWORKS_KEY: SECRETS.envkey, MADE_UP_TOKEN: SECRETS.session, HTTPS_PROXY: `http://${SECRETS.proxy}` });
+  Object.assign(process.env, { ANTHROPIC_API_KEY: SECRETS.anthropic, MADE_UP_TOKEN: SECRETS.session, HTTPS_PROXY: `http://${SECRETS.proxy}` });
   try {
     const r = await runProgram('/usr/bin/env', []);
     assert.match(r.stdout, /^PATH=/m);

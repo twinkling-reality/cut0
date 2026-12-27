@@ -3,21 +3,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { hasFfmpeg, hasFilters, makeMovie, reencode } from './movie-compare-made.mjs';
 import {
   readMovieSignature, compareSignatures, promisedNotSeen, compareVersionMovies, movieSide,
   PICTURE_CHANGED, DETAIL_CHANGED, CELLS, MAX_READ_FPS, NO_RATE_READ_FPS,
 } from '../src/movie-compare.mjs';
-import { startTestDaemon, boardGet, mint, tool } from './helpers.mjs';
+import { startTestDaemon, boardGet, mint, tool, tmpDir } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
 
 const NEED = ['smptebars', 'testsrc2', 'mandelbrot', 'color', 'colorchart', 'sine', 'drawbox', 'xfade', 'zoompan', 'tpad', 'loop', 'concat'];
 const skip = !hasFfmpeg() ? 'ffmpeg or ffprobe is not installed: movie comparison tests skipped.'
   : (() => { const miss = hasFilters(NEED); return miss.length ? `ffmpeg lacks the filters ${miss.join(', ')}: movie comparison tests skipped.` : false; })();
 
-const dir = skip ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-movie-compare-'));
+const dir = skip ? null : tmpDir('movie-compare');
 const movies = {};
 const sigs = {};
 const sigOf = async (k) => (sigs[k] ??= await readMovieSignature(movies[k]));

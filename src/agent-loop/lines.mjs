@@ -27,8 +27,7 @@ const line = (...words) => [nodePath(), CUT0, ...words].map(quoted).join(' ');
 export const hookLine = (lane, keyDir) => line('hook', lane, '--keys', keyDir);
 // What an agent runs to read all that is wrong with a version, where a first answer was cut (ask.mjs).
 export const checkLine = (version, lane, keyDir) => line('check', version, '--lane', lane, '--keys', keyDir);
-// What an agent runs as it begins and as it ends a turn, where its own program does not do it.
-export const beginLine = (lane, keyDir) => line('inbox', '--lane', lane, '--keys', keyDir);
+// What an agent runs as it ends a turn, where its own program does not do it.
 export const endLine = (lane, keyDir) => line('check', '--lane', lane, '--keys', keyDir, '--at', 'end');
 // What puts cut0's own program for a chat's tools (mcp-stdio.mjs) in Claude Code's settings for the folder it
 // is run in, as words and as a line, and what takes out the entry that is there. There is no key in it.
@@ -42,7 +41,18 @@ export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyD
 // What an agent runs to ask the person for a folder (setup/use.mjs), and to use a tool of cut0's from the
 // command line, in the folder its chat works in (setup/call.mjs).
 export const useLine = (keyDir, ...more) => line('use', ...more, ...keys(keyDir));
-export const callLine = (keyDir) => line('call', ...keys(keyDir));
+// lane: the chat it is for, where another works in the same folder.
+export const callLine = (keyDir, lane = null) => line('call', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
+// The same for what it runs as it begins and as it ends a turn: the chat is found by the folder too.
+export const newsLine = (keyDir, lane = null) => line('inbox', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
+export const closeLine = (keyDir, lane = null) => line('check', '--at', 'end', ...(lane ? ['--lane', lane] : []), ...keys(keyDir));
+// What `cut0 kit` is, as docs/how-to/make-a-film.md writes it.
+export const kitLine = (keyDir) => [line('kit'), '<command>', ...keys(keyDir).map(quoted)].join(' ');
+// What begins a film in a folder (kit/begin.mjs), with the person's message to be typed into it.
+export const beginLine = (keyDir, folder) => `${line('kit', 'begin', realOf(process.cwd()) === realOf(folder) ? '.' : folder, ...keys(keyDir))} --asked - <<'THEIRS'\n<their message, as they wrote it>\nTHEIRS`;
+// What `cut0` stands for in lines that are read together, and one of them with that word in place of it.
+export const CUT0_LINE = () => line();
+export const shortLine = (l) => l.replace(CUT0_LINE(), 'cut0');
 // What prints the one-time link, for the person at a terminal: the last way to sign a browser in.
 export const linkLine = (keyDir) => line('board-link', ...keys(keyDir));
 // What says how a log that does not hold together is put right, once cut0 is stopped.

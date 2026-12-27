@@ -1,0 +1,66 @@
+/* The shape of the film over its parts (film-shape.js). Greys alone: the one colour is where he is in it. */
+.shape { --at: -9px; position: relative; flex: none; display: block; width: calc(100% - 20px); margin: 0 10px 12px !important; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.shape > span { position: relative; display: block; }
+.shape svg:not(.icon) { display: block; width: 100%; height: 100%; overflow: visible; }
+.shape-names { height: 16px; }
+.shape-hill { height: 52px; }
+.shape-part { fill: #d5d5d7; transition: fill 120ms ease-out; }
+.shape-part.on { fill: #b4b4b7; }
+.shape-dull { fill: none; stroke: var(--ink-3); stroke-width: 1px; stroke-dasharray: 2 3; }
+.shape-word { position: absolute; bottom: 0; translate: -50% 0; font-size: var(--label-size); line-height: 16px; white-space: nowrap; color: var(--ink-2); }
+.shape-word:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.shape-lead { position: absolute; top: 0; width: 1px; background: var(--rule); }
+/* A song is as thick as it is loud there, and each begins with a gap. A pointer has more to be on than the line. */
+.shape-songs { height: 6px; margin-top: 5px; }
+.shape-songs.two { height: 14px; }
+.shape-songs::before { content: ''; position: absolute; inset: -5px 0 0; }
+.shape-songs > .shape-bar { position: absolute; top: 0; height: 6px; min-width: 3px; box-sizing: border-box; border-left: 1px solid var(--card); }
+.shape-songs > .shape-bar.under { top: 8px; }
+.shape-songs i { position: absolute; top: 50%; translate: 0 -50%; background: var(--ink-3); }
+.shape-songs > .shape-bar.on > i { background: var(--ink); }
+.shape-back { height: 22px; margin-top: 3px; }
+.shape-back path { fill: none; stroke: var(--ink); stroke-width: 1px; }
+.shape-titles > .shape-song { position: absolute; left: 0; display: flex; align-items: center; gap: 2px; font-size: var(--label-size); line-height: 16px; color: var(--ink-3); white-space: nowrap; }
+.shape-titles > .shape-song[hidden] { display: none; }
+.shape-titles > .shape-song.on { color: var(--ink-2); }
+.shape-titles > .shape-song > .icon { flex: none; width: 13px; height: 13px; margin-left: -2px; }
+/* Its room before it is there, and it comes in where that was. */
+.shape.wait { cursor: default; }
+button.shape { animation: shape-comes 200ms ease-out; }
+@keyframes shape-comes { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { button.shape { animation: none; } }
+/* Under the pointer: from where a press plays. */
+.shape-hill::after { content: ''; position: absolute; top: 0; bottom: 0; left: var(--at); width: 1px; background: var(--ink); opacity: 0; }
+.shape:hover > .shape-hill::after { opacity: 1; }
+.shape-now { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--here); opacity: 0; }
+.shape.begun .shape-now { opacity: 1; }
+/* While it plays: the outline and where it is, what the open part sets up, and what was measured of the place that was pressed. */
+.shape.low { margin-bottom: 8px !important; }
+.shape.low > :is(.shape-names, .shape-songs), .shape.low .shape-lead { display: none; }
+.shape.low > .shape-hill { height: 28px; }
+.shape-says { flex: none; margin: 0 10px 10px !important; }
+
+/* The list under it: before it plays a part is its name and its sentence, two lines at the most, and what it sets up only
+   where that never comes back. The part it is in says all of it. */
+.story.whole .story-open { cursor: pointer; }
+.story-told { padding-top: 6px; color: var(--ink-2); }
+.story-told:first-child { padding-top: 0; }
+.story.low .now:has(.story-shot) .story-told { display: none; }
+.story-when:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.story.whole :is(.story-line, .story-told) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.story.whole :is(.story-line, .story-told):hover { color: var(--ink); }
+.story.whole .story-told { padding-top: 0; margin-top: 2px; }
+/* The line they stand on ends at the last of them. */
+.story-part:has(+ .story-by)::before { bottom: auto; height: calc(var(--closed, 34px) / 2); }
+.story-by { flex: none; margin: 0 !important; padding: 2px 10px 10px 33px; color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); }
+/* Where they do not all fit: closer together, and then a line of each, with a second one for as many as there is room. */
+.story.whole.shaped.close .story-head { height: 20px; }
+.story.whole.shaped.close > .story-part { --closed: 20px; padding-bottom: 4px; }
+.story.whole.one .story-line:not(.longer) { -webkit-line-clamp: 1; }
+.story.whole.close.one > .story-premise { padding-bottom: 2px; }
+.story.whole.one > .shape { margin-bottom: 4px !important; }
+.story.whole.shaped.close.one > .story-part { padding-bottom: 3px; }
+.story.whole.one .story-told { margin-top: 0; }
+.story.whole.one > .story-by { padding-block: 0 2px; }
+/* There is more under the foot of the panel: the last line fades there. */
+.cut:not(.small) .story.whole.more { mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }

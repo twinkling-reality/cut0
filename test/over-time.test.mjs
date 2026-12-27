@@ -4,9 +4,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tool } from './helpers.mjs';
-import { DAEMON } from '../src/store.mjs';
+import { DAEMON, extractorActor } from '../src/store.mjs';
 import { madeActs, FILM } from './acts-made.mjs';
-import { eightVersions, learned } from './over-time-made.mjs';
+import { SAID, eightVersions, learned, listen } from './over-time-made.mjs';
 import { cutsAWord, measurableIn } from '../src/learning.mjs';
 import { readRule } from '../src/owner-rules.mjs';
 
@@ -177,4 +177,26 @@ test('the first versions of the second film are measured against them, and it sa
   assert.deepEqual([e.agents.here.versions.map((v) => [v.label, v.broke]), e.agents.here.broke, e.agents.here.kept], [[['Arrival 1', true], ['Arrival 2', false]], [one], 1]);
   assert.ok(two);
   assert.deepEqual([e.from_film.id, e.note.version.id], [FILM, way.v[3]]);
+});
+
+test('a clip that is heard later, a voice with no word understood in it: what was counted before is counted again', async () => {
+  const id = m.C[FILM].cave = 'a0000000000000ca7'; m.d.store.recordAsset(extractorActor('probe', 'ffprobe', 'test'), FILM, { id, path: '/made/cave.mov', type: 'video', probe: { duration: 12, width: 1920, height: 1080, fps: 25, rate: '25', audio: 'aac' } });
+  const laugh = await m.version('Opening', 'Opening of a laugh', [['cave', 0, 5], ['pier', 1, 5]], { parent: way.v[8] });
+  const broke = async () => (await learned(m)).find((x) => x.agents.check?.says === 'No cut inside a spoken word').agents.versions.find((x) => x.id === laugh).broke;
+  assert.notEqual(await broke(), true);
+  m.d.store.observe(m.d.store.startRun(extractorActor('cut0.speech', 'speech', 'test'), FILM, { asset: id }), [{ name: 'speech.voice', class: 'P', about: { asset: id }, value: { stretches: [[4.2, 6]] } }]);
+  assert.equal(await broke(), true);
+});
+
+test('what cut0 speaks of by itself as a cut inside a word is one: a voice of which no word was understood is not called a word', async () => {
+  const x = await madeActs('over-time-found');
+  const found = async () => { for (let i = 0; i < 400; i++) { const r = await x.board(`/api/board/learned?project=${FILM}`); if (!r.looking) return r.entries.filter((e) => e.found); await new Promise((y) => { setTimeout(y, 20); }); } throw new Error('still looking'); };
+  try {
+    listen(x, FILM, { boat: SAID.boat }); const asset = x.C[FILM].gull;
+    x.d.store.observe(x.d.store.startRun(extractorActor('cut0.speech', 'speech', 'test'), FILM, { asset }), [{ name: 'speech.text', class: 'P', about: { asset, in: '0.2', out: '0.5' }, value: { text: 'so', words: [[0.2, 0.5, 'so']] } }, { name: 'speech.voice', class: 'P', about: { asset }, value: { stretches: [[0.2, 0.5], [1, 9]] } }]);
+    await x.version('Opening', 'Opening 1', [['pier', 1, 4], ['gull', 2, 5]]);
+    assert.deepEqual((await found()).map((e) => [e.name, e.wrong.at_s]), []);
+    const both = await x.version('Opening', 'Opening 2', [['boat', 0, 3.6], ['gull', 2, 5]]);
+    assert.deepEqual((await found()).map((e) => [e.name, e.id, e.wrong.at_s]), [['A cut inside a word', `w${both.slice(1)}`, 3.6]]);
+  } finally { await x.stop(); }
 });

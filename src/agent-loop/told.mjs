@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS loop_wakes (n INTEGER PRIMARY KEY, lane TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS loop_wakes_lane ON loop_wakes (lane, time);
 CREATE TABLE IF NOT EXISTS loop_shown (n INTEGER PRIMARY KEY, lane TEXT NOT NULL, hand TEXT NOT NULL, place INTEGER NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, state INTEGER NOT NULL, time TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS loop_shown_ref ON loop_shown (ref, lane);
-CREATE INDEX IF NOT EXISTS loop_shown_hand ON loop_shown (hand);`);
+CREATE INDEX IF NOT EXISTS loop_shown_hand ON loop_shown (hand);
+CREATE TABLE IF NOT EXISTS loop_ignored (project TEXT NOT NULL, notice_key TEXT NOT NULL, reason TEXT NOT NULL, time TEXT NOT NULL, PRIMARY KEY (project, notice_key)) WITHOUT ROWID;`);
   // Where the log stood when cut0 began to hand things over: what a chat made before that is no news of its.
   if (first) db.prepare("INSERT INTO loop_shown (lane, hand, place, ref, kind, state, time) SELECT '', '', 0, '', 'from', coalesce(max(id), 0), ? FROM events").run(new Date().toISOString());
   ready.add(db);
@@ -67,6 +68,9 @@ export function createTold({ db, now = () => Date.now() }) {
     beside: db.prepare('SELECT ref, kind, time FROM loop_shown WHERE hand = ? ORDER BY place'),
     shownFrom: db.prepare("SELECT state FROM loop_shown WHERE lane = '' AND kind = 'from'"),
     trimShown: db.prepare("DELETE FROM loop_shown WHERE n <= (SELECT max(n) FROM loop_shown) - ? AND kind <> 'from'"),
+    ignorePut: db.prepare('INSERT OR REPLACE INTO loop_ignored (project, notice_key, reason, time) VALUES (?, ?, ?, ?)'),
+    ignoreHas: db.prepare('SELECT reason FROM loop_ignored WHERE project = ? AND notice_key = ?'),
+    toldBranchKey: db.prepare('SELECT 1 FROM loop_saves WHERE lane = ? AND branch = ? AND instr(said, ?) LIMIT 1'),
   };
   const iso = () => new Date(now()).toISOString();
   let puts = 0;
@@ -130,6 +134,11 @@ export function createTold({ db, now = () => Date.now() }) {
     },
     // Whether a chat was ever told something by its name, whatever the version it was told it with.
     everSaid: (lane, key) => !!q.toldOnce.get(lane, JSON.stringify(key)),
+    // Whether a chat was already told this notice key on this branch (folds repeats across saves).
+    saidOnBranch: (lane, branch, key) => !!q.toldBranchKey.get(lane, branch, JSON.stringify(key)),
+    // Remember an agent-acknowledged notice (e.g. "backup, ignore") so it stays quiet.
+    ignore(project, noticeKey, reason = 'ignored') { q.ignorePut.run(project, String(noticeKey), String(reason).slice(0, 300), iso()); },
+    ignored: (project, noticeKey) => q.ignoreHas.get(project, String(noticeKey))?.reason ?? null,
     // Who was told of that state: { mine, chat, anyone }. mine: the names of the faults this agent was
     // told, or null when it was told nothing; chat: whether an agent of the same session was.
     toldOf(lane, agent, branch, state) {

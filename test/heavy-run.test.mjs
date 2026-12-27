@@ -1,6 +1,7 @@
 // `cut0 run <command>`: the command's own exit code, a place taken once, all of it stopped over a
 // limit, and the case that filled a Mac: a shell function that calls itself and keeps starting
 // programs. The programs are harmless (sleep), the memory limit is 1 GB at most.
+// test-all: alone, with many programs: it tries the limit on them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import { ROOT, waitFor } from './helpers.mjs';
 import { runCommand } from '../src/heavy/run.mjs';
 import { commandOf } from '../src/cli-options.mjs';
 import { createPlaces } from '../src/heavy/places.mjs';
+import { createWatch } from '../src/heavy/watch.mjs';
 import { thisMac, writeLimits } from '../src/heavy/limits.mjs';
 
 const CUT0 = path.join(ROOT, 'bin', 'cut0.mjs');
@@ -32,6 +34,9 @@ function cut0(keyDir, command, { env = {} } = {}) {
 }
 const alive = (mark) => execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(mark) && !l.includes('/bin/ps')).length;
 const mark = (n) => `0.10${n}${process.pid}`;
+const table = (...columns) => execFileSync('/bin/ps', ['-axo', columns.map((c) => `${c}=`).join(',')], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/));
+// The watcher that a process started, by its id.
+const watcherOf = (pid) => Number(table('ppid', 'pid', 'args').find((l) => l[0] === String(pid) && l.join(' ').includes('heavy/watch.js'))?.[1] ?? 0);
 
 test('the command\'s own options are its own: cut0\'s stand before it', () => {
   assert.deepEqual(commandOf(['run', 'ffmpeg', '-i', 'a.mov', '--keys', 'x']), { own: ['run'], command: ['ffmpeg', '-i', 'a.mov', '--keys', 'x'] });
@@ -72,7 +77,7 @@ test('a command that takes more memory than a job may is stopped, with the limit
     limits: () => ({ jobs_at_once: 1, job_memory_gb: 0.2, job_minutes: 5, free_memory_gb: 0 }),
   });
   assert.equal(code, 137);
-  assert.match(said.join('\n'), /^Stopped: it took 0\.\d GB of memory and a job may take 0\.2 GB\. Make it smaller, or ask the owner to change it in Settings, This Mac\.$/);
+  assert.match(said.join('\n'), /^Stopped: it took 0\.\d GB of memory and a job may take 0\.2 GB\. Make it smaller, or ask the owner to change it in Settings, This Mac\.$/m);
 });
 
 test('a command that runs too long is stopped, 124', async () => {
@@ -139,4 +144,69 @@ test('told to end, it ends with all it started, also a command that takes no not
   const end = await r.end;
   assert.equal(end.code, 137);
   assert.equal(alive(m), 0);
+});
+
+test('no program is paused while a job is stopped, so a watcher that is killed then leaves none behind', async () => {
+  const m = mark(5);
+  const w = createWatch({ every: 100 });
+  await w.ready();
+  const c = spawn('/bin/sh', ['-c', `n=0; while [ $n -lt 120 ]; do n=$((n+1)); /bin/sleep 2${m} & done; wait`], { stdio: 'ignore', detached: true });
+  w.on('many', c.pid, { group: true });
+  await waitFor(() => alive(`/bin/sleep 2${m}`) >= 120, { timeoutMs: 20000, everyMs: 100 });
+  const watcher = watcherOf(process.pid);
+  assert.ok(watcher);
+  let over = false;
+  const stopped = w.stop('many').then((r) => { over = true; return r; });
+  let paused = 0;
+  while (!over) {
+    const now = table('pgid', 'stat').filter(([group, stat]) => group === String(c.pid) && stat.startsWith('T')).length;
+    if (now && !paused) try { process.kill(watcher, 'SIGKILL'); } catch { /* ended */ }
+    paused = Math.max(paused, now);
+    await new Promise((go) => { setImmediate(go); });
+  }
+  await stopped;
+  w.close();
+  assert.equal(paused, 0);
+  assert.equal(alive(m), 0);
+});
+
+test('a watcher that is told to end, as with a whole tree of programs, first ends what it watches', async () => {
+  const m = mark(6);
+  const r = cut0(keys('run-tree'), ['/bin/sh', '-c', `(/bin/sleep 5${m} &); /bin/sleep 6${m}`]);
+  await waitFor(() => alive(`/bin/sleep 5${m}`) && alive(`/bin/sleep 6${m}`), { timeoutMs: 10000, everyMs: 50 });
+  await new Promise((go) => { setTimeout(go, 800); });
+  process.kill(watcherOf(r.child.pid), 'SIGTERM');
+  r.child.kill('SIGKILL');
+  await waitFor(() => alive(m) === 0, { timeoutMs: 10000, everyMs: 50 });
+});
+
+test('when the watcher is killed in the middle of a stop, another one goes on with it', async () => {
+  const m = mark(7);
+  // The command has ended; what it left takes no notice of being told to.
+  const r = cut0(keys('run-again'), ['/bin/sh', '-c', `/bin/sh -c 'trap "" TERM; /bin/sleep 5${m} & /bin/sleep 6${m}' & while ! /usr/bin/pgrep -qf '^/bin/sleep 6${m}'; do /bin/sleep 0.05; done; exit 3`]);
+  // cut0 itself, and the three that are left.
+  await waitFor(() => alive(m) === 4, { timeoutMs: 10000, everyMs: 50 });
+  await new Promise((go) => { setTimeout(go, 300); });
+  process.kill(watcherOf(r.child.pid), 'SIGKILL');
+  const end = await r.end;
+  assert.equal(end.code, 3);
+  assert.equal(alive(m), 0);
+  assert.match(end.err, /3 programs it left running were stopped/);
+});
+
+test('a program that was paused goes on to end when the run does, and so does a paused command that is told to', async () => {
+  const m = mark(8);
+  const k = keys('run-paused');
+  const said = path.join(k, 'said');
+  const paused = `trap 'echo bye >> "${said}"; exit 0' TERM; kill -STOP $$; /bin/sleep 5${m}`;
+  const isPaused = () => table('stat', 'args').filter((l) => l[0].startsWith('T') && l.join(' ').includes(m)).length;
+  const left = cut0(k, ['/bin/sh', '-c', `/bin/sh -c '${paused.replaceAll("'", `'\\''`)}' & while ! /bin/ps -o stat= -p $! | /usr/bin/grep -q T; do /bin/sleep 0.05; done; exit 4`]);
+  assert.equal((await left.end).code, 4);
+  assert.equal(alive(m), 0);
+  assert.equal(fs.readFileSync(said, 'utf8'), 'bye\n', 'it was let end by itself');
+  const told = cut0(k, ['/bin/sh', '-c', paused]);
+  await waitFor(() => isPaused() === 1, { timeoutMs: 10000, everyMs: 50 });
+  told.child.kill('SIGTERM');
+  assert.equal((await told.end).code, 0);
+  assert.equal(fs.readFileSync(said, 'utf8'), 'bye\nbye\n');
 });

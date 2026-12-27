@@ -31,7 +31,7 @@
           ]
         }
       },
-      "id": "v62f5968d6dbd9d53",
+      "id": "v1de25577cd688ff3",
       "status": "not made"
     },
     "choices": [],
@@ -42,7 +42,7 @@
     "suggested_op": null,
     "children": [
       {
-        "id": "sc84",
+        "id": "sc89",
         "key": "opening",
         "name": "Opening",
         "parent": "film",
@@ -70,7 +70,7 @@
               ]
             }
           },
-          "id": "v27dd151f077d3d7c",
+          "id": "v8fb0b76c11456ce5",
           "status": "not made"
         },
         "choices": [],
@@ -82,10 +82,10 @@
         "suggested_op": null,
         "children": [
           {
-            "id": "sc85",
+            "id": "sc90",
             "key": "the-oven",
             "name": "The oven",
-            "parent": "sc84",
+            "parent": "sc89",
             "depth": 2,
             "role": null,
             "line": null,
@@ -102,7 +102,7 @@
                 {
                   "kind": "final-cut",
                   "sequence": "ac8bda3d37260b868",
-                  "run": "r62",
+                  "run": "r67",
                   "in_s": 0,
                   "out_s": 1.5,
                   "in": "start",
@@ -125,13 +125,13 @@
                   "out": "3/2"
                 }
               },
-              "id": "v3e231e14253871c6",
+              "id": "v31d1c53bed762d3e",
               "status": "ready",
-              "url": "/media/preview/v3e231e14253871c6?exp=1797740012&sig=mf0MQV9qGmCzVelQrwjCOengkS5poiXlNrdXQSXUPAg"
+              "url": "/media/preview/v31d1c53bed762d3e?exp=1798400037&sig=NsKo2CxyapOfy5Ffm4-zfl0s1JoCvDp_CGorPTlAKhI"
             },
             "choices": [
               {
-                "id": "versions:sc85",
+                "id": "versions:sc90",
                 "kind": "versions",
                 "by": {
                   "lane": "lane-music",
@@ -142,14 +142,14 @@
                     "colour": 3
                   }
                 },
-                "time": "2026-12-20T03:13:31.959Z",
+                "time": "2026-12-27T18:33:57.170Z",
                 "question": null,
                 "context": null,
                 "status": "open",
                 "ruling": null,
                 "options": [
                   {
-                    "id": "b97",
+                    "id": "b102",
                     "label": "on the beat",
                     "direction": null,
                     "why": null,
@@ -162,8 +162,8 @@
                         "colour": 3
                       }
                     },
-                    "time": "2026-12-20T03:13:31.959Z",
-                    "branch": "b97",
+                    "time": "2026-12-27T18:33:57.170Z",
+                    "branch": "b102",
                     "parent": null,
                     "state": null,
                     "built_s": null,
@@ -173,7 +173,7 @@
                     "row": null,
                     "held": null,
                     "side": {
-                      "branch": "b97"
+                      "branch": "b102"
                     },
                     "duration_s": 1.5,
                     "steps": [],
@@ -182,81 +182,66 @@
                         "project": "film",
                         "recipe": "range",
                         "of": {
-                          "branch": "b97"
+                          "branch": "b102"
                         }
                       },
-                      "id": "v5c92a4258fc61f08",
+                      "id": "v68b041f96050e31d",
                       "status": "ready",
-                      "url": "/media/preview/v5c92a4258fc61f08?exp=1797740012&sig=SYVkt0k_db3NgngNIIk6q8dM9OkQu9pRPuGG-ZINE8U"
+                      "url": "/media/preview/v68b041f96050e31d?exp=1798400037&sig=dqe5R0jZP7qZXLkNeeMoT9p4X6QFMk6Ah_NZsnBghQw"
                     },
                     "films": [],
                     "checks": {
-                      "count": 1,
-                      "findings": [
-                        {
-                          "check": "duplicate_footage",
-                          "alias": "clip_used_twice",
-                          "severity": "warning",
-                          "message": "Source range 1-1.5 s of ab8810a02ea13c309 is shown twice across scenes.",
-                          "scene": "sc85",
-                          "version": "b97",
-                          "at_s": 0,
-                          "ranges": [
-                            {
-                              "asset": "ab8810a02ea13c309",
-                              "scene": "sc85",
-                              "scene_name": "The oven",
-                              "shot": 1,
-                              "film_in_s": 0,
-                              "film_out_s": 1.5,
-                              "part_in_s": 0,
-                              "source_in_s": 0,
-                              "source_out_s": 1.5
+                      "count": 0,
+                      "fails": 0,
+                      "findings": [],
+                      "measured_notes": {
+                        "count": 1,
+                        "counts": {
+                          "duplicate_footage": 1,
+                          "flash_frames": 0,
+                          "shot_ends": 0,
+                          "gaps": 0,
+                          "join_level_jump": 0,
+                          "adjacent_same_moment": 0,
+                          "weak_drop_pick": 0,
+                          "song_fade_cut": 0,
+                          "song_mid_phrase_cut": 0,
+                          "clipped_before_payoff": 0,
+                          "outside_group_face": 0,
+                          "camera_clash": 0,
+                          "placeholder_done": 0,
+                          "mid_word_cut": 0,
+                          "unducked_music": 0,
+                          "off_beat_cuts": 0
+                        },
+                        "suggestions": [
+                          {
+                            "kind": "duplicate_footage",
+                            "measure": "footage.repeat",
+                            "label": "Repeated footage",
+                            "count": 1,
+                            "suggested_condition": {
+                              "min_overlap_s": 0.167,
+                              "cross_part": true,
+                              "include_credits": true,
+                              "include_outtakes": true,
+                              "exempt_marked_intent": true
                             },
-                            {
-                              "asset": "ab8810a02ea13c309",
-                              "sequence": "aa23c0ad97f966fe3",
-                              "scene": "sc84-3",
-                              "scene_name": "Ending",
-                              "item": "C",
-                              "film_in_s": 6,
-                              "film_out_s": 8,
-                              "part_in_s": 0,
-                              "source_in_s": 1,
-                              "source_out_s": 3
-                            }
-                          ],
-                          "detail": {
-                            "asset": "ab8810a02ea13c309",
-                            "overlap": {
-                              "in": "1",
-                              "out": "3/2",
-                              "in_s": 1,
-                              "out_s": 1.5,
-                              "duration": "1/2",
-                              "duration_s": 0.5
-                            },
-                            "times": 2,
-                            "same_scene": false,
-                            "alias": "clip_used_twice"
-                          },
-                          "pin": {
-                            "film_s": 0,
-                            "part": {
-                              "id": "sc85",
-                              "name": "The oven"
-                            },
-                            "clip": {
-                              "asset": "ab8810a02ea13c309",
-                              "item": null,
-                              "in_s": 0,
-                              "out_s": 1.5
-                            },
-                            "source_s": 0,
-                            "song": null
+                            "prompt": "Make this a rule for this film?",
+                            "samples": [
+                              {
+                                "at_s": 0,
+                                "scene": "sc90",
+                                "summary": "Source range 1-1.5 s of ab8810a02ea13c309 is shown twice across scenes."
+                              }
+                            ]
                           }
-                        }
-                      ]
+                        ]
+                      }
+                    },
+                    "unlooked": {
+                      "shots": 1,
+                      "of": 1
                     },
                     "reasons": {
                       "withheld": "hidden until you pick"
@@ -268,13 +253,13 @@
               }
             ],
             "in_film": {
-              "version": "b97",
+              "version": "b102",
               "by": "newest",
               "film": null
             },
             "notes": [],
             "threads": [
-              "th100"
+              "th105"
             ],
             "working": [],
             "suggested": [],
@@ -282,10 +267,10 @@
             "children": []
           },
           {
-            "id": "sc85-2",
+            "id": "sc90-2",
             "key": "the-square",
             "name": "The square",
-            "parent": "sc84",
+            "parent": "sc89",
             "depth": 2,
             "role": null,
             "line": null,
@@ -302,7 +287,7 @@
                 {
                   "kind": "final-cut",
                   "sequence": "ac8bda3d37260b868",
-                  "run": "r62",
+                  "run": "r67",
                   "in_s": 1.5,
                   "out_s": 3,
                   "in": {
@@ -328,14 +313,14 @@
                   "out": "3"
                 }
               },
-              "id": "v225b16351297180b",
+              "id": "v02b12502ff62819d",
               "status": "not made"
             },
             "choices": [],
             "in_film": null,
             "notes": [],
             "threads": [
-              "th105"
+              "th110"
             ],
             "working": [
               {
@@ -350,9 +335,9 @@
                   }
                 },
                 "scene": null,
-                "thread": "th105",
+                "thread": "th110",
                 "run": null,
-                "since": "2026-12-20T03:13:31.993Z"
+                "since": "2026-12-27T18:33:57.219Z"
               }
             ],
             "suggested": [],
@@ -360,10 +345,10 @@
             "children": []
           },
           {
-            "id": "sc85-3",
+            "id": "sc90-3",
             "key": "three-bakers",
             "name": "Three bakers",
-            "parent": "sc84",
+            "parent": "sc89",
             "depth": 2,
             "role": null,
             "line": null,
@@ -380,7 +365,7 @@
                 {
                   "kind": "final-cut",
                   "sequence": "ac8bda3d37260b868",
-                  "run": "r62",
+                  "run": "r67",
                   "in_s": 3,
                   "out_s": 4,
                   "in": {
@@ -403,7 +388,7 @@
                   "out": "4"
                 }
               },
-              "id": "vefdd031da05a92d6",
+              "id": "v8e5093753bbcb4a9",
               "status": "not made"
             },
             "choices": [],
@@ -418,7 +403,7 @@
         ]
       },
       {
-        "id": "sc84-2",
+        "id": "sc89-2",
         "key": "middle",
         "name": "Middle",
         "parent": "film",
@@ -428,14 +413,14 @@
           "by": {
             "owner": true
           },
-          "time": "2026-12-20T03:13:31.987Z"
+          "time": "2026-12-27T18:33:57.210Z"
         },
         "line": {
           "text": "Tighten the middle rhythm before the ending.",
           "by": {
             "owner": true
           },
-          "time": "2026-12-20T03:13:31.989Z"
+          "time": "2026-12-27T18:33:57.214Z"
         },
         "planned_after": null,
         "planned_position": null,
@@ -445,16 +430,16 @@
         "plays": {
           "from": "pick",
           "version": {
-            "branch": "b93"
+            "branch": "b98"
           },
-          "ruling": "t115"
+          "ruling": "t120"
         },
         "cut": {
           "pieces": [
             {
               "kind": "final-cut",
               "sequence": "ac0910f777f13282e",
-              "run": "r62",
+              "run": "r67",
               "in_s": 0,
               "out_s": 3,
               "in": "start",
@@ -469,15 +454,15 @@
             "project": "film",
             "recipe": "range",
             "of": {
-              "branch": "b93"
+              "branch": "b98"
             }
           },
-          "id": "vd6fce325d8c780f1",
+          "id": "v2abfb91821ec0569",
           "status": "not made"
         },
         "choices": [
           {
-            "id": "versions:sc84-2",
+            "id": "versions:sc89-2",
             "kind": "versions",
             "by": {
               "lane": "lane-pace",
@@ -488,15 +473,15 @@
                 "colour": 2
               }
             },
-            "time": "2026-12-20T03:13:31.982Z",
+            "time": "2026-12-27T18:33:57.203Z",
             "question": null,
             "context": null,
             "status": "picked",
-            "ruling": "t115",
+            "ruling": "t120",
             "model": null,
             "options": [
               {
-                "id": "b93",
+                "id": "b98",
                 "label": "tighter",
                 "direction": null,
                 "why": "drops the pause",
@@ -509,8 +494,8 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-20T03:13:31.948Z",
-                "branch": "b93",
+                "time": "2026-12-27T18:33:57.143Z",
+                "branch": "b98",
                 "parent": null,
                 "state": null,
                 "built_s": null,
@@ -520,7 +505,7 @@
                 "row": null,
                 "held": null,
                 "side": {
-                  "branch": "b93"
+                  "branch": "b98"
                 },
                 "duration_s": 2,
                 "steps": [],
@@ -529,16 +514,21 @@
                     "project": "film",
                     "recipe": "range",
                     "of": {
-                      "branch": "b93"
+                      "branch": "b98"
                     }
                   },
-                  "id": "vd6fce325d8c780f1",
+                  "id": "v2abfb91821ec0569",
                   "status": "not made"
                 },
                 "films": [],
                 "checks": {
                   "count": 0,
+                  "fails": 0,
                   "findings": []
+                },
+                "unlooked": {
+                  "shots": 1,
+                  "of": 1
                 },
                 "reasons": {
                   "recommended": false,
@@ -550,7 +540,7 @@
                 "status": "picked"
               },
               {
-                "id": "b95",
+                "id": "b100",
                 "label": "slower",
                 "direction": null,
                 "why": "gives the walk its time",
@@ -563,8 +553,8 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-20T03:13:31.956Z",
-                "branch": "b95",
+                "time": "2026-12-27T18:33:57.160Z",
+                "branch": "b100",
                 "parent": null,
                 "state": null,
                 "built_s": null,
@@ -574,7 +564,7 @@
                 "row": null,
                 "held": null,
                 "side": {
-                  "branch": "b95"
+                  "branch": "b100"
                 },
                 "duration_s": 3,
                 "steps": [],
@@ -583,16 +573,21 @@
                     "project": "film",
                     "recipe": "range",
                     "of": {
-                      "branch": "b95"
+                      "branch": "b100"
                     }
                   },
-                  "id": "vec61cfe2a3f23e11",
+                  "id": "va9ce7e9250e13a8c",
                   "status": "not made"
                 },
                 "films": [],
                 "checks": {
                   "count": 0,
+                  "fails": 0,
                   "findings": []
+                },
+                "unlooked": {
+                  "shots": 1,
+                  "of": 1
                 },
                 "reasons": {
                   "recommended": false,
@@ -604,7 +599,7 @@
                 "status": "not picked"
               },
               {
-                "id": "b103",
+                "id": "b108",
                 "label": "tighter still",
                 "direction": "Trim head to open faster",
                 "why": "less",
@@ -617,9 +612,9 @@
                     "colour": 2
                   }
                 },
-                "time": "2026-12-20T03:13:31.982Z",
-                "branch": "b103",
-                "parent": "b93",
+                "time": "2026-12-27T18:33:57.203Z",
+                "branch": "b108",
+                "parent": "b98",
                 "state": "building",
                 "built_s": 1.5,
                 "date": null,
@@ -636,9 +631,9 @@
                     "colour": 2
                   }
                 },
-                "held_time": "2026-12-20T03:13:31.982Z",
+                "held_time": "2026-12-27T18:33:57.203Z",
                 "side": {
-                  "branch": "b103"
+                  "branch": "b108"
                 },
                 "duration_s": 1.52,
                 "steps": [],
@@ -647,16 +642,21 @@
                     "project": "film",
                     "recipe": "range",
                     "of": {
-                      "branch": "b103"
+                      "branch": "b108"
                     }
                   },
-                  "id": "v94e052c6fd6bf328",
+                  "id": "v71f7bc6a0dd43a4f",
                   "status": "not made"
                 },
                 "films": [],
                 "checks": {
                   "count": 0,
+                  "fails": 0,
                   "findings": []
+                },
+                "unlooked": {
+                  "shots": 1,
+                  "of": 1
                 },
                 "reasons": {
                   "recommended": false,
@@ -670,22 +670,22 @@
             ],
             "compare": {
               "options": [
-                "b93",
-                "b95",
-                "b103"
+                "b98",
+                "b100",
+                "b108"
               ],
               "request": {
                 "project": "film",
                 "recipe": "grid",
                 "cells": [
                   {
-                    "branch": "b93"
+                    "branch": "b98"
                   },
                   {
-                    "branch": "b95"
+                    "branch": "b100"
                   },
                   {
-                    "branch": "b103"
+                    "branch": "b108"
                   }
                 ],
                 "labels": [
@@ -694,21 +694,21 @@
                   "tighter still"
                 ]
               },
-              "id": "vb8282074c76e246f",
+              "id": "v8b07ce929abdc43f",
               "status": "not made"
             }
           }
         ],
         "in_film": {
-          "version": "b93",
+          "version": "b98",
           "by": "pick",
           "film": null
         },
         "notes": [
           {
-            "id": "t101",
+            "id": "t106",
             "text": "Keep the slow walk in.",
-            "time": "2026-12-20T03:13:31.966Z",
+            "time": "2026-12-27T18:33:57.180Z",
             "by": {
               "owner": true
             }
@@ -727,10 +727,10 @@
                 "colour": 2
               }
             },
-            "scene": "sc84-2",
+            "scene": "sc89-2",
             "thread": null,
             "run": null,
-            "since": "2026-12-20T03:13:31.940Z"
+            "since": "2026-12-27T18:33:57.124Z"
           }
         ],
         "suggested": [],
@@ -738,7 +738,7 @@
         "children": []
       },
       {
-        "id": "sc84-3",
+        "id": "sc89-3",
         "key": "ending",
         "name": "Ending",
         "parent": "film",
@@ -758,7 +758,7 @@
             {
               "kind": "final-cut",
               "sequence": "aa23c0ad97f966fe3",
-              "run": "r62",
+              "run": "r67",
               "in_s": 0,
               "out_s": 2,
               "in": "start",
@@ -778,14 +778,14 @@
               "out": "2"
             }
           },
-          "id": "v86e3e1a4d82ea58e",
+          "id": "v9d25128dbca6d95f",
           "status": "not made"
         },
         "choices": [],
         "in_film": null,
         "notes": [],
         "threads": [
-          "th100"
+          "th105"
         ],
         "working": [],
         "suggested": [],
@@ -796,7 +796,7 @@
   },
   "threads": [
     {
-      "id": "th100",
+      "id": "th105",
       "by": {
         "owner": true
       },
@@ -818,17 +818,17 @@
       "kind": null,
       "spans": [
         {
-          "scene": "sc85",
+          "scene": "sc90",
           "line": "starts on the oven"
         },
         {
-          "scene": "sc84-3",
+          "scene": "sc89-3",
           "line": "fades out"
         }
       ]
     },
     {
-      "id": "th105",
+      "id": "th110",
       "by": {
         "lane": "lane-music",
         "role": "music",
@@ -847,9 +847,9 @@
       ],
       "notes": [
         {
-          "id": "t113",
+          "id": "t118",
           "text": "Keep it grey.",
-          "time": "2026-12-20T03:13:31.994Z",
+          "time": "2026-12-27T18:33:57.220Z",
           "by": {
             "owner": true
           }
@@ -868,9 +868,9 @@
             }
           },
           "scene": null,
-          "thread": "th105",
+          "thread": "th110",
           "run": null,
-          "since": "2026-12-20T03:13:31.993Z"
+          "since": "2026-12-27T18:33:57.219Z"
         }
       ],
       "name": "The weather",
@@ -878,7 +878,7 @@
       "kind": "look",
       "spans": [
         {
-          "scene": "sc85-2",
+          "scene": "sc90-2",
           "line": "grey"
         }
       ]
@@ -886,7 +886,7 @@
   ],
   "proposals": [
     {
-      "id": "sp99",
+      "id": "sp104",
       "action": "split",
       "by": {
         "lane": "lane-music",
@@ -897,9 +897,9 @@
           "colour": 3
         }
       },
-      "time": "2026-12-20T03:13:31.963Z",
+      "time": "2026-12-27T18:33:57.174Z",
       "status": "open",
-      "scene": "sc84-3",
+      "scene": "sc89-3",
       "at_s": 1,
       "names": [
         "The last loaf",
@@ -914,7 +914,7 @@
   "earlier": [],
   "prior_routes": [
     {
-      "id": "rt108",
+      "id": "rt113",
       "name": "Rough Cut v1",
       "sequence": null,
       "duration_s": null,
@@ -925,9 +925,9 @@
           "name": "Old Middle",
           "sequence": null,
           "duration_s": 2,
-          "replaced_by": "sc84-2",
+          "replaced_by": "sc89-2",
           "live_replaced_by": [
-            "sc84-2"
+            "sc89-2"
           ],
           "why": "Rebuilt tighter"
         }
@@ -935,7 +935,7 @@
       "by": {
         "owner": true
       },
-      "time": "2026-12-20T03:13:31.991Z",
+      "time": "2026-12-27T18:33:57.216Z",
       "class": "D"
     }
   ],
@@ -951,10 +951,10 @@
           "colour": 2
         }
       },
-      "scene": "sc84-2",
+      "scene": "sc89-2",
       "thread": null,
       "run": null,
-      "since": "2026-12-20T03:13:31.940Z"
+      "since": "2026-12-27T18:33:57.124Z"
     },
     {
       "lane": "lane-sky",
@@ -968,9 +968,9 @@
         }
       },
       "scene": null,
-      "thread": "th105",
+      "thread": "th110",
       "run": null,
-      "since": "2026-12-20T03:13:31.993Z"
+      "since": "2026-12-27T18:33:57.219Z"
     }
   ],
   "connected": [
@@ -987,7 +987,7 @@
       },
       "scene": null,
       "thread": null,
-      "since": "2026-12-20T03:13:31.943Z"
+      "since": "2026-12-27T18:33:57.133Z"
     },
     {
       "lane": "lane-pace",
@@ -1000,9 +1000,9 @@
           "colour": 2
         }
       },
-      "scene": "sc84-2",
+      "scene": "sc89-2",
       "thread": null,
-      "since": "2026-12-20T03:13:31.939Z"
+      "since": "2026-12-27T18:33:57.124Z"
     },
     {
       "lane": "lane-sky",
@@ -1016,8 +1016,8 @@
         }
       },
       "scene": null,
-      "thread": "th105",
-      "since": "2026-12-20T03:13:31.993Z"
+      "thread": "th110",
+      "since": "2026-12-27T18:33:57.219Z"
     }
   ],
   "names": {

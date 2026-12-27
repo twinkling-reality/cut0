@@ -38,7 +38,7 @@ const SEEN = {
   sunhat: 'sun hat', sunset_sunrise: 'sunset or sunrise', suv: 'SUV', swing_playground: 'playground swing',
   tea_drink: 'tea', timepiece: 'clock or watch', track_rail: 'train track', train_real: 'train',
   train_toy: 'toy train', ungulates: 'hoofed animal', vacuum: 'vacuum cleaner', vehicle_toy: 'toy vehicle',
-  videogame: 'video game', water_body: 'body of water', waterpolo: 'water polo', watersport: 'water sport',
+  videogame: 'video game', water_body: 'water', waterpolo: 'water polo', watersport: 'water sport',
   waterways: 'waterway', weight_scale: 'scales', wood_natural: 'natural wood', wood_processed: 'sawn wood',
   woodwind: 'woodwind instrument', yolk: 'egg yolk',
 };

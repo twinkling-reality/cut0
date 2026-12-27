@@ -22,7 +22,6 @@ import { asTyped, heardKey } from './own-film.mjs';
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
 const SOUND_EVENT_FLOOR = 0.35;
 const SOUND_MERGE_GAP_S = 0.6;
-const FACE_MERGE_GAP_S = 1.6;
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
 const MAX_CACHE = 64;

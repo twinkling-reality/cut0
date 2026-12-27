@@ -1,6 +1,7 @@
 // What keeps a cut0 that runs for years from growing without end: its own log file is cut at a size,
 // and the rows of finished jobs that a later run of the same job took the place of go after a month. And
-// what it keeps in memory of the films is held beside a full read once a day.
+// what it keeps in memory of the films is held beside a full read once a day. Playback copies nobody plays are put
+// away (space.mjs).
 //
 // None of these is the record. The event log, and everything built from it, is never touched here.
 import fs from 'node:fs';
@@ -53,6 +54,26 @@ export function cutLog(dataDir, { fd = 1, max = LOG_MAX, keep = LOG_KEEP } = {})
     fs.ftruncateSync(from, 0);
   } finally { fs.closeSync(from); }
   return true;
+}
+
+// ---------- unfinished files ----------
+
+// Files a cut0 or a cut0 command was still writing when it was ended, by the process that wrote them: one that is
+// written whole and then renamed (io-safe.mjs) and the copy of a backup that is put back (restore.mjs). And those
+// a start fills its tables from (store-parts.mjs), and the second copy of the head (head-kept.mjs), which only the cut0
+// that holds the folder writes.
+const CUT = [/^\..+\.tmp-(\d+)-[0-9a-f]{12}$/, /^\.cut0\.db\.restore-(\d+)-[0-9a-f]{8}(?:-wal|-shm|-journal)?$/];
+const OWN = /^(?:cut0\.db-made(?:-\d+)?(?:-wal|-shm|-journal)?|head\.before\.json\.tmp)$/;
+// Asked by the cut0 that holds these folders, before it writes such a file itself.
+export function clearCut(dirs) {
+  for (const dir of dirs) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { /* not there yet */ }
+    for (const f of names) {
+      const pid = Number(CUT.map((r) => r.exec(f)?.[1]).find(Boolean) ?? 0);
+      if (OWN.test(f) || (pid && !alive(pid))) try { fs.rmSync(path.join(dir, f), { force: true }); } catch { /* at the next start */ }
+    }
+  }
 }
 
 // ---------- finished jobs ----------
@@ -127,10 +148,10 @@ export function createKeptCheck({ store, dataDir, log = () => {}, compare = comp
 
 // ---------- the daemon's own round ----------
 
-// Looks at the log file and, with look, at the event log every minute, and at the jobs once a day, first a minute after the start. With
+// Looks at the log file and, with look, at the event log every minute, and at the jobs and the playback copies once a day, first a minute after the start. With
 // kept, it holds what is kept of the films beside a full read once a day, first ten minutes after the start.
 // The timer does not keep the process alive.
-export function startUpkeep({ db, dataDir, look = null, kept = null, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, keptFirstMs = 10 * 60 * 1000, keptEveryMs = 24 * 3600 * 1000, logFile = {} }) {
+export function startUpkeep({ db, dataDir, look = null, kept = null, putAway = null, log = () => {}, everyMs = 60000, jobsEveryMs = 24 * 3600 * 1000, keptFirstMs = 10 * 60 * 1000, keptEveryMs = 24 * 3600 * 1000, logFile = {} }) {
   let timer = null;
   let stopped = false;
   let jobsAt = 0;
@@ -145,6 +166,10 @@ export function startUpkeep({ db, dataDir, look = null, kept = null, log = () =>
         const n = await trimJobs(db, { stopped: () => stopped });
         if (n) log(`took away ${n} rows of finished jobs that were run again since, from more than 30 days ago`);
       } catch (e) { if (!stopped) log(`finished jobs could not be trimmed: ${e.message}`); }
+      try {
+        const gone = stopped ? null : putAway?.();
+        if (gone?.copies) log(`put away ${gone.copies} playback copies not played for 30 days (${gone.bytes} bytes): each is made again when its clip is opened`);
+      } catch (e) { log(`playback copies could not be put away: ${e.message}`); }
     }
     if (kept && !stopped && (Date.now() >= keptAt || Date.now() < keptAt - Math.max(keptEveryMs, keptFirstMs))) {
       keptAt = Date.now() + keptEveryMs;

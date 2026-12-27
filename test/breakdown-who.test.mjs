@@ -1,4 +1,4 @@
-// The Breakdown asks who somebody is (src/board/breakdown.js): once, of the few in the most footage, at
+// Footage asks who somebody is (src/board/breakdown.js): once, of the few in the most footage, at
 // their large picture; a name somebody has already is asked back; and a moment that shows somebody else
 // is taken from a person in one press. Made-up people, in a real browser.
 import { test } from 'node:test';
@@ -46,7 +46,7 @@ test('who somebody is: asked at their picture, of the few seen most, until there
     };
     const who = "return document.querySelector('.bd-words .bd-who')?.textContent ?? null;";
     const chosen = "return document.querySelector('.bd-words').dataset.id ?? null;";
-    const commands = "return [...document.querySelectorAll('.breakdown .frame-command')].map((e) => e.dataset.command + ':' + e.querySelector('.frame-label').textContent);";
+    const commands = "return [...document.querySelectorAll('.page .frame-command')].map((e) => e.dataset.command + ':' + e.querySelector('.frame-label').textContent);";
     const offers = "return [...document.querySelectorAll('.bd-offers button')].map((e) => e.textContent);";
     const last = () => d.acts.at(-1);
     const title = "return document.querySelector('.bd-words .bd-name')?.textContent ?? null;";
@@ -54,7 +54,7 @@ test('who somebody is: asked at their picture, of the few seen most, until there
 
     await wait(`return document.querySelector('.bd-words')?.dataset.id === '${a.id}'`);
     assert.deepEqual([await ev(title), await ev(who)], [numbered(a), 'Who is this?'], 'asked where the picture is, under the number, and nowhere else');
-    assert.equal(await ev("return document.querySelector('.bd-groups, .bd-grid').textContent.includes('Who is this');"), false, 'never a list to work through');
+    assert.equal(await ev("return document.querySelector('.pg-groups, .bd-grid').textContent.includes('Who is this');"), false, 'never a list to work through');
     assert.ok((await ev(commands)).includes('later:Not now'));
     assert.equal(await ev("return document.querySelector('.bd-rows dd[data-row=said]')?.textContent ?? null;"), '6 times in the film', 'how often they are spoken of');
     await shot('1-asked');
@@ -90,7 +90,7 @@ test('who somebody is: asked at their picture, of the few seen most, until there
     await tab.send('Input.insertText', { text: 'Mia' });
     await key('enter');
     await wait(`${commands.replace('return ', 'const c = ')} return c.join() === 'same:The same Mia,other:Another Mia,back:Cancel'`);
-    assert.equal(await ev("return document.querySelector('.bd-said')?.textContent ?? null;"), 'Mia is somebody in this film already.');
+    assert.equal(await ev("return document.querySelector('.pg-said')?.textContent ?? null;"), 'Mia is somebody in this film already.');
     await shot('3-the-same');
     await key('enter', true);
     assert.deepEqual(last(), { op: 'name_person', project: 'film', person: c.id, face: c.face, name: 'Mia', same: false });

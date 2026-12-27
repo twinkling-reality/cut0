@@ -8,6 +8,6 @@
   "bin": { "cut0": "bin/cut0.mjs" },
   "scripts": {
     "start": "node bin/cut0.mjs serve",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node scripts/test-all.mjs"
   }
 }

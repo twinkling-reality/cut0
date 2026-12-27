@@ -62,8 +62,8 @@ no.
 
 ## What a run costs
 
-A run goes on your own account: the Claude account you are signed in to with the agent program, or your
-Fireworks account when the project's runs go there. cut0 pays for nothing. One run, its plan and its
+A run goes on your own account: the Claude account you are signed in to with the agent program.
+cut0 pays for nothing. One run, its plan and its
 change together, stops at 5 dollars until you set another limit. On a plan with no bill for each run,
 the dollars are what it would have cost.
 
@@ -141,29 +141,3 @@ One phase runs at a time. Ask runs and plans stop after 5 minutes, making a chan
 The owner setting `run.provider` is per project: `"anthropic"` or `"any"`, `"any"` by default.
 With `"anthropic"`, a run whose model calls would go elsewhere is refused before it starts (409),
 and one whose first event says so is ended.
-
-## Send a project's runs through Fireworks
-
-Runs go to Anthropic unless the owner routes a project through Fireworks (Nexus Auto).
-
-1. Put the Fireworks key in a file named `fireworks.key` in cut0's key folder (see
-   [Data and key folders](../reference/files.md#key-folder)), readable by you alone: create it
-   with an editor, paste the key, save, then `chmod 600 fireworks.key` in that folder. Never type
-   the key on a command line, where the shell history keeps it, and prefer the file to the
-   `CUT0_FIREWORKS_KEY` variable, which the process listing shows while cut0 runs. Then start cut0
-   again.
-2. Make sure the project shares no transcript lines or private records: `share.speech` and
-   `share.private` off, and `run.provider` not `"anthropic"`.
-3. Set `run.route` to `"fireworks"` for the project with the `setting` op.
-
-Each run then starts "through Fireworks", with the model `auto` unless the request names one, and
-its `served` names the models that served it, such as `"Fireworks, GLM 5.3"`. It reads class D
-alone; what it carries of Anthropic's credentials is in
-[Credentials on the Fireworks route](../reference/runs.md#credentials-on-the-fireworks-route). A run
-that cannot take the route (no usable key, the key file unreadable or readable by others, sharing
-on, `run.provider` `"anthropic"`, managed settings that send calls elsewhere or supply a credential
-the route rules out) is refused before it starts,
-with the fix. A run planned before the project went on the route is refused at the yes: start it
-again so it plans on Fireworks. Only Fireworks-hosted models serve a routed run, so a run that ends
-failed because the route could not serve a turn is run again, or run on the default route. Set
-`run.route` back to `"anthropic"` to return to the default.

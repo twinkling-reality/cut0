@@ -39,6 +39,12 @@ export const CHECKS = {
   },
   gaps: { facts: (x) => pick(x, ['from_asset', 'to_asset', 'duration_s']), same: alike('from_asset', 'to_asset'), more: (a, b) => a.duration_s >= b.duration_s + SAME_MOMENT_S },
   flash_frames: { facts: (x) => pick(x, ['asset', 'frames']), same: alike('asset'), more: (a, b) => a.frames < b.frames },
+  // The same end of the same clip in the same shot of it, however long the piece is.
+  shot_ends: {
+    facts: (x) => ({ asset: x.asset, frames: x.frames, ends: x.detail.ends.map((e) => pick(e, ['edge', 'at_frame'])) }),
+    same: (a, b) => a.asset === b.asset && a.ends.every((e) => b.ends.some((f) => e.edge === f.edge && e.at_frame === f.at_frame)),
+    more: (a, b) => a.frames > b.frames,
+  },
   camera_clash: { facts: (x) => ({ clips: x.clips.map((c) => pick(c, ['asset'])) }), same: (a, b) => [0, 1].every((i) => a.clips[i].asset === b.clips[i].asset) },
   weak_drop_pick: { facts: (x) => ({ ...pick(x, ['song', 'song_at_s']), shot: pick(x.shot, ['asset']) }), same: (a, b) => a.song === b.song && a.song_at_s === b.song_at_s && a.shot.asset === b.shot.asset },
   song_fade_cut: { facts: (x) => pick(x, ['from_song', 'to_song']), same: alike('from_song', 'to_song') },
@@ -52,9 +58,6 @@ export const CHECKS = {
     more: (a, b) => a.overlap_s >= b.overlap_s + 0.5 || a.music_db >= b.music_db + 1,
   },
 };
-
-// Whether a finding is the one another was. Of a check not named here, never.
-export const sameFinding = (check, now, then) => !!CHECKS[check]?.same(now, then);
 
 // What is kept of a finding to know it by later, and the name it goes by while it stands as it is.
 export function factsOf(check, x) {

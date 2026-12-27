@@ -52,7 +52,7 @@ export function clipAsk(project, asset, t, end) {
 // frame placed at crop's box inside a cut, so only a part of it shows. Every still is trimmed by one
 // of its own pixels on each side, so a still's edge bar never shows as a dark line. `under`: the
 // picture that stood in for this one, kept beneath it while it fades in, so the place never empties.
-export function setPicture(el, w, hh, img, state = 'waiting', crop = null, under = null) {
+export function setPicture(el, w, hh, img, state = 'waiting', crop = null, under = null, extra = []) {
   const pw = w;
   const ph = hh;
   Object.assign(el.style, { width: `${pw}px`, height: `${ph}px` });
@@ -68,6 +68,6 @@ export function setPicture(el, w, hh, img, state = 'waiting', crop = null, under
     Object.assign(img.style, { left: `${crop.x}px`, top: `${crop.y}px`, width: `${crop.w}px`, height: `${crop.h}px` });
   } else if (img) for (const p of ['left', 'top', 'width', 'height']) img.style.removeProperty(p);
   if (img) img.style.objectViewBox = 'inset(1px)';
-  const kids = [kid && under, kid].filter(Boolean);
+  const kids = [kid && under, kid, ...extra].filter(Boolean);
   if (el.childNodes.length !== kids.length || kids.some((x, i) => el.childNodes[i] !== x)) el.replaceChildren(...kids);
 }

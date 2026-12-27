@@ -1,22 +1,28 @@
 // The words of the one button and the panel it opens (one-place.js). Nothing here draws.
 import { roughly } from './version-words.js';
-import { NOT_CONNECTED } from './chat-words.js';
+import { NOT_CONNECTED, UNTITLED } from './chat-words.js';
 
 const n = (many, one) => `${many.toLocaleString('en-US')} ${one}${many === 1 ? '' : 's'}`;
 
-export const BUTTON = { connect: 'Connect your chat', reconnect: 'Reconnect your chat', needs: (k) => (k === 1 ? '1 needs you' : `${k} need you`), working: (k) => `${k} working`, rest: 'Ask', aloud: (t) => `Your chats. ${t}` };
-export const HEADINGS = { needs: 'Needs you', chats: 'Your chats', done: 'Done today' };
+// To whom something goes: a chat with no name yet is his agent.
+export const whom = (chat) => (chat === UNTITLED ? 'your agent' : chat);
+
+export const BUTTON = { connect: 'Connect your chat', reconnect: 'Reconnect your chat', needs: (k) => (k === 1 ? '1 question' : `${k} questions`), working: (k) => `${k} working`, rest: 'Ask' };
+export const HEADINGS = { needs: 'A question', ask: 'Ask', chats: 'Your chats', done: 'Done today' };
 export const CONNECTION = {
-  who: (program, folder, ago) => `${program ?? 'A chat'} in ${folder}, ${ago}`,
-  question: (film) => `Connect this chat to ${film}?`, footageOnly: (film) => `Add this footage to ${film}?`, newFilm: (film) => `Start ${film} with this chat?`,
-  hear: 'It hears what you pick and say here.',
-  follow: (k) => (k ? `Its versions appear here, ${k.toLocaleString('en-US')} so far.` : 'Its versions appear here.'),
-  footage: (k, stills) => (k ? `${n(k, stills ? 'new picture' : 'new clip')} ${k === 1 ? 'is' : 'are'} read in, on this Mac only.` : 'The footage is read in, on this Mac only.'),
-  takes: (s) => `It takes about ${roughly(s)}.`,
-  leaveOut: 'Leave out', putBack: 'Put back', yes: 'Connect', add: 'Add', notNow: 'Not now', busy: 'Connecting',
-  done: 'Connected. Keep talking to your chat.', read: (line) => `Connected. ${line}`, failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it under Your chats.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',
+  question: (program, film) => `Connect ${program ?? 'your chat'} to ${film}?`, footageOnly: (film) => `Add this footage to ${film}?`,
+  from: (folder, ago, isNew) => `${isNew ? 'New film from' : 'From'} ${folder}, ${ago}`,
+  // What a yes always means: a sentence, not a choice. Each can be ended in Settings.
+  does: (hear, follow) => (hear && follow ? 'It sees your comments and choices, and its versions show up here.' : hear ? 'It sees your comments and choices.' : follow ? 'Its versions show up here.' : null),
+  // Both kinds by their number: a yes to a folder of photos is one to the clips in it too.
+  footage: ({ clips = 0, stills = 0 }) => [clips && n(clips, 'new clip'), stills && n(stills, 'new photo')].filter(Boolean).join(' and ') || 'Your footage',
+  footageHow: (s) => (s >= 60 ? `Read on this Mac only, in about ${roughly(s)}` : 'Read on this Mac only'),
+  speech: 'Read what people say', speechHow: 'The words leave this Mac',
+  writes: (files) => `Writes ${files.join(' and ')}.`,
+  yes: 'Connect', add: 'Add', notNow: 'Not now', busy: 'Connecting',
+  done: 'Connected. Keep talking to your chat.', failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it in Settings.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',
 };
-export const QUESTION = { inWords: 'Answer in your own words', show: 'Show it in the film', sent: (chat) => `Sent to ${chat}.`, older: (k) => `${k} more`, rule: (t) => `A suggested rule: ${t}` };
+export const QUESTION = { at: (i, k) => `${i} of ${k}`, later: 'Later', show: 'Show it in the film', sent: (chat) => `Sent to ${whom(chat)}.` };
 export const CHAT = {
   working: 'Working', waits: 'Waits for your answer', notConnected: NOT_CONNECTED, since: (t) => `${NOT_CONNECTED} since ${t}`, connect: 'Connect', reconnect: 'Reconnect', connecting: 'Connecting',
   again: 'Connected again. It hears you from its next step.', say: 'Say this in that chat:', line: 'Use cut0 for this film.', copy: 'Copy', copied: 'Copied',
@@ -25,8 +31,8 @@ export const CHAT = {
 };
 export const NOBODY = { line: 'No chat is connected to this film.', how: 'Say this in your chat:', then: 'Its question then stands here.' };
 export const FIELD = {
-  ask: 'Ask or say what to change', askOf: (what) => `Ask or say what to change in ${what}`, answer: 'Your answer', to: (chat) => `to ${chat}`, next: 'to the next chat that connects', own: "to cut0's own agent",
-  waits: (chat) => (chat ? `Waits for ${chat}` : 'Waits for the next chat'), ended: 'Ended without an answer', notSent: 'cut0 could not be reached. Nothing was sent.',
+  ask: 'Ask or say what to change', askOf: (what) => `Ask or say what to change in ${what}`, answer: 'Answer in your own words', to: (chat) => `to ${whom(chat)}`, next: 'to the next chat that connects', own: "to cut0's own agent",
+  waits: (chat) => (chat ? `Waits for ${whom(chat)}` : 'Waits for the next chat'), ended: 'Ended without an answer', notSent: 'cut0 could not be reached. Nothing was sent.',
 };
 export const AWAY = (ago) => `cut0 is not answering. This is from ${ago}.`;
 

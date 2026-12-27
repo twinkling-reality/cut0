@@ -65,6 +65,30 @@ export function changeLines(now, was, changes, { footage = [] } = {}) {
   return out;
 }
 
+// ---------- whom one sees least ----------
+
+const LEAST_SAID = 8;
+const NEAR = { s: 1, share: 0.15 };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+// Everybody who is known in the footage, by how long one sees them in a version, the least first: { people: [{ id, who, seconds, share, only_likely_s? }], sure,
+// line }. The line says who is seen least, who is nearly level with them, what that rests on, and where it cannot be known, what would let cut0 know it.
+// rests: { clips, faces, noted } the clips it plays, in how many of them faces were looked for, in how many somebody was noted by name; faces_on: whether
+// faces are looked for in this film at all.
+export function leastSeen(now, { called, everybody, rests, faces_on }) {
+  const here = new Map(now.people.map((p) => [p.id, p])); const all = new Map([...everybody, ...now.people].filter((p) => !p.passing).map((p) => [p.id, p]));
+  const people = [...all.values()].map((p) => { const h = here.get(p.id); return { id: p.id, who: whoIs(h ?? p), seconds: h?.seconds ?? 0, share: h?.share ?? 0, ...(h?.only_likely_s ? { only_likely_s: h.only_likely_s } : {}) }; }).sort((a, b) => a.seconds - b.seconds || a.who.localeCompare(b.who));
+  const open = round2(now.unidentified_people_s ?? 0); const unread = rests.clips - rests.faces; const on = `faces, looked for in ${rests.faces} of its ${plural(rests.clips, 'clip')}`; const notes = rests.noted ? `what was noted of who is in ${rests.faces ? '' : `${rests.noted} of its `}${rests.faces ? plural(rests.noted, 'clip') : plural(rests.clips, 'clip')}` : null;
+  const more = faces_on ? (unread > 0 && rests.faces < rests.clips ? 'cut0 looks for faces by itself while it runs; until then, note who is in a clip' : 'note who is in a clip') : 'the owner lets cut0 look for faces (setting vision.faces), or an agent notes who is in a clip it has looked at'; const how = 'with propose, range_facts of the kind "person"';
+  if (!people.length) return { people, sure: false, line: `Whom one sees least in ${called} cannot be said: nobody is known in its ${plural(rests.clips, 'clip')}${faces_on ? '' : ', and faces are not looked for in this film'}${open >= LEAST_S ? `, though somebody is seen for ${lasting(open)}` : ''}. To know it: ${more}, ${how}.` };
+  const [first, ...rest] = people; const near = rest.filter((p) => p.seconds - first.seconds <= Math.max(NEAR.s, NEAR.share * p.seconds)); const others = rest.filter((p) => !near.includes(p));
+  // It may be another one where more is not known than lies between the two.
+  const gap = rest.length ? rest[0].seconds - first.seconds : Infinity; const blind = round2(open + (now.not_known_s ?? 0)); const partly = rests.faces ? unread > 0 : rests.noted < rests.clips; const sure = !!rest.length && !near.length && blind < gap && !partly;
+  const name = (p) => `${p.who}, ${p.seconds ? seenFor(p) : 'not at all'}`; const doubts = [open >= LEAST_S ? `for ${lasting(open)} somebody is seen and cut0 does not know who` : null, now.not_known_s >= LEAST_S ? `for ${lasting(now.not_known_s)} cut0 does not know whether anybody is` : null, partly ? `${rests.faces ? `faces were not looked for in ${unread}` : `nothing is noted of ${rests.clips - rests.noted}`} of its clips` : null].filter(Boolean);
+  return { people: people.slice(0, 40), sure, line: `${near.length ? `Seen least in ${called}, nearly level: ${[first, ...near.slice(0, LEAST_SAID)].map(name).join('; ')}` : `Seen least in ${called}: ${name(first)}`}${others.length ? `. Then ${others.slice(0, LEAST_SAID).map(name).join('; ')}${others.length > LEAST_SAID ? ` and ${others.length - LEAST_SAID} more` : ''}` : rest.length ? '' : ', the only one who is known in the footage'}. It rests on ${[rests.faces ? on : null, notes].filter(Boolean).join(' and ')}.${sure ? '' : `${doubts.length ? ` Not sure: ${listed(doubts)}.` : ''}${partly || open >= LEAST_S ? ` To be surer: ${more}, ${how}.` : ''}`}` };
+}
+
 // ---------- the film as it is now ----------
 
 // How much of everybody, of the things and of the places is in it, in one line: the ways to say it, the

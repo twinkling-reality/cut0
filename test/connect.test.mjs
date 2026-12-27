@@ -142,6 +142,25 @@ test('a lane connected to a scene is told the scene it writes on', async () => {
   assert.match(out.line, new RegExp(`scene ${out.work.scene}`));
 });
 
+test('lane_resume takes the film it is asked about, as every other call does', async () => {
+  d.store.createProject(DAEMON, { id: 'boats', title: 'The boats' });
+  const r = await cli(['connect', '--lane', 'both', '--data', d.dataDir]);
+  const token = ADD.exec(r.stdout.split('\n')[0])[2];
+  for (const project of ['boats', 'reel']) {
+    const res = (await callTool(token, 'lane_resume', { project })).json.result;
+    assert.equal(res.isError, false, JSON.stringify(res));
+    assert.deepEqual([res.structuredContent.work.project, res.structuredContent.keeps.project], [project, project]);
+    assert.match(res.structuredContent.line, new RegExp(`call brief with project ${project}`));
+  }
+  assert.match((await callTool(token, 'lane_resume', { project: 'nowhere' })).text, /nowhere.*does not exist/);
+  // A chat that hears of one film is told of another as of one that is not there.
+  const one = ADD.exec((await cli(['connect', '--lane', 'one-film', '--project', 'reel', '--data', d.dataDir])).stdout.split('\n')[0])[2];
+  assert.equal((await callTool(one, 'lane_resume', { project: 'reel' })).json.result.isError, false);
+  const no = (await callTool(one, 'lane_resume', { project: 'boats' })).text;
+  assert.match(no, /project \\+"boats\\+" does not exist/);
+  assert.doesNotMatch(no, /The boats/);
+});
+
 test('disconnect revokes the token and prints the claude mcp remove line', async () => {
   const c = await cli(['connect', '--lane', 'gone', '--data', d.dataDir]);
   const token = ADD.exec(c.stdout.split('\n')[0])[2];
@@ -162,7 +181,8 @@ test('initialize tells a new chat what to call first, how to work and what a ref
   const r = await initialize(token);
   const text = r.json.result.instructions;
   assert.match(text, /^First call lane_resume/);
-  assert.match(text, /then brief/);
+  assert.match(text, /then read cut0:\/\/so-far\/<project>, one page on where the film stands/);
+  assert.match(text, /and brief for the scene you work on before you change anything/);
   assert.match(text, /never edit/i);
   assert.match(text, /Refused/);
   // A lane bound to no work or project is told where to find the projects.

@@ -29,8 +29,8 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   `branch` when `b<n>`) on both `/api/board/runs` and `/api/board/runs/<run>`, and `GET
   /api/board/runs` supports optional query filters `?thread=`, `?scene=`, `?version=`, and
   `?mode=`.
-- When open owner notes exist for the project or scoped scene (respecting `share.private`,
-  Fireworks D-only class caps, and holds), cut0 appends an `Open owner notes to answer` section
+- When open owner notes exist for the project or scoped scene (respecting `share.private` and
+  holds), cut0 appends an `Open owner notes to answer` section
   (with note id, part, whole-film pin time, and scrubbed note text) to `promptFor()` for Ask, plan,
   and make phases so the agent knows which note ids to declare in `answers_notes`.
 - An Ask reply can include an optional `Act: <label> | <json>` (or `Act: <json>` / `Suggest: <json>`)
@@ -133,7 +133,7 @@ cut0's MCP tools only. See [Start Ask and Agent runs](../how-to/runs.md) for the
   | --- | --- |
   | `limit` | `usd`, the limit now; `by`, `"owner"` when it was set, else `"cut0"`; `setting`, `default_usd`, `min_usd`, `max_usd`. |
   | `can_start`, `why` | Whether a run can start, and when not, why in one line. |
-  | `paid` | `account` (`"Claude"`, `"Fireworks"`, or null for another program), `program`, `limit_usd`, `line`, the same in words, and `short`, one line for the board. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`, and with `go_usd`, the higher limit to agree with, once nothing is left. In the example film it is `free: true`, with a line and no account, program or limit. |
+  | `paid` | `account` (`"Claude"`, or null for another program), `program`, `limit_usd`, `line`, the same in words, and `short`, one line for the board. The reply to a started run has it too, and a waiting plan has it as `plan.paid`, with `spent_usd` and `left_usd`, and with `go_usd`, the higher limit to agree with, once nothing is left. In the example film it is `free: true`, with a line and no account, program or limit. |
   | `so_far` | What the ended runs of all projects cost, as their program reported it: `runs`, `middle_usd`, `highest_usd`, and the same for `ask` and `agent` alone. Null while there is none. |
   | `not_known` | How many ended runs did not say what they cost. They are in none of those figures. |
 
@@ -208,41 +208,7 @@ flags are checked against `claude --help` of Claude Code 2.1.346.
 
 The child gets only `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, the locale, `TMPDIR`, `TZ`,
 `ANTHROPIC_API_KEY` and `CLAUDE_CONFIG_DIR` from the daemon's environment, plus
-`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. On the default route it never gets
-`ANTHROPIC_BASE_URL`. On the Fireworks route (below) it also gets:
-
-| Variable | Value |
-| --- | --- |
-| `ANTHROPIC_BASE_URL` | `https://api.fireworks.ai/inference` |
-| `ANTHROPIC_CUSTOM_HEADERS` | `X-Fireworks-Api-Key: <key>` |
-
-and its Anthropic credentials are as [Credentials on the Fireworks route](#credentials-on-the-fireworks-route)
-says.
-
-### Credentials on the Fireworks route
-
-A run on the Fireworks route carries no Anthropic credential of any kind, so only models hosted by
-Fireworks serve its turns:
-
-- `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are left out of its
-  environment, and so is the daemon's own `ANTHROPIC_AUTH_TOKEN`.
-- `ANTHROPIC_AUTH_TOKEN` is set to `cut0-routed-run`, a fixed placeholder and no secret: it only
-  gets the CLI past its own check for a login, and no service takes it as a credential.
-- `CLAUDE_CONFIG_DIR` is an empty folder of the run's own, inside the run's folder and removed with
-  it, so the CLI finds no login.
-- Claude Code's managed settings must not supply one: any of those variables, or `apiKeyHelper`,
-  `awsAuthRefresh` or `awsCredentialExport`, keeps the run from starting (named, never its value).
-  Nor may they move where the CLI looks for a login: `CLAUDE_CONFIG_DIR`, `HOME` or
-  `XDG_CONFIG_HOME` in their `env` keeps the run from starting too, so the run's own empty folder
-  always wins.
-- When Auto picks a model that needs a Claude login, the route cannot serve that turn. A turn that
-  ends in an error ends the run failed (reason `turn`, with `api_status` when the error gives
-  one): the CLI's own API error message, a text that is an "API Error", a result that is one, or a
-  result marked `is_error` as a success. Its line is "the Fireworks route could not serve a turn
-  (status 529). Run it again, or use the default route.", and for status 401 or 403 it adds that
-  Auto likely picked a model that needs a Claude login. Nothing of the error's text is kept, as an
-  answer or as the agent's words; running it again usually works. On the default route these
-  streams end as any other run does.
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. It never gets `ANTHROPIC_BASE_URL`.
 
 ## Checks on the agent
 
@@ -262,63 +228,12 @@ Anthropic's API; and what the stream's first event says (`served_by_anthropic`, 
 key's source, marked `reported_by_child: true` and `reported_note: "reported by the child"` since
 cut0 cannot independently verify the child's stream claim). Never the URL's other parts or a key.
 When the managed settings or the child's environment set a proxy (`HTTPS_PROXY`, `HTTP_PROXY`), the
-record has `proxy: true`; the calls go through it on either route, as Claude Code does.
+record has `proxy: true`; the calls go through it, as Claude Code does.
 
 Since the child's environment drops `ANTHROPIC_BASE_URL` and `--restricted` ignores the user's
 settings files, routing set in `~/.claude/settings.json` does not reach a run. Managed settings do.
 The owner setting `run.provider` refuses to start a run whose calls would go elsewhere (409), and
 ends one whose first event says so.
-
-## Route
-
-The owner setting `run.route` picks where a project's runs send their model calls: `"anthropic"`
-(the default, as above) or `"fireworks"`, through Fireworks' Anthropic-compatible endpoint with
-Nexus Auto. What it carries of Anthropic's credentials is in
-[Credentials on the Fireworks route](#credentials-on-the-fireworks-route).
-
-- The key is best kept in the file `fireworks.key` in the key folder, owned by the daemon's user
-  and readable by that user alone (mode 600 or 400). cut0 opens it once at start and checks the
-  open file. A file it cannot read, one that is not a regular file, one of another user, one
-  others can read, or one over 1 KB (read no further) is no key, and runs on the route are refused
-  with that fix; the daemon starts all the same.
-- `CUT0_FIREWORKS_KEY` in the daemon's environment wins over the file; blank, it counts as unset.
-  The daemon takes it out of its environment once read, so no child it starts inherits it, but the
-  process listing of the same user still shows the environment the daemon started with for as long
-  as it runs.
-- A key is 20 to 200 letters, digits, `_`, `.` and `-`; any other value counts as no key.
-- The key reaches only the child, as the header above. cut0 blanks it as `[secret]` in every
-  string of the agent's stream events and in its error output before the runner reads them, in
-  every text the activity log is given, for every column of every row, and in every log line.
-  Each text is blanked before anything cuts it to a column's length, so no part of the key is
-  kept either. A call whose arguments or client name carry it is refused (a tool, a resource read,
-  a token, an import), and the refusal does not repeat it. The owner's own text that carries it,
-  in any owner action, is refused with "a key cut0 keeps secret was in the text, so it was not
-  saved", the same whatever part held it. So it is not written to the event log, the activity
-  log, a run's folder, a refusal, a log line or the live stream. An encoded form of the key
-  (base64, other letter case, split across fields or lines) is not recognised; the key is in the
-  agent's environment only and is never given to the model.
-- The run's token reads class D alone, whatever any project shares and whatever the settings
-  become while the run goes: transcript lines and private records are withheld from it as from an
-  agent of a project that shares nothing.
-- The model is `auto` unless the request (`model`) or `--agent-model` names one.
-- The provider record has `route` (`"anthropic"` or `"fireworks"`) and, on this route, the host
-  `api.fireworks.ai`. Each run keeps the model that served each turn (`models` in its plan and end
-  steps, from each assistant event's `message.model`). A run in the list and in its own view has
-  `served` once its agent has started, in plain words: where its model calls went and which models
-  served its turns, such as `"Fireworks, DeepSeek V4.1 Flash and GLM 5.3"`, or the model it started
-  with when no turn named one, such as `"Fireworks, model auto"`. The start step's line ends
-  "through Fireworks".
-- A run on this route is refused before any agent starts (409, field `route`, no token minted)
-  when the daemon has no usable key, when the project's `run.provider` is `"anthropic"`, when the
-  project has `share.speech` or `share.private` on, or when Claude Code's managed settings would
-  send its calls elsewhere (a base URL or a Bedrock, Vertex or Foundry switch) or supply a
-  credential [Credentials on the Fireworks route](#credentials-on-the-fireworks-route) rules out. A
-  managed proxy is not refused; the record notes it.
-- Making a change checks again, so a setting changed after the plan applies to the make phase. A
-  make phase goes to Fireworks only if its plan was made there: a run planned on the default route,
-  where its plan could read class P, is refused at the owner's yes once the project is on
-  Fireworks (409, field `route`), and is started again to plan it on Fireworks. A run planned on
-  Fireworks may be made on the default route.
 
 ## Steps
 
@@ -390,5 +305,4 @@ gets one, whose pitfall says so. See
 
 A run sends the request and whatever the door gives the agent to the model's provider, as any
 agent lane does: measurements and ids, and transcript lines only when the owner has turned on
-`share.speech`. On the Fireworks route the same goes to Fireworks, except class P: the run's
-token reads class D alone.
+`share.speech`.

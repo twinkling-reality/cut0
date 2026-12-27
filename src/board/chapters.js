@@ -29,12 +29,11 @@ import { MOVE, OUT, calmNow, carried, drawOn } from './motion.js';
 import { hearerOf } from './kept.js';
 import { calledBy } from './chat-words.js';
 import { clipAsk } from './grid.js';
-import { filmMap, openRow, lowAt, olderAt, cornerOf } from './film-layout.js';
+import { filmMap, openRow, lowAt, olderAt, firstOf, cornerOf } from './film-layout.js';
 import { newCard, drawCard, cardWords, brackets, colourOf, MARK_OUT } from './film-card.js';
 import { lengthWords, calledOf, numberOf, isNumber, measuredWords } from './version-words.js';
 
 // At most this many versions under a part, and then how many older ones there are.
-const SHOWN = 4;
 // How wide what is asked stands beside what plays of it.
 const ASIDE = 400;
 // How wide the shot on screen stands beside what plays: narrower in a window under 1200, so the player keeps its size.
@@ -119,22 +118,23 @@ function makeRoom(called, w) {
 function lowOf(st, ch) {
   const map = st.row;
   const others = ch.list.filter((v) => v !== ch.row);
-  // Opened, the older ones stand under the first four.
+  const SHOWN = firstOf(map);
+  // Opened, the older ones stand under the first.
   const all = st.chap.older && others.length > SHOWN + 1;
   const some = others.length > SHOWN + 1 && !all ? others.slice(0, SHOWN) : others;
   const older = others.length - some.length;
   const a = map.card.pw / map.card.ph;
-  const n = all ? SHOWN : some.length + (older ? 1 : 0);
+  const n = all ? SHOWN + (SHOWN < 4 ? 1 : 0) : some.length + (older ? 1 : 0);
   // What each is called; the words under the pictures take one line where all of them fit in one. Where two that
   // follow one another are called the same, the later one says what changed against the one before it.
   const called = some.map((v) => { if (v.post) return { does: v.label, number: playsWords(v, st.chap.want), news: null }; return { ...calledOf(v, ch.part.node.name, againstOf(st, ch, v)), news: newsOf(st, ch, v) }; });
   const same = (a, b) => !!a && !!b && a.toLowerCase().trim() === b.toLowerCase().trim();
   const words = (v) => v && !v.post && calledOf(v, ch.part.node.name, againstOf(st, ch, v)).does;
   some.forEach((v, i) => { const before = others[i + 1]; if (!v.post && same(words(v), words(before))) called[i].since = sinceWords(v, before, againstOf(st, ch, v), againstOf(st, ch, before)); });
-  const one = lowAt(map, n, a, WORDS);
+  const one = lowAt(map, n, a, WORDS, { more: all });
   if (n) makeRoom(called, one.places[0].w);
   const wide = (w) => called.some((c) => c.since || c.below || textWidth(c.does) > w - 2 * PAD - endsWidth(c));
-  const at = n && wide(one.places[0].w) ? lowAt(map, n, a, WORDS + 18) : one;
+  const at = n && wide(one.places[0].w) ? lowAt(map, n, a, WORDS + 18, { more: all }) : one;
   if (at !== one) makeRoom(called, at.places[0].w);
   const grid = all ? olderAt(map, at, some.length) : null;
   const list = some.map((v, i) => {
@@ -349,7 +349,7 @@ function commandsOf(st, ch, long) {
   const x = nextOf(st.waiting ?? [], { inHand: ch?.thing?.key ?? null, passed: st.chap.passed });
   const next = x && { id: 'next', keys: ['J'], label: nextLabel(x) };
   // At rest nothing is listed but what waits for him; once he goes by the keys, what opens the part he is on.
-  if (!st.chap.open && !ch?.thing && !ch?.done) return show([next, st.chap.keys && { id: 'shots', keys: ['Return'], label: 'Open' }], ['down', 'shots']);
+  if (!st.chap.open && !ch?.thing && !ch?.done) return show([next, st.partsUp && { id: 'escape', keys: ['Esc'], label: 'Cut' }, st.held && !st.partsUp && { id: 'review', keys: ['R'], label: 'Review' }, st.chap.keys && { id: 'shots', keys: ['Return'], label: 'Open' }], ['down', 'shots']);
   const w = ch?.thing ? wordsHere(st, ch.thing) : null;
   const ask = ch?.part && askTarget(st, ch) && { id: 'ask', keys: ['/'], label: 'Ask' };
   // From something opened in the open part first back to it, then the part closes.
@@ -551,7 +551,7 @@ export function renderChapters(root, st, on) {
     // As deep as the deepest since the part was opened, so that the rows after it stand still while he goes
     // from version to version.
     const of = `${ch.part?.id ?? ''} ${innerWidth} ${innerHeight}`;
-    const deep = Math.max(facts.offsetHeight, under?.grid ? low.high : under?.card?.h ?? 0);
+    const deep = under?.under ? place.y - low.top + facts.offsetHeight : Math.max(facts.offsetHeight, under?.grid ? low.high : under?.card?.h ?? 0);
     if (!beside || !st.deep) st.deep = { of, px: st.deep?.of === of ? Math.max(st.deep.px, deep) : deep };
     openRow(row, row.open, { under: none, need: st.deep.px });
     carried(facts, [{ opacity: 0 }, { opacity: 1 }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
@@ -586,10 +586,10 @@ export function renderChapters(root, st, on) {
   const kept = new Set([...cards, ...olders]);
   for (const [k, el] of st.media) if (k.startsWith('card:') && !kept.has(el)) { st.media.delete(k); st.media.delete(`pic:${k.slice(5)}`); st.media.delete(`play:${k.slice(5)}`); el.remove(); }
   if (under) for (const el of cards.slice(row.items.length)) carried(el, [{ opacity: 0, transform: `translateY(${-MOVE.rising}px)` }, { opacity: 1, transform: 'none' }], { id: 'rise', duration: MOVE.rise, easing: OUT }, st.motion?.forkAt);
-  const tops = under?.grid ? under.list.slice(0, SHOWN).map((r) => ({ ...r, x: r.x + under.grid.box.x })) : under?.list ?? [];
+  const tops = under?.grid ? under.list.slice(0, under.places.length).map((r) => ({ ...r, x: r.x + under.grid.box.x })) : under?.list ?? [];
   const inTheFilm = !!ch?.part && inFilm(ch.part.node) && ch.version === ch.row;
   drawLines(st, linesIn(top, 'film-routes', layer.nextSibling), [...tops, ...(under?.older ? [{ ...under.older, key: 'older' }] : [])].map((r) => ({ x: r.x + r.w / 2, key: r.key })),
-    under && facts ? { x: place.x + place.w / 2, part: ch.part.id, film: inTheFilm ? ch.version?.id ?? ch.part.id : null } : null);
+    under && facts && !under.under ? { x: place.x + place.w / 2, part: ch.part.id, film: inTheFilm ? ch.version?.id ?? ch.part.id : null } : null);
 
   // The brackets: on the version in hand, else on the open part, or on the one the keys are on.
   const inHand = under?.list.find((r) => ch.down && r.v === ch.version) ?? null;
@@ -621,7 +621,7 @@ export function renderChapters(root, st, on) {
   const low16 = band.keysTop - 16;
   const answers = !!wordsFor(st, ch);
   const after = place && facts ? place.y + facts.offsetHeight + 12 : 0;
-  const spot = !place || !ch ? null : !answers ? { x: place.x, y: row.low.top, w: place.w, most: low16 - row.low.top }
+  const spot = !place || !ch ? null : !answers ? { x: place.x, y: place.y, w: place.w, most: low16 - place.y }
     : low16 - after >= 120 ? { x: place.x, y: after, w: place.w, most: low16 - after } : besideOf(band, place, low16);
   const ask = renderAskPanel(top, st, on, wordsFor(st, ch) ?? askTarget(st, ch), askPlace(st, ch, spot, calmNow()));
   if (facts) facts.style.visibility = st.ask.on && !answers ? 'hidden' : '';
@@ -768,13 +768,12 @@ function otherOf(st, ch) {
   const all = receiversOf(st, ch);
   return all.length < 2 ? null : cut(all[st.ask.to ? 0 : 1].name);
 }
-// The model cut0's own agent runs, as its last run on this route said it; before the first, whose it is.
+// The model cut0's own agent runs, as its last run said it; before the first, whose it is.
 function ownModel(st) {
-  const fireworks = st.route === 'fireworks';
-  const last = (st.runs ?? []).find((r) => typeof r.served === 'string' && r.served.startsWith('Fireworks') === fireworks && (fireworks || r.model));
-  if (last) return fireworks ? last.served : modelName(last.model);
+  const last = (st.runs ?? []).find((r) => r.model);
+  if (last) return modelName(last.model);
   const paid = st.cost?.paid;
-  return fireworks ? 'Fireworks, Nexus Auto' : paid?.free ? null : paid?.account ?? paid?.program ?? null;
+  return paid?.free ? null : paid?.account ?? paid?.program ?? null;
 }
 // What the panel holds for the chosen thing: what it is about, who gets it, and its exchanges
 // (the asks and runs about the part, or the version's last verdict).
@@ -868,6 +867,7 @@ function factsOf(st, ch, on) {
     ['You said', noteOn(st, ch, v, said, on)],
     // Of the one in the film, what it lost of his: where he picked it himself it waits nowhere, and is said here.
     ['Changed', own ? v.broke?.[1] : once(measuredWords(againstOf(st, ch, v)))],
+    ['Footage', v.unlooked?.shots > 0 ? `${v.unlooked.shots} of ${v.unlooked.of} ${v.unlooked.of === 1 ? 'shot' : 'shots'} from clips nobody looked at` : null],
     ['Technique', found.join(', ') || (claimed.length ? `${claimed.join(', ').replace(/, ([^,]*)$/, ' and $1')}, its agent says` : null)],
   ].filter(([, t]) => t);
   return [
@@ -895,7 +895,8 @@ function fitFacts(el, at = 0) {
   if (over() <= 1) return;
   const [long] = [...q.querySelectorAll(LONGEST)].sort((a, b) => b.offsetHeight - a.offsetHeight);
   const left = (long?.offsetHeight ?? 0) - over();
-  if (left < 60) { el.classList.add('scrolls'); return; }
+  // Three lines of it are the least that can be read as they scroll.
+  if (left < 54) { el.classList.add('scrolls'); return; }
   long.classList.add('fits');
   long.style.maxHeight = `${left}px`;
   long.scrollTop = at;

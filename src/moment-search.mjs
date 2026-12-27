@@ -8,6 +8,7 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { terms } from './graph.mjs';
 import { STAYS } from './clips-out.mjs';
+import { fitting } from './word-fit.mjs';
 import { anyOf } from './graph/schema.mjs';
 import { overlaps, heardRange, heardHeld, mutedBy } from './holds.mjs';
 import { withoutEnding } from './board/clip-name.js';
@@ -154,8 +155,10 @@ function named(names, typed, prefix) {
   });
 }
 
-// names: whether a clip is found by what it is called too.
-export function createMomentSearch({ store, card = (a) => a, names: byName = false }) {
+// names: whether a clip is found by what it is called too. agent: an agent asks it, so a private claim is as if it were
+// not there, and what is found is weighed by what is found alone: by all rows, the order would tell of what is said
+// in the ones it may not read (word-fit.mjs).
+export function createMomentSearch({ store, card = (a) => a, names: byName = false, agent = false }) {
   const all = byName ? [...KINDS, NAME] : KINDS;
   const db = store.db;
   const obsRow = db.prepare('SELECT run, name, asset FROM observations WHERE id = ?');
@@ -176,19 +179,23 @@ export function createMomentSearch({ store, card = (a) => a, names: byName = fal
     if (!words.length) throw new Refusal({ field: 'q', fix: 'q has no words to search for beyond small ones like "the" and "and".' });
     // The last word typed is also a prefix, so a search can be read as it is typed.
     const prefix = typed.length && /[\p{L}\p{N}]$/u.test(a.text.trim()) && typed.at(-1).length >= 3 ? typed.at(-1) : null;
-    const match = words.map((t) => `"${t.replaceAll('"', '')}"${t === prefix ? '*' : ''}`).join(' OR ');
-    const find = (query, kinds) => db.prepare(`SELECT rowid, kind, ref, asset, in_s, out_s, post, n, bm25(moment_search) AS score, highlight(moment_search, 0, ?, ?) AS marked
-      FROM moment_search WHERE moment_search MATCH ? AND project = ? AND ${STAYS('moment_search')}${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''} ORDER BY score LIMIT ?`)
-      .all(OPEN, CLOSE, query, project, ...kinds, SCAN + 1);
-    const rows = a.kinds.length && a.kinds.every((k) => k === NAME) ? [] : find(match, a.kinds.filter((k) => k !== NAME));
+    const asked = words.map((t) => `"${t.replaceAll('"', '')}"${t === prefix ? '*' : ''}`);
+    const FIELDS = ['kind', 'ref', 'asset', 'in_s', 'out_s', 'post', 'n', 'highlight(moment_search, 0, char(2), char(3)) AS marked'];
+    const find = (phrases, kinds) => {
+      const where = `project = ? AND ${STAYS('moment_search')}${kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''}`;
+      if (!agent) return db.prepare(`SELECT rowid AS at, ${FIELDS.join(', ')}, bm25(moment_search) AS score FROM moment_search WHERE moment_search MATCH ? AND ${where} ORDER BY score LIMIT ?`).all(phrases.join(' OR '), project, ...kinds, SCAN + 1);
+      return fitting(db, { table: 'moment_search', columns: ['text'], stems: true, phrases, fields: FIELDS, limit: SCAN + 1, args: [project, ...kinds],
+        where: `${where} AND (kind <> 'claim' OR EXISTS (SELECT 1 FROM main.claims open_ WHERE open_.id = moment_search.ref AND open_.class = 'D'))` });
+    };
+    const rows = a.kinds.length && a.kinds.every((k) => k === NAME) ? [] : find(asked, a.kinds.filter((k) => k !== NAME));
     const capped = rows.length > SCAN;
     rows.splice(SCAN);
     // What is seen or heard, by the word cut0 has for it where macOS's own name has another.
     const names = [...new Set(words.flatMap((w) => namesSaid(w, w === prefix)))];
     const labels = LABELS.filter((k) => !a.kinds.length || a.kinds.includes(k));
     if (names.length && labels.length) {
-      const there = new Set(rows.map((r) => r.rowid));
-      for (const r of find(anyOf(names), labels)) if (!there.has(r.rowid)) rows.push(r);
+      const there = new Set(rows.map((r) => r.at));
+      for (const r of find(names.map((n) => anyOf([n])), labels)) if (!there.has(r.at)) rows.push(r);
     }
 
     const latest = new Map();

@@ -150,7 +150,7 @@ export function keyLine(status, { from, lead = false, data, api }) {
   if (status === 401 && from === 'given') return `cut0 at ${api} does not know this lane token: it was revoked, or it belongs to another cut0. ${lead ? owner : mint}`;
   if (status === 401 && from === 'lead') return `The cut0 at ${api} does not know the key in ${path.join(data, 'lead.token')}: it runs on another data folder. Name that folder with --data, or the right cut0 with --api.`;
   if (status === 401 && lead) return `cut0 answers at ${api}, but there is no key in ${path.join(data, 'lead.token')}: it runs on another data folder, or that file was moved. Name the folder with --data, or stop cut0 and start it again: it makes a new key.`;
-  if (status === 401) return `This command needs a lane token, in CUT0_LANE_TOKEN or --token. ${mint}`;
+  if (status === 401) return `No chat of cut0 works in this folder, so this needs a lane token, in CUT0_LANE_TOKEN or --token. An agent runs cut0 use here first, and has it with no token. ${mint}`;
   if (status === 403 && lead && from === 'given') return owner;
   return null;
 }

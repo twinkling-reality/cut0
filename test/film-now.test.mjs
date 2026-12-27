@@ -67,6 +67,7 @@ before(async () => {
   // Three whole films, each with one shot in another part than the one before.
   save('read me.txt', 'nothing here', 500);
   ok(await ownerPost(d, 'work_folder', { project: 'film', folder: work, on: true }));
+  ok(await ownerPost(d, 'check', { project: 'film', measure: 'footage.repeat', cross_part: true, text: 'no repeated footage across parts' }));
   await whole('v1', { Opening: [['boat', 1, 4], ['gull', 2, 5]], Market: [['net', 1, 4]], Evening: [['rope', 1, 4]] }, 400);
   await whole('v2', { Opening: [['boat', 1, 4]], Market: [['net', 1, 4], ['gull', 2, 5]], Evening: [['rope', 1, 4]] }, 300);
   await whole('v3', { Opening: [['boat', 1, 4]], Market: [['net', 1, 4]], Evening: [['rope', 1, 4], ['gull', 2, 5]] }, 200);

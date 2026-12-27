@@ -17,7 +17,7 @@
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { scopeOf } from './scene-work.mjs';
-import { kept } from './newest.mjs';
+import { forgettable, kept } from './newest.mjs';
 import { clipsOut } from './clips-out.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
@@ -32,13 +32,17 @@ const buildCopyIndex = kept(
   { also: prints },
 );
 
+// How many pictures were made ready, and the newest of them: those made again take the place of the old.
 function prints(store, project) {
-  let ve = 0;
   try {
-    ve = store.db.prepare('SELECT COUNT(*) AS c FROM main.visual_embeddings WHERE project = ?').get(project)?.c ?? 0;
-  } catch { /* optional */ }
-  return ve;
+    const { n, last } = store.db.prepare('SELECT COUNT(*) AS n, MAX(rowid) AS last FROM main.visual_embeddings WHERE project = ?').get(project);
+    return `${n} ${last} ${begunOf(store.db, project).size}`;
+  } catch { return ''; }
 }
+
+// The clips of which only some pictures were looked at yet: two clips are not told apart by those, as they are not of
+// the same moments in both.
+const begunOf = (db, project) => new Set(db.prepare("SELECT ref FROM main.jobs WHERE kind = 'visual-embed' AND project = ? AND status IN ('queued', 'running') AND json_extract(data, '$.begun')").all(project).map((r) => r.ref));
 
 function f16ToF32(u16) {
   const sign = (u16 & 0x8000) ? -1 : 1;
@@ -49,13 +53,30 @@ function f16ToF32(u16) {
   return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
 }
 
-function decodeF16Unit(buf) {
+const F16 = Float32Array.from({ length: 65536 }, (_, i) => f16ToF32(i));
+
+function decodeF16Unit(buf, dim = null) {
   if (!buf || buf.byteLength < 2) return null;
+  if (dim && buf.byteLength === dim + 4) {
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const scale = view.getFloat32(0, true);
+    const out = new Float32Array(dim);
+    let sumSq = 0;
+    for (let i = 0; i < dim; i++) {
+      const v = view.getInt8(4 + i) * scale;
+      out[i] = v;
+      sumSq += v * v;
+    }
+    if (sumSq <= 1e-12) return null;
+    const inv = 1 / Math.sqrt(sumSq);
+    for (let i = 0; i < dim; i++) out[i] *= inv;
+    return out;
+  }
   const n = buf.byteLength >> 1;
   const out = new Float32Array(n);
   let sumSq = 0;
   for (let i = 0; i < n; i++) {
-    const v = f16ToF32(buf[i * 2] | (buf[i * 2 + 1] << 8));
+    const v = F16[buf[i * 2] | (buf[i * 2 + 1] << 8)];
     out[i] = v;
     sumSq += v * v;
   }
@@ -110,12 +131,13 @@ function qualityScore(a) {
 
 function loadSampledEmbeddings(db, project, candidateIds) {
   const map = new Map();
-  if (!candidateIds.size) return map;
   let rows = [];
   try {
-    const ids = [...candidateIds];
+    const begun = begunOf(db, project);
+    const ids = [...candidateIds].filter((id) => !begun.has(id));
+    if (!ids.length) return map;
     const placeholders = ids.map(() => '?').join(',');
-    rows = db.prepare(`SELECT asset, t, vec FROM main.visual_embeddings WHERE project = ? AND asset IN (${placeholders}) ORDER BY asset, t`).all(project, ...ids);
+    rows = db.prepare(`SELECT asset, t, dim, vec FROM main.visual_embeddings WHERE project = ? AND asset IN (${placeholders}) ORDER BY asset, t`).all(project, ...ids);
   } catch {
     return map;
   }
@@ -123,7 +145,7 @@ function loadSampledEmbeddings(db, project, candidateIds) {
   for (const r of rows) {
     let arr = byAsset.get(r.asset);
     if (!arr) { arr = []; byAsset.set(r.asset, arr); }
-    arr.push(r.vec);
+    arr.push(r);
   }
   for (const [aid, bufs] of byAsset) {
     const n = bufs.length;
@@ -131,7 +153,7 @@ function loadSampledEmbeddings(db, project, candidateIds) {
     const picked = [];
     for (let k = 0; k < want; k++) {
       const idx = want === 1 ? 0 : Math.round((k * (n - 1)) / (want - 1));
-      const v = decodeF16Unit(bufs[idx]);
+      const v = decodeF16Unit(bufs[idx].vec, bufs[idx].dim);
       if (v) picked.push(v);
     }
     if (picked.length) map.set(aid, picked);
@@ -289,10 +311,26 @@ function videosOf(store, project, { out = false, among = null } = {}) {
   });
 }
 
+// What two clips are told apart by is a lot to read, and most pairs were held against each other before. So what
+// came of it is kept, for each film { marks, links }: by clip a mark of all that was known of it then, and by
+// pair the link, where there was one. A pair whose marks are both as they were is as it was.
+const compared = forgettable();
+function marksOf(db, project, videos) {
+  const said = new Map(videos.map((v) => [v.id, [v.duration, v.w, v.h, v.full_hash]]));
+  for (const r of db.prepare(`SELECT asset, name, count(*) AS n, max(event) AS last FROM main.observations
+    WHERE project = ? AND name IN ('loudness.momentary', 'motion.ydif', 'copy.of') GROUP BY name, asset`).all(project)) said.get(r.asset)?.push(r.name, r.n, r.last);
+  for (const r of db.prepare('SELECT asset, model, count(*) AS n, max(rowid) AS last FROM main.visual_embeddings WHERE project = ? GROUP BY model, asset').all(project)) said.get(r.asset)?.push(r.model, r.n, r.last);
+  for (const id of begunOf(db, project)) said.get(id)?.push('begun');
+  return new Map([...said].map(([id, all]) => [id, all.join(' ')]));
+}
+
 // Which of these videos are copies of one another, pair by pair: [{ a, b, similarity, method }]. only: the
 // pairs of this one. What is kept of them is read from the tables themselves, so of those that are out too.
-function linksAmong(store, project, videos, only = null) {
+// before: what is known of the pairs, brought up to date here.
+function linksAmong(store, project, videos, only = null, before = null) {
   const db = store.db;
+  const marks = before && marksOf(db, project, videos);
+  const asBefore = (v) => !!before && before.marks.get(v.id) === marks.get(v.id);
   const about = (x, y) => !only || x === only || y === only;
   // Step 1: fast candidate pair filter by exact hash OR duration+aspect proximity.
   const pairCandidates = [];
@@ -346,7 +384,12 @@ function linksAmong(store, project, videos, only = null) {
         const rb = b.w / b.h;
         if (Math.abs(ra - rb) / Math.max(ra, rb) > 0.12) continue;
       }
-      if (seenPair.has(pairOf(a.id, b.id))) continue;
+      const pair = pairOf(a.id, b.id);
+      if (seenPair.has(pair)) continue;
+      if (asBefore(a) && asBefore(b)) {
+        if (before.links.has(pair)) pairCandidates.push([a, b, before.links.get(pair)]);
+        continue;
+      }
       pairCandidates.push([a, b]);
       needFeatureIds.add(a.id);
       needFeatureIds.add(b.id);
@@ -354,12 +397,18 @@ function linksAmong(store, project, videos, only = null) {
   }
 
   // Step 2: load loudness, motion, and visual embeddings ONLY for duration-matched candidates!
+  const links = new Map();
   if (pairCandidates.length) {
     const loudMap = loadContours(db, project, 'loudness.momentary', needFeatureIds);
     const motionMap = loadContours(db, project, 'motion.ydif', needFeatureIds, new Map(videos.map((v) => [v.id, v.duration])));
     const embMap = loadSampledEmbeddings(db, project, needFeatureIds);
 
-    for (const [a, b] of pairCandidates) {
+    for (const [a, b, link] of pairCandidates) {
+      if (link) {
+        confirmedEdges.push(link);
+        links.set(pairOf(a.id, b.id), link);
+        continue;
+      }
       const moves = movesAlike(motionMap.get(a.id), motionMap.get(b.id));
       if (!moves) continue;
       const sounds = soundsAlike(loudMap.get(a.id), loudMap.get(b.id));
@@ -381,12 +430,15 @@ function linksAmong(store, project, videos, only = null) {
       if (vCos !== null && vCos < 0.85) continue;
 
       const by = [sounds, vCos, moves].filter((v) => v !== null);
-      confirmedEdges.push({
+      const found = {
         a: a.id, b: b.id, similarity: Math.round((by.reduce((x, v) => x + v, 0) / by.length) * 10000) / 10000,
         method: [sounds !== null && 'audio', vCos !== null && 'visual', 'motion'].filter(Boolean).join('+'),
-      });
+      };
+      confirmedEdges.push(found);
+      links.set(pairOf(a.id, b.id), found);
     }
   }
+  if (before) Object.assign(before, { marks, links });
 
   return confirmedEdges;
 }
@@ -410,10 +462,15 @@ export function linkedTo(store, project, asset, among = null) {
 // Every pair of linked files of a film, those that are out of it with them: [[one, other]].
 export const pairsOf = (store, project) => linksAmong(store, project, videosOf(store, project, { out: true })).map(({ a, b }) => [a, b]);
 
-function readCopyIndex(store, project) {
+// anew: all of them are held against each other, also those that were before.
+function readCopyIndex(store, project, anew = false) {
   const gone = clipsOut(store.db, project);
   const videos = videosOf(store, project, { out: gone.size > 0 });
-  const confirmedEdges = linksAmong(store, project, videos);
+  const films = compared.get(store.db) ?? new Map();
+  compared.set(store.db, films);
+  const before = (!anew && films.get(project)) || { marks: new Map(), links: new Map() };
+  const confirmedEdges = linksAmong(store, project, videos, null, before);
+  if (!anew) films.set(project, before);
 
   // Step 3: union-find into connected copy groups; pick best copy as canonical.
   const parent = new Map();
@@ -495,14 +552,235 @@ function readCopyIndex(store, project) {
     }
   }
 
+  // Still-photo near-copy grouping (exact hash + visual_embeddings cosine similarity + meta.taken burst proximity).
+  // Kept in `photoGroups` / `photoGroupOf` (and merged into `groups` for display/dedupe_near), WITHOUT merging
+  // distinct burst photos into `canonicalOf` so each photo keeps its own face detections and metadata.
+  const photoGroups = buildPhotoNearCopyGroups(store, project, gone);
+  const photoGroupOf = new Map();
+  for (const pg of photoGroups) {
+    groups.push(pg);
+    const memberIds = pg.copies.map((c) => c.asset);
+    for (const c of pg.copies) {
+      photoGroupOf.set(c.asset, pg.id);
+      groupOf.set(c.asset, pg.id);
+      if (c.method === 'sha256') {
+        canonicalOf.set(c.asset, pg.canonical);
+        siblingsOf.set(c.asset, memberIds);
+      }
+    }
+  }
+
   return {
     groups,
+    photoGroups,
     canonicalOf,
     siblingsOf,
     groupOf,
+    photoGroupOf,
     group_count: groups.length,
     linked_asset_count: groupOf.size,
   };
+}
+
+function decodeEmbeddingBlob(buf, dim) {
+  if (!buf || !(buf instanceof Uint8Array || Buffer.isBuffer(buf))) return null;
+  if (dim && (buf.byteLength === dim + 4 || buf.byteLength === dim * 2)) return decodeF16Unit(buf, dim);
+  const n = dim || Math.floor(buf.byteLength / 4);
+  if (n < 4 || buf.byteLength < n * 4) return null;
+  const arr = new Float32Array(n);
+  const view = new DataView(buf.buffer, buf.byteOffset, n * 4);
+  let normSq = 0;
+  for (let i = 0; i < n; i++) {
+    const v = view.getFloat32(i * 4, true);
+    arr[i] = v;
+    normSq += v * v;
+  }
+  if (normSq < 1e-9) return null;
+  const inv = 1 / Math.sqrt(normSq);
+  for (let i = 0; i < n; i++) arr[i] *= inv;
+  return arr;
+}
+
+function cosineUnit(a, b) {
+  const n = Math.min(a.length, b.length);
+  let s = 0;
+  for (let i = 0; i < n; i++) s += a[i] * b[i];
+  return s;
+}
+
+// Group exact-duplicate and near-duplicate still photos (same-moment burst shots) using visual_embeddings + meta.taken.
+export function buildPhotoNearCopyGroups(store, project, gone = new Set(), {
+  minCosine = 0.90,
+  burstCosine = 0.86,
+  maxTimeDeltaS = 180,
+} = {}) {
+  const db = store.db;
+  const firstPath = new Map();
+  for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) {
+    if (!firstPath.has(r.asset)) firstPath.set(r.asset, r.path);
+  }
+  const photos = [...firstPath.keys()]
+    .filter((id) => !gone.has(id))
+    .map((id) => store.getAsset(id))
+    .filter((a) => a && a.type === 'image' && a.source !== 'board' && a.source !== 'fcp-library' && !(firstPath.get(a.id) ?? '').startsWith('fcp://'))
+    .map((a) => {
+      const dims = displayDims(a);
+      return {
+        id: a.id,
+        w: dims.w,
+        h: dims.h,
+        pixels: dims.pixels,
+        bytes: Number(a.bytes) || 0,
+        full_hash: a.full_hash || null,
+        quality: dims.pixels + (Number(a.bytes) || 0) / 1000,
+      };
+    });
+  if (photos.length < 2) return [];
+
+  const byId = new Map(photos.map((p) => [p.id, p]));
+  const ids = photos.map((p) => p.id);
+  const ph = ids.map(() => '?').join(',');
+
+  // Load visual_embeddings per photo (latest model row per asset).
+  const embById = new Map();
+  try {
+    for (const r of db.prepare(`SELECT asset, dim, vec FROM visual_embeddings WHERE project = ? AND asset IN (${ph}) ORDER BY created DESC`).all(project, ...ids)) {
+      if (embById.has(r.asset)) continue;
+      const v = decodeEmbeddingBlob(r.vec, r.dim);
+      if (v) embById.set(r.asset, v);
+    }
+  } catch { /* visual_embeddings may not exist or be empty */ }
+
+  // Load capture timestamps from meta.taken observations when present.
+  const takenById = new Map();
+  try {
+    for (const r of db.prepare(`SELECT asset, value FROM observations WHERE project = ? AND name = 'meta.taken' AND asset IN (${ph}) ORDER BY event DESC`).all(project, ...ids)) {
+      if (takenById.has(r.asset)) continue;
+      try {
+        const v = JSON.parse(r.value);
+        const ms = Date.parse(v?.time ?? v?.iso ?? '');
+        if (Number.isFinite(ms)) takenById.set(r.asset, ms / 1000);
+      } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+
+  const edges = [];
+  const seenPair = new Set();
+  const pairOf = (a, b) => (a < b ? `${a}\0${b}` : `${b}\0${a}`);
+
+  // 1. Exact SHA-256 duplicates.
+  const byHash = new Map();
+  for (const p of photos) {
+    if (!p.full_hash) continue;
+    let g = byHash.get(p.full_hash);
+    if (!g) { g = []; byHash.set(p.full_hash, g); }
+    g.push(p);
+  }
+  for (const g of byHash.values()) {
+    for (let i = 0; i < g.length; i++) {
+      for (let j = i + 1; j < g.length; j++) {
+        seenPair.add(pairOf(g[i].id, g[j].id));
+        edges.push({ a: g[i].id, b: g[j].id, similarity: 1, method: 'sha256' });
+      }
+    }
+  }
+
+  // 2. Embedding cosine similarity + capture-time burst proximity.
+  const withEmb = photos.filter((p) => embById.has(p.id));
+  for (let i = 0; i < withEmb.length; i++) {
+    const a = withEmb[i];
+    const va = embById.get(a.id);
+    const ta = takenById.get(a.id);
+    for (let j = i + 1; j < withEmb.length; j++) {
+      const b = withEmb[j];
+      if (seenPair.has(pairOf(a.id, b.id))) continue;
+      const vb = embById.get(b.id);
+      if (va.length !== vb.length) continue;
+      const cos = cosineUnit(va, vb);
+      const tb = takenById.get(b.id);
+      const dt = (ta !== undefined && tb !== undefined) ? Math.abs(ta - tb) : null;
+      const inBurst = dt !== null && dt <= maxTimeDeltaS;
+      const thresh = inBurst ? burstCosine : minCosine;
+      if (cos >= thresh) {
+        seenPair.add(pairOf(a.id, b.id));
+        edges.push({
+          a: a.id,
+          b: b.id,
+          similarity: Math.round(cos * 1000) / 1000,
+          method: inBurst ? 'photo_burst_embedding' : 'photo_embedding',
+        });
+      }
+    }
+  }
+
+  if (!edges.length) return [];
+
+  const parent = new Map();
+  const find = (x) => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r);
+    let cur = x;
+    while (parent.get(cur) !== r) { const nx = parent.get(cur); parent.set(cur, r); cur = nx; }
+    return r;
+  };
+  const union = (x, y) => {
+    if (!parent.has(x)) parent.set(x, x);
+    if (!parent.has(y)) parent.set(y, y);
+    const rx = find(x);
+    const ry = find(y);
+    if (rx !== ry) parent.set(ry, rx);
+  };
+  const edgeMeta = new Map();
+  for (const e of edges) {
+    union(e.a, e.b);
+    const prevA = edgeMeta.get(e.a);
+    if (!prevA || e.similarity > prevA.similarity) edgeMeta.set(e.a, e);
+    const prevB = edgeMeta.get(e.b);
+    if (!prevB || e.similarity > prevB.similarity) edgeMeta.set(e.b, e);
+  }
+
+  const clusters = new Map();
+  for (const id of parent.keys()) {
+    const r = find(id);
+    let arr = clusters.get(r);
+    if (!arr) { arr = []; clusters.set(r, arr); }
+    arr.push(id);
+  }
+
+  const groups = [];
+  let pgid = 1;
+  const sorted = [...clusters.values()]
+    .filter((c) => c.length >= 2)
+    .map((c) => c.map((id) => byId.get(id)).filter(Boolean).sort((x, y) => y.quality - x.quality || x.id.localeCompare(y.id)))
+    .sort((a, b) => a[0].id.localeCompare(b[0].id));
+
+  for (const members of sorted) {
+    const canonical = members[0];
+    const groupId = `photo-copy-${pgid++}`;
+    const copies = members.map((m) => {
+      const em = edgeMeta.get(m.id);
+      return {
+        asset: m.id,
+        width: m.w,
+        height: m.h,
+        duration_s: 0,
+        bytes: m.bytes,
+        codec: null,
+        is_canonical: m.id === canonical.id,
+        similarity: m.id === canonical.id ? 1 : (em?.similarity ?? 1),
+        method: m.id === canonical.id ? 'preferred' : (em?.method ?? 'photo_embedding'),
+      };
+    });
+    groups.push({
+      id: groupId,
+      kind: 'photo',
+      canonical: canonical.id,
+      preferred: { asset: canonical.id, width: canonical.w, height: canonical.h, duration_s: 0, bytes: canonical.bytes },
+      count: copies.length,
+      copies,
+    });
+  }
+  return groups;
 }
 
 export function copyIndexOf(store, project) {

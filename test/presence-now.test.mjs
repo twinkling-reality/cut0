@@ -98,6 +98,9 @@ test('with nothing picked, the people are those of the newest whole film, as lon
   const newest = PARTS.map((p) => branchOf('v2', p));
   const now = await same(18, [['Opening', 0, 4, [['boat', 4]]], ['Market', 4, 8, [['net', 8]]], ['Evening', 12, 6, [['gull', 2]]]], newest);
   assert.deepEqual(now, [['net', 8], ['boat', 4], ['gull', 2]]);
+  // The same is said of what happened: how much of each thing that was filmed plays now, and what has no place in it yet.
+  const plays = Object.fromEntries((await f.board(`/api/board/story/happenings?project=${P}`)).happenings.flatMap((h) => h.clips.map((c) => [clipOf(c.asset), [h.in_film ?? 0, h.used.length, h.clips.length]])));
+  const total = [...new Map((await f.board(`/api/board/story/happenings?project=${P}`)).happenings.map((h) => [h.id, h.in_film ?? 0])).values()].reduce((a, b) => a + b, 0); assert.equal(total, 4, JSON.stringify(plays)); assert.ok(Object.values(plays).every(([n, cuts]) => (n > 0) === (cuts > 0)));
   // The lamp's is in the older version alone: not in the film.
   assert.deepEqual(people((await presence()).unused).filter(([x]) => x === 'lamp'), [['lamp', 20]]);
 });
@@ -109,7 +112,8 @@ test('a version the person picked wins, and the rest is the newest', async () =>
   ok(await ownerPost(f.d, 'story_pick', { project: P, choice: market.id, option: market.options.find((o) => o.branch === older).id }));
   const now = await same(15, [['Opening', 0, 4, [['boat', 4]]], ['Market', 4, 5, [['lamp', 5]]], ['Evening', 9, 6, [['gull', 2]]]], [branchOf('v2', 'Opening'), older, branchOf('v2', 'Evening')]);
   assert.deepEqual(now, [['lamp', 5], ['boat', 4], ['gull', 2]]);
-  // What an agent hears of it when it starts says which film that is.
+  // What an agent hears of it when it starts says which film that is (once presence.say is enabled).
+  ok(await ownerPost(f.d, 'setting', { project: P, name: 'presence.say', value: true }));
   const chat = await f.chat();
   const line = (await f.hear(chat.token, 'session_brief', { session: 'dddddddd-4' })).split('\n').find((l) => l.startsWith('Counted in'));
   assert.match(line, /^Counted in the film as it is now, the newest version of a part where none is picked \(15 s, of which cut0 cannot say it for 1 s\): Person \d in 5 s, Person \d in 4 s, Person \d in 2 s\. /);

@@ -4,8 +4,7 @@
 // never an edit to the project the owner has open).
 //
 // An Agent run has two phases (plan -> wait -> make). Stream parsing and step accounting live in
-// runner-stream.mjs; provider inspection, managed-settings validation, and Fireworks route
-// isolation live in runner-route.mjs.
+// runner-stream.mjs; provider inspection and managed-settings validation live in runner-route.mjs.
 import { rangeUrisIn } from './time.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,9 +27,9 @@ import { briefOpenNotes } from './notes.mjs';
 import { checkAskAt, checkTargetLane } from './agent-asks.mjs';
 import { askPoints } from './ask-techniques.mjs';
 import {
-  ENV_KEEP, MANAGED_SETTINGS, FIREWORKS_URL, FIREWORKS_KEY_FILE, ROUTE_LOGIN, KEY_SHAPE,
-  managedOf, providerOf, routeOf, fireworksKeyOf, buildChildEnv, inspectRouteProvider,
-  checkMadeWherePlanned, formatServed,
+  ENV_KEEP, MANAGED_SETTINGS,
+  managedOf, providerOf, buildChildEnv, inspectRouteProvider,
+  formatServed,
 } from './runner-route.mjs';
 import {
   PREFIX, PLAN_LINES, MAX_LINE_BYTES, PENDING_MAX, USES_KEPT, USES_MAX,
@@ -41,8 +40,7 @@ import {
 export {
   ENV_KEEP, MAX_LINE_BYTES, PENDING_MAX, USES_KEPT, USES_MAX,
   stepsOf, parseReply, versionsOf, planOf, titleOf,
-  MANAGED_SETTINGS, managedOf, providerOf, FIREWORKS_URL, FIREWORKS_KEY_FILE,
-  ROUTE_LOGIN, routeOf, fireworksKeyOf,
+  MANAGED_SETTINGS, managedOf, providerOf,
 };
 
 export const MODES = { ask: 'Ask', agent: 'Agent' };
@@ -52,8 +50,6 @@ export const PHASES = {
   plan: { scopes: ['read'], tools: ['find', 'read', 'brief'] },
   make: { scopes: ['read', 'propose', 'export'], tools: ['find', 'read', 'brief', 'propose', 'export_fcpxml'] },
 };
-export const MODE_SCOPES = { ask: PHASES.ask.scopes, agent: PHASES.make.scopes };
-export const MODE_TOOLS = { ask: PHASES.ask.tools, agent: PHASES.make.tools };
 export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
 // The most versions one run makes unless the owner sets run.versions_max: the board shows up to
 // four versions of a scene side by side.
@@ -194,7 +190,7 @@ export const DEFAULT_BATCH_MAX_RUNS = 4;
 
 export function createRunner({
   store, door, api, dataDir, log = () => {}, command = null, why = null, free = false, maxRuns: rawMaxRuns, limits = {}, model = null, envKeep = ENV_KEEP,
-  managedSettings = MANAGED_SETTINGS, fireworksKey = fireworksKeyOf(), onLiveChange = () => {},
+  managedSettings = MANAGED_SETTINGS, onLiveChange = () => {},
 }) {
   // The program is named by whoever starts the daemon, or there is none and no run starts (agent-program.mjs).
   const agent = { command, why };
@@ -202,9 +198,6 @@ export function createRunner({
   const parsedMaxRuns = Math.floor(Number(rawMaxRuns));
   const maxRuns = explicitMaxRuns && Number.isInteger(parsedMaxRuns) && parsedMaxRuns >= 1 ? Math.min(32, parsedMaxRuns) : 1;
   const batchMaxRuns = explicitMaxRuns ? maxRuns : Math.max(maxRuns, DEFAULT_BATCH_MAX_RUNS);
-  const fw = fireworksKey && typeof fireworksKey === 'object' ? fireworksKey : { key: fireworksKey ?? null, fix: null };
-  const key = typeof fw.key === 'string' && KEY_SHAPE.test(fw.key) ? fw.key : null;
-  if (key) store.activity.secret?.(key);
   const runsDir = path.join(dataDir, 'runs');
   const limitsS = { ...DEFAULT_LIMITS, ...limits };
   const live = new Map();
@@ -281,7 +274,6 @@ export function createRunner({
   }
   function forget(run) {
     try { fs.rmSync(run.config, { force: true }); } catch { /* gone */ }
-    try { fs.rmSync(path.join(run.dir, 'claude'), { recursive: true, force: true }); } catch { /* gone */ }
     try { fs.rmdirSync(run.dir); } catch { /* not empty, or gone */ }
   }
 
@@ -297,7 +289,7 @@ export function createRunner({
     run.killTimer.unref?.();
   }
 
-  const { onLine } = createStreamHandler({ store, door, q, key, note, kill, log, MODES, PHASES, getAsset });
+  const { onLine } = createStreamHandler({ store, door, q, note, kill, log, MODES, PHASES, getAsset });
 
   function clipOf(run, uri) {
     const range = rangeUrisIn(uri)[0];
@@ -568,8 +560,8 @@ export function createRunner({
   const tried = new Map();
   async function guideAgain(project, version) {
     const row = q.notMade.get(project, version);
-    if (!row || Date.now() - (tried.get(version) ?? -Infinity) < limitsS.again * 1000) return;
-    tried.set(version, Date.now());
+    if (!row || performance.now() - (tried.get(version) ?? -Infinity) < limitsS.again * 1000) return;
+    tried.set(version, performance.now());
     await guideOf({ id: row.lane, project }, version, store.listExports(project).filter((x) => x.author === row.lane).map((x) => x.id));
   }
 
@@ -584,11 +576,8 @@ export function createRunner({
     run.finished = true;
     clearTimeout(run.timer);
     clearTimeout(run.killTimer);
-    const turn = run.provider?.route === 'fireworks' ? run.apiError ?? run.result?.apiError ?? null : null;
-    if (turn && run.result?.apiError?.status && !turn.status) turn.status = run.result.apiError.status;
-    const text = !turn && run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
-    const said = turn && run.result?.text?.trim() ? run.pending.filter((t) => t.trim() !== run.result.text.trim()) : run.pending;
-    const left = said.join('\n\n').trim();
+    const text = run.result?.text?.trim() ? door.scrub(run.result.text.trim()) : null;
+    const left = run.pending.join('\n\n').trim();
     const leftParent = run.pendingParent ?? null;
     run.pending = [];
     run.pendingBytes = 0;
@@ -603,10 +592,9 @@ export function createRunner({
     else if (run.result && !run.result.ok && (run.ending === 'cost' || run.result.subtype === 'error_max_budget_usd')) { status = 'incomplete'; reason = 'cost'; }
     else if (['tools', 'mcp', 'provider', 'stdout', 'uses'].includes(run.ending)) { status = 'failed'; reason = run.ending; }
     else if (run.spawnError) { status = 'failed'; reason = 'spawn'; }
-    else if (turn) { status = 'failed'; reason = 'turn'; }
     else if (run.result && !run.result.ok) { status = 'failed'; reason = run.result.subtype ?? 'error'; }
     else if (!run.result) { status = 'failed'; reason = signal ? 'signal' : 'exit'; }
-    const phaseMs = Date.now() - run.started;
+    const phaseMs = Math.max(0, Date.now() - run.started);
     if (!status && run.phase === 'plan') {
       const plan = planOf(text);
       if (plan.length) {
@@ -696,12 +684,12 @@ export function createRunner({
       }
     }
     const asked = reason === 'standing-noes' ? { rulings: tally?.rulings ?? [], refused: tally?.noes ?? 0 } : null;
-    const stderr = status === 'failed' && reason !== 'turn' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
+    const stderr = status === 'failed' && run.stderr ? redactText(door.scrub(run.stderr.slice(-STDERR_KEEP))) : undefined;
     const t = touched(run.id);
     const version = status === 'choose' ? null : exports.at(-1) ?? null;
     const steps = q.steps.get(run.id).n;
     const guided = !!version && ['done', 'incomplete'].includes(status);
-    if (guided) run.guiding = Date.now();
+    if (guided) run.guiding = performance.now();
     let guide = {};
     if (guided && status === 'done') guide = await guideOf(run, version, exports);
     else if (guided) {
@@ -716,7 +704,7 @@ export function createRunner({
       version, exports, ...guide, ...(options.length ? { options } : {}), steps, phase_steps: run.steps,
       ...t,
       exit: code, signal, limit_s: run.limitS, turns: run.result?.turns ?? null, cost_usd: costOfPhase(run), spent_usd: spentOf(run), ...(run.spentKnown ? {} : { plan_counts_usd: run.spentUsd }), limit_usd: run.limitUsd, agent_ms: run.result?.ms ?? null, phase_ms: phaseMs,
-      denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, models: run.models, ...(turn ? { api_status: turn.status ?? null } : {}), ...(stderr ? { stderr } : {}),
+      denials: run.result?.denials ?? null, unanswered: run.uses.size, garbled: run.garbled, models: run.models, ...(stderr ? { stderr } : {}),
     }, { key: `${run.id}:end`, ms: phaseMs });
     log(`run ${run.id} ${status}: ${line}`);
     live.delete(run.id);
@@ -790,9 +778,8 @@ export function createRunner({
   }
   recover();
 
-  const childEnv = (route = 'anthropic', dir = null) => buildChildEnv(route, { key, dir, envKeep });
-  const providerFor = (project) => inspectRouteProvider({ store, project, fw, key, envKeep, managedSettings });
-  const madeWherePlanned = (id, start, provider) => checkMadeWherePlanned(id, argsOf(start), provider);
+  const childEnv = () => buildChildEnv({ envKeep });
+  const providerFor = (project) => inspectRouteProvider({ store, project, envKeep, managedSettings });
 
   function check(body) {
     const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -935,7 +922,7 @@ export function createRunner({
     const limit = Math.max(1, Math.floor(Number(cap) || maxRuns));
     const ended = [...live].filter(([, r]) => r.guiding);
     if (live.size >= limit && ended.length === live.size) {
-      const left = Math.max(1, Math.ceil(Math.max(...ended.map(([, r]) => limitsS.guide * 1000 - (Date.now() - r.guiding))) / 1000));
+      const left = Math.max(1, Math.ceil(Math.max(...ended.map(([, r]) => limitsS.guide * 1000 - (performance.now() - r.guiding))) / 1000));
       const one = ended.length === 1;
       throw new Refusal({ field: 'run', fix: `${ended.map(([id]) => id).join(', ')} ${one ? 'has' : 'have'} ended, and cut0 is making the Final Cut Pro guide of ${one ? 'its version' : 'their versions'}, which takes at most ${left} s more: start the new run then.` }, 409);
     }
@@ -953,25 +940,18 @@ export function createRunner({
     const budget = { ...RUN_BUDGET, project: r.project, ...(phase === 'make' && Number.isInteger(r.exports) ? { exports: r.exports } : {}), ...(parentBranch ? { parent: parentBranch } : {}) };
     const minted = store.mintToken(DAEMON, {
       lane: r.id, scopes: PHASES[phase].scopes, tools: PHASES[phase].tools, budget, note: `${phase === 'ask' ? 'ask' : `agent ${phase}`} phase of ${r.id}`, expires,
-      ...(r.provider?.route === 'fireworks' ? { classes: ['D'] } : {}),
     });
     const dir = path.join(runsDir, r.id);
     const config = path.join(dir, 'mcp.json');
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (r.provider?.route === 'fireworks') {
-        try { fs.mkdirSync(path.join(dir, 'claude'), { mode: 0o700 }); } catch (e) {
-          if (e.code !== 'EEXIST') throw e;
-          throw new Refusal({ field: 'run', fix: 'something was already where this run\'s Claude Code folder goes, in its run folder; cut0 took it away (a link, never what it points at): start the run again.' }, 409);
-        }
-      }
       fs.writeFileSync(config, `${JSON.stringify({ mcpServers: { cut0: { type: 'http', url: `${api}/mcp`, headers: { Authorization: `Bearer ${minted.token}` } } } })}\n`, { mode: 0o600 });
     } catch (e) {
       store.revokeTokens(DAEMON, { token: minted.token });
       forget({ dir, config });
       throw e;
     }
-    const args = agentArgs({ mode: r.mode, phase, config, model: r.model ?? routeOf(r.provider?.route).model, maxBudgetUsd: leftUsd });
+    const args = agentArgs({ mode: r.mode, phase, config, model: r.model, maxBudgetUsd: leftUsd });
     let resolve;
     const done = new Promise((res) => { resolve = res; });
     const run = {
@@ -991,7 +971,7 @@ export function createRunner({
   function spawnAgent(run, args, prompt) {
     try {
       const [program, ...first] = agentCommand(agent);
-      run.child = spawn(program, [...first, ...args], { cwd: run.dir, env: childEnv(run.provider?.route, run.dir), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      run.child = spawn(program, [...first, ...args], { cwd: run.dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       run.spawnError = e.code ?? 'error';
       finish(run);
@@ -1003,7 +983,7 @@ export function createRunner({
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
     attachStdoutReader(child, run, { onLine, onOverflow: () => kill(run, 'stdout') });
-    child.stderr.on('data', (c) => { run.stderr = unkeyText(run.stderr + c.toString('utf8'), key).slice(-STDERR_KEEP * 2); });
+    child.stderr.on('data', (c) => { run.stderr = unkeyText(run.stderr + c.toString('utf8')).slice(-STDERR_KEEP * 2); });
     child.on('close', (code, signal) => finish(run, { code, signal }));
     run.timer = setTimeout(() => kill(run, 'timeout'), run.limitS * 1000);
     run.timer.unref?.();
@@ -1020,8 +1000,8 @@ export function createRunner({
   }
 
   // What a run may read, as the door decides it for the run's key.
-  const readerOf = (project, provider) => {
-    const allowP = store.settingsOf(project)['share.private'] === true && provider?.route !== 'fireworks';
+  const readerOf = (project) => {
+    const allowP = store.settingsOf(project)['share.private'] === true;
     return { owner: false, seen: (_p, cls) => cls === 'D' || (cls === 'P' && allowP), speechSeen: () => false, shown: () => false };
   };
   // The version a run is about: by its id alone where the owner keeps it private, with no title and no direction.
@@ -1084,7 +1064,7 @@ export function createRunner({
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
     spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider), means: meansOf(r) }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
-    const paid = paidOf(r.provider, r.limitUsd);
+    const paid = paidOf(r.limitUsd);
     return {
       run: id, lane: id, agent: { id, name, ...(role ? { role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}) }, team, title, mode: r.mode, phase, project: r.project,
       scene: r.work?.scene ?? null, thread: askThread ?? r.work?.thread ?? null, branch: r.branch?.id ?? null, version: r.mode === 'ask' ? anchorVersionId : null,
@@ -1095,7 +1075,7 @@ export function createRunner({
   }
 
   // Whose account a run is on, with which program and up to how much, in fields and in one line.
-  const paidOf = (provider, limit_usd, more = {}) => paidBy({ program: path.basename(agentCommand(agent)[0]), route: provider?.route, limit_usd, free, ...more });
+  const paidOf = (limit_usd, more = {}) => paidBy({ program: path.basename(agentCommand(agent)[0]), limit_usd, free, ...more });
 
   function stateOf(lane) {
     if (live.has(lane)) return { status: 'running', phase: live.get(lane).phase };
@@ -1183,7 +1163,7 @@ export function createRunner({
       throw new Refusal({ field: 'versions', fix: `versions is how many versions this run may export: a whole number from 1 to ${ceiling} (the project's run.versions_max), or leave it out for the plan's ${s.plan.versions ?? 1}.` });
     }
     busy();
-    madeWherePlanned(id, startRow, providerFor(startRow.project));
+    providerFor(startRow.project);
     return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), ...(limitUsd ? { cost_max_usd: limitUsd } : {}), request: requestMeta(request) }, check: onceOf(id, () => stillPlanned(id)) };
   }
   function declineDraft(input, request) {
@@ -1307,7 +1287,6 @@ export function createRunner({
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
       limitUsd: limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
-    madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: startRow.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
@@ -1337,7 +1316,6 @@ export function createRunner({
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
       limitUsd: p.cost_max_usd ?? limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
-    madeWherePlanned(id, startRow, r.provider);
     const { run, args, shown } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: startRow.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), versions, versions_by: Number.isInteger(p.versions) ? 'owner' : 'plan', versions_max: ceiling, exports,
@@ -1450,7 +1428,7 @@ export function createRunner({
     const all = of(null);
     return {
       project, limit: { setting: COST_SETTING, usd: limit_usd, by: Object.hasOwn(settings, COST_SETTING) ? 'owner' : 'cut0', default_usd: DEFAULT_COST_MAX_USD, min_usd: COST_RANGE.min, max_usd: COST_RANGE.max },
-      can_start: !!command, ...(command ? { paid: paidOf({ route: settings['run.route'] ?? 'anthropic' }, limit_usd) } : { why: why ?? null }),
+      can_start: !!command, ...(command ? { paid: paidOf(limit_usd) } : { why: why ?? null }),
       so_far: all ? { ...all, ask: of('ask'), agent: of('agent') } : null,
       // Ended runs that did not say what they cost, as one stopped on its way: in none of the figures above.
       not_known: ended.filter((r) => !r.known).length,
@@ -1663,7 +1641,7 @@ export function createRunner({
       plan: pa ? {
         lines: pa.plan, versions: goArgs?.versions ?? pa.versions ?? 1, ...(goArgs ? { versions_by: goArgs.versions_by ?? 'plan' } : {}), estimate: pa.estimate,
         rulings: planRulings(startRow.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0,
-        ...(s.status === 'planned' && command ? { paid: paidOf(sum.provider, sum.limit_usd, { plan: true, spent_usd: pa.cost_usd ?? null, counts_usd: costOf(lane).counts }) } : {}),
+        ...(s.status === 'planned' && command ? { paid: paidOf(sum.limit_usd, { plan: true, spent_usd: pa.cost_usd ?? null, counts_usd: costOf(lane).counts }) } : {}),
       } : null,
       reply: aa ? {
         ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),

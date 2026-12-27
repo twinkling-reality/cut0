@@ -11,11 +11,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, serveShots, madeLostStory, madeLostShots, lostAsset, asset, LOST_FAR, LOST_NEAR, PARTS } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,7 +64,7 @@ const spanOf = (t) => { if (t < 10) return `${Math.round(t * 10) / 10} s`; const
 const lengthOf = (list) => spanOf(Math.round((list.at(-1).film_out_s - list[0].film_in_s) * 1000) / 1000);
 
 test('a shot whose clip cut0 does not hold: the empty picture, said in plain words, counted on the top line, played only by the version\'s movie', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots3-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots3-clip'));
   const shots = madeLostShots();
   const near = shots['version=ridge-near'];
   const far = shots['version=ridge-far'];

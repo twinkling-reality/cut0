@@ -8,13 +8,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { realFilm, PICS } from './canvas-clean-real.mjs';
 import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 import { shotsRead } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -93,7 +93,7 @@ const KNOWN = `const k = document.querySelector('.film-known'); const r = k.getB
 const PICTURED = (n) => `return [...document.querySelectorAll('.card.version img')].filter((x) => x.naturalWidth > 0).length >= ${n} && document.querySelector('.film-known .facts-name')`;
 
 test('versions told apart: each its own name, its words, its picture, and the room they need', { skip, timeout: 600000 }, async () => {
-  const media = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-apart-clip-')));
+  const media = await makeCanvasMedia(tmpDir('apart-clip'));
   const d = await serveReal(madeStory(), { clip: path.join(media, 'c1.mp4'), answers: { '/api/board/shots/against': (q) => AGAINST[q.get('part')] ?? { versions: [] }, '/api/board/explain': EXPLAIN, '/api/board/said': SAID } });
   const chrome = await launchChrome();
   try {
@@ -141,7 +141,7 @@ test('versions told apart: each its own name, its words, its picture, and the ro
 });
 
 test('a question stays with its answers while a version plays', { skip, timeout: 300000 }, async () => {
-  const media = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-apart-clip-')));
+  const media = await makeCanvasMedia(tmpDir('apart-clip'));
   const story = madeStory();
   const p5 = story.film.children.find((c) => c.id === 'p5');
   const asked = { id: 'q5', kind: 'decision', choice: 'q5', question: 'Does the harbour open on the rope or on the empty water?', context: 'Both are cut.', by: { lane: 'lane-story', role: 'story', name: 'Story', mark: null }, time: new Date(Date.now() - 3600e3).toISOString(), status: 'open', ruling: null,
@@ -176,7 +176,7 @@ test('a question stays with its answers while a version plays', { skip, timeout:
 });
 
 test('in Shots Space plays a version with no movie yet: Being made, then the movie', { skip, timeout: 300000 }, async () => {
-  const media = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-apart-clip-')));
+  const media = await makeCanvasMedia(tmpDir('apart-clip'));
   // Two shots of a version from a folder; its file places them 5 s into a movie saved beside it, which is
   // not there, so cut0 makes one of its shots end to end.
   const shot = (i) => ({ position: i + 1, clip: OTHER, in_s: i, out_s: i + 1, duration_s: 1, film_in_s: i, film_out_s: i + 1, movie_in_s: 5 + i, movie_out_s: 6 + i, what: `Shot ${i + 1}`, why: 'Made up' });

@@ -4,7 +4,7 @@
 import { Refusal, isStr } from './refusal.mjs';
 import { PRIVATE } from './graph.mjs';
 import { ASSET_ID, mergeHolds } from './records.mjs';
-import { fileLinks } from './newest.mjs';
+import { fileLinks, forgettable } from './newest.mjs';
 import { standsIn } from './copies.mjs';
 import { rangeOf, lengthOf } from './preview-plan.mjs';
 import { overlaps, underHold, mutedBy } from './holds.mjs';
@@ -13,10 +13,13 @@ import { ZERO, filmOf, frameRate, segsOf, standingOf } from './scene-tree.mjs';
 import { scenesOfWork } from './scene-work.mjs';
 import { Q, seconds, readTv } from './time.mjs';
 import { versionShotsOf } from './version-shots.mjs';
+import { timelineOfCut, versionNamed } from './version-named.mjs';
 const BRANCH_REF = /^b\d{1,15}$/;
 const EXPORT_REF = /^x\d{1,15}$/;
 const PLACEMENT_RANGE = /^cut0:\/\/range\/(a[0-9a-f]{16})\/(-?\d+(?:[./]\d+)?)s?-(-?\d+(?:[./]\d+)?)s?$/;
 const PLACEMENT_ASSET = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
+// What is no such id is read as a name (version-named.mjs).
+const ID = new RegExp(`${BRANCH_REF.source}|${EXPORT_REF.source}|${SCENE_ID.source}|${ASSET_ID.source}`);
 const ANY_ASSET_ID = /a[0-9a-f]{16}/g;
 const MAX_REF_DEPTH = 8;
 const MAX_EXPANDED_ITEMS = 50000;
@@ -187,6 +190,15 @@ export function createProjectContext(store, project, reader, { whole = false } =
     return false;
   }
 
+  // When a clip was taken, in seconds, as its newest record or its file says it; null where neither does.
+  const takenAt = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1");
+  const takenOf = once((assetId) => {
+    let t = null;
+    try { t = JSON.parse(takenAt.get(project, assetId)?.value ?? 'null')?.time ?? null; } catch { /* one that cannot be read says nothing */ }
+    const ms = Date.parse(t ?? assetOf(assetId)?.taken ?? '');
+    return Number.isFinite(ms) ? ms / 1000 : null;
+  });
+
   const standIn = whole ? (id) => id : standsIn(store, project);
   const canonicalAsset = (assetId) => (assetId ? standIn(fcpFileMap.get(assetId) ?? assetId) : null);
 
@@ -210,7 +222,7 @@ export function createProjectContext(store, project, reader, { whole = false } =
     return seqNames.get(seqId);
   }
 
-  return { store, readStore, project, reader, assetOf, fcpFileMap, aliasesOf, mergedHoldOf, canonicalAsset, isAssetRangeHeld, isUriHeld, getLoudness, getBeats, getAllBeats, hasAnyBeatsFor, sequenceName };
+  return { store, readStore, project, reader, assetOf, fcpFileMap, aliasesOf, mergedHoldOf, canonicalAsset, isAssetRangeHeld, isUriHeld, takenOf, getLoudness, getBeats, getAllBeats, hasAnyBeatsFor, sequenceName };
 }
 
 // Build film tree respecting reader's Class P visibility so hidden branches/picks are never expanded.
@@ -230,22 +242,20 @@ export function filmForReader(ctx) {
   return film;
 }
 
-// The project and its film as they are now, for a check that only reads them: read once until the next
-// event and shared by every version that is checked. Only for the owner, whose view of it all is one.
-const filmsNow = new WeakMap();
+// The project and its film as they are now, for whoever only reads them: read once and shared, until the next event
+// or until a followed file is saved, which moves what was made last. Only for the owner, whose view of it all is one.
+const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
+const filmsNow = forgettable();
 export function filmNow(store, project, reader) {
+  const read = (as) => { const ctx = createProjectContext(store, project, as); return { ctx, film: filmForReader(ctx) }; };
   const head = reader.owner === true ? store.head?.()?.hash : null;
-  let now = head ? filmsNow.get(store) : null;
-  if (head && now?.head !== head) filmsNow.set(store, (now = { head, of: new Map() }));
-  let of = now?.of.get(reader);
-  if (now && !of) now.of.set(reader, (of = new Map()));
-  let at = of?.get(project);
-  if (!at) {
-    const ctx = createProjectContext(store, project, reader);
-    at = { ctx, film: filmForReader(ctx), helpers: null };
-    of?.set(project, at);
-  }
-  return at;
+  if (!head) return read(reader);
+  let now = filmsNow.get(store);
+  if (now?.head !== head) filmsNow.set(store, (now = { head, of: new Map() }));
+  // Another one after each save of a file too.
+  const made = versionShotsOf(store).filmsOf(project);
+  if (now.of.get(project)?.made !== made) now.of.set(project, { made, ...read(OWNER_READER) });
+  return now.of.get(project);
 }
 
 // ---------- Exact timeline expansion (shared with continuity.mjs) ----------
@@ -754,7 +764,7 @@ function itemWithin(it, from, to) {
 }
 // A shot as a version's file gives it (version-shots.mjs shownBy), as an item of the timeline, or null
 // when the clip has nothing there.
-function itemOfShot(ctx, s, startAt, scene, more = {}) {
+export function itemOfShot(ctx, s, startAt, scene, more = {}) {
   const a = ctx.assetOf(s.asset);
   if (!a) return null;
   const still = a.type === 'image';
@@ -1041,7 +1051,7 @@ function parseRefKind(ref, field) {
   throw new Refusal({ field, fix: `${JSON.stringify(ref)} is not a valid ref: give a branch (b<n>), export (x<n>), scene (sc<n> or "film"), or sequence asset id (a<hex>).` });
 }
 
-function exportScopeAtWrite(store, exportId, author) {
+export function exportScopeAtWrite(store, exportId, author) {
   const row = store.db.prepare('SELECT event FROM exports WHERE id = ?').get(exportId);
   if (!row || typeof author !== 'string') return null;
   const w = store.db.prepare('SELECT project, scene, thread FROM scene_work WHERE lane = ? AND event <= ? ORDER BY event DESC LIMIT 1').get(author, row.event);
@@ -1130,6 +1140,11 @@ function sequenceInScenes(ctx, film, seqId, allowedScenes) {
 
 export function resolveRef(ctx, film, ref, field, { revealed = { branch: () => false }, mine = () => false, scope = null } = {}) {
   const { store, project, reader } = ctx;
+  if (isStr(ref) && ref.trim() && ref.length <= 200 && !ID.test(ref)) {
+    const named = versionNamed(ctx, ref, field, scope, { exportScopeAtWrite });
+    if (named.cut) return timelineOfCut(ctx, named.cut, field, { itemOfShot });
+    ref = named.ref;
+  }
   const kind = parseRefKind(ref, field);
   const notFound = () => new Refusal({ field, fix: `no ref ${ref} in project ${project}.` }, 404);
   const outOfScope = (what) => new Refusal({ field, fix: `${what} is outside your scene scope.` }, 403);

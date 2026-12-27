@@ -3,6 +3,8 @@
    through the versions and in the sound. */
 .learned p, .learned h2, .learned h3, .learned dl, .learned dd { margin: 0; }
 .learned > *, .ln-open > * { position: absolute; }
+.learned.narrow { overflow: hidden auto; scrollbar-width: none; }
+.learned.narrow > * { translate: 8px 8px; }
 /* The row scrolls sideways; its box is 8 wider all round for the corner marks and the shadows. */
 .ln-row { display: flex; gap: 12px; overflow: auto hidden; scrollbar-width: none; margin: -8px; padding: 8px 8px 20px; box-sizing: content-box; }
 .ln-card, .ln-side, .ln-lesson { border: 0; border-radius: 12px; background: var(--card); box-shadow: var(--lift); color: var(--ink); }
@@ -35,7 +37,7 @@
 .ln-question, .learned .ln-name, .ln-lesson > h3 { font-size: var(--text-size); line-height: var(--text-line); font-weight: 600; }
 .ln-question > .ln-small { margin-left: 12px; font-size: var(--label-size); font-weight: 400; color: var(--ink-3); }
 .learned .ln-line { margin-top: 2px; max-width: 64ch; color: var(--ink-2); user-select: text; -webkit-user-select: text; }
-.ln-keep, .ln-set { height: 32px; padding: 0 14px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
+.ln-keep, .ln-set { height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; cursor: pointer; }
 .ln-set { height: 26px; margin-top: 6px; padding: 0 10px; }
 .ln-keep:hover, .ln-set:hover { background: var(--hair); }
 .ln-fault { color: var(--fault); }

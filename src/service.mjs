@@ -23,7 +23,7 @@
 //
 // No secret goes into the file: of the environment it keeps a PATH made of the folders the tools
 // cut0 calls were found in, and the paths in ENV_KEPT when set. A key or a token is never copied;
-// the Fireworks key stays in the key folder's file.
+// keep any secret environment variable out of the launch agent file.
 //
 // What launchd reads of the file is as launchd.plist(5) has it, and the loader is called as
 // launchctl(1) has it. That launchctl print says "state = running" and "pid = N" is in no manual:
@@ -63,7 +63,7 @@ const TOOLS = ['ffmpeg', 'ffprobe', 'swiftc', 'python3', 'claude', 'llama-mtmd-c
 const ENV_KEPT = ['CUT0_PYTHON', 'CUT0_EXTRACT_CACHE', 'CLAUDE_CONFIG_DIR'];
 // Keys a daemon started by hand takes from its environment and the service does not: said at
 // install by name, never by value.
-const ENV_LEFT = ['CUT0_FIREWORKS_KEY', 'ANTHROPIC_API_KEY'];
+const ENV_LEFT = ['ANTHROPIC_API_KEY'];
 // launchd stops a job that does not end by itself after its own time limit, so a job let go is
 // waited for a little longer than that.
 export const LET_GO_MS = 30000;
@@ -506,7 +506,7 @@ async function installing(o, { holdData, letGoData }) {
     `It runs: ${program.map(quoted).join(' ')}`,
     `Its PATH is ${pathVar}, and its output goes to ${log}.`,
     `launchd started it: it is answering on http://localhost:${port}. It starts at each login, and again if it crashes.`,
-    ...(left.length ? [`${left.join(' and ')} ${left.length === 1 ? 'is' : 'are'} set here and not kept in the file: the service starts cut0 without ${left.length === 1 ? 'it' : 'them'}.${left.includes('CUT0_FIREWORKS_KEY') ? ' A Fireworks key goes in fireworks.key in the key folder.' : ''}`] : []),
+    ...(left.length ? [`${left.join(' and ')} ${left.length === 1 ? 'is' : 'are'} set here and not kept in the file: the service starts cut0 without ${left.length === 1 ? 'it' : 'them'}.`] : []),
     `To undo: ${undo}`,
   ];
   return { code: 0, lines, file: was.file, replaced: was.ours, loaded: true, answering: true, made_data: madeData, program, path: pathVar, log, undo };

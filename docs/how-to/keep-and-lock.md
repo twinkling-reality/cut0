@@ -9,7 +9,7 @@ On the film choose a version and press `Return`. There:
 
 | In hand | Key | What it does |
 | --- | --- | --- |
-| A shot (`Left` and `Right` walk them) | `K` | Keeps the shot. "Kept" stands beside its time. `K` again lets it go. |
+| A shot (`Left` and `Right` walk them) | `K` | Keeps the shot. "Kept" stands beside its time. `K` again stops keeping it. |
 | No shot | `K` | Locks the part as it stands in this version. "Locked" stands beside its name in the list. `K` again unlocks it. |
 | A shot that is gone | `B` | Shows what will be sent and who gets it. `Return` sends it, with your words if you type any. `B` again takes it back. |
 
@@ -21,7 +21,7 @@ shorter" under it; one that changes a locked part says "Locked: Changed here" on
 of these stands in the top line, and in the version's one line on the film. When you keep more than
 half of a version's shots, the pictures show only their times, and "Kept: 30 of 34 shots" stands on the
 right. On the film the corner names its part after anything an agent asks: `J` goes to the version,
-where `1` asks the shot back and `2` lets it go, or locks this version instead and unlocks the part.
+where `1` asks the shot back and `2` stops keeping it, or locks this version instead and unlocks the part.
 The rest of this page is the same acts as an app or a script sends them.
 
 ## Keep a shot
@@ -53,6 +53,11 @@ Lock a part as it stands in a version you are happy with:
 Agents may still propose a version of that part. Each one says that the part is locked and what it
 changes: shots trimmed, moved, dropped, added or shown in another way. Unlock it with
 `{"op": "lock", "project": "harbour", "unlock": "q13"}`.
+
+## A stretch you name in the chat
+
+"0:20 to 0:27 is perfect, don't touch it", said in the chat of a cut you were sent, locks that stretch: it stays whole, as it
+is there, wherever it starts. [What the agent hears of it, and how you let it go](notes-from-chat.md#when-a-cut-changes-what-you-said-not-to-touch).
 
 ## When a version breaks one
 

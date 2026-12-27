@@ -192,6 +192,10 @@ test('in a job, a file inside the folders is read however the folders are spelle
   assert.equal(await reads(path.join(composed, 'take.wav'), [composed]), true, 'a folder given in another Unicode form');
   const lower = root.toLowerCase();
   if (fs.existsSync(path.join(lower, 'clip.wav'))) assert.equal(await reads(path.join(lower, 'clip.wav'), [lower]), true, 'a folder given in another case');
+  // A Mac that stood still for a moment did not answer in time: it is asked again, and a file nobody can tell of is not read.
+  let asked = 0; const late = (n) => async (fd) => (++asked < n ? null : extractor.fdPath(fd));
+  assert.equal(await reads(path.join(root, 'Clip.wav'), [root], late(3)), true, 'told when asked again'); asked = 0;
+  assert.equal(await reads(path.join(root, 'Clip.wav'), [root], late(Infinity)), false, 'never told'); assert.equal(asked, 3);
   // A file with a second link outside the folders: the kernel may name either link.
   const other = path.join(base, 'away', 'Clip-link.wav');
   fs.linkSync(path.join(root, 'Clip.wav'), other);

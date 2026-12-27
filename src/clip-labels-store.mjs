@@ -51,16 +51,11 @@ export function applyAssetLabels(db, ev, p) {
 
 export function clipLabelStore({ db }) {
   const qByProject = db.prepare('SELECT project, asset, label, class, by, time, event FROM asset_labels WHERE project = ? AND label IS NOT NULL');
-  const qOne = db.prepare('SELECT project, asset, label, class, by, time, event FROM asset_labels WHERE project = ? AND asset = ?');
   return {
     assetLabels(project) {
       const m = new Map();
       for (const r of qByProject.all(project)) m.set(r.asset, r);
       return m;
-    },
-    getAssetLabel(project, asset) {
-      const r = qOne.get(project, asset);
-      return r?.label ? r : null;
     },
   };
 }

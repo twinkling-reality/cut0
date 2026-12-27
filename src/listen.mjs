@@ -16,13 +16,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { run, nicedCmd } from './media.mjs';
+import { run, nicedCmd, withQos } from './media.mjs';
 import { Refusal, isStr } from './refusal.mjs';
 import { extractorActor, requestMeta } from './store.mjs';
 import { checkShape } from './door-filter.mjs';
 import { lineFor } from './activity-lines.mjs';
 import { RATE, createMeter, measureClip } from './listen-measure.mjs';
-import { startChrome, sweepProfilesAsync, CHROME, PLAYER_ERROR, OWNER_WAY } from './listen-browser.mjs';
+import { startChrome, sweepProfiles, CHROME, PLAYER_ERROR } from './listen-browser.mjs';
 import { checkPublicUrl, NOT_PUBLIC } from './listen-address.mjs';
 import { startProxy } from './listen-proxy.mjs';
 
@@ -70,7 +70,7 @@ export function createListenTool({ binDir = path.join(os.tmpdir(), 'cut0-bin'), 
       const tmp = `${bin}.part-${process.pid}`;
       log(`building cut0-listen (${tag})`);
       const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-      await run(...nicedCmd('swiftc', ['-O', '-target', `${arch}-apple-macos13.0`, LISTEN_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 });
+      await withQos('nice', () => run(...nicedCmd('swiftc', ['-O', '-target', `${arch}-apple-macos13.0`, LISTEN_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 }));
       await fsp.rename(tmp, bin);
       return bin;
     })();
@@ -595,9 +595,7 @@ export const LISTEN_TOOL = {
 };
 
 const LISTEN_ID = /^listen-[1-9]\d{0,8}$/;
-const BUNDLE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const WAITING_MAX = 5;
-const WAITING_PER_LANE = 1;
 const ENDED_KEEP = 50;
 const ASK_KEYS = new Set(['project', 'url', 'start_s', 'seconds', 'label', 'id']);
 // Seconds since 2026: an id floor that keeps rising across restarts, so ids never repeat.
@@ -623,7 +621,7 @@ export function createListener({ store, binDir, log = () => {}, capture = null, 
   const captureCmd = async () => capture ?? [await built()];
   // Built when the daemon starts with a separation set up, never on an agent's ask.
   if (separate && !capture) built().catch((e) => log(`listen: building the capture tool: ${e.message}`));
-  sweepProfilesAsync().catch(() => {});
+  sweepProfiles().catch(() => {});
   const listens = new Map();
   let counter = 0;
   const db = store.db;

@@ -43,6 +43,7 @@ import { copyIndexOf } from '../copies.mjs';
 import { listMedia } from './common.mjs';
 import { problemsOf } from './again.mjs';
 import { problemSaid } from './why.mjs';
+import { ALL_BUT_FIRST, FIRST_STEPS, isFirstStep } from './scheduler.mjs';
 
 export const SOURCE = 'ingest';
 // Taking a folder out again, the owner's alone: { op: 'take_out', project, folder }, an event of the same
@@ -71,6 +72,8 @@ export const FIX = Object.freeze({
 
 // Said while ingest holds back for this Mac (its load or memory gate, which the status line names).
 export const BUSY = 'This Mac is busy now. Reading in goes on by itself when it is not.';
+// The same while the first steps of new footage go on all the same, a few at a time (scheduler.mjs).
+export const SLOW = 'This Mac is busy now. New clips are read in all the same, one after another.';
 
 // Why a folder cannot be read, or null when it can: nothing in it is kept here.
 function closedWhy(real, open) {
@@ -127,7 +130,8 @@ const percent = (done, total) => `${Math.min(99, Math.floor((done / total) * 100
 //             out), or failed (the scan failed)
 //   line      the same in a few plain words, so that it fits beside a folder's name: how much of it
 //             is done, in percent, or what is wrong
-//   waiting   why nothing moves now, while the folder is not finished and ingest waits (BUSY)
+//   waiting   why nothing moves now, while the folder is not finished and ingest waits (BUSY, or SLOW where its
+//             turn comes all the same)
 //   problems  what failed or was left out, by cause (why.mjs): why, how many, and what fixes it
 //   wrong     the same in whole sentences, without the files of a kind cut0 does not read
 //   files     while finding: how many files were looked at, of how many
@@ -145,10 +149,15 @@ export function folderProgress(store, project, folder, { wait = null, needs = nu
     AND ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?) GROUP BY ref, kind) GROUP BY status`)
     .all(project, project, base, `${base.slice(0, -1)}0`);
   const by = Object.fromEntries(rows.map((r) => [r.status, r.n]));
+  // A first step that goes on over the load limit: not one that waits for another kind of step (the look at a copy of a
+  // clip waits for the movement of both), nor one that ran out of time and waits for room, or that waits for such a one.
+  const firstLeft = () => store.db.prepare(`SELECT kind, min(tier) AS tier FROM jobs WHERE project = ? AND status = 'queued' AND json_extract(data, '$.late') IS NULL AND ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?)
+    AND NOT EXISTS (SELECT 1 FROM job_deps x JOIN main.jobs w ON w.id = x.dep WHERE x.job = jobs.id AND (w.kind NOT IN (SELECT value FROM json_each(?)) OR json_extract(w.data, '$.late') IS NOT NULL)) GROUP BY kind`)
+    .all(project, project, base, `${base.slice(0, -1)}0`, JSON.stringify(FIRST_STEPS)).some(isFirstStep);
   const total = rows.reduce((s, r) => s + r.n, 0);
   const open = (by.queued ?? 0) + (by.running ?? 0);
   const steps = { finished: (by.done ?? 0) + (by.skipped ?? 0), total, failed: by.failed ?? 0 };
-  const held = wait && !by.running ? { waiting: BUSY } : {};
+  const held = !wait || by.running ? {} : { waiting: wait.endsWith(ALL_BUT_FIRST) && (scan.status === 'queued' || firstLeft()) ? SLOW : BUSY };
   const out = (state, line, more = {}) => ({ state, line, ...more, job: scan.id, steps });
   if (scan.status === 'queued') return out('waiting', 'Waiting to start', held);
   if (scan.status === 'running') {

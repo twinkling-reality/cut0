@@ -647,6 +647,48 @@ export const STRESS_2 = [
   },
 ];
 
+// Whole songs with one tempo, in which some part counts as easily at twice or half of it, and with the second at which
+// each is at its biggest. big: that part's place in the plan. plan: [bars, what plays], in order: `run` plucks notes, that many
+// a beat, and `held` one chord a bar; the rest are the band's own parts (every one off but those named).
+const NONE = { kick: false, snare: false, hats: false, bass: false, chords: false };
+const FULL = { kick: true, snare: true, hats: true, bass: true, chords: true };
+const planned = (name, bpm, about, plan, big) => ({
+  name, about, seconds: Math.ceil(plan.reduce((s, [bars]) => s + bars, 0) * 240 / bpm) + 2,
+  make(mix, truth) {
+    const beat = 60 / bpm;
+    let t = 0.5;
+    plan.forEach(([bars, { run = 0, held = 0, half = 0, double = 0, fade = 0, stop = 0, level = 1, ...parts }], i) => {
+      if (i === big) truth.biggest = t;
+      const least = fade ? 0.08 : 1;
+      for (let b = 0; b < bars; b++) {
+        const lv = level * (fade ? least + (1 - least) * (1 - b / bars) : 1);
+        const at = t + b * 4 * beat;
+        band(mix, at, 1, beat, truth, { ...NONE, ...parts, level: lv, bar0: b });
+        const chord = CHORDS[b % CHORDS.length];
+        if (held) mix.tone(at, 4 * beat, chord, held * lv, { attack: 0.05, decay: 3 });
+        for (let k = 0; k < 4 * run; k++) mix.tone(at + (k * beat) / run, (beat / run) * 0.95, [2 * chord[k % 3]], 0.16 * lv, { attack: 0.004, decay: 0.15 });
+        if (half) { mix.kick(at, 0.8 * lv); mix.snare(at + 2 * beat, 0.45 * lv); }
+        for (let k = 0; k < 8 * double; k++) if (k % 2) mix.snare(at + (k * beat) / 2, 0.4 * lv); else mix.kick(at + (k * beat) / 2, 0.7 * lv);
+      }
+      if (stop) { const [a, b] = [t + bars * 4 * beat - stop * beat, t + bars * 4 * beat]; mix.x.fill(0, Math.round(a * mix.rate), Math.round(b * mix.rate)); }
+      t += bars * 4 * beat;
+    });
+    truth.tempo = [[0, bpm]];
+  },
+});
+export const SONGS = [
+  planned('plucked-start-96', 96, 'plucked eighths alone, a soft kick under them, a beat of silence, then the whole band', [[8, { run: 2, level: 0.5 }], [8, { run: 2, kick: true, level: 0.6, stop: 1 }], [10, { ...FULL, run: 2, level: 1.2 }], [3, { run: 2, level: 0.4 }]], 2),
+  planned('half-time-140', 140, 'a half-time verse, the band, and half time again', [[12, { half: 1, held: 0.12, level: 0.6 }], [12, { ...FULL, level: 1.2 }], [8, { half: 1, held: 0.12, level: 0.5 }]], 1),
+  planned('break-110', 110, 'the band, a break of chords alone, then the band louder than before', [[10, { ...FULL, level: 0.6 }], [4, { held: 0.12, level: 0.6 }], [12, { ...FULL, run: 1, level: 1.3 }]], 2),
+  planned('fade-100', 100, 'plucked eighths, the band, and a long fade of the band', [[8, { run: 2, level: 0.4 }], [10, { ...FULL, level: 1.1 }], [10, { ...FULL, fade: 1, level: 1 }]], 1),
+  planned('no-drums-84', 84, 'a bass and chords with no drums, then the band with sixteenths plucked over it', [[10, { bass: true, held: 0.12, level: 0.5 }], [12, { ...FULL, run: 4, level: 1.2 }]], 1),
+  planned('eighths-88', 88, 'plucked eighths and a bass, then the band', [[10, { run: 2, bass: true, level: 0.45 }], [12, { ...FULL, level: 1.1 }]], 1),
+  planned('double-drums-75', 75, 'the band, and at its biggest the drums in double time', [[8, { ...FULL, level: 0.6 }], [8, { double: 1, bass: true, chords: true, hats: true, level: 1.1 }], [6, { ...FULL, level: 0.5 }]], 1),
+  planned('held-start-120', 120, 'a chord a bar, soft hats, then the band', [[8, { held: 0.12, level: 0.5 }], [6, { hats: true, held: 0.12, level: 0.6 }], [16, { ...FULL, level: 1.2 }]], 2),
+  planned('sixteenths-128', 128, 'plucked eighths, louder with a kick, a beat of silence, then the band', [[10, { run: 2, level: 0.35 }], [6, { run: 2, kick: true, bass: true, level: 0.6, stop: 1 }], [16, { ...FULL, run: 2, level: 1.2 }], [6, { run: 2, level: 0.35 }]], 2),
+  planned('second-chorus-104', 104, 'a verse, a chorus, a quiet bridge of plucked eighths, and a chorus louder than the first', [[6, { ...FULL, level: 0.4 }], [8, { ...FULL, level: 0.75 }], [6, { run: 2, level: 0.35 }], [10, { ...FULL, run: 2, level: 1.3 }]], 3),
+];
+
 // One case as a signal: { name, rate, channels: [Float32Array, ...], truth }. Stereo carries the
 // same sound in both channels, the right one 3 dB down.
 export function makeCase(c, { rate = 44100, channels = 1 } = {}) {

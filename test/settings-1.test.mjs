@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { madeSettings, madeCoverage, serveSettings, day, COUNTS, PREMISE, LONG_PREMISE, TITLE, WORK, WRONG, NO_PLACE, FOOTAGE, scanned, stepsOf } from './settings-made.mjs';
+import { madeSettings, madeCoverage, serveSettings, day, COUNTS, TITLE, LONG_TITLE, WORK, WRONG, NO_PLACE, FOOTAGE, scanned, stepsOf } from './settings-made.mjs';
 import { madePresence, serveBreakdown } from './breakdown-made.mjs';
 import { pause, SHOTS, dayOf, open, ready, rectJs, SWITCHES, REST, FIXED, ADD, withAdd, lines, right, commands, switches, rowsOf, chosen, groups, parts, faults, openPart, toPart, toRow, TEXTS, WALL, WALL_LIMIT, walls, cuts, look, wholeOnTheRight } from './settings-look.mjs';
 import { SETTINGS } from '../src/records.mjs';
@@ -37,9 +37,9 @@ const byName = (a, b) => Number(!!b.on) - Number(!!a.on) || Number(!!a.skipped) 
 const folderName = (n) => n.replace(/^-Users-[^-]+-/, '').replace(/^-/, '');
 const LAYERS = [['speech', 'Speech', '850 of 910 files'], ['sound', 'Sound', '880 of 910 files'], ['vision', 'Pictures', '800 of 900 clips'], ['faces', 'Faces', '850 of 900 clips'], ['motion', 'Motion', '895 of 900 clips'],
   ['loudness', 'Loudness', '905 of 910 files'], ['music', 'Beats', '10 of 910 files'], ['segment', 'Moments', '895 of 910 files'], ['meta', 'Camera and date', '910 of 910 files'], ['prints', 'Frame lookup', '900 of 900 clips']];
-const PERMISSIONS = [['share.speech', 'Read what is said in the footage', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
+const PERMISSIONS = [['share.speech', 'Read what people say', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
   ['share.frames', 'Send still pictures to agents', 'Off'], ['chat.pictures', 'Play footage in chats', 'Off'], ['vlm.cloud', 'Let Claude describe clips from stills', 'Off'], ['presence.say', 'Tell agents who and what is in a version', 'On']];
-const RUNS = [['run.route', 'Own agent\'s provider', 'Anthropic'], ['run.provider', 'Providers a run may use', 'Any provider'], ['run.cost_max_usd', 'Most a run may cost', '$5'], ['run.versions_max', 'Most versions a run makes', '4'], ['run.start_after_s', 'A planned run starts', 'When you say go'],
+const RUNS = [['run.provider', 'Providers a run may use', 'Any provider'], ['run.cost_max_usd', 'Most a run may cost', '$5'], ['run.versions_max', 'Most versions a run makes', '4'], ['run.start_after_s', 'A planned run starts', 'When you say go'],
   ['run.critic', 'Check versions before showing them', 'Off'], ['run.keep_awake', 'Keep the Mac awake during runs', 'Off'], ['reasons.before_pick', 'Show agents\' reasons before I pick', 'On']];
 const WAITS = ['When you say go', 'After 30 s', 'After 1 min', 'After 2 min', 'After 5 min', 'After 10 min', 'After 15 min', 'After 30 min', 'After 1 h'];
 const MODELS = ['Opus 4.5', 'Sonnet 4.5', 'Haiku 4.5', null, 'Opus 5.5'];
@@ -78,35 +78,35 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
     for (const [w, h] of SIZES) {
       const size = `${w} by ${h}`;
       const L = await open(chrome, `${bd.url}#library`, { width: w, height: h });
-      await L.wait("return document.querySelector('.library .frame-commands .frame-command')");
-      const lib = await L.ev(`${rectJs} return { line: rect(document.querySelector('.library .frame-line')), bar: rect(document.querySelector('.library .frame-commands')) };`);
+      await L.wait("return document.querySelector('.page .frame-commands .frame-command')");
+      const lib = await L.ev(`${rectJs} return { line: rect(document.querySelector('.page .frame-line')), bar: rect(document.querySelector('.page .frame-commands')) };`);
       await L.close();
       const B = await open(chrome, bd.url, { width: w, height: h });
-      // The Breakdown's left list is the shared one (groups.js): the open side's three lists.
-      await B.wait("return document.querySelectorAll('.bd-groups .grp-row').length === 3 && document.querySelector('.bd-cell') && document.querySelector('.bd-large').style.display !== 'none'");
+      // Footage's left list is the shared one (groups.js): PEOPLE is open, with those in the film and those not used.
+      await B.wait("return document.querySelectorAll('.pg-groups .grp-row').length === 2 && document.querySelector('.bd-cell') && document.querySelector('.bd-large').style.display !== 'none'");
       const STRIPS = (box) => `const strips = [...document.querySelectorAll('${box} .grp-strip')].map((e) => { const b = e.querySelector('.grp-bar'); const cs = getComputedStyle(e); const hd = getComputedStyle(e.querySelector('.grp-heading')); return { x: rect(e).x, w: rect(e).w, h: rect(e).h, open: e.classList.contains('open'), bar: rect(b).w + ' ' + getComputedStyle(b).backgroundColor, look: [cs.color, cs.fontSize, cs.fontWeight, cs.letterSpacing, cs.textTransform, cs.borderBottom, hd.textTransform].join(', ') }; });`;
-      const theirs = await B.ev(`${rectJs} ${STRIPS('.bd-groups')} const rows = [...document.querySelectorAll('.bd-groups .grp-row')].map(rect); const on = document.querySelector('.bd-groups .grp-row.chosen-band .grp-text'); const cs = getComputedStyle(on);
-        return { strips, groups: rect(document.querySelector('.bd-groups')), row: rows[0], pitch: rows[1].y - rows[0].y, grid: rect(document.querySelector('.bd-grid')), cell: rect(document.querySelector('.bd-cell')), large: rect(document.querySelector('.bd-large')),
-          on: [cs.color, cs.fontWeight, cs.fontSize, getComputedStyle(document.querySelector('.bd-groups .grp-row.chosen-band .grp-count')).color], off: [getComputedStyle(document.querySelector('.bd-groups .grp-row:not(.chosen-band) .grp-text')).color] };`);
+      const theirs = await B.ev(`${rectJs} ${STRIPS('.pg-groups')} const rows = [...document.querySelectorAll('.pg-groups .grp-row')].map(rect); const on = document.querySelector('.pg-groups .grp-row.chosen-band .grp-text'); const cs = getComputedStyle(on);
+        return { strips, groups: rect(document.querySelector('.pg-groups .grp-list')), row: rows[0], pitch: rows[1].y - rows[0].y, grid: rect(document.querySelector('.bd-grid')), cell: rect(document.querySelector('.bd-cell')), large: rect(document.querySelector('.bd-large')),
+          on: [cs.color, cs.fontWeight, cs.fontSize, getComputedStyle(document.querySelector('.pg-groups .grp-row.chosen-band .grp-count')).color], off: [getComputedStyle(document.querySelector('.pg-groups .grp-row:not(.chosen-band) .grp-text')).color] };`);
       await B.close();
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
       await toPart(p, 'folders');
-      const mine = await p.ev(`${rectJs} ${STRIPS('.st-groups')} const rows = [...document.querySelectorAll('.st-groups .grp-row')].map(rect); const cs = getComputedStyle(document.querySelector('.st-groups .grp-row.chosen-band .grp-text'));
+      const mine = await p.ev(`${rectJs} ${STRIPS('.pg-groups')} const rows = [...document.querySelectorAll('.pg-groups .grp-row')].map(rect); const cs = getComputedStyle(document.querySelector('.pg-groups .grp-row.chosen-band .grp-text'));
         const list = [...document.querySelectorAll('.st-row')].map(rect); const name0 = rect(document.querySelector('.st-row .st-name'));
-        return { strips, line: rect(document.querySelector('.settings .frame-line')), bar: rect(document.querySelector('.settings .frame-commands')), groups: rect(document.querySelector('.st-groups')), row: rows[0], pitch: rows[1].y - rows[0].y,
+        return { strips, line: rect(document.querySelector('.page .frame-line')), bar: rect(document.querySelector('.page .frame-commands')), groups: rect(document.querySelector('.pg-groups .grp-list')), row: rows[0], pitch: rows[1].y - rows[0].y,
           rows: rect(document.querySelector('.st-rows')), first: { ...list[0], x: name0.x }, listPitch: list[1].y - list[0].y, value: rect(document.querySelector('.st-row .st-value')), detail: rect(document.querySelector('.st-detail')),
-          on: [cs.color, cs.fontWeight, cs.fontSize, getComputedStyle(document.querySelector('.st-groups .grp-row.chosen-band .grp-count')).color], off: [getComputedStyle(document.querySelector('.st-groups .grp-row:not(.chosen-band) .grp-text')).color] };`);
+          on: [cs.color, cs.fontWeight, cs.fontSize, getComputedStyle(document.querySelector('.pg-groups .grp-row.chosen-band .grp-count')).color], off: [getComputedStyle(document.querySelector('.pg-groups .grp-row:not(.chosen-band) .grp-text')).color] };`);
       for (const k of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(mine.line[k] - lib.line[k]) < 0.5, `${size}: the top line's ${k} is the Library's (${mine.line[k]} and ${lib.line[k]})`);
       for (const [k, v] of [['y', (r) => r.y], ['h', (r) => r.h], ['right', (r) => r.x + r.w]]) assert.ok(Math.abs(v(mine.bar) - v(lib.bar)) < 0.5, `${size}: the command row's ${k} is the Library's`);
       // Left: the Breakdown's list: a heading for each group, with its bar, open or closed as there; the
       // open one's parts set in under it, 24 apart, the chosen one in the same ink and weight.
-      assert.deepEqual([mine.strips.length, mine.strips.filter((x) => x.open).length], [6, 1], `${size}: six headings, one open`);
+      assert.deepEqual([mine.strips.length, mine.strips.filter((x) => x.open).length], [8, 1], `${size}: eight headings, one open`);
       for (const on of [true, false]) {
         const want = theirs.strips.find((x) => x.open === on);
         for (const x of mine.strips.filter((y) => y.open === on)) assert.deepEqual(x, want, `${size}: ${on ? 'the open' : 'a closed'} heading is the Breakdown's`);
       }
-      for (const k of ['x', 'y', 'w']) assert.ok(Math.abs(mine.groups[k] - theirs.groups[k]) < 0.5, `${size}: the groups' ${k} is the Breakdown's (${mine.groups[k]} and ${theirs.groups[k]})`);
+      for (const k of ['x', 'w']) assert.ok(Math.abs(mine.groups[k] - theirs.groups[k]) < 0.5, `${size}: the groups' ${k} is the Breakdown's (${mine.groups[k]} and ${theirs.groups[k]})`);
       for (const k of ['x', 'w', 'h']) assert.ok(Math.abs(mine.row[k] - theirs.row[k]) < 0.5, `${size}: a part's ${k} is the Breakdown's`);
       assert.equal(mine.pitch, 24, `${size}: the parts are 24 apart`);
       assert.equal(theirs.pitch, 24, `${size}: as the Breakdown's`);
@@ -117,7 +117,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       // its pictures' box ends, short of the middle of the window; the box with its position bar
       // ending where the Breakdown's does, left of the right box.
       assert.ok(Math.abs(mine.first.x - theirs.cell.x) < 0.5, `${size}: the rows start where the Breakdown's pictures do (${mine.first.x} and ${theirs.cell.x})`);
-      assert.ok(Math.abs(mine.first.y - theirs.cell.y) < 0.5, `${size}: and at the same height`);
+      assert.ok(Math.abs((mine.first.y - mine.groups.y) - (theirs.cell.y - theirs.groups.y)) < 0.5, `${size}: and as far under the top of the groups (Footage has the field to search over both)`);
       assert.equal(mine.listPitch, 24, `${size}: the rows are 24 apart`);
       assert.ok(Math.abs(mine.value.x + mine.value.w - (w / 2 - 34)) < 0.5, `${size}: the values end 34 short of the middle (${mine.value.x + mine.value.w})`);
       assert.ok(Math.abs(mine.rows.x + mine.rows.w - (theirs.grid.x + theirs.grid.w)) < 0.5, `${size}: the rows' box ends where the Breakdown's does`);
@@ -148,14 +148,14 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await pause(300);
       const con = foldersOf(m);
       // The top line: the film's name, then the row of views, nothing else.
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-top .frame-line-left > *')].map((e) => e.textContent);"), [TITLE], `${size}: the top line holds the film's name`);
-      assert.equal(await p.ev("return document.querySelector('.st-top .frame-view.here').textContent;"), 'Settings');
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top .frame-line-left > *')].map((e) => e.textContent).filter(Boolean);"), [TITLE], `${size}: the top line holds the film's name`);
+      assert.equal(await p.ev("return document.querySelector('.pg-top .frame-view.here').textContent;"), 'Settings');
       // The groups: a heading each with its count, the first open; it has one part, so nothing is set in.
-      const HEADS = (open) => [['film', 'Film', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Footage', 'Fault'], ['chats', 'Chats', null], ['this-mac', 'This Mac', null]].map((x) => [...x, x[0] === open]);
+      const HEADS = (open) => [['film', 'General', null], ['permissions', 'Permissions', null], ['runs', 'Runs', null], ['footage', 'Folders', 'Fault'], ['analysed', 'Analysed', null], ['chats', 'Chats', null], ['this-mac', 'This Mac', null], ['work', 'Film rules', null]].map((x) => [...x, x[0] === open]);
       assert.deepEqual([await groups(p), await parts(p)], [HEADS('film'), []], `${size}: the groups, none with a number`);
-      // The film's four rows, the first chosen: its name in ink 600, the others not.
-      assert.deepEqual(await lines(p), [{ row: 'title', name: 'Title', value: TITLE, absent: false, chosen: true }, { row: 'premise', name: 'Premise', value: PREMISE, absent: false, chosen: false }, { row: 'fcp', name: 'Final Cut projects', value: `${COUNTS.chosen} of ${COUNTS.fcp} in the film`, absent: false, chosen: false }, { row: 'clips', name: 'Clips', value: `${COUNTS.clips}, ${COUNTS.songs} sounds`, absent: false, chosen: false }]);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-name')].map((e) => { const cs = getComputedStyle(e); return cs.color + ' ' + cs.fontWeight; });"), ['rgb(17, 18, 18) 600', ...Array(3).fill('rgb(69, 71, 71) 400')], `${size}: the chosen row's name in ink 600`);
+      // The film's three rows, the first chosen: its name in ink 600, the others not.
+      assert.deepEqual(await lines(p), [{ row: 'title', name: 'Title', value: TITLE, absent: false, chosen: true }, { row: 'fcp', name: 'Final Cut projects', value: `${COUNTS.chosen} of ${COUNTS.fcp} in the film`, absent: false, chosen: false }, { row: 'clips', name: 'Clips', value: `${COUNTS.clips}, ${COUNTS.songs} sounds`, absent: false, chosen: false }]);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-name')].map((e) => { const cs = getComputedStyle(e); return cs.color + ' ' + cs.fontWeight; });"), ['rgb(17, 18, 18) 600', ...Array(2).fill('rgb(69, 71, 71) 400')], `${size}: the chosen row's name in ink 600`);
       assert.deepEqual(await right(p), { row: 'title', name: 'Title', value: TITLE, absent: false, said: null, refused: false, sentence: null, facts: [['Created', dayOf(day(10))], ['Last worked', dayOf(day(18))]], choices: [], field: null });
       assert.deepEqual(await commands(p), REST);
       const lined = await p.ev(`const mid = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return b.top + b.height / 2; }; return [mid(document.querySelector('.st-row.chosen .st-name')), mid(document.querySelector('.st-d-name'))];`);
@@ -163,16 +163,10 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       const factsAt = () => p.ev("return document.querySelector('.st-facts').getBoundingClientRect().top;");
       const factsRest = await factsAt();
       const rest = await look(p, '01-rest');
-      assert.deepEqual(rest.cut.map((c) => [c.cls, c.row]), [['st-value', 'premise']], `${size}: the premise of ${COUNTS.premise} characters is the one text cut`);
+      assert.deepEqual(rest.cut, [], `${size}: no text cut`);
       // Left and Right move the chosen row, in order, and stop at the ends.
       await p.key('left');
       assert.equal(await chosen(p), 'title', `${size}: Left at the first row stays`);
-      await p.key('right');
-      assert.equal(await chosen(p), 'premise');
-      const pr = await right(p);
-      assert.deepEqual([pr.name, pr.value, pr.facts], ['Premise', PREMISE, [['By', 'You'], ['Changed', dayOf(day(15))]]], `${size}: the premise whole on the right, with who wrote it and when`);
-      assert.equal(PREMISE.length, 80);
-      await look(p, '02-film-premise');
       await p.key('right');
       assert.deepEqual([(await right(p)).name, (await right(p)).value, (await right(p)).facts], ['Final Cut projects', `${COUNTS.chosen} of ${COUNTS.fcp} in the film`, []]);
       assert.deepEqual(await commands(p), FIXED, `${size}: nothing to change on the Final Cut projects`);
@@ -184,26 +178,27 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.equal(await chosen(p), 'clips', `${size}: Right at the last row stays`);
       assert.deepEqual([(await right(p)).value, (await right(p)).facts, await commands(p)], [`${COUNTS.clips}, ${COUNTS.songs} sounds`, [], FIXED]);
 
-      // The title, typed on the right: Return opens the field, Return saves, one op.
+      // The title, typed in its row: Return opens the field, Return saves, one op.
       await toRow(p, 'title');
       await p.key('enter');
       assert.deepEqual(await commands(p), ['Return Save', 'Esc Back']);
       assert.equal((await right(p)).field, TITLE, `${size}: the field holds the title`);
       assert.equal(await p.ev("return document.activeElement === document.querySelector('.st-field');"), true, `${size}: and has the keys`);
-      assert.equal(await factsAt(), factsRest, `${size}: the field takes the value's place and moves nothing under it`);
+      assert.equal(await factsAt(), factsRest, `${size}: what is on the right stays where it is`);
+      assert.ok(await p.ev("return !!document.querySelector('.st-row.chosen > .st-field') && !document.querySelector('.st-detail .st-field');"), `${size}: the field stands in the row, in the value's place`);
       await p.ev("document.querySelector('.st-field').select();");
       await p.type('A made-up summer');
       await look(p, '04-film-title-typing');
       assert.deepEqual(d.acts, [], `${size}: nothing sent while typing`);
       await p.key('enter');
-      await p.wait("return document.querySelector('.st-top .frame-title').textContent === 'A made-up summer' && !document.querySelector('.st-field')");
+      await p.wait("return document.querySelector('.pg-top .frame-title').textContent === 'A made-up summer' && !document.querySelector('.st-field')");
       assert.deepEqual(d.acts, [{ op: 'project_title', project: 'film', title: 'A made-up summer' }], `${size}: one op`);
       assert.equal((await right(p)).value, 'A made-up summer');
       // Esc in the field changes nothing; Return on what was there sends nothing.
       await p.key('enter');
       await p.type(' more');
       await p.key('esc');
-      assert.equal(await p.ev("return !!document.querySelector('.settings') && !document.querySelector('.st-field');"), true, `${size}: Esc in the field goes back, the view stays`);
+      assert.equal(await p.ev("return !!document.querySelector('.settings-page') && !document.querySelector('.st-field');"), true, `${size}: Esc in the field goes back, the view stays`);
       await p.key('enter');
       await p.key('enter');
       assert.equal(d.acts.length, 1, `${size}: Esc and an unchanged value send nothing`);
@@ -218,16 +213,6 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual([refusedTitle.value, refusedTitle.said, refusedTitle.refused], ['A made-up summer', 'Not changed. Title is a short single-line name for the film, up to 200 characters.', true], `${size}: the title stays and the reason is said`);
       assert.equal(m.title, 'A made-up summer');
       await look(p, '05-film-title-refused');
-      // The premise, the same way.
-      await p.key('right');
-      await p.key('enter');
-      assert.equal((await right(p)).field, PREMISE);
-      await p.ev("document.querySelector('.st-field').select();");
-      await p.type('Two friends miss the same ferry all week.');
-      await p.key('enter');
-      await p.wait("return document.querySelector('.st-row[data-row=premise] .st-value').textContent === 'Two friends miss the same ferry all week.'");
-      assert.deepEqual(d.acts[2], { op: 'project_premise', project: 'film', premise: 'Two friends miss the same ferry all week.' });
-      assert.equal(d.acts.length, 3);
       assert.deepEqual(p.errors, [], `${size}: no console error`);
       await p.close();
 
@@ -236,7 +221,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
       await toPart(p, 'folders');
-      assert.deepEqual([await groups(p), await parts(p)], [HEADS('footage'), [['folders', 'Folders', '4', true], ['analysed', 'Analysed', null, false], ['versions', 'Folders followed for versions', 'Gone', false], ['claude-code', 'Claude Code folders', '12', false]]]);
+      assert.deepEqual([await groups(p), await parts(p)], [HEADS('footage'), [['folders', 'Footage folders', '4', true], ['versions', 'Folders followed for versions', 'Gone', false], ['claude-code', 'Claude Code folders', '12', false]]]);
       const folderRows = m.folders.map((x) => [`folder:${x.id}`, x.name, `${x.count} clips`]);
       assert.deepEqual(plainLines(await lines(p)), shown(folderRows, ['folder-add', 'Add footage', '']), `${size}: the folders alone`);
       assert.deepEqual(await right(p), { row: 'folder:f1', name: 'Phone', value: '600 clips', absent: false, said: null, refused: false, sentence: null, facts: [['Path', m.folders[0].path]], choices: [], field: null });
@@ -301,6 +286,12 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.key(2);
       await p.wait("return document.querySelector('.st-row[data-row=\"vision.faces\"] .st-value').textContent === 'Off'");
       assert.deepEqual(d.acts, [{ op: 'setting', project: 'film', name: 'vision.faces', value: false }]);
+      // Its switch does the same with one press, and back, and stands the way the setting is.
+      const sign = '.st-row[data-row="vision.faces"] > .switch-sign';
+      const turned = async (on) => { await p.ev(`document.querySelector('${sign}').click()`); await p.wait(`return document.querySelector('${sign}').classList.contains('on') === ${on}`); };
+      await turned(true);
+      await turned(false);
+      assert.deepEqual(d.acts.splice(1).map((a) => [a.name, a.value]), [['vision.faces', true], ['vision.faces', false]], `${size}: each press sends the change once`);
       // With Find faces off, R on Faces says so and queues nothing.
       await toPart(p, 'analysed');
       await toRow(p, 'layer:faces');
@@ -321,6 +312,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await look(p, '11-permissions');
       await p.key('enter');
       assert.deepEqual((await right(p)).choices, ['1 On', '2 Off *'], `${size}: the choices, numbered, the one it is on marked`);
+      assert.ok(await p.ev("return !!document.querySelector('.st-row.chosen > .st-choices') && !document.querySelector('.st-detail .st-choices');"), `${size}: On and Off stand in the row`);
       assert.equal((await right(p)).value, null, `${size}: they stand where the value stood`);
       assert.deepEqual(await p.ev("const k = getComputedStyle(document.querySelector('.st-choice.on .frame-key')); const o = getComputedStyle(document.querySelector('.st-choice:not(.on) .frame-key')); return [k.backgroundColor, k.color, o.backgroundColor, o.color];"), ['rgb(17, 18, 18)', 'rgb(246, 246, 246)', 'rgb(237, 237, 237)', 'rgb(17, 18, 18)'], `${size}: the current one's cap in ink`);
       assert.deepEqual(await commands(p), ['1 2 Pick', 'Esc Back']);
@@ -329,7 +321,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       for (const k of ['down', 'right', 'up', 'left', 'enter', 3, 'r']) await p.key(k, { settle: 30 });
       assert.deepEqual([await openPart(p), await chosen(p), (await right(p)).choices.length], ['permissions', 'share.speech', 2], `${size}: only the numbers and Esc do anything`);
       await p.key('esc');
-      assert.deepEqual([(await right(p)).choices, (await right(p)).value, await p.ev("return !!document.querySelector('.settings');")], [[], 'Off', true], `${size}: Esc goes back, the view stays`);
+      assert.deepEqual([(await right(p)).choices, (await right(p)).value, await p.ev("return !!document.querySelector('.settings-page');")], [[], 'Off', true], `${size}: Esc goes back, the view stays`);
       // The number it is on already sends nothing.
       await p.key('enter');
       await p.key(2);
@@ -348,22 +340,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.equal(await openPart(p), 'runs');
       assert.deepEqual(await rowsOf(p), RUNS);
       await look(p, '14-runs');
-      // Fireworks while what is said is shared: refused, the daemon's reason in the screen's words
-      // where the value stands, and nothing changes.
-      await p.key('enter');
-      assert.deepEqual((await right(p)).choices, ['1 Anthropic *', '2 Fireworks, Nexus Auto']);
-      await look(p, '15-runs-route-choices');
-      await p.key(2);
-      await p.wait("return document.querySelector('.st-d-said')");
-      wanted.push('409 /api/owner/begin');
-      const route = await right(p);
-      // The daemon says: share.speech is on for film, and its transcript lines and private records
-      // never go to Fireworks. Turn share.speech off, or keep run.route "anthropic".
-      assert.deepEqual([route.value, route.refused, route.said], ['Anthropic', true, 'Not changed. "Read what is said in the footage" is on for this film, and its transcript lines and private records never go to Fireworks. Turn "Read what is said in the footage" off, or keep "Own agent\'s provider" at Anthropic.'], `${size}: refused in the screen's words`);
-      assert.equal(m.settings['run.route'], undefined, `${size}: nothing changed`);
-      assert.deepEqual(d.acts[1], { op: 'setting', project: 'film', name: 'run.route', value: 'fireworks' });
-      await look(p, '16-runs-refused');
-      // A number, typed: the field on the right, 24 high; 12 is refused by the daemon's rule; 6 is saved.
+      // A number, typed: the field in its row, 24 high; 12 is refused by the daemon's rule; 6 is saved.
       await toRow(p, 'run.versions_max');
       await p.key('enter');
       assert.equal((await right(p)).field, '4');
@@ -372,11 +349,11 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.ev("document.querySelector('.st-field').select();");
       await p.type('12');
       await look(p, '17-runs-number-typing');
-      assert.equal(d.acts.length, 2, `${size}: nothing sent while typing`);
+      assert.equal(d.acts.length, 1, `${size}: nothing sent while typing`);
       await p.key('enter');
       await p.wait("return document.querySelector('.st-d-said')");
       wanted.push('422 /api/owner/begin');
-      assert.deepEqual(d.acts[2], { op: 'setting', project: 'film', name: 'run.versions_max', value: 12 });
+      assert.deepEqual(d.acts[1], { op: 'setting', project: 'film', name: 'run.versions_max', value: 12 });
       assert.deepEqual([(await right(p)).value, (await right(p)).said], ['4', 'Not changed. "Most versions a run makes" is a whole number from 1 to 10.'], `${size}: the number stays and the reason is said`);
       await look(p, '18-runs-number-refused');
       await p.key('enter');
@@ -384,7 +361,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.type('6');
       await p.key('enter');
       await p.wait("return document.querySelector('.st-row[data-row=\"run.versions_max\"] .st-value').textContent === '6'");
-      assert.deepEqual(d.acts[3], { op: 'setting', project: 'film', name: 'run.versions_max', value: 6 });
+      assert.deepEqual(d.acts[2], { op: 'setting', project: 'film', name: 'run.versions_max', value: 6 });
       assert.equal((await right(p)).said, null, `${size}: the reason is gone once it is changed`);
       // Nine waits, one a number key.
       await p.key('right');
@@ -394,43 +371,44 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await look(p, '19-runs-nine-choices');
       await p.key(2);
       await p.wait("return document.querySelector('.st-row[data-row=\"run.start_after_s\"] .st-value').textContent === 'After 30 s'");
-      assert.deepEqual(d.acts[4], { op: 'setting', project: 'film', name: 'run.start_after_s', value: 30 });
+      assert.deepEqual(d.acts[3], { op: 'setting', project: 'film', name: 'run.start_after_s', value: 30 });
       // A two-way choice and a switch.
       await toRow(p, 'run.provider');
       await p.key('enter');
       assert.deepEqual((await right(p)).choices, ['1 Anthropic only', '2 Any provider *']);
       await p.key(1);
       await p.wait("return document.querySelector('.st-row[data-row=\"run.provider\"] .st-value').textContent === 'Anthropic only'");
-      assert.deepEqual(d.acts[5], { op: 'setting', project: 'film', name: 'run.provider', value: 'anthropic' });
+      assert.deepEqual(d.acts[4], { op: 'setting', project: 'film', name: 'run.provider', value: 'anthropic' });
       await toRow(p, 'run.critic');
       await p.key('enter');
       await p.key(1);
       await p.wait("return document.querySelector('.st-row[data-row=\"run.critic\"] .st-value').textContent === 'On'");
-      assert.deepEqual(d.acts[6], { op: 'setting', project: 'film', name: 'run.critic', value: true });
-      assert.equal(d.acts.length, 7);
+      assert.deepEqual(d.acts[5], { op: 'setting', project: 'film', name: 'run.critic', value: true });
+      assert.equal(d.acts.length, 6);
       await look(p, '20-runs-changed');
 
       // The command row: each button does what it says.
-      await p.ev("document.querySelector('.settings .frame-command[data-command=groups]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=groups]').click();");
       await pause(80);
       assert.equal(await openPart(p), 'folders', `${size}: GROUPS goes to the next part`);
       await toPart(p, 'runs');
-      await toRow(p, 'run.route');
-      await p.ev("document.querySelector('.settings .frame-command[data-command=rows]').click();");
+      await toRow(p, 'run.provider');
+      await p.ev("document.querySelector('.page .frame-command[data-command=rows]').click();");
       await pause(80);
-      assert.equal(await chosen(p), 'run.provider', `${size}: SETTINGS goes to the next row`);
-      await p.ev("document.querySelector('.settings .frame-command[data-command=change]').click();");
+      assert.equal(await chosen(p), 'run.cost_max_usd', `${size}: SETTINGS goes to the next row`);
+      await toRow(p, 'run.provider');
+      await p.ev("document.querySelector('.page .frame-command[data-command=change]').click();");
       await pause(80);
       assert.equal((await right(p)).choices.length, 2, `${size}: CHANGE opens the choices`);
-      await p.ev("document.querySelector('.settings .frame-command[data-command=pick]').click();");
-      await p.ev("document.querySelector('.settings .frame-command[data-command=cancel]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=pick]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=cancel]').click();");
       await pause(80);
-      assert.deepEqual([(await right(p)).choices.length, d.acts.length], [0, 7], `${size}: BACK closes them, nothing sent`);
+      assert.deepEqual([(await right(p)).choices.length, d.acts.length], [0, 6], `${size}: BACK closes them, nothing sent`);
       // A choice pressed with the pointer is picked; a row pressed is chosen; a group pressed opens.
       await p.key('enter');
       await p.ev("document.querySelector('.st-choice[data-pick=\"2\"]').click();");
       await p.wait("return document.querySelector('.st-row[data-row=\"run.provider\"] .st-value').textContent === 'Any provider'");
-      assert.deepEqual(d.acts[7], { op: 'setting', project: 'film', name: 'run.provider', value: 'any' });
+      assert.deepEqual(d.acts[6], { op: 'setting', project: 'film', name: 'run.provider', value: 'any' });
       await p.ev("document.querySelector('.st-row[data-row=\"run.keep_awake\"]').click();");
       await pause(80);
       assert.equal(await chosen(p), 'run.keep_awake');
@@ -438,21 +416,21 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.key('enter');
       await p.ev("document.querySelector('.st-field').select();");
       await p.type('5');
-      await p.ev("document.querySelector('.settings .frame-command[data-command=save]').click();");
+      await p.ev("document.querySelector('.page .frame-command[data-command=save]').click();");
       await p.wait("return document.querySelector('.st-row[data-row=\"run.versions_max\"] .st-value').textContent === '5'");
-      assert.deepEqual(d.acts[8], { op: 'setting', project: 'film', name: 'run.versions_max', value: 5 });
-      await p.ev("document.querySelector('.st-groups .grp-strip[data-section=film]').click();");
+      assert.deepEqual(d.acts[7], { op: 'setting', project: 'film', name: 'run.versions_max', value: 5 });
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=film]').click();");
       await pause(80);
       assert.equal(await openPart(p), 'film');
       // Esc: back to the film, nothing left, the second time with no Esc shown.
       await p.key('esc');
-      assert.equal(await p.ev('return !document.querySelector(".settings") && window.__closed === 1 && !window.__settingsOpen();'), true, `${size}: Esc closes`);
+      await p.wait('return !document.querySelector(".settings-page") && window.__closed === 1 && !window.__settingsOpen();');
       await p.ev('window.__open();');
       await ready(p);
-      assert.equal(await p.ev("return [...document.querySelectorAll('.settings .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc FILM shown`);
+      assert.equal(await p.ev("return [...document.querySelectorAll('.page .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc FILM shown`);
       await p.key('esc');
-      assert.equal(await p.ev('return !document.querySelector(".settings") && window.__closed === 2;'), true, `${size}: Escape closes, unshown`);
-      assert.equal(d.acts.length, 9);
+      await p.wait('return !document.querySelector(".settings-page") && window.__closed === 2;');
+      assert.equal(d.acts.length, 8);
       assert.deepEqual(p.errors, [], `${size}: no console error`);
       await p.close();
 
@@ -460,7 +438,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       fresh();
       p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
-      const FOOTAGE_PARTS = [['folders', 'Folders', '4'], ['analysed', 'Analysed', null], ['versions', 'Folders followed for versions', 'Gone'], ['claude-code', 'Claude Code folders', '12']];
+      const FOOTAGE_PARTS = [['folders', 'Footage folders', '4'], ['versions', 'Folders followed for versions', 'Gone'], ['claude-code', 'Claude Code folders', '12']];
       for (const key of ['versions', 'claude-code', 'chats']) {
         await toPart(p, key);
         assert.deepEqual([await groups(p), await parts(p)], key === 'chats' ? [HEADS('chats'), []] : [HEADS('footage'), FOOTAGE_PARTS.map((x) => [...x, x[0] === key])], `${size}: ${key}, the parts set in under the open heading`);
@@ -479,7 +457,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
           }
         }), con[key].map((r) => r[0]), `${size}: ${key}, Right walks its rows in order`);
       }
-      assert.ok(!(await p.ev("return document.querySelector('.settings').innerText;")).includes('claude-code:'), `${size}: no lane ids`);
+      assert.ok(!(await p.ev("return document.querySelector('.settings-page').innerText;")).includes('claude-code:'), `${size}: no lane ids`);
       await toPart(p, 'claude-code');
       const first = (await toRow(p, con['claude-code'][0][0]), await right(p));
       assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']]]);
@@ -502,7 +480,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual(d.acts, [{ op: 'connector', folder: '-Users-someone-dev-ferry-film', on: false }]);
       assert.equal(await chosen(p), 'cc:-Users-someone-dev-ferry-film', `${size}: it stays chosen`);
       assert.equal(m.cc.folders.slice().sort(byName).findIndex((x) => x.name === '-Users-someone-dev-ferry-film') > 1, true);
-      assert.deepEqual((await parts(p))[3], ['claude-code', 'Claude Code folders', '12', true]);
+      assert.deepEqual((await parts(p))[2], ['claude-code', 'Claude Code folders', '12', true]);
       await look(p, '26-connections-unfollowed');
       // Follow another: one connector op with the film.
       await toRow(p, 'cc:-Users-someone-dev-notes');
@@ -517,39 +495,6 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.ok((await p.ev(TEXTS)).cut.some((c) => c.row === `cc:${long}` && c.cls === 'st-name'), `${size}: and cut in its row`);
       await look(p, '27-connections-long-name');
       assert.deepEqual(p.errors, [], `${size}: no console error`);
-      await p.close();
-
-      // ---- Fireworks with both reading switches off ----
-      fresh();
-      p = await open(chrome, d.url, { width: w, height: h });
-      await ready(p);
-      await toPart(p, 'runs');
-      await p.key('enter');
-      await p.key(2);
-      await p.wait("return document.querySelector('.st-row[data-row=\"run.route\"] .st-value').textContent === 'Fireworks, Nexus Auto'");
-      assert.deepEqual(d.acts, [{ op: 'setting', project: 'film', name: 'run.route', value: 'fireworks' }]);
-      assert.deepEqual([(await right(p)).value, (await right(p)).facts], ['Fireworks, Nexus Auto', []], `${size}: the route and who picks the model, whole on the right`);
-      const fw = await look(p, '28-runs-fireworks');
-      // The value is never cut; where the line is too short the name gives way, whole on the right.
-      assert.deepEqual(fw.cut.map((c) => [c.cls, c.row]), big ? [] : [['st-name', 'run.route']], `${size}: the route's value is whole in its row`);
-      await p.key('enter');
-      assert.deepEqual((await right(p)).choices, ['1 Anthropic', '2 Fireworks, Nexus Auto *']);
-      await p.key('esc');
-      // With Fireworks on, turning a reading switch on is refused in the screen's words.
-      await p.key('up');
-      await p.key('enter');
-      await p.key(1);
-      await p.wait("return document.querySelector('.st-d-said')");
-      wanted.push('409 /api/owner/begin');
-      assert.equal((await right(p)).said, 'Not changed. "Own agent\'s provider" is Fireworks for this film, and transcript lines and private records never go to Fireworks. Set "Own agent\'s provider" to Anthropic first, or keep "Read what is said in the footage" off.');
-      assert.equal(m.settings['share.speech'], undefined);
-      await look(p, '29-permissions-refused-on-fireworks');
-      await p.key('down');
-      await p.key('enter');
-      await p.key(1);
-      await p.wait("return document.querySelector('.st-row[data-row=\"run.route\"] .st-value').textContent === 'Anthropic'");
-      assert.equal(d.acts.length, 3);
-      assert.deepEqual(p.errors, []);
       await p.close();
     }
 
@@ -572,7 +517,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
           const p = await open(chrome, od.url, { width: w, height: h });
           await ready(p);
           await toPart(p, 'other');
-          assert.deepEqual([(await groups(p))[6], await parts(p)], [['other', 'Other', null, true], []]);
+          assert.deepEqual([(await groups(p))[7], await parts(p)], [['other', 'Other', null, true], []]);
           if (variant === SMALL) {
             assert.deepEqual(plainLines(await lines(p)), [{ row: 'other:made.cloud', name: 'Made cloud', value: 'Off' }, { row: 'other:made.mode', name: 'Made mode', value: 'near' }], `${size}: two, in plain words`);
             await p.key('right');
@@ -596,17 +541,17 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       } finally { await od.close(); }
     }
 
-    // A premise of 300 characters: one line in its row, whole on the right, nothing over anything.
+    // A title longer than its row: one line in its row, whole on the right, nothing over anything.
     {
-      const o = madeSettings({ premise: LONG_PREMISE });
+      const o = madeSettings({ title: LONG_TITLE });
       const od = await serveSettings(o);
       try {
         for (const [w, h] of SIZES) {
           const p = await open(chrome, od.url, { width: w, height: h });
           await ready(p);
-          await wholeOnTheRight(p, 'premise', LONG_PREMISE, `${w} by ${h}`);
-          assert.equal(await p.ev("return document.querySelector('.st-row[data-row=premise]').getBoundingClientRect().height;"), 24, 'the premise on one line in its row');
-          await look(p, '32-film-long-premise');
+          await wholeOnTheRight(p, 'title', LONG_TITLE, `${w} by ${h}`);
+          assert.equal(await p.ev("return document.querySelector('.st-row[data-row=title]').getBoundingClientRect().height;"), 24, 'the title on one line in its row');
+          await look(p, '32-film-long-title');
           assert.deepEqual(p.errors, []);
           await p.close();
         }
@@ -619,40 +564,39 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       for (const [w, h] of SIZES) {
         const size = `${w} by ${h} empty`;
         const p = await open(chrome, e.url, { width: w, height: h });
-        await p.wait("return document.querySelector('.st-row[data-row=fcp] .st-value')?.textContent === 'None found' && document.querySelector('.st-row[data-row=premise] .st-value')?.textContent === 'None yet'");
+        await p.wait("return document.querySelector('.st-row[data-row=fcp] .st-value')?.textContent === 'None found'");
         await pause(300);
-        assert.deepEqual(await groups(p), [['film', 'Film', null, true], ['permissions', 'Permissions', null, false], ['runs', 'Runs', null, false], ['footage', 'Footage', null, false], ['chats', 'Chats', null, false], ['this-mac', 'This Mac', null, false]]);
-        assert.deepEqual((await lines(p)).map((l) => [l.value, l.absent]), [[TITLE, false], ['None yet', true], ['None found', true], ['900', false]]);
-        assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-value.absent')].map((x) => getComputedStyle(x).color);"), ['rgb(106, 107, 107)', 'rgb(106, 107, 107)'], `${size}: what is not there is pale`);
+        assert.deepEqual(await groups(p), [['film', 'General', null, true], ['permissions', 'Permissions', null, false], ['runs', 'Runs', null, false], ['footage', 'Folders', null, false], ['analysed', 'Analysed', null, false], ['chats', 'Chats', null, false], ['this-mac', 'This Mac', null, false], ['work', 'Film rules', null, false]]);
+        assert.deepEqual((await lines(p)).map((l) => [l.value, l.absent]), [[TITLE, false], ['None found', true], ['900', false]]);
+        assert.deepEqual(await p.ev("return [...document.querySelectorAll('.st-value.absent')].map((x) => getComputedStyle(x).color);"), ['rgb(106, 107, 107)'], `${size}: what is not there is pale`);
         await p.key('right');
-        assert.deepEqual([(await right(p)).value, (await right(p)).absent, (await right(p)).facts], ['None yet', true, []]);
+        assert.deepEqual([(await right(p)).value, (await right(p)).absent, (await right(p)).facts], ['None found', true, []]);
         await look(p, '33-empty-film');
         await toPart(p, 'folders');
-        assert.deepEqual(await parts(p), [['folders', 'Folders', '0', true], ['analysed', 'Analysed', null, false], ['versions', 'Folders followed for versions', '0', false], ['claude-code', 'Claude Code folders', '0', false]]);
+        assert.deepEqual(await parts(p), [['folders', 'Footage folders', '0', true], ['versions', 'Folders followed for versions', '0', false], ['claude-code', 'Claude Code folders', '0', false]]);
         assert.deepEqual(await lines(p), [{ row: 'folder-add', name: 'Add footage', value: '', absent: false, chosen: true }], `${size}: no folder: the row that adds one, chosen`);
         await look(p, '34-empty-footage');
         // A part with nothing in it and nothing to add is pale, the keys pass over it, and pressed it says so.
-        const pale = "return [...document.querySelectorAll('.st-groups .grp-row.pale')].map((e) => [e.dataset.row, getComputedStyle(e.querySelector('.grp-text')).color]);";
-        assert.deepEqual(await p.ev(pale), [['analysed', 'rgb(106, 107, 107)'], ['claude-code', 'rgb(106, 107, 107)']]);
+        const pale = "return [...document.querySelectorAll('.pg-groups .grp-row.pale')].map((e) => [e.dataset.row, getComputedStyle(e.querySelector('.grp-text')).color]);";
+        assert.deepEqual(await p.ev(pale), [['claude-code', 'rgb(106, 107, 107)']]);
         await p.key('down');
-        assert.equal(await openPart(p), 'versions', `${size}: past Analysed`);
-        await p.ev("document.querySelector('.st-groups .grp-strip[data-section=footage]').click();");
-        await p.ev("document.querySelector('.st-groups .grp-row[data-row=analysed]').click();");
-        await pause(80);
-        assert.deepEqual([await lines(p), (await right(p)).name, await commands(p)], [[{ none: 'Nothing analysed yet' }], null, ['↑ ↓ Groups']]);
-        await look(p, '34b-empty-analysed');
-        // No folder and no chat: the rows are the one that adds a folder and the one that connects a chat.
-        await p.key('down');
+        assert.equal(await openPart(p), 'versions', `${size}: from the folders of footage`);
         assert.deepEqual(await lines(p), [{ row: 'wf-add', name: 'Add a folder', value: '', absent: false, chosen: true }]);
         assert.deepEqual(await right(p), { row: 'wf-add', name: 'Add a folder', value: null, absent: false, said: null, refused: false, sentence: null, facts: [], choices: [], field: null });
         assert.deepEqual(await commands(p), ADD, `${size}: and Return adds one`);
-        await p.ev("document.querySelector('.st-groups .grp-row[data-row=claude-code]').click();");
-        await pause(80);
-        assert.deepEqual(await lines(p), [{ none: 'No Claude Code folders on this Mac' }]);
+        // No folder and no chat: the rows are the one that adds a folder and the one that connects a chat.
         await p.key('down');
-        assert.deepEqual([await openPart(p), await lines(p)], ['chats', [{ row: 'chat-add', name: 'Connect a chat', value: '', absent: false, chosen: true }]]);
+        assert.deepEqual([await openPart(p), await lines(p)], ['chats', [{ row: 'chat-add', name: 'Connect a chat', value: '', absent: false, chosen: true }]], `${size}: past both that have nothing`);
         await look(p, '35-empty-chats');
         for (const k of ['left', 'right', 'r']) await p.key(k, { settle: 30 });
+        await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=analysed]').click();");
+        await pause(80);
+        assert.deepEqual([await lines(p), (await right(p)).name, await commands(p)], [[{ none: 'Nothing analysed yet' }], null, ['↑ ↓ Groups']]);
+        await look(p, '34b-empty-analysed');
+        await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=footage]').click();");
+        await p.ev("document.querySelector('.pg-groups .grp-row[data-row=claude-code]').click();");
+        await pause(80);
+        assert.deepEqual(await lines(p), [{ none: 'No Claude Code folders on this Mac' }]);
         assert.deepEqual(p.errors, [], `${size}: no console error`);
         await p.close();
       }
@@ -661,7 +605,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
     } finally { await e.close(); }
 
     // Every read asked for the film; the only answers of 400 or more were the refusals asked for.
-    assert.ok(d.reads.filter((r) => !r.startsWith('/api/board/claude') && !r.startsWith('/api/board/this-mac') && !r.startsWith('/api/board/lanes') && !r.startsWith('/api/board/agents') && !r.startsWith('/api/board/activity')).every((r) => r.includes('project=film')), 'every read with its project');
+    assert.ok(d.reads.filter((r) => !r.startsWith('/api/board/claude') && !r.startsWith('/api/board/this-mac') && !r.startsWith('/api/board/space') && !r.startsWith('/api/board/lanes') && !r.startsWith('/api/board/agents') && !r.startsWith('/api/board/activity')).every((r) => r.includes('project=film')), 'every read with its project');
     assert.deepEqual(d.refused, wanted, 'only the refusals asked for');
     assert.deepEqual(chrome.outside, [], 'nothing sent outside this Mac');
     // The longest column of same-looking lines and the rows cut, state by state, printed at the end.
@@ -791,7 +735,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await p.key('enter');
         assert.deepEqual(await switches(p), [[CHATS, '1 On *, 2 Off', null], [TYPED[0], '3 On *, 4 Off', TYPED[1]], [VERSIONS[0], '5 On *, 6 Off', VERSIONS[1]]], `${size}: three switches, numbered on from one to the next`);
         const hand = await right(p);
-        assert.deepEqual([hand.value, hand.sentence, hand.facts, hand.choices.length], [null, null, FACTS, 6], `${size}: they stand where the value stood, over the facts`);
+        assert.deepEqual([hand.value, hand.sentence, hand.facts, hand.choices.length], ['Followed', null, FACTS, 6], `${size}: they stand over the facts, and its row says what it is`);
         assert.deepEqual(await commands(p), PICK(6));
         assert.deepEqual(await p.ev("const d = document.querySelector('.st-detail'); return [d.querySelectorAll('dl').length, d.querySelectorAll('.st-switches .st-choices').length, [...d.querySelectorAll('.st-switches dt')].map((e) => getComputedStyle(e).color + ' ' + getComputedStyle(e).fontWeight).filter((x, i, a) => a.indexOf(x) === i)];"), [1, 3, ['rgb(106, 107, 107) 400']], `${size}: one list of label and value rows, the names as the facts' labels`);
         await placed(p, size);
@@ -924,7 +868,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await value(p, `wf:${WORK.gone}`, 'Off');
         assert.deepEqual(d.acts[10], { op: 'work_folder', project: 'film', folder: WORK.gone, on: false });
         assert.deepEqual([(await right(p)).sentence, (await right(p)).facts], [null, [['Path', WORK.gone]]]);
-        assert.deepEqual([(await groups(p))[3], (await parts(p))[2]], [['footage', 'Footage', null, true], ['versions', 'Folders followed for versions', '2', true]]);
+        assert.deepEqual([(await groups(p))[3], (await parts(p))[1]], [['footage', 'Folders', null, true], ['versions', 'Folders followed for versions', '2', true]]);
         // On again: refused, since the folder is gone. The daemon's own words where the value stands; nothing changes.
         await p.key('enter');
         await p.key(1);
@@ -975,7 +919,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         assert.deepEqual(d.acts[14], { op: 'work_folder', project: 'film', folder: WORK.fresh, on: true });
         assert.deepEqual((await lines(p)).map((l) => [l.row, l.value, l.chosen]),
           [[`wf:${WORK.cuts}`, 'On', false], [`wf:${WORK.fresh}`, 'On', false], [`wf:${WORK.gone}`, 'Off', false], ['wf-add', '', true]], `${size}: those on first, then the one that is off, then the row that adds`);
-        assert.deepEqual([(await right(p)).said, (await groups(p))[3], (await parts(p))[2][2]], [null, ['footage', 'Footage', null, true], '3']);
+        assert.deepEqual([(await right(p)).said, (await groups(p))[3], (await parts(p))[1][2]], [null, ['footage', 'Folders', null, true], '3']);
         await look(p, 'switches-15-folder-added');
         await p.key('enter');
         assert.equal((await right(p)).field, '', `${size}: the field is empty again`);
@@ -989,7 +933,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toPart(p, 'claude-code');
         await toRow(p, `cc:${HARBOUR}`);
         await fact(p, 'Versions', 'None yet');
-        assert.deepEqual([(await groups(p))[3], (await parts(p))[2][2]], [['footage', 'Footage', null, true], '3'], `${size}: no row of its own`);
+        assert.deepEqual([(await groups(p))[3], (await parts(p))[1][2]], [['footage', 'Folders', null, true], '3'], `${size}: no row of its own`);
         assert.deepEqual([(await right(p)).name, (await right(p)).value, (await right(p)).facts], ['Volumes-Made-Up-Work-harbour-cut', 'Versions only', [['Sessions', '31'], ['Versions', 'None yet']]]);
         await p.key('enter');
         assert.deepEqual(await switches(p), [[CHATS, '1 On, 2 Off *', null], [VERSIONS[0], '3 On *, 4 Off', VERSIONS[1]]]);
@@ -1009,7 +953,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         const p = await open(chrome, d.url, { width: 1380, height: 800 });
         await ready(p);
         await toPart(p, 'versions');
-        assert.deepEqual([await lines(p), (await groups(p))[3], (await parts(p))[2]], [[{ none: 'Could not be read' }], ['footage', 'Footage', null, true], ['versions', 'Folders followed for versions', null, true]], 'and neither it nor its group has a count');
+        assert.deepEqual([await lines(p), (await groups(p))[3], (await parts(p))[1]], [[{ none: 'Could not be read' }], ['footage', 'Folders', null, true], ['versions', 'Folders followed for versions', null, true]], 'and neither it nor its group has a count');
         await toPart(p, 'claude-code');
         assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`]]);
         await p.key('enter');
@@ -1107,7 +1051,7 @@ test('Settings: a folder of footage added by its path, and how far it is', { ski
         assert.deepEqual(d.acts.at(-1), { op: 'ingest', project: 'film', folder: FOOTAGE.day }, `${size}: the path alone`);
         assert.equal(d.acts.length, 6);
         assert.deepEqual(await under(p), [[NEW, 'Waiting to start'], ...FOUR, ['folder-add', '']], `${size}: first, and the row that adds one is still last`);
-        assert.deepEqual([await chosen(p), (await right(p)).said, (await groups(p))[3], (await parts(p))[0]], ['folder-add', null, ['footage', 'Footage', 'Fault', true], ['folders', 'Folders', '5', true]]);
+        assert.deepEqual([await chosen(p), (await right(p)).said, (await groups(p))[3], (await parts(p))[0]], ['folder-add', null, ['footage', 'Folders', 'Fault', true], ['folders', 'Footage folders', '5', true]]);
         await seen(p, '07-added');
         await p.key('enter');
         assert.equal((await right(p)).field, '', `${size}: the field is empty again`);
@@ -1338,7 +1282,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
         await toPart(p, 'analysed');
         assert.deepEqual((await p.ev(LAYERS)).map((x) => x[0]), rest.map((x) => x[0]), `${size}: every layer stands, each in its place`);
         assert.deepEqual([await layer('speech'), await layer('sound'), await layer('motion')], [['speech', '96 files failed', false], ['sound', '96 files failed', false], rest.find((x) => x[0] === 'motion')], `${size}: how many failed; the fault stands in the list on the left, with the folder`);
-        assert.deepEqual(await faults(p), [['footage', 'Fault'], ['folders', 'Failed'], ['versions', 'Gone']]);
+        assert.deepEqual(await faults(p), [['footage', 'Fault']]);
         await toRow(p, 'layer:speech');
         r = await seen('12-a-layer-where-every-clip-failed');
         assert.deepEqual([r.name, r.value, r.facts], ['Speech', '96 files failed', [['Reason', 'ffmpeg is missing'], ['Fix', 'brew install ffmpeg']]]);
@@ -1351,7 +1295,7 @@ test('Settings: a folder of footage where something failed says why, what fixes 
         await now(scanned(96, { done: 300, queued: 400 }, { steps: none }), { tools: { ffmpeg: 'missing' } });
         await toPart(p, 'analysed');
         assert.deepEqual((await p.ev("return [...document.querySelectorAll('.st-row .fault')].map((e) => e.closest('.st-row').dataset.row);")), ['layer:speech']);
-        assert.deepEqual(await faults(p), [['footage', 'Fault'], ['analysed', 'Failed'], ['versions', 'Gone']]);
+        assert.deepEqual(await faults(p), [['footage', 'Fault'], ['analysed', 'Fault']]);
         // The tool is there now: no fault, and what to do.
         await now(scanned(96, { done: 700 }, { steps: none }));
         await toPart(p, 'analysed');

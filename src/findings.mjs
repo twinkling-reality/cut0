@@ -22,14 +22,22 @@ const sorted = new WeakMap();
 
 export function findingsOf(c, q) {
   if (!sorted.has(c)) sorted.set(c, checksIn(c));
-  const { by, ran } = sorted.get(c);
+  const { by, ran, measuredBy, measuredRan } = sorted.get(c);
   const check = q.get('check');
-  if (check === null) {
+  const measuredKind = q.get('measured');
+  if (check === null && measuredKind === null) {
     return {
-      project: c.project, checks: ran.map((k) => [k, by.get(k)?.length ?? 0]), ...(c.beat_sync ? { beat_sync: { total: c.beat_sync.total, aligned: c.beat_sync.aligned } } : {}),
+      project: c.project,
+      checks: ran.map((k) => [k, by.get(k)?.length ?? 0]),
+      measured_notes: measuredRan.map((k) => [k, measuredBy.get(k)?.length ?? 0]),
+      suggestions: c.suggestions ?? [],
+      exempted_count: c.exempted?.length ?? 0,
+      ...(c.exempted?.length ? { exempted: c.exempted } : {}),
+      ...(c.standing_rules?.length ? { standing_rules: c.standing_rules } : {}),
+      ...(c.beat_sync ? { beat_sync: { total: c.beat_sync.total, aligned: c.beat_sync.aligned } } : {}),
       fine: c.fine?.length ?? 0,
       // Whether the checks measured any cut or found anything at all.
-      any: !!(c.findings?.length || c.beat_sync?.total || c.gaps?.length || c.flash_frames?.length || c.counts?.total_issues),
+      any: !!(c.findings?.length || c.measurements?.length || c.exempted?.length || c.beat_sync?.total || c.gaps?.length || c.flash_frames?.length || c.counts?.total_issues),
     };
   }
   const whole = (name, none, most) => {
@@ -40,7 +48,13 @@ export function findingsOf(c, q) {
   };
   const offset = whole('offset', 0, 1e6);
   const limit = whole('limit', PAGE, PAGE);
-  const list = check === 'fine' ? c.fine ?? [] : by.get(check) ?? [];
+  const list = measuredKind !== null
+    ? (measuredBy.get(measuredKind) ?? [])
+    : check === 'fine'
+      ? (c.fine ?? [])
+      : check === 'exempted'
+        ? (c.exempted ?? []).map((ex) => ({ ...(ex.item ?? {}), kind: ex.kind, check: ex.kind, measure: ex.measure, rule: ex.rule, intent: ex.intent }))
+        : (by.get(check) ?? []);
   const parts = [];
   const places = [];
   if (!offset) {
@@ -52,7 +66,7 @@ export function findingsOf(c, q) {
       places.push([placeOf(x), p ? at.get(key) : -1]);
     }
   }
-  return { project: c.project, check, total: list.length, ...(offset ? {} : { parts, places }), findings: list.slice(offset, offset + limit) };
+  return { project: c.project, ...(measuredKind !== null ? { measured: measuredKind } : { check }), total: list.length, ...(offset ? {} : { parts, places }), findings: list.slice(offset, offset + limit) };
 }
 
 // read(q): the whole read, as the checks keep it.

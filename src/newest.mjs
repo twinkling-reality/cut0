@@ -30,7 +30,7 @@ export function newestRuns(db) {
 // or they change nothing in it. After an event of any other kind all of it is read in full again. So a new
 // kind is safe without a word here and only slow, and is added once it is known to be harmless or is read.
 // Left out with intent: chain and log_format, after which the log may mean something else.
-const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold passkey check asset_tag project_title project_premise precedent practice
+const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold passkey check asset_tag project_title project_premise story_plan story_way happening precedent practice
   concept_link branch version_state version_hold connector identity outlet placement lift override arc series reference fact setup payoff run_decision
   allow role_merge scene thread prior_route scene_work listen_decision connect disconnect batch range_fact range_fact_check note_status agent_ask
   person_name person_link place_name asset_label project folder claim post checkpoint export token revoke decision concept step action guide lift_proposal conflict
@@ -39,7 +39,7 @@ const KNOWN = new Set(`reveal answer comment verdict owner_words setting hold pa
 
 // Something made of all the events of a project, kept from one read to the next and brought up to date by the
 // events since, so one new measurement costs what it says and not what was ever measured.
-//   make(store, project)               gives it in full
+//   make(store, project, anew)         gives it in full, and with anew by nothing it remembers itself
 //   next(store, project, value, since) gives it with the events after `since`, or nothing where that takes
 //                                      making it in full again
 //   also(store, project)               what it depends on that is not in the log: another answer makes it anew
@@ -53,7 +53,7 @@ export function kept(name, make, next, { also = () => '', say = (v) => v } = {})
     if (!of) {
       all.set(db, (of = {
         head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'), hashAt: db.prepare('SELECT hash FROM events WHERE id = ?'),
-        kinds: db.prepare('SELECT DISTINCT kind FROM events WHERE id > ?'), films: new Map(),
+        kinds: db.prepare('SELECT DISTINCT kind FROM events NOT INDEXED WHERE id > ?'), films: new Map(),
         // What is still written of a clip that is out (clips-out.mjs) is in no full read.
         late: db.prepare('SELECT 1 FROM main.clips_out o JOIN events e ON e.project = o.project AND e.about_asset = o.asset WHERE o.project = ? AND e.id > ? LIMIT 1'),
       }));
@@ -96,6 +96,9 @@ export function forgetAll(db) {
   for (const empty of answers) empty();
 }
 
+// How many films something is kept of.
+export const filmsKept = (db) => new Set(things.flatMap((t) => [...t.films(db).keys()])).size;
+
 // Each thing kept of the films of this store, held beside a full read. What is not the same is emptied, with
 // the answers made from it, and told: [{ what, project }]. One thing of one film at a time: between two of them others are answered.
 export async function compareKept(store, { between = () => new Promise((r) => { setImmediate(r); }) } = {}) {
@@ -103,7 +106,7 @@ export async function compareKept(store, { between = () => new Promise((r) => { 
   let compared = 0;
   for (const t of things) {
     for (const project of [...t.films(store.db).keys()]) {
-      const [now, full] = [t.read(store, project), t.make(store, project)].map((v) => JSON.stringify(t.say(v), plain));
+      const [now, full] = [t.read(store, project), t.make(store, project, true)].map((v) => JSON.stringify(t.say(v), plain));
       compared++;
       if (now !== full) {
         differed.push({ what: t.name, project });

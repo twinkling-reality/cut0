@@ -15,7 +15,6 @@
 //
 // The rule is here once, for the story (story.mjs), the activity views (owner-views.mjs), the live
 // stream (stream.mjs), a run's view (runner.mjs) and what agents read (door-graph.mjs).
-import { RULING_STATUS } from './graph.mjs';
 import { callLine } from './activity-lines.mjs';
 
 export const HIDDEN = 'hidden until you pick';

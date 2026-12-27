@@ -1,0 +1,143 @@
+// What is wrong with a cut the person was sent, in one list, at the same address as that of a version of one part
+// (problems.mjs): what its parts' versions are found to have, at the time it has in the film; what only the whole cut shows
+// (footage that is seen again in another part, a shot they keep or a stretch they said not to touch that is not in it as it
+// was, something they asked for that the cut before had and this one has not); and what they said of the film and nobody answered. Beside it stands what was measured and is no fault.
+// checked says of each source whether it ran, and in which part it did not.
+import { Refusal } from './refusal.mjs';
+import { formatClock } from './clock.mjs';
+import { round6 } from './records.mjs';
+import { copyIndexOf } from './copies.mjs';
+import { keptInFilm } from './kept-in-film.mjs';
+import { notesOfProject } from './notes.mjs';
+import { problemsAt, problemsOf } from './problems.mjs';
+import { findRepeats } from './repeat-finder.mjs';
+import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
+import { shotEndsInFilm } from './continuity/shot-ends.mjs';
+import { stretchLine, stretchesOf } from './stretches.mjs';
+import { unanswered, undoneIn } from './undone.mjs';
+import { asBeforeRead } from './as-before-told.mjs';
+
+const OF_FILM = new Set(['owner note', 'kept shot']);
+const MOST_NOTES = 25;
+const MOST_TWICE = 12;
+// The shape of a cut may first have to be heard: whoever asks what is wrong does not wait longer for it than this.
+const SHAPE_MS = 8000;
+const clock = (s) => formatClock(s, { hours: true, floor: true });
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+const partAt = (parts, s) => parts.find((p) => s >= p.from_s - 1e-6 && s < p.to_s - 1e-6) ?? null;
+
+// The places each moment plays at, a moment once: of pairs that share a place, all their places.
+function together(pairs) {
+  const out = [];
+  for (const { key, occurrences } of pairs) {
+    const of = out.find((x) => x.key === key && x.at.some((o) => occurrences.includes(o)));
+    if (!of) out.push({ key, at: [...occurrences] });
+    else for (const o of occurrences) if (!of.at.includes(o)) of.at.push(o);
+  }
+  for (const x of out) x.at.sort((a, b) => a.film_in_s - b.film_in_s);
+  return out;
+}
+// By its id: a file is never named to an agent (the door holds names of files back).
+const twiceSaid = ({ at }) => `${at[0].asset} is seen ${at.length === 2 ? 'twice' : `${at.length} times`} with the same moment: ${listed(at.map((o) => `in ${o.part} at ${clock(o.film_in_s)}`))}.`;
+
+// What each part said of one source, said once for the film.
+function checkedIn(parts) {
+  const names = [...new Set(parts.flatMap((p) => Object.keys(p.checked)))];
+  return Object.fromEntries(names.map((name) => {
+    const says = parts.map((p) => [p.name, p.checked[name] ?? 'not checked']);
+    if (says.every(([, v]) => v === 'checked')) return [name, 'checked'];
+    if (says.every(([, v]) => v === says[0][1] && v.startsWith('not checked'))) return [name, says[0][1]];
+    return [name, `in part: ${says.filter(([, v]) => v !== 'checked').map(([part, v]) => `${part}, ${v.replace(/^in part: /, '')}`).join('; ')}`];
+  }));
+}
+
+// cut: { name, parent, root, parts: [{ name, from_s, to_s, made }] } (film-cut.mjs playing), made being the versions that
+// play what that part of the cut plays. shape: gives its shape as an agent reads it (film-shape-read.mjs), or null.
+export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null } = {}) {
+  const { name, root } = cut;
+  const seen = (cls) => reader.seen(project, cls ?? 'D');
+  const tl = readSentFilmTimeline(store, project, { name, root });
+  const found = [];
+  const add = ({ at_s = null, part = null, clips = [], id, ...p }) => found.push({
+    blocking: !!p.blocking, source: p.source, check: p.check, ...(at_s === null ? {} : { at_s: Math.round(at_s * 100) / 100 }), ...(part ? { part } : {}), says: p.says, ...(clips.length ? { clips } : {}), ...(id ? { id } : {}),
+  });
+
+  // What is found in a version of a part is so in the cut that plays it, later by where the part starts.
+  const parts = cut.parts.map((p) => {
+    const version = p.made.find((id) => seen(store.getBranch(id)?.class)) ?? null;
+    if (!version) return { ...p, version, checked: { cut: 'cut0 has not read its list as a version yet: only where its shots end was looked at' } };
+    const own = problemsOf(store, project, version, { reader });
+    // Those of the film are told once, for the whole of it: a version is held against the parts the film has now, and
+    // what plays twice in a cut is what its own parts play.
+    for (const x of own.problems.filter((y) => !OF_FILM.has(y.source) && y.check !== 'duplicate_footage')) add({ ...x, part: p.name, at_s: x.at_s === undefined ? null : x.at_s + p.from_s });
+    return { ...p, version, checked: own.checked };
+  });
+  const unknown = new Set(parts.filter((p) => !p.version).map((p) => p.name));
+  if (unknown.size) for (const x of shotEndsInFilm(store, project, tl).found.filter((y) => unknown.has(y.part))) add({ source: 'cut', check: 'shot_ends', at_s: x.film_at_s, part: x.part, says: `${x.line[0].toUpperCase()}${x.line.slice(1)}.` });
+  const checked = checkedIn(parts);
+
+  // The same moment twice, in one part or in two.
+  const { canonicalOf } = copyIndexOf(store, project);
+  const uses = tl.shots.filter((s) => s.kind === 'pic' && s.asset && s.src_out_s > s.src_in_s && reader.shown({ asset: s.asset, in_s: s.src_in_s, out_s: s.src_out_s }))
+    .map((s) => ({ part: s.part, asset: s.asset, key: canonicalOf.get(s.asset) ?? s.asset, row: s.row, source_in_s: round6(s.src_in_s), source_out_s: round6(s.src_out_s), film_in_s: s.film_in_s, film_out_s: s.film_out_s }));
+  const again = findRepeats({ uses, store, project, reader, canonicalOf });
+  for (const x of together(again.findings.filter((f) => f.occurrences))) {
+    add({ blocking: again.findings.some((f) => f.key === x.key && f.blocking), source: 'cut', check: 'duplicate_footage', at_s: x.at[1].film_in_s, part: x.at[1].part, says: twiceSaid(x), clips: [x.at[0].asset] });
+  }
+
+  for (const x of keptInFilm(store, project, tl, { agent: true, root }).lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });
+  for (const x of stretchesOf(store).inFilm(project, { root, name })) {
+    if (x.state === 'whole' || !seen(x.private ? 'P' : 'D')) continue;
+    add({ blocking: true, source: 'not to touch', check: 'stretch_changed', says: stretchLine(x, { shown: (r) => reader.shown(r) }), id: x.id });
+  }
+
+  // Taken back with a word to them of why is no fault: they have read it under their own words.
+  const replies = repliesByNote(store, project);
+  const back = undoneIn(store, project, { root, name, reader });
+  // A cut that is an earlier one again was gone back to: that is told, and holds nothing up.
+  for (const x of unanswered(back.undone, [...replies].flatMap(([note, all]) => all.filter((r) => r.cut === name).map((r) => ({ note, text: r.text }))))) {
+    add({ blocking: !back.back, source: 'owner note', check: 'asked_for_and_undone', at_s: x.at_s, part: x.part, says: x.line, clips: x.clip ? [x.clip.asset] : [], id: x.id });
+  }
+
+  // What they said and nobody answered yet, at its time where it was said of this cut.
+  const open = notesOfProject(store, project, { status: 'open', reader }).notes;
+  for (const n of open.slice(0, MOST_NOTES)) {
+    const on = n.written_on ?? null;
+    const here = on?.cut === name && Number.isFinite(on.t_s) ? on.t_s : null;
+    add({ source: 'owner note', check: 'unanswered_owner_note', at_s: here, part: here === null ? null : partAt(parts, here)?.name ?? null, says: `The owner said${on?.cut && here === null ? ` of ${on.cut}${on.at ? `, at ${on.at}` : ''}` : ''}, and nobody answered yet: "${n.text.length > 160 ? `${n.text.slice(0, 157).trimEnd()}...` : n.text}"`, id: n.id });
+  }
+
+  // What was measured and nobody asked to be otherwise.
+  const measured = [];
+  const all = together(again.measurements.overlaps);
+  if (all.length && !again.rule_count) measured.push(...all.slice(0, MOST_TWICE).map(twiceSaid), ...(all.length > MOST_TWICE ? [`${all.length - MOST_TWICE} more moments are seen twice: cut0://repeats/${project}.`] : []));
+  if (shape) {
+    let timer;
+    const late = new Promise((go) => { timer = setTimeout(() => go(null), SHAPE_MS); });
+    try {
+      const told = await Promise.race([shape(name), late]);
+      checked.shape = told ? 'checked' : `not checked: the film is still being listened to, and it is at cut0://film-shape/${project}/${name} in a while`;
+      measured.push(...(told?.said ?? []));
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      checked.shape = `not checked: ${e.problems?.[0]?.fix ?? 'it could not be read'}`;
+    } finally { clearTimeout(timer); }
+  }
+
+  // What the cut before it had and this one was to keep, as it was measured when it was made; and which of all that was found is in what is new.
+  const was = asBeforeRead(root, name, { parts: cut.parts, shown: (r) => reader.shown(r) });
+  if (was) { checked.as_before = was.measured ? 'checked' : `not checked: the movie of ${was.against} is gone, so only its lists were held against these`; measured.push(was.line); for (const p of was.problems) add({ blocking: true, source: 'as before', check: p.at_s === undefined ? 'longer_than_asked' : 'not_as_before', ...p }); for (const f of found) if (f.at_s !== undefined && was.spans.some(([a, b]) => f.at_s >= a - 0.05 && f.at_s < b)) f.new = true; }
+
+  found.sort((a, b) => Number(b.blocking) - Number(a.blocking) || (a.at_s ?? Infinity) - (b.at_s ?? Infinity));
+  const blocking = found.filter((f) => f.blocking).length;
+  const by_check = {};
+  for (const f of found) by_check[f.check] = (by_check[f.check] ?? 0) + 1;
+  const missing = Object.entries(checked).filter(([, v]) => v.startsWith('not checked')).map(([k]) => k);
+  return {
+    uri: problemsAt(project, name), project, version: name, parts: parts.map(({ name: n, from_s, to_s, version }) => ({ name: n, from_s, to_s, version })), blocking, advisory: found.length - blocking, by_check, checked, measured,
+    ...(cut.parent ? { changed: `cut0://sent-compare/${project}/${cut.parent}/${name}` } : {}), ...(was ? { as_before: was.told } : {}),
+    problems: limit ? found.slice(0, limit) : found,
+    line: `${name}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at${was && found.some((f) => f.new) ? `, ${found.filter((f) => f.new).length} of them in what is new since ${was.against}` : ''}` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}. Nothing here stops you: the owner decides.`,
+  };
+}

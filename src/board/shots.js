@@ -750,7 +750,7 @@ function actHere() {
   if (s) {
     const kept = keptHere(row, read, s);
     const on = shotKey(row, s);
-    if (kept) return { id: 'letgo', key: 'K', label: 'Let go', run: () => act(on, { on: false }, () => kept.ids.map((id) => ({ op: 'keep', project: R.project, let_go: id }))) };
+    if (kept) return { id: 'letgo', key: 'K', label: 'Stop keeping', run: () => act(on, { on: false }, () => kept.ids.map((id) => ({ op: 'keep', project: R.project, let_go: id }))) };
     if (num(s.index) == null || typeof s.clip !== 'string' || num(s.source_in_s) == null || num(s.source_out_s) == null) return null;
     return { id: 'keep', key: 'K', label: 'Keep', run: () => act(on, { on: true }, () => [{ op: 'keep', project: R.project, version, shot: s.index }]) };
   }
@@ -932,7 +932,7 @@ function draw() {
   const since = read ? read.since : null;
   const worst = (row && worstOf(row, read) || []).map((t) => [{ text: t[0].toLowerCase() + t.slice(1), fault: true }]);
   const changes = read ? CHANGES.filter(([k]) => read.counts[k] > 0).map(([k, w]) => `${read.counts[k]} ${w.toLowerCase()}`) : [];
-  frameLine(P.top, lay.fr, [filmTitle(R.title), h('span', { class: 'sv-count' })], viewsRow('film'));
+  frameLine(P.top, lay.fr, [filmTitle(R.title), h('span', { class: 'sv-count' })], viewsRow('film', true));
   const [title, count] = ['.frame-title', '.sv-count'].map((k) => P.top.querySelector(k));
   const fits = (t) => {
     count.replaceChildren(...t.flatMap((x, i) => [i ? ', ' : '', ...pieces(x)]));

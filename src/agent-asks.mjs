@@ -131,7 +131,11 @@ export function checkAskInput(input, store, project) {
   if (cls !== 'D' && cls !== 'P') {
     throw new Refusal({ field: 'class', fix: 'class is "D" (shared with agents) or "P" (private until share.private is on).' });
   }
-  return { text, lane, role, scene, branch: branch?.id ?? null, at: checkAskAt(input.at, store, project), cls };
+  // Said at one of the ways to tell the film, and at a happening in it (stories.mjs).
+  for (const [k, is] of [['story', /^(?:sw\d{1,15}|cut-[\w.-]{1,80})$/], ['happening', /^hp[\w-]{1,40}$/]]) {
+    if (input[k] !== undefined && input[k] !== null && !(typeof input[k] === 'string' && is.test(input[k]))) throw new Refusal({ field: k, fix: `${k} is the ${k} it was said at, by its id.` });
+  }
+  return { text, lane, role, scene, branch: branch?.id ?? null, at: checkAskAt(input.at, store, project), cls, ...(input.story ? { story: input.story } : {}), ...(input.happening ? { happening: input.happening } : {}) };
 }
 
 export function applyAgentAsks(db, ev, p) {

@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { startTestDaemon, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { DAEMON } from '../src/store.mjs';
+import { unpack } from '../src/packed.mjs';
 import { restore } from '../src/restore.mjs';
 import { lostKey } from '../src/new-chain.mjs';
 import { defaultKeyDir } from '../src/key-folder.mjs';
@@ -39,7 +40,12 @@ async function withBackup(tag, more = 3) {
   const w = place(tag);
   const then = await w.run('data', { add: 2, then: (d) => d.backup() });
   const end = await w.run('data', { add: more });
-  return { ...w, name: then.then.name, saved: then.then.head, end, file: w.at('data', 'backups', then.then.name) };
+  // As an earlier cut0 made it, unpacked: how a packed one goes back is in backup.test.mjs.
+  const packed = w.at('data', 'backups', then.then.name);
+  const file = packed.replace(/\.zst$/, '');
+  await unpack(packed, file);
+  fs.rmSync(packed);
+  return { ...w, name: path.basename(file), saved: then.then.head, end, file };
 }
 
 test('a newer database: refused with what would be lost, and with --replace the old one is kept whole beside the new one', async () => {
@@ -85,7 +91,7 @@ test('an empty data folder, one that is not there, and an older database need no
     for (let i = 0; i < 2; i++) assert.equal((await w.run(to)).id, w.saved + 2);
     assert.deepEqual(aside(w.at(to)), []);
   }
-  const later = await w.run('data', { add: 1, then: (d) => { const b = d.backup(); return b; } });
+  const later = await w.run('data', { add: 1, then: (d) => d.backup() });
   const older = await w.back('not yet', w.at('data', 'backups', later.then.name));
   assert.equal(older.code, 2, 'it wrote events of its own since, so it went another way');
   assert.match(said(older), /went different ways/);
@@ -275,7 +281,7 @@ test('the command: it lists, refuses with exit 2, and puts one back', async () =
   const root = path.join(home, 'Library', 'Application Support', 'cut0');
   const start = () => startTestDaemon('restore', { dataDir: w.at('data'), keyDir: undefined, keysRoot: root });
   let d = await start();
-  const { name, head } = d.backup();
+  const { name, head } = await d.backup();
   d.store.createProject(DAEMON, { id: 'later', title: 'Made up' });
   await d.stop();
   const cut0 = (...args) => new Promise((resolve) => {
@@ -308,7 +314,7 @@ test('what stands in the way of a restore is said with its step, names the right
     const r = await w.back('data', w.name, { replace: true });
     m.mock.restore();
     assert.equal(r.code, 2, what);
-    assert.match(said(r), /^The disk .*\/data is on is full: a restore needs room there, up to the size of the backup\. Nothing was changed\.\nMake room on it, then run this again\.$/);
+    assert.match(said(r), /^The disk .*\/data is on is full: a restore needs room there, up to the size of the database\. Nothing was changed\.\nMake room on it, then run this again\.$/);
     same();
   }
   if (process.getuid() !== 0) {

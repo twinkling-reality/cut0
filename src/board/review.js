@@ -1,10 +1,8 @@
-// Review: what cut0's checks found in the cut, and the notes on the film, opened over the board and
-// closed with Escape. On the three boxes every view but the film has (style.html;
-// the numbers are library.js layoutOf's): the ways to choose in plain text on the left, each with
-// its count; the chosen row's findings in the middle, a row each with a small picture of the film
-// there, its time and what was found, under the name of the part they are in; on the right the
-// film's picture at the chosen finding or note, large, with its name, one sentence and its facts
-// under it; the commands as key caps bottom right. Same tokens (board.css) and frame (frame.js).
+// Review: what cut0's checks found in the cut, and the notes on the film: one page (page.js) over the film,
+// closed with Escape. At the left the ways to choose, each with its count; in the middle the chosen row's
+// findings, a row each with a small picture of the film there, its time and what was found, under the name of
+// the part they are in; at the right the film's picture at the chosen one, large, with its name, one sentence
+// and its facts under it. On a phone the findings, and over them the one he pressed.
 //
 // Under CHECKS stand more headings, each built as CHECKS is and each there only when its read
 // answers and found something: EXPORT (what the checks of an export found), TASTE (what the
@@ -34,8 +32,7 @@
 // FINE AS IT IS, from where he can bring it back.
 import { h, fill } from './view.js';
 import { sheet } from './live.js';
-import { frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
-import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { openPage } from './page.js';
 import { fadeHead } from './fade.js';
 import { normalize, frameAsk, stretchAsk } from './model.js';
 import { previewOf } from './canvas.js';
@@ -44,7 +41,8 @@ import { clipLabels } from './clips.js';
 import { partOf, placeOf } from './checks.js';
 import { calledBy } from './chat-words.js';
 import { drawPlaces, placesPlayer, uncut, MOST_PLACES } from './places.js';
-import { layoutOf, GAP, UNDER, FADE, tileLay, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
+import { playSign } from './icons.js';
+import { GAP, UNDER, FADE, LABEL_LINE, shapeOf, sizeIn, clipAsk, stillsKeeper } from './grid.js';
 
 let R = null;
 export const reviewOpen = () => !!R;
@@ -92,6 +90,12 @@ const levels = {
   can: () => 'Bring the two closer in level, or let the sound of one fade into the other.',
   pair: (f) => { const d = factsOf(f); return d.join_kind === 'song' ? null : d.delta_lu < 0 ? ['Louder', `${steps(d)} quieter`] : ['Quieter', `${steps(d)} louder`]; },
 };
+// Where a shot of the film ends or starts in the clip it is of, when that is in another shot of the clip.
+const endSaid = (e) => {
+  const into = { dissolve: 'a dissolve', fade: 'a fade' }[e.into]; const light = e.light === 'dark' ? 'a dark flash' : 'a flash';
+  if (e.edge === 'end') return e.into === 'flash' ? `Ends on ${light}.` : !into ? `Ends ${frames(e.frames)} into the next shot.` : e.past ? `Ends after ${into}, in the next shot.` : `Ends ${frames(e.frames)} into ${into}.`;
+  return e.into === 'flash' ? `Starts on ${light}.` : `Starts ${frames(e.frames)} too early, in ${!into ? 'the shot before' : e.past ? `the shot before ${into}` : into}.`;
+};
 const KINDS = {
   off_beat_cuts: {
     name: 'Cuts off the beat',
@@ -109,6 +113,11 @@ const KINDS = {
     name: 'Flash frames',
     says: (f) => `This shot lasts only ${frames(f.frames)}: it flashes past.`,
     can: () => 'Make it longer, or take it out.',
+  },
+  shot_ends: {
+    name: 'Frames of another shot',
+    says: (f) => (factsOf(f).ends ?? []).map(endSaid).join(' '),
+    can: (f) => (factsOf(f).ends ?? []).map((e) => (e.edge === 'end' ? `End it ${frames(e.frames)} sooner.` : `Start it ${frames(e.frames)} later.`)).join(' ') || null,
   },
   duplicate_footage: {
     name: 'Footage used twice',
@@ -149,8 +158,8 @@ const KINDS = {
   },
   mid_word_cut: {
     name: 'Cut mid-word',
-    says: (f) => `The sound ${f.detail?.edge === 'in' ? 'starts' : 'ends'} in the middle of a word.`,
-    can: (f) => { const d = f.detail ?? {}; const by = d.edge === 'in' ? d.source_at_s - d.word_in_s : d.word_out_s - d.source_at_s; const s = by > 0 ? `${Math.max(0.1, one(by + 0.04))} s ` : ''; return d.edge === 'in' ? `Start the shot ${s}earlier, before the word.` : `End the shot ${s}later, after the word.`; },
+    says: (f) => `The sound ${f.detail?.edge === 'in' ? 'starts' : 'ends'} ${f.detail?.voice ? 'while a voice is heard' : 'in the middle of a word'}.`,
+    can: (f) => { const d = f.detail ?? {}; const it = d.voice ? 'the voice' : 'the word'; const by = d.edge === 'in' ? d.source_at_s - d.word_in_s : d.word_out_s - d.source_at_s; const s = by > 0 ? `${Math.max(0.1, one(by + 0.04))} s ` : ''; return d.edge === 'in' ? `Start the shot ${s}earlier, before ${it}.` : `End the shot ${s}later, after ${it}.`; },
   },
   unducked_music: {
     name: 'Music over speech',
@@ -294,6 +303,15 @@ function checksOf(c) {
   const kinds = [...n.keys()].sort((a, b) => n.get(b) - n.get(a) || rank(a) - rank(b) || a.localeCompare(b));
   return { n, by: new Map(), asked: new Map(), found: kinds.filter((k) => n.get(k)), nothing: kinds.filter((k) => !n.get(k)) };
 }
+// Neutral measured notes (measurements with no owner rule failing yet), shown quietly apart from Checks.
+function measuredOf(c) {
+  const n = new Map(c?.measured_notes ?? []);
+  const order = Object.keys(KINDS);
+  const rank = (k) => (order.includes(k) ? order.indexOf(k) : order.length);
+  const kinds = [...n.keys()].filter((k) => n.get(k) > 0).sort((a, b) => n.get(b) - n.get(a) || rank(a) - rank(b) || a.localeCompare(b));
+  const bySuggestion = new Map((c?.suggestions ?? []).map((s) => [s.kind, s]));
+  return { n, by: new Map(), asked: new Map(), found: kinds, suggestions: bySuggestion };
+}
 // The order of the film; what has no place in it last, as it came.
 const inFilm = (a, b) => (a.film_s ?? 1e12) - (b.film_s ?? 1e12);
 // One read's findings as CHECKS keeps its own: by kind, each kind in film order, the kinds that
@@ -426,20 +444,38 @@ function noteOf(n) {
 
 // ---------- open and close ----------
 
-// Opens Review over the board. `onGoto({ part, film_s })` is called on Return with the chosen
-// finding's or note's place in the film; `closed` when it closes.
-export async function openReview({ api, project, title, film = null, onGoto = null, closed = () => {} } = {}) {
+// What each heading holds now, for the Film page (film-holds.js), read as Review reads it: { key, title, count },
+// or `says` in the place of a count; the notes are those still open. Those with nothing are not there.
+export async function reviewHolds({ api, project }) {
+  const q = new URLSearchParams({ project });
+  const ask = (path) => api.read(path).catch(() => null);
+  const [found, notes, ...more] = await Promise.all([ask(`/api/board/findings?${q}`), ask(`/api/board/notes?${q}`), ...MORE.map((s) => Promise.all(s.reads.map((read) => ask(read(project)))))]);
+  const all = (counts) => (counts ?? []).reduce((n, [, k]) => n + k, 0);
+  return [
+    { key: 'notes', title: 'Notes', count: (notes?.notes ?? []).filter((n) => STATE(n) === 'open').length },
+    { key: 'checks', title: 'Checks', count: all(found?.checks) },
+    { key: 'measured', title: 'Measured notes', count: all(found?.measured_notes) },
+    { key: 'exempted', title: 'Agent-marked intent', count: Number(found?.exempted_count ?? found?.exempted?.length ?? 0) },
+    ...MORE.map((s, i) => { const set = s.of(...more[i]); return { key: s.key, title: s.title, count: set ? set.found.reduce((n, k) => n + set.n(k), 0) : 0, ...(set?.says ? { says: set.says } : {}) }; }),
+  ].filter((x) => x.count || x.says);
+}
+
+// Opens Review over the board, at the heading `at` names (reviewHolds) once what it holds is read.
+// `onGoto({ part, film_s })` is called on Return with the chosen finding's or note's place in the film;
+// `closed` when it closes.
+export async function openReview({ api, project, title, film = null, at = null, onGoto = null, closed = () => {} } = {}) {
   if (R || !api || !project) return;
   R = {
-    api, project, title, onGoto, closed,
-    cont: null, notes: null, said: '', checks: checksOf(null),
+    api, project, onGoto, page: null,
+    cont: null, notes: null, said: '', checks: checksOf(null), measured: measuredOf(null),
     // What the reads under CHECKS found, by heading, each once its read has answered.
     more: new Map(),
     // The clips' plain labels by clip, for stretches of the footage: null until asked for.
     labels: null,
     // The film's shots in film order and by row: null until read, false when they cannot be.
     shots: null,
-    open: null, row: null, his: false, list: [], lines: [], linesH: 0, tiles: false, tl: null, els: new Map(), chosen: 0, unfolded: null, nothingOpen: false, sending: false, rows: [],
+    // `his`: he went somewhere himself; `at`: the heading it was put at for him.
+    row: null, his: false, at: null, list: [], lines: [], linesH: 0, tiles: false, cw: 0, high: new Map(), els: new Map(), chosen: 0, nothingOpen: false, sending: false, walks: false, signs: {},
     // The pictures: the film's parts (null until read, false when they cannot be), and the stills
     // asked and kept for this view (grid.js).
     film: null, k: stillsKeeper(api, () => draw()),
@@ -449,10 +485,9 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   const me = R;
   await styled();
   if (R !== me) return;
-  build();
-  addEventListener('keydown', onKey, true);
-  addEventListener('resize', draw);
-  draw();
+  me.page = openPage({ name: 'review-page', label: 'Review', here: 'film', under: true, title, field: false, closed: () => { R = null; closed(); } });
+  me.room = me.page.add(room());
+  me.page.show(me.room, null);
   // The parts, for their pictures: those the film screen holds, else read beside the checks and
   // the notes, and not waited for.
   if (film) me.film = film;
@@ -469,6 +504,7 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
       else me.more.delete(s.key);
       placeByShot();
       if (groupOf(me.row ?? '') === s.key) relist();
+      if (at === s.key) stand(at);
       draw();
     }, () => {}));
   }
@@ -492,14 +528,16 @@ export async function openReview({ api, project, title, film = null, onGoto = nu
   me.cont = cont;
   me.notes = notes;
   me.checks = checksOf(cont?.failed === undefined ? cont : null);
-  // At rest: the open notes when there are any, else the check with the most findings. What he
+  me.measured = measuredOf(cont?.failed === undefined ? cont : null);
+  // At rest: the open notes when there are any, else the check with the most findings, else measured notes. What he
   // pressed while these were read stays as he pressed it.
   const first = notes?.notes ?? [];
-  const row = first.some((n) => STATE(n) === 'open') ? 'note:open' : me.checks.found.length ? `check:${me.checks.found[0]}` : first.length ? `note:${STATE(first[0])}` : null;
-  if (!me.his) me.open = row?.startsWith('check:') ? 'checks' : 'notes';
-  me.row ??= row;
+  const row = first.some((n) => STATE(n) === 'open') ? 'note:open' : me.checks.found.length ? `check:${me.checks.found[0]}` : me.measured.found.length ? `measured:${me.measured.found[0]}` : first.length ? `note:${STATE(first[0])}` : null;
+  if (!went()) go(row, row ? groupOf(row) : 'notes');
+  if (at) stand(at);
   // Its check's findings with it, so that its list is there when it is drawn.
   if (me.row?.startsWith('check:')) await readCheck(me.row.slice(6));
+  if (me.row?.startsWith('measured:')) await readMeasured(me.row.slice(9));
   if (R !== me) return;
   relist();
   draw();
@@ -520,27 +558,32 @@ function readCheck(kind, i = 0, set = R.checks) {
   }
   return set.asked.get(key);
 }
+function readMeasured(kind, i = 0, set = R.measured) {
+  const me = R;
+  const offset = Math.floor(i / CHECK_PAGE) * CHECK_PAGE;
+  const key = `${kind} ${offset}`;
+  if (!set.asked.has(key)) {
+    set.asked.set(key, me.api.read(`/api/board/findings?${new URLSearchParams({ project: me.project, measured: kind, offset: String(offset), limit: String(CHECK_PAGE) })}`).then((r) => {
+      if (!set.by.has(kind)) set.by.set(kind, (r?.places ?? []).map(([film_s, part]) => ({ set: 'measured', kind, film_s, part: r.parts?.[part] ?? null, line: '', rows: [], raw: null })));
+      const list = set.by.get(kind);
+      (r?.findings ?? []).forEach((x, k) => { if (list[offset + k]) Object.assign(list[offset + k], { ...findingOf(kind, x), set: 'measured' }); });
+    }, () => { if (!set.by.has(kind)) set.by.set(kind, []); }));
+  }
+  return set.asked.get(key);
+}
 // The finding in the row's place, read if it is not: drawn again when it has come.
 function wantFinding(i) {
   const me = R;
   const x = me.list[i];
   if (!x || x.raw) return;
-  readCheck(x.kind, i).then(() => { if (R === me && me.list[i] === x && x.raw) { relist(); drawSoon(); } });
+  const fn = x.set === 'measured' ? readMeasured : readCheck;
+  fn(x.kind, i).then(() => { if (R === me && me.list[i] === x && x.raw) { relist(); drawSoon(); } });
 }
 
 export function closeReview() {
-  if (!R) return;
-  R.k.stop();
-  R.play.stop(false);
-  cancelAnimationFrame(soon);
-  soon = 0;
-  removeEventListener('keydown', onKey, true);
-  removeEventListener('resize', draw);
-  R.el?.remove();
-  document.getElementById('board')?.removeAttribute('aria-hidden');
   const was = R;
   R = null;
-  was.closed();
+  was?.page?.close();
 }
 
 // Review's own sheet, and the strong weight its rows are broken in (lines2), once, before it first
@@ -548,18 +591,34 @@ export function closeReview() {
 function styled() {
   const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
   const font = face ? document.fonts.load(`600 13px ${face}`).catch(() => {}) : Promise.resolve();
-  return Promise.all([sheet('review'), font]);
+  return Promise.all([sheet('page'), sheet('review'), font]);
 }
 
-function build() {
-  const el = h('section', { class: 'review', 'aria-label': 'Review' });
-  const list = h('div', { class: 'rv-list scroll-fade' }, h('div', { class: 'rv-space' }));
+// What Review is of its page (page.js).
+function room() {
+  const me = R;
+  const list = h('div', { class: 'rv-list pg-mid scroll-fade' }, h('div', { class: 'rv-space' }));
   list.addEventListener('scroll', drawSoon, { passive: true });
-  el.append(h('header', { class: 'rv-top' }), h('div', { class: 'rv-groups scroll-fade' }), list, h('div', { class: 'rv-large', onclick: () => play() }), h('div', { class: 'rv-places' }), h('div', { class: 'rv-words' }), h('div', { class: 'rv-commands' }));
-  document.body.append(el);
-  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
-  R.el = el;
-  R.parts = { top: el.querySelector('.rv-top'), groups: el.querySelector('.rv-groups'), list, large: el.querySelector('.rv-large'), places: el.querySelector('.rv-places'), words: el.querySelector('.rv-words'), commands: el.querySelector('.rv-commands') };
+  const large = h('div', { class: 'rv-large pg-one', onclick: () => play() });
+  const places = h('div', { class: 'rv-places pg-one' });
+  const words = h('div', { class: 'rv-words pg-one' });
+  me.parts = { list, large, places, words };
+  return {
+    el: h('div', { class: 'review' }, list, large, places, words), shows: true, sections: groups, chosen: () => [me.row], take: pickRow, show: () => {},
+    draw: drawRoom, said: () => me.said, commands, command, key: onKey, hand: () => whichOf(chosen()),
+    // A choice or a tick of the new rule has its own keys.
+    passes: (ev) => ev.target.matches?.('input, select'),
+    end() { me.k.stop(); me.play.stop(false); },
+  };
+}
+const draw = () => R?.page?.draw();
+const drawSoon = () => R?.page?.drawSoon();
+// Whether he pressed a row, or opened or closed a heading, since it was put somewhere for him.
+const went = () => R.his || R.page.open !== R.at;
+// At a row, for him.
+function go(row, open) {
+  Object.assign(R, { row, at: open });
+  R.page.stand(row, open, R.room);
 }
 
 // ---------- the rows on the left ----------
@@ -569,12 +628,15 @@ function rowsOf() {
   const notes = R.notes?.notes ?? [];
   const noteRows = STATES.map(([k, text]) => ({ key: `note:${k}`, group: 'notes', text, count: notes.filter((n) => STATE(n) === k).length }));
   const checkRows = R.checks.found.map((k) => ({ key: `check:${k}`, group: 'checks', kind: k, text: KINDS[k]?.name ?? words(k), count: R.checks.n.get(k) }));
+  const measuredRows = R.measured.found.map((k) => ({ key: `measured:${k}`, group: 'measured', kind: k, text: KINDS[k]?.name ?? words(k), count: R.measured.n.get(k) }));
+  const exemptedCount = Number(R.cont?.exempted_count ?? R.cont?.exempted?.length ?? 0);
+  const exemptedRows = exemptedCount > 0 ? [{ key: 'exempted:all', group: 'exempted', kind: 'exempted', text: 'Exempted ranges', count: exemptedCount }] : [];
   const more = new Map();
   for (const [g, set] of R.more) more.set(g, set.found.map((k) => ({ key: `${g}:${k}`, group: g, kind: k, text: set.names[k]?.name ?? words(k), count: set.n(k) })));
-  return { noteRows, checkRows, more };
+  return { noteRows, checkRows, measuredRows, exemptedRows, more };
 }
 // The heading a row is under, from its key.
-const groupOf = (key) => ({ note: 'notes', check: 'checks' }[key.slice(0, key.indexOf(':'))] ?? key.slice(0, key.indexOf(':')));
+const groupOf = (key) => ({ note: 'notes', check: 'checks', measured: 'measured', exempted: 'exempted' }[key.slice(0, key.indexOf(':'))] ?? key.slice(0, key.indexOf(':')));
 // The part a finding or note is in: the one its read names, else the film's part that holds its time.
 function partIn(x) {
   if (!x || x.part || x.film_s == null || !R.film) return x?.part ?? null;
@@ -608,8 +670,9 @@ function placeByShot() {
 // of the part they are in said once above them. Where each sits down the list: a row as high as
 // the Library's row of a search result and as far from the next (56 and 8), a part's name as high
 // as the Library's heading of a group and as clear above (22 and 10); 32 under the last row, so it
-// rests clear of the fade.
+// rests clear of the fade. The box begins TOP above the first of them, for the marks round a picture.
 const partName = (x) => partIn(x)?.name ?? 'Whole film';
+const TOP = 8;
 const LINE_H = 56;
 const LINE_GAP = 8;
 const PART_H = 22;
@@ -624,9 +687,18 @@ function relist() {
     const kind = row.slice(6);
     R.list = R.checks.by.get(kind) ?? [];
     if (!R.checks.by.has(kind)) { const me = R; readCheck(kind).then(() => { if (R === me && me.row === row) { relist(); draw(); } }); }
+  } else if (row.startsWith('measured:')) {
+    const kind = row.slice(9);
+    R.list = R.measured.by.get(kind) ?? [];
+    if (!R.measured.by.has(kind)) { const me = R; readMeasured(kind).then(() => { if (R === me && me.row === row) { relist(); draw(); } }); }
+  } else if (row === 'exempted:all') {
+    R.list = R.checks.by.get('exempted') ?? [];
+    if (!R.checks.by.has('exempted')) { const me = R; readCheck('exempted').then(() => { if (R === me && me.row === row) { relist(); draw(); } }); }
   } else R.list = R.more.get(groupOf(row))?.by.get(row.slice(row.indexOf(':') + 1)) ?? [];
   const at = was?.id ? R.list.findIndex((x) => x.id === was.id) : R.list.indexOf(was);
   R.chosen = at >= 0 ? at : clamp(R.chosen, 0, Math.max(0, R.list.length - 1));
+  // On a phone nothing stands over the list when the last one in hand is gone from it.
+  if (!R.list.length && R.page?.phase === 'one') R.page.phase = 'middle';
   for (const el of R.els.values()) el.remove();
   R.els.clear();
   R.lines = [];
@@ -636,7 +708,7 @@ function relist() {
   const kind = row.slice(row.indexOf(':') + 1);
   R.tiles = row.startsWith('check:') ? alike(kind) : !!set?.grid?.has(kind);
   if (R.tiles) return;
-  let y = 0;
+  let y = TOP;
   // Where no row of the list is in a part (what cannot be placed in the film), the rows stand with
   // no name over them.
   const parted = R.list.some((x) => partIn(x));
@@ -651,18 +723,23 @@ function relist() {
   });
   R.linesH = R.list.length ? y + 32 - LINE_GAP : 0;
 }
+// At a heading's first row that holds something, unless he went elsewhere meanwhile.
+function stand(key) {
+  if (went()) return;
+  const { noteRows, checkRows, measuredRows, exemptedRows, more } = rowsOf();
+  const row = ({ notes: noteRows, checks: checkRows, measured: measuredRows, exempted: exemptedRows }[key] ?? more.get(key) ?? []).find((r) => r.count);
+  if (!row && !R.more.has(key)) return;
+  go(row?.key ?? R.row, key);
+  relist();
+}
 function pickRow(key) {
   R.his = true;
   if (R.row === key) return;
-  R.row = key;
-  R.open = groupOf(key);
+  Object.assign(R, { row: key, chosen: 0, list: [] });
   const rows = rowsOf();
-  if ((R.open === 'checks' ? rows.checkRows : rows.more.get(R.open) ?? []).findIndex((r) => r.key === key) >= ROWS_SHOWN) R.unfolded = R.open;
-  R.chosen = 0;
-  R.list = [];
+  if ((groupOf(key) === 'checks' ? rows.checkRows : rows.more.get(groupOf(key)) ?? []).findIndex((r) => r.key === key) >= ROWS_SHOWN) R.page.unfolded = groupOf(key);
   relist();
   R.parts.list.scrollTop = 0;
-  draw();
 }
 // The rows under CHECKS, and under each heading after it, rest folded as a long group of the
 // Library's does: the first ROWS_SHOWN (those that found the most), then one row with the count of
@@ -821,33 +898,20 @@ function pictureOf(x, place, wanted = true) {
 const spot = (x, i) => `${R.row} ${x.raw?.mark ? `${x.raw.mark} ${x.film_s}` : i}`;
 // ---------- drawing ----------
 
-
-function draw() {
-  if (!R?.el) return;
+function drawRoom(lay) {
   if (!R.play.of(chosen())) R.play.stop(false);
-  const lay = layoutOf(innerWidth, innerHeight);
-  const P = R.parts;
-  const n = R.cont && R.cont.failed === undefined && !nothingRan(R.cont) ? R.checks.found.reduce((s, k) => s + R.checks.n.get(k), 0) : null;
-  // The film's name as on the film, then one count as in every view: what the checks found (the
-  // notes are counted in their rows on the left). REVIEW is said once, in the row of views.
-  frameLine(P.top, lay.fr, [filmTitle(R.title), h('span', { class: 'rv-count', text: n == null ? '' : plural(n, 'finding') })], viewsRow('review'));
   // The stills this drawing wants: the chosen one's large picture first, then the rows in view.
   R.k.wants.clear();
-  drawGroups(lay);
-  drawChosen(lay, innerHeight);
+  drawChosen(lay, lay.fr.H);
   drawList(lay);
-  drawCommands(lay);
   R.k.askSoon();
 }
-let soon = 0;
-function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 
 // The left list (groups.js): NOTES, CHECKS and the headings after it, each a section with its
 // count and its rows; a long one folded after ROWS_SHOWN; a row with nothing in it pale, passed over
-// by the keys. R.rows: every row the keys walk, in order.
-function groupsData() {
-  const { noteRows, checkRows, more } = rowsOf();
-  if (R.open !== R.unfolded) R.unfolded = null;
+// by the keys.
+function groups() {
+  const { noteRows, checkRows, measuredRows, exemptedRows, more } = rowsOf();
   const loaded = R.cont !== null;
   const row = (r) => ({ key: r.key, text: r.text, count: r.count, pale: !r.count, skip: !r.count });
   const sections = [];
@@ -857,36 +921,32 @@ function groupsData() {
   const notesN = loaded && R.notes?.failed === undefined && (R.notes?.notes ?? []).length ? sum(noteRows) : null;
   const checksN = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? sum(checkRows) : null;
   sections.push({ key: 'notes', heading: 'Notes', count: notesN, rows: loaded ? noteRows.map(row) : [],
-    empty: !loaded ? null : R.notes?.failed !== undefined ? 'The notes could not be read.' : !(R.notes?.notes ?? []).length ? 'No notes.' : null });
+    empty: emptyOf('notes') });
   const none = loaded && R.cont?.failed === undefined && !nothingRan(R.cont) ? R.checks.nothing : [];
-  sections.push({ key: 'checks', heading: 'Checks', count: checksN, rows: loaded ? checkRows.map(row) : [], fold: ROWS_SHOWN, unfolded: R.unfolded === 'checks',
-    empty: !loaded ? null : R.cont?.failed !== undefined ? 'The checks could not be read.' : nothingRan(R.cont) ? 'No checks have run on this film yet.' : null,
+  sections.push({ key: 'checks', heading: 'Checks', count: checksN, rows: loaded ? checkRows.map(row) : [], fold: ROWS_SHOWN,
+    empty: emptyOf('checks'),
     extra: none.length ? [h('button', { class: 'grp-row grp-more hover-band rv-nothing', type: 'button', 'data-nothing': '', onmousedown: (ev) => ev.preventDefault(), onclick: () => { R.nothingOpen = !R.nothingOpen; draw(); } },
       h('span', { class: 'grp-text', text: !checkRows.length ? `All ${plural(none.length, 'check')} found nothing` : `${plural(none.length, 'check')} found nothing` })),
     ...(R.nothingOpen ? none.map((k) => h('p', { class: 'grp-pale rv-none', 'data-kind': k, text: KINDS[k]?.name ?? words(k) })) : [])] : [] });
+  if (loaded && measuredRows.length) {
+    sections.push({ key: 'measured', heading: 'Measured notes', count: sum(measuredRows), rows: measuredRows.map(row), fold: ROWS_SHOWN });
+  }
+  if (loaded && exemptedRows.length) {
+    sections.push({ key: 'exempted', heading: 'Agent-marked intent', count: sum(exemptedRows), rows: exemptedRows.map(row) });
+  }
   // The headings under CHECKS, each as CHECKS: its count, and its rows when it is open.
   for (const s of MORE) {
     const rows = more.get(s.key);
-    if (rows) sections.push({ key: s.key, heading: s.title, count: R.more.get(s.key).says ?? sum(rows), rows: rows.map(row), fold: ROWS_SHOWN, unfolded: R.unfolded === s.key });
+    if (rows) sections.push({ key: s.key, heading: s.title, count: R.more.get(s.key).says ?? sum(rows), rows: rows.map(row), fold: ROWS_SHOWN });
   }
-  R.rows = sections.flatMap((x) => x.rows).filter((r) => !r.skip);
-  return { sections, open: R.open, chosen: R.row ?? null };
+  R.walks = sections.flatMap((x) => x.rows).filter((r) => !r.skip).length > 1;
+  return sections;
 }
-function pressGroups(next) {
-  if (next.unfold) { R.unfolded = next.unfold; return draw(); }
-  if (next.row) return pickRow(next.row);
-  R.his = true;
-  R.open = next.open;
-  draw();
-}
-function drawGroups(lay) {
-  const box = R.parts.groups;
-  const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
-  if (R.said) list.prepend(h('p', { class: 'rv-said', text: R.said }));
-  fill(box, [list]);
-  Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.top}px` });
-  groupsReveal(box);
-  fadeHead(box);
+// What stands in the place of a heading's rows when it has none to list.
+function emptyOf(key) {
+  if (R.cont === null) return null;
+  if (key === 'notes') return R.notes?.failed !== undefined ? 'The notes could not be read.' : !(R.notes?.notes ?? []).length ? 'No notes.' : null;
+  return R.cont.failed !== undefined ? 'The checks could not be read.' : nothingRan(R.cont) ? 'No owner rules have run on this film yet.' : !R.checks.found.length && !R.checks.nothing.length ? 'No owner rules broken.' : null;
 }
 
 // The middle list: under each part's name as a heading, a row for each finding or note, drawn as
@@ -896,22 +956,21 @@ function drawList(lay) {
   const box = R.parts.list;
   const space = box.firstChild;
   if (R.tiles) return drawTiles(lay);
-  box.classList.remove('tiles');
   space.querySelector(':scope > .rv-mark')?.remove();
-  // The Library's box for its clips: 8 px clear at its left, the scroll bar's room at its right.
-  Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h}px` });
+  Object.assign(box.style, lay.box);
   space.style.height = `${R.linesH}px`;
   let empty = space.querySelector(':scope > .rv-list-empty');
   const row = R.row ?? '';
-  // With no note at all the left list says it.
+  // With no note at all the left list says it, and on a phone, where that is not in sight, this.
   const none = !row || (row.startsWith('note:') && !(R.notes?.notes ?? []).length);
-  if (!none && R.cont !== null && !R.list.length && !(row.startsWith('check:') && !R.checks.by.has(row.slice(6)))) {
+  const left = lay.small && none ? emptyOf('notes') : null;
+  if (left || (!none && R.cont !== null && !R.list.length && !(row.startsWith('check:') && !R.checks.by.has(row.slice(6))))) {
     if (!empty) empty = space.appendChild(h('p', { class: 'rv-pale rv-list-empty', 'data-empty': 'list' }));
-    empty.textContent = row.startsWith('note:') ? (row === 'note:open' ? 'No open notes.' : row === 'note:answered' ? 'No answered notes.' : 'No verified notes.')
-      : nothingRan(R.cont) ? 'No checks have run on this film yet.' : 'Nothing found.';
+    empty.textContent = left ?? (row.startsWith('note:') ? (row === 'note:open' ? 'No open notes.' : row === 'note:answered' ? 'No answered notes.' : 'No verified notes.')
+      : nothingRan(R.cont) ? 'No checks have run on this film yet.' : 'Nothing found.');
   } else empty?.remove();
   const top = box.scrollTop;
-  const end = top + lay.list.h;
+  const end = top + box.clientHeight;
   const seen = new Set();
   R.lines.forEach((l, k) => {
     // One row more above and under what is seen, so none pops in at an edge.
@@ -923,59 +982,80 @@ function drawList(lay) {
       R.els.set(k, el);
       space.append(el);
     }
-    // A row reaches 8 past its words on each side for its band (review.css); a part's name does not.
-    Object.assign(el.style, { transform: `translateY(${l.y}px)`, width: `${lay.list.w + (l.part != null ? 0 : 16)}px` });
+    // A row reaches 8 past its words on each side for its band (review.css).
+    Object.assign(el.style, { transform: `translateY(${l.y}px)`, width: `${lay.grid.w + 16}px` });
     if (l.part == null) { wantFinding(l.i); drawLine(el, l.i, l.y + l.h > top && l.y < end); }
   });
   for (const [k, el] of R.els) if (!seen.has(k)) { el.remove(); R.els.delete(k); }
   fadeHead(box);
 }
 
-// The middle box as pictures, in the Breakdown's measures (breakdown.js layoutOf and drawGrid, the
-// same numbers): as many across as fit at least 64 wide (three to four), 12 apart; each picture at
+// The middle box as pictures, in the page's measures (page.js `across`): each picture at
 // its own shape in a square place, its foot on the row's line, in the middle of its place; ONE line
-// under it in the label size; the box 8 px above and left of the pictures so the chosen mark is
-// never cut; room under the last row to scroll it clear of the fade. Only the rows in view are on
+// under it in the label size; room under the last row to scroll it clear of the fade. Only the rows in view are on
 // the page, so only they ask for their stills.
 // The one line under a picture: the time in the film, or the stretch of the clip.
 const tileLine = (x) => (x.footage ? x.range : x.film_s == null ? '' : time(x.film_s));
 const markEl = () => h('div', { class: 'rv-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
+// Its rows: where each begins, how high its pictures are (as the highest one in it, so that wide ones leave no hole
+// over them; one not seen yet is taken for a wide one), and how high it is with the line and the gap under them.
+function tileRows() {
+  const wide = sizeIn(R.cw, null)[1];
+  const rows = [];
+  let y = 8;
+  for (let i = 0; i < R.list.length; i += R.cols) {
+    const tall = Math.max(...R.list.slice(i, i + R.cols).map((x, k) => R.high.get(spot(x, i + k)) ?? wide));
+    rows.push({ y, tall, h: tall + UNDER + LABEL_LINE + GAP });
+    y += rows.at(-1).h;
+  }
+  return rows;
+}
 function drawTiles(lay) {
   const box = R.parts.list;
   const space = box.firstChild;
-  box.classList.add('tiles');
   space.querySelector(':scope > .rv-list-empty')?.remove();
-  Object.assign(box.style, { left: `${lay.list.x - 8}px`, top: `${lay.list.y - 8}px`, width: `${lay.list.w + 30}px`, height: `${lay.list.h + 8}px` });
-  const t = tileLay(lay);
-  R.tl = t;
-  const { cols, cw, rowH } = t;
-  const rows = Math.ceil(R.list.length / cols);
-  space.style.height = `${8 + rows * rowH + FADE - GAP}px`;
-  // The rows any part of whose picture or line is in the box.
-  const from = Math.max(0, Math.floor((box.scrollTop - 8 + GAP) / rowH));
-  const to = Math.min(rows, Math.ceil((box.scrollTop + box.clientHeight - 8) / rowH));
+  Object.assign(box.style, lay.box);
+  const { cols, cw } = lay.across();
+  if (R.cw !== cw) R.high.clear();
+  Object.assign(R, { cols, cw });
+  // The pictures any part of whose row is in the box.
+  const was = tileRows();
+  const inBox = was.flatMap((row, r) => (row.y + row.h - GAP > box.scrollTop && row.y < box.scrollTop + box.clientHeight ? R.list.slice(r * cols, (r + 1) * cols).map((x, k) => ({ x, i: r * cols + k, r, k })) : []));
+  for (const t of inBox) {
+    wantFinding(t.i);
+    t.pic = pictureOf(t.x, spot(t.x, t.i), true);
+    t.size = sizeIn(cw, t.pic?.img);
+    R.high.set(spot(t.x, t.i), t.size[1]);
+  }
+  const rows = tileRows();
+  const endOf = (all) => (all.length ? all.at(-1).y + all.at(-1).h : 8);
+  const end = endOf(rows);
+  space.style.height = `${end + FADE - GAP}px`;
+  // A row that turned out higher than it was taken for pushes down what he looks at: the one in hand stays in view,
+  // and the end of the list stays its end.
+  const foot = box.scrollTop + box.clientHeight;
+  const held = was[Math.floor(R.chosen / cols)];
+  if (end !== endOf(was)) {
+    if (held && held.y >= box.scrollTop && held.y + held.h - GAP <= foot) reveal();
+    else if (box.scrollTop && foot >= endOf(was) + FADE - GAP - 1) box.scrollTop = box.scrollHeight;
+  }
   const seen = new Set();
   let mark = null;
-  for (let r = from; r < to; r++) for (let k = 0; k < cols; k++) {
-    const i = r * cols + k;
-    const x = R.list[i];
-    if (!x) break;
+  for (const { x, i, r, k, pic, size: [pw, ph] } of inBox) {
+    const { y, tall, h: high } = rows[r];
     seen.add(i);
     let el = R.els.get(i);
     if (!el) {
-      el = h('button', { class: 'rv-tile', type: 'button', 'data-i': String(i), onclick: () => { R.chosen = i; draw(); } }, h('span', { class: 'rv-pic' }), h('span', { class: 'rv-tile-at', text: tileLine(x) }));
+      el = h('button', { class: 'rv-tile', type: 'button', 'data-i': String(i), onclick: () => press(i) }, h('span', { class: 'rv-pic' }), h('span', { class: 'rv-tile-at', text: tileLine(x) }));
       R.els.set(i, el);
       space.append(el);
     }
     el.classList.toggle('chosen', i === R.chosen);
-    Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${8 + r * rowH}px)`, width: `${cw}px`, height: `${rowH - GAP}px` });
-    wantFinding(i);
-    const pic = pictureOf(x, spot(x, i), true);
-    const [pw, ph] = sizeIn(cw, pic?.img);
+    Object.assign(el.style, { transform: `translate(${8 + k * (cw + GAP)}px, ${y}px)`, width: `${cw}px`, height: `${high - GAP}px` });
     setPicture(el.firstChild, pw, ph, pic?.img ?? null, pic && !pic.none ? 'waiting' : 'none');
-    Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-    el.lastChild.style.top = `${cw + UNDER}px`;
-    if (i === R.chosen) mark = { x: 8 + k * (cw + GAP) + (cw - pw) / 2, y: 8 + r * rowH + cw - ph, w: pw, h: ph };
+    Object.assign(el.firstChild.style, { left: `${(cw - pw) / 2}px`, top: `${tall - ph}px` });
+    el.lastChild.style.top = `${tall + UNDER}px`;
+    if (i === R.chosen) mark = { x: 8 + k * (cw + GAP) + (cw - pw) / 2, y: y + tall - ph, w: pw, h: ph };
   }
   for (const [i, el] of R.els) if (!seen.has(i)) { el.remove(); R.els.delete(i); }
   // The chosen mark round the chosen picture, when it is in view.
@@ -989,15 +1069,17 @@ function drawTiles(lay) {
   const kind = flagKind();
   if (kind != null) {
     readLabels();
-    if (8 + rows * rowH < box.scrollTop + box.clientHeight + rowH) readFlags(kind);
+    if (end < box.scrollTop + box.clientHeight + cw) readFlags(kind);
   }
   fadeHead(box);
 }
+// One of them pressed: in hand, and on a phone over the others.
+function press(i) { R.chosen = i; R.page.chose(); draw(); }
 // A row: a small picture of the film there, then its time over what was found.
 function lineEl(i) {
   const x = R.list[i];
   const at = x.film_s == null ? null : time(x.film_s);
-  return h('button', { class: 'rv-line hover-band', type: 'button', 'data-i': String(i), onclick: () => { R.chosen = i; draw(); } },
+  return h('button', { class: 'rv-line hover-band', type: 'button', 'data-i': String(i), onclick: () => press(i) },
     h('span', { class: 'rv-line-words' }, at == null ? null : h('span', { class: 'rv-at', text: at }), h('span', { class: 'rv-text', 'data-text': x.line })));
 }
 // What was found, on two lines at most, broken where the strong weight breaks it: a row is drawn
@@ -1071,12 +1153,12 @@ function drawLine(el, i, inView) {
 function reveal() {
   const box = R.parts.list;
   if (R.tiles) {
-    if (!R.tl) return;
-    const { rowH, cols } = R.tl;
-    const y = 8 + Math.floor(R.chosen / cols) * rowH;
+    const row = R.cw && tileRows()[Math.floor(R.chosen / R.cols)];
+    if (!row) return;
+    const { y, h: high } = row;
     // Clear of the fade at the head once scrolled; the first row at the top unscrolled.
     if (y < box.scrollTop + FADE) box.scrollTop = y <= 8 ? 0 : y - FADE;
-    else if (y + rowH + FADE - GAP > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + FADE - GAP - box.clientHeight;
+    else if (y + high + FADE - GAP > box.scrollTop + box.clientHeight) box.scrollTop = y + high + FADE - GAP - box.clientHeight;
     return;
   }
   const k = R.lines.findIndex((l) => l.i === R.chosen);
@@ -1086,7 +1168,7 @@ function reveal() {
   const least = line.y + line.h - box.clientHeight + 32;
   // Once scrolled, the line above stands in the fade at the head.
   const above = R.lines[R.lines.indexOf(head) - 1];
-  if (head.y < box.scrollTop + (box.scrollTop ? FADE : 0)) box.scrollTop = above ? above.y : 0;
+  if (head.y < box.scrollTop + (box.scrollTop ? FADE : TOP)) box.scrollTop = above ? above.y : 0;
   else if (least > box.scrollTop) box.scrollTop = R.lines.find((l) => l.y >= least)?.y ?? least;
 }
 
@@ -1139,7 +1221,49 @@ function wordsOf(x) {
   }
   const dl = h('dl', { class: 'rv-rows' });
   for (const [a, b, id] of rows.filter(Boolean)) dl.append(h('dt', { text: a }), h('dd', { 'data-row': id, text: b }));
-  return [...kids.filter(Boolean), dl];
+  return [...kids.filter(Boolean), dl, intentOf(x), ruleOf(x)].filter(Boolean);
+}
+const button = (text, onclick, attrs = {}) => h('button', { class: 'rv-act', type: 'button', text, onclick, ...attrs });
+// That an agent marked it as meant, and his word on that.
+function intentOf(x) {
+  const it = x.raw?.intent;
+  if (!it) return null;
+  return h('div', { class: 'rv-more', 'data-testid': 'agent-intent-badge' },
+    h('p', { class: 'rv-more-head', text: 'Agent-marked intent' }), h('p', { class: 'rv-can', text: cap([it.label || it.kind, it.note].filter(Boolean).join(': ')) || null }),
+    it.id ? h('div', { class: 'rv-acts' }, button('Approve', () => actIntent(it.id, 'confirmed'), { 'data-intent-approve': it.id }), button('Override', () => actIntent(it.id, 'rejected'), { 'data-intent-override': it.id })) : null);
+}
+// A number of the rule in words: its name, and its value with what it counts.
+const UNITS = { s: 's', frames: 'frames', lu: 'LU', db: 'dB' };
+function termOf([k, v]) {
+  const [, name, unit] = /^(.*?)(?:_(s|frames|lu|db))?$/.exec(k);
+  return [words(name), v === true ? 'Yes' : v === false ? 'No' : [typeof v === 'number' ? Math.round(v * 100) / 100 : Array.isArray(v) ? v.join(', ') : v, UNITS[unit]].filter((t) => t != null).join(' ')];
+}
+// What was only measured can be made a rule: asked, then where it holds.
+function ruleOf(x) {
+  const sug = x.set === 'measured' ? R.measured.suggestions.get(x.kind) : null;
+  if (!sug?.measure) return null;
+  const part = partIn(x)?.name || null;
+  const dr = R.ruleDraft;
+  if (dr?.kind !== x.kind) {
+    return h('div', { class: 'rv-more', 'data-testid': 'rule-suggestion' }, h('p', { class: 'rv-can', text: sug.prompt || 'Make this a rule for this film?' }), h('div', { class: 'rv-acts' }, button('Make a rule', () => {
+      R.ruleDraft = { kind: x.kind, measure: sug.measure, label: sug.label || words(x.kind), scope: 'film', part, exemptMarked: true, condition: { ...sug.suggested_condition }, busy: false };
+      draw();
+    }, { 'data-testid': 'make-rule-btn' })));
+  }
+  const terms = Object.entries(dr.condition).filter(([k]) => k !== 'exempt_marked_intent').map(termOf);
+  return h('div', { class: 'rv-more', 'data-testid': 'rule-builder' }, h('p', { class: 'rv-more-head', text: 'New rule' }), h('p', { class: 'rv-can', text: dr.label }),
+    terms.length ? h('dl', { class: 'rv-terms' }, ...terms.flatMap(([a, b]) => [h('dt', { text: a }), h('dd', { text: b })])) : null,
+    h('select', { class: 'field rv-select', 'data-testid': 'rule-scope-select', 'aria-label': 'Where it holds', onchange: (ev) => { dr.scope = ev.target.value; } },
+      ...[['film', 'This film'], part && ['part', `Only in ${part}`], ['kind', `Only ${dr.label}`]].filter(Boolean).map(([value, text]) => h('option', { value, text, selected: dr.scope === value }))),
+    h('label', { class: 'rv-check' }, h('input', { type: 'checkbox', checked: dr.exemptMarked, onchange: (ev) => { dr.exemptMarked = ev.target.checked; } }), 'Allow agent-marked exceptions'),
+    h('div', { class: 'rv-acts' }, button(dr.busy ? 'Saving' : 'Save rule', saveSuggestedRule, { disabled: dr.busy, 'data-testid': 'save-suggested-rule' }), button('Cancel', () => { R.ruleDraft = null; draw(); })));
+}
+
+// The sign of a player on the picture of what can be played: Play, or Pause while it plays. Where the picture is a
+// button itself (its places) it is a sign alone; pressed, both do as Space does.
+function signOf(x, tag) {
+  if (!runsOf(x).length) return null;
+  return R.signs[tag] = playSign(R.signs[tag], !!R.play.of(x)?.playing, () => play(), { tag });
 }
 
 // The right box, as the Library fills it for its chosen clip (library.js drawChosen, the same
@@ -1161,7 +1285,7 @@ function drawChosen(lay, H) {
     P.large.style.display = 'none';
     Object.assign(P.words.style, { left: `${lay.right.x}px`, width: `${rw}px`, maxHeight: '' });
     Object.assign(P.places.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${rw}px` });
-    const put = () => drawPlaces(P.places, places, { w: rw, room: Math.min(0.62 * H, lay.bottom - lay.top - P.words.scrollHeight - 24), look: (p, i) => R.k.pick([p.ask, p.film && frameAsk(R.film, i || KINDS[x.kind].many ? p.film[0] : Math.max(p.film[0], p.film[1] - 0.5))].filter(Boolean), `place ${i}`, true, { img: null, none: R.film !== null }), playing: on, press: (i) => play(i) });
+    const put = () => drawPlaces(P.places, places, { w: rw, room: Math.max(lay.small ? 160 : 0, Math.min((lay.small ? 0.42 : 0.62) * H, lay.bottom - lay.top - P.words.scrollHeight - 24)), look: (p, i) => R.k.pick([p.ask, p.film && frameAsk(R.film, i || KINDS[x.kind].many ? p.film[0] : Math.max(p.film[0], p.film[1] - 0.5))].filter(Boolean), `place ${i}`, true, { img: null, none: R.film !== null }), playing: on, press: (i) => play(i), sign: signOf(x, 'span') });
     let high = put();
     // Where a picture is too narrow for the name of its part, the parts stand with the facts.
     if (KINDS[x.kind].many && P.places.dataset.short) {
@@ -1186,11 +1310,11 @@ function drawChosen(lay, H) {
   let wx;
   let wy;
   let ww;
-  if (a >= 1) {
+  if (a >= 1 || lay.small) {
     ww = rw;
     Object.assign(P.words.style, { width: `${ww}px`, maxHeight: '' });
     const need = P.words.scrollHeight;
-    ph = Math.max(80, Math.min(0.5 * H, lay.bottom - lay.top - need - 24, rw / a));
+    ph = Math.max(lay.small ? 160 : 80, Math.min((lay.small ? 0.42 : 0.5) * H, lay.bottom - lay.top - need - 24, rw / a));
     pw = ph * a;
     wx = lay.right.x;
     wy = lay.top + ph + 24;
@@ -1204,7 +1328,7 @@ function drawChosen(lay, H) {
   }
   Object.assign(P.words.style, { left: `${wx}px`, top: `${wy}px`, width: `${ww}px`, maxHeight: `${Math.max(0, lay.bottom - wy)}px` });
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
-  setPicture(P.large, pw, ph, seen, pic.none ? 'none' : 'waiting');
+  setPicture(P.large, pw, ph, seen, pic.none ? 'none' : 'waiting', null, null, [signOf(x, 'button')].filter(Boolean));
   uncut(on?.el);
   R.play.go();
 }
@@ -1226,21 +1350,20 @@ const canWave = (x) => !!x?.raw?.mark && (!x.set || x.set === 'fine');
 // and Down), the findings in the middle (Left and Right), the chosen one's own, the way out. What has three
 // of its own (a note, a finding of the checks) has them in the place of Left and Right, which move through
 // them all the same.
-function drawCommands(lay) {
+function commands() {
   const x = chosen();
-  const cmds = [
-    R.rows.length > 1 && { id: 'rows', keys: ['↑', '↓'], label: 'Groups' },
+  return [
+    R.walks && { id: 'groups', keys: ['↑', '↓'], label: 'Groups' },
     x?.kind !== 'note' && !canWave(x) && R.list.length > 1 && { id: 'lines', keys: ['←', '→'], label: 'Findings' },
-    runsOf(x).length > 0 && { id: 'play', keys: ['Space'], label: R.play.of(x)?.playing ? 'Pause' : 'Play' },
+    // On a phone the sign on the picture is enough.
+    !R.page.small && runsOf(x).length > 0 && { id: 'play', keys: ['Space'], label: R.play.of(x)?.playing ? 'Pause' : 'Play' },
     x && R.onGoto && x.film_s != null && { id: 'goto', keys: ['Return'], label: 'Go to' },
     canWave(x) && { id: 'fine', keys: ['F'], label: x.set === 'fine' ? 'Bring back' : 'Fine as it is' },
     ...noteActions(x),
-  ].filter(Boolean);
-  frameBar(R.parts.commands, lay.fr, cmds, command, whichOf(x));
+  ];
 }
 function command(id) {
   if (id === 'lines') return move(1);
-  if (id === 'rows') return step(1);
   if (id === 'goto') return goto();
   if (id === 'play') return play();
   if (id === 'fine') return wave();
@@ -1251,11 +1374,6 @@ function move(d) {
   R.chosen = clamp(R.chosen + d, 0, R.list.length - 1);
   reveal();
   draw();
-}
-// To the row before or after among those with something in them, opening its group.
-function step(d) {
-  const to = groupsStep(groupsData(), d);
-  if (to) pickRow(to.row);
 }
 function goto() {
   const x = chosen();
@@ -1283,28 +1401,78 @@ async function wave() {
   if (failed != null) me.said = `Nothing was changed. ${failed}`.trim();
   if (!me.owed) await readAgain();
 }
+async function actIntent(factId, checked) {
+  const me = R;
+  if (!me || !factId) return;
+  me.said = '';
+  try {
+    await me.api.act([{ op: 'range_fact_check', project: me.project, fact: factId, checked }]);
+  } catch (e) {
+    if (R !== me) return;
+    me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    draw();
+    return;
+  }
+  if (R !== me) return;
+  await readAgain();
+}
+async function saveSuggestedRule() {
+  const me = R;
+  const dr = me?.ruleDraft;
+  if (!dr || dr.busy) return;
+  dr.busy = true;
+  me.said = '';
+  draw();
+  const condition = { ...(dr.condition || {}), exempt_marked_intent: dr.exemptMarked };
+  if (dr.scope === 'part' && dr.part) condition.only_parts = [dr.part];
+  const op = {
+    op: 'check',
+    project: me.project,
+    measure: dr.measure,
+    level: 'work',
+    text: `${dr.label}${dr.scope === 'part' && dr.part ? ` in ${dr.part}` : ''}`,
+    ...condition,
+  };
+  try {
+    await me.api.act([op]);
+  } catch (e) {
+    if (R !== me) return;
+    dr.busy = false;
+    me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
+    draw();
+    return;
+  }
+  if (R !== me) return;
+  me.ruleDraft = null;
+  await readAgain();
+}
 async function readAgain() {
   const me = R;
   const read = (more) => me.api.read(`/api/board/findings?${new URLSearchParams({ project: me.project, ...more })}`).catch(() => null);
   const [cont, fine] = await Promise.all([read({}), read({ check: 'fine' })]);
   if (R !== me || me.owed || !cont) return;
   const next = checksOf(cont);
+  const nextMeasured = measuredOf(cont);
   const row = me.row ?? '';
   const kind = row.startsWith('check:') ? row.slice(6) : null;
+  const mKind = row.startsWith('measured:') ? row.slice(9) : null;
   // The list in hand with it, so that it is there when it is drawn.
-  if (next.n.get(kind)) await Promise.all([readCheck(kind, 0, next), readCheck(kind, Math.min(me.chosen, next.n.get(kind) - 1), next)]);
+  if (kind && next.n.get(kind)) await Promise.all([readCheck(kind, 0, next), readCheck(kind, Math.min(me.chosen, next.n.get(kind) - 1), next)]);
+  if (mKind && nextMeasured.n.get(mKind)) await Promise.all([readMeasured(mKind, 0, nextMeasured), readMeasured(mKind, Math.min(me.chosen, nextMeasured.n.get(mKind) - 1), nextMeasured)]);
+  if (row === 'exempted:all' && cont.exempted_count > 0) await readCheck('exempted', 0, next);
   if (R !== me || me.owed || me.row !== (row || null)) return;
   me.cont = cont;
   me.checks = next;
+  me.measured = nextMeasured;
   const set = fineOf(fine);
   if (set) me.more.set('fine', set);
   else me.more.delete('fine');
   // The last of its kind is gone: the first kind of its heading that has some, else the first there is.
-  const { noteRows, checkRows, more } = rowsOf();
-  const all = [...checkRows, ...more.get('fine') ?? []];
+  const { noteRows, checkRows, measuredRows, exemptedRows, more } = rowsOf();
+  const all = [...checkRows, ...measuredRows, ...exemptedRows, ...more.get('fine') ?? []];
   if (me.row && !me.row.startsWith('note:') && !all.concat(...more.values()).some((r) => r.key === me.row)) {
     const to = all.find((r) => r.group === groupOf(me.row)) ?? all[0] ?? noteRows.find((r) => r.count);
-    if (to) { me.row = to.key; me.open = groupOf(to.key); me.chosen = 0; }
+    if (to) { go(to.key, groupOf(to.key)); me.chosen = 0; }
   }
   relist();
   draw();
@@ -1334,14 +1502,9 @@ async function act(id) {
   relist();
   draw();
 }
+// The keys of what is in hand; the page has the others (page.js).
 function onKey(ev) {
-  if (!R) return;
-  // While Review is open every key is its own.
-  ev.stopPropagation();
-  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const k = ev.key;
-  const map = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => move(-1), ArrowRight: () => move(1), Enter: goto, Escape: closeReview, a: () => act('answered'), A: () => act('answered'), v: () => act('verify'), V: () => act('verify'), ' ': () => play(), f: wave, F: wave, o: () => act('reopen'), O: () => act('reopen') };
-  if (!map[k]) return;
-  ev.preventDefault();
-  map[k]();
+  const does = { ArrowLeft: () => move(-1), ArrowRight: () => move(1), Enter: goto, ' ': () => play(), f: wave, a: () => act('answered'), v: () => act('verify'), o: () => act('reopen') }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
+  does?.();
+  return !!does;
 }

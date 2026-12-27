@@ -8,10 +8,9 @@ import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { filmUsesByAsset } from '../moments.mjs';
 import { forgettable, found } from '../newest.mjs';
 import {
-  OWNER_READER, DERIVED_ANALYZER_VERSION, MAX_CACHE,
-  PLACE_VISION_LABELS, ENV_LABELS, SUBJECT_LABELS, OPENING_ENV_LABELS, NAT_SOUND_LABELS,
-  round2, round3, cleanLabel, dayOf, cellOf,
-  canSeeSpeech, canSeeClass, mergeSpans, subtractSpanList, safeJson, loadRunsIndex, analyzerMetaOfRun,
+  OWNER_READER, MAX_CACHE,
+  round2, round3, dayOf, cellOf,
+  canSeeSpeech, canSeeClass, safeJson, loadRunsIndex, analyzerMetaOfRun,
 } from './common.mjs';
 import { countedPeople } from './described.mjs';
 import {
@@ -213,6 +212,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const peopleIndex = [];
     for (const cl of faceOut.clusters ?? []) {
       const visibleName = cl.name ?? null;
+      const visibleLetter = cl.letter ?? null;
       const clipsList = (cl.clips ?? []).filter((c) => {
         const hold = heldOf(c.asset);
         return hold !== true;
@@ -220,6 +220,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
       peopleIndex.push({
         id: cl.id,
         name: visibleName,
+        ...(visibleLetter ? { letter: visibleLetter } : {}),
         named: !!visibleName,
         recurring: !!cl.recurring,
         ...(cl.passing ? { passing: true } : {}),
@@ -238,6 +239,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         arr.push({
           id: cl.id,
           name: visibleName,
+          ...(visibleLetter ? { letter: visibleLetter } : {}),
           named: !!visibleName,
           recurring: !!cl.recurring,
           ...(cl.passing ? { passing: true } : {}),
@@ -638,6 +640,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         cp.ranges.forEach(([fa, fb], idx) => {
           const raw = {
             person: cp.id,
+            ...(cp.letter ? { letter: cp.letter } : {}),
             ...(cp.name ? { name: cp.name } : {}),
             recurring: cp.recurring,
             appearances: cp.appearances,
@@ -651,8 +654,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
             from_s: round6(fa),
             to_s: round6(fb),
             kind: 'face_appearance',
-            label: cp.name ?? cp.id,
-            value: { person: cp.id, ...(cp.name ? { name: cp.name } : {}), appearances: cp.appearances },
+            label: cp.name ?? cp.letter ?? cp.id,
+            value: { person: cp.id, ...(cp.letter ? { letter: cp.letter } : {}), ...(cp.name ? { name: cp.name } : {}), appearances: cp.appearances },
             raw,
             confidence: null,
             source: 'measured',

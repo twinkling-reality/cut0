@@ -22,7 +22,20 @@ const SECTION_TAG_RE = /^\[[^\]]{1,40}\]$/;
 const round3 = (x) => Math.round(x * 1000) / 1000;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
+// Written a syllable a sign: a Hangul block, a kana, a Chinese character. The small kana after another
+// (kya, fa) belong to that one's syllable; the small tsu and the long mark are held as long as any other.
+const SIGN = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30fc]/gu;
+const JOINED = /[\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u308e\u30a1\u30a3\u30a5\u30a7\u30a9\u30e3\u30e5\u30e7\u30ee]/g;
+
 function countWordSyllables(w) {
+  // Letters that came apart are put together first: a block can be written as the letters it is made of.
+  const whole = w.normalize('NFKC');
+  const signs = whole.replace(JOINED, '').match(SIGN)?.length ?? 0;
+  const rest = whole.replace(SIGN, '');
+  return signs + (rest || !signs ? countLetterSyllables(rest) : 0);
+}
+
+function countLetterSyllables(w) {
   const clean = w.replace(/[^a-z]/g, '');
   if (!clean) return 1;
   if (clean.length <= 3) return 1;

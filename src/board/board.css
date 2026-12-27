@@ -67,7 +67,7 @@ p { margin: 0; }
 .only-line b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .only-copy { margin-top: 24px; max-width: 60em; user-select: all; -webkit-user-select: all; }
 .whole { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: top; }
-.only-action { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; text-decoration: none; margin-top: 32px; padding: 0 20px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); letter-spacing: inherit; cursor: pointer; transition: background-color 200ms ease-out, transform 120ms ease-out; }
+.only-action { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; text-decoration: none; margin-top: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); letter-spacing: inherit; cursor: pointer; transition: background-color 200ms ease-out, transform 120ms ease-out; }
 .only-action:hover { background: var(--hair); }
 .only-action:active { transform: scale(0.97); }
 .only-more { margin-top: var(--gap); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
@@ -76,7 +76,6 @@ p { margin: 0; }
 :is(.only-action, .only-more):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .only-action, .only-more { transition: none; } .only-action:active { transform: none; } }
 .plane { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
-.world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .items { position: absolute; inset: 0; }
 .item { position: absolute; }
 /* The frame (frame.js), the same in every view: the top line (the film's name, one door on the
@@ -110,7 +109,7 @@ p { margin: 0; }
 .frame-line-left.says > :not(.frame-title, .frame-said) { display: none; }
 .frame-said { color: var(--ink); font-size: var(--label-size); white-space: nowrap; }
 .frame-fault { color: var(--fault); }
-.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
+.frame-act { pointer-events: auto; white-space: nowrap; height: 22px; margin-left: 4px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 200ms ease-out; }
 .frame-act:hover { background: var(--hair); }
 .frame-act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .frame-commands { position: absolute; display: flex; align-items: center; gap: var(--block); pointer-events: auto; }
@@ -118,17 +117,26 @@ p { margin: 0; }
    letters of 13: frame b4 has 37 on 16. Only a chat to connect carries the one colour. Play (chapters.js,
    library.js) looks the same, as wide as its word. */
 .frame-line > .frame-views { margin-left: auto; }
-:is(.place-button, .play-button) { flex: none; box-sizing: border-box; height: 28px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
+:is(.place-button, .play-button) { flex: none; box-sizing: border-box; height: 28px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); text-align: center; white-space: nowrap; cursor: pointer; pointer-events: auto; transition: box-shadow 200ms ease-out; }
 .place-button { width: 152px; }
-@supports (corner-shape: squircle) { :is(.place-button, .play-button) { corner-shape: squircle; border-radius: 16px; } }
 :is(.place-button, .play-button):hover { box-shadow: var(--lift-over); }
-.place-button.connect { background: var(--here); color: var(--page); }
+.place-button.connect { background: var(--ink); color: var(--page); }
 :is(.place-button, .play-button):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* On a picture, at its lower left inside it. */
 .picture-play { position: absolute; left: var(--gap); bottom: var(--gap); display: inline-flex; align-items: center; justify-content: center; margin: 0; }
 /* Two on one picture (film-player.js): side by side from its lower left, a row apart. */
 .picture-acts { position: absolute; left: var(--gap); bottom: var(--gap); display: flex; gap: var(--row); pointer-events: none; }
 .picture-acts > .picture-play { position: static; }
+/* A sign (icons.js), drawn in the ink of what holds it. */
+.icon { display: block; flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon > .solid { fill: currentColor; stroke: none; }
+/* What lies on a picture that plays: smoked glass, under the signs of a player. */
+.cut-glass { display: flex; align-items: center; height: 40px; border-radius: 20px; background: rgb(22 24 26 / 0.62); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.16); pointer-events: auto; transition: opacity 160ms ease-out, translate 160ms ease-out; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .cut-glass { background: rgb(22 24 26 / 0.84); } }
+@media (prefers-reduced-transparency: reduce) { .cut-glass { background: rgb(22 24 26 / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+.cut-glass.picture-play { width: 40px; padding: 0; border: 0; color: #fff; cursor: pointer; }
+.cut-glass.picture-play:hover { background: rgb(22 24 26 / 0.78); }
+.cut-glass.picture-play:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
 .picture-acts > [hidden] { display: none; }
 .frame-command { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; font: inherit; pointer-events: auto; flex: none; }
 .frame-key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 5px; background: var(--button); color: var(--ink); font-size: var(--label-size); line-height: 1; }
@@ -144,6 +152,8 @@ main[data-asking] .frame-command[data-command="next"] .frame-label { color: inhe
 .frame-label { transition: color 200ms ease-out; }
 .frame-command { transition: transform 120ms ease-out; }
 .frame-command:hover .frame-key { background: var(--hair); }
+/* A phone has no keys: the word alone is the button. */
+@media (pointer: coarse) { .frame-command .frame-key { display: none; } }
 /* The pointer is on the button or the picture's place, never on the still inside it: a still comes, goes and
    moves while he presses. */
 button img, .item img { pointer-events: none; }
@@ -159,14 +169,32 @@ button img, .item img { pointer-events: none; }
 /* In a narrow window they stand closer, and at 1024 without the caps of their two keys, which go on working:
    so a name of 28 letters, or the longest that is said beside it (271 px), stands whole beside the one button. */
 @media (max-width: 1180px) { .frame-views { gap: 19px; } }
-@media (max-width: 1080px) { .frame-views > .frame-view-key { display: none; } }
-/* With no key cap before it, the current page's corner marks reach 24 before the row: Play film keeps clear of them. */
-@media (max-width: 1080px) { .frame-line-left + .play-button { margin-right: var(--gap); } }
-.frame-view { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
+@media (max-width: 1080px) {
+  .frame-line { gap: 8px; }
+  .frame-views { gap: 22px; }
+  .frame-views > .frame-view-key { display: none; }
+  .frame-line-left + .play-button { margin: -3px 24px -3px -4px; padding: 0 5px; }
+  .place-button { width: 116px; padding: 0 4px; }
+}
+.frame-view { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; height: 22px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; color: var(--ink-3); cursor: pointer; transition: color 200ms ease-out; }
+.phone-dock { display: none; }
+@media (max-width: 720px) {
+  .frame-line { left: 10px !important; right: 10px !important; width: auto !important; gap: 8px; }
+  /* The pages are along the foot (.phone-dock); the top line keeps the film's name. */
+  .frame-views { display: none; }
+  .place-button { width: auto; padding: 0 8px; font-size: 11px; }
+  .phone-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; padding: 0 6px env(safe-area-inset-bottom, 0px); background: var(--page); border-top: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; }
+  .phone-dock::-webkit-scrollbar { display: none; }
+  /* The page he is on in the same filled bar as the top row's (.frame-view-bar). */
+  .phone-dock-btn { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--label-size); white-space: nowrap; cursor: pointer; }
+  .phone-dock-btn > span { padding: 4px 7px; }
+  .phone-dock-btn.on > span { background: var(--here); color: var(--page); font-weight: 600; }
+}
 .frame-view::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .frame-view:hover { color: var(--ink-2); }
 .frame-view:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
-.frame-view.here { anchor-name: --frame-here; color: var(--page); font-weight: 600; cursor: default; }
+.frame-view.here { anchor-name: --frame-here; color: var(--page); font-weight: 600; }
+.frame-view[aria-current=page] { cursor: default; }
 .frame-view.here:focus-visible { outline: none; }
 .frame-view-bar { position: absolute; z-index: -1; position-anchor: --frame-here; left: calc(anchor(left) - 12px); right: calc(anchor(right) - 12px); top: anchor(top); bottom: anchor(bottom); background: var(--here); pointer-events: none; }
 .frame-view-mark { position: absolute; position-anchor: --frame-here; left: calc(anchor(left) - 18px); right: calc(anchor(right) - 18px); top: calc(anchor(top) - 6px); bottom: calc(anchor(bottom) - 6px); pointer-events: none; }
@@ -286,11 +314,13 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 .reading-picture > img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; translate: none; object-fit: cover; }
 @supports (corner-shape: squircle) { .reading-picture { corner-shape: squircle; } }
 .reading-plan, .reading-answers { list-style: none; margin: 0 0 var(--gap); padding: 0; }
-.reading-answers { display: flex; flex-direction: column; gap: var(--row); }
-.reading-choice { display: flex; align-items: flex-start; gap: var(--row); padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
-.reading-choice .frame-key { flex: none; }
+.reading-answers { display: flex; flex-direction: column; gap: 6px; }
+/* An answer is a button as wide as the card, its key at its left end. */
+.reading-choice { box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 32px; padding: 5px 16px 5px 5px; border: 0; border-radius: 16px; background: var(--button); font: inherit; letter-spacing: inherit; text-align: left; color: var(--ink); cursor: pointer; transition: transform 120ms ease-out; }
+.reading-choice .frame-key { flex: none; min-width: 22px; border-radius: 11px; background: var(--card); }
+.question.answered .reading-choice { width: auto; }
 .reading-choice.on .frame-key { background: var(--ink); color: var(--page); }
-.reading-choice:not(.on):hover .frame-key { background: var(--hair); }
+.reading-choice:not(:disabled):hover { background: var(--hair); }
 .reading-choice:disabled { cursor: default; }
 .reading-choice:disabled, .reading-answers.quiet .frame-key { color: var(--ink-3); }
 .reading-choice:active { transform: scale(0.97); transform-origin: 0 50%; }
@@ -303,7 +333,6 @@ span.field { display: inline-flex; align-items: center; white-space: nowrap; }
 /* What a post says is read, not only glanced at: more of it before W. */
 .question > p.reading-context.whole { -webkit-line-clamp: 6; white-space: pre-line; color: var(--ink-2); }
 .question > p.reading-context.open { display: block; white-space: pre-line; -webkit-line-clamp: none; color: var(--ink); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
-.reading-context.open.scrolling { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 /* What he said (said.js): the words alone, one under another, small over them the question they answer; then
    what opens the others. All of them, whole, under the day he said it, where there is room beside the facts. */
 dl.reading-list dd.reading-yours, dl.sv-rows dd.reading-yours { display: flex; flex-direction: column; align-items: flex-start; gap: var(--row); }
@@ -314,9 +343,14 @@ dl.reading-list dd.reading-yours, dl.sv-rows dd.reading-yours { display: flex; f
 button.said-of, .said-more { cursor: pointer; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 button.said-of:hover, .said-more:hover { text-decoration-color: currentColor; }
 .said-more { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink-3); }
-.chapter-said { margin-top: var(--block); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); color: var(--ink); }
-.chapter-said .said-name { margin: 0 0 4px; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
-.chapter-said .said-words { -webkit-line-clamp: none; display: block; }
-.chapter-said .said-of { white-space: normal; }
-/* More of them under the edge: the foot fades, as a list's does. */
-.chapter-said.more { mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); }
+/* The end of a text that goes on (more.js). It takes the ground it stands on from --under. */
+.has-more { position: relative; }
+.has-more::after { content: 'More'; position: absolute; right: 0; bottom: 0; padding-left: 28px; background: linear-gradient(90deg, transparent, var(--under, var(--card)) 20px); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+/* On or off, the same on every page and in the ink of what is chosen: no outline, the knob white in both. It is a sign; what is
+   pressed is around it, and says how it stands. */
+.switch-sign { position: relative; flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--rule); cursor: pointer; transition: background-color 150ms ease-out; }
+.switch-sign::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); transition: translate 150ms ease-out; }
+:is(.place-turn:hover > .switch-sign, .switch-sign:hover) { background: var(--sign); }
+:is([aria-checked=true] > .switch-sign, .switch-sign.on) { background: var(--ink); }
+:is([aria-checked=true] > .switch-sign, .switch-sign.on)::after { translate: 12px 0; }
+@media (prefers-reduced-motion: reduce) { .switch-sign, .switch-sign::after { transition: none; } }

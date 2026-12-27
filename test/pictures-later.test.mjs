@@ -30,11 +30,17 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify({ started: process.argv.slice(3) }) + '\\n');
 if (fs.existsSync(${JSON.stringify(path.join(dir, 'lacks'))})) { console.error('No module named onnxruntime'); process.exit(1); }
+// blind: a file with the second from which on no frame can be decoded.
+const blind = (t) => { try { return t >= Number(fs.readFileSync(${JSON.stringify(path.join(dir, 'blind'))}, 'utf8')); } catch { return false; } };
+// most: a file with how many of all that was asked so far, whoever it was asked, is answered; the next one waits.
+const most = ${JSON.stringify(path.join(dir, 'most'))};
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const q = JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify(q) + '\\n');
   while (fs.existsSync(${JSON.stringify(path.join(dir, 'slow'))})) await new Promise((r) => { setTimeout(r, 20); });
-  console.log(JSON.stringify({ ok: true, dim: ${SIGLIP2_DIM}, ms: fs.existsSync(${JSON.stringify(path.join(dir, 'pace'))}) ? 5000 * q.timestamps.length : 1, frames: (q.timestamps ?? [0]).map((t) => ({ t, vec_f16_b64: ${JSON.stringify(VEC.toString('base64'))} })) }));
+  const n = fs.readFileSync(${JSON.stringify(asked)}, 'utf8').split('"file":').length - 1;
+  while (fs.existsSync(most) && n > Number(fs.readFileSync(most, 'utf8'))) await new Promise((r) => { setTimeout(r, 20); });
+  console.log(JSON.stringify({ ok: true, dim: ${SIGLIP2_DIM}, ms: fs.existsSync(${JSON.stringify(path.join(dir, 'pace'))}) ? 5000 * q.timestamps.length : 1, frames: (q.timestamps ?? [0]).filter((t) => !blind(t)).map((t) => ({ t, vec_f16_b64: ${JSON.stringify(VEC.toString('base64'))} })) }));
 }
 `, { mode: 0o755 });
 process.env.CUT0_PYTHON = program;
@@ -57,6 +63,12 @@ function film(name, clips) {
   return { dataDir, store, begin };
 }
 const hold = (store, ref, held) => store.ownerFinish(store.ownerBegin([{ op: 'hold', asset: id(ref), hold: held }]));
+
+test('a clip that is to be followed waits for its small copy while that is being made, as every look that may be read from it does', () => {
+  const f = film('later-follow', [[1], [2]]); const ingest = f.begin(); const small = f.store.enqueueJob({ project: 'film', ref: id(1), kind: 'proxy' });
+  ingest.reanalyseLayer('film', 'follow'); const of = (n) => f.store.jobFor('follow', id(n), 'film');
+  assert.deepEqual(of(1).after, [small.id]); assert.deepEqual(of(2).after ?? [], []); ingest.close?.();
+});
 
 test('a new clip is made searchable by picture after its frames were looked at, where the model is here', () => {
   const f = film('later-new', [[1], [2, { type: 'image' }], [3, { type: 'audio' }]]);
@@ -256,6 +268,64 @@ test('new footage is looked at at a level that gets on, and what is caught up on
   store.close();
 });
 
+test('each new clip has some of its pictures looked at before any is finished, also after a start in between', async (t) => {
+  const file = (await makeMedia(tmpDir('later-turns-small'), ['late.mp4']))['late.mp4'];
+  const f = film('later-turns', [[1, { file }], [2, { file, long: 9 }], [3, { file, long: 14 }], [4, { file, long: 20 }]]);
+  const { store } = f;
+  putPictureModel(f.dataDir);
+  const see = (n, count) => store.atomic(() => store.observe(store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(n), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: count }, (_, t) => ({ t: t + 0.5, labels: [], people: 0, faces: 0 })) } }]));
+  for (const [n, count] of [[1, 12], [2, 8], [3, 2], [4, 20]]) see(n, count);
+  const most = path.join(dir, 'most');
+  // Left behind, it would hold up every test after this one.
+  t.after(() => fs.rmSync(most, { force: true }));
+  const answer = (more) => fs.writeFileSync(most, String(questions().filter((q) => q.file).length + more));
+  const from = questions().length;
+  const told = () => questions().slice(from).filter((q) => q.file).map((q) => [Number(path.basename(q.file, '.mov').slice(5)), q.timestamps]);
+  const many = () => told().map(([n, at]) => [n, at.length]);
+  const agents = (ingest) => createAgentWork({ store, pictures: ingest.pictures }).view('film', []).chats.map((c) => c.doing.text);
+  const look = (n, more = {}) => store.enqueueJob({ project: 'film', ref: id(n), kind: 'visual-embed', ...more });
+  const [one, two] = [look(1), look(2), look(3)];
+  answer(0);
+  let ingest = f.begin();
+  ingest.start();
+  await waitFor(() => told().length === 1);
+  assert.deepEqual(agents(ingest), ['Measures picture and sound for 3 new clips, so that they can be searched.']);
+  answer(2);
+  await waitFor(() => told().length === 4);
+  assert.deepEqual(agents(ingest), ['Measures picture and sound for the rest of 2 new clips, so that they can be searched.']);
+  // cut0 stops while the rest of the first one is looked at, and starts again.
+  await ingest.stop();
+  assert.deepEqual(told().slice(0, 3), [[1, [6.5]], [2, [4.5]], [3, [0.5, 1.5]]], 'the one in the middle while others wait');
+  assert.deepEqual([one, two].map((j) => [store.getJob(j.id).status, store.getJob(j.id).data.begun]), [['queued', true], ['queued', true]]);
+  ingest = f.begin();
+  look(4);
+  fs.rmSync(most);
+  ingest.start();
+  await ingest.idle();
+  assert.deepEqual(many().slice(4), [[4, 8], [4, 12], [1, 8], [1, 3], [2, 7]], 'one that came meanwhile goes before the rest of the others');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM visual_embeddings').get().n, 42, 'and in the end every picture of each was looked at, once');
+  assert.deepEqual([one, two].map((j) => [store.getJob(j.id).status, store.getJob(j.id).attempts]), [['done', 2], ['done', 1]], 'to step back is no attempt; the stop of cut0 was one');
+  // A long one that was alone when it began.
+  await ingest.stop();
+  store.db.prepare('DELETE FROM visual_embeddings').run();
+  answer(0);
+  ingest = f.begin();
+  ingest.start();
+  const n = told().length;
+  look(4);
+  ingest.wake();
+  await waitFor(() => told().length === n + 1);
+  look(3);
+  answer(1);
+  await waitFor(() => told().length === n + 3);
+  assert.deepEqual(agents(ingest), ['Measures picture and sound for the rest of 1 new clip, so that they can be searched.']);
+  fs.rmSync(most);
+  await ingest.idle();
+  assert.deepEqual(many().slice(n), [[4, 8], [3, 2], [4, 8], [4, 4]], 'one that was alone makes room for one that comes');
+  await ingest.stop();
+  store.close();
+});
+
 test('on a busy Mac the lots get smaller, and what ran out of time goes on by itself', async (t) => {
   const file = (await makeMedia(tmpDir('later-busy-small'), ['late.mp4']))['late.mp4'];
   const f = film('later-busy', [[1, { file }], [2], [3, { file, long: 9 }]]);
@@ -267,7 +337,7 @@ test('on a busy Mac the lots get smaller, and what ran out of time goes on by it
   t.after(() => { for (const x of [slow, pace]) fs.rmSync(x, { force: true }); });
   const from = questions().length;
   const lots = () => questions().slice(from).filter((q) => q.file).map((q) => q.timestamps?.length ?? 1);
-  const job = () => ({ id: 1, project: 'film', ref: id(1), tier: 3, data: {} });
+  const job = () => ({ id: 1, project: 'film', ref: id(1), kind: 'visual-embed', tier: 3, data: {} });
   const ctx = { store, dataDir: f.dataDir, sourceFile: () => path.join(f.dataDir, 'clip_1.mov'), progress: () => () => {} };
   // The program is started by a look that has all the time it needs: on a Mac as busy as that it takes some.
   assert.deepEqual(await createEmbedHandlers(ctx, { stepBack: async () => 'first' }).visualEmbed(job()), { steppedBack: 'stepped back for newer work' });
@@ -302,33 +372,29 @@ test('new footage goes by how busy the cores are, not by the load, and says why 
   putPictureModel(f.dataDir);
   const agents = (ingest) => createAgentWork({ store, pictures: ingest.pictures }).view('film', []).chats.map((c) => [c.name, c.doing.text, c.waits === true]);
   const of = (n, kind = 'visual-embed') => store.jobFor(kind, id(n), 'film').status;
-  let [share, pressure] = [0.95, 1];
+  let [share, pressure] = [0.1, 2];
   let asked = 0;
   const busy = { loadLimit: undefined, loadOf: () => 100, cores: { busy: () => { asked++; return share; }, anew() {} }, pressure: async () => pressure };
   const seen = (n) => waitFor(() => asked >= n);
   store.enqueueJob({ project: 'film', ref: id(1), kind: 'visual-embed' });
-  for (const kind of ['motion', 'speech']) store.enqueueJob({ project: 'film', ref: id(2), kind });
+  for (const kind of ['motion', 'segment']) store.enqueueJob({ project: 'film', ref: id(2), kind });
   store.enqueueJob({ project: 'film', ref: id(3), kind: 'visual-embed', later: true });
   let ingest = f.begin(busy);
   ingest.start();
-  await seen(4);
-  assert.deepEqual([of(1), agents(ingest)], ['queued', [['cut0', '1 new clip waits to be looked at: other programs use nearly all of this Mac now. It goes on by itself.', true]]]);
   // Short of memory: that is looked at first, and says no with every core free.
-  [share, pressure] = [0.1, 2];
-  asked = 0;
   await seen(4);
-  assert.deepEqual([of(1), agents(ingest)[0][1]], ['queued', '1 new clip waits to be looked at: this Mac is short of memory now. It goes on by itself.']);
-  // With cores free it starts, alone: what else waits for the load still does, and so does what is caught up on.
-  [share, pressure] = [0.89, 1];
+  assert.deepEqual([of(1), agents(ingest)], ['queued', [['cut0', '1 new clip waits to be measured: this Mac is short of memory now. It goes on by itself.', true]]]);
+  // Else it starts, alone, also while others use every core: what else waits for the load still does, and so does what is caught up on.
+  [share, pressure] = [1, 1];
   await waitFor(() => of(1) === 'done');
   asked = 0;
   await seen(4);
-  assert.deepEqual([of(2, 'motion'), of(2, 'speech'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
+  assert.deepEqual([of(2, 'motion'), of(2, 'segment'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
   // One whose frames are not looked at yet: that comes first.
-  store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [store.jobFor('speech', id(2), 'film').id] });
+  store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [store.jobFor('segment', id(2), 'film').id] });
   asked = 0;
   await seen(4);
-  assert.equal(agents(ingest)[0][1], 'Reads in 1 new clip, then looks at the pictures, so that they can be searched.');
+  assert.equal(agents(ingest)[0][1], 'Reads in 1 new clip, then measures picture and sound, so that they can be searched. It takes longer: other programs use nearly all of this Mac now.');
   await ingest.stop();
   // A limit of his own holds back all there is.
   store.db.prepare("UPDATE jobs SET waiting = 0 WHERE kind = 'visual-embed'").run();
@@ -336,7 +402,7 @@ test('new footage goes by how busy the cores are, not by the load, and says why 
   ingest.start();
   asked = 0;
   await seen(4);
-  assert.deepEqual([of(2), agents(ingest)[0][1]], ['queued', '1 new clip waits to be looked at: this Mac is busier than the limit you gave cut0. It goes on by itself.']);
+  assert.deepEqual([of(2), agents(ingest)[0][1]], ['queued', '1 new clip waits to be measured: this Mac is busier than the limit you gave cut0. It goes on by itself.']);
   await ingest.stop();
   store.close();
 });
@@ -352,7 +418,8 @@ test('how busy the cores are is read over some seconds, not at one moment', () =
   assert.equal(after(30, 1), null, 'what was read long ago is not taken for now');
   assert.equal(after(5, 0.5), 0.5);
   cores.anew();
-  assert.equal(cores.busy(), null);
+  assert.equal(cores.busy(), 0.5, 'and just after it is told to read from here on, what it knew');
+  assert.equal(after(20, 1), null);
   assert.ok(Number.isFinite(createCores().busy() ?? 0));
 });
 
@@ -386,4 +453,34 @@ test('a folder of real files goes all the way', async () => {
     assert.deepEqual(clips.map((c) => d.store.jobFor('visual-embed', c, 'film').status), ['done', 'done']);
     assert.deepEqual([...visualAssets(d.store, 'film')].sort(), clips.sort());
   } finally { await d.stop(); }
+});
+
+test('how busy the cores are is known also just after a look at pictures ended, or nothing would start over the limit until then', () => {
+  let at = 0; let idle = 0; let all = 0;
+  const cores = createCores({ clock: () => at, read: () => ({ idle, all }) });
+  const goOn = (ms, free) => { at += ms; all += ms; idle += ms * free; return cores.busy(); };
+  assert.equal(cores.busy(), null);
+  assert.equal(Math.round(goOn(4000, 0.6) * 10) / 10, 0.4);
+  cores.anew();
+  assert.equal(Math.round(goOn(1000, 0) * 10) / 10, 0.4, 'the last it knew holds until a few seconds are read');
+  // What is read since is of the time since alone.
+  assert.equal(Math.round(goOn(4000, 0.1) * 10) / 10, 0.9);
+});
+
+test('a clip of which no picture could be decoded is not one that can be searched by picture, and one that lacks some says how many', async (t) => {
+  const file = (await makeMedia(tmpDir('later-blind-small'), ['late.mp4']))['late.mp4'];
+  const f = film('later-blind', [[1, { file }]]);
+  putPictureModel(f.dataDir);
+  f.store.atomic(() => f.store.observe(f.store.startRun(extractorActor('vision', 'Vision', 'test'), 'film', { asset: id(1), params: {} }), [{ name: 'vision.frames', value: { frames: Array.from({ length: 4 }, (_, n) => ({ t: n + 0.5, labels: [], people: 0, faces: 0 })) } }]));
+  const blind = path.join(dir, 'blind'); t.after(() => fs.rmSync(blind, { force: true }));
+  const { visualEmbed } = createEmbedHandlers({ store: f.store, dataDir: f.dataDir, sourceFile: () => path.join(f.dataDir, 'clip_1.mov'), progress: () => () => {} });
+  const look = () => visualEmbed({ id: 1, project: 'film', ref: id(1), kind: 'visual-embed', tier: 3, data: {} });
+  fs.writeFileSync(blind, '0');
+  // Said so that it is tried again by itself, as the other looks are (ingest/why.mjs).
+  await assert.rejects(look, /no frame of this movie could be decoded/);
+  fs.writeFileSync(blind, '2');
+  assert.match((await look()).note, /^embedded 2 keyframes .*; 2 could not be decoded$/);
+  // What is there stays searchable, whatever becomes of the rest.
+  assert.match((await look()).note, /^embedded 0 keyframes .*; 2 could not be decoded$/);
+  f.store.close();
 });

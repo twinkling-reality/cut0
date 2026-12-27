@@ -6,8 +6,11 @@ import { stillsLimits } from '../stills-sent.mjs';
 import { addressHere } from '../this-mac.mjs';
 import { Refusal } from '../refusal.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../visual-search.mjs';
-import { META_READER, META_TYPES, NO_PICTURE_MODEL } from './common.mjs';
+import { META_READER, META_TYPES, NO_PICTURE_MODEL, NO_SPEECH_MODEL } from './common.mjs';
+import { SHOTS } from '../clip-cuts.mjs';
+import { MARKS } from '../clip-marks-told.mjs';
 import { NO_FINER_FACES, finerFacesHere } from './handlers/faces.mjs';
+import { UNDECODED } from './why.mjs';
 
 // Failures whose cause cut0 now handles: retryFailed queues these again unless asked for all.
 export const HANDLED = [
@@ -18,10 +21,15 @@ export const HANDLED = [
 
 export const handledBy = (j) => HANDLED.find((h) => (!h.kinds || h.kinds.includes(j.kind)) && h.re.test(j.error ?? ''));
 
+// Steps whose pictures the Mac could not decode or make just then: after how long they are tried again, four times as long each
+// time, and how often at most.
+const AGAIN_MS = 10 * 60 * 1000;
+const AGAIN_MOST = 4;
+
 // What each kind's result feeds. After a retry these run again when they did not finish well;
 // segment always runs again, as its inputs changed.
 export const DOWNSTREAM = {
-  proxy: ['vision', 'prints', 'segment'],
+  proxy: ['vision', 'faces', 'prints', 'follow', 'segment'],
   loudness: ['segment'],
   sound: ['speech', 'segment'],
   speech: ['segment'],
@@ -43,10 +51,29 @@ export const LAYER_TYPES = {
   meta: ['video', 'image', 'audio'],
   segment: ['video', 'audio'],
   prints: ['video', 'image'],
+  shots: ['video'],
+  marks: ['video'],
+  follow: ['video'],
 };
 
 export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
-  const { store, dataDir, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
+  const { store, extractor, dataDir, ownFile, localFile, canMeta, queueSpeechWithSegment } = ctx;
+
+  function localByAsset() {
+    const byAsset = new Map();
+    for (const ap of store.db.prepare("SELECT asset, project, path FROM asset_paths WHERE path LIKE '/%' ORDER BY event").all()) {
+      let arr = byAsset.get(ap.asset);
+      if (!arr) { arr = []; byAsset.set(ap.asset, arr); }
+      arr.push(ap);
+    }
+    return byAsset;
+  }
+  function findLocal(byAsset, project, asset, seen) {
+    const paths = byAsset.get(asset) ?? [];
+    for (const ap of paths) if (ap.project === project && ownFile(ap.path, seen)) return ap.path;
+    for (const ap of paths) if (ap.project !== project && ownFile(ap.path, seen)) return ap.path;
+    return null;
+  }
 
   // Files ingested before the meta job existed, or read by an older reader that named no camera:
   // read what they say about themselves (again), behind all other work. Only local, unheld media files are queued, and none
@@ -59,20 +86,12 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       AND NOT EXISTS (SELECT 1 FROM observations o JOIN runs r ON r.id = o.run WHERE o.project = p.project AND o.asset = p.asset AND o.name = 'meta.camera'
         AND (json_extract(o.value, '$.make') IS NOT NULL OR json_extract(o.value, '$.model') IS NOT NULL OR coalesce(json_extract(r.params, '$.reader'), 1) >= ?))`).all(META_READER);
     if (!rows.length) return 0;
-    const byAsset = new Map();
-    for (const ap of store.db.prepare("SELECT asset, project, path FROM asset_paths WHERE path LIKE '/%' ORDER BY event").all()) {
-      let arr = byAsset.get(ap.asset);
-      if (!arr) { arr = []; byAsset.set(ap.asset, arr); }
-      arr.push(ap);
-    }
+    const byAsset = localByAsset();
     const seen = new Map();
     const toQueue = [];
     for (const r of rows) {
       if (!META_TYPES.has(r.type)) continue;
-      const paths = byAsset.get(r.asset) ?? [];
-      let file = null;
-      for (const ap of paths) if (ap.project === r.project && ownFile(ap.path, seen)) { file = ap.path; break; }
-      if (!file) for (const ap of paths) if (ap.project !== r.project && ownFile(ap.path, seen)) { file = ap.path; break; }
+      const file = findLocal(byAsset, r.project, r.asset, seen);
       if (!file || store.holdOf(r.asset, file) === true) continue;
       toQueue.push(r);
     }
@@ -107,9 +126,11 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'visual-embed' AND j.ref = p.asset AND j.project = p.project
         AND NOT (j.status = 'skipped' AND coalesce(j.note, '') LIKE ?))
       GROUP BY p.project, p.asset ORDER BY came DESC`).all(`${NO_PICTURE_MODEL}%`);
+    if (!rows.length) return 0;
+    const byAsset = localByAsset();
     const seen = new Map();
     const here = rows.filter((r) => {
-      const file = localFile(r.project, r.asset, seen);
+      const file = findLocal(byAsset, r.project, r.asset, seen);
       return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true;
     });
     if (!here.length) return 0;
@@ -120,6 +141,32 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       }
     });
     return here.length;
+  }
+
+  // Videos ingested before cut0 looked for the shots inside them, and for what was put on them: once, behind all other
+  // work (LATER_TIER), those that play in a cut before the rest.
+  const backfillShots = () => laterLook('shots', SHOTS);
+  const backfillMarks = () => laterLook('marks', MARKS);
+  function laterLook(kind, name) {
+    const rows = store.db.prepare(`SELECT p.project, p.asset, max(p.event) AS came FROM asset_paths p JOIN assets a ON a.id = p.asset
+      WHERE p.path LIKE '/%' AND a.type = 'video'
+      AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.project = p.project AND o.asset = p.asset AND o.name = ?)
+      AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = ? AND j.ref = p.asset AND j.project = p.project)
+      GROUP BY p.project, p.asset ORDER BY came DESC`).all(name, kind);
+    if (!rows.length) return 0;
+    const byAsset = localByAsset();
+    const seen = new Map();
+    const here = rows.filter((r) => { const file = findLocal(byAsset, r.project, r.asset, seen); return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true; });
+    if (!here.length) return 0;
+    const used = new Map([...new Set(here.map((r) => r.project))].map((project) => [project, playing(project)]));
+    store.atomic(() => { for (const r of here) store.enqueueJob({ project: r.project, ref: r.asset, kind, data: used.get(r.project).has(r.asset) ? { used: true } : {}, later: true }); });
+    return here.length;
+  }
+  // The clips that play in some cut of a film, by what its timelines place.
+  function playing(project) {
+    const out = new Set();
+    for (const { value } of store.db.prepare("SELECT value FROM observations WHERE project = ? AND name = 'fcp.placement' ORDER BY event DESC LIMIT 60000").iterate(project)) for (const [id] of value.matchAll(/\ba[0-9a-f]{16}\b/g)) out.add(id);
+    return out;
   }
 
   // Songs ingested before music analysis existed: measure them too, once.
@@ -141,13 +188,17 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     const rows = store.db.prepare(`SELECT DISTINCT p.project, p.asset FROM asset_paths p JOIN assets a ON a.id = p.asset
       WHERE p.path LIKE '/%' AND a.type = 'video'
       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'twin' AND j.ref = p.asset AND j.project = p.project)`).all();
-    let n = 0;
+    const toQueue = [];
     for (const project of new Set(rows.map((r) => r.project))) {
       const clips = store.listAssets(project, { type: 'video' }).map((a) => ({ id: a.id, duration: Number(a.duration) || 0 })).sort((x, y) => x.duration - y.duration);
       const near = new Set(clips.filter((c, i) => [clips[i - 1], clips[i + 1]].some((x) => x && Math.abs(x.duration - c.duration) <= 0.25)).map((c) => c.id));
-      for (const r of rows) if (r.project === project && near.has(r.asset)) { store.enqueueJob({ project, ref: r.asset, kind: 'twin', later: true }); n++; }
+      for (const r of rows) if (r.project === project && near.has(r.asset)) toQueue.push(r);
     }
-    return n;
+    if (!toQueue.length) return 0;
+    store.atomic(() => {
+      for (const r of toQueue) store.enqueueJob({ project: r.project, ref: r.asset, kind: 'twin', later: true });
+    });
+    return toQueue.length;
   }
 
   // A look at the pictures that an older cut0 left as failed because a busy Mac took longer than it waited
@@ -169,6 +220,63 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       for (const r of rows) if (has(r.kind) && store.jobFor(r.kind, r.ref, r.project)?.id === r.id && store.retryJob(r.id, 'queued again: an older cut0 did not know this step', { later: true })) n++;
     });
     return n;
+  }
+
+  // Steps that failed because this Mac could not decode or make pictures just then, which says nothing of the clip: taken up
+  // again at a start, and after a while. One of each kind goes first, the one tried least, and the rest once one of that kind went
+  // well since. Those of a clip whose small copy failed so too wait for that.
+  function takeUpUndecoded({ start = false, now = Date.now() } = {}) {
+    const rows = store.db.prepare(`SELECT id, project, ref, kind, error, ended, json_extract(data, '$.why') AS why, coalesce(json_extract(data, '$.again'), 0) AS again FROM jobs j
+      WHERE status = 'failed' AND coalesce(json_extract(data, '$.why'), 'other') IN ('mac-pictures', 'other')
+      AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = j.kind AND x.ref IS j.ref AND x.project IS j.project AND x.id > j.id) ORDER BY id`).all()
+      .filter((r) => (r.why === 'mac-pictures' || UNDECODED.test(r.error ?? '')) && r.again < AGAIN_MOST);
+    const small = new Set(rows.filter((r) => r.kind === 'proxy').map((r) => `${r.project} ${r.ref}`));
+    const due = rows.filter((r) => (start || Date.parse(r.ended) + AGAIN_MS * 4 ** r.again <= now) && (r.kind === 'proxy' || !small.has(`${r.project} ${r.ref}`))).sort((a, b) => a.again - b.again || a.id - b.id);
+    const going = store.db.prepare("SELECT 1 FROM jobs WHERE kind = ? AND status IN ('queued', 'running') AND json_extract(data, '$.again') > 0 LIMIT 1");
+    const well = store.db.prepare("SELECT 1 FROM jobs WHERE kind = ? AND status = 'done' AND ended > ? LIMIT 1");
+    const chosen = new Map();
+    for (const kind of new Set(due.map((r) => r.kind))) {
+      if (going.get(kind)) continue;
+      const of = due.filter((r) => r.kind === kind);
+      const last = rows.filter((r) => r.kind === kind).map((r) => r.ended).sort().at(-1);
+      for (const r of well.get(kind, last) ? of : of.slice(0, 1)) chosen.set(r.id, r);
+    }
+    if (!chosen.size) return 0;
+    // What waited for the small copy goes with it, by retryFailed.
+    const count = store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.again', ?) WHERE id = ?");
+    store.atomic(() => { for (const r of chosen.values()) count.run(r.again + 1, r.id); });
+    for (const project of new Set([...chosen.values()].map((r) => r.project))) retryFailed(project, { inPlace: true, pick: (j) => (chosen.has(j.id) ? 'this Mac could not decode or make its pictures then' : null) });
+    return chosen.size;
+  }
+  // Videos an older cut0 kept as looked at though none of their pictures could be decoded: looked at again, once, behind all
+  // other work. Of one that is held in part it may be right.
+  function backfillUndecoded() {
+    const rows = store.db.prepare(`SELECT j.project, j.ref FROM jobs j JOIN assets a ON a.id = j.ref
+      WHERE j.kind = 'vision' AND j.status = 'done' AND j.note LIKE '0 frames,%' AND a.type = 'video'
+      AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.kind = 'vision' AND x.ref = j.ref AND x.project = j.project AND x.id > j.id) ORDER BY j.id DESC`).all().filter((r) => !store.heldOf(r.ref) && store.getAsset(r.ref)?.duration > 1);
+    store.atomic(() => {
+      for (const { project, ref } of rows) {
+        const looks = [store.enqueueJob({ project, ref, kind: 'vision', later: true })];
+        const faces = store.jobFor('faces', ref, project);
+        if (faces?.status === 'done' && /^0 unnamed/.test(faces.note ?? '')) looks.push(store.enqueueJob({ project, ref, kind: 'faces', later: true }));
+        if (store.jobFor('visual-embed', ref, project)) store.enqueueJob({ project, ref, kind: 'visual-embed', after: [looks[0].id], later: true });
+        store.enqueueJob({ project, ref, kind: 'segment', after: looks.map((j) => j.id), later: true });
+      }
+    });
+    return rows.length;
+  }
+
+  // Clips in which somebody talks and no word was heard, because this Mac named no model of speech just then: none was there yet, or
+  // nobody was logged in. Where it names one now they are heard, the newest first. Who asks in them to stay out of the video is
+  // found only so. The Mac is asked once, and only where such a clip is there.
+  async function backfillWords() {
+    const rows = store.db.prepare(`SELECT j.project, j.ref FROM jobs j WHERE j.kind = 'speech' AND j.status = 'skipped' AND j.note LIKE ?
+      AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.kind = 'speech' AND k.ref = j.ref AND k.project = j.project AND k.id > j.id) ORDER BY j.id DESC`).all(`${NO_SPEECH_MODEL}%`);
+    const seen = new Map(); const here = rows.filter((r) => { const file = localFile(r.project, r.ref, seen); return file && store.heldOf(r.ref) !== true && store.holdOf(r.ref, file) !== true; });
+    if (!here.length) return 0;
+    try { await extractor.speech([]); } catch (e) { if (e.code === 3) return 0; throw e; }
+    store.atomic(() => { for (const r of here) queueSpeechWithSegment(r.project, r.ref); });
+    wakeAll(); return here.length;
   }
 
   // Songs and transcripts whose newest run had other ranges silent than are held now: measure again.
@@ -209,10 +317,12 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'faces-reid' AND j.ref = p.asset AND j.project = p.project
         AND NOT (j.status = 'skipped' AND coalesce(j.note, '') LIKE ?2))
       GROUP BY p.project, p.asset ORDER BY came DESC`).all(only, `${NO_FINER_FACES}%`);
+    if (!rows.length) return 0;
+    const byAsset = localByAsset();
     const seen = new Map();
     const here = rows.filter((r) => {
       if (store.settingOf(r.project, 'vision.faces') !== true) return false;
-      const file = localFile(r.project, r.asset, seen);
+      const file = findLocal(byAsset, r.project, r.asset, seen);
       return file && store.heldOf(r.asset) !== true && store.holdOf(r.asset, file) !== true;
     });
     store.atomic(() => {
@@ -245,8 +355,8 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
 
   // Queue a project's failed jobs again: those whose cause is now handled, all of them, or those
   // `pick` gives a reason for (again.mjs: what was put right since). Only the newest run of a step is
-  // queued: one that has finished since is never run again.
-  function retryFailed(project, { all = false, pick = null } = {}) {
+  // queued: one that has finished since is never run again. inPlace: what went behind all other work stays there.
+  function retryFailed(project, { all = false, pick = null, inPlace = false } = {}) {
     const failed = store.listJobs({ project, status: 'failed', limit: 1e6 });
     const out = { project, all, requeued: 0, by_kind: {}, then: 0, left: {}, causes: {} };
     const picked = [];
@@ -260,7 +370,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     store.atomic(() => {
       const queued = new Set();
       for (const { job, why } of picked) {
-        if (!store.retryJob(job.id, `queued again: ${why}`)) continue;
+        if (!store.retryJob(job.id, `queued again: ${why}`, { later: inPlace && job.tier >= LATER_TIER })) continue;
         queued.add(job.id);
         out.requeued++;
         out.by_kind[job.kind] = (out.by_kind[job.kind] ?? 0) + 1;
@@ -326,7 +436,8 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     const seen = new Map();
     const all = store.listAssets(project).filter((a) => allowedTypes.includes(a.type) && (!filterSet || filterSet.has(a.id)));
 
-    if (layer === 'vlm' && ((Number(concurrency) || 1) > 1 || (Array.isArray(items) && items.length))) {
+    // Moments with no range named are several questions a clip (vlm.mjs): one program answers them all, so the model is loaded once.
+    if (layer === 'vlm' && ((Number(concurrency) || 1) > 1 || (Array.isArray(items) && items.length) || (backend === 'local' && pass === 'moment'))) {
       const assetMap = new Map(all.map((a) => [a.id, a]));
       const rawTargets = Array.isArray(items) && items.length
         ? items
@@ -381,7 +492,7 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
         if (!file || store.holdOf(a.id, file) === true) { skipped++; continue; }
         if (layer === 'music' && a.type === 'video' && !store.assetPaths(a.id, project).some((p) => p.reference)) { skipped++; continue; }
         const proxy = store.jobFor('proxy', a.id, project);
-        const after = ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
+        const after = ['vision', 'faces', 'faces-reid', 'visual-embed', 'prints', 'follow'].includes(layer) && proxy && ['queued', 'running'].includes(proxy.status) ? [proxy.id] : [];
         const data = layer === 'vlm'
           ? { backend, pass, ...(cap_usd != null ? { cap_usd } : {}), local_server_url, ...(max_frames != null ? { max_frames } : {}), force: force === true }
           : layer === 'visual-embed'
@@ -415,11 +526,16 @@ export function createBackfills(ctx, { wakeAll, trackLayerRun }) {
     backfillMeta,
     backfillPrints,
     backfillPictures,
+    backfillShots,
+    backfillMarks,
     backfillMusic,
+    backfillWords,
     remeasureHeard,
     backfillCopies,
     takeUpUnknown,
     takeUpLate,
+    takeUpUndecoded,
+    backfillUndecoded,
     backfillFaces,
     backfillFinerFaces,
     retryFailed,

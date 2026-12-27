@@ -298,7 +298,7 @@ for (const [engine, how, what] of [
       const kept = profiles().filter((f) => !before.has(f));
       if (how === 'kill-both') {
         // The guard died with the daemon: the next listen's sweep removes the profile, its Chrome gone.
-        assert.ok(sweepProfiles(process.env.TMPDIR ?? '/tmp', 0) >= kept.length);
+        assert.ok(await sweepProfiles(process.env.TMPDIR ?? '/tmp', 0) >= kept.length);
         assert.deepEqual(profiles().filter((f) => !before.has(f)), []);
       } else assert.deepEqual(kept, [], 'a profile was left');
     }

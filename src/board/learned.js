@@ -46,6 +46,8 @@ const and = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')
 const CARD = { w: 192, strip: 30, in: 6 };
 const PAIR = { strip: 34, in: 8, gap: 16, words: 22, soundMost: 168, soundLeast: 96 };
 const LESSONS = 320;
+// Narrower than two of those, a phone, the lessons stand under the pair and the whole of it scrolls.
+const narrow = (w) => w < 2 * LESSONS;
 const PLACE = 500;
 const BLOCK = 24;
 const PIECE_MS = 1200;
@@ -404,7 +406,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     const ask = phase === 'ask';
     const heardHere = heardIn(e) && !ask;
     opened.dataset.phase = phase;
-    const wide = ask ? w : w - LESSONS - BLOCK;
+    const wide = ask || narrow(w) ? w : w - LESSONS - BLOCK;
     const cw = Math.floor((wide - PAIR.gap) / 2);
     const pw = cw - 2 * PAIR.in;
     const ph = Math.round((pw * 9) / 16);
@@ -430,7 +432,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     });
     for (const b of opened.querySelectorAll('.ln-keep')) place(b, Number(b.dataset.side) * (cw + PAIR.gap), from + ch + 12, 132, 32);
     const aside = opened.querySelector('.ln-lessons');
-    if (aside) { place(aside, w - LESSONS, -top, LESSONS); aside.style.maxHeight = `${high + top}px`; }
+    if (aside && narrow(w)) { place(aside, 0, from + ch + 20, w); aside.style.maxHeight = 'none'; } else if (aside) { place(aside, w - LESSONS, -top, LESSONS); aside.style.maxHeight = `${high + top}px`; }
     const fault = opened.querySelector('.ln-fault');
     if (fault) place(fault, 0, from + ch + (ask ? 56 : 12), wide);
   }
@@ -462,7 +464,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   // A place in the film: what plays at the left, the question beside it; once he has said, what is so, and its sound.
   function drawPlace(opened, x, e, s, phase, w, high) {
     opened.dataset.phase = phase;
-    const cw = Math.min(PLACE, Math.floor((w - BLOCK) / 2));
+    const cw = narrow(w) ? w : Math.min(PLACE, Math.floor((w - BLOCK) / 2));
     const ph = Math.round(((cw - 2 * PAIR.in) * 9) / 16);
     const soundH = phase === 'found' ? clamp(high - PAIR.strip - ph - 2 * PAIR.in - PAIR.words, PAIR.soundLeast, PAIR.soundMost) : 0;
     const where = `Shot ${s.shot} of ${shortWords(e, s.version)}`;
@@ -470,9 +472,10 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
       ? [h('p', { class: 'ln-question', text: 'Does this cut go through a word?' }), h('div', { class: 'ln-answers' }, button({ class: 'ln-keep', 'data-say': 'yes', onclick: () => say(true) }, 'Yes'), button({ class: 'ln-keep', 'data-say': 'no', onclick: () => say(false) }, 'No'))]
       : [h('p', { class: 'ln-question', text: s.so ? 'It does' : 'It does not' }), h('p', { class: 'ln-line', text: s.so ? `The cut goes through \u201c${s.word}\u201d.` : besideWords(s.beside) }), h('div', { class: 'ln-answers' }, button({ class: 'ln-keep', 'data-say': 'back', onclick: back }, 'Back'))];
     fill(opened, [x.el, h('div', { class: 'ln-beside' }, ...said, L.line ? h('p', { class: 'ln-fault', text: L.line }) : null)], `${e.id} ${phase}`);
-    place(x.el, 0, 0, cw, PAIR.strip + ph + PAIR.in + (soundH ? PAIR.in + soundH + PAIR.words : 0));
+    const ch = PAIR.strip + ph + PAIR.in + (soundH ? PAIR.in + soundH + PAIR.words : 0);
+    place(x.el, 0, 0, cw, ch);
     drawSide(x, 0, e, s, { cw, ph, strip: [h('b', { text: where })], soundH, says: `Play ${where}`, word: null, asked: true });
-    place(opened.querySelector('.ln-beside'), cw + BLOCK, 0, w - cw - BLOCK);
+    place(opened.querySelector('.ln-beside'), ...(narrow(w) ? [0, ch + 20, w] : [cw + BLOCK, 0, w - cw - BLOCK]));
   }
   // The word the wrong one cuts through, so that it can be shown whole in the other.
   function cutWord(e) {
@@ -580,7 +583,10 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   function draw(el, x, y, w, high) {
     if (!L.el) { sheet('learned'); sheet('marks'); }
     L.el = el;
-    place(el, x, y, w, high);
+    // Where it scrolls, room at its edges for the corner marks.
+    const edge = narrow(w) ? 8 : 0;
+    el.classList.toggle('narrow', !!edge);
+    place(el, x - edge, y - edge, w + 2 * edge, high + edge);
     // Nothing yet, while the versions are still listened to: that, and no "nothing".
     const still = el.querySelector(':scope > .ln-looking');
     if (!ids().length) { if (!still) el.replaceChildren(h('p', { class: 'ln-looking', role: 'status', text: 'Listening for a cut inside a word' })); return; }
@@ -594,7 +600,7 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
     }
     marks.hide();
     // The two lessons stand from the top, the row beside them.
-    const top = drawRow(el, entry() && phaseOf(entry()) === 'told' ? w - LESSONS - BLOCK : w);
+    const top = drawRow(el, entry() && phaseOf(entry()) === 'told' && !narrow(w) ? w - LESSONS - BLOCK : w);
     drawOpen(el, top, w, high - top);
   }
   // Another part of Techniques is open: nothing of this one plays or stands.

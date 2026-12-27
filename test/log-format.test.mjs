@@ -11,6 +11,7 @@ import { startTestDaemon, ownerPost, BIN_DIR, ROOT } from './helpers.mjs';
 import { tempDir } from './temp-folder.mjs';
 import { openStore, DAEMON } from '../src/store.mjs';
 import { newerLog } from '../src/log-check.mjs';
+import { unpack } from '../src/packed.mjs';
 import { LOG_FORMAT, formatOf } from '../src/log-format.mjs';
 import { restore } from '../src/restore.mjs';
 
@@ -120,12 +121,14 @@ test('a backup from before is one an older cut0 reads, and one from after tells 
   const d = await startTestDaemon('format', o);
   d.store.createProject(DAEMON, { id: 'harbour', title: 'Made up' });
   const k = ask(d.store, { text: 'open on the water' });
-  const before = d.backup();
+  const before = await d.backup();
   ask(d.store, { take_back: k.ref });
-  const after = d.backup();
+  const after = await d.backup();
   await d.stop();
   const says = (f) => { const db = new DatabaseSync(f, { readOnly: true }); try { return olderSays(db)[2]; } finally { db.close(); } };
-  const at = (b) => path.join(o.dataDir, 'backups', b.name);
+  // As an older cut0 is given them: unpacked.
+  const at = (b) => path.join(o.dataDir, `${b.name}.opened`);
+  for (const b of [before, after]) await unpack(path.join(o.dataDir, 'backups', b.name), at(b));
   assert.equal(says(at(before)), 'no such table: comments');
   assert.match(says(at(after)), REFUSES);
   assert.match(newerLog(at(after), { format: 1 }), /events in format 2, where this cut0 reads up to 1\.$/);
@@ -147,7 +150,7 @@ test('with the words for an older cut0 in the database: what SQLite still does t
   let d = await startTestDaemon('format', o);
   d.store.createProject(DAEMON, { id: 'harbour', title: 'Made up' });
   ask(d.store, { take_back: ask(d.store, { text: 'open on the water' }).ref });
-  const backup = d.backup();
+  const backup = await d.backup();
   await d.stop();
 
   const copy = path.join(dir, 'copy.db');

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
-  VIDEO_EXT, STILL_EXT, AUDIO_EXT, soundInfoOf, probeOf, resolveAsset, holdTag,
+  VIDEO_EXT, STILL_EXT, AUDIO_EXT, soundInfoOf, probeOf, resolveAsset, holdTag, toolVersion,
 } from '../media.mjs';
 import { underHold } from '../holds.mjs';
+import { at30 } from '../motion-rate.mjs';
 import { extractorActor, VERSION } from '../store.mjs';
 import { dirRule, fileNamed, namesOf } from '../scan-rules.mjs';
 import { round6 } from '../records.mjs';
@@ -29,6 +30,7 @@ export const META_TYPES = new Set(['video', 'image', 'audio']);
 export const HEARD_KINDS = new Set(['music', 'speech']);
 export const HELD = Object.freeze({ status: 'skipped', note: 'held by the owner: not analysed' });
 export const NO_PICTURE_MODEL = 'no SigLIP 2 models in the data folder';
+export const NO_SPEECH_MODEL = 'no speech model installed';
 export const NO_SOUND = Object.freeze({ status: 'skipped', note: 'no sound stream' });
 export const NO_DECODER = Object.freeze({ status: 'skipped', note: 'sound cannot be decoded' });
 
@@ -165,7 +167,8 @@ export function moments(asset, { windows = [], momentary = null, motion = null, 
       if (i >= 0 && i < n && v > -120) sec[i].loud.push(v);
     });
   }
-  if (motion) motion.values.forEach((v, k) => { const i = Math.floor(motion.times[k] ?? 0); if (k > 0 && i >= 0 && i < n) sec[i].motion.push(v); });
+  const rate = motion ? at30(motion.times) : 1;
+  if (motion) motion.values.forEach((v, k) => { const i = Math.floor(motion.times[k] ?? 0); if (k > 0 && i >= 0 && i < n) sec[i].motion.push(v * rate); });
   const energyMean = (a) => (a.length ? 10 * Math.log10(a.reduce((s, v) => s + 10 ** (v / 10), 0) / a.length) : null);
   const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
   const loud = sec.map((s) => energyMean(s.loud));
@@ -203,10 +206,14 @@ export function moments(asset, { windows = [], momentary = null, motion = null, 
 
 // Per-ingest helper context shared across handlers, scheduler, and backfill helpers.
 export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, log, remuxHevc, fcpWait, reads }) {
+  // Only what cut0-extract does asks for its version. On a Mac that is new to cut0 it is built first, which takes minutes on a
+  // full one, and the clips, their small copies and their stills do not wait for that.
   const actor = async (name, tool) => {
+    if (name === 'segment') return extractorActor(name, tool, VERSION);
+    const isApple = ['sound', 'speech', 'vision', 'faces', 'prints', 'music', 'marks', 'follow'].includes(name);
+    if (!isApple) return extractorActor(name, tool, `ffmpeg ${await toolVersion()}`);
     const v = await extractor.info();
-    const isApple = ['sound', 'speech', 'vision', 'faces', 'prints', 'music'].includes(name);
-    return extractorActor(name, tool, isApple ? `${v.extract}; macOS ${v.os}` : name === 'segment' ? VERSION : `ffmpeg ${v.ffmpeg}`);
+    return extractorActor(name, tool, `${v.extract}; macOS ${v.os}`);
   };
   const progress = (job) => {
     let last = 0;
@@ -221,10 +228,17 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
   const ownFile = (p, seen = new Map()) => {
     try {
       const dir = path.dirname(p);
+      if (seen.get(dir) === null) return false;
       if (!fs.lstatSync(p).isFile()) return false;
       if (!seen.has(dir)) seen.set(dir, fs.realpathSync(dir));
       return seen.get(dir) === dir;
-    } catch { return false; }
+    } catch {
+      const dir = path.dirname(p);
+      if (!seen.has(dir)) {
+        try { seen.set(dir, fs.realpathSync(dir)); } catch { seen.set(dir, null); }
+      }
+      return false;
+    }
   };
   const sourceOf = (project, id, seen) => {
     const all = [...store.assetPaths(id, project), ...store.assetPaths(id)];
@@ -278,3 +292,6 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
     soundFor, markNoDecoder, clip, queueSpeechWithSegment,
   };
 }
+
+// How many of the pictures a look asked for could not be decoded, for its note.
+export const missed = (out) => (out.failed ? `; ${out.failed} could not be decoded` : '');

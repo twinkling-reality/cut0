@@ -18,16 +18,24 @@ export function factsOf({ project = null, state = null, folders = null, media = 
   const own = arr(state?.projects).find((p) => p.id === project) ?? null;
   const count = Object.values(own?.assets ?? {}).reduce((n, k) => n + (Number(k) || 0), 0);
   const heard = new Map(arr(lanes?.lanes).map((l) => [l.lane, l.last_call ?? null]));
+  // A chat's name by its lane, never the lane itself: only the number cut0 gave it reads as a name.
+  const nameOf = (lane) => {
+    if (!lane) return null;
+    const name = str(arr(connected).find((c) => c?.lane === lane)?.by?.name) ?? lane;
+    return calledBy(name === lane && !/^chat-\d+$/.test(lane) ? null : name, lane);
+  };
+  const asked = (a) => ({ text: str(a.text) ?? '', answer: str(a.answer_text), open: a.status !== 'answered', to: nameOf(a.lane), by: nameOf(a.answered_by), time: a.answered_time ?? a.time ?? null });
   return {
     project: own ? project : null, count,
     folders: arr(folders?.folders).filter((f) => f?.ingest).map((f) => ({ path: str(f.path), live: LIVE.has(f.ingest.state), line: str(f.ingest.line), waiting: str(f.ingest.waiting), wrong: str(f.ingest.wrong), got: (f.ingest.steps?.total ?? 0) > 0, again: arr(f.ingest.problems).some(worthAgain) })),
-    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: calledBy(str(c.by?.name), c.lane) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
+    chats: arr(connected).filter((c) => typeof c?.lane === 'string').map((c) => ({ lane: c.lane, name: nameOf(c.lane) ?? 'A chat', heard: heard.get(c.lane) ?? null }))
       .sort((a, b) => String(b.heard ?? '').localeCompare(String(a.heard ?? ''))),
-    // His newest ask about the whole film.
-    ask: arr(asks).filter((a) => !a.scene && !a.branch).map((a) => ({ text: str(a.text) ?? '', answer: str(a.answer_text), open: a.status !== 'answered' }))[0] ?? null,
+    // His newest ask about the whole film, and his newest of all.
+    ask: arr(asks).filter((a) => !a.scene && !a.branch).map(asked)[0] ?? null,
+    newest: arr(asks).map(asked)[0] ?? null,
     premise: str(typeof premise === 'object' ? premise?.text : premise),
-    clips: arr(media?.assets).map((a) => ({ id: a.id, poster: str(a.poster), day: str(a.day), length: Number(a.duration) || 0, shape: a.width > 0 && a.height > 0 ? a.width / a.height : null })),
-    total: Number(media?.total) || 0,
+    clips: arr(media?.assets).map((a) => ({ id: a.id, poster: str(a.poster), url: str(a.url), name: str(a.label), day: str(a.day), length: Number(a.duration) || 0, shape: a.width > 0 && a.height > 0 ? a.width / a.height : null })),
+    total: Number(media?.matching ?? media?.total) || 0,
   };
 }
 

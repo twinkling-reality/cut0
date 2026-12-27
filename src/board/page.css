@@ -1,0 +1,45 @@
+/* A page made of parts (page.js), on the tokens of board.css: the ground, the one field, the left list and
+   the commands. Everything is placed by page.js in window pixels. */
+.page { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.page > * { position: absolute; }
+.page > [hidden] { display: none; }
+/* Closed, it fades off the film (page.js) and takes no pointer meanwhile. */
+.page.leaving { pointer-events: none; }
+.page .pg-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.page .pg-status { z-index: 2; display: flex; align-items: center; }
+.page .pg-said { margin: 0; color: var(--ink); font-size: var(--text-size); line-height: var(--text-line); }
+
+/* The one field, its key at its end until he is in it. */
+.pg-search > .field { width: 100%; }
+.pg-whole { display: none; }
+.pg-search.whole { display: grid; align-items: center; }
+.pg-search.whole > :is(.field, .pg-whole) { grid-area: 1 / 1; }
+.pg-search.whole > .field { height: auto; min-height: 32px; align-self: stretch; color: transparent; }
+.pg-search.whole > .pg-whole { z-index: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 4px 12px; font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); overflow-wrap: anywhere; text-wrap: balance; pointer-events: none; }
+.pg-search > .frame-key { position: absolute; right: 5px; top: 5px; background: var(--page); color: var(--ink-3); pointer-events: none; }
+.pg-search > .field:focus + .frame-key, .pg-search > .field:not(:placeholder-shown) + .frame-key { display: none; }
+
+/* On a phone the boxes stand one at a time (page.js `phase`): the middle under the line that opens the list, the
+   list over it, the one in hand over both, or it with the middle under it. */
+.pg-at { display: none; }
+.page.small .pg-at:not([hidden]) { display: flex; align-items: center; gap: var(--row); left: 10px; right: 10px; height: 44px; padding: 0 8px 0 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
+.page.small .pg-at > .grp-bar { align-self: center; height: 24px; margin: 0; background: var(--here); }
+.pg-heading { flex: none; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.pg-row { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.pg-back, .pg-open { flex: none; width: 7px; height: 7px; border: solid var(--ink-2); border-width: 0 1.5px 1.5px 0; }
+.pg-back { margin: 0 2px 0 4px; transform: rotate(135deg); }
+.pg-open { margin: -4px 4px 0 auto; transform: rotate(45deg); }
+.page.small[data-phase=one] .pg-search, .page.small[data-phase=both] .pg-search,
+.page.small:not([data-phase=list]) .pg-groups,
+.page.small:not([data-phase=middle], [data-phase=both]) .pg-mid,
+.page.small:not([data-phase=one], [data-phase=both]) .pg-one { visibility: hidden !important; }
+.page.small[data-phase=list] .waiting { display: none; }
+.page.small .grp-strip, .page.small .grp-row, .page.small .grp-pale { min-height: 44px; align-items: center; }
+.page.small .grp-strip .grp-bar { margin-top: -3px; }
+.page.small .pg-search > .frame-key, .page.small .tq-new > .frame-key { display: none; }
+.page.small .pg-one.scroll-fade { overflow-y: auto; scrollbar-width: none; }
+/* What can be done: its words alone, along the foot over the pages' names. */
+.page.small .pg-commands { left: 18px !important; right: 18px !important; top: auto !important; bottom: calc(56px + env(safe-area-inset-bottom, 0px)) !important; height: 44px !important; gap: var(--row); overflow-x: auto; scrollbar-width: none; }
+.page.small .pg-commands .frame-key { display: none; }
+.page.small .pg-commands .frame-command { height: 44px; padding: 0 16px; border-radius: 22px; background: var(--button); color: var(--ink); }
+.page.small .pg-commands .frame-label { font-size: var(--text-size); letter-spacing: var(--text-track); text-transform: none; }

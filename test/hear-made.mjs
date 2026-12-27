@@ -54,7 +54,7 @@ async function fill(d, dir, files) {
   const story = async () => must(await boardGet(d, '/api/board/story?project=trip'));
   const [harbour, valley] = (await story()).film.children.map((c) => c.id);
   const propose = async (body) => tool(d, token, 'propose', { project: 'trip', ...body });
-  const branch = async (scene, label, ranges, more = {}) => { const r = await propose({ branches: [{ scene, label, rationale: 'made up', ranges: ranges.map(([k, a, b]) => ({ asset: ids[k], in: a, out: b })), ...more }] }); if (r.isError || r.status >= 400) throw new Error(JSON.stringify(r)); return (await story()).film.children.flatMap((c) => c.choices).flatMap((c) => c.options).find((o) => o.label === label).branch; };
+  const branch = async (scene, label, ranges, more = {}) => { const r = await propose({ branches: [{ scene, label, rationale: `made up to hold ${label} longer`, ranges: ranges.map(([k, a, b]) => ({ asset: ids[k], in: a, out: b })), ...more }] }); if (r.isError || r.status >= 400) throw new Error(JSON.stringify(r)); return (await story()).film.children.flatMap((c) => c.choices).flatMap((c) => c.options).find((o) => o.label === label).branch; };
   const first = await branch(harbour, 'Harbour wide', [['boat', 0, 4], ['gull', 0, 4]]);
   await branch(harbour, 'Boats first', [['gull', 2, 6], ['boat', 2, 6]]);
   await own('story_pick', { choice: `versions:${harbour}`, option: first });

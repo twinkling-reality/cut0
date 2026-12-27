@@ -1,7 +1,8 @@
 // People per moment by stable person_key (never by private name):
 //   - in_frame: stable person_keys appearing during the moment
 //   - featured: stable person_keys prominent/frontal in frame
-//   - speaking: stable person_key (correlated with active speech) or unnamed local speaker-N
+//   - speaking: the person_key of the face whose mouth moves with the words (speech-faces.mjs), else the number the voice
+//     has in its clip (speaker-N): that a face is in the picture while somebody speaks is no reason to say it is them
 //   - strangers: true when people/faces are in frame but ZERO known/recurring group person_keys appear
 //   - me_alone: true once the owner marks `faces.me` and ONLY that person is in frame
 //
@@ -16,6 +17,7 @@ import { rankMoments } from './moments.mjs';
 import { overlaps } from './holds.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { speakersOf } from './speech-faces.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const peopleMomentsCache = forgettable();
@@ -95,6 +97,7 @@ function buildPeopleMomentsSnapshot(store, project, reader) {
     arr.push({ in_s: Number(r.in_s), out_s: Number(r.out_s), speaker: typeof spk === 'string' && /^speaker-\d+$/i.test(spk) ? spk : null });
   }
 
+  const says = speakersOf(store, project, clusters);
   const ranked = rankMoments(store, project, { limit: 10000, sort: 'time' }, reader);
   const items = [];
   for (const m of ranked.moments) {
@@ -130,19 +133,10 @@ function buildPeopleMomentsSnapshot(store, project, reader) {
       .filter((p) => p.max_box_h >= 0.12 || (topArea > 0 && p.max_area >= topArea * 0.55) || (sortedPeople.length === 1 && p.count >= 1))
       .map((p) => p.person_key);
 
-    // Speaking attribution (strictly unnamed: person_key when single featured face + speech, else speaker-N).
     const spSpans = (speechByAsset.get(aid) ?? []).filter((s) => s.in_s < m.out_s && s.out_s > m.in_s);
-    const speakingSet = new Set();
-    if (spSpans.length) {
-      if (featured.length === 1) {
-        speakingSet.add(featured[0]);
-      } else {
-        for (const s of spSpans) {
-          if (s.speaker) speakingSet.add(s.speaker);
-        }
-        if (!speakingSet.size && featured.length > 0) speakingSet.add(featured[0]);
-      }
-    }
+    const settled = (says.get(aid) ?? []).filter((s) => s.person_key && s.in_s < m.out_s && s.out_s > m.in_s);
+    const speakingSet = new Set(settled.map((s) => s.person_key));
+    for (const s of spSpans) if (s.speaker && !settled.some((x) => x.speaker === s.speaker)) speakingSet.add(s.speaker);
 
     const hasKnown = sortedPeople.some((p) => p.known);
     const hasPeople = maxPeople > 0 || maxFaces > 0 || inFrame.length > 0;

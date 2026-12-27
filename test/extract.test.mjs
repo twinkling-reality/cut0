@@ -21,7 +21,7 @@ before(async () => {
 test('the Swift tool builds from source and names its version and the OS', { timeout: 300000 }, async () => {
   const v = await ex.info();
   assert.match(v.ffmpeg, /^\d+\.\d+/);
-  assert.equal(v.extract, 'cut0-extract 6');
+  assert.equal(v.extract, 'cut0-extract 7');
   assert.match(v.os, /\d+\.\d+/);
   assert.equal(typeof v.speech_available, 'boolean');
 });
@@ -64,6 +64,8 @@ test('Vision on a test pattern: one frame a second with labels, quality metrics,
   assert.ok(out.frames.every((f) => f.quality && typeof f.quality.luma_mean === 'number' && typeof f.quality.sharpness === 'number' && typeof f.quality.clip_high === 'number'));
   const still = await ex.vision(media['still.jpg'], { size: 256 });
   assert.equal(still.frames.length, 1);
+  // The five surest names from 0.3 up, and after them only what is at least 0.4 sure.
+  for (const f of [...out.frames, ...still.frames]) assert.ok(f.labels.every(([, sure], i) => sure >= (i < 5 ? 0.3 : 0.4)), JSON.stringify(f.labels));
   assert.ok(still.frames[0].quality && typeof still.frames[0].quality.luma_mean === 'number' && typeof still.frames[0].quality.saturation === 'number');
 });
 
@@ -113,13 +115,29 @@ test('the kernel\'s path of an open file is known at once, before the tool is bu
   } finally { await fh.close(); }
 });
 
+test('the tool is built on every core that is free: whoever asked first waits for it, and a busy Mac gives clamped work next to nothing', async () => {
+  const fs = await import('node:fs'); const base = tmpDir('extract-build'); const bad = path.join(base, 'swiftc-that-fails');
+  fs.mkdirSync(bad, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(bad, 'swiftc'), `#!${process.execPath}\nprocess.exit(3);\n`, { mode: 0o700 });
+  const was = { PATH: process.env.PATH, CUT0_EXTRACT_CACHE: process.env.CUT0_EXTRACT_CACHE };
+  try {
+    process.env.PATH = `${bad}${path.delimiter}${was.PATH}`; delete process.env.CUT0_EXTRACT_CACHE;
+    // The error names the program the build was started with: nice alone, never the clamp.
+    await assert.rejects(createExtractor({ binDir: path.join(base, 'bin'), workDir: path.join(base, 'work') }).tool(), (e) => /could not be built/.test(e.message) && /\bnice\b/.test(e.message) && !/taskpolicy/.test(e.message));
+    // Whoever hears a clip goes on without the second tool, so it is the log that says once that it is not there.
+    const said = []; const x = createExtractor({ binDir: path.join(base, 'bin'), workDir: path.join(base, 'work'), log: (l) => said.push(l) });
+    for (let i = 0; i < 2; i++) await assert.rejects(x.isolate([{ from: '/made/a.wav', to: '/made/b.wav' }]), /cut0-voice could not be built/);
+    assert.deepEqual(said.filter((l) => /could not be built/.test(l)).length, 1, said.join('\n'));
+  } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+});
+
 test('createExtractor populates and reuses a shared build cache via cacheDir or CUT0_EXTRACT_CACHE and rejects symlinks or world-writable cache entries', { timeout: 60000 }, async () => {
   const fs = await import('node:fs');
   const crypto = await import('node:crypto');
   const base = tmpDir('extract-cache');
   // Ensure BIN_DIR has the real compiled binary (built by the first test).
   const refInfo = await ex.info();
-  assert.equal(refInfo.extract, 'cut0-extract 6');
+  assert.equal(refInfo.extract, 'cut0-extract 7');
   const tag = crypto.createHash('sha256').update(fs.readFileSync(SWIFT_SOURCE)).digest('hex').slice(0, 12);
   const builtName = `cut0-extract-${tag}`;
   const realBin = path.join(BIN_DIR, builtName);
@@ -148,7 +166,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs1 = [];
     const ex1 = createExtractor({ binDir: bin1, cacheDir: sharedCache, workDir: path.join(base, 'work1'), log: (m) => logs1.push(m) });
     const v1 = await ex1.info();
-    assert.equal(v1.extract, 'cut0-extract 6');
+    assert.equal(v1.extract, 'cut0-extract 7');
     assert.equal(fs.existsSync(path.join(bin1, builtName)), true);
     assert.equal(fs.existsSync(path.join(sharedCache, builtName)), true, 'cold build populates shared cache');
     assert.equal(fs.statSync(path.join(sharedCache, builtName)).mode & 0o777, 0o700);
@@ -159,7 +177,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs2 = [];
     const ex2 = createExtractor({ binDir: bin2, cacheDir: sharedCache, workDir: path.join(base, 'work2'), log: (m) => logs2.push(m) });
     const v2 = await ex2.info();
-    assert.equal(v2.extract, 'cut0-extract 6', `logs: ${logs2.join('; ')}`);
+    assert.equal(v2.extract, 'cut0-extract 7', `logs: ${logs2.join('; ')}`);
     assert.equal(fs.existsSync(path.join(bin2, builtName)), true);
     assert.ok(logs2.some((l) => /reused cached cut0-extract/.test(l)), logs2.join('; '));
     assert.ok(!logs2.some((l) => /building cut0-extract/.test(l)), logs2.join('; '));
@@ -170,7 +188,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const logs3 = [];
     const ex3 = createExtractor({ binDir: bin3, workDir: path.join(base, 'work3'), log: (m) => logs3.push(m) });
     const v3 = await ex3.info();
-    assert.equal(v3.extract, 'cut0-extract 6', `logs: ${logs3.join('; ')}`);
+    assert.equal(v3.extract, 'cut0-extract 7', `logs: ${logs3.join('; ')}`);
     assert.equal(fs.existsSync(path.join(bin3, builtName)), true);
     assert.ok(logs3.some((l) => /reused cached cut0-extract/.test(l)), logs3.join('; '));
 
@@ -221,7 +239,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin7w = path.join(base, 'bin7w');
     const ex7w = createExtractor({ binDir: bin7w, cacheDir: symWriteCache, workDir: path.join(base, 'work7w') });
-    assert.equal((await ex7w.info()).extract, 'cut0-extract 6');
+    assert.equal((await ex7w.info()).extract, 'cut0-extract 7');
     assert.equal(fs.existsSync(path.join(writeTargetDir, builtName)), false, 'symlinked cacheDir must not be written through');
 
     // 8. World-writable (0o777) and group-writable (0o770) cacheDir must be refused on read and write.
@@ -242,7 +260,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin8w = path.join(base, 'bin8w');
     const ex8w = createExtractor({ binDir: bin8w, cacheDir: wideWriteDir, workDir: path.join(base, 'work8w') });
-    assert.equal((await ex8w.info()).extract, 'cut0-extract 6');
+    assert.equal((await ex8w.info()).extract, 'cut0-extract 7');
     assert.equal(fs.existsSync(path.join(wideWriteDir, builtName)), false, '0o770 cacheDir must not be written to');
 
     // 9. FIFO (named pipe) at cache binary path must never block or hang; falls back cleanly to swiftc.
@@ -255,7 +273,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
     const ex9 = createExtractor({ binDir: bin9, cacheDir: fifoCache, workDir: path.join(base, 'work9') });
     const v9 = await ex9.info();
     assert.ok(performance.now() - tFifo < 5000, 'FIFO in cache must not block');
-    assert.equal(v9.extract, 'cut0-extract 6', 'FIFO skipped cleanly and fell back to swiftc');
+    assert.equal(v9.extract, 'cut0-extract 7', 'FIFO skipped cleanly and fell back to swiftc');
 
     // 10. Corrupted cache binaries (garbage script AND truncated Mach-O) fall back cleanly without poisoning binDir.
     const badTextCache = path.join(base, 'bad-text-cache');
@@ -275,7 +293,7 @@ test('createExtractor populates and reuses a shared build cache via cacheDir or 
 
     process.env.PATH = `${copySwiftDir}:${origPath}`;
     const bin10c = path.join(base, 'bin10c');
-    assert.equal((await createExtractor({ binDir: bin10c, cacheDir: truncMachoCache, workDir: path.join(base, 'work10c') }).info()).extract, 'cut0-extract 6', 'corrupted cache falls back cleanly to swiftc');
+    assert.equal((await createExtractor({ binDir: bin10c, cacheDir: truncMachoCache, workDir: path.join(base, 'work10c') }).info()).extract, 'cut0-extract 7', 'corrupted cache falls back cleanly to swiftc');
     assert.equal(fs.existsSync(path.join(bin10c, builtName)), true);
   } finally {
     process.env.PATH = origPath;

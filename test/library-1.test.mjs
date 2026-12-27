@@ -1,18 +1,18 @@
-// The Library (src/board/library.js), in headless Chrome on a stand-in daemon with a large made-up
+// The clips on Footage (src/board/library.js), in headless Chrome on a stand-in daemon with a large made-up
 // library (test/library-made.mjs): opened with L and closed with Escape with
-// nothing left; 900 clips scroll with under 80 pictures in the page; each group shows at most six
-// rows; an empty group says so; a search says why each clip matched; a chosen clip shows every row it
+// nothing left; 900 clips scroll with under 80 pictures in the page; each heading shows at most six
+// rows; an empty one says so; a search says why each clip matched; a chosen clip shows every row it
 // has data for and none it has not; rename sends exactly one asset_label; no text box overlaps
 // another at four window sizes; no answer of 400 or more. Set CUT0_LIBRARY_SHOTS to a folder for
 // the shots.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { madeLibrary, serveLibrary, COUNTS } from './library-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,12 +45,12 @@ async function open(chrome, url, { width, height }) {
     const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  // Open the Library from the main screen and wait for its clips and the chosen clip's words.
+  // Open Footage from the main screen and wait for its clips and the chosen clip's words.
   const library = async () => {
     await wait("return document.querySelectorAll('.chapters .item').length >= 1");
     await key('l');
-    await wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-rows dd') && document.querySelector('.lib-large img')");
-    await wait("return [...document.querySelectorAll('.lib-groups .grp-row')].length || document.querySelectorAll('.lib-groups .grp-strip').length === 7");
+    await wait("return document.querySelectorAll('.lib-cell img').length >= 12 && document.querySelector('.lib-facts [data-row]') && document.querySelector('.lib-large img')");
+    await wait("return document.querySelector('.pg-groups .grp-strip[data-section=techniques]') && document.querySelectorAll('.pg-groups .grp-row').length");
     await pause(300);
   };
   return { tab, errors, ev, wait, key, type, shot, library, close: () => tab.send('Page.close').catch(() => {}) };
@@ -59,11 +59,11 @@ async function open(chrome, url, { width, height }) {
 const secs = (t) => `${Math.floor(Math.round(t) / 60)}:${String(Math.round(t) % 60).padStart(2, '0')}`;
 const rectJs = 'const rect = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };';
 const overlap = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
-// Every visible text box on the Library, as its own box (a text's own lines, not its whole block).
+// Every visible text box on the page, as its own box (a text's own lines, not its whole block).
 const TEXTS = `${rectJs}
-  const sel = '.lib-top span, .lib-search, .lib-groups .grp-heading, .lib-groups .grp-text, .lib-groups .grp-count, .library p, .lib-clip-name, .lib-clip-sub, .lib-rows dt, .lib-rows dd, .library .frame-command, .lib-cell-name, .lib-result-name, .lib-why, .lib-result-at';
+  const sel = '.pg-top span, .pg-search, .pg-groups .grp-heading, .pg-groups .grp-text, .pg-groups .grp-count, .page p, .lib-clip-name, .lib-clip-sub, .lib-facts [data-row], .page .frame-command, .lib-cell-name';
   const view = (e) => { const s = getComputedStyle(e); if (s.visibility === 'hidden' || s.display === 'none') return false; let p = e; while (p) { if (getComputedStyle(p).visibility === 'hidden') return false; p = p.parentElement; } return true; };
-  const box = (e) => { const r = rect(e); const scroller = e.closest('.lib-grid, .lib-results, .lib-groups, .lib-words'); if (scroller) { const s = rect(scroller); if (r.y + r.h <= s.y + 0.5 || r.y >= s.y + s.h - 0.5) return null; const y = Math.max(r.y, s.y); const b = Math.min(r.y + r.h, s.y + s.h); return { ...r, y, h: b - y }; } return r; };
+  const box = (e) => { const r = rect(e); const scroller = e.closest('.lib-grid, .lib-results, .pg-groups, .lib-words'); if (scroller) { const s = rect(scroller); if (r.y + r.h <= s.y + 0.5 || r.y >= s.y + s.h - 0.5) return null; const y = Math.max(r.y, s.y); const b = Math.min(r.y + r.h, s.y + s.h); return { ...r, y, h: b - y }; } return r; };
   return [...document.querySelectorAll(sel)].filter((e) => view(e) && (e.textContent.trim() || e.tagName === 'INPUT')).map((e) => ({ e: (e.className || e.tagName) + ':' + e.textContent.trim().slice(0, 24), r: box(e), kids: [...document.querySelectorAll(sel)].filter((k) => k !== e && e.contains(k)).length })).filter((x) => x.r && x.r.w > 0 && x.r.h > 0);`;
 
 function noOverlap(boxes, W, H, size) {
@@ -77,25 +77,26 @@ function noOverlap(boxes, W, H, size) {
 }
 
 // The rows a clip's record should give, from the made-up record itself.
-function expectedRows(lib, id, open = false) {
+function expectedRows(lib, id) {
   const { obs } = lib.records.get(id);
   const c = lib.clips.find((x) => x.id === id);
   const has = (n) => obs.some((o) => o.name === n);
   const copied = !!lib.morning?.copies[id];
   // One he holds back says so, with its copy, and what tells its file apart, and nothing of what is in it.
   if (c.held === 'held') return ['held', ...(c.like ? ['like'] : []), ...(copied ? ['copies'] : []), ...(c.label_source === 'owner' ? ['file'] : []), 'folder', 'length', ...(has('meta.taken') ? ['taken'] : []), 'size'];
+  const one = (n) => obs.find((o) => o.name === n)?.value;
+  const loud = one('loudness.summary')?.integrated;
   const rows = [];
+  if (lib.records.get(id).who?.length || one('vision.people')?.max > 0) rows.push('people');
   if (has('vision.labels')) rows.push('seen');
-  if (has('vision.people') || has('vision.faces')) rows.push('people');
   if (has('speech.text')) rows.push('said');
-  if (has('sound.labels') || has('loudness.summary')) rows.push('sound');
+  if (has('sound.labels') || loud < -32 || loud > -18) rows.push('sound');
   if (has('motion.summary')) rows.push('motion');
-  rows.push('camera');
-  if (has('meta.taken')) rows.push('taken');
   if (c.film) rows.push('used');
+  if (has('meta.taken')) rows.push('taken');
+  rows.push('camera');
   if (copied) rows.push('copies');
-  // Eight at rest; the rest fold under one row that F opens.
-  return open || rows.length <= 8 ? rows : [...rows.slice(0, 8), 'more'];
+  return rows;
 }
 
 // The bracketed cell, the cell marked chosen and the clip large on the right are the same clip, and
@@ -108,8 +109,8 @@ async function sameClip(p, size) {
   assert.ok(Math.abs(r.mark.x + 4 - r.pic.x) < 1 && Math.abs(r.mark.y + 4 - r.pic.y) < 1 && Math.abs(r.mark.w - 8 - r.pic.w) < 1 && Math.abs(r.mark.h - 8 - r.pic.h) < 1, `${size}: the brackets on the chosen picture`);
 }
 
-test('the Library: every clip and what was found in it', { skip, timeout: 900000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-library-clip-')));
+test('Footage: every clip and what was found in it', { skip, timeout: 900000 }, async () => {
+  const clipDir = await makeCanvasMedia(tmpDir('library-clip'));
   const lib = madeLibrary();
   const full = madeLibrary({ filled: true });
   const d = await serveLibrary(lib, { clipDir });
@@ -128,15 +129,11 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
         assert.ok(d.posterAsks.length >= 20, `${size}: posters in the grid (${d.posterAsks.length})`);
         assert.ok(new Set(d.stillAsks).size <= 1, `${size}: stills asked only for the clip in hand (${new Set(d.stillAsks).size} clips)`);
       }
-      // SEEN times read as lengths, not clock times.
-      const seenTimes = await p.ev("return [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"seen:\"] .grp-count')].map((e) => e.textContent);");
-      assert.equal(seenTimes[0], '18 min', `${size}: ${seenTimes}`);
-      assert.ok(seenTimes.every((t) => /^(\d+ s|\d+ min|\d+ h( \d+ min)?)$/.test(t)), `${size}: ${seenTimes}`);
-      // The fifth column: its brackets whole.
-      await p.ev("document.querySelectorAll('.lib-cell')[4].click();");
+      // The last column: its brackets whole.
+      await p.ev("document.querySelectorAll('.lib-cell')[3].click();");
       await pause(300);
-      await sameClip(p, `${size} fifth column`);
-      await p.shot(`${sz}-1c-fifth-column`);
+      await sameClip(p, `${size} last column`);
+      await p.shot(`${sz}-1c-last-column`);
       await p.ev("document.querySelector('.lib-cell').click();");
       await pause(200);
       // Down the grid with the keys: the brackets stay on the chosen clip after scrolling.
@@ -149,22 +146,23 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       await p.ev("document.querySelector('.lib-grid').scrollTop = 0; document.querySelector('.lib-cell').click();");
       await pause(300);
 
-      // The top line: the film's name, a button on every page, and the count; LIBRARY is said once, in the row of views.
-      const top = await p.ev("return [...document.querySelectorAll('.lib-top .frame-line-left > *')].map((e) => e.textContent);");
+      // The top line: the film's name, a button on every page, and the count; FOOTAGE is said once, in the row of views.
+      const top = await p.ev("return [...document.querySelectorAll('.pg-top .frame-line-left > *')].map((e) => e.textContent);");
       assert.deepEqual(top.slice(1), [`${COUNTS.clips} clips`], `${size}: the top line`);
-      assert.equal(await p.ev("return document.querySelector('.lib-top .frame-view.here')?.textContent;"), 'Library', `${size}: LIBRARY is where he is, in the row`);
+      assert.equal(await p.ev("return document.querySelector('.pg-top .frame-view.here')?.textContent;"), 'Footage', `${size}: FOOTAGE is where he is, in the row`);
 
       // 900 clips: never 80 pictures in the page, at the top, in the middle and at the end; the last
       // clip is reachable.
-      const pics = "return document.querySelectorAll('.library img').length;";
-      // Six across at these sizes.
+      const pics = "return document.querySelectorAll('.page img').length;";
       const firstRow = await p.ev("const ys = [...document.querySelectorAll('.lib-cell')].map((e) => e.getBoundingClientRect().top); return ys.filter((y) => y === Math.min(...ys)).length;");
-      assert.equal(firstRow, 5, `${size}: five clips across`);
-      // SEEN is open at rest; no file names under the pictures; no search asked at rest yet.
-      assert.equal(await p.ev("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"seen:\"]').length;"), 6, `${size}: SEEN open at rest`);
+      assert.equal(firstRow, 4, `${size}: four clips across`);
+      // CLIPS is open at rest, all of them in the middle; no file names under the pictures.
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip, .pg-groups .grp-row')].map((e) => [e.querySelector('.grp-heading, .grp-text').textContent, e.querySelector('.grp-count')?.textContent || null, e.classList.contains('chosen-band')]);"), [
+        ['Clips', '900', false], ['All', '900', true], ['In the film', '400', false], ['Not used', '500', false], ['Best unused', '40', false], ['People', '40', false], ['Things', '20', false], ['Places', null, false],
+        ['Said', null, false], ['Sound', null, false], ['Taken', null, false], ['Techniques', '9', false]], `${size}: the list at rest`);
       assert.equal(await p.ev("return [...document.querySelectorAll('.lib-cell-name')].filter((e) => e.textContent).length;"), 0, `${size}: no file names in the grid`);
-      assert.equal(await p.ev("return document.querySelectorAll('.lib-groups .grp-strip[data-section=motion]').length;"), 0, `${size}: MOTION is not a way to narrow`);
-      assert.ok(!(await p.ev("return document.querySelector('.library').textContent;")).includes('Per clip only'));
+      assert.equal(await p.ev("return document.querySelectorAll('.pg-groups .grp-strip[data-section=motion]').length;"), 0, `${size}: MOTION is not a way to narrow`);
+      assert.ok(!(await p.ev("return document.querySelector('.page').textContent;")).includes('Per clip only'));
       const atRest = await p.ev(pics);
       assert.ok(atRest < 80, `${size}: ${atRest} picture nodes at rest`);
       for (const at of [0.5, 1]) {
@@ -178,38 +176,30 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       await p.ev("document.querySelector('.lib-grid').scrollTop = 0;");
       await pause(200);
 
-      // Each group: at most six rows, then "and N more"; PEOPLE opened for the shot.
-      for (const g of ['seen', 'people', 'said', 'sound', 'taken', 'film']) {
-        await p.ev(`document.querySelector('.lib-groups .grp-strip[data-section=${g}]')?.click();`);
+      // Each heading: at most six rows, then "and N more".
+      for (const g of ['people', 'things', 'places', 'said', 'sound', 'taken']) {
+        await p.ev(`document.querySelector('.pg-groups .grp-strip[data-section=${g}]').click();`);
         await pause(150);
-        const rows = await p.ev(`return document.querySelectorAll('.lib-groups .grp-row[data-row^="${g}:"]').length;`);
+        const rows = await p.ev("return document.querySelectorAll('.pg-groups .grp-row:not(.grp-more)').length;");
         assert.ok(rows <= 6, `${size}: ${g} shows ${rows} rows`);
       }
-      const more = await p.ev("return [...document.querySelectorAll('.lib-groups .grp-more')].map((e) => e.textContent);");
-      assert.ok(more.every((t) => /^and \d+ more$/.test(t)), `${size}: "and N more" (${more})`);
-      await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=people]').click();");
-      await p.wait("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"people:\"] .lib-face img').length >= 6");
-      const people = await p.ev("return [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"people:\"] .grp-text')].map((e) => e.textContent);");
-      assert.deepEqual(people, [1, 2, 3, 4, 5, 6].map((n) => `Person ${n}`), `${size}: a face with no name has its number, as an agent says it`);
-      assert.equal(await p.ev("return document.querySelector('[data-head=people]')?.textContent;"), 'None named yet', `${size}: said once under the title`);
-      // No heading has a number but how many people there are: a clip is in several of its rows, so they have no sum.
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-groups .grp-strip .grp-count')].map((e) => `${e.closest('.grp-strip').dataset.section} ${e.textContent}`);"), ['people 40'], `${size}: no other heading carries a number`);
-      assert.ok(await p.ev("return [...document.querySelectorAll('.lib-groups .grp-more')].some((e) => e.textContent === 'and 34 more');"), `${size}: 40 faces, 6 shown, and 34 more`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-more')].map((e) => e.textContent);"), ['and 4 more'], `${size}: ten days, six of them`);
       await p.shot(`${sz}-2-group-open`);
       if (w === 1380) {
         // Narrowing: Used shows the used clips, each with the film's colour at its left.
-        await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=film]').click();");
+        await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=clips]').click();");
         await pause(150);
-        await p.ev("document.querySelector('.lib-groups .grp-row[data-row=\"film:used\"]').click();");
+        await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"film:used\"]').click();");
         await pause(300);
-        assert.equal(await p.ev("return document.querySelector('.lib-count').textContent;"), `${COUNTS.used} of ${COUNTS.clips} clips`, `${size}: narrowed to the used clips`);
+        assert.equal(await p.ev("return document.querySelector('.pg-count').textContent;"), `${COUNTS.used} of ${COUNTS.clips} clips`, `${size}: narrowed to the used clips`);
         const shownIds = await p.ev("return [...document.querySelectorAll('.lib-cell')].map((e) => e.dataset.clip);");
         assert.ok(shownIds.every((id) => lib.clips.find((c) => c.id === id).film), `${size}: every clip shown is used`);
-        await p.ev("document.querySelector('.lib-groups .grp-row[data-row=\"film:used\"]').click();");
+        await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"film:used\"]').click();");
         await pause(300);
-        assert.equal(await p.ev("return document.querySelector('.lib-count').textContent;"), `${COUNTS.clips} clips`);
+        assert.equal(await p.ev("return document.querySelector('.pg-count').textContent;"), `${COUNTS.clips} clips`);
       }
-      await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=people]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=clips]').click();");
+      await pause(150);
 
       // A clip with speech, chosen with the arrows: every row it has data for and none it has not.
       const withSpeech = await p.ev(`return [...document.querySelectorAll('.lib-cell')].map((e) => e.dataset.clip);`);
@@ -219,18 +209,18 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       await p.ev(`document.querySelector('.lib-cell[data-clip="${order[0]}"]').click();`);
       await pause(100);
       for (let i = 0; i < order.indexOf(target); i++) await p.key('right', { settle: 30 });
-      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${target}' && document.querySelector('.lib-rows dd[data-row=said]')`);
+      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${target}' && document.querySelector('.lib-facts [data-row=said]')`);
       await pause(300);
-      const rows = await p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((e) => e.dataset.row);");
+      const rows = await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row);");
       assert.deepEqual(rows, expectedRows(lib, target), `${size}: the rows of a clip with speech`);
       assert.equal(await p.ev("return document.querySelector('.lib-words .lib-clip-name').textContent;"), lib.clips.find((c) => c.id === target).file_name, `${size}: its name once, over its facts`);
-      const said = await p.ev("return [...document.querySelectorAll('.lib-rows dd[data-row=said] .lib-said-line')].length;");
+      const said = await p.ev("return [...document.querySelectorAll('.lib-facts [data-row=said] .lib-said-line')].length;");
       assert.equal(said, 1, `${size}: the first line said, on one line`);
-      { const hs = await p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((e) => e.dataset.row + ' ' + e.scrollHeight);"); assert.ok(hs.every((x) => Number(x.split(' ')[1]) <= 20), `${size}: every fact on one line at rest (${hs})`); }
+      { const hs = await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row + ' ' + e.scrollHeight);"); assert.ok(hs.every((x) => Number(x.split(' ')[1]) <= 20), `${size}: every fact on one line at rest (${hs})`); }
       await p.key('f');
-      assert.equal(await p.ev("return [...document.querySelectorAll('.lib-rows dd[data-row=said] .lib-said-line')].length;"), 2, `${size}: F opens the first two lines`);
-      assert.match(await p.ev("return document.querySelector('.lib-rows dd[data-row=said] .lib-pale').textContent;"), /^and \d+ more lines$/);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((e) => e.dataset.row);"), expectedRows(lib, target, true), `${size}: F opens every fact`);
+      assert.equal(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row=said] .lib-said-line')].length;"), 2, `${size}: F opens the first two lines`);
+      assert.match(await p.ev("return document.querySelector('.lib-facts [data-row=said] .lib-pale').textContent;"), /^and \d+ more lines$/);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row);"), expectedRows(lib, target), `${size}: F opens what is said and leaves the rest`);
       await p.key('f');
       const moments = lib.records.get(target).obs.filter((o) => o.name === 'segment.moment').length;
       assert.equal(await p.ev("return document.querySelectorAll('.lib-moment').length;"), moments, `${size}: its moments in one row`);
@@ -238,21 +228,21 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       assert.equal(await p.ev("return document.querySelector('.lib-moment.on').dataset.moment;"), '1', `${size}: Shift and Right walk the moments`);
       await p.shot(`${sz}-4-speech-clip`);
       await sameClip(p, size);
-      assert.doesNotMatch(await p.ev("return document.querySelector('.lib-rows dd[data-row=sound]')?.textContent ?? '';"), /LUFS/);
+      assert.doesNotMatch(await p.ev("return document.querySelector('.lib-facts [data-row=sound]')?.textContent ?? '';"), /LUFS/);
       assert.match(await p.ev("return document.querySelector('.lib-clip-sub').textContent;"), /^\d+:\d{2}, moment 2 of \d+$/, `${size}: length and moment only`);
       // Space plays it in its place.
       await p.key('space');
       await p.wait("return document.querySelector('.lib-large video')?.src.includes('/media/fixture/')");
-      assert.equal(await p.ev("return document.querySelector('.library .frame-command[data-command=play]')?.textContent;"), 'SpacePause', `${size}: Pause while it plays`);
+      assert.equal(await p.ev("return document.querySelector('.page .frame-command[data-command=play]')?.textContent;"), 'SpacePause', `${size}: Pause while it plays`);
       // Text boxes at this size, with a clip in hand.
       noOverlap(await p.ev(TEXTS), w, h, size);
 
       // An upright clip, chosen with a click: its rows too, none it has no data for.
       const upright = withSpeech.find((id) => { const c = lib.clips.find((x) => x.id === id); return c.height > c.width && !lib.records.get(id).obs.some((o) => o.name === 'speech.text'); });
       await p.ev(`document.querySelector('.lib-cell[data-clip="${upright}"]').click();`);
-      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${upright}' && document.querySelector('.lib-rows dd[data-row=camera]')`);
+      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${upright}' && document.querySelector('.lib-facts [data-row=camera]')`);
       await pause(300);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((e) => e.dataset.row);"), expectedRows(lib, upright), `${size}: the rows of an upright clip`);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row);"), expectedRows(lib, upright), `${size}: the rows of an upright clip`);
       const large = await p.ev(`${rectJs} return rect(document.querySelector('.lib-large'));`);
       assert.ok(Math.abs(large.w / large.h - 9 / 16) < 0.01, `${size}: the upright clip large at its own shape`);
       await p.shot(`${sz}-5-upright-clip`);
@@ -261,9 +251,9 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       // Who is in a clip, by the same words; the one cut0 is not sure of is said to be likely.
       const met = withSpeech.find((id) => lib.records.get(id).who.length === 3);
       await p.ev(`document.querySelector('.lib-cell[data-clip="${met}"]').click();`);
-      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${met}' && document.querySelector('.lib-rows dd[data-row=people]')`);
+      await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${met}' && document.querySelector('.lib-facts [data-row=people]')`);
       const [one, two, maybe] = lib.records.get(met).who.map((x) => x.id.replace('person-', 'Person '));
-      assert.equal(await p.ev("return document.querySelector('.lib-rows dd[data-row=people]').textContent;"), `${one}, ${two}, likely ${maybe}; up to 2 at once`, size);
+      assert.equal(await p.ev("return document.querySelector('.lib-facts [data-row=people]').textContent;"), `${one}, ${two}, likely ${maybe}`, size);
       await p.shot(`${sz}-5-who-is-in-it`);
       noOverlap(await p.ev(TEXTS), w, h, size);
       await p.ev(`document.querySelector('.lib-cell[data-clip="${upright}"]').click();`);
@@ -281,32 +271,34 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       // Put back for the next size.
       Object.assign(lib.clips.find((c) => c.id === upright), { label: lib.clips.find((c) => c.id === upright).file_name, label_source: 'filename' });
 
-      // Search: why each clip matched, its words marked, the time in the clip; no percent, no score.
+      // A sentence in the field: what is found as pictures, and of the one in hand why and where in it; no percent, no score.
       await p.key('slash');
       await p.type('ferry');
       await p.key('enter');
       await p.wait("return document.querySelectorAll('.lib-result').length >= 5");
       await pause(500);
-      const found = await p.ev("return [...document.querySelectorAll('.lib-result')].map((e) => ({ why: e.querySelector('.lib-why').textContent, b: [...e.querySelectorAll('.lib-why b')].map((x) => x.textContent.toLowerCase()), at: e.querySelector('.lib-result-at').textContent, pics: e.querySelectorAll('.lib-pic').length }));");
-      for (const r of found) {
-        assert.ok(r.b.includes('ferry'), `${size}: the matched word marked in "${r.why}"`);
-        assert.match(r.at, /^\d+:\d{2}$/, `${size}: the time in the clip`);
-        assert.equal(r.pics, 1);
+      for (let i = 0; i < 4; i++) {
+        const r = await p.ev("const t = (s) => document.querySelector(s)?.textContent ?? ''; return { why: t('.lib-words .lib-why'), at: t('.lib-clip-sub'), whys: document.querySelectorAll('.lib-why').length, pics: [...document.querySelectorAll('.lib-result')].map((e) => e.querySelectorAll('.lib-pic').length) };");
+        assert.match(r.why, /ferry/i, `${size}: why it was found, "${r.why}"`);
+        assert.match(r.at, /^(?:at \d+:\d{2}|\d+:\d{2} to \d+:\d{2})$/, `${size}: where in the clip`);
+        assert.equal(r.whys, 1, `${size}: only of the one in hand`);
+        assert.ok(r.pics.length >= 5 && r.pics.every((n) => n === 1), `${size}: a picture each (${r.pics})`);
         assert.doesNotMatch(r.why, /%|score/i);
+        await p.key('right', { settle: 250 });
       }
       await p.shot(`${sz}-3-search`);
       noOverlap(await p.ev(TEXTS), w, h, size);
       await p.key('right');
       await pause(300);
 
-      // Closing: Escape leaves the results, then the Library; nothing of it is left, and the main
+      // Closing: Escape leaves the results, then the page; nothing of it is left, and the main
       // screen's keys work again.
       await p.key('esc');
       assert.equal(await p.ev("return document.querySelectorAll('.lib-result').length;"), 0, `${size}: Escape leaves the results`);
       await p.key('esc');
       // It fades off the film over 180 ms, then is gone.
-      await p.wait("return !document.querySelector('.library')", 3000).catch(() => {});
-      assert.equal(await p.ev("return document.querySelectorAll('.library, [class^=lib-], [class*=\" lib-\"]').length;"), 0, `${size}: nothing of the Library left`);
+      await p.wait("return !document.querySelector('.page')", 3000).catch(() => {});
+      assert.equal(await p.ev("return document.querySelectorAll('.page, [class^=pg-], [class^=lib-], [class*=\" lib-\"]').length;"), 0, `${size}: nothing of Footage left`);
       const chosen = await p.ev("return document.querySelector('main').dataset.chosen;");
       await p.key('right', { settle: 300 });
       assert.notEqual(await p.ev("return document.querySelector('main').dataset.chosen;"), chosen, `${size}: the main screen's keys work after closing`);
@@ -314,13 +306,9 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       await p.close();
 
       // No text box overlaps another, at rest with a group open, at four sizes (here, at this one).
-      // The filled library: labels under the pictures and names for people.
+      // The filled library: labels under the pictures.
       const q = await open(chrome, `${f.url}#code=made-up`, { width: w, height: h });
       await q.library();
-      await q.ev("document.querySelector('.lib-groups .grp-strip[data-section=people]').click();");
-      await q.wait("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"people:\"] .lib-face img').length >= 6");
-      const names = await q.ev("return [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"people:\"] .grp-text')].map((e) => e.textContent);");
-      assert.ok(names.every((n) => n.length > 1), `${size}: named people show their names`);
       assert.ok(await q.ev("return [...document.querySelectorAll('.lib-cell-name')].every((e) => e.textContent.length > 3);"), `${size}: labels under the pictures`);
       assert.ok(await q.ev("return [...document.querySelectorAll('.lib-cell-name')].every((e) => e.getBoundingClientRect().height <= 29);"), `${size}: two lines at most`);
       // Every line as drawn (its text's own box) inside its cell, at 1 px: long camera
@@ -347,11 +335,11 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       for (const [w, h] of [[1380, 800], [1440, 900]]) {
         const p = await open(chrome, `${e.url}#code=made-up`, { width: w, height: h });
         await p.library();
-        // Folded, an empty group carries no count; open, it says why (the shared left list, groups.js).
-        assert.equal(await p.ev("return document.querySelector('.lib-groups .grp-strip[data-section=people] .grp-count');"), null, 'an empty group carries no count');
-        await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=people]').click();");
-        assert.equal(await p.ev("return document.querySelector('[data-empty=people]')?.textContent;"), 'Find faces is off', 'an empty group says why');
-        assert.equal(await p.ev("return document.querySelector('.lib-rows dd[data-row=motion]');"), null, 'no motion row where none was found');
+        assert.equal(await p.ev("return document.querySelector('.lib-facts [data-row=motion]');"), null, 'no motion row where none was found');
+        // An empty heading carries no count; what is in it says why.
+        assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-strip[data-section=people] .grp-count');"), null, 'an empty heading carries no count');
+        await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=people]').click();");
+        await p.wait("return document.querySelector('.bd-empty')?.textContent === 'Find faces is off: Settings, Permissions'");
         await p.shot(`${w}x${h}-7-empty`);
         await p.close();
       }
@@ -392,44 +380,40 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
       for (const [w, h] of [[1380, 800], [1440, 900]]) {
         const p = await open(chrome, `${b2.url}#code=made-up`, { width: w, height: h });
         await p.library();
-        assert.ok(await p.ev("return [...document.querySelectorAll('.lib-groups .grp-more')].some((e) => e.textContent === 'and 244 more');"), 'SEEN: 6 of 250');
-        assert.equal(await p.ev("return document.querySelector('.lib-groups .grp-row[data-row^=\"seen:\"] .grp-count').textContent;"), '2 h 40 min');
-        await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=people]').click();");
-        await p.wait("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"people:\"] .lib-face img').length >= 6");
-        assert.equal(await p.ev("return document.querySelector('[data-head=people]').textContent;"), 'None named yet');
-        assert.ok(await p.ev("return [...document.querySelectorAll('.lib-groups .grp-more')].some((e) => e.textContent === 'and 494 more');"), 'PEOPLE: 6 of 500');
-        assert.ok(!(await p.ev("return document.querySelector('.lib-groups').textContent;")).includes('Unnamed'));
+        await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=people]').click();");
+        await p.wait("return !!document.querySelector('.grp-strip[data-section=people].open') && !!document.querySelector('.bd-cell')");
+        assert.deepEqual(await p.ev("return ['people', 'things'].map((k) => document.querySelector(`.grp-strip[data-section=${k}] .grp-count`).textContent);"), ['500', '250'], 'how many of each, of both sides');
+        assert.ok(!(await p.ev("return document.querySelector('.pg-groups').textContent;")).includes('Unnamed'));
         noOverlap(await p.ev(TEXTS), w, h, `${w} by ${h} at 500 faces`);
         await p.shot(`${w}x${h}-10-many-people`);
         await p.close();
       }
     } finally { await b2.close(); }
 
-    // No text box overlaps another at four window sizes, at rest with SEEN open and a clip in hand.
+    // No text box overlaps another at four window sizes, at rest with CLIPS open and a clip in hand.
     for (const [w, h] of [[1100, 700], [1380, 800], [1440, 900], [1920, 1080]]) {
       const p = await open(chrome, `${d.url}#code=made-up`, { width: w, height: h });
       await p.library();
       // Four commands at most: with a clip in hand the groups' arrows give way to its own, and still work.
       // Space plays the clip with the groups in hand too, and the corner says so.
-      const corner = () => p.ev("return [...document.querySelectorAll('.library .frame-command')].map((e) => e.textContent);");
-      assert.deepEqual(await corner(), ['←→Clips', 'SpacePlay', 'RRename', 'HHold back'], `${w} by ${h}: Play stands in the corner as the Library opens`);
+      const corner = () => p.ev("return [...document.querySelectorAll('.page .frame-command')].map((e) => e.textContent);");
+      assert.deepEqual(await corner(), ['←→Clips', 'SpacePlay', 'RRename', 'HHold back'], `${w} by ${h}: Play stands in the corner as Footage opens`);
       await p.key('up');
-      assert.deepEqual(await corner(), ['↑↓Groups', '←→Clips', 'SpacePlay', '/Search'], `${w} by ${h}: the groups in hand`);
+      assert.deepEqual(await corner(), ['↑↓Groups', '←→Clips', 'SpacePlay', 'ReturnChoose'], `${w} by ${h}: the groups in hand`);
       await p.key('space');
       await p.wait("return document.querySelector('.lib-large video')?.src.includes('/media/fixture/')");
-      assert.ok((await corner()).length <= 4 && (await corner()).at(-1) === 'EscBack', `${w} by ${h}: the way out among the four`);
+      assert.ok((await corner()).length <= 5 && (await corner()).at(-1) === 'EscBack', `${w} by ${h}: the way out after the four`);
       await p.key('esc');
       assert.equal(await p.ev("return document.querySelector('.lib-large video');"), null, `${w} by ${h}: Escape ends it`);
       await p.key('right');
       assert.equal((await corner()).at(-1), 'HHold back', `${w} by ${h}: the clip in hand again`);
-      await p.wait("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"seen:\"]').length === 6 && [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"seen:\"] .grp-count')].every((e) => e.textContent)");
       await pause(300);
       noOverlap(await p.ev(TEXTS), w, h, `${w} by ${h}`);
       // The words of the chosen clip end above the commands.
-      const [words, cmds] = await p.ev(`${rectJs} return [rect(document.querySelector('.lib-words')), rect(document.querySelector('.library .frame-commands'))];`);
+      const [words, cmds] = await p.ev(`${rectJs} return [rect(document.querySelector('.lib-words')), rect(document.querySelector('.page .frame-commands'))];`);
       assert.ok(words.y + words.h <= cmds.y, `${w} by ${h}: the words end above the commands`);
-      if (w === 1100) await p.shot('1100x700-8-seen-open');
-      if (w === 1920) await p.shot('1920x1080-8-seen-open');
+      if (w === 1100) await p.shot('1100x700-8-at-rest');
+      if (w === 1920) await p.shot('1920x1080-8-at-rest');
       await p.close();
     }
     assert.deepEqual([...d.refused, ...f.refused], [], 'no answer of 400 or more');
@@ -442,12 +426,12 @@ test('the Library: every clip and what was found in it', { skip, timeout: 900000
   }
 });
 
-// The reads of what is unused and what is said: Best unused, the last row of IN THE FILM (ledger view unused), its clips at their peak;
+// The reads of what is unused and what is said: Best unused, the last row of CLIPS (ledger view unused), its clips at their peak;
 // SAID's To camera and Background (speech-meta, timings only); a clip that is there in two files is one card,
 // which says so, and says when he holds it back. A daemon
-// that answers none of them shows the Library as before.
-test('the Library with the reads of what is unused and what is said: best unused, to camera and background, one card for a clip and its copy', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-library-morning-')));
+// that answers none of them shows the clips without them.
+test('Footage with the reads of what is unused and what is said: best unused, to camera and background, one card for a clip and its copy', { skip, timeout: 600000 }, async () => {
+  const clipDir = await makeCanvasMedia(tmpDir('library-morning'));
   const lib = madeLibrary({ held: true });
   const old = madeLibrary();
   old.morning = null;
@@ -466,57 +450,57 @@ test('the Library with the reads of what is unused and what is said: best unused
       const size = `${w} by ${h}`;
       const p = await open(chrome, `${d.url}#code=made-up`, { width: w, height: h });
       await p.library();
-      await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=film]').click();");
-      await p.wait("return document.querySelectorAll('.lib-groups .grp-row[data-row^=\"film:\"]').length === 3");
-      assert.equal(await p.ev("return [...document.querySelectorAll('.lib-groups .grp-strip')].at(-1).dataset.section;"), 'film', `${size}: IN THE FILM is the last heading; no heading of its own for the best unused`);
+      await p.wait("return document.querySelectorAll('.pg-groups .grp-row[data-row^=\"film:\"]').length === 3");
       assert.equal(await p.ev("return document.body.textContent.includes('Scored');"), false, `${size}: no work word`);
       // SAID: two more rows with clip counts.
-      await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=said]').click();");
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=said]').click();");
       await pause(200);
-      const said = await p.ev("return [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"said:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent]);");
-      assert.deepEqual(said.slice(2), [['camera', 'To camera', `${clipsSaying('to_camera')} clips`], ['background', 'Background', `${clipsSaying('background')} clips`]], `${size}: SAID gains To camera and Background`);
-      await p.ev("document.querySelector('.lib-groups .grp-row[data-row=\"said:camera\"]').click();");
-      await p.wait(`return document.querySelectorAll('.lib-cell').length && document.querySelector('.lib-top').textContent.includes('${clipsSaying('to_camera')} of')`);
-      await p.ev("document.querySelector('.lib-groups .grp-row[data-row=\"said:camera\"]').click();");
+      const said = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"said:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent]);");
+      assert.deepEqual(said.slice(2), [['camera', 'To camera', `${clipsSaying('to_camera')}`], ['background', 'Background', `${clipsSaying('background')}`]], `${size}: SAID gains To camera and Background`);
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"said:camera\"]').click();");
+      await p.wait(`return document.querySelectorAll('.lib-cell').length && document.querySelector('.pg-top').textContent.includes('${clipsSaying('to_camera')} of')`);
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"said:camera\"]').click();");
       await pause(200);
-      // Best unused: the last row of IN THE FILM, its clips; each at its peak.
-      await p.ev("document.querySelector('.lib-groups .grp-strip[data-section=film]').click();");
+      // Best unused: the last row of CLIPS, its clips; each at its peak.
+      await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=clips]').click();");
       await pause(200);
-      const rows = await p.ev("return [...document.querySelectorAll('.lib-groups .grp-row[data-row^=\"film:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent]);");
-      assert.deepEqual(rows.map((x) => x[1]), ['Used', 'Not used', 'Best unused'], `${size}: Best unused is the last row under IN THE FILM`);
-      const row = await p.ev("const r = document.querySelector('.lib-groups .grp-row[data-row=\"film:best\"]'); return [r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent];");
-      assert.deepEqual(row, ['Best unused', `${bestIds.length} clips`], `${size}: one row, the clips of the best unused moments`);
+      const rows = await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row[data-row^=\"film:\"]')].map((r) => [r.dataset.row.split(':')[1], r.querySelector('.grp-text').textContent]);");
+      assert.deepEqual(rows.map((x) => x[1]), ['In the film', 'Not used', 'Best unused'], `${size}: Best unused is the last row of CLIPS`);
+      const row = await p.ev("const r = document.querySelector('.pg-groups .grp-row[data-row=\"film:best\"]'); return [r.querySelector('.grp-text').textContent, r.querySelector('.grp-count').textContent];");
+      assert.deepEqual(row, ['Best unused', `${bestIds.length}`], `${size}: one row, the clips of the best unused moments`);
       const asked0 = d.asked.size;
-      await p.ev("document.querySelector('.lib-groups .grp-row[data-row=\"film:best\"]').click();");
-      await p.wait(`return document.querySelector('.lib-top').textContent.includes('${bestIds.length} of')`);
+      await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"film:best\"]').click();");
+      await p.wait(`return document.querySelector('.pg-top').textContent.includes('${bestIds.length} of')`);
       await p.wait(`return document.querySelectorAll('.lib-cell .lib-img').length >= 6`);
-      const atPeak = [...d.asked.keys()].slice(asked0).map((k) => JSON.parse(k).of).filter((x) => peakOf.has(x.asset));
+      // The pictures counted may be of the clips shown before: until what is in view has been asked for.
+      const peaks = () => [...d.asked.keys()].slice(asked0).map((k) => JSON.parse(k).of).filter((x) => peakOf.has(x.asset));
+      for (let i = 0; i < 100 && peaks().length < 6; i++) await pause(50);
+      const atPeak = peaks();
       assert.ok(atPeak.length >= 6 && atPeak.every((x) => Math.abs(Number(x.in) - peakOf.get(x.asset)) < 0.01), `${size}: each clip's picture at its peak (${JSON.stringify(atPeak.slice(0, 3))})`);
       await p.shot(`${w}x${h}-m1-best-unused`);
       // One card for a clip that is there in two files: its last fact says so, and one he holds back says both
       // right under its name.
       const [held, copied] = Object.keys(m.copies);
-      await p.ev(`document.querySelector('.lib-groups .grp-row[data-row="film:best"]').click(); return true;`);
+      await p.ev(`document.querySelector('.pg-groups .grp-row[data-row="film:best"]').click(); return true;`);
       await pause(200);
       for (const id of [held, copied]) {
         await p.ev(`const c = document.querySelector('.lib-cell[data-clip="${id}"]'); c?.scrollIntoView(); c?.click(); return true;`);
         await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${id}'`);
-        if (id === copied && !(await p.ev("return !!document.querySelector('.lib-rows dd[data-row=copies]');"))) await p.key('f');
-        await p.wait("return !!document.querySelector('.lib-rows dd[data-row=copies]')");
-        const facts = await p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((x) => [x.previousElementSibling.textContent, x.textContent]);");
-        const also = ['Also', '1 copy'];
-        if (id === held) assert.deepEqual(facts.slice(0, 2), [['Held back', 'No agent is told about it'], also], `${size}: what he holds back`);
-        else assert.deepEqual([facts.filter((x) => x[0] === 'Also'), facts.some((x) => x[0] === 'Held back')], [[also], false], `${size}: a clip with a copy`);
+        await p.wait("return !!document.querySelector('.lib-facts [data-row=copies]')");
+        const facts = await p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((x) => [x.dataset.row, x.textContent]);");
+        const also = ['copies', '1 more copy'];
+        if (id === held) assert.deepEqual(facts.slice(0, 2), [['held', 'No agent is told about it'], also], `${size}: what he holds back`);
+        else assert.deepEqual([facts.filter((x) => x[0] === 'copies'), facts.some((x) => x[0] === 'held')], [[also], false], `${size}: a clip with a copy`);
         await p.shot(`${w}x${h}-m2-${id === held ? 'held' : 'copy'}`);
       }
-      assert.equal(await p.ev(`return document.querySelector('.lib-cell[data-clip="${m.copies[held][0]}"]') === null && document.querySelector('.lib-top').textContent.includes('${lib.clips.length} clips');`), true, `${size}: no card of its own for the copy`);
+      assert.equal(await p.ev(`return document.querySelector('.lib-cell[data-clip="${m.copies[held][0]}"]') === null && document.querySelector('.pg-top').textContent.includes('${lib.clips.length} clips');`), true, `${size}: no card of its own for the copy`);
       assert.deepEqual(p.errors, []);
       await p.close();
       // A daemon that answers none of these reads: no new group, no new row, no fact.
       const q = await open(chrome, `${o.url}#code=made-up`, { width: w, height: h });
       await q.library();
       await pause(600);
-      assert.deepEqual(await q.ev("document.querySelector('.lib-groups .grp-strip[data-section=film]').click(); await new Promise((r) => setTimeout(r, 200)); return [document.querySelectorAll('.lib-groups .grp-row[data-row^=\"film:\"]').length, document.querySelectorAll('.lib-groups .grp-row[data-row^=\"said:\"]').length, !!document.querySelector('.lib-rows dd[data-row=copies]')];"), [2, 0, false], `${size}: without the reads, the Library as before: no Best unused row`);
+      assert.deepEqual(await q.ev("return [document.querySelectorAll('.pg-groups .grp-row[data-row^=\"film:\"]').length, !!document.querySelector('.lib-facts [data-row=copies]')];"), [2, false], `${size}: without the reads, no Best unused row`);
       assert.deepEqual(q.errors, []);
       await q.close();
     }
@@ -530,7 +514,7 @@ test('the Library with the reads of what is unused and what is said: best unused
 // H on the chosen clip holds it back, by the owner's own act, and lets a held one go: its card, its fact and the key's
 // own word say so at once, and what is held only for looking like it goes with it and says what it looks like.
 test('H holds a clip back and lets it go again, and the card says which', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-library-hold-')));
+  const clipDir = await makeCanvasMedia(tmpDir('library-hold'));
   const chrome = await launchChrome();
   const open_ = [];
   try {
@@ -544,50 +528,56 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         await p.library();
         const [free, , , held, like] = lib.clips;
         const card = (c) => p.ev(`const e = document.querySelector('.lib-cell[data-clip="${c.id}"]'); return [...e.querySelectorAll('.lib-cell-name > span')].map((x) => x.textContent).join(' / ');`);
-        const word = () => p.ev("return document.querySelector('.library .frame-command[data-command=hold]')?.textContent ?? null;");
-        const fact = () => p.ev("const e = document.querySelector('.lib-rows dd[data-row=held]'); return e ? [e.previousElementSibling.textContent, e.textContent] : null;");
-        const choose = async (c) => { await p.ev(`document.querySelector('.lib-cell[data-clip="${c.id}"]').click();`); await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${c.id}' && document.querySelector('.lib-rows dd')`); };
-        const corner = () => p.ev("return [...document.querySelectorAll('.library .frame-command')].map((e) => e.dataset.command);");
+        const word = () => p.ev("return document.querySelector('.page .frame-command[data-command=hold]')?.textContent ?? null;");
+        const fact = () => p.ev("const e = document.querySelector('.lib-facts [data-row=held]'); return e?.textContent ?? null;");
+        const choose = async (c) => { await p.ev(`document.querySelector('.lib-cell[data-clip="${c.id}"]').click();`); await p.wait(`return document.querySelector('.lib-words').dataset.clip === '${c.id}' && document.querySelector('.lib-facts [data-row]')`); };
+        const corner = () => p.ev("return [...document.querySelectorAll('.page .frame-command')].map((e) => e.dataset.command);");
         const play = async () => (await corner()).filter((x) => x === 'play' || x === 'finder');
         // No picture and no empty place for one: in the grid, large on the right or of a moment.
         const pictures = (c) => p.ev(`const on = (e) => !!e && e.getClientRects().length > 0; return [on(document.querySelector('.lib-cell[data-clip="${c.id}"] .lib-pic')), on(document.querySelector('.lib-large')), document.querySelectorAll('.lib-moment').length > 0];`);
         const shown = (c) => p.wait(`const a = document.querySelector('.lib-cell[data-clip="${c.id}"] .lib-pic img'); const b = document.querySelector('.lib-large img'); return !!a?.naturalWidth && !!b?.naturalWidth;`);
-        const words = () => p.ev("const s = document.querySelector('.lib-clip-sub'); return { name: document.querySelector('.lib-clip-name').textContent, sub: s ? s.textContent : null, moments: document.querySelectorAll('.lib-moment').length, rows: [...document.querySelectorAll('.lib-rows dd')].map((e) => e.dataset.row) };");
-        // How many clips each row of Said and of In the film counts, and how long a mountain is seen.
+        const words = () => p.ev("const s = document.querySelector('.lib-clip-sub'); return { name: document.querySelector('.lib-clip-name').textContent, sub: s ? s.textContent : null, moments: document.querySelectorAll('.lib-moment').length, rows: [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => e.dataset.row) };");
+        // How many clips each row of Said and of Clips counts, and how long a mountain is seen.
         const groups = async () => {
           const out = {};
-          for (const g of ['said', 'film', 'seen']) {
-            await p.ev(`const s = document.querySelector('.lib-groups .grp-strip[data-section=${g}]'); if (s.getAttribute('aria-expanded') !== 'true') s.click();`);
+          const press = (g) => p.ev(`const s = document.querySelector('.pg-groups .grp-strip[data-section=${g}]'); if (s.getAttribute('aria-expanded') !== 'true') s.click();`);
+          for (const [g, of] of [['said', 'said'], ['clips', 'film']]) {
+            await press(g);
             await pause(100);
-            Object.assign(out, await p.ev(`return Object.fromEntries([...document.querySelectorAll('.lib-groups .grp-row[data-row^="${g}:"]')].map((e) => [e.dataset.row.split(':')[1], e.querySelector('.grp-count').textContent]));`));
+            Object.assign(out, await p.ev(`return Object.fromEntries([...document.querySelectorAll('.pg-groups .grp-row[data-row^="${of}:"]')].map((e) => [e.dataset.row.split(':')[1], e.querySelector('.grp-count').textContent]));`));
           }
+          await press('things');
+          await p.ev("document.querySelector('.pg-groups .grp-row[data-row=\"unused:objects\"]').click();");
+          out.mountain = await p.wait("return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row === 'unused:objects' && document.querySelector('.bd-line[data-id=\"object:mountain\"] .bd-row-count')?.textContent");
+          await press('clips');
+          await pause(100);
           return out;
         };
         const results = async (q) => {
-          await p.ev(`const s = document.querySelector('.lib-search'); s.focus(); s.value = ${JSON.stringify(q)};`);
+          await p.ev(`const s = document.querySelector('.pg-field'); s.focus(); s.value = ${JSON.stringify(q)};`);
           await p.key('enter', { settle: 100 });
-          await p.wait(`const t = document.querySelector('.lib-results-head')?.textContent ?? ''; return t.includes('"${q}"');`);
+          await p.wait(`return document.querySelector('.lib-results-head')?.dataset.of === ${JSON.stringify(q)};`);
           await pause(300);
-          return p.ev("return [...document.querySelectorAll('.lib-result')].map((e) => ({ clip: e.dataset.clip, why: e.querySelector('.lib-why').textContent, at: e.querySelector('.lib-result-at').textContent }));");
+          return p.ev("return [...document.querySelectorAll('.lib-result')].map((e) => ({ clip: e.dataset.clip, chosen: e.classList.contains('chosen') }));");
         };
-        const rowsNow = () => p.ev("return [...document.querySelectorAll('.lib-rows dd')].map((e) => [e.previousElementSibling.textContent, e.textContent]);");
+        const rowsNow = () => p.ev("return [...document.querySelectorAll('.lib-facts [data-row]')].map((e) => [e.dataset.row, e.textContent]);");
         // What is held says so; what only looks like it says what.
         assert.match(await card(held), /^Held back \/ \S/, `${size}: the card of a held clip`);
-        assert.match(await card(like), /^Held back \/ Looks like \/ IMG_4103$/, `${size}: the card of one that looks like it`);
+        assert.match(await card(like), /^Held back \/ Looks like \/ IMG_4103(\.MOV)?$/, `${size}: the card of one that looks like it`);
         await choose(like);
-        assert.deepEqual([await word(), await fact()], ['HLet go', ['Held back', 'No agent is told about it']], size);
-        assert.deepEqual(await p.ev("const e = document.querySelector('.lib-rows dd[data-row=like]'); return [e.previousElementSibling.textContent, e.textContent];"), ['Looks like', held.file_name], size);
+        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], size);
+        assert.deepEqual(await p.ev("const e = document.querySelector('.lib-facts [data-row=like]'); return e.textContent;"), `Looks like ${held.file_name}`, size);
         // Its words are where its picture would be, and say what tells its file apart; O in the place of Space.
         assert.deepEqual([await pictures(like), await pictures(held), await play()], [[false, false, false], [false, false, false], ['finder']], `${size}: no picture of a held clip`);
         const told = await rowsNow();
-        assert.deepEqual(told.map((x) => x[0]).slice(0, 2), ['Held back', 'Looks like'], size);
-        assert.deepEqual(told.slice(2).filter((x) => x[0] !== 'Taken'), [['Folder', 'Second day/card 2'], ['Length', secs(like.duration)], ['Size', '48.2 MB']], size);
-        assert.ok(await p.ev(`${rectJs} const a = rect(document.querySelector('.lib-words')); const b = rect(document.querySelector('.lib-search')); return Math.abs(a.y - b.y) < 1;`), `${size}: the words stand at the top`);
+        assert.deepEqual(told.map((x) => x[0]).slice(0, 2), ['held', 'like'], size);
+        assert.deepEqual(told.slice(2).filter((x) => x[0] !== 'taken'), [['folder', 'in Second day/card 2'], ['length', secs(like.duration)], ['size', '48.2 MB']], size);
+        assert.ok(await p.ev(`${rectJs} const a = rect(document.querySelector('.lib-words')); const b = rect(document.querySelector('.pg-search')); return Math.abs(a.y - b.y) < 1;`), `${size}: the words stand at the top`);
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-1-like`);
         noOverlap(await p.ev(TEXTS), w, h, size);
         await p.key('o', { settle: 200 });
         await p.key('space', { settle: 200 });
-        assert.deepEqual([d.found, await p.ev("return [document.querySelector('.lib-finder'), document.querySelector('.library video')];")], [[{ project: 'film', asset: like.id }], [null, null]], `${size}: cut0 is told which clip, nothing plays`);
+        assert.deepEqual([d.found, await p.ev("return [document.querySelector('.lib-finder'), document.querySelector('.page video')];")], [[{ project: 'film', asset: like.id }], [null, null]], `${size}: cut0 is told which clip, nothing plays`);
         // A clip nothing holds: H, and all three say it before cut0 has answered.
         await choose(free);
         await shown(free);
@@ -595,19 +585,19 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         await p.key('o', { settle: 200 });
         assert.equal(d.found.length, 1, `${size}: O is for a held clip only`);
         // Four commands at most, H always among them.
-        assert.deepEqual(await corner(), ['clips', 'play', 'rename', 'hold'], size);
+        assert.deepEqual(await corner(), ['step', 'play', 'rename', 'hold'], size);
         await p.key('space', { settle: 200 });
-        assert.deepEqual(await corner(), ['play', 'rename', 'hold', 'back'], `${size}: while it plays`);
+        assert.deepEqual(await corner(), ['step', 'play', 'rename', 'hold', 'back'], `${size}: while it plays`);
         await p.key('esc', { settle: 200 });
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-2-free`);
         const was = d.acts.length;
         await p.key('h', { settle: 60 });
-        assert.deepEqual([await word(), await fact()], ['HLet go', ['Held back', 'No agent is told about it']], `${size}: held`);
+        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], `${size}: held`);
         assert.match(await card(free), /^Held back/, `${size}: at once on its card`);
         assert.deepEqual([await pictures(free), await play()], [[false, false, false], ['finder']], `${size}: its pictures go with it`);
         await pause(500);
         assert.deepEqual(d.acts.slice(was), [{ op: 'hold', project: 'film', asset: free.id, hold: true }], `${size}: one act of his own`);
-        assert.deepEqual([await word(), await fact()], ['HLet go', ['Held back', 'No agent is told about it']], `${size}: and so when it is read again`);
+        assert.deepEqual([await word(), await fact()], ['HStop holding back', 'No agent is told about it'], `${size}: and so when it is read again`);
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-3-held`);
         noOverlap(await p.ev(TEXTS), w, h, size);
         await p.key('h', { settle: 500 });
@@ -634,7 +624,8 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
         noOverlap(await p.ev(TEXTS), w, h, size);
         const line = lib.records.get(spoken.id).obs.find((o) => o.name === 'speech.text').value.text;
         assert.equal((await results(line)).some((x) => x.clip === spoken.id), false, `${size}: not found by what is said in it`);
-        assert.deepEqual((await results('4102')).map((x) => [x.clip, x.why, x.at]), [[spoken.id, 'NameIMG_4102', '']], `${size}: found by its file's name`);
+        assert.deepEqual(await results('4102'), [{ clip: spoken.id, chosen: true }], `${size}: found by its file's name`);
+        assert.deepEqual(await p.ev("return ['.lib-why', '.lib-clip-sub'].map((s) => document.querySelector(s)?.textContent ?? null);"), ['Found by its name', null], `${size}: and nothing is said of what is in it`);
         await p.shot(`${w}x${h}-${filled ? 'names' : 'plain'}-5-found`);
         noOverlap(await p.ev(TEXTS), w, h, size);
         await p.key('h', { settle: 1200 });
@@ -665,7 +656,7 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
       const choose = (c) => q.ev(`document.querySelector('.lib-cell[data-clip="${c.id}"]').click();`);
       const said = () => q.ev("return document.querySelector('.lib-finder')?.textContent ?? null;");
       await choose(made.clips[3]);
-      await q.wait("return document.querySelector('.lib-rows dd[data-row=size]')");
+      await q.wait("return document.querySelector('.lib-facts [data-row=size]')");
       await q.key('o', { settle: 300 });
       assert.equal(await said(), line);
       noOverlap(await q.ev(TEXTS), 1100, 700, finder);
@@ -675,14 +666,14 @@ test('H holds a clip back and lets it go again, and the card says which', { skip
       assert.equal(await said(), null, 'not under another clip');
       await q.close();
     }
-    // One that cut0 refuses is as it was, and the Library says so.
+    // One that cut0 refuses is as it was, and the page says so.
     const lib = madeLibrary();
     const d = await serveLibrary(lib, { clipDir, refuseActs: true });
     open_.push(d);
     const p = await open(chrome, `${d.url}#code=made-up`, { width: 1380, height: 800 });
     await p.library();
     await p.key('h', { settle: 500 });
-    assert.deepEqual(await p.ev("return [document.querySelector('.library .frame-command[data-command=hold]').textContent, document.querySelector('.lib-rows dd[data-row=held]'), document.querySelector('.lib-said').textContent];"), ['HHold back', null, 'Nothing was changed. made up: not now.']);
+    assert.deepEqual(await p.ev("return [document.querySelector('.page .frame-command[data-command=hold]').textContent, document.querySelector('.lib-facts [data-row=held]'), document.querySelector('.pg-said').textContent];"), ['HHold back', null, 'Nothing was changed. made up: not now.']);
     await p.close();
   } finally {
     await chrome.close();

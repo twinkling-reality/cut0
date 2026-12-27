@@ -19,12 +19,20 @@ with mode 700 and every file in it 600. It holds:
   whose mark is not the database's, as after a restore, is not believed, and cut0 reads again. Each also
   carries a sum of itself, which shows when an earlier cut0, one without these marks, wrote it last.
 - Proxies, posters, previews and exports.
+- `without/`: the two short clips of each place where a technique was played with it and without it. What is deleted
+  there is made again when it is asked for.
 - `films/<project>/`: the [film files](../how-to/film-file.md) cut0 makes, unless you name another
   folder for them. `deliver/<project>/`: what it keeps to make the next one faster (parts it had to
   encode again, what it measured, the small parts of the phone copy) and `state.json`, how the film
   stands. Deleting `deliver/<project>/` loses no film: the next one is made from the start, and the
   parts you settled are asked about again.
-- The footage reader, built from `native/cut0-extract.swift` at the first ingest.
+- `version-movies/`: the movies cut0 made of versions of a part that had none, to play them on the Film page: 2 GB or 400
+  of them at the most, the ones longest not looked at go first. Deleting it loses nothing: they are made again when asked for.
+- The footage reader, built from `native/cut0-extract.swift` soon after the first start, and what it needs to hear voices better, from
+  `native/cut0-voice.swift` at the first clip with sound.
+- `heard/`: how loud the newest cuts are along their length, a small file for each of the last 60 that cut0 listened to,
+  so that it need not again. Without the folder it listens once more. A cut that `cut0 kit send` made has this beside its
+  lists, as `SOUND.json`, and `AS-BEFORE.json`: [what of it is as it was](change-a-cut.md#the-proof) in the cut before.
 - `fcp-copies/`: copies of Final Cut libraries that the connector reads.
 - `backups/`: the [backups](../how-to/back-up-and-restore.md), unless `--backups` names another folder.
 - `key-folder.json`: the key folder of the last start. cut0 says it to you when it finds no key, and never
@@ -65,16 +73,16 @@ every clone that uses the same data folder.
 per data folder. It is outside the data folder, mode 700, and holds, each mode 600:
 
 - the log key, for the HMAC-SHA256 chain of the event log;
-- the log head: the newest event's id and hash;
+- the log head (`head.json`): the newest event's id and hash;
+- `head.before.json`: the same, from at most 10 seconds before and flushed to the disk, for a Mac that crashes or loses its power. When `head.json` is there with nothing in it, the next start takes this one, checks the whole log against it and says so in the server log; events cut off between the two could not be told then. A `head.json` that is missing or says something else still stops the start;
 - `checkpoint.json`: an HMAC-authenticated startup checkpoint (mode 600, written atomically on clean close with `log.key`) binding the log head, schema version and hash, view commitment, database size and SHA-256 of `cut0.db`. Any mismatch, non-empty WAL, symlink, loose permissions or `--verify-full` falls back to full chain verification and view rebuild;
+- `as-left.json`: how macOS describes `cut0.db` and `cut0.db-wal` after cut0 last wrote to them (device, inode, size, and the times of the last write and the last change), with the log head and when this Mac was started, signed with `log.key`. It is kept for a log of 50,000 events or more, on a disk that keeps times to the nanosecond (APFS), while nothing but cut0 wrote to the database since all of it was checked. A start that finds the same files, unchanged, opens the board and [checks the whole log while it runs](../explanation/architecture.md); anything else falls back to checking it first;
 - the owner's session secret, made at the first start and kept, so a browser stays signed in across
   restarts;
 - the board link, with its one-time code;
 - `signed-in.jsonl`: a line for each browser let in, with the time, the browser's name and how (`mac`, `link` or
   `passkey`);
 - `running.json`, while cut0 runs, as in the data folder;
-- the Fireworks key, `fireworks.key`, when the owner puts one there; cut0 only reads it, and
-  uses it only when it is a regular file of the daemon's user that no one else can read (mode 600);
 - `head.json.replaced-<time>`: the log head from before a restore;
 - `data-folder.json`: where the data folder and the clone were at the last start, and which log it
   is. It holds no secret;
@@ -92,7 +100,7 @@ when it starts.
 
 The key folder is named after the data folder's path. A data folder that was moved has a new, empty one,
 so at the start cut0 tries the other folders beside it until one holds the key that made this log,
-copies the log key, the log head and the Fireworks key from it, and leaves the old folder as it is.
+copies the log key and the log head from it, and leaves the old folder as it is.
 It then reads the whole log under that key, so a log that was changed is refused in its new place
 too. The owner's session is not copied: `cut0 board-link` prints the link that opens the board
 again. A key folder brought from elsewhere is found the same way once it is in
@@ -107,11 +115,13 @@ Any program that can read the key folder can act as the owner until a passkey is
 `~/Library/LaunchAgents`, with paths and options and no key or token. `cut0 service uninstall`
 removes it. Nothing else cut0 does writes there.
 
-## The one file in a folder of yours
+## What stands in a folder of yours
 
 When you say yes to hearing a Claude Code chat, with `cut0 hooks add` or on the page of `cut0 use`, cut0 puts
 its lines into `.claude/settings.local.json` of the folder the chat works in, beside what is there already.
-`cut0 hooks remove` takes them out. It writes nothing else in a folder of yours.
+`cut0 hooks remove` takes them out. For a chat in [another program](../how-to/connect-an-agent.md#in-another-program)
+they go into the settings that program reads in the folder, and into `~/Library/Application Support/Claude` for Claude
+Desktop, which reads none there; they go again as the chat is disconnected. It writes nothing else in a folder of yours.
 
 ## What Connect Claude writes
 

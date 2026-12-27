@@ -26,10 +26,11 @@ export const refOf = (x, branch) => (x && (x.branch ?? null) === (branch ?? null
 // ---------- what the camera does ----------
 // Read from how the picture moves between looks at a clip (derived-vision.mjs), where one look alone is
 // as often somebody moving in the picture: so only a move that goes on this long inside the shot counts.
-const MOVE_LEAST_S = 2;
+export const MOVE_LEAST_S = 2;
 // A camera in a hand moves the whole picture a little, to and fro, for most of the shot: at least this
 // much of it a second, turning round at least this often.
 const HAND = Object.freeze({ share: 0.5, speed: 0.03, turns: 0.25 });
+export const byHand = (f) => f.raw?.speed_mean >= HAND.speed && f.raw.direction_jitter >= HAND.turns;
 const tenths = (s) => `${Math.round(s * 10) / 10} s`;
 const CAMERA = {
   push_in: ['push-in', (s) => `The view moves closer for ${s}.`],
@@ -46,10 +47,11 @@ function cameraIn(facts, s) {
   for (const f of facts ?? []) {
     const c = f.kind === 'camera_motion' ? CAMERA[f.label] : null;
     if (!c) continue;
-    const here = Math.min(f.to_s, s.source_out_s) - Math.max(f.from_s, s.source_in_s);
+    const [from, to] = [Math.max(f.from_s, s.source_in_s), Math.min(f.to_s, s.source_out_s)];
+    const here = to - from;
     if (here < MOVE_LEAST_S) continue;
-    if (f.label === 'handheld' && (here < lasts * HAND.share || !(f.raw?.speed_mean >= HAND.speed && f.raw.direction_jitter >= HAND.turns))) continue;
-    if (!(out.get(c[0])?.here >= here)) out.set(c[0], { here, concept: c[0], line: c[1](tenths(here)) });
+    if (f.label === 'handheld' && (here < lasts * HAND.share || !byHand(f))) continue;
+    if (!(out.get(c[0])?.here >= here)) out.set(c[0], { here, concept: c[0], line: c[1](tenths(here)), moves: [from, to] });
   }
   return [...out.values()];
 }
@@ -83,7 +85,7 @@ export function namedFor({ project, branch, scene = null, steps = [], links = []
 // shot as it is numbered among those taken. Several may be on one shot, each technique once there.
 //   only: which shots are taken, a part's of a read of the whole film; words: the shots as their file had them,
 //   where the read does not say what their agent called them; named: what is named for the whole (namedFor).
-//   clips: what was measured in each clip (footage/profile-cache.mjs), for what the camera does.
+//   clips: what the camera does in each clip (footage/camera-moves.mjs); moves: from when to when in the clip it does.
 export function techniquesWith(store, clips) {
   const told = new Map();
   const inWords = (text) => { if (!told.has(text)) told.set(text, techniquesNamed(text, { store }).map((t) => t.concept).filter((id) => !PLAIN.has(id))); return told.get(text); };
@@ -103,14 +105,14 @@ export function techniquesWith(store, clips) {
     for (const [i, raw] of shots.entries()) {
       const s = mine.get(raw.index);
       const here = new Set();
-      for (const t of raw.techniques ?? []) { here.add(t.concept); add(t.concept, s, { line: t.line, numbers: t.numbers, measured: true, play_from_s: t.play_from_s, to_s: t.to_s }); }
+      for (const t of raw.techniques ?? []) { here.add(t.concept); add(t.concept, s, { line: t.line, numbers: t.numbers, measured: true, at_s: t.at_s, play_from_s: t.play_from_s, to_s: t.to_s }); }
       const file = words && words.length === shots.length ? words[i] : raw;
       for (const text of [file.method, file.join].map((x) => (typeof x === 'string' ? x : x?.text)).filter(Boolean)) {
         for (const concept of inWords(text)) if (!here.has(concept)) { here.add(concept); add(concept, s, { said: text.trim(), measured: false }); }
       }
       for (const m of branch?.ranges?.length === shots.length ? namedFor({ branch: { ...branch, methods: [], ranges: [branch.ranges[i]] } }) : []) if (!here.has(m.concept)) { here.add(m.concept); add(m.concept, s, { said: said(m), measured: false }); }
       for (const id of here) there.add(id);
-      for (const c of raw.clip ? cameraIn(clips.get(raw.clip)?.facts, raw) : []) if (!here.has(c.concept)) add(c.concept, s, { line: c.line, measured: true });
+      for (const c of raw.clip ? cameraIn(clips.get(raw.clip)?.facts, raw) : []) if (!here.has(c.concept)) add(c.concept, s, { line: c.line, measured: true, moves: c.moves });
     }
     // Named for the version and found on no shot of it: the version as a whole, from its first shot.
     const last = mine.get(shots.at(-1)?.index);

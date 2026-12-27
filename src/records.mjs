@@ -22,8 +22,7 @@ export const BASES = ['measured', 'judged'];
 // facts about the footage, names, decisions, precedents and the rest of the story records.
 // A setting's type, the list of its values, or the whole numbers it may be. run.provider: whether a
 // run may use a model provider other than Anthropic (any), or must not start when it would
-// (anthropic). run.route: where a run's model calls go, Anthropic (anthropic) or Fireworks
-// (fireworks); see runner.mjs. run.versions_max: the most versions one run may make, whatever its
+// (anthropic). run.versions_max: the most versions one run may make, whatever its
 // plan says. run.cost_max_usd: the most one run may cost, in dollars, its plan and its change together
 // (run-cost.mjs). run.keep_awake: whether cut0 holds /usr/bin/caffeinate while runs are active.
 // agent.film_parts: owner-signed delegation letting connected lanes call film_parts even when
@@ -39,8 +38,9 @@ export const BASES = ['measured', 'judged'];
 // presence.say: whether agents are told by themselves who and what is seen (presence.mjs): how much of
 // everybody is in the film as it is now when they start, and what stands out in a version they save, in
 // two lines at most. On unless the owner turns it off.
-export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'], 'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean', 'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean' };
-const SHARING = ['share.speech', 'share.private'];
+// look.here: whether the model on this Mac writes down what happens in the clips nobody looked at (happenings/by-mac.mjs),
+// when nothing else is to be done; off unless the owner turns it on. No picture leaves this Mac for it.
+export const SETTINGS = { 'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'vision.faces': 'boolean', 'faces.me': 'string', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 }, 'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean', 'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean', 'proxy.size': ['1080p', '720p'] };
 // Decisions, precedents, branches, concepts, links, steps, actions, guides and practice: see graph.mjs.
 // Fields every step must carry, refused with a fix line when missing.
 export const STEP_REQUIRED = Object.freeze({
@@ -751,16 +751,6 @@ export function validateSetting(input) {
     if (!Number.isInteger(input.value) || input.value < kind.min || input.value > kind.max) throw new Refusal({ field: 'value', fix: `${input.name} is a whole number from ${kind.min} to ${kind.max}.` });
   } else if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
   return { name: input.name, value: input.value };
-}
-
-// Settings that cannot hold together: run.route "fireworks" with share.speech or share.private on,
-// since class P never goes to Fireworks. settings: the project's settings with the change in them;
-// name: the setting being changed. The fix for the change, or null when they hold together.
-export function settingsClash(settings, project, name) {
-  const on = SHARING.filter((k) => settings[k] === true);
-  if (settings['run.route'] !== 'fireworks' || !on.length) return null;
-  if (name === 'run.route') return `${on.join(' and ')} ${on.length > 1 ? 'are' : 'is'} on for ${project}, and its transcript lines and private records never go to Fireworks. Turn ${on.join(' and ')} off, or keep run.route "anthropic".`;
-  return `run.route is "fireworks" for ${project}, and transcript lines and private records never go to Fireworks. Set run.route to "anthropic" first, or keep ${name} off.`;
 }
 
 // A hold on a file: true (never shown or served) or ranges in seconds that are blacked out and silenced.

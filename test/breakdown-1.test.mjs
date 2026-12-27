@@ -1,11 +1,11 @@
-// The Breakdown (src/board/breakdown.js), in headless Chrome on a stand-in daemon with made-up reads
+// Who, what and where is seen, on Footage (src/board/breakdown.js), in headless Chrome on a stand-in daemon with made-up reads
 // (test/breakdown-made.mjs): it opens on its own test page; the top line gives
 // the film's length; the six lists show the read's counts; the open list's members are pictures at
 // their own shape, most time first, each with its name and time, only those in view in the page and
 // asked for in one ask of at most 24; a person whose face the read places is a square picture of
 // the face (the face in its middle, the square 2.4 face heights across, never past the frame), and
-// large on the right the whole frame with the chosen mark round the face; the list, the pictures and the large picture sit in the
-// Library's boxes, the frame's top line and command row where the Library's are; the chosen one's
+// large on the right the whole frame with the chosen mark round the face; the pictures and the large picture sit in the
+// clips' boxes; the chosen one's
 // rows and its time in every part match the read; upright, wide, square and very wide pictures
 // follow the Library's rule; a thing no clip shows has no picture, and a list with no picture at
 // all is rows of words; no text is cut and no two texts overlap at two window sizes in every state;
@@ -79,7 +79,7 @@ const rectJs = 'const rect = (e) => { const r = e.getBoundingClientRect(); retur
 const overlap = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
 // The view has read and drawn, and every picture in view that can have one has loaded.
 const READY = `const g = document.querySelector('.bd-grid'); const large = document.querySelector('.bd-large');
-  if (!g || !document.querySelector('.bd-groups .grp-row') || !document.querySelector('.bd-cell, .bd-line, .bd-empty')) return false;
+  if (!g || !document.querySelector('.pg-groups .grp-row') || !document.querySelector('.bd-cell, .bd-line, .bd-empty')) return false;
   const gb = g.getBoundingClientRect();
   const ok = (pic) => pic.dataset.still === 'none' || (pic.dataset.still === 'ready' && pic.querySelector('img').complete && pic.querySelector('img').naturalWidth > 0);
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.bottom > gb.top && r.top < gb.bottom; };
@@ -87,14 +87,16 @@ const READY = `const g = document.querySelector('.bd-grid'); const large = docum
 // Every visible text on the Breakdown as the box of its own words, cut to the box that scrolls it;
 // every text that is cut; each picture's words inside its own place; the chosen mark inside the box.
 const TEXTS = `${rectJs}
-  const sel = '.bd-top .frame-title, .bd-count, .breakdown .frame-view, .bd-groups .grp-heading, .bd-groups .grp-text, .bd-groups .grp-count, .bd-head, .bd-row-text, .bd-row-count, .bd-cell-name, .bd-cell-time, .bd-empty, .bd-said, .bd-name, .bd-rows dt, .bd-rows dd, .bd-parts-title, .bd-parts dt, .bd-parts dd, .bd-words > .bd-pale, .breakdown .frame-key, .breakdown .frame-label';
+  const sel = '.pg-top .frame-title, .pg-count, .page .frame-view, .pg-groups .grp-heading, .pg-groups .grp-text, .pg-groups .grp-count, .bd-head, .bd-row-text, .bd-row-count, .bd-cell-name, .bd-cell-time, .bd-empty, .pg-said, .bd-name, .bd-rows dt, .bd-rows dd, .bd-parts-title, .bd-parts dt, .bd-parts dd, .bd-words > .bd-pale, .page .frame-key, .page .frame-label';
   const grid = document.querySelector('.bd-grid');
   const s = rect(grid);
   const all = [...document.querySelectorAll(sel)].filter((e) => !e.closest('.bd-measure') && e.textContent.trim());
   const boxes = [];
   for (const e of all) {
-    const range = document.createRange(); range.selectNodeContents(e);
-    for (const r0 of range.getClientRects()) {
+    // Its words alone: one that is pressed is a box round them.
+    const range = document.createRange(); const words = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const lines = [];
+    while (words.nextNode()) { range.selectNodeContents(words.currentNode); lines.push(...range.getClientRects()); }
+    for (const r0 of lines) {
       let r = { x: r0.left, y: r0.top, w: r0.width, h: r0.height };
       if (grid.contains(e)) { if (r.y + r.h <= s.y + 0.5 || r.y >= s.y + s.h - 0.5) continue; const y = Math.max(r.y, s.y); r = { ...r, y, h: Math.min(r.y + r.h, s.y + s.h) - y }; }
       if (r.w > 0 && r.h > 0) boxes.push({ e: e.className + ':' + e.textContent.trim().slice(0, 24), r });
@@ -113,7 +115,7 @@ const TEXTS = `${rectJs}
 // outside its two text sizes, three weights, three inks, fills and edges; any gradient fill or
 // shadow; a picture whose corner is not 0.35 of its shorter side up to 28; a key cap not at 5; a
 // field not 24 high with a corner of half its height (8 where the browser draws no squircle).
-const SHEET = `const root = document.querySelector('.breakdown');
+const SHEET = `const root = document.querySelector('.page');
   const INKS = ['17,18,18', '69,71,71', '106,107,107', '246,246,246'];
   const FILLS = ['246,246,246', '237,237,237', '234,235,235', '226,226,226', '17,18,18'];
   const EDGES = ['226,226,226', '198,198,199', '211,213,214', '17,18,18'];
@@ -136,7 +138,7 @@ const SHEET = `const root = document.querySelector('.breakdown');
     if (e.matches('.bd-pic, .bd-large, .pic-crop, .bd-moment') && Math.abs(corner - Math.min(0.35 * Math.min(r.width, r.height), 28)) > 0.6) out.push('picture corner ' + corner + ' at ' + r.width + ' by ' + r.height);
     else if (e.matches('.frame-key') && corner !== 5) out.push('key cap corner ' + corner);
     else if (e.matches('.bd-rename') && (r.height !== 24 || corner !== (CSS.supports('corner-shape: squircle') ? 12 : 8))) out.push('field ' + r.height + ' high, corner ' + corner);
-    else if (corner && !e.matches('.bd-pic, .bd-large, .pic-crop, .bd-moment, .bd-img, .frame-key, .bd-rename')) out.push('corner ' + corner + ' on ' + c);
+    else if (corner && !e.matches('.bd-pic, .bd-large, .pic-crop, .bd-moment, .bd-img, .frame-key, .bd-rename, .pg-field')) out.push('corner ' + corner + ' on ' + c);
   }
   return out;`;
 
@@ -153,7 +155,7 @@ async function clean(p, size) {
     assert.ok(!overlap(boxes[i].r, boxes[j].r), `${size}: ${boxes[i].e} ${JSON.stringify(boxes[i].r)} overlaps ${boxes[j].e} ${JSON.stringify(boxes[j].r)}`);
   }
   // The words on the right end above the commands, none of them hidden under the box's end.
-  const [words, cmds, hidden] = await p.ev(`${rectJs} const w = document.querySelector('.bd-words'); return [rect(w), rect(document.querySelector('.breakdown .frame-commands')), w.scrollHeight - w.clientHeight];`);
+  const [words, cmds, hidden] = await p.ev(`${rectJs} const w = document.querySelector('.bd-words'); return [rect(w), rect(document.querySelector('.page .frame-commands')), w.scrollHeight - w.clientHeight];`);
   assert.ok(words.y + words.h <= cmds.y, `${size}: the words end above the commands`);
   assert.ok(hidden <= 1, `${size}: none of the words on the right is hidden`);
   // The mark round a face is on the large picture, at most its own 4 px past an edge.
@@ -169,15 +171,17 @@ const CELLS = `${rectJs} return [...document.querySelectorAll('.bd-cell, .bd-lin
 // The mark round the chosen person's face on the large picture (none when it is not shown), and the large picture.
 const FACE = `${rectJs} const m = document.querySelector('.breakdown > .bd-mark'); return { mark: m && m.style.display !== 'none' ? rect(m) : null, large: rect(document.querySelector('.bd-large')) };`;
 const chosen = "return document.querySelector('.bd-words').dataset.id ?? null;";
-// A list in the left list pressed, its side's strip pressed first when the side is closed.
-const pickList = (list) => `const row = () => document.querySelector('.bd-groups .grp-row[data-row="${list}"]'); if (!row()) document.querySelector('.bd-groups .grp-strip[data-section="${list.split(':')[0]}"]').click(); row().click(); for (let i = 0; i < 200 && !row()?.classList.contains('chosen-band'); i++) await new Promise((r) => setTimeout(r, 10));`;
-// A side opened in the left list, when it is closed.
-const openSide = (side) => `const s = document.querySelector('.bd-groups .grp-strip[data-section="${side}"]'); if (!s.classList.contains('open')) s.click();`;
+// The heading a list is under.
+const headingOf = (list) => ({ people: 'people', objects: 'things', places: 'places', passing: 'people', songs: 'sound' })[list.split(':')[1]];
+// A list in the left list pressed, its heading pressed first when that is closed.
+const pickList = (list) => `const row = () => document.querySelector('.pg-groups .grp-row[data-row="${list}"]'); if (!row()) document.querySelector('.pg-groups .grp-strip[data-section="${headingOf(list)}"]').click(); row().click(); for (let i = 0; i < 200 && !row()?.classList.contains('chosen-band'); i++) await new Promise((r) => setTimeout(r, 10));`;
+// A heading opened in the left list, when it is closed.
+const openHeading = (key) => `const s = document.querySelector('.pg-groups .grp-strip[data-section="${key}"]'); if (!s.classList.contains('open')) s.click();`;
 const ddOf = (id) => `return document.querySelector('.bd-rows dd[data-row=${id}]')?.textContent ?? null;`;
-const openList = "return document.querySelector('.bd-groups .grp-row.chosen-band')?.dataset.row ?? null;";
+const openList = "return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row ?? null;";
 // A list opens once it is read, however busy the machine is.
-const opens = (list) => `return document.querySelector('.bd-groups .grp-row.chosen-band')?.dataset.row === '${list}';`;
-const commands = "return [...document.querySelectorAll('.breakdown .frame-command')].map((e) => e.dataset.command + ':' + e.querySelector('.frame-label').textContent);";
+const opens = (list) => `return document.querySelector('.pg-groups .grp-row.chosen-band')?.dataset.row === '${list}';`;
+const commands = "return [...document.querySelectorAll('.page .frame-command')].map((e) => e.dataset.command + ':' + e.querySelector('.frame-label').textContent);";
 // The right side: the large picture (none when it has none), the words, the name.
 const RIGHT = `${rectJs} const l = document.querySelector('.bd-large'); const w = document.querySelector('.bd-words'); const im = l.querySelector('img');
   return { large: l.style.display === 'none' ? null : rect(l), still: l.dataset.still, loaded: !!im && im.complete && im.naturalWidth > 0, words: rect(w), content: w.scrollHeight, name: w.querySelector('.bd-name')?.textContent ?? null, pale: !!w.querySelector('.bd-name.bd-pale') };`;
@@ -204,7 +208,7 @@ const faceMarked = async (p, box, size) => {
   assert.ok(Math.abs(mark.x - (b.x - 4)) < 0.6 && Math.abs(mark.y - (b.y - 4)) < 0.6 && Math.abs(mark.w - (b.w + 8)) < 0.6 && Math.abs(mark.h - (b.h + 8)) < 0.6, `${size}: 4 px outside it, as round a chosen picture`);
   assert.equal(await p.ev("return [...document.querySelectorAll('.breakdown > .bd-mark > i')].map((i) => getComputedStyle(i).borderTopColor + getComputedStyle(i).borderLeftColor).every((c) => c.includes('rgb(17, 18, 18)'));"), true, `${size}: the same ink corner marks`);
 };
-test('the Breakdown: who, what and where is in the film, and how much', { skip, timeout: 900000 }, async () => {
+test('who, what and where is in the film, and how much', { skip, timeout: 900000 }, async () => {
   const clips = madeClips();
   // Two things seen in one clip, both longest there and at once: the same picture twice.
   const both = madePresence().film.objects.filter((x) => !NO_PICTURE.has(x.label)).slice(2, 4).map((x) => x.label);
@@ -261,17 +265,13 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       const people = presence.film.people;
 
       // The top line: the film's name, then its length. The lists: the read's counts.
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.bd-top .frame-line-left > span')].map((e) => e.textContent);"), [TITLE, '10 min 58 s'], `${size}: the top line`);
-      const lists = await p.ev("return [...document.querySelector('.bd-groups .grp-list').children].map((e) => (e.classList.contains('grp-strip') ? e.querySelector('.grp-heading').textContent : [e.dataset.row, e.querySelector('.grp-text').textContent, e.querySelector('.grp-count').textContent]));");
-      assert.deepEqual(lists, ['In the film', ['film:people', 'People', String(COUNTS.people)], ['film:objects', 'Things', String(COUNTS.things)], ['film:places', 'Places', String(COUNTS.places)],
-        'Not used'], `${size}: the lists and their counts, the side not open closed`);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.bd-groups .grp-strip')].map((e) => [e.dataset.section, e.querySelector('.grp-count').textContent, e.classList.contains('open'), getComputedStyle(e.querySelector('.grp-bar')).backgroundColor]);"),
-        [['film', String(COUNTS.people + COUNTS.things + COUNTS.places), true, 'rgb(30, 105, 254)'], ['unused', String(COUNTS.unusedPeople + COUNTS.unusedThings + COUNTS.unusedPlaces), false, 'rgb(140, 141, 141)']], `${size}: each side a strip with what its lists hold together, the open one on the blue bar, the closed one on the sign grey bar`);
-      // Pressing the closed side opens it and closes the other; the open list stays chosen.
-      await p.ev("document.querySelector('.bd-groups .grp-strip[data-section=unused]').click();");
-      assert.deepEqual(await p.ev(LISTS), ['In the film', 'Not used', `People ${COUNTS.unusedPeople}`, `Things ${COUNTS.unusedThings}`, `Places ${COUNTS.unusedPlaces}`], `${size}: the other side open`);
-      assert.equal(await p.ev("return getComputedStyle(document.querySelector('.bd-groups .grp-strip[data-section=unused] .grp-bar')).backgroundColor;"), 'rgb(30, 105, 254)', `${size}: open, its bar blue as every open one`);
-      await p.ev("document.querySelector('.bd-groups .grp-strip[data-section=film]').click();");
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-top .frame-line-left > span')].map((e) => e.textContent);"), [TITLE, '10 min 58 s'], `${size}: the top line`);
+      const lists = await p.ev("return [...document.querySelector('.pg-groups .grp-list').children].filter((e) => !e.matches('.grp-pale')).map((e) => (e.classList.contains('grp-strip') ? e.querySelector('.grp-heading').textContent : [e.dataset.row, e.querySelector('.grp-text').textContent, e.querySelector('.grp-count').textContent]));");
+      assert.deepEqual(lists, ['Clips', 'People', ['film:people', 'In the film', String(COUNTS.people)], ['unused:people', 'Not used', String(COUNTS.unusedPeople)], 'Things', 'Places', 'Said', 'Sound', 'Taken', 'Techniques'], `${size}: the people's two lists and their counts, the other headings closed`);
+      // One on both sides is one person: the heading counts it once.
+      const together = (kind) => String(presence.film[kind].length + presence.unused[kind].filter((x) => !presence.film[kind].some((y) => y.id === x.id)).length);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-strip')].slice(1, 4).map((e) => [e.dataset.section, e.querySelector('.grp-count').textContent, e.classList.contains('open'), getComputedStyle(e.querySelector('.grp-bar')).backgroundColor]);"),
+        [['people', together('people'), true, 'rgb(30, 105, 254)'], ['things', together('objects'), false, 'rgb(140, 141, 141)'], ['places', together('places'), false, 'rgb(140, 141, 141)']], `${size}: each heading with how many it has of both sides, the open one on the blue bar, the closed ones on the sign grey bar`);
       assert.deepEqual([presence.film.people.length, presence.film.objects.length, presence.film.places.length, presence.unused.people.length, presence.unused.objects.length, presence.unused.places.length],
         [COUNTS.people, COUNTS.things, COUNTS.places, COUNTS.unusedPeople, COUNTS.unusedThings, COUNTS.unusedPlaces], 'the made-up read has the counts it says');
       assert.equal(await p.ev(openList), 'film:people', `${size}: PEOPLE open at rest`);
@@ -311,27 +311,27 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       assert.deepEqual(await p.ev(PARTS_SHOWN), partsOf('people', first.id), `${size}: every part in film order, its time in each`);
       assert.deepEqual(presence.parts.map((pt) => pt.name), PARTS.map(([n]) => n));
       assert.equal(partsOf('people', first.id).filter((x) => x[2]).length, 2, 'the first person is in two parts');
-      assert.deepEqual(await p.ev(commands), ['lists:Groups', 'step:People', 'name:Name'], `${size}: the commands at rest`);
+      assert.deepEqual(await p.ev(commands), ['groups:Groups', 'step:People', 'clips:Clips', 'name:Name'], `${size}: the commands at rest`);
       await clean(p, `${size} at rest`);
 
-      // The boxes are the Library's: the list, the pictures, the large picture; and the frame.
+      // The boxes are the clips': the list, the pictures, the large picture; and the frame.
       const frame = `${rectJs} const l = document.querySelector('.frame-line'); const c = document.querySelector('.frame-commands'); return { line: rect(l), right: rect(c).x + rect(c).w, top: rect(c).y, h: rect(c).h };`;
-      const boxes = (v) => `${rectJs} const g = rect(document.querySelector('.${v}-groups')); const s = rect(document.querySelector('.${v}-grid')); const l = rect(document.querySelector('.${v}-large')); return { list: [g.x, g.w], pictures: [s.x, s.w, s.y + s.h], large: l };`;
+      const boxes = (v) => `${rectJs} const g = rect(document.querySelector('.pg-groups')); const s = rect(document.querySelector('.${v}-grid')); const l = rect(document.querySelector('.${v}-large')); return { list: [g.x, g.w], pictures: [s.x, s.w, s.y + s.h], large: l };`;
       const mine = await p.ev(frame);
-      const lib = await open(chrome, `${d.url}#library`, { width: w, height: h });
-      await lib.wait("return document.querySelector('.library .lib-large img') && document.querySelector('.library .lib-cell') && document.querySelector('.library .lib-rows dt')");
+      const lib = await open(chrome, `${d.url}#clips`, { width: w, height: h });
+      await lib.wait("return document.querySelector('.library .lib-large img') && document.querySelector('.library .lib-cell') && document.querySelector('.library .lib-facts [data-row]')");
       await pause(300);
-      assert.deepEqual(mine, await lib.ev(frame), `${size}: the frame is the Library's`);
+      assert.deepEqual(mine, await lib.ev(frame), `${size}: the frame is the same`);
       const theirs = await lib.ev(boxes('lib'));
       await lib.close();
       const ours = await p.ev(boxes('bd'));
-      assert.deepEqual(ours.list, theirs.list, `${size}: the list in the Library's box`);
-      assert.deepEqual(ours.pictures, theirs.pictures, `${size}: the pictures in the Library's box`);
-      assert.deepEqual([ours.large.x, ours.large.y], [theirs.large.x, theirs.large.y], `${size}: the large picture where the Library's is`);
+      assert.deepEqual(ours.list, theirs.list, `${size}: the list in the same box`);
+      assert.deepEqual(ours.pictures, theirs.pictures, `${size}: the pictures in the clips' box`);
+      assert.deepEqual([ours.large.x, ours.large.y], [theirs.large.x, theirs.large.y], `${size}: the large picture where a clip's is`);
       assert.equal(await p.ev(`${rectJs} return rect(document.querySelector('.bd-cell .bd-pic')).x + rect(document.querySelector('.bd-cell .bd-pic')).w <= ${theirs.pictures[0] + theirs.pictures[1]};`), true);
 
-      // Upright, wide, square and very wide: each large at its own shape by the Library's rule. The
-      // Library's own first clip is upright, so an upright one here has its very box.
+      // Upright, wide, square and very wide: each large at its own shape by one rule. The
+      // first clip is upright, so an upright one here has its very box.
       const cmdTop = mine.top;
       for (const [n, shape] of [['02-upright', 'up'], ['03-wide', 'wide'], ['04-square', 'square'], ['05-very-wide', 'long']]) {
         const i = people.findIndex((x) => shapeOf(x) === shape);
@@ -346,7 +346,7 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
         const rw = mine.right - theirs.large.x;
         const bottom = cmdTop - 20;
         if (shape === 'up') {
-          for (const k of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(r.large[k] - theirs.large[k]) < 0.5, `${size}: an upright picture in the Library's own box (${JSON.stringify(r.large)}, ${JSON.stringify(theirs.large)})`);
+          for (const k of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(r.large[k] - theirs.large[k]) < 0.5, `${size}: an upright picture in an upright clip's own box (${JSON.stringify(r.large)}, ${JSON.stringify(theirs.large)})`);
           assert.ok(Math.abs(r.words.x - (r.large.x + r.large.w + 32)) < 0.5 && r.words.y === r.large.y, `${size}: its words beside it`);
         } else {
           assert.ok(Math.abs(r.words.y - (r.large.y + r.large.h + 24)) < 0.5 && r.words.x === r.large.x, `${size}: its words under it`);
@@ -421,12 +421,14 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       await p.key('esc');
       assert.equal(await p.ev("return document.querySelectorAll('.bd-rename').length;"), 0);
       assert.equal(d.acts.length, before + 1, `${size}: Escape sends nothing`);
-      assert.ok(await p.ev('return window.made.breakdownOpen();'), `${size}: Escape while naming keeps the view`);
+      assert.ok(await p.ev('return window.made.footageOpen();'), `${size}: Escape while naming keeps the view`);
 
-      // Down: THINGS. Pictures of the clips that show each; a thing no clip shows has none.
+      // Down: the people not used, then THINGS; the command does the same.
       await p.key('down', { settle: 200 });
+      await p.wait(opens('unused:people'));
+      await p.ev("document.querySelector('.frame-command[data-command=groups]').click();");
       await p.wait(opens('film:objects'));
-      assert.equal(await p.ev(openList), 'film:objects', `${size}: Down opens the next list`);
+      // Pictures of the clips that show each; a thing no clip shows has none.
       await p.wait(READY);
       const objects = presence.film.objects;
       const things = await p.ev(CELLS);
@@ -439,7 +441,7 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       assert.ok(things.every((t) => !t.crop), `${size}: a thing's picture is its whole frame`);
       await faceMarked(p, null, `${size} a thing`);
       assert.deepEqual(await p.ev(PARTS_SHOWN), partsOf('objects', objects[0].id));
-      assert.deepEqual(await p.ev(commands), ['lists:Groups', 'step:Things'], `${size}: no R NAME for a thing`);
+      assert.deepEqual(await p.ev(commands), ['groups:Groups', 'step:Things', 'clips:Clips'], `${size}: no R NAME for a thing`);
       await p.key('r');
       assert.equal(await p.ev("return document.querySelectorAll('.bd-rename').length;"), 0, `${size}: R does nothing on a thing`);
       await p.shot('09-things');
@@ -453,21 +455,18 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       await p.shot('10-thing-no-picture');
       await clean(p, `${size} a thing with no picture`);
 
-      // The command row's GROUPS: the next list, PLACES, all seven.
-      await p.ev("document.querySelector('.frame-command[data-command=lists]').click();");
+      // PLACES, all seven: the heading pressed opens on those in the film.
+      await p.ev(openHeading('places'));
       await p.wait(opens('film:places'));
       await p.wait(READY);
-      assert.equal(await p.ev(openList), 'film:places', `${size}: GROUPS goes on`);
       const places = await p.ev(CELLS);
       assert.deepEqual(places.map((t) => [t.id, t.name, t.time, t.still]), presence.film.places.map((x) => [x.id, x.label, span(x.seconds), 'ready']), `${size}: all seven places`);
       await p.shot('11-places');
       await clean(p, `${size} places`);
 
-      // NOT IN THE FILM. People: one only there has no parts; one also in the film has them.
-      await p.key('down', { settle: 200 });
-      await p.wait(opens('unused:people'));
+      // Not used. People: one only there has no parts; one also in the film has them.
+      await p.ev(pickList('unused:people'));
       await p.wait(READY);
-      assert.equal(await p.ev(openList), 'unused:people');
       const out = await p.ev(CELLS);
       assert.deepEqual(out.map((t) => [t.id, t.time]), others.slice(0, out.length).map((x) => [x.id, span(x.seconds)]), `${size}: people by time in the footage not used`);
       for (const [i, t] of out.entries()) faceTile(t, others[i], `${size} not in the film`);
@@ -483,15 +482,13 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       assert.deepEqual(await p.ev(`return [document.querySelector('.bd-name').textContent, document.querySelector('.bd-cell[data-id="${named}"] .bd-cell-name').textContent];`), ['Mia', 'Mia'], `${size}: the name shows in every list`);
       assert.equal(await p.ev(ddOf('film')), `${span(inFilm.seconds)}, ${percent(inFilm.share)}`);
       assert.deepEqual(await p.ev(PARTS_SHOWN), partsOf('people', inFilm.id));
-      assert.deepEqual(await p.ev(commands), ['lists:Groups', 'step:People', 'name:Name'], `${size}: R NAME for a person not in the film too`);
+      assert.deepEqual(await p.ev(commands), ['groups:Groups', 'step:People', 'clips:Clips', 'name:Name'], `${size}: R NAME for a person not in the film too`);
       await p.shot('12-not-in-the-film-people');
       await clean(p, `${size} not in the film, people`);
 
       // Things not in the film: 220, only those in view in the page; the last one reached by scrolling.
-      await p.key('down', { settle: 200 });
-      await p.wait(opens('unused:objects'));
+      await p.ev(pickList('unused:objects'));
       await p.wait(READY);
-      assert.equal(await p.ev(openList), 'unused:objects');
       const spare = presence.unused.objects;
       const some = await p.ev(CELLS);
       assert.ok(some.length <= 24, `${size}: of 220 only those in view are in the page (${some.length})`);
@@ -508,33 +505,27 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       await p.wait(READY);
       await clean(p, `${size} not in the film, the last thing`);
 
-      // Places not in the film; Down at the last list stays; Up goes back; a click on a list opens it.
-      await p.key('down', { settle: 200 });
-      await p.wait(opens('unused:places'));
+      // Places not in the film; Down goes on to what is said, among the clips, and Up comes back.
+      await p.ev(pickList('unused:places'));
       await p.wait(READY);
-      assert.equal(await p.ev(openList), 'unused:places');
       assert.equal(await p.ev(chosen), presence.unused.places[0].id, `${size}: a list opens on its first`);
       await p.shot('14-not-in-the-film-places');
       await clean(p, `${size} not in the film, places`);
       await p.key('down', { settle: 200 });
-      assert.equal(await p.ev(openList), 'unused:places', `${size}: Down at the last list stays`);
+      await p.wait("return document.querySelector('.grp-row.cur')");
+      assert.deepEqual(await p.ev("return [document.querySelector('.library').hidden, document.querySelector('.breakdown').hidden, document.querySelector('.grp-row.cur').dataset.row];"), [false, true, 'said:with'], `${size}: Down goes on among the clips`);
       await p.key('up', { settle: 200 });
-      await p.wait(opens('unused:objects'));
-      assert.equal(await p.ev(openList), 'unused:objects', `${size}: Up goes back`);
-      await p.ev(pickList('film:people'));
-      await p.wait(READY);
-      assert.equal(await p.ev(openList), 'film:people', `${size}: a click on a list opens it`);
-      await p.key('up', { settle: 200 });
-      assert.equal(await p.ev(openList), 'film:people', `${size}: Up at the first list stays`);
+      await p.wait(opens('unused:places'));
+      assert.equal(await p.ev("return document.querySelector('.breakdown').hidden;"), false, `${size}: Up comes back`);
 
-      // Escape: the Breakdown closes, nothing of it left, the page told once.
-      await p.key('esc', { settle: 200 });
-      assert.equal(await p.ev("return document.querySelectorAll('.breakdown, [class^=bd-], [class*=\" bd-\"]').length;"), 0, `${size}: nothing left`);
+      // Escape: the page closes, nothing of it left, the board told once.
+      await p.key('esc', { settle: 300 });
+      assert.equal(await p.ev("return document.querySelectorAll('.page, [class^=pg-], [class^=bd-], [class*=\" bd-\"]').length;"), 0, `${size}: nothing left`);
       assert.equal(await p.ev('return window.made.closed;'), 1);
       // Opened again: no Esc FILM is shown in the corner row, and Escape still closes it.
       await p.ev('window.made.open();');
-      await p.wait("return document.querySelector('.breakdown .frame-view[data-view=film]') && document.querySelector('.bd-cell')");
-      assert.equal(await p.ev("return [...document.querySelectorAll('.breakdown .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc in the corner row`);
+      await p.wait("return document.querySelector('.page .frame-view[data-view=film]') && document.querySelector('.bd-cell')");
+      assert.equal(await p.ev("return [...document.querySelectorAll('.page .frame-command')].some((e) => e.textContent.startsWith('Esc'));"), false, `${size}: no Esc in the corner row`);
       await p.key('esc', { settle: 200 });
       assert.equal(await p.ev('return window.made.closed;'), 2, `${size}: Escape closes, unshown`);
       assert.deepEqual(p.errors, [], `${size}: no page errors`);
@@ -595,8 +586,8 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       await p.wait("return document.activeElement?.classList.contains('bd-rename')");
       await p.type('Mia');
       await p.key('enter', { settle: 600 });
-      await p.wait("return document.querySelector('.bd-said')");
-      assert.equal(await p.ev("return document.querySelector('.bd-said').textContent;"), 'Nothing was changed. cut0 could not change it.');
+      await p.wait("return document.querySelector('.pg-said:not([hidden])')");
+      assert.equal(await p.ev("return document.querySelector('.pg-said').textContent;"), 'Nothing was changed. cut0 could not change it.');
       assert.deepEqual(d.acts.slice(before), [{ op: 'name_person', project: 'film', person: presence.film.people[0].id, name: 'Mia' }], `${w} by ${h}: the act sent once`);
       assert.deepEqual(await p.ev("const e = document.querySelector('.bd-rename'); return [e?.value, document.activeElement === e];"), ['Mia', true], `${w} by ${h}: what he typed is still in its field`);
       await p.shot('22-name-not-saved');
@@ -629,7 +620,7 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
       for (const [w, h] of SIZES) {
         const size = `${w} by ${h} ${name}`;
         const p = await open(chrome, d.url, { width: w, height: h });
-        await p.wait(st.fail ? "return document.querySelector('.bd-said')" : READY);
+        await p.wait(st.fail ? "return document.querySelector('.pg-said')" : READY);
         if (list) { await p.ev(pickList(list)); await p.wait(READY); }
         const empty = "return document.querySelector('.bd-empty')?.textContent ?? null;";
         if (name === '15-words-only' || name === '16-clips-not-read') {
@@ -648,7 +639,7 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
           // People still have their pictures (16 by 9 when the clips could not be read).
           await p.shot(name);
           await clean(p, size);
-          await p.key('up', { settle: 200 });
+          await p.ev(pickList('film:people'));
           await p.wait(READY);
           const faces = await p.ev(CELLS);
           assert.ok(faces.length && faces.every((t) => t.tile && t.still === 'ready'), `${size}: people keep their pictures`);
@@ -658,8 +649,8 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
           }
         } else if (name === '17-nothing-analysed') {
           assert.equal(await p.ev(empty), 'Nothing in this film has been analysed yet');
-          assert.deepEqual(await p.ev("return [...document.querySelectorAll('.bd-groups .grp-row .grp-count')].map((e) => e.textContent);"), ['0', '0', '0'], `${size}: the lists stay, each with none`);
-          assert.deepEqual(await p.ev(commands), ['lists:Groups']);
+          assert.deepEqual(await p.ev("return [...document.querySelectorAll('.pg-groups .grp-row .grp-count')].map((e) => e.textContent);"), ['0', '0'], `${size}: the lists stay, each with none`);
+          assert.deepEqual(await p.ev(commands), ['groups:Groups']);
           await p.shot(name);
         } else if (name === '18-no-faces') {
           assert.equal(await p.ev(empty), 'Find faces is off: Settings, Permissions');
@@ -668,11 +659,11 @@ test('the Breakdown: who, what and where is in the film, and how much', { skip, 
           assert.equal(await p.ev(empty), 'No places found in the film');
           await p.shot(name);
         } else if (name === '20-no-parts') {
-          assert.equal(await p.ev("return document.querySelector('.bd-words [data-empty=parts]')?.textContent;"), 'The film has no parts yet');
+          assert.equal(await p.ev("return !!document.querySelector('.bd-name') && !document.querySelector('.bd-parts-head, .bd-parts');"), true, `${size}: nothing is said of parts there are none of`);
           await p.shot(name);
         } else {
-          assert.equal(await p.ev("return document.querySelector('.bd-said').textContent;"), 'The breakdown could not be read. cut0 could not read it.');
-          assert.deepEqual(await p.ev(commands), []);
+          assert.equal(await p.ev("return document.querySelector('.pg-said').textContent;"), 'Who and what is seen could not be read. cut0 could not read it.');
+          assert.deepEqual(await p.ev(commands), ['groups:Groups']);
           await p.shot(name);
         }
         await clean(p, size);
@@ -697,7 +688,7 @@ const STRIP = `${rectJs} const s = document.querySelector('.bd-moments'); if (!s
     pics: [...s.querySelectorAll('.bd-moment')].map((e) => ({ i: Number(e.dataset.moment), at: e.dataset.at, on: e.classList.contains('on'), still: e.dataset.still, loaded: !!e.querySelector('img')?.complete && e.querySelector('img').naturalWidth > 0, r: rect(e) })) };`;
 const STRIP_READY = `${READY.replace('return [...', 'const base = [...').replace('(large.style.display === \'none\' || ok(large));', '(large.style.display === \'none\' || ok(large)); return base && [...document.querySelectorAll(\'.bd-moment\')].every(ok);')}`;
 
-test("the Breakdown: a person's best moments, eight at a time", { skip, timeout: 600000 }, async () => {
+test("a person's best moments, eight at a time", { skip, timeout: 600000 }, async () => {
   const clips = madeClips();
   const byId = new Map(clips.map((c) => [c.id, c]));
   const d = await serveBreakdown(madePresence(), clips);
@@ -754,7 +745,7 @@ test("the Breakdown: a person's best moments, eight at a time", { skip, timeout:
       assert.ok(facts.every((x) => /(\d (s|min|h|clips?|percent)|under 1 s)$/.test(x)), `${size}: each with its unit (${facts.join(' | ')})`);
       const { mark } = await p.ev(FACE);
       assert.ok(mark, `${size}: at rest the mark is round the face`);
-      assert.deepEqual(await p.ev(commands), ['lists:Groups', 'step:People', 'name:Name'], `${size}: the commands are as they were`);
+      assert.deepEqual(await p.ev(commands), ['groups:Groups', 'step:People', 'clips:Clips', 'name:Name'], `${size}: the commands are as they were`);
       await p.shot('30-moments-rest');
       await clean(p, `${size} moments at rest`);
 
@@ -851,7 +842,7 @@ test("the Breakdown: a person's best moments, eight at a time", { skip, timeout:
       await p.wait(READY);
       await pause(500);
       assert.equal(await p.ev(STRIP), null, 'no row of moments');
-      assert.deepEqual(await p.ev("return [[...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent), document.querySelectorAll('.bd-said').length];"), [['In the film', 'Seen in', 'Not used'], 0], 'the facts as before, nothing said');
+      assert.deepEqual(await p.ev("return [[...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent), document.querySelectorAll('.pg-said:not([hidden])').length];"), [['In the film', 'Seen in', 'Not used'], 0], 'the facts as before, nothing said');
       await faceMarked(p, presence.film.people[0].sample_box, 'a read refused');
       await clean(p, 'a newer read refused');
       assert.deepEqual(p.errors.filter((e) => !/500|404/.test(e)), []);
@@ -866,7 +857,7 @@ test("the Breakdown: a person's best moments, eight at a time", { skip, timeout:
   }
 });
 
-test('the Breakdown: a place by the places read', { skip, timeout: 600000 }, async () => {
+test('a place by the places read', { skip, timeout: 600000 }, async () => {
   const clips = madeClips();
   const byId = new Map(clips.map((c) => [c.id, c]));
   const d = await serveBreakdown(madePresence(), clips);
@@ -881,7 +872,7 @@ test('the Breakdown: a place by the places read', { skip, timeout: 600000 }, asy
     return [gps && (gps === es.length ? 'GPS' : `GPS ${gps}`), near && (near === es.length ? 'nearby clips' : `nearby clips ${near}`)].filter(Boolean).join(', ') || null;
   };
   const labels = "return [...document.querySelectorAll('.bd-rows dt')].map((e) => e.textContent);";
-  const count = (list) => `${openSide(list.split(':')[0])} return document.querySelector('.bd-groups .grp-row[data-row="${list}"] .grp-count')?.textContent ?? null;`;
+  const count = (list) => `${openHeading(headingOf(list))} return document.querySelector('.pg-groups .grp-row[data-row="${list}"] .grp-count')?.textContent ?? null;`;
   try {
     for (const [w, h] of SIZES) {
       const size = `${w} by ${h}`;
@@ -895,7 +886,7 @@ test('the Breakdown: a place by the places read', { skip, timeout: 600000 }, asy
       const p = await open(chrome, d.url, { width: w, height: h });
       await p.wait(READY);
       // The places not in the film gain the two the read adds; the film's stay eight.
-      await p.wait(`${openSide('unused')} return document.querySelector('.bd-groups .grp-row[data-row="unused:places"] .grp-count')?.textContent === '36';`);
+      await p.wait(`${openHeading('places')} return document.querySelector('.pg-groups .grp-row[data-row="unused:places"] .grp-count')?.textContent === '36';`);
       assert.deepEqual([await p.ev(count('film:places')), await p.ev(count('unused:places'))], ['8', '36'], `${size}: the counts`);
 
       // The film's places: each one's clips as the read counts them, and where they have the place from.
@@ -968,7 +959,7 @@ test('the Breakdown: a place by the places read', { skip, timeout: 600000 }, asy
       await p.ev(pickList('film:places'));
       await p.wait(READY);
       await pause(400);
-      assert.deepEqual([await p.ev(count('unused:places')), await p.ev(ddOf('clips')), await p.ev(ddOf('from')), await p.ev("return document.querySelectorAll('.bd-said').length;")], ['34', inClips(presence.film.places[0].assets), null, 0]);
+      assert.deepEqual([await p.ev(count('unused:places')), await p.ev(ddOf('clips')), await p.ev(ddOf('from')), await p.ev("return document.querySelectorAll('.pg-said:not([hidden])').length;")], ['34', inClips(presence.film.places[0].assets), null, 0]);
       await clean(p, 'the places read refused');
       assert.deepEqual(p.errors.filter((e) => !/500|404/.test(e)), []);
       await p.close();
@@ -988,9 +979,11 @@ const MIDDLE = `${rectJs} // A line's box from where its words start (its band r
   return [...document.querySelectorAll('.bd-space > .bd-head, .bd-space > .bd-line')].map((e) => ({ head: e.classList.contains('bd-head'), open: e.classList.contains('open'), chosen: e.classList.contains('chosen'),
   text: e.classList.contains('bd-head') ? e.textContent : e.querySelector('.bd-row-text').textContent, value: e.querySelector('.bd-row-count')?.textContent ?? null, r: words(e) })).sort((a, b) => a.r.y - b.r.y);`;
 const FACTS = "return [...document.querySelectorAll('.bd-rows dt')].map((e) => [e.textContent, e.nextElementSibling.textContent]);";
-const LISTS = "return [...document.querySelector('.bd-groups .grp-list').children].map((e) => (e.classList.contains('grp-strip') ? e.querySelector('.grp-heading').textContent : e.querySelector('.grp-text').textContent + ' ' + e.querySelector('.grp-count').textContent));";
+const SOUND = "return [...document.querySelectorAll('.pg-groups .grp-row')].map((e) => e.querySelector('.grp-text').textContent + ' ' + e.querySelector('.grp-count').textContent);";
+// A read of the names of songs.
+const named = (q, read) => q.includes('/media?') && /[?&]ids=/.test(q) && read.songs.some((x) => q.includes(x.asset));
 
-test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async () => {
+test('the songs the film plays', { skip, timeout: 600000 }, async () => {
   const clips = madeClips();
   const d = await serveBreakdown(madePresence(), clips);
   const chrome = await launchChrome();
@@ -1005,11 +998,12 @@ test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async
       const reads0 = d.reads.length;
       const p = await open(chrome, d.url, { width: w, height: h });
       await p.wait(READY);
-      await p.wait(`return document.querySelector('.bd-groups .grp-row[data-row="film:songs"]')`);
-      // A new group after the film's places, with the songs the joins name; nothing opens by itself.
-      assert.deepEqual(await p.ev(LISTS), ['In the film', 'People 35', 'Things 50', 'Places 8', 'Songs 5', 'Not used'], `${size}: the lists`);
+      await p.wait("return document.querySelector('.pg-groups .grp-strip[data-section=sound]')");
+      // Under SOUND, with the songs the joins name; nothing opens by itself.
       assert.equal(await p.ev(openList), 'film:people', `${size}: PEOPLE still open`);
-      for (const want of ['film:objects', 'film:places', 'film:songs']) { await p.key('down', { settle: 200 }); await p.wait(opens(want)); assert.equal(await p.ev(openList), want, `${size}: Down reaches ${want}`); }
+      await p.ev(openHeading('sound'));
+      await p.wait(opens('film:songs'));
+      assert.deepEqual(await p.ev(SOUND), ['Songs in the film 5'], `${size}: the list`);
       await pause(300);
 
       // The songs in film order, no pictures: lines under the name of the part each first plays in.
@@ -1046,7 +1040,7 @@ test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async
         assert.deepEqual([r.large, r.name, r.pale], [null, names[i], false], `${size}: ${names[i]}: no picture, its name`);
         assert.deepEqual(await p.ev(FACTS), facts[i], `${size}: ${names[i]}: its facts`);
         assert.equal(await p.ev("return document.querySelectorAll('.bd-parts, .bd-parts-title, .bd-moments').length;"), 0);
-        assert.deepEqual(await p.ev(commands), ['lists:Groups', 'step:Songs'], `${size}: the commands`);
+        assert.deepEqual(await p.ev(commands), ['groups:Groups', 'step:Songs'], `${size}: the commands`);
         if (i === 0 || i === 3) await p.shot(i ? '51-song-named-by-number' : '50-songs');
         await clean(p, `${size} ${names[i]}`);
       }
@@ -1057,16 +1051,13 @@ test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async
       await p.ev("document.querySelectorAll('.bd-space > .bd-line')[1].click();");
       await pause(150);
       assert.deepEqual((await p.ev(MIDDLE)).filter((x) => x.chosen).map((x) => x.text), ['Low Tide'], `${size}: a click chooses`);
-      // Down goes on to the people not in the film, Up comes back.
-      await p.key('down', { settle: 200 });
-      await p.wait(opens('unused:people'));
-      assert.equal(await p.ev(openList), 'unused:people');
-      await p.wait(READY);
+      // Up goes to what is said, among the clips; Down comes back.
       await p.key('up', { settle: 200 });
+      assert.equal(await p.ev("return document.querySelector('.library').hidden;"), false, `${size}: Up goes to the clips`);
+      await p.key('down', { settle: 200 });
       await p.wait(opens('film:songs'));
-      assert.equal(await p.ev(openList), 'film:songs');
       assert.deepEqual(d.reads.slice(reads0).filter((q) => /song-maps|kind=audio/.test(q)), ['/api/board/song-maps?project=film'], `${size}: one song-maps read, not every sound file`);
-      assert.equal(d.reads.slice(reads0).filter((q) => q.includes('/media?') && q.includes('ids=')).length, 1, `${size}: then the names of the songs the film plays`);
+      assert.equal(d.reads.slice(reads0).filter((q) => named(q, read)).length, 1, `${size}: then the names of the songs the film plays`);
       assert.deepEqual(p.errors.filter((e) => !/404/.test(e)), [], `${size}: no page errors`);
       await p.close();
     }
@@ -1077,7 +1068,7 @@ test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async
       d.set(presence);
       d.morning({ songs: { ...madeSongs(presence), audio: [] } });
       const p = await open(chrome, d.url, { width: 1380, height: 800 });
-      await p.wait(`return document.querySelector('.bd-groups .grp-row[data-row="film:songs"]')`);
+      await p.wait("return document.querySelector('.pg-groups .grp-strip[data-section=sound]')");
       await p.ev(pickList('film:songs'));
       await pause(300);
       assert.deepEqual((await p.ev(MIDDLE)).filter((x) => !x.head).map((x) => x.text), ['Song 1', 'Song 2', 'Song 3', 'Song 4', 'Song 5']);
@@ -1093,9 +1084,9 @@ test('the Breakdown: the songs the film plays', { skip, timeout: 600000 }, async
       const p = await open(chrome, d.url, { width: 1380, height: 800 });
       await p.wait(READY);
       await pause(500);
-      assert.deepEqual(await p.ev(LISTS), ['In the film', 'People 35', 'Things 50', 'Places 8', 'Not used'], 'the lists as before');
-      assert.equal(await p.ev("return document.querySelectorAll('.bd-said').length;"), 0);
-      assert.ok(!d.reads.slice(reads0).some((q) => q.includes('/media?')), 'no sound files asked');
+      assert.equal(await p.ev("return document.querySelector('.pg-groups .grp-row[data-row=\"film:songs\"]');"), null, 'no such list');
+      assert.equal(await p.ev("return document.querySelectorAll('.pg-said:not([hidden])').length;"), 0);
+      assert.ok(!d.reads.slice(reads0).some((q) => named(q, madeSongs())), 'no sound files asked');
       await clean(p, 'no songs');
       assert.deepEqual(p.errors.filter((e) => !/500|404/.test(e)), []);
       await p.close();

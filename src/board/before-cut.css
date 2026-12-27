@@ -1,0 +1,135 @@
+/* The Film page before there is a cut (before-cut.js): the page with a cut (cut.css), with the clips where the film will
+   be and the story as lines that are typed. Only what those two need stands here. */
+
+/* The clips, where the film will be. */
+.before .cut-picture { position: relative; cursor: default; }
+.before-wall { position: absolute; inset: 0 -1px -1px 0; }
+.before-wall[hidden], .before .cut-picture > video[hidden] { display: none; }
+.before-clip { position: absolute; overflow: hidden; padding: 0; border: 0; background: none; cursor: pointer; }
+/* A hair between two, as between the shots of the strip. */
+.before-clip > img { position: absolute; inset: 0; width: calc(100% - 1px); height: calc(100% - 1px); object-fit: cover; }
+.before-clip::after { content: ''; position: absolute; inset: 0 1px 1px 0; background: #fff; opacity: 0; transition: opacity 120ms ease-out; }
+.before-clip:hover::after { opacity: 0.14; }
+.before .before-clip:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+/* A part that is made has its name on it, as the shot that plays has. */
+.before .before-named { display: block; position: absolute; left: 12px; bottom: 12px; z-index: 1; box-sizing: border-box; max-width: calc(100% - 25px); height: 32px; padding: 0 12px; line-height: 32px; border-radius: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.before .cut-told:not(.fault) { -webkit-line-clamp: 1; }
+.before .cut-told.all { -webkit-line-clamp: none; }
+.before .cut-told.fault { color: var(--fault); }
+
+/* A line that is typed: words, till he is in it. Its box is wider than its words, so that they stand where the words of
+   a cut's story do. */
+.line-field { display: block; box-sizing: border-box; width: calc(100% + 16px); margin: 0 -8px; padding: 2px 8px; border: 0 solid transparent; border-radius: 8px; background: padding-box none; color: inherit; font: inherit; letter-spacing: inherit; resize: none; overflow: hidden; field-sizing: content; cursor: text; transition: background-color 120ms ease-out; }
+.line-field::placeholder { color: var(--ink-3); font-weight: 400; }
+.line-field:hover { background-color: var(--page); }
+.cut .line-field:focus { background-color: var(--card); box-shadow: inset 0 0 0 1px var(--sign); outline: none; }
+.lines .story-name { font-weight: 600; }
+.lines .story-line { color: var(--ink-2); }
+.lines .line-feel { color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); }
+.lines .story-premise { padding: 2px 10px 12px; }
+.line-parts, .line-songs { flex: none; }
+.line-parts > .story-part { padding-bottom: 12px; }
+/* Room above for the field it begins with. */
+.cut:not(.small) > .cut-page .lines { margin-top: -5px; padding-top: 5px; }
+/* The songs are no parts. */
+.lines:not(.close) > .line-songs { margin-top: 16px; }
+.line-parts > .line-new { padding-bottom: 6px; }
+/* One alone has no line to another. */
+.line-parts > .story-part:first-of-type:last-child::before { display: none; }
+.line-head { display: flex; align-items: flex-start; padding-top: 6px; }
+.line-head > .line-field { flex: 1; min-width: 0; width: auto; }
+/* What a part or a song could still say, and how long a song is, is there while he is in it. */
+:is(.story-part, .line-song):not(:focus-within) > :is(.line-field:placeholder-shown, .line-facts) { display: none; }
+/* It makes its own room as it comes, so that at rest the words end where those of the story above do. */
+.line-out { display: grid; place-items: center; flex: none; overflow: hidden; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--ink-3); cursor: pointer; }
+.line-head > .line-out { margin: 0 -4px 0 10px; }
+.line-out > .icon { width: 18px; height: 18px; }
+.line-out:hover { color: var(--ink); }
+/* The dot of a part is what it is taken by. */
+.line-move { position: absolute; z-index: 1; left: 0; top: 0; width: 25px; height: var(--closed, 34px); max-height: 100%; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+.line-move > .icon { position: absolute; left: 6px; top: calc(var(--closed, 34px) / 2 - 9px); width: 18px; height: 18px; background: var(--card); color: var(--ink-3); opacity: 0; transition: opacity 120ms ease-out; }
+.line-move:hover > .icon { color: var(--ink); }
+/* What it can be moved by shows where there is another to move it past. */
+.line-parts:has(> [data-part] ~ [data-part]) > .story-part > .line-move > .icon { opacity: 1; }
+.story-part.moving { z-index: 2; background: var(--card); border-radius: 10px; box-shadow: var(--lift-over); cursor: grabbing; }
+.story-part.moving .line-move { cursor: grabbing; }
+.story-part.moving::before { display: none; }
+.line-parts:has(.moving) > .story-part:not(.moving) { transition: translate 160ms cubic-bezier(0.2, 0, 0, 1); }
+.line-back .story-name { color: var(--ink-3); }
+.line-back .story-head:hover > .story-name { color: var(--ink); }
+.story.whole .line-back .story-head > .story-name { font-weight: 400 !important; }
+/* A song is one line: its name, and at the end the part it is for, as what a part is for stands in a cut's story. */
+.line-song { position: relative; padding: 0 10px 6px 33px; }
+.line-song > .icon { position: absolute; left: 5px; top: 8px; color: var(--ink-3); }
+.line-of { flex: none; max-width: 50%; height: 22px; margin: 0 -4px 0 8px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--ink-3); font: inherit; font-size: var(--label-size); letter-spacing: inherit; text-align: right; text-align-last: right; appearance: none; -webkit-appearance: none; field-sizing: content; text-overflow: ellipsis; cursor: pointer; }
+.line-of:hover { background: var(--page); color: var(--ink); }
+.cut .line-of:focus-visible { outline: 1px solid var(--ink); outline-offset: 0; }
+.line-facts { margin: 0; color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; }
+.line-found { margin: 4px -8px 0; }
+.line-found > .cut-comment { align-items: baseline; gap: var(--gap); padding: 6px 8px; }
+/* In a low window, closer together. */
+.lines.close { --closed: 22px; }
+.lines.close .story-premise { padding: 0 10px 6px; }
+.lines.close .line-head { padding-top: 0; }
+.lines.close .story-part { padding-bottom: 4px; }
+.lines.close .line-song { padding-bottom: 0; }
+.lines.close .line-song > .icon { top: 2px; }
+
+/* Under the story: what he asked, and the one thing to do next. */
+.before-by { margin-left: auto; font-weight: 400; }
+.before-taught { flex: none; box-sizing: border-box; height: 34px; padding: 0 10px 0 33px; }
+.before-ask { flex: none; padding: 8px 10px; }
+.before-ask > .cut-told { display: -webkit-box; -webkit-line-clamp: 3; max-height: 54px; }
+.before-ask > .cut-told.all { max-height: none; margin: 0; padding: 0; background: none; }
+.before-next { flex: none; display: flex; align-items: center; height: 36px; padding: 0 2px; }
+.before-go { height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font-weight: var(--name-weight) !important; cursor: pointer; transition: opacity 120ms ease-out; }
+.before .before-go { color: var(--card); }
+.before-go:hover { opacity: 0.86; }
+.before .cut-field { padding-left: 10px; }
+/* Every field with nothing in it yet looks like one. */
+.before :is(.story-premise, .line-new > .line-head) > .line-field:placeholder-shown:not(:focus) { background-color: var(--button); }
+/* As high as the field below, and its words stay where they are. */
+.before .story-premise > .line-field:placeholder-shown { margin-block: -7px; padding-block: 9px; }
+.before .cut-say { transition: background 120ms ease-out; }
+
+/* What stands in the place of the story: a question, or what his earlier films taught. */
+.before-asked, .before-rules { padding: 0 10px; }
+.before .chapter-reading > p { margin: 0 0 var(--row); }
+.before-rules > .first-rules { position: static; width: auto !important; max-height: none !important; overflow: visible; }
+.before-rules .first-rules-name { display: none; }
+.before .before-rules .first-rule:first-child { border-top: 0; }
+.before-rules .first-rules > header { justify-content: flex-end; min-height: 0; }
+
+/* On a phone the story is first, and nothing to press is lower than a finger: a name reaches up and what it is for
+   reaches down, so that the two stand as near as in a window. */
+.cut.small.before .cut-side { order: 1; margin-top: 0; }
+.cut.small.before .cut-player { order: 2; margin-top: 14px; }
+/* What is made comes before the words about it. */
+.cut.small.before.made .cut-player { order: 0; margin-top: 0; }
+.cut.small.before.made .cut-side { margin-top: 14px; }
+.cut.small :is(.before-ask, .before-next) { order: 4; margin-top: 12px; }
+.cut.small.before .cut-page { padding-bottom: 84px; }
+.cut.small.before .cut-field { padding-left: 10px; }
+.cut.small .lines { --closed: 66px; padding-top: 0; }
+.cut.small .lines .story-premise { padding-bottom: 0; }
+.cut.small .line-field { border-top-width: 22px; border-radius: 8px / 30px 30px 8px 8px; }
+.cut.small .line-field:is(.story-line, .line-feel), .cut.small .story-premise > .line-field { border-width: 0 0 22px; border-radius: 8px / 8px 8px 30px 30px; }
+.cut.small .line-field.line-feel { border-bottom-width: 26px; border-radius: 8px / 8px 8px 34px 34px; }
+.cut.small .line-field:focus { font-size: 16px; }
+.cut.small .line-head { padding-top: 0; }
+.cut.small :is(.line-parts > .story-part, .line-song) { padding-bottom: 0; }
+.cut.small .line-song > .icon { top: 24px; }
+.cut.small :is(.line-of, .line-out) { height: 44px; padding-top: 22px; }
+.cut.small :is(.story-part, .line-song) .line-out { width: 44px; margin-right: -10px; }
+.cut.small .line-found > .cut-comment { padding: 13px 8px; }
+.cut.small .before-next { height: 48px; }
+.cut.small .before-go { height: 44px; border-radius: 22px; }
+.cut.small .before-taught { height: 44px; }
+.cut.small.before .cut-head { height: 44px; }
+.cut.small.before .cut-name { min-height: 44px; }
+/* What they say next is lowest here too. */
+.cut.small.before .cut-say { order: 5; margin-top: 14px; }
+/* A picture is what is pressed, so its name stays as small as in a window. */
+.cut.small.before .before-named { min-width: 0; height: 32px; border-radius: 16px; }
+@supports (corner-shape: squircle) { .cut:not(.small) .line-field { corner-shape: squircle; border-radius: 12px; } .story-part.moving { corner-shape: squircle; border-radius: 18px; } }
+@media (prefers-reduced-motion: reduce) { .line-field, .line-out, .line-move > .icon, .before-clip::after, .before-go, .before .cut-say, .line-parts > .story-part { transition: none !important; } }

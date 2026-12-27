@@ -14,6 +14,7 @@ import { holdFolder, LOCK_FILE, NOTE } from './folder-lock.mjs';
 import { startDaemon } from './daemon.mjs';
 import { probePort, whichOn } from './doctor-probes.mjs';
 import { needSaid } from './needs.mjs';
+import { Said } from './cli-said.mjs';
 import { extractorActor } from './store.mjs';
 import { recordsOf, sequenceAssetId, EXTRACTOR, TOOL } from './fcp/connector.mjs';
 
@@ -67,12 +68,12 @@ async function generateClips(footageDir) {
   }
 }
 
-async function waitFor(fn, { timeoutMs = 30000, everyMs = 50 } = {}) {
+async function waitFor(fn, { timeoutMs = 30000, everyMs = 50, late = 'the example film did not get ready in time' } = {}) {
   const t0 = Date.now();
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() - t0 > timeoutMs) throw new Error('demo setup timed out waiting for state');
+    if (Date.now() - t0 > timeoutMs) throw new Said(`${late}: this Mac is busy now. Run cut0 demo again when it is less so.`);
     await new Promise((r) => setTimeout(r, everyMs));
   }
 }
@@ -234,6 +235,8 @@ export async function createDemo(opts = {}) {
     quiet: opts.quiet ?? true,
     pollMs: 100,
     loadLimit: Infinity,
+    // Somebody waits for all of it: nothing in it is held to the few cores a busy Mac leaves for later work.
+    qos: null,
     agent: { command: [process.execPath, DEMO_AGENT, '--runs', runsFile], free: true, limits: { ask: 60, plan: 60, agent: 3600 } },
   });
 
@@ -243,7 +246,12 @@ export async function createDemo(opts = {}) {
 
     // 1. Ingest synthetic footage and wait for probes.
     await daemon.door.call('ingest', leadCtx, { project, folder: footageDir, title });
-    await waitFor(() => store.listAssets(project).length === DEMO_CLIPS.length, { timeoutMs: 90000 });
+    const unread = 'the clips of the example film were not read in';
+    await waitFor(() => {
+      const failed = store.listJobs({ project, status: 'failed' }).find((j) => j.kind === 'scan');
+      if (failed) throw new Said(`${unread}: ${failed.error}`);
+      return store.listAssets(project).length === DEMO_CLIPS.length;
+    }, { timeoutMs: opts.readMs ?? 6 * 60 * 1000, late: unread });
     const byName = {};
     for (const a of store.listAssets(project)) {
       const p = store.assetPaths(a.id, project)[0]?.path ?? '';

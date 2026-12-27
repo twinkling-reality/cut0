@@ -122,6 +122,7 @@ function versionOf(o, made) {
     file: exportOf(o.export),
     // What it broke of what he keeps and locked, in one line, long and short (kept.js), when it did.
     broke: brokeWords(o.keeps, str(o.branch) ?? o.id),
+    unlooked: obj(o.unlooked) && num(o.unlooked.shots) > 0 ? { shots: num(o.unlooked.shots), of: num(o.unlooked.of) } : null,
   };
 }
 // The shot a question is about, or the few, as one thing to play (question-media.mjs).
@@ -517,6 +518,7 @@ const SEEN = 4000;
 export function createLive() {
   const seen = new Set();
   let hellos = 0;
+  let folders = null;
   const remember = (id) => { seen.add(id); if (seen.size > SEEN) seen.delete(seen.values().next().value); };
   return {
     apply(msg) {
@@ -530,6 +532,13 @@ export function createLive() {
         }
         case 'event': return { reread: !!str(d.kind) && !WORK_ONLY.has(d.kind) };
         case 'resync': return { reread: true };
+        // A version saved in a followed folder, or its movie being ready: `mark` changes with it, and comes with no
+        // event of its own. The first one is what the page has read already.
+        case 'work_folders': {
+          const was = folders;
+          folders = str(d.mark) ?? folders;
+          return { reread: was !== null && folders !== was };
+        }
         case 'hello': hellos += 1; return { reread: hellos > 1 && d.resumed !== true };
         default: return { reread: false };
       }

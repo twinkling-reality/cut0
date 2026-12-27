@@ -227,7 +227,7 @@ export function createFrameLookup({ store, extractor, dataDir, sourceOf, check =
         value: { entries: out.entries, frames: out.frames, rate: plan.rate, every_s: plan.every, tolerance_s: plan.tolerance, canon: CANON, dims: out.dims,
           revision: out.revision, read: input.read, held_ranges: Array.isArray(hold) ? hold.length : 0, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') },
       }]);
-      return { note: `${out.entries} prints of ${out.frames} frames (${plan.rate}), ${out.ms_per_entry} ms each` };
+      return { note: `${out.entries} prints of ${out.frames} frames (${plan.rate}), ${out.ms_per_entry} ms each${out.failed ? `; ${out.failed} could not be made` : ''}` };
     } finally {
       await fsp.rm(tmp, { force: true });
     }

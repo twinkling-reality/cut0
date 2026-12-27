@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { ownerPost, request, bearer, tool } from './helpers.mjs';
+import { boardGet, ownerPost, request, bearer, tool } from './helpers.mjs';
 import { DAEMON } from '../src/store.mjs';
 import { madeFilm, cut0, freePort, ok, P, CLIPS, wordsIn } from './loop-made.mjs';
 import { BOUND } from '../src/bound.mjs';
@@ -44,7 +44,13 @@ test('each decision of the owner\'s is told once, in words that say who and when
   const ask = (await f.owned('ask_agent', { scene: f.S.Market, text: 'Can the market open on faces?' })).ref;
   const back = (await f.owned('ask_agent', { shot_back: { version: two, check: keep } })).ref;
 
+  const choice = (await f.owned('precedent', { kind: 'note', scope: 'item', text: 'Use Opening version 1.', origin: `made:${one}` })).ref;
+
+  // The page asks whether a chat is there to hear a choice, and whether one was told of it.
+  const heard = async () => (await boardGet(f.d, `/api/board/film-cut/agent?project=${P}&notes=${choice},t999999,x`)).json;
+  assert.deepEqual(await heard(), { there: true, heard: [] });
   const text = await turn();
+  assert.deepEqual(await heard(), { there: true, heard: [choice] });
   const lines = text.split('\n').slice(1);
   const has = (id, re) => { const l = lines.find((x) => x.startsWith(`- ${id}, `)); assert.ok(l, `${id} is not told:\n${text}`); assert.match(l, /^- \w+, \d\d:\d\d: the owner /); assert.match(l, re); };
   has(rule, /set a rule\. In their words: "Shots 4 s or shorter"$/);
@@ -56,7 +62,9 @@ test('each decision of the owner\'s is told once, in words that say who and when
   has(post, /answered your post with option b \(your title: "Which first shot\?"\)\. In their words: "start with the bird"$/);
   has(ask, new RegExp(`asks about part ${f.S.Market}, named "Market": "Can the market open on faces\\?" An answer names it`));
   has(back, new RegExp(`asks for a shot back, whole: 1 to 7 s of ${CLIPS.gull}, which was shot 2 of ${one}; ${two} lost it`));
-  assert.ok(wordsIn(text) < 330, `${wordsIn(text)} words`);
+  // A version chosen for the next cut comes with what makes that cut.
+  has(choice, new RegExp(`chose version ${one}, titled by an agent "Opening v1" for the next cut\\. In their words: "Use Opening version 1\\." \`cut0 kit next \\.\` in the film's folder makes that cut: this part as they chose it, every other one to the letter as it is\\.$`));
+  assert.ok(wordsIn(text) < 380, `${wordsIn(text)} words`);
   await quiet();
 
   // A rule changed is the new words, a shot let go and a part unlocked are told, a ruling taken back is.
@@ -70,6 +78,18 @@ test('each decision of the owner\'s is told once, in words that say who and when
   assert.match(after1, new RegExp(`- ${lock}, \\d\\d:\\d\\d: the owner unlocked part ${f.S.Market}`));
   assert.match(after1, new RegExp(`- ${ask}, \\d\\d:\\d\\d: the owner took this ask back\\.`));
   await quiet();
+});
+
+test('a shot liked in a version is told with the version and its part, as it happens and in the brief', async () => {
+  await quiet();
+  const one = await f.save('opening-v3', f.cut(['boat', 0, 4], ['gull', 2, 5]));
+  await quiet();
+  const like = (await f.owned('keep', { asset: CLIPS.gull, in: 2, out: 5, origin: `made:${one}:4.20` })).ref;
+  const where = `anywhere in the film, liked in version ${one}, titled by an agent "Opening v3", of part ${f.S.Opening}, named "Opening"\\.`;
+  assert.match(await turn(), new RegExp(`- ${like}, .*keeps a shot: 2 to 5 s of ${CLIPS.gull}, whole, ${where}`));
+  assert.match(await f.hear(chat.token, 'session_brief', { session: 's' }), new RegExp(`- ${like} \\(keep this shot whole\\): 2 to 5 s of ${CLIPS.gull}, ${where}`));
+  await f.owned('keep', { let_go: like });
+  assert.match(await turn(), new RegExp(`- ${like}, .*let go of a kept shot`));
 });
 
 test('words nobody printed are told again, and what is made and taken back in between is not told at all', async () => {

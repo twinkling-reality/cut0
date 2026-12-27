@@ -14,7 +14,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { listBackups, markOf, nameTime } from './backup.mjs';
+import { firstIn, listBackups, markOf, nameTime } from './backup.mjs';
+import { PACKED, unpack } from './packed.mjs';
 import { alive } from './folder-lock.mjs';
 import { writeFileAtomic } from './io-safe.mjs';
 import { readHeadFile, CHECKPOINT_FILE } from './store.mjs';
@@ -22,6 +23,7 @@ import { fileThere, hashAt, logEnds, openToRead } from './log-check.mjs';
 import { CLONE, DB_NAME, HEAD_FILE, KEY_FILE, command, keepRecord, keyDirOf, keyFolders, keysRoot, notShared, otherWith, ownKey, readKey, readRecord, realOf, takeKeys, unusedName } from './key-folder.mjs';
 import { readWhole } from './new-chain.mjs';
 import { holdToWrite } from './in-use.mjs';
+import { HEAD_BEFORE_FILE } from './head-kept.mjs';
 import { diskFull } from './sqlite-safe.mjs';
 import { quoted } from './doctor-probes.mjs';
 import { wordsStayOut } from './claude-code/left-out.mjs';
@@ -42,7 +44,7 @@ const no = (...lines) => ({ code: 2, lines });
 // other. log: the hash of its first event, or null when nothing says which log it is.
 function listed(dir, again, log) {
   const mark = markOf(log);
-  const all = listBackups(dir).map((b) => ({ ...b, other: !!mark && ![mark, null].includes(b.log ?? markOf(hashAt(path.join(dir, b.name), 1))) }));
+  const all = listBackups(dir).map((b) => ({ ...b, other: !!mark && ![mark, null].includes(b.log ?? markOf(firstIn(path.join(dir, b.name)))) }));
   if (!all.length) return no(`There is no backup in ${dir}. Name the folder they are in with --backups <folder>, or give a backup's path: ${again('<backup>')}`);
   const line = (b) => `  ${b.name}  ${b.ahead ? "made while this Mac's clock was ahead" : day(nameTime(b.time))}, ${events(b.head)}${b.hand ? ', made by hand' : ''}${b.broken ? '. Its log does not hold together, so it cannot be put back' : ''}`;
   const [own, others] = [all.filter((b) => !b.other), all.filter((b) => b.other)];
@@ -57,9 +59,11 @@ function listed(dir, again, log) {
   };
 }
 
-// Where a backup named on the command line is: a path, a name in the backups folder, or null.
+// Where a backup named on the command line is: a path, a name in the backups folder, or null. One that was packed
+// since its name was written down is found by that name too.
 function fileOf(backup, dir) {
-  for (const p of backup.includes('/') ? [path.resolve(backup)] : [path.join(dir, backup), path.resolve(backup)]) if (exists(p)) return p;
+  const at = backup.includes('/') ? [path.resolve(backup)] : [path.join(dir, backup), path.resolve(backup)];
+  for (const p of at.flatMap((x) => [x, `${x}.zst`])) if (exists(p)) return p;
   return null;
 }
 
@@ -94,7 +98,7 @@ export async function restore(opts) {
 // What the disk or the permissions had against a file that was to be written, as [what is wrong, the
 // step], or null when it is something else. A backup that cannot be read is said before (cannotRead).
 function inTheWay(e, dataDir) {
-  if (diskFull(e) || e?.code === 'EDQUOT') return [`The disk ${dataDir} is on is full: a restore needs room there, up to the size of the backup.`, 'Make room on it, then run this again.'];
+  if (diskFull(e) || e?.code === 'EDQUOT') return [`The disk ${dataDir} is on is full: a restore needs room there, up to the size of the database.`, 'Make room on it, then run this again.'];
   const file = e?.dest ?? e?.path;
   if (typeof file !== 'string') return null;
   const at = !e.dest && exists(file) ? file : path.dirname(file);
@@ -148,7 +152,7 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
   let read;
   let after;
   try {
-    const bad = copyWhole(source, part);
+    const bad = await copyWhole(source, part);
     if (bad) return no(`This backup cannot be used: ${bad}. Nothing was changed. Take another one: ${command('restore', ...own)} lists them.`);
     const folders = keyFolders(root);
     let dir = given ? realOf(given) : keyDirOf(dataDir, { root, folders });
@@ -192,7 +196,7 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
       if (was && was.hash !== head.hash) writeFileAtomic(path.join(dir, `${HEAD_FILE}.replaced-${stamp}`), `${JSON.stringify({ id: was.id, hash: was.hash })}\n`, { mode: 0o600 });
       if (from === dir) writeFileAtomic(path.join(dir, HEAD_FILE), `${JSON.stringify(head)}\n`, { mode: 0o600, fsync: true, syncDir: true });
       else takeKeys(from, dir, { head });
-      fs.rmSync(path.join(dir, CHECKPOINT_FILE), { force: true });
+      for (const f of [CHECKPOINT_FILE, HEAD_BEFORE_FILE]) fs.rmSync(path.join(dir, f), { force: true });
       // Other places this log was in before may keep a later head than this backup's end: that is
       // what this command is for, so it is settled here and not asked about at the next start.
       const others = { ...(readRecord(dir)?.others ?? {}) };
@@ -230,10 +234,12 @@ function filesAgain(dataDir) {
   } catch { /* none yet, or unreadable: read from the beginning anyway */ }
 }
 
-// Copy a database and its write-ahead log, and make the copy one whole file. Returns what is wrong
-// with it, or null. The original is only read.
-function copyWhole(source, part) {
-  fs.copyFileSync(source, part, fs.constants.COPYFILE_FICLONE);
+// Copy a database and its write-ahead log, or unpack a packed one, and make the copy one whole file. Returns what is
+// wrong with it, or null. The original is only read.
+async function copyWhole(source, part) {
+  if (PACKED.test(source)) {
+    try { await unpack(source, part); } catch (e) { if (e.damaged) return e.message; throw e; }
+  } else fs.copyFileSync(source, part, fs.constants.COPYFILE_FICLONE);
   fs.chmodSync(part, 0o600);
   if (exists(`${source}-wal`)) { fs.copyFileSync(`${source}-wal`, `${part}-wal`, fs.constants.COPYFILE_FICLONE); fs.chmodSync(`${part}-wal`, 0o600); }
   let db = null;

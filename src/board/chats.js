@@ -35,7 +35,7 @@ export const deafChat = (c) => !c.live || (!!c.refused && (!c.heard || c.refused
 // the switches of the folder a chat works in, `none` what no rows say, `connect` opens the panel.
 export function chatsPart(S, { when, of, folderOf, none, connect }) {
   const read = S.d.chats;
-  const add = { key: 'chat-add', name: ADD, value: '', facts: [], change: { kind: 'do', label: 'Connect', run: connect } };
+  const add = { key: 'chat-add', name: ADD, value: '', facts: [], change: { kind: 'do', opens: true, label: 'Connect', run: connect } };
   if (!read) return { rows: [], none, last: add };
   const toldOf = new Map((S.d.told?.chats ?? []).map((t) => [t.lane, t]));
   const all = [...read.chats, ...(read.everywhere ?? [])].sort((a, b) => String(b.connected ?? '').localeCompare(String(a.connected ?? '')));

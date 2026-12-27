@@ -68,8 +68,9 @@ export function conceptLookup(store) {
 // Names that are everyday words too: "look at this", "hold on", "no time". One counts only when it is
 // all that is asked for ("hold here", "add a fade"), never inside a longer sentence.
 const EVERYDAY = new Set(['hold', 'flash', 'grade', 'pan', 'tilt', 'fade', 'reveal', 'reaction', 'narration', 'caption', 'teaser', 'silence', 'pacing', 'rhythm', 'motif', 'lut', 'vo']);
-// And those that say something else even then: "cut this here", "look at this", "insert it there".
-const NEVER = new Set(['cut', 'cuts', 'edit', 'edits', 'look', 'mix', 'insert', 'return', 'stitch', 'time', 'audio', 'image', 'structure', 'format']);
+// And those that say something else even then: "cut this here", "look at this", "insert it there", "more contrast", "set up the tent".
+const NEVER = new Set(['cut', 'cuts', 'edit', 'edits', 'look', 'mix', 'insert', 'return', 'stitch', 'time', 'audio', 'image', 'structure', 'format',
+  'wish', 'breath', 'contrast', 'set up', 'pay off']);
 const SMALL = new Set(['the', 'a', 'an']);
 const BETWEEN = new Set(['this', 'it', 'that', 'these', 'them', 'here']);
 // Words as they are compared: no case, no hyphens, no articles, one form for cut and cutting.

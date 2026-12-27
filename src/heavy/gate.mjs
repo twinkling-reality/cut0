@@ -51,13 +51,14 @@ export function createGate({
     return reading;
   };
   const freeGb = (m) => (m && m.level !== null && m.level !== undefined ? (m.level / 100) * totalGb : null);
-  // 'memory' while the Mac is too short of it for anything new, else null.
-  async function short() {
+  // 'memory' while the Mac is too short of it for anything new, else null. small: of work that takes next to none, as reading
+  // the head of a file, which goes on until the Mac runs out (as look() has it, that stops a job then).
+  async function short({ small = false } = {}) {
     const m = await read();
     if (closed) return null;
-    if (m && m.pressure !== null && m.pressure >= 2) return 'memory';
+    if (m && m.pressure !== null && m.pressure >= (small ? 4 : 2)) return 'memory';
     const free = freeGb(m);
-    return free !== null && free < limits().free_memory_gb ? 'memory' : null;
+    return free !== null && free < limits().free_memory_gb / (small ? 2 : 1) ? 'memory' : null;
   }
 
   // ---------- what runs ----------
@@ -143,13 +144,13 @@ export function createGate({
   // A turn for one heavy job: waits until it may start. kind: the plain word for the work.
   // first: the owner waits for it, so it goes to the head of the line. now: the owner asked for it
   // this moment, so it waits for memory but for no place. place false: work too small to fill a
-  // place, held to the same limits. Gives { run(fn), release() }.
-  async function ask({ kind = 'work', first = false, now = false, place = true, signal, onWait = () => {} } = {}) {
-    let held = null;
-    if (place && !now) held = await places.take({ kind, first, most: () => limits().jobs_at_once, why: short, signal, onWait });
+  // place, held to the same limits. small: it takes next to no memory (short). Gives { run(fn), release() }.
+  async function ask({ kind = 'work', first = false, now = false, place = true, small = false, signal, onWait = () => {} } = {}) {
+    let held = null; const why = () => short({ small });
+    if (place && !now) held = await places.take({ kind, first, most: () => limits().jobs_at_once, why, signal, onWait });
     else {
-      for (let said = null, why = await short(); why; why = await short()) {
-        if (why !== said) { said = why; onWait(why); }
+      for (let said = null, is = await why(); is; is = await why()) {
+        if (is !== said) { said = is; onWait(is); }
         await places.nap(signal);
         if (signal?.aborted) throw Object.assign(new Error('the wait was stopped'), { name: 'AbortError' });
       }

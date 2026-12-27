@@ -15,6 +15,8 @@ import { rankMoments, parseDateParam, parseBoolParam } from './moments.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { createProjectContext } from './timeline-expand.mjs';
 import { activeGuidanceFactsByAsset } from './range-facts-store.mjs';
+import { SHOTS, clipShots, shotLimits } from './clip-cuts.mjs';
+import { withVoice } from './word-times.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MIN_SLOT_S = 0.5;
@@ -27,6 +29,8 @@ const DEFAULT_DUCK_DB = -12;
 const DUCK_MERGE_GAP_S = 1.0;
 const DUCK_RAMP_DOWN_S = 0.3;
 const DUCK_RAMP_UP_S = 0.5;
+// Quieter than this before its first bar, a song has not begun yet.
+const SILENT_DB = -50;
 const HERO_MARK_PRIORITY = { drop: 4, lift: 3, accent: 2 };
 const FAST_SECTION_RE = /drop|chorus|climax|peak|hook|build/i;
 const SLOW_SECTION_RE = /intro|outro|verse|calm|bridge|break/i;
@@ -362,6 +366,9 @@ function planBeatSlots({ beats, downbeats, marks, sections, phrases = [], startS
   return slots;
 }
 
+// How long the dissolve is that hands over from one camera to another.
+const HANDOVER_S = 0.25;
+
 function cutsMidWord(t, words, assetDur) {
   if (!words?.length) return false;
   if (t <= WORD_CUT_MARGIN_S) return false;
@@ -404,8 +411,9 @@ function loadSpeechByAsset(store, project, ctx, reader) {
   if (!canSeeSpeech('P')) return map;
   const muted = mutedBy(store);
   const topRun = new Map();
+  // The words, and where a voice sounds, its words understood or not: a cut is laid where it is still (word-times.mjs withVoice).
   const rows = store.db.prepare(
-    "SELECT asset, run, class, in_s, out_s, value FROM observations WHERE project = ? AND name = 'speech.text' AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
+    "SELECT asset, run, class, name, in_s, out_s, value FROM observations WHERE project = ? AND name IN ('speech.text', 'speech.voice') AND asset IS NOT NULL ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC",
   ).all(project);
   for (const r of rows) {
     const can = ctx.canonicalAsset(r.asset);
@@ -419,7 +427,8 @@ function loadSpeechByAsset(store, project, ctx, reader) {
     let val;
     try { val = JSON.parse(r.value); } catch { continue; }
     let entry = map.get(can);
-    if (!entry) { entry = { words: [], rawSpans: [] }; map.set(can, entry); }
+    if (!entry) { entry = { words: [], rawSpans: [], voice: [] }; map.set(can, entry); }
+    if (r.name === 'speech.voice') { entry.voice = (val?.stretches ?? []).filter(([a, b]) => b > a && (isOwner || !Array.isArray(hold) || !overlaps(a, b, hold))); continue; }
     let addedWord = false;
     if (Array.isArray(val?.words)) {
       for (const w of val.words) {
@@ -458,12 +467,27 @@ function loadSpeechByAsset(store, project, ctx, reader) {
         spans.push([a, b]);
       }
     }
-    out.set(asset, { words, spans });
+    out.set(asset, { words: e.voice.length ? withVoice(words, e.voice) : words, spans });
   }
   return out;
 }
 
-function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { words = null, speechAware = true, dead = [], payoffs = [] } = {}) {
+// A piece stays clear of where the shots of its clip end by a frame of the clip, and by half a frame of a film at 24:
+// what is written stands on the film's frames, up to that much from where it was put.
+const edgeOf = (fps) => Math.max(1 / (fps > 0 ? fps : 25), 1 / 47.9);
+const clearOf = (limits, edge, a, b) => !limits.some(([from, to]) => a < to + edge - 1e-6 && b > from - edge + 1e-6);
+// Where a piece as long as it has to be fits within the shots a moment touches, the nearest to its middle first.
+function startsInShots(limits, edge, moment, durationS, maxDur) {
+  const out = []; let from = 0; const middle = (moment.in_s + moment.out_s) / 2 - durationS / 2;
+  for (const [a, b] of [...[...limits].sort((x, y) => x[0] - y[0]), [maxDur + edge, maxDur + edge]]) {
+    const last = a - edge - durationS;
+    if (last >= from - 1e-6 && from < moment.out_s && a > moment.in_s) out.push(clamp(middle, from, Math.max(from, last)), from, Math.max(from, last));
+    from = Math.max(from, b + edge);
+  }
+  return out.sort((x, y) => Math.abs(x - middle) - Math.abs(y - middle));
+}
+
+function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { words = null, speechAware = true, dead = [], payoffs = [], limits = [], edge = 0 } = {}) {
   const maxDur = Number.isFinite(assetDur) && assetDur > 0 ? assetDur : Math.max(moment.out_s, durationS);
   if (maxDur < durationS - 1e-6) return null;
   const center = (moment.in_s + moment.out_s) / 2;
@@ -473,8 +497,21 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { wo
     if (fitOut > maxDur + 1e-6) return null;
     if (Array.isArray(hold) && overlaps(fitIn, fitOut, hold)) return null;
     if (dead.length && dead.some((d) => fitIn < d.to_s - 1e-4 && fitOut > d.from_s + 1e-4)) return null;
+    if (limits.length && !clearOf(limits, edge, fitIn, fitOut)) return null;
     if (usedRanges.some(([ua, ub]) => fitIn < ub + DUP_MARGIN_S && fitOut > ua - DUP_MARGIN_S)) return null;
     return [fitIn, fitOut];
+  };
+  const inShots = limits.length ? startsInShots(limits, edge, moment, durationS, maxDur) : [];
+  const inOneShot = () => { for (const from of inShots) { const pair = tryRange(from); if (pair) return pair; } return null; };
+  // What is left of a long moment beside the stretches used already, where its middle, start and end are gone.
+  const beside = () => {
+    for (const [ua, ub] of usedRanges) {
+      for (const from of [ub + DUP_MARGIN_S, ua - DUP_MARGIN_S - durationS]) {
+        const pair = from >= moment.in_s - 1e-6 && from + durationS <= moment.out_s + 1e-6 ? tryRange(from) : null;
+        if (pair) return pair;
+      }
+    }
+    return null;
   };
   const clipsPayoffCount = (fitOut) => payoffs.filter((pf) => pf.from_s <= fitOut + 1.0 && pf.to_s > fitOut + 0.08 && pf.to_s <= fitOut + 4.0).length;
   const coversPayoff = (fitIn, fitOut) => payoffs.some((pf) => pf.from_s >= fitIn - 0.15 && pf.to_s <= fitOut + 0.15);
@@ -482,11 +519,13 @@ function fitMomentToDuration(moment, durationS, assetDur, hold, usedRanges, { wo
   if ((!speechAware || !words?.length) && !payoffs.length && !dead.length) {
     const base = tryRange(center - durationS / 2)
       ?? tryRange(moment.in_s)
-      ?? tryRange(moment.out_s - durationS);
+      ?? tryRange(moment.out_s - durationS)
+      ?? inOneShot()
+      ?? beside();
     return base ? { in_s: base[0], out_s: base[1], mid_cuts: 0, pause_aligned: false, clips_payoff: 0, covers_payoff: false } : null;
   }
 
-  const rawStarts = [center - durationS / 2, moment.in_s, moment.out_s - durationS];
+  const rawStarts = [center - durationS / 2, moment.in_s, moment.out_s - durationS, ...inShots];
   for (const pf of payoffs) {
     if (pf.to_s >= moment.in_s - durationS && pf.from_s <= moment.out_s + 4.0) {
       rawStarts.push(pf.to_s + 0.1 - durationS);
@@ -636,7 +675,12 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     const usableEntries = music.entries.filter((e) => e.t >= 0 && maxEnd - e.t >= Math.max(MIN_SLOT_S, 2.0));
     const intro = usableEntries.find((e) => e.kind === 'intro');
     const cleanEntry = intro ?? usableEntries[0] ?? null;
-    if (cleanEntry) {
+    // A song that plays before its first bar begins there: its quiet opening is part of it.
+    const opening = music.sections[0];
+    if (cleanEntry === intro && intro && opening?.level_db != null && opening.start <= MIN_SLOT_S && opening.level_db > SILENT_DB && intro.t - opening.start >= MIN_SLOT_S) {
+      startS = opening.start;
+      chosenEntry = { t: startS, kind: 'opening', rank: 1 };
+    } else if (cleanEntry) {
       startS = cleanEntry.t;
       chosenEntry = { t: cleanEntry.t, kind: cleanEntry.kind, rank: cleanEntry.rank };
     } else if (music.phrases.length && maxEnd - music.phrases[0].start >= MIN_SLOT_S) {
@@ -683,10 +727,22 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     }
   }
 
+  // Where the beat has not come in yet, and after it has gone, its beats and bars counted on.
+  const countedOn = (list, step) => {
+    if (!list.length || !(step > 0)) return list;
+    const before = []; const after = [];
+    for (let t = list[0] - step; t >= startS - 1e-6; t -= step) before.unshift(round6(t));
+    for (let t = list.at(-1) + step; t <= endS + 1e-6; t += step) after.push(round6(t));
+    return [...before, ...list, ...after];
+  };
+  const bars = music.downbeats;
+  const downbeats = countedOn(bars, bars.length > 1 ? bars[1] - bars[0] : 0);
+  beats = countedOn(beats, music.beatStep);
+
   const pacing = resolvePacing(store, project, { targetShotS, reference, beatStep: music.beatStep, reader });
   const slots = planBeatSlots({
     beats,
-    downbeats: music.downbeats,
+    downbeats,
     marks: music.marks,
     sections: music.sections,
     phrases: music.phrases,
@@ -728,6 +784,16 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     return assetCache.get(id);
   };
 
+  // Where the shots end inside a clip somebody edited before; of one that is not read yet it is not known.
+  const shotsOfClip = new Map();
+  const limitsOf = (id) => {
+    if (!shotsOfClip.has(id)) {
+      const own = [id, ctx.canonicalAsset(id), ...ctx.aliasesOf(id)].map((x) => clipShots(db, project, x)).find(Boolean) ?? null;
+      shotsOfClip.set(id, { read: !!own, limits: own ? shotLimits(isOwner ? own : underHold({ name: SHOTS, value: own }, ctx.mergedHoldOf(id))?.value ?? null) : [] });
+    }
+    return shotsOfClip.get(id);
+  };
+
   const candidates = ranked.moments.filter((m) => {
     const a = getVideoAsset(m.asset);
     return a && a.type === 'video' && a.id !== song;
@@ -745,6 +811,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       words: sp.words,
       speech_spans: sp.spans,
       dead: gd.dead,
+      limits: limitsOf(m.asset).limits,
       payoffs: gd.payoffs,
     };
   });
@@ -761,6 +828,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
 
     let bestPick = null;
     let bestUtility = -Infinity;
+    let fewest = Infinity;
 
     for (const c of candidates) {
       if (c.hold === true) continue;
@@ -769,8 +837,10 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       if (nextAssigned && nextAssigned.asset === c.asset) continue;
 
       const used = usedByAsset.get(c.asset) ?? [];
+      // A clip comes again only where none that was used less fits.
+      if (used.length > fewest) continue;
       const fitted = fitMomentToDuration(c, slot.duration_s, c.asset_duration, c.hold, used, {
-        words: c.words, speechAware, dead: c.dead, payoffs: c.payoffs,
+        words: c.words, speechAware, dead: c.dead, payoffs: c.payoffs, limits: c.limits, edge: edgeOf(c.asset_fps),
       });
       if (!fitted) continue;
       const fitIn = fitted.in_s;
@@ -789,7 +859,8 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         else if (prevAssigned?.camera && prevAssigned.camera !== c.camera) utility -= 0.25;
         if (nextAssigned?.camera && nextAssigned.camera === c.camera) utility += 0.2;
       }
-      if (utility > bestUtility) {
+      if (used.length < fewest || utility > bestUtility) {
+        fewest = used.length;
         bestUtility = utility;
         bestPick = { candidate: c, fitIn, fitOut, pauseAligned: fitted.pause_aligned };
       }
@@ -811,6 +882,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         hold: c.hold,
         words: c.words,
         speech_spans: c.speech_spans,
+        limits: c.limits,
         pause_aligned: pauseAligned,
         moment_score: c.score,
         why: c.why,
@@ -852,6 +924,8 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     return 0;
   };
 
+  // The sound of a piece, and what a dissolve plays beyond its edges, are of its own shot too.
+  const inItsShot = (item, a, b) => clearOf(item.limits, edgeOf(item.asset_fps), a, b);
   let jCuts = 0;
   let lCuts = 0;
   const splitBridgedCut = new Set();
@@ -873,6 +947,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         const trail = pickCleanSplit(prev.out_s, 1, SPLIT_MIN_S, maxTrail, prev.words, prev.asset_duration, (_d, edgeT) => {
           const lo = round6(prev.in_s - prev.lead_s);
           if (Array.isArray(prev.hold) && overlaps(lo, edgeT, prev.hold)) return false;
+          if (!inItsShot(prev, lo, edgeT)) return false;
           if (!isOwner && !reader.shown({ asset: prev.asset, in_s: lo, out_s: edgeT })) return false;
           return true;
         });
@@ -890,6 +965,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         const lead = pickCleanSplit(curr.in_s, -1, SPLIT_MIN_S, maxLead, curr.words, curr.asset_duration ?? 0, (_d, edgeT) => {
           const hi = round6(curr.out_s + curr.trail_s);
           if (Array.isArray(curr.hold) && overlaps(edgeT, hi, curr.hold)) return false;
+          if (!inItsShot(curr, edgeT, hi)) return false;
           if (!isOwner && !reader.shown({ asset: curr.asset, in_s: edgeT, out_s: hi })) return false;
           return true;
         });
@@ -908,6 +984,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
         const trail = pickCleanSplit(prev.out_s, 1, SPLIT_MIN_S, maxTrail, prev.words, prev.asset_duration, (_d, edgeT) => {
           const lo = round6(prev.in_s - prev.lead_s);
           if (Array.isArray(prev.hold) && overlaps(lo, edgeT, prev.hold)) return false;
+          if (!inItsShot(prev, lo, edgeT)) return false;
           if (!isOwner && !reader.shown({ asset: prev.asset, in_s: lo, out_s: edgeT })) return false;
           return true;
         });
@@ -948,8 +1025,9 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
 
     // Insert a brief cross-dissolve handover when an unavoidable camera switch lands on a plain beat
     // without a J/L-cut audio bridge.
-    if (cameraChanged && slot.priority < 2 && spine.length > 0 && !splitBridgedCut.has(idx)) {
-      spine.push({ kind: 'transition', name: 'Cross Dissolve', duration: 0.25 });
+    const before = ordered[idx - 1]; const beyond = HANDOVER_S / 2;
+    if (cameraChanged && slot.priority < 2 && spine.length > 0 && !splitBridgedCut.has(idx) && inItsShot(before, before.in_s, before.out_s + beyond) && inItsShot(item, item.in_s - beyond, item.out_s)) {
+      spine.push({ kind: 'transition', name: 'Cross Dissolve', duration: HANDOVER_S });
     }
 
     const label = slot.priority >= 2
@@ -1084,6 +1162,7 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
     }
   }
 
+  const unread = new Set(ordered.map((x) => x.asset).filter((id) => !limitsOf(id).read)).size;
   const avgShotS = shots.length ? round2(totalS / shots.length) : 0;
   const cutCount = Math.max(0, shots.length - 1);
   const beatAlignedShare = cutCount > 0 ? round3(Math.min(1, beatAligned / cutCount)) : (shots.length ? 1 : 0);
@@ -1121,13 +1200,14 @@ export function assembleBeatFit(store, project, opts = {}, reader = OWNER_READER
       duck_db: ducks.length ? duckDb : null,
     },
     shots,
+    ...(unread ? { shots_unread: unread } : {}),
     ducks,
     cut_list: {
       spine,
       connected,
       markers,
     },
-    line: `Assembled ${shots.length} beat-locked shot${shots.length === 1 ? '' : 's'} (${round2(totalS)} s, avg ${avgShotS} s, ${dropsHit} drop${dropsHit === 1 ? '' : 's'} hit${jCuts + lCuts ? `, ${jCuts} J-cut${jCuts === 1 ? '' : 's'}, ${lCuts} L-cut${lCuts === 1 ? '' : 's'}` : ''}${ducks.length ? `, ${ducks.length} music duck${ducks.length === 1 ? '' : 's'}` : ''}) to ${song}.`,
+    line: `Assembled ${shots.length} beat-locked shot${shots.length === 1 ? '' : 's'} (${round2(totalS)} s, avg ${avgShotS} s, ${dropsHit} drop${dropsHit === 1 ? '' : 's'} hit${jCuts + lCuts ? `, ${jCuts} J-cut${jCuts === 1 ? '' : 's'}, ${lCuts} L-cut${lCuts === 1 ? '' : 's'}` : ''}${ducks.length ? `, ${ducks.length} music duck${ducks.length === 1 ? '' : 's'}` : ''}) to ${song}.${unread ? ` Where the shots end inside ${unread === 1 ? 'one of its clips' : `${unread} of its clips`} is not read yet.` : ''}`,
   };
 }
 

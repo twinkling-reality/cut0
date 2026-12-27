@@ -15,7 +15,6 @@
 //   GET /api/board/edit-table?project=<id>[&version=<ref>&part=<part>]   owner board read
 //   read("cut0://edit-table/<project>[/<version>]")                      agent door read
 import fs from 'node:fs';
-import path from 'node:path';
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
 import { round6 } from './records.mjs';
@@ -24,88 +23,17 @@ import { shotsOfVersion } from './shots.mjs';
 import { projectSongMaps } from './song-maps.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { sharedMoment } from './continuity/duplicates.mjs';
+import { standingChecksFor } from './continuity/rules.mjs';
 import { FILM } from './scenes.mjs';
 import { continuesAcross, fpsOfRate } from './frame-rate.mjs';
 import { readerKey } from './reader-key.mjs';
 import { forgettable } from './newest.mjs';
+import { EDIT_TABLE_COLUMNS, parseEditTableTsv, clipKeyOf } from './edit-table-parse.mjs';
+
+export { EDIT_TABLE_COLUMNS, parseEditTableTsv };
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const editTableCache = forgettable();
-
-export const EDIT_TABLE_COLUMNS = Object.freeze([
-  'kind', 'row', 'media', 'file', 'src_in', 'src_out', 'rec_in', 'rec_out', 'lane',
-  'level_db', 'keys', 'fade_in', 'fade_out', 'channels', 'framing', 'scale', 'pos_x',
-  'pos_y', 'crop_l', 'crop_r', 'crop_t', 'crop_b', 'speed', 'trans_out', 'role', 'note',
-]);
-
-const numOrNull = (v) => {
-  if (v === undefined || v === null || String(v).trim() === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-};
-
-// Parse a TSV edit table string into structured edit-table rows.
-export function parseEditTableTsv(tsvText, { part = 'PART' } = {}) {
-  const lines = String(tsvText ?? '').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
-  if (!lines.length) return { part, rows: [], parse_errors: ['empty edit table'] };
-  const header = lines[0].split('\t').map((h) => h.trim());
-  const idx = new Map(header.map((h, i) => [h, i]));
-  const get = (cells, col) => (idx.has(col) ? (cells[idx.get(col)] ?? '').trim() : '');
-
-  const rows = [];
-  const parseErrors = [];
-  for (let li = 1; li < lines.length; li++) {
-    const cells = lines[li].split('\t');
-    const kind = get(cells, 'kind').toLowerCase();
-    if (!['pic', 'snd', 'gap', 'title'].includes(kind)) {
-      parseErrors.push(`line ${li + 1}: unknown row kind "${kind}"`);
-      continue;
-    }
-    const rowId = get(cells, 'row') || `R${li}`;
-    const speedRaw = get(cells, 'speed');
-    const speed = speedRaw ? (Number(speedRaw) || 100) : 100;
-    rows.push({
-      part,
-      line_no: li + 1,
-      kind,
-      row: rowId,
-      media: get(cells, 'media') || null,
-      file: get(cells, 'file') || null,
-      asset: null,
-      src_in: numOrNull(get(cells, 'src_in')),
-      src_out: numOrNull(get(cells, 'src_out')),
-      rec_in: numOrNull(get(cells, 'rec_in')),
-      rec_out: numOrNull(get(cells, 'rec_out')),
-      lane: numOrNull(get(cells, 'lane')) ?? 0,
-      level_db: get(cells, 'level_db') === 'mute' ? 'mute' : numOrNull(get(cells, 'level_db')),
-      keys: get(cells, 'keys') || null,
-      fade_in: numOrNull(get(cells, 'fade_in')) ?? 0,
-      fade_out: numOrNull(get(cells, 'fade_out')) ?? 0,
-      channels: get(cells, 'channels') || null,
-      framing: get(cells, 'framing') || null,
-      scale: numOrNull(get(cells, 'scale')),
-      pos_x: numOrNull(get(cells, 'pos_x')),
-      pos_y: numOrNull(get(cells, 'pos_y')),
-      crop_l: numOrNull(get(cells, 'crop_l')),
-      crop_r: numOrNull(get(cells, 'crop_r')),
-      crop_t: numOrNull(get(cells, 'crop_t')),
-      crop_b: numOrNull(get(cells, 'crop_b')),
-      speed,
-      trans_out: get(cells, 'trans_out') || 'cut',
-      role: get(cells, 'role') || (kind === 'snd' ? 'dialogue' : 'video'),
-      note: get(cells, 'note') || null,
-    });
-  }
-  return { part, rows, parse_errors: parseErrors };
-}
-
-function clipKeyOf(row, canonicalMap = null) {
-  if (row.asset && canonicalMap?.has(row.asset)) return canonicalMap.get(row.asset);
-  if (row.asset) return row.asset;
-  if (row.file) return path.parse(path.basename(row.file)).name.toLowerCase();
-  if (row.media) return String(row.media).toLowerCase();
-  return null;
-}
 
 function isMusicRow(row) {
   return row.kind === 'snd' && (row.role === 'music' || String(row.file ?? '').includes('/music/'));
@@ -113,13 +41,19 @@ function isMusicRow(row) {
 
 // Run full pre-Final Cut checks over one or more ordered part edit tables!
 // `fps`: the version's frame rate (record frames are counted at it); required, never assumed.
-export function checkEditTables(tables, { fps, checkFiles = false, durationsByKey = null, songRealStartsByKey = null, canonicalMap = null } = {}) {
+export function checkEditTables(tables, { fps, checkFiles = false, durationsByKey = null, songRealStartsByKey = null, canonicalMap = null, ownerChecks = null } = {}) {
   if (!(Number(fps) > 0)) throw new Refusal({ field: 'fps', fix: 'fps is the frame rate the table\'s record frames count at: the version\'s rate, e.g. 25 or 24000/1001 as a number.' });
   const frameS = 1 / fps;
   const faults = [];
   const warnings = [];
   const notes = [];
+  const measurements = [];
   const add = (bucket, part, row, check, message) => bucket.push({ part, row: row?.row ?? null, check, message });
+  const hasRule = (measure) => Array.isArray(ownerChecks) && ownerChecks.some((c) => c.measure === measure);
+  const tasteOrFault = (measure, part, row, check, message) => {
+    add(measurements, part, row, check, message);
+    if (hasRule(measure)) add(faults, part, row, check, message);
+  };
 
   const allUses = [];
   const partMeta = [];
@@ -143,7 +77,7 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
         if (r.rec_in < prev.rec_out) {
           add(faults, part, r, 'overlap', `storyline overlap: row ${r.row} starts at f${r.rec_in} before row ${prev.row} ends at f${prev.rec_out}.`);
         } else if (r.rec_in > prev.rec_out) {
-          add(faults, part, r, 'gap', `storyline gap: ${r.rec_in - prev.rec_out} unstated frames between row ${prev.row} (f${prev.rec_out}) and row ${r.row} (f${r.rec_in}).`);
+          tasteOrFault('export.black', part, r, 'gap', `storyline gap: ${r.rec_in - prev.rec_out} unstated frames between row ${prev.row} (f${prev.rec_out}) and row ${r.row} (f${r.rec_in}).`);
         }
       }
       if (r.rec_out > storyEnd) storyEnd = r.rec_out;
@@ -173,7 +107,7 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
     musicRows.sort((a, b) => a.rec_in - b.rec_in);
     for (let i = 1; i < musicRows.length; i++) {
       if (musicRows[i].rec_in < musicRows[i - 1].rec_out) {
-        add(faults, part, musicRows[i], 'two_songs_at_once', `two songs play at once: row ${musicRows[i - 1].row} and row ${musicRows[i].row} overlap at f${musicRows[i].rec_in}.`);
+        tasteOrFault('music.fade_cut', part, musicRows[i], 'two_songs_at_once', `two songs play at once: row ${musicRows[i - 1].row} and row ${musicRows[i].row} overlap at f${musicRows[i].rec_in}.`);
       }
     }
 
@@ -205,12 +139,16 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
           allUses.push({ part, row: r, key: ckey, from: r.src_in, to: r.src_out, music: isMusicRow(r) });
         }
       }
-      // Speech fade hygiene: dialogue fades should be 6 to 12 frames (warn when outside [2, 16] or 0)
+      // Speech fade measurement: warn/fault only when the owner has a standing speech.fade rule.
       if (r.kind === 'snd' && r.role === 'dialogue') {
         const fi = r.fade_in ?? 0;
         const fo = r.fade_out ?? 0;
-        if (fi === 0 || fo === 0 || fi > 16 || fo > 16) {
-          add(warnings, part, r, 'speech_fade', `dialogue row ${r.row} has fade_in=${fi}f, fade_out=${fo}f (recommended 6 to 12 frames).`);
+        const rule = Array.isArray(ownerChecks) ? ownerChecks.find((c) => c.measure === 'speech.fade') : null;
+        const minF = rule?.condition?.min_frames ?? 2;
+        const maxF = rule?.condition?.max_frames ?? 16;
+        if (fi < minF || fo < minF || fi > maxF || fo > maxF) {
+          add(measurements, part, r, 'speech_fade', `dialogue row ${r.row} has fade_in=${fi}f, fade_out=${fo}f.`);
+          if (rule) add(warnings, part, r, 'speech_fade', `dialogue row ${r.row} has fade_in=${fi}f, fade_out=${fo}f (owner rule: ${minF} to ${maxF} frames).`);
         }
       }
     }
@@ -227,12 +165,13 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
       const shared = Math.min(a.to, b.to) - Math.max(a.from, b.from);
       if (shared <= frameS + 0.002) continue;
       if (a.row.kind === 'pic' && b.row.kind === 'pic') {
-        if (sharedMoment(a, b)) add(faults, a.part, a.row, 'clip_used_twice', `clip used twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
+        if (sharedMoment(a, b)) tasteOrFault('footage.repeat', a.part, a.row, 'clip_used_twice', `clip used twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
       } else if (a.row.kind === 'snd' && b.row.kind === 'snd') {
         if (a.music || b.music) {
-          add(faults, a.part, a.row, 'song_played_twice', `song played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
+          tasteOrFault('footage.repeat', a.part, a.row, 'song_played_twice', `song played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
         } else if (a.row.role === 'effects' && b.row.role === 'effects') {
-          add(warnings, a.part, a.row, 'duplicate_sound_bed', `effects sound bed played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
+          add(measurements, a.part, a.row, 'duplicate_sound_bed', `effects sound bed played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
+          if (hasRule('footage.repeat')) add(warnings, a.part, a.row, 'duplicate_sound_bed', `effects sound bed played twice: ${a.part} row ${a.row.row} and ${b.part} row ${b.row.row} overlap by ${round6(shared)} s.`);
         }
       }
     }
@@ -269,7 +208,7 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
         if (starts?.length && m.src_in !== null) {
           const ok = starts.some((st) => Math.abs(st - m.src_in) <= 0.15);
           if (!ok) {
-            add(faults, cur.part, m, 'song_real_start', `music row ${m.row} starts at ${m.src_in} s, not on a real start from the song map.`);
+            tasteOrFault('music.real_start', cur.part, m, 'song_real_start', `music row ${m.row} starts at ${m.src_in} s, not on a real start from the song map.`);
           }
         }
       }
@@ -281,9 +220,11 @@ export function checkEditTables(tables, { fps, checkFiles = false, durationsByKe
     fault_count: faults.length,
     warning_count: warnings.length,
     note_count: notes.length,
+    measurement_count: measurements.length,
     faults,
     warnings,
     notes,
+    measurements,
   };
 }
 
@@ -347,7 +288,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     crop_r: null,
     crop_t: null,
     crop_b: null,
-    speed: 100,
+    speed: s.speed ?? 100,
     trans_out: 'cut',
     role: 'video',
     note: s.missing ? 'cut0 cannot read this shot: it does not have the piece, or the file does not say enough of it' : null,
@@ -355,6 +296,7 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
 
   // The version's rate, else the project's (shotsOfVersion takes it so); with none there are no
   // frames, and only the checks in seconds can run.
+  const ownerChecks = standingChecksFor(store, project);
   const fps = fpsOfRate(shotData.rate) ?? shotData.fps ?? null;
   const checks = fps ? checkEditTables([{ part: versionRef, rows }], {
     fps,
@@ -362,7 +304,8 @@ export function editTableOfVersion(store, project, versionRef = FILM, reader = O
     durationsByKey,
     songRealStartsByKey,
     canonicalMap: copyIdx.canonicalOf,
-  }) : { ok: true, fault_count: 0, warning_count: 0, note_count: 1, faults: [], warnings: [], notes: [{ part: versionRef, row: null, check: 'no_frame_rate', message: 'neither the version nor the project has a frame rate (no video): frame checks did not run.' }] };
+    ownerChecks,
+  }) : { ok: true, fault_count: 0, warning_count: 0, note_count: 1, measurement_count: 0, faults: [], warnings: [], notes: [{ part: versionRef, row: null, check: 'no_frame_rate', message: 'neither the version nor the project has a frame rate (no video): frame checks did not run.' }], measurements: [] };
 
   const out = {
     project,

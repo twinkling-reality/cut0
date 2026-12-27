@@ -1,4 +1,4 @@
-// The Breakdown's own read, and the Library's for what is seen and who: who, what and where is in the
+// What Footage shows of who, what and where is seen: how much of each is in the
 // film and in the footage it does not use, a page of one list at a time, each with the picture the
 // screen shows for it. Everything in it is what the presence, media, places and people-moments reads
 // say; they say it of every clip and every version, which a screen of one list must not wait for.
@@ -9,22 +9,24 @@
 //                                                                  first: film:people, film:objects,
 //                                                                  film:places, film:passing (who is only
 //                                                                  seen in passing, apart from the people),
-//                                                                  the same four of unused, or of both
-//                                                                  together: seen, people (those in passing last)
+//                                                                  the same four of unused
+//   GET /api/board/breakdown?project=<id>&list=<list>&clips=<id>  the clips one of a list is seen in, those
+//                                                                  the list counts: a person's likely ones only
+//                                                                  when there are no sure ones
 //   GET /api/board/breakdown?project=<id>&person=<asset>@<s>@<box> the moments of the person whose
 //                                                                  picture that is, best first
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { presenceOfProject } from './presence.mjs';
 import { projectPlaces } from './places-infer.mjs';
 import { facesOfProject } from './faces.mjs';
-import { clipsToRead, toRead } from './people.mjs';
+import { clipsToRead, peopleOf, toRead } from './people.mjs';
 import { peoplePerMoment } from './people-moments.mjs';
 import { spaced as plain, whoIs } from './board/label-words.js';
 
 const KINDS = ['people', 'objects', 'places'];
 const SIDES = ['film', 'unused'];
 const PASSING = 'passing';
-const LISTS = [...SIDES.flatMap((s) => [...KINDS, PASSING].map((k) => `${s}:${k}`)), 'seen', 'people'];
+const LISTS = SIDES.flatMap((s) => [...KINDS, PASSING].map((k) => `${s}:${k}`));
 const PAGE = 500;
 const LONGEST = 24;
 const round3 = (t) => Math.round(Math.max(0, Number(t) || 0) * 1000) / 1000;
@@ -68,8 +70,9 @@ const wordFor = (o) => (COORDINATES.test(String(o.label ?? o.id ?? '')) ? null :
 // ---------- the lists ----------
 
 // Everything the lists need, worked out once for one state of the film: the presence read, the clips
-// (id, width, height, duration, film, seen) and the places read's entries.
-export function breakdownOf({ presence: p, clips, places }) {
+// (id, width, height, duration, film, seen), the places read's entries, and `people`, the clips of a person by
+// their id, each { asset, likely }.
+export function breakdownOf({ presence: p, clips, places, people = () => [] }) {
   const byId = new Map(clips.map((c) => [c.id, c]));
   const seen = new Map();
   for (const c of clips) {
@@ -176,7 +179,7 @@ export function breakdownOf({ presence: p, clips, places }) {
     const gps = here.filter((e) => e.has_gps).length;
     const near = here.filter((e) => e.inferred).length;
     return {
-      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null } : { label: wordFor(o) }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0), ...((inFilm ?? notUsed).only_likely_assets ? { likely_clips: (inFilm ?? notUsed).only_likely_assets } : {}),
+      id: o.id, ...(kind === 'people' ? { name: called.get(o.id) ?? null, ...(o.letter ? { letter: o.letter } : {}), ...(o.is_me ? { is_me: true } : {}) } : { label: wordFor(o) }), seconds: o.seconds, clips: here.length || ((inFilm ?? notUsed).assets ?? 0), ...((inFilm ?? notUsed).only_likely_assets ? { likely_clips: (inFilm ?? notUsed).only_likely_assets } : {}),
       ...(inFilm ? { film: { seconds: inFilm.seconds, share: inFilm.share, parts: inParts.get(kind).get(inFilm.id) ?? [] } } : {}),
       ...(notUsed ? { unused: notUsed.seconds } : {}),
       ...(here.length ? { placed: [here.length, gps, near] } : {}),
@@ -186,55 +189,49 @@ export function breakdownOf({ presence: p, clips, places }) {
       ...pictureOf(side, kind, o),
     };
   }
-  // Both sides together, as the Library lists them: what is seen by its word, the people by their id.
-  const seenAll = () => {
-    const by = new Map();
-    for (const side of [p.film, p.unused]) for (const kind of ['objects', 'places']) for (const o of side?.[kind] ?? []) {
-      const k = word(o.label);
-      if (!k || !wordFor(o)) continue;
-      const e = by.get(k) ?? { label: plain(o.label), seconds: 0 };
-      e.seconds += Number(o.seconds) || 0;
-      by.set(k, e);
-    }
-    return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label));
-  };
-  const peopleAll = () => {
-    const by = new Map();
-    for (const side of [p.film, p.unused]) for (const o of side?.people ?? []) {
-      const e = by.get(o.id) ?? { id: o.id, name: o.named ? o.name : null, seconds: 0, still: null, box: null, ...(o.passing ? { passing: true } : {}) };
-      e.seconds += Number(o.seconds) || 0;
-      e.still ??= stillOf(o);
-      e.box ??= o.sample_box ?? null;
-      by.set(o.id, e);
-    }
-    return [...by.values()].sort((a, b) => !!a.passing - !!b.passing || b.seconds - a.seconds || a.id.localeCompare(b.id)).map((e) => ({ ...e, shape: shapeOf(byId.get(e.still?.[0])) }));
-  };
+  // How many things and how many places there are, one on both sides counted once.
+  const bothSides = () => Object.fromEntries(['objects', 'places'].map((kind) => [kind, sides[`film:${kind}`].length + sides[`unused:${kind}`].filter((o) => !others.get(`film:${kind}`)(o)).length]));
+  // The people of both sides, one on both counted once.
+  const everyone = () => [...new Map([p.film, p.unused].flatMap((side) => side?.people ?? []).map((o) => [o.id, o])).values()];
   const kept = new Map();
   const once = (k, f) => { if (!kept.has(k)) kept.set(k, f()); return kept.get(k); };
   return {
     // left: how many clips are still to be read for who is in them, now.
     summary: (left = p.clips_to_read ?? 0) => ({ ...(left ? { to_read: toRead(left) } : {}), ...once('summary', () => {
-      const all = once('people', peopleAll);
+      const all = everyone();
       return {
         vision_faces_enabled: p.vision_faces_enabled, duration_s: p.film ? p.film.duration_s : null,
         parts: parts.map((pt) => ({ id: pt.id, name: pt.name })),
         // Whether anything is there at all, before the places only the places read names.
         any: SIDES.some((side) => KINDS.some((k) => (p[side]?.[k] ?? []).length)),
-        counts: { ...Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, v.length])), seen: once('seen', seenAll).length, people: all.filter((x) => !x.passing).length, [PASSING]: all.filter((x) => x.passing).length },
-        named: all.filter((x) => x.name).length,
+        counts: { ...Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, v.length])), ...bothSides(), people: all.filter((x) => !x.passing).length, [PASSING]: all.filter((x) => x.passing).length },
+        named: all.filter((x) => !x.passing && called.has(x.id)).length,
         ...(p.names_open?.length ? { names_open: p.names_open } : {}),
       };
     }) }),
     list: (name, offset, limit) => {
-      const all = name === 'seen' ? once('seen', seenAll) : name === 'people' ? once('people', peopleAll) : sides[name];
+      const all = sides[name];
       const [side, part] = name.split(':');
       const kind = part === PASSING ? 'people' : part;
-      const pictured = kind ? once(`pictured ${name}`, () => all.some((o) => Object.keys(pictureOf(side, kind, o)).length > 0)) : undefined;
+      const pictured = once(`pictured ${name}`, () => all.some((o) => Object.keys(pictureOf(side, kind, o)).length > 0));
       // The longest names of a list longer than one page: how high a page's rows stand goes by them.
-      const names = kind && all.length > limit ? once(`names ${name}`, () => [...new Set(all.map((o) => (kind === 'people' ? whoIs({ id: o.id, name: called.get(o.id) }) : wordFor(o) && (plain(o.label) || o.id))).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, LONGEST)) : undefined;
-      return { total: all.length, ...(kind ? { pictured } : {}), ...(names ? { names } : {}), items: all.slice(offset, offset + limit).map((o) => (kind ? itemOf(side, kind, o) : o)) };
+      const names = all.length > limit ? once(`names ${name}`, () => [...new Set(all.map((o) => (kind === 'people' ? whoIs({ id: o.id, name: called.get(o.id) }) : wordFor(o) && (plain(o.label) || o.id))).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, LONGEST)) : undefined;
+      return { total: all.length, pictured, ...(names ? { names } : {}), items: all.slice(offset, offset + limit).map((o) => itemOf(side, kind, o)) };
     },
     clip: (id) => byId.get(id) ?? null,
+    // The clips one of a list is seen in: a place's those the places read puts there, when it has any.
+    clips: (name, id) => {
+      const part = name.split(':')[1];
+      if (part === 'people' || part === PASSING) {
+        const all = people(id);
+        const sure = all.filter((c) => !c.likely);
+        return (sure.length ? sure : all).map((c) => c.asset);
+      }
+      const o = sides[name]?.find((x) => x.id === id);
+      if (!o) return [];
+      const here = part === 'places' ? clipsAt(o).map((e) => e.asset) : [];
+      return here.length ? here : (seen.get(word(o.label)) ?? []).map((x) => x.clip.id);
+    },
   };
 }
 
@@ -275,7 +272,7 @@ export function createBreakdownViews({ store, clips }) {
     const list = clips(project);
     const was = kept.get(project);
     if (was?.head === head && was.list === list) return was.of;
-    const of = breakdownOf({ presence: presenceOfProject(store, project, { versions: false }), clips: list, places: placesOf(project) });
+    const of = breakdownOf({ presence: presenceOfProject(store, project, { versions: false }), clips: list, places: placesOf(project), people: (id) => peopleOf(store, project).seenBy({ owner: true }).find((x) => x.id === id)?.clips ?? [] });
     if (kept.size >= 4) kept.delete(kept.keys().next().value);
     kept.set(project, { head, list, of });
     return of;
@@ -283,7 +280,7 @@ export function createBreakdownViews({ store, clips }) {
   return {
     route(p, q) {
       if (p !== '/api/board/breakdown') return undefined;
-      for (const k of q.keys()) if (!['project', 'list', 'offset', 'limit', 'person'].includes(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on breakdown.` });
+      for (const k of q.keys()) if (!['project', 'list', 'offset', 'limit', 'person', 'clips'].includes(k)) throw new Refusal({ field: k, fix: `unknown query parameter ${JSON.stringify(k)} on breakdown.` });
       const project = q.get('project');
       checkProjectId(project, 'project');
       store.needProject(project);
@@ -293,6 +290,7 @@ export function createBreakdownViews({ store, clips }) {
       const list = q.get('list');
       if (list === null) return { project, ...at(project).summary(clipsToRead(store, project)) };
       if (!LISTS.includes(list)) throw new Refusal({ field: 'list', fix: `list is one of ${LISTS.join(', ')}.` });
+      if (q.has('clips')) return { project, list, clips: at(project).clips(list, q.get('clips')) };
       return { project, list, ...at(project).list(list, whole(q, 'offset', 0, 1e6, 0), whole(q, 'limit', 1, PAGE, PAGE)) };
     },
   };

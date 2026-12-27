@@ -6,13 +6,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { realFilm, PICS } from './canvas-clean-real.mjs';
 import { serveReal, stillsFrom } from './canvas-clean-made.mjs';
 import { openPage, serveShots, madeShots } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_TECHNIQUES_SHOTS ?? null;
@@ -31,7 +31,7 @@ test('a shot says the technique cut0 found on it, what it does there, and how th
     { concept: 'j-cut', label: 'J-cut', shot: 1, was: 1, before: false, now: true, line: 'The sound comes in 12 frames before the picture. The version before had them together.' },
     { concept: 'dissolve', label: 'Dissolve', shot: 2, was: 2, before: true, now: false, line: 'A plain cut. The version before had a dissolve of 12 frames.' },
   ] };
-  const clips = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-techniques-clip-')));
+  const clips = await makeCanvasMedia(tmpDir('techniques-clip'));
   const d = await serveShots({ shots, movie: path.join(clips, 'c1.mp4') });
   const chrome = await launchChrome();
   try {
@@ -128,7 +128,7 @@ async function film(chrome, url, width, height) {
 }
 
 test('the film: a part\'s techniques, found ones first; and an ask made on a paused version says where it stood', { skip, timeout: 600000 }, async () => {
-  const media = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-techniques-clip-')));
+  const media = await makeCanvasMedia(tmpDir('techniques-clip'));
   const methods = [{ concept: 'reaction-shot', label: 'Reaction shot', measured: false }, { concept: 'j-cut', label: 'J-cut', measured: true, count: 2, first: { shot: 3, line: 'The sound comes in 12 frames before the picture.' } }, { concept: 'hold', label: 'Hold', measured: true, source: 'measured', count: 1, first: { shot: 5, line: 'It stays 6 s.' } }];
   const d = await serveReal(realFilm(), { clip: path.join(media, 'c1.mp4'), answers: { '/api/board/explain': { project: { id: 'film' }, film: { arc: [{ id: 'p5', methods }] } } } });
   const chrome = await launchChrome();

@@ -41,7 +41,7 @@ const PLACE_VISION = new Set([
 const WIDE_VISION = new Set([
   'animal', 'automobile', 'blue_sky', 'canine', 'cloud', 'cloudy', 'consumer_electronics', 'container', 'drink', 'feline',
   'food', 'footwear', 'furniture', 'headgear', 'machine', 'mammal', 'musical_instrument', 'optical_equipment', 'plant',
-  'sport', 'sun', 'tool', 'vehicle', 'water',
+  'sport', 'sun', 'tool', 'vehicle',
 ]);
 const PERSON_FACT_KINDS = new Set(['person', 'people', 'character', 'subject', 'speaker']);
 const PLACE_FACT_KINDS = new Set(['place', 'location', 'setting', 'venue', 'scene_place', 'landmark']);

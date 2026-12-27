@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { board, boardGet, bearer, makeMedia, mint, ownerPost, request, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
+import { BIN_DIR, board, boardGet, bearer, makeMedia, mint, ownerPost, request, startTestDaemon, tmpDir, waitFor } from './helpers.mjs';
 import { claudeCode, cut0, freePort, ok } from './loop-made.mjs';
 import { keepFolders, readKey, writeKey } from '../src/agent-loop/connection.mjs';
 
@@ -37,22 +37,33 @@ before(async () => {
   clips = fs.readdirSync(path.join(film, 'Clips')).filter((n) => /\.(mov|mp4)$/i.test(n)).length;
   assert.ok(clips > 0, JSON.stringify(made));
   fs.copyFileSync(path.join(film, 'Clips', fs.readdirSync(path.join(film, 'Clips')).find((n) => /\.(mov|mp4)$/i.test(n))), path.join(film, 'exports', 'render.mp4'));
-  d = await startTestDaemon('setup', { workFolders: false, workFoldersSettleMs: 0, claudeCode: false, fcpWatch: false, dataDir, keyDir, port: await freePort(), claudeProjects: tmpDir('setup-claude') });
+  d = await startTestDaemon('setup', { workFolders: false, workFoldersSettleMs: 0, claudeCode: false, fcpWatch: false, dataDir, keyDir, port: await freePort(), claudeProjects: tmpDir('setup-claude'), binDir: path.join(root, 'bin'), cacheDir: BIN_DIR });
 });
 after(async () => { await d?.stop(); });
 
+test('soon after cut0 is up it makes its own program for looking at footage, before anybody asks for a film, and none where it stops first', async () => {
+  const at = (name, readerMs) => startTestDaemon(name, { workFolders: false, claudeCode: false, fcpWatch: false, binDir: path.join(root, name), cacheDir: BIN_DIR, readerMs }); const made = (name) => fs.existsSync(path.join(root, name)) && fs.readdirSync(path.join(root, name)).some((n) => /^cut0-extract-[0-9a-f]{12}$/.test(n));
+  const soon = await at('reader-soon', 20); try { await waitFor(() => made('reader-soon'), { timeoutMs: 280000 }); assert.equal(soon.store.listProjects().length, 0); } finally { await soon.stop(); }
+  const stopped = await at('reader-stopped', 400); await stopped.stop(); await new Promise((r) => { setTimeout(r, 600); }); assert.equal(fs.existsSync(path.join(root, 'reader-stopped')), false);
+});
+
 test('use cut0: one line for the person, all of it on one page, and nothing on before the press', async () => {
+  assert.equal(fs.existsSync(path.join(root, 'bin')), false, 'nothing is made before cut0 is asked for');
   const r = await use();
   assert.equal(r.code, 0, r.err);
   const [say, line, next] = r.out.trim().split('\n');
   assert.equal(say, 'Say this to the person, in the language you speak with them, the address as it stands:');
   assert.equal(line.trim(), `cut0 can work with us here. One page shows all it would do, and one press turns it on: http://localhost:${d.port}/#/see/s1`);
   assert.match(r.out, /If the page asks you to sign in: press Sign in there, then Allow in the window your Mac shows\./, 'nobody has opened it yet');
-  assert.match(r.out.trim().split('\n').at(-1), /^Then run this beside your work, and go on when it ends: .* use .*--wait$/);
+  assert.match(r.out, new RegExp(`^It found ${clips} clips? and 1 sound file in Clips\\.$`, 'm'), 'so the agent can tell whether it is the right footage');
+  assert.match(r.out, /^Then run this, in the same turn\. [^\n]+:\n[^\n]*cut0\.mjs kit begin \. [^\n]*--asked - <<'THEIRS'\n<their message, as they wrote it>\nTHEIRS$/m, 'one command is next, and it takes their message');
   assert.ok(next);
   const v = await view('s1');
   assert.deepEqual([v.state, v.question, v.made], ['waiting', 'Use cut0 for Harbour film?', false]);
-  assert.deepEqual(v.items.map((x) => x.key), ['hear', 'follow', 'footage:0']);
+  assert.deepEqual(v.items.map((x) => x.key), ['hear', 'follow', 'footage:0', 'speech']);
+  assert.deepEqual(v.items.map((x) => !!x.off), [false, false, false, true], 'what is said in the footage is asked for, and off until they allow it');
+  assert.match(v.items[3].sentence, /The words leave this Mac\.$/);
+  assert.match(r.out, /^One thing on that page is off until they turn it on: that you read what people say in the footage, since the words leave this Mac\. Only they can turn it on, also where they wrote that you may/m);
   assert.equal(v.items[2].name, 'Read in the footage in Clips', 'the folder an edit writes into is no footage');
   assert.match(v.items[2].value, new RegExp(`^${clips} clips?, \\d+ (s|min)$`));
   assert.deepEqual(v.items[2].facts[0], ['Folder', path.join(film, 'Clips')], 'the person sees the folder itself');
@@ -62,6 +73,9 @@ test('use cut0: one line for the person, all of it on one page, and nothing on b
   assert.equal(fs.existsSync(SETTINGS), false);
   // Asked again before an answer, it is the same question.
   assert.equal(idIn((await use()).out), 's1');
+  // While they read it, the program that looks at footage begins to be made, so that a song is heard soon after the yes. Its folder is the first of that.
+  await waitFor(() => fs.existsSync(path.join(root, 'bin')));
+  assert.equal((await view('s1')).state, 'waiting'); assert.equal(d.store.allFolders().length, 0);
 });
 
 test('no agent says yes: not with a chat\'s key, not with the lead\'s, and not through the page\'s door', async () => {
@@ -98,14 +112,17 @@ test('one yes: the film, the folder, the footage and the chat, with no key shown
   assert.deepEqual([r.setup.state, r.setup.made, r.setup.project], ['yes', true, 'harbour-film']);
   assert.deepEqual(r.setup.items.slice(0, 2).map((x) => x.done), [{ value: 'On' }, { value: 'On' }]);
   assert.equal(d.store.getProject('harbour-film').title, 'Harbour film');
+  assert.deepEqual([d.store.settingsOf('harbour-film')['share.speech'], r.setup.items[3].done], [undefined, { value: 'Left out', off: true }], 'the words stay on the Mac');
   assert.deepEqual(d.store.folders('harbour-film').map((x) => x.path), [path.join(film, 'Clips')]);
   assert.deepEqual(await follows(), [film]);
   assert.ok(JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).hooks.Stop, 'the chat hears');
   // The agent that waited goes on by itself.
   const went = await waits;
   assert.equal(went.code, 0, went.err);
-  assert.match(went.out, /cut0 is on in this folder: the film is harbour-film, and this chat is chat-1 there\./);
+  assert.match(went.out, /cut0 is on in this folder: the film is harbour-film, and this chat is chat-1 there\. The folder is \/.+\.$/m);
   assert.doesNotMatch(went.out, /Bearer/);
+  assert.match(went.out, /What people say in the footage is not given to you\. If the film needs it, ask them once, in one sentence: "May I read what people say in your footage\? The words leave this Mac\. In cut0: Settings, Permissions, Read what people say\."/);
+  assert.ok(went.out.includes(`give them the address where it is turned on: ${d.origin}/?project=harbour-film&view=settings&at=permissions`), went.out);
   // Its tools are there at once, as the chat it is, also from a folder inside.
   const b = await call(['brief', '{"project":"harbour-film"}'], { cwd: path.join(film, 'Clips') });
   assert.equal(b.code, 0, b.err);
@@ -114,6 +131,15 @@ test('one yes: the film, the folder, the footage and the chat, with no key shown
   assert.equal(JSON.parse(who.out).lane, 'chat-1');
   assert.match((await call(['propose', '--about'])).out, /"properties"/);
   assert.equal((await call(['no_such'])).code, 2);
+  // Its other commands too: cut0 read asked for a lane token in the folder where cut0 call had its key.
+  const read = (cwd, more = {}) => cut0(['read', 'cut0://notes/harbour-film?status=open', '--keys', keyDir], { cwd, ...more });
+  const notes = await read(film);
+  assert.equal(notes.code, 0, notes.err);
+  assert.match(notes.out, /note/);
+  const outside = await read(root);
+  assert.equal(outside.code, 2, outside.out);
+  assert.match(outside.err, /No chat of cut0 works in this folder, so this needs a lane token.*An agent runs cut0 use here first/);
+  assert.equal((await read(film, { env: { CUT0_LANE_TOKEN: 'cut0_made-up-token-that-nobody-has' } })).code, 2, 'a key that was given is the one that counts');
   // The chat the page connected reads no folder in by itself, follows none, and connects nobody.
   const own = readKey(keyDir, 'chat-1').token;
   const before = d.store.allFolders().length;
@@ -244,7 +270,7 @@ test('cut0 ingest with nobody at a terminal: the person is asked on the page, an
   fs.cpSync(card, leaves, { recursive: true });
   const first = idIn((await use([], { cwd: autumn })).out);
   const joined = idIn((await ingest('autumn', { cwd: autumn, folder: leaves })).out);
-  assert.deepEqual([joined, (await view(joined)).items.map((x) => x.key), (await view(joined)).film], [first, ['hear', 'follow', 'footage:0'], 'Autumn']);
+  assert.deepEqual([joined, (await view(joined)).items.map((x) => x.key), (await view(joined)).film], [first, ['hear', 'follow', 'footage:0', 'speech'], 'Autumn']);
   // What the page does not take is the person's; a key that is given counts as before.
   const own = await ingest('tide-film', { more: ['--derived'] });
   assert.equal(own.code, 2);
@@ -281,6 +307,25 @@ test('another agent than Claude Code: connected all the same, and nothing writte
   ok(await press(id, ['hear', 'follow']), 201);
   assert.deepEqual(fs.readdirSync(third), []);
   assert.match(JSON.parse((await call(['lane_resume'], { cwd: third })).out).lane, /^chat-\d+$/);
+});
+
+test('what is said in the footage: asked for with the chat, allowed by the person alone, and not asked for again', async () => {
+  const dir = path.join(root, 'Open air');
+  fs.mkdirSync(dir);
+  const speech = (project) => d.store.settingsOf(project)['share.speech'];
+  const id = idIn((await use([], { cwd: dir })).out);
+  assert.deepEqual((await view(id)).items.map((x) => [x.key, !!x.off]), [['hear', false], ['follow', false], ['speech', true]]);
+  const r = ok(await press(id, ['hear', 'follow', 'speech']), 201);
+  assert.deepEqual([r.setup.items.at(-1).done, speech('open-air')], [{ value: 'On' }, true]);
+  assert.deepEqual(d.store.db.prepare("SELECT actor_type FROM events WHERE project = 'open-air' AND kind = 'setting'").all().map((e) => e.actor_type), ['owner']);
+  assert.doesNotMatch((await use([], { cwd: dir })).out, /What people say in the footage is not given to you/, 'it has the words now');
+  // Another chat of the same film is not asked for what is on, and one that was left out is not asked for again.
+  const again = async (folder, project) => (await view(idIn((await use(['--project', project, '--for', 'codex'], { cwd: folder })).out))).items.map((x) => x.key);
+  const more = path.join(root, 'Open air, more');
+  const other = path.join(root, 'Harbour, more');
+  for (const p of [more, other]) fs.mkdirSync(p);
+  assert.deepEqual(await again(more, 'open-air'), ['hear', 'follow']);
+  assert.deepEqual(await again(other, 'harbour-film'), ['hear', 'follow']);
 });
 
 test('cut0 off: what to do, in words for the agent and for a person', async () => {
@@ -332,54 +377,71 @@ test('the panel: read it, leave one out, one press, and the film is there; disco
     const press = async (selector) => { const at = await ev(`const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];`); assert.ok(at, `nothing to press at ${selector}`);
       for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); };
     const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-    const lines = 'return [...document.querySelectorAll(".place-lines li")].map((e) => [e.classList.contains("out"), e.querySelector("span").textContent])';
+    const choices = 'return [...document.querySelectorAll(".place-choices > li")].map((e) => [e.querySelector(".place-choice > span").textContent, e.querySelector(".place-how").textContent, e.querySelector("[role=switch]").getAttribute("aria-checked")])';
     // Nobody is signed in: the page waits, and goes on by itself.
     await tab.navigate(another);
     await until('return /Sign in with a link/.test(document.body.textContent)');
     await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
     await tab.evaluate(`fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: ${JSON.stringify(new URL(d.bootstrap).hash.slice(6))} }) }).then((r) => r.status)`);
-    const asked = (title) => until(`return document.querySelector(".place .place-question")?.textContent === "Start ${title} with this chat?"`);
+    const asked = (title) => until(`return document.querySelector(".place .place-question")?.textContent === "Connect Claude Code to ${title}?"`);
     await asked('Night market');
     await shot('asked');
-    assert.match(await text('.place-who'), /^Claude Code in Night market, (?:now|\d+ min ago)$/);
+    // The one thing to do is ink, never the blue that marks where he is.
+    assert.deepEqual(await ev('return [".place-act.first", ".place-act:not(.first)"].map((x) => getComputedStyle(document.querySelector(x)).backgroundColor)'), ['rgb(17, 18, 18)', 'rgb(237, 237, 237)']);
+    assert.match(await text('.place-from'), /^New film from Night market, (?:now|\d+ min ago)$/);
     const clipsIn = fs.readdirSync(path.join(fourth, 'Sea')).filter((n) => /\.(mov|mp4)$/i.test(n)).length;
-    assert.deepEqual(await ev(lines), [[false, 'It hears what you pick and say here.'], [false, 'Its versions appear here.'], [false, `${clipsIn} new clips are read in, on this Mac only.`]]);
+    assert.deepEqual((await ev(choices)).map(([name, how, on]) => [name, how.replace(/, in about .*/, ''), on]), [[`${clipsIn} new clips`, 'Read on this Mac only', 'true'], ['Read what people say', 'The words leave this Mac', 'false']], 'the words are off until he turns them on');
     // Another folder's address opened in the same tab takes its place, and the first one comes back by its own.
     await ev(`location.hash = ${JSON.stringify(new URL(another).hash)}`);
     await asked('Winter light');
     await ev(`location.hash = ${JSON.stringify(new URL(url).hash)}`);
     await asked('Night market');
-    await press('.place-lines li:nth-child(2) .place-leave');
-    await until('return document.querySelector(".place-lines li:nth-child(2)").classList.contains("out")');
+    const turned = (line, on) => until(`return document.querySelector('[data-line="${line}"] .place-turn').getAttribute('aria-checked') === '${on}'`);
+    await press('[data-line="footage:0"] .place-turn');
+    await turned('footage:0', false);
     await shot('one left out');
+    await press('[data-line="footage:0"] .place-turn');
+    await turned('footage:0', true);
+    await press('[data-line="speech"] .place-turn');
+    await turned('speech', true);
+    await shot('the words allowed');
     await press('.place-act.first');
     await until('return /^Connected\\./.test(document.querySelector(".place-answered")?.textContent ?? "")');
     await shot('on');
     assert.ok(d.store.getProject('night-market'));
-    assert.equal((await follows()).includes(fourth), false, 'what was left out stays off');
+    assert.equal((await follows()).includes(fourth), true, 'its versions are part of the yes');
+    assert.deepEqual([d.store.settingsOf('night-market')['share.speech'], d.store.settingsOf('harbour-film')['share.speech']], [true, undefined], 'the words of this film, and of no other');
     // The film is there behind it.
     await until('return document.querySelector(".frame-title")?.textContent === "Night market"');
+    // With its pages along the foot of a phone, and no page read again for that.
+    await until('return document.querySelectorAll(".phone-dock-btn").length === 4');
+    // Said, it goes by itself, and the other question that waits stands there.
+    await asked('Winter light');
     const lane = async () => JSON.parse((await call(['lane_resume'], { cwd: fourth })).out).lane;
     const chat = await lane();
     // His chat by its program, as he knows it, and never by cut0's own number for it.
-    await until('return /^Claude Code/.test(document.querySelector(".place-chat .place-name")?.textContent ?? "")');
+    await key('Escape');
+    await press('.frame-view[data-view="settings"]');
+    await until('return [...document.querySelectorAll(".page .grp-strip")].some((e) => /^chats/i.test(e.innerText.trim()))');
+    await ev('[...document.querySelectorAll(".page .grp-strip")].find((e) => /^chats/i.test(e.innerText.trim())).click()');
+    await until('return /^Claude Code/.test(document.querySelector("[data-row^=\\"chat:\\"] .st-name")?.textContent ?? "")');
     assert.doesNotMatch(await ev('return document.body.innerText'), /chat.?\d/i);
     await shot('the film');
-    // Disconnected in its settings, it cannot reach cut0; connected again in its row by one press, it can, as the
-    // same chat and with nothing pasted.
-    await press('.place-chat .place-row');
-    await until('return !!document.querySelector(".place-inside > .place-more")');
-    await press('.place-inside > .place-more');
-    await until('return document.querySelector(".settings .st-detail")?.dataset.row?.startsWith("chat:") && /cannot stop this chat/.test(document.querySelector(".st-detail").textContent)');
+    // Disconnected there, it cannot reach cut0; connected again in its row by one press, it can, as the same chat and
+    // with nothing pasted.
+    await press('[data-row^="chat:"]');
+    await until('return document.querySelector(".page .st-detail")?.dataset.row?.startsWith("chat:") && /cannot stop this chat/.test(document.querySelector(".st-detail").textContent)');
     await key('Enter');
     await until('return [...document.querySelectorAll(".st-choice")].some((e) => /Disconnect/.test(e.textContent))');
     await ev('[...document.querySelectorAll(".st-choice")].find((e) => /Disconnect/.test(e.textContent)).click()');
-    await until('return document.querySelector(".st-d-value")?.textContent === "Not connected"');
+    await until('return document.querySelector(".st-row.chosen .st-value")?.textContent === "Not connected"');
     await shot('disconnected in settings');
-    await key('a');
+    // Its Reconnect there opens his chats, whatever else waits.
+    await key('Enter');
     await until('return /Not connected/.test(document.querySelector(".place-chat .place-doing")?.textContent ?? "")');
     assert.notEqual((await call(['lane_resume'], { cwd: fourth })).code, 0);
-    assert.equal(await ev('return [...document.querySelectorAll(".place-chat .place-act")].map((e) => e.textContent).includes("Connect")'), true);
+    // Its own row is the first; a chat he said Not now to stands after it with Connect.
+    assert.equal(await ev('return document.querySelector(".place-chat.deaf > .place-act").textContent'), 'Reconnect');
     await shot('disconnected');
     await press('.place-chat.deaf > .place-act');
     await until('return document.querySelector(".place-chat .place-doing").textContent === "Connected again. It hears you from its next step."');

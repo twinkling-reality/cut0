@@ -44,7 +44,8 @@ export const CLAUDE_REMOVE = 'claude mcp remove --scope local cut0';
 // yes the entry with the address and the key in it gives way to cut0's own program for the chat, which holds
 // no key and finds cut0 again by itself after it was stopped (mcp-stdio.mjs). With a no it stays.
 export const connectLine = (api, { lane, token, keyDir, again = false }) => `${again ? `${CLAUDE_REMOVE}; ` : ''}${claudeAdd(api, token)}${keyDir ? ` && ${addLine(lane, keyDir)} --tools` : ''}`;
-export const disconnectLine = (lane, keyDir) => `${CLAUDE_REMOVE}${keyDir ? `; ${removeLine(lane, keyDir)}` : ''}`;
+// A chat of another program holds nothing of Claude Code's: cut0 took its lines out as its key ended.
+export const disconnectLine = (lane, keyDir) => (foldersOf(keyDir, lane).some((f) => f.program) ? removeLine(lane, keyDir) : `${CLAUDE_REMOVE}${keyDir ? `; ${removeLine(lane, keyDir)}` : ''}`);
 const CHAT = /^chat-(\d+)$/;
 const HEARS = 'chat-hears'; // the source of its event
 

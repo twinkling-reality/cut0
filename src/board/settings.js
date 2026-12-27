@@ -1,38 +1,36 @@
-// Settings: the film's title and premise, what agents may read or change, how runs go, the folders of
+// What he can set, in Settings (settings-page.js): the film's title, what agents may read or change, how runs go, the folders of
 // footage and what of them is analysed, the folders cut0 follows for version files and the Claude Code
 // folders that are no chat's of the film, what he sets once for each of its chats, and how much of this Mac
-// heavy work may take. A full view in the
-// shared frame (frame.js), on the three boxes every view but the film uses
-// (style.html), as the Breakdown places them:
+// heavy work may take. In the boxes of the
+// pages (page.js):
 //
-//   left     the left list (groups.js): a heading for each group with the number of things in it; the
-//            open one's parts set in under it; a group of one part is its heading alone. A group and a
+//   left     a heading for each group; the open one's parts set in under it, each with the number of things
+//            in it; a group of one part is its heading alone. A group and a
 //            part with something wrong in it say so in a word where the number stands
 //   middle   the open part and nothing else, one line each, name left and value right; a part of more
 //            than eight shows seven and a line with the count of the rest, and moves along with the
-//            chosen row; Left and Right move the chosen row, in order
-//   right    the chosen setting: its name, its value, a sentence only where a read gives one, then
-//            what the reads give about it as label and value rows; while it is being changed its
-//            numbered choices, or the field, stand where the value stood; a Claude Code folder has
+//            chosen row; Left and Right move the chosen row, in order. While it is changed the field, or On
+//            and Off, stands where the value stood
+//   right    what the row does not say, and nothing where that is all: under its name a value its row has no
+//            room for, a sentence only where a read gives one, then what the reads give about it as label and
+//            value rows; while it is being changed more choices than On and Off; a Claude Code folder has
 //            up to three switches, so while it is changed each stands as a label and value row
 //            with its own numbered choice where the value is, and its sentence under that; the stills
 //            sent to Claude, and the still pictures agents get, have two numbers of the owner's among
 //            what is said of them, each with its own key while the setting is changed, which opens the
 //            field where that number stands
 //
-// Up and Down walk the parts as in every left list, and here the last follows the first, so that no
-// part is further from where Settings opens than it was when all of them stood in one column.
-//
 // Reads, all from this daemon only: /api/board/state (the film's title and settings, its clips, its
-// jobs), /api/board/explain (the premise), /api/board/film (Final Cut projects), /api/board/folders
+// jobs), /api/board/film (Final Cut projects), /api/board/folders
 // (the folders of footage, and how far one that is being read in is), /api/board/analyzers,
 // /api/board/coverage (the share of clips each layer covers), /api/board/stills-sent (the stills of
 // clips that went to Claude), /api/board/frames-sent (the still pictures agents got), /api/board/run-cost (what runs cost), /api/board/claude-code, /api/board/work-folders (the folders followed
 // for version files, the versions found in each and what is wrong with one), /api/board/lanes (each
 // chat's model and work), /api/board/chats (the chats connected to the film, chats.js), /api/board/told
 // (what each of them hears, chats.js), and /api/board/this-mac (the
-// four limits of heavy work, what cut0 works out for each on this Mac, and its range).
-// Acts: setting, this_mac (a limit of heavy work), project_title, project_premise, ingest (a folder of footage added to the film),
+// four limits of heavy work, what cut0 works out for each on this Mac, and its range), and
+// /api/board/faces/precision-sample (how many faces of strangers he looked at, face-check.js).
+// Acts: setting, this_mac (a limit of heavy work), project_title, ingest (a folder of footage added to the film),
 // connector (a folder's chats, and what the owner types in them) and work_folder (a folder's
 // version files), chat_hears and chat_wakes (a chat, chats.js) through the owner's begin and finish
 // (api.act), POST /api/owner/reanalyse for one layer, and POST /api/owner/try-again for what failed
@@ -42,26 +40,25 @@
 // chats while Chats is open (chats.js). Connecting a chat is not here: its row opens the one panel (one-place.js).
 import { h, fill, modelName as modelOf, wordsWhole } from './view.js';
 import { Refused } from './api.js';
-import { notSaving, sheet } from './live.js';
+import { notSaving } from './live.js';
 import { forgetSince, signedSince } from './sign-in.js';
-import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
-import { groupsList, groupsReveal, groupsStep } from './groups.js';
 import { fadeHead } from './fade.js';
 import { chatsPart, deafChat, followChats, READS as READS_CHAT, TYPED as TYPED_CHAT, VERSIONS as VERSIONS_CHAT } from './chats.js';
 import { chooseFolder, nameOfFolder, lookIn, leavingWords, saidOf, IN_FILM } from './choose-folder.js';
+import { identityGroup } from './identity-settings.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
-  'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'], 'run.route': ['anthropic', 'fireworks'],
+  'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
   'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
-  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
+  'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
-  'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.route': 'anthropic', 'run.versions_max': 4, 'run.cost_max_usd': 5,
+  'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
   'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'vision.faces': false, 'agent.film_parts': false,
-  'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
+  'look.here': false, 'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
 // The waits a planned run may be given here, in seconds (the daemon takes any from 0 to 3600): nine,
@@ -93,7 +90,6 @@ const MOVING = new Set(['waiting', 'finding', 'reading']);
 // The clients an agent may say it is, as their makers write them; any other as it says it.
 
 let S = null;
-export const settingsOpen = () => !!S;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -124,14 +120,12 @@ const dashed = (dir) => String(dir ?? '').replace(/[^a-zA-Z0-9]/g, '-');
 const lastPart = (dir) => String(dir ?? '').split('/').filter(Boolean).pop() ?? String(dir ?? '');
 // A setting's key in plain words: "run.max_cost" as "Run max cost".
 const wordsOf = (key) => { const s = String(key ?? '').replace(/[._-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
-// Who wrote something, from a read's `by`: the owner as You, an agent by its name, never its lane.
-const byOf = (b) => (!b ? null : b.kind === 'owner' || b.type === 'owner' ? 'You' : typeof b.name === 'string' && b.name.trim() ? b.name.trim() : 'An agent');
 
 // ---------- what each setting is called and how its values are said ----------
 
 const SWITCH = (v) => (v ? 'On' : 'Off');
 const SETTING = {
-  'share.speech': { label: 'Read what is said in the footage', value: SWITCH },
+  'share.speech': { label: 'Read what people say', value: SWITCH },
   'share.private': { label: 'Read private words, names and notes', value: SWITCH },
   'agent.film_parts': { label: 'Change the film\'s parts and versions', value: SWITCH },
   'vision.faces': { label: 'Find faces', value: SWITCH },
@@ -140,10 +134,10 @@ const SETTING = {
   'share.frames_call': { label: 'Most in one go', value: (v) => plural(v, 'picture') },
   'share.frames_day': { label: 'Most in a day', value: (v) => plural(v, 'picture') },
   'chat.pictures': { label: 'Play footage in chats', value: SWITCH },
+  'look.here': { label: 'Describe clips by itself', value: SWITCH },
   'vlm.cloud': { label: 'Let Claude describe clips from stills', value: SWITCH },
   'vlm.stills_max': { label: 'Stills a clip', value: (v) => `${v} at most` },
   'vlm.cap_usd': { label: 'Stops at', value: (v) => `$${v}` },
-  'run.route': { label: 'Own agent\'s provider', value: (v) => (v === 'fireworks' ? 'Fireworks, Nexus Auto' : 'Anthropic') },
   'run.provider': { label: 'Providers a run may use', value: (v) => (v === 'anthropic' ? 'Anthropic only' : 'Any provider') },
   'run.cost_max_usd': { label: 'Most a run may cost', value: (v) => `$${v}` },
   'run.versions_max': { label: 'Most versions a run makes', value: (v) => String(v) },
@@ -188,58 +182,42 @@ function plain(line, project) {
     s = s.replace(new RegExp(`\\b${esc}(?: "([a-z]+)")?`, 'g'), (_, v) => `"${names.get(name).label}"${v ? ` at ${names.get(name).value(v)}` : ''}`);
   }
   if (project) s = s.replace(new RegExp(`\\bfor ${project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), 'for this film');
-  s = s.replace(/"(anthropic|fireworks)"/g, (_, v) => (v === 'fireworks' ? 'Fireworks' : 'Anthropic'));
+  s = s.replace(/"anthropic"/g, 'Anthropic');
   // A capital first, but never on cut0's own name.
   return /^cut0\b/.test(s) ? s : s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// ---------- open and close ----------
-
-// Opens Settings over the board: `api` the board's daemon calls, `project` the film, `title` its
-// name for the top line, `closed` called once it is gone, `open` the key of the group it opens at, on
-// its first part (film, when there is no such group). A host element may be given first.
-export async function openSettings(hostOrDeps, maybeDeps) {
-  const host = hostOrDeps instanceof Element ? hostOrDeps : document.body;
-  const { api, project, title = null, closed = () => {}, open = null, connect = () => {} } = (hostOrDeps instanceof Element ? maybeDeps : hostOrDeps) ?? {};
-  if (S || !project || !api) return;
-  S = {
-    api, project, title, closed, connect, host,
+// `open` is the group it opens at, on its first part (film, when there is no such group), or 'chat:<lane>';
+// `newRule` writes a rule (techniques.js), from any row here; `onFaceCheck` opens the check of the strangers.
+export function settingsRoom(page, { api, project, title = null, open = null, connect = () => {}, onFaceCheck = () => {}, newRule = () => {} }) {
+  const me = S = {
+    page, api, project, title, connect, onFaceCheck, newRule,
     d: {}, failed: new Set(),
     open: 'film', start: open, at: {}, from: 0,
     editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
     groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null,
   };
-  const me = S;
-  await styled();
-  if (S !== me) return;
-  build();
-  addEventListener('keydown', onKey, true);
-  addEventListener('resize', draw);
-  draw();
-  S.unfollow = followChats(S, { read: () => me.api.read(READS.chats(me.project)), on: () => groupOf(me.open)?.key === 'chats', load, draw });
-  await load();
+  const rows = h('div', { class: 'st-rows pg-mid scroll-fade' });
+  const detail = h('div', { class: 'st-detail pg-one' });
+  me.el = h('div', { class: 'settings' }, rows, detail);
+  me.parts = { rows, detail };
+  const drawIt = () => { if (S === me) page.draw(); };
+  me.unfollow = followChats(me, { read: () => api.read(READS.chats(project)), on: () => page.front === me.room && groupOf(me.open)?.key === 'chats', load, draw: drawIt });
+  me.room = {
+    el: me.el, shows: true, sections, chosen: () => [S.open], first: firstOf,
+    take(key) { openPart(key); }, load, ready, draw, commands: () => commandsOf(S.cur), command, key: onKey, back, hand: () => inHandOf(S.cur),
+    // On a phone a row changed where it stands has no other place for what came of it.
+    said: () => (page.small && page.phase !== 'one' && !S.editing && S.said.get(S.cur?.key)?.line) || '',
+    typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field') : !!S.editing),
+    leave() { S.start = null; stopEditing(); },
+    end() { clearTimeout(me.timer); me.unfollow?.(); S = null; },
+  };
+  return me.room;
 }
-
-export function closeSettings() {
-  if (!S) return;
-  removeEventListener('keydown', onKey, true);
-  removeEventListener('resize', draw);
-  clearTimeout(S.timer);
-  S.unfollow?.();
-  stopEditing();
-  S.el?.remove();
-  document.getElementById('board')?.removeAttribute('aria-hidden');
-  const was = S;
-  S = null;
-  was.closed();
-}
-
-const styled = () => sheet('settings');
 
 // Every read at once; each draws when it comes. A read that fails says so in its own place.
 const READS = {
   state: (p) => `/api/board/state?${new URLSearchParams({ project: p, without: '.assets,.claims,.posts,.queue' })}`,
-  explain: (p) => `/api/board/explain?${new URLSearchParams({ project: p, without: 'arc' })}`,
   film: (p) => `/api/board/film?${new URLSearchParams({ project: p })}`,
   folders: (p) => `/api/board/folders?${new URLSearchParams({ project: p })}`,
   analyzers: (p) => `/api/board/analyzers?${new URLSearchParams({ project: p, without: 'multi_run_assets' })}`,
@@ -253,13 +231,21 @@ const READS = {
   chats: (p) => `/api/board/chats?${new URLSearchParams({ project: p })}`,
   told: (p) => `/api/board/told?${new URLSearchParams({ project: p })}`,
   mac: () => '/api/board/this-mac',
+  space: () => '/api/board/space',
+  strangers: (p) => `/api/board/faces/precision-sample?${new URLSearchParams({ project: p, limit: '1' })}`,
   claude: () => '/api/board/claude',
+};
+const IDENTITY_READS = {
+  levels: (p) => `/api/board/levels?${new URLSearchParams({ project: p })}`,
+  identities: () => '/api/board/identities',
 };
 async function load(only = Object.keys(READS)) {
   const me = S;
   await Promise.all(only.map(async (k) => {
+    const fn = READS[k] ?? IDENTITY_READS[k];
+    if (!fn) return;
     try {
-      const v = await me.api.read(READS[k](me.project));
+      const v = await me.api.read(fn(me.project));
       if (S !== me) return;
       me.d[k] = v;
       me.failed.delete(k);
@@ -267,6 +253,7 @@ async function load(only = Object.keys(READS)) {
       if (S !== me) return;
       me.failed.add(k);
     }
+    if (k === 'state' && me.d.state?.identity_ready === true && !me.d.levels && !me.failed.has('levels')) load(Object.keys(IDENTITY_READS));
     if (k === 'folders') follow();
     drawSoon();
   }));
@@ -290,8 +277,7 @@ function follow() {
 
 const folderKey = (x) => `folder:${x.id ?? x.path}`;
 
-let soon = 0;
-function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
+const drawSoon = () => S?.page.drawSoon();
 
 // ---------- the groups, their parts and their rows ----------
 
@@ -366,7 +352,22 @@ function macRows() {
       facts: [...MAC_SAYS[key], ['Default', value(l.usual)], ['This Mac', `${plural(m.mac.cores, 'core')}, ${m.mac.memory_gb} GB`]],
       change: { kind: 'number', text: String(l.value), hint: String(l.usual), max: 6, op, again: ['mac', 'folders'], refused: (why) => `Not changed. ${why.replace(/, or null .*$/, ', or empty for the default.')}` },
     };
-  }), ...claudeRow(), browserRow()];
+  }), spaceRow(), lookHereRow(), ...claudeRow(), browserRow()];
+}
+// What cut0 takes on this Mac, by kind, and the playback copies he can have put away now (space.mjs).
+const sizeWords = (n) => (n >= 1e10 ? `${Math.round(n / 1e9)} GB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+const TAKES = [['copies', 'Playback copies'], ['backups', 'Backups'], ['models', 'Models'], ['record', 'Record of your films'], ['old_records', 'Older records'], ['rest', 'Everything else']];
+function spaceRow() {
+  const s = S.d.space;
+  const row = { key: 'space', name: 'Space cut0 uses' };
+  if (!s?.bytes) return { ...row, value: unread('space') ?? '' };
+  const free = s.can_free.bytes >= 1e6 ? sizeWords(s.can_free.bytes) : null;
+  return {
+    ...row, value: sizeWords(s.total),
+    facts: [...TAKES.filter(([k]) => s.bytes[k] >= 1e6).sort(([a], [b]) => (a === 'rest') - (b === 'rest') || s.bytes[b] - s.bytes[a]).map(([k, name]) => [name, sizeWords(s.bytes[k])]), ['Free on this Mac', sizeWords(s.free)]],
+    sentence: 'Playback copies you have not played for 30 days go by themselves. Opening a clip makes its copy again.',
+    ...(free ? { change: { kind: 'do', label: `Free ${free}`, run: (r) => send(r, { op: 'free_space' }, ['space']) } } : {}),
+  };
 }
 // Claude, connected with one press for every chat and every folder (claude-code/every-folder.mjs).
 function claudeRow() {
@@ -392,7 +393,7 @@ function savingRow() {
 async function copyOf(r) {
   const me = S;
   const line = await navigator.clipboard.writeText(r.copy).then(() => 'Copied.', () => 'Not copied. Select the line and press Command C.');
-  if (S === me) { me.said.set(r.key, { line }); draw(); }
+  if (S === me) { me.said.set(r.key, { line }); me.page.draw(); }
 }
 // This browser, which stays signed in for as long as it is used.
 const browserRow = () => ({
@@ -401,7 +402,7 @@ const browserRow = () => ({
     const me = S;
     me.busy = r.key;
     draw();
-    try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return draw(); }
+    try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return me.page.draw(); }
     forgetSince();
     location.assign('/');
   } },
@@ -420,6 +421,14 @@ function costRow() {
   return settingRow('run.cost_max_usd', facts);
 }
 
+// The model on this Mac: where, when, and what comes before it.
+const lookHereRow = () => settingRow('look.here', [
+  ['Which', 'Those of this film nobody looked at'],
+  ['Where', 'On this Mac alone, nothing leaves it'],
+  ['When', 'While nothing else is to be done and the Mac has room'],
+  ['What it writes', 'What happens in a clip, so that search finds it'],
+  ['Comes first', 'What an agent saw, and over that your own words'],
+]);
 // What sending stills to Claude sends, to whom and what it never sends (vlm.mjs and stills-sent.mjs,
 // where each of these is held to), the owner's two limits, which are the most there is whoever asks,
 // then what went: while it is on, and after that for as long as any did. A cost that is not known
@@ -542,20 +551,13 @@ function groupsOf() {
   const counts = Object.fromEntries(Object.entries(p?.assets ?? {}).map(([k, n]) => [k, n - (only[k] ?? 0)]));
   const jobs = st?.jobs?.by_kind ?? {};
 
-  // Film: its title, its premise, its Final Cut projects, its clips.
+  // The film itself: its title, its Final Cut projects, its clips. What it is about is written on the Film page.
   const title = p?.title ?? S.title ?? '';
   const film = [{
     key: 'title', name: 'Title', value: st ? title || 'None yet' : '', absent: !title, valueGives: true,
     facts: [p?.time ? ['Created', dayOf(p.time)] : null, p?.last_worked ? ['Last worked', dayOf(p.last_worked)] : null],
     change: { kind: 'text', text: title, max: 200, op: (t) => ({ op: 'project_title', project: S.project, title: t }), again: ['state'] },
   }];
-  const prem = S.d.explain?.film?.premise ?? null;
-  const premise = typeof prem?.text === 'string' && prem.text.trim() ? prem.text.trim() : null;
-  film.push({
-    key: 'premise', name: 'Premise', value: premise ?? (S.d.explain ? 'None yet' : unread('explain') ?? ''), absent: !premise, valueGives: true,
-    facts: premise ? [['By', byOf(prem.by)], ['Changed', dayOf(prem.at)]] : [],
-    change: { kind: 'text', text: premise ?? '', max: 400, op: (t) => ({ op: 'project_premise', project: S.project, premise: t || null }), again: ['explain'] },
-  });
   const f = S.d.film;
   const found = f?.projects?.length ?? 0;
   const chosen = f?.chosen?.length ?? 0;
@@ -618,12 +620,19 @@ function groupsOf() {
     });
   }
 
+  // Under Faces: how right cut0 is about those it took for strangers, from the few he looked at (face-check.js).
+  const seen = S.d.strangers?.enabled && (S.d.strangers.total_candidates || S.d.strangers.measured_precision) ? S.d.strangers.measured_precision ?? {} : null;
+  if (seen) layers.splice(layers.findIndex((x) => x.layer === 'faces') + 1 || layers.length, 0, {
+    key: 'strangers', name: 'Strangers', value: seen.reviewed ? `${Math.round((seen.precision ?? 0) * 100)} percent right of ${seen.reviewed}` : 'Not checked yet', absent: !seen.reviewed,
+    sentence: 'Shows up to 20 faces cut0 took for strangers. You say which are.', change: { kind: 'do', label: 'Check', run: () => S.onFaceCheck() },
+  });
+
   const agents = [['Who', 'This film\'s agents, and those with no film']];
   // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
   // one that sends none stands between them. Last what they are told, so no other row takes more presses.
   const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
     { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow(), settingRow('presence.say')];
-  const runs = [...['run.route', 'run.provider'].map((n) => settingRow(n)), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
+  const runs = [settingRow('run.provider'), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
 
   // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;
@@ -719,17 +728,24 @@ function groupsOf() {
   });
   const alone = (key, title, rows) => ({ key, title, parts: [{ key, rows }] });
   return [
-    alone('film', 'Film', film),
+    alone('film', 'General', film),
     alone('permissions', 'Permissions', permissions),
     alone('runs', 'Runs', runs),
-    { key: 'footage', title: 'Footage', parts: [
-      { key: 'folders', name: 'Folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
-      { key: 'analysed', name: 'Analysed', uncounted: true, read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') },
+    { key: 'footage', title: 'Folders', parts: [
+      { key: 'folders', name: 'Footage folders', read: 'folders', rows: folders, word: wordOf(folders), last: S.d.folders ? addFootage : null, none: noneOf('folders', '') },
       { key: 'versions', name: 'Folders followed for versions', read: 'wf', rows: wfRows, word: wordOf(wfRows), last: wf ? addFolder : null, none: noneOf('wf', '') },
       { key: 'claude-code', name: 'Claude Code folders', read: 'cc', rows: ccRows, word: wordOf(ccRows), none: noneOf('cc', cc?.found === false ? 'No Claude Code folders on this Mac' : 'No Claude Code folders yet') },
     ] },
+    { key: 'analysed', title: 'Analysed', parts: [{ key: 'analysed', read: 'analyzers', rows: layers, word: wordOf(layers), none: noneOf('analyzers', 'Nothing analysed yet') }] },
     { key: 'chats', title: 'Chats', parts: [{ key: 'chats', read: 'chats', ...chats }] },
     { key: 'this-mac', title: 'This Mac', parts: [{ key: 'this-mac', read: 'mac', rows: macRows() }] },
+    ...(S.d.state?.identity_ready === true && (
+      S.start === 'identity'
+      || (S.d.identities?.identities?.length ?? 0) > 0
+      || !!S.d.levels?.identity
+      || (S.d.levels?.open_setups?.length ?? 0) > 0
+      || (S.d.levels?.references?.work?.length ?? 0) > 0
+    ) ? [identityGroup(S, { plural })] : []),
     ...(others.length ? [alone('other', 'Other', others)] : []),
   ];
 }
@@ -741,6 +757,8 @@ const groupOf = (key) => S.groups.find((g) => g.parts.some((x) => x.key === key)
 // nothing, so that the first one does what the chosen row says; it is dropped once the owner moves.
 const STARTS = {
   footage: { reads: ['state', 'folders'], row: () => (S.d.folders?.folders?.length === 0 && !Object.values(projectOf()?.assets ?? {}).some(Boolean) ? 'folder-add' : null) },
+  // Back from the check of the strangers, on its row.
+  analysed: { reads: ['analyzers', 'strangers'], row: () => 'strangers' },
   // On his newest chat, once they are in.
   chats: { reads: ['state', 'chats'], row: (groups) => groups.find((g) => g.key === 'chats')?.parts[0].rows[0]?.key ?? 'chat-add' },
 };
@@ -757,39 +775,14 @@ function startAt(groups) {
 
 // ---------- the page ----------
 
-function build() {
-  const el = h('section', { class: 'settings', 'aria-label': 'Settings' },
-    h('header', { class: 'st-top' }), h('div', { class: 'st-groups scroll-fade' }), h('div', { class: 'st-rows scroll-fade' }), h('div', { class: 'st-detail' }), h('div', { class: 'st-commands' }));
-  S.host.append(el);
-  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
-  S.el = el;
-  S.parts = { top: el.querySelector('.st-top'), groups: el.querySelector('.st-groups'), rows: el.querySelector('.st-rows'), detail: el.querySelector('.st-detail'), commands: el.querySelector('.st-commands') };
-}
-
-// Where everything sits at a window W by H: the frame's margins, top line and command row, and the
-// three boxes as the Breakdown has them (breakdown.js layoutOf): the groups as wide as the Library's,
-// the rows up to 20 short of the middle with 14 kept clear for the position bar, the chosen one
-// from 20 past the middle to the right margin.
-function layoutOf(W, H) {
-  const fr = frameOf(W, H);
-  const mid = Math.round(W / 2);
-  const groupsW = Math.round(clamp(0.12 * W, 176, 200));
-  const rx = fr.left + groupsW + 28;
-  const dx = mid + 20;
-  return { fr, top: fr.top, end: fr.barTop - 24, groups: { x: fr.left, w: groupsW }, rows: { x: rx, w: mid - 20 - rx - 14 }, detail: { x: dx, w: fr.right - dx } };
-}
-
-function draw() {
-  if (!S?.el) return;
-  const lay = layoutOf(innerWidth, innerHeight);
-  S.lay = lay;
-  const P = S.parts;
-  // The film's name as on the film; SETTINGS is said once, in the row of views.
-  frameLine(P.top, lay.fr, [filmTitle(projectOf()?.title ?? S.title)], viewsRow('settings'));
+// What is chosen, before the page is drawn: the open part and, in it, the row in hand.
+function ready() {
+  S.page.title = projectOf()?.title ?? S.title;
   S.groups = groupsOf();
-  startAt(S.groups);
+  if (S.start !== null) { startAt(S.groups); S.page.open = groupOf(S.open)?.key ?? S.page.open; }
   const parts = S.groups.flatMap((g) => g.parts);
   const part = parts.find((x) => x.key === S.open) ?? parts[0];
+  if (part.key !== S.open) S.page.open = groupOf(part.key).key;
   S.open = part.key;
   if (part.key !== S.part) S.from = 0;
   S.part = part.key;
@@ -803,10 +796,11 @@ function draw() {
   S.at[part.key] = cur ? { key: cur.key, i: rows.indexOf(cur) } : null;
   S.cur = cur;
   if (S.editing && S.editing.key !== cur?.key) stopEditing();
-  drawGroups(lay);
-  drawRows(lay, part, cur);
-  drawDetail(lay, cur);
-  frameBar(P.commands, lay.fr, commandsOf(cur), command, inHandOf(cur));
+}
+function draw(lay) {
+  S.lay = lay;
+  drawRows(lay, S.groups.flatMap((g) => g.parts).find((x) => x.key === S.open), S.cur);
+  drawDetail(lay, S.cur);
 }
 
 // The groups as the left list takes them (groups.js): each a heading, its parts set in under it, each with
@@ -816,32 +810,38 @@ function draw() {
 // What is wrong is said by the part, in its own word; its heading says only that there is a fault.
 // A part with no rows and nothing to add is pale, and the keys pass over it.
 const countOf = (x) => (x.read && !S.d[x.read] ? null : x.rows.length);
-function groupsData() {
-  const sections = S.groups.map((g) => {
+function sections() {
+  // In front they are as this drawing took them (ready), so that the row in hand is one of theirs.
+  if (S.page.front !== S.room || !S.groups.length) S.groups = groupsOf();
+  return S.groups.map((g) => {
     const counts = g.parts.map(countOf);
     const strip = { key: g.key, heading: g.title, fault: g.parts.some((x) => x.word) ? 'Fault' : null };
-    if (g.parts.length === 1) return { ...strip, alone: true };
-    return { ...strip, rows: g.parts.map((x, i) => ({ key: x.key, text: x.name, count: x.uncounted ? null : counts[i], fault: x.word, pale: counts[i] === 0 && !x.last, skip: counts[i] === 0 && !x.last })) };
+    const nothing = g.parts.map((x, i) => counts[i] === 0 && !x.last);
+    if (g.parts.length === 1) return { ...strip, alone: true, skip: nothing[0] };
+    return { ...strip, rows: g.parts.map((x, i) => ({ key: x.key, text: x.name, count: counts[i], fault: x.word, pale: nothing[i], skip: nothing[i] })) };
   });
-  return { sections, open: groupOf(S.open)?.key ?? null, chosen: S.open };
-}
-function drawGroups(lay) {
-  const box = S.parts.groups;
-  fill(box, [groupsList(groupsData(), (next) => openPart(next.row ?? firstOf(next.open)), { label: 'Groups' })]);
-  Object.assign(box.style, { left: `${lay.groups.x}px`, top: `${lay.top}px`, width: `${lay.groups.w}px`, maxHeight: `${lay.end - lay.top}px` });
-  groupsReveal(box);
-  fadeHead(box);
 }
 
 // Narrower than this "This browser" and the whole of its value have no room side by side (219 and the 8 between).
 const SHORT_PX = 240;
+// Whether a change stands in the row itself, where its value stood: what is typed, and On and Off. On a phone
+// a row pressed may stand alone, and everything of it with it.
+const brief = (c) => ['text', 'number'].includes(c?.kind) || (c?.kind === 'choice' && c.options === ON_OFF);
+const turns = (r) => r.change?.options === ON_OFF && typeof r.change.now === 'boolean';
+const inRow = (r) => !!r && S.editing?.key === r.key && ['text', 'number', 'choice'].includes(S.editing.kind) && !S.editing.number && brief(r.change) && !(S.page.small && S.page.phase === 'one');
+const factsOf = (r) => (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
+// What there is to say of a row beside its value.
+const saysMore = (r) => factsOf(r).length > 0 || !![r.sentence ?? []].flat().length || !!r.copy;
 // The open part's rows. One of more than WHOLE shows WINDOW of them, the ones round the chosen row,
 // with the count of those before and after as pale lines; the row that adds one stands after them, and
 // choosing it moves nothing.
 function drawRows(lay, part, cur) {
   const box = S.parts.rows;
-  const rowEl = (r) => h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`, type: 'button', 'data-row': r.key, onclick: () => press(r) },
-    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: lay.rows.w < SHORT_PX ? r.short || r.value : r.value }));
+  const changing = (r) => h('div', { class: `st-row chosen chosen-band${r === part.last ? ' adds' : ''}`, 'data-row': r.key }, h('span', { class: 'st-name', text: r.name }), S.editing.kind === 'choice' ? choicesEl(r) : S.field);
+  const rowEl = (r) => (inRow(r) ? changing(r) : h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`, type: 'button', 'data-row': r.key, onclick: () => press(r) },
+    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${turns(r) && ['On', 'Off'].includes(r.value) ? ' told' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }),
+    // On or off is changed by a press on its switch; a press beside it only chooses the row.
+    turns(r) ? h('span', { class: `switch-sign${r.change.now ? ' on' : ''}`, 'data-turn': r.key, onclick: (ev) => { ev.stopPropagation(); flip(r); } }) : null));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
   const n = part.rows.length;
   const c = part.rows.indexOf(cur);
@@ -857,8 +857,8 @@ function drawRows(lay, part, cur) {
     part.last ? rowEl(part.last) : null,
   ], part.key);
   // A row reaches 8 past its words on each side for its band; the words keep their place.
-  box.style.setProperty('--w', `${lay.rows.w + 16}px`);
-  Object.assign(box.style, { left: `${lay.rows.x - 8}px`, top: `${lay.top}px`, width: `${lay.rows.w + 30}px`, maxHeight: `${lay.end - lay.top}px` });
+  box.style.setProperty('--w', `${lay.grid.w + 16}px`);
+  Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y}px`, width: `${lay.wide}px`, maxHeight: `${lay.grid.h}px` });
   fadeHead(box);
 }
 
@@ -872,6 +872,7 @@ const picksOf = (c) => [
 // A choice as it is drawn: its number on a key cap and its word, the one it is on in ink.
 const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : ''}`, type: 'button', 'data-pick': String(n), onclick: () => pick(n) },
   h('span', { class: 'frame-key', text: String(n) }), h('span', { class: 'frame-label', text: word }));
+const choicesEl = (r) => h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now)));
 
 // A fact that is one of the row's switches or numbers, while a row with one choice is changed: with its
 // keys and what it does under them, or the field in a number's place; null for any other.
@@ -885,23 +886,23 @@ function ownAt(r, e, label) {
 
 // What the chosen row and its commands are about: the row, and what of it he is changing.
 const inHandOf = (r) => `${r?.key} ${S.editing?.kind} ${S.editing?.number?.name}`;
-// The chosen setting: its name, its value (or, while it is changed, its choices or the field), what
-// was said about the last change, a sentence only when a read gives one, then its facts.
+// What the chosen row does not say itself, under its name: a value cut there, or alone on a phone; its choices
+// while it is changed; what was said about the last change; a sentence only when a read gives one; its facts.
 function drawDetail(lay, r) {
   const box = S.parts.detail;
   const kids = [];
   const e = r && S.editing?.key === r.key ? S.editing : null;
   if (r) {
-    kids.push(h('p', { class: 'st-d-name', text: r.name }));
-    if (e?.kind === 'choice') {
-      kids.push(h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now))));
-    } else if (e?.kind === 'folder') {
+    const alone = S.page.small && S.page.phase === 'one';
+    const cut = (what) => { const x = S.parts.rows.querySelector(`.st-row.chosen .st-${what}`); return alone || (!!x && (x.scrollWidth > x.clientWidth + 1 || x.textContent !== r[what])); };
+    if (e?.kind === 'choice' && !inRow(r)) kids.push(choicesEl(r));
+    else if (e?.kind === 'folder') {
       kids.push(h('p', { class: 'st-d-value', text: e.name }));
       if (e.line) kids.push(h('p', { class: `st-d-said${e.fault ? ' refused' : ''}`, text: e.line }));
     } else if (e?.kind === 'out') {
       kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }));
-    } else if (e && e.kind !== 'switches' && !e.number) kids.push(S.field);
-    else if ((!e || e.number) && r.value) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+    } else if (S.field && !e?.number && !inRow(r)) kids.push(S.field);
+    else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     for (const text of [r.sentence ?? []].flat()) kids.push(h('p', { class: 'st-d-sentence', text }));
@@ -916,12 +917,15 @@ function drawDetail(lay, r) {
         sw.op ? h('div', { class: 'st-choices' }, ...ON_OFF.map(([v, word]) => choiceEl(++n, word, v === sw.now))) : null,
         sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
     ]);
-    const facts = (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
+    const facts = factsOf(r);
     if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
+    // What can be done with it, as a button, beside its words in the command row.
+    if (['do', 'act'].includes(r.change?.kind) && !e) kids.push(h('button', { type: 'button', class: 'only-action st-do', text: r.change.label, disabled: S.busy === r.key, onclick: () => change() }));
+    if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
   fill(box, kids, inHandOf(r));
   box.dataset.row = r?.key ?? '';
-  Object.assign(box.style, { left: `${lay.detail.x}px`, top: `${lay.top}px`, width: `${lay.detail.w}px`, maxHeight: `${lay.end - lay.top}px` });
+  Object.assign(box.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px`, maxHeight: `${lay.bottom - lay.top}px` });
   if (e && S.field && document.activeElement !== S.field) S.field.focus();
 }
 
@@ -930,6 +934,8 @@ function drawDetail(lay, r) {
 function commandsOf(r) {
   const e = S.editing;
   if (e?.kind === 'choice' || e?.kind === 'switches') {
+    // On a phone the choices are pressed themselves, and the arrow at the head goes back.
+    if (S.page.small && e.kind === 'choice') return [];
     const n = picksOf(r.change).length;
     return [{ id: 'pick', keys: n <= 4 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [`1 to ${n}`], label: 'Pick' }, { id: 'cancel', keys: ['Esc'], label: 'Back' }];
   }
@@ -948,43 +954,44 @@ function commandsOf(r) {
   return cmds;
 }
 function command(id) {
-  if (id === 'cancel') { stopEditing(); draw(); return; }
+  if (id === 'cancel') return S.page.back();
   if (id === 'save') return save();
   if (id === 'change') return change();
   if (id === 'add') return add();
   if (id === 'out') return askOut();
   if (id === 'analyse') return analyse();
-  if (id === 'groups') return stepPart(1, true);
   if (id === 'rows') return stepRow(1);
 }
 
+// Out of what he is changing, unless it is on its way.
+function back() {
+  if (!S.editing) return false;
+  if (!S.editing.busy) {
+    // On a phone the choices were there from the first press on their row: back is back to the rows.
+    if (S.page.small && S.editing.kind === 'choice' && !S.editing.number) S.page.phase = 'middle';
+    stopEditing();
+    leaveAlone();
+  }
+  return true;
+}
 function onKey(ev) {
-  if (!S) return;
-  // While Settings is open every key is its own; nothing reaches the main screen.
-  ev.stopPropagation();
-  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
   // A Return held down does nothing more, so one held from what opened Settings starts nothing here.
-  if (k === 'Enter' && ev.repeat) { ev.preventDefault(); return; }
+  if (k === 'Enter' && ev.repeat) return true;
   if (ev.target instanceof HTMLInputElement && ev.target.classList.contains('st-field')) {
-    if (k === 'Enter') { ev.preventDefault(); save(); } else if (k === 'Escape') { ev.preventDefault(); stopEditing(); draw(); }
-    return;
+    if (k === 'Enter') { ev.preventDefault(); save(); } else if (k === 'Escape') { ev.preventDefault(); S.page.back(); }
+    return true;
   }
-  const done = () => ev.preventDefault();
   // While a choice is open only its numbers and Esc do anything; while a line is, Return copies it.
   if (S.editing) {
-    if (/^[1-9]$/.test(k)) { done(); pick(Number(k)); } else if (k === 'Escape') { done(); if (!S.editing.busy) { stopEditing(); draw(); } } else if (k === 'Enter') { done(); save(); }
-    return;
+    if (/^[1-9]$/.test(k)) pick(Number(k)); else if (k === 'Enter') save(); else return k !== 'Escape';
+    return true;
   }
-  if (k === 'Escape') { done(); return closeSettings(); }
-  if (k === 'r' || k === 'R') { done(); return analyse(); }
-  if (k === 'a' || k === 'A') { done(); if (!ev.repeat) add(); return; }
-  if (k === 'z' || k === 'Z') { done(); if (!ev.repeat) askOut(); return; }
-  if (k === 'ArrowUp') { done(); return stepPart(-1, !ev.repeat); }
-  if (k === 'ArrowDown') { done(); return stepPart(1, !ev.repeat); }
-  if (k === 'ArrowLeft') { done(); return stepRow(-1); }
-  if (k === 'ArrowRight') { done(); return stepRow(1); }
-  if (k === 'Enter') { done(); return change(); }
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { stepRow(k === 'ArrowLeft' ? -1 : 1); return true; }
+  const does = { r: analyse, a: add, z: askOut, n: S.newRule, Enter: () => change() }[k.length === 1 ? k.toLowerCase() : k];
+  if (!does) return false;
+  if (!ev.repeat || does === analyse) does();
+  return true;
 }
 
 // ---------- choosing ----------
@@ -994,22 +1001,31 @@ function openPart(key) {
   S.open = key;
   S.start = null;
   stopEditing();
-  draw();
 }
 // Where a group pressed by its heading opens: at its part with something wrong in it, else its first.
 const firstOf = (key) => { const { parts } = S.groups.find((g) => g.key === key); return (parts.find((x) => x.word) ?? parts[0]).key; };
-// Up and Down go from part to part and, past the last or the first, round to the other end; a key held
-// down stops there.
-function stepPart(d, round) {
-  const data = groupsData();
-  const to = groupsStep(data, d) ?? (round ? groupsStep({ ...data, chosen: null }, d) : null);
-  if (to) openPart(to.row);
-}
 // A press on a row chooses it. One that only opens a field has nothing to show before that, so it
-// opens at once; nothing is sent until Return.
+// opens at once; nothing is sent until Return. On a phone one with no more to say is changed where it stands, and
+// one with choices has them there at once, over what it says.
 function press(r) {
+  const here = S.page.small && !saysMore(r) && (!r.change || brief(r.change));
+  if (here) S.page.keys = 'middle'; else S.page.chose();
   choose(r.key);
-  if (r.change?.hint && S.cur?.key === r.key) change();
+  S.page.draw();
+  // One that only opens another place (`opens`) does so by the same press.
+  if ((r.change?.hint || r.change?.opens || (S.page.small && (!saysMore(r) || r.change?.kind === 'choice') && !['act', 'do'].includes(r.change?.kind))) && S.cur?.key === r.key) change();
+}
+function flip(r) {
+  if (S.busy) return;
+  choose(r.key);
+  stopEditing();
+  S.said.delete(r.key);
+  S.page.draw();
+  send(r, r.change.op(!r.change.now), r.change.again);
+}
+// On a phone a row with no more to say than its choices stood alone for them only.
+function leaveAlone() {
+  if (S.page.small && S.cur && !saysMore(S.cur) && S.cur.value) S.page.phase = 'middle';
 }
 // A, from any row of a part that can be added to: its row that adds one, chosen and started.
 function add() {
@@ -1023,7 +1039,7 @@ function choose(key) {
   S.at[S.open] = { key, i };
   S.start = null;
   stopEditing();
-  draw();
+  S.page.draw();
 }
 function stepRow(d) {
   const to = S.rows[S.rows.indexOf(S.cur) + d];
@@ -1037,7 +1053,7 @@ function stopEditing() {
   S.field = null;
 }
 
-// Return on the chosen setting: its choices, numbered, or the field with its value, on the right.
+// Return on the chosen setting: its choices, numbered, or the field with its value.
 // Nothing is sent yet.
 function change(typed = false) {
   const r = S.cur;
@@ -1052,7 +1068,7 @@ function change(typed = false) {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
     return openField(S.typed.get(r.key) ?? c.text ?? '', { number: c.kind === 'number', hint: c.hint, max: c.max, label: r.name });
   }
-  draw();
+  S.page.draw();
   // A folder's switches are read again as they open: the daemon learns a folder's path a while
   // after its chats are first read and says so nowhere else, so the third switch may be there now.
   if (c.kind === 'switches') load(['cc']);
@@ -1070,7 +1086,7 @@ async function chooseOne(r, c) {
     if (S !== me) return;
     if (here()) me.editing = { ...e, line, fault: true, busy: false };
     else me.said.set(r.key, { line: `${e.name}: ${line}`, refused: true });
-    draw();
+    S.page.draw();
   };
   try {
     const a = await chooseFolder(me.api, c.folder);
@@ -1078,27 +1094,27 @@ async function chooseOne(r, c) {
     if (a.none) return change(true);
     e = S.editing = { key: r.key, kind: 'folder', folder: a.folder, name: nameOfFolder(a.folder), busy: true };
     S.said.delete(r.key);
-    draw();
+    S.page.draw();
     if (c.folder === 'versions' && me.d.wf?.folders?.some((f) => f.on && f.folder === a.folder)) return not(IN_FILM);
     if (c.folder === 'footage') {
       const look = await lookIn(me.api, a.folder, me.project);
       if (S !== me) return;
       Object.assign(e, look, { busy: look.ready });
-      draw();
+      S.page.draw();
       if (!look.ready) return;
     }
     const done = await me.api.act([c.op(a.folder)]);
     if (done?.ingest?.refused) return not(saidOf(done.ingest.refused));
     if (S !== me) return;
     if (S.editing === e) stopEditing();
-    draw();
+    S.page.draw();
     await load(c.again);
   } catch (x) {
     if (S !== me) return;
     const why = x instanceof Refused ? saidOf(plain(x.line, me.project)) : 'cut0 could not be reached. Nothing was added.';
     if (e) return not(why);
     me.said.set(r.key, { line: why, refused: true });
-    draw();
+    S.page.draw();
   }
 }
 
@@ -1116,12 +1132,12 @@ async function askOut() {
     if (S !== me) return;
     S.said.set(r.key, { line: x instanceof Refused ? saidOf(plain(x.line, me.project)) : 'cut0 could not be reached. Nothing was changed.', refused: true });
   }
-  draw();
+  S.page.draw();
 }
 
 function openField(text, { number, hint = null, max = 200, label }) {
   S.field = h('input', { class: `st-field${number ? ' number' : ''}`, type: 'text', value: text, placeholder: hint, maxlength: String(max), spellcheck: 'false', autocomplete: 'off', 'aria-label': label, inputmode: number ? 'numeric' : null });
-  draw();
+  S.page.draw();
   S.field.setSelectionRange(S.field.value.length, S.field.value.length);
 }
 
@@ -1137,7 +1153,8 @@ function pick(n) {
     return openField(S.typed.get(`${r.key} ${o.number.name}`) ?? o.number.text, { number: true, max: o.number.max, label: o.number.name });
   }
   stopEditing();
-  if (o.v === o.now) { draw(); return; }
+  leaveAlone();
+  if (o.v === o.now) { S.page.draw(); return; }
   return send(r, o.op(o.v), o.again);
 }
 
@@ -1157,8 +1174,8 @@ function save() {
   stopEditing();
   const key = e.number ? `${r.key} ${e.number}` : r.key;
   S.typed.delete(key);
-  if (text === String(c.text ?? '').trim()) { draw(); return; }
-  return send(r, c.op(text), c.again, { key, text, hint: !!c.hint });
+  if (text === String(c.text ?? '').trim()) { S.page.draw(); return; }
+  return send(r, c.run ? null : c.op(text), c.again, { key, text, hint: !!c.hint, run: c.run });
 }
 
 // One owner op through begin and finish, as the Library sends asset_label, or an act with a route of
@@ -1169,9 +1186,9 @@ async function send(r, op, again, typed = null) {
   const me = S;
   me.busy = r.key;
   me.said.delete(r.key);
-  draw();
+  S.page.draw();
   try {
-    const a = await (op ? me.api.act([op]) : me.api.post(...r.change.post));
+    const a = await (typed?.run ? typed.run(typed.text, me.api) : op ? me.api.act([op]) : me.api.post(...r.change.post));
     // A folder of footage that was taken and then could not be started: the daemon says why here.
     if (a?.ingest?.refused) throw Object.assign(new Error(), { line: a.ingest.refused });
     if (S === me && op?.op !== 'take_out') r.change?.took?.(a, r);
@@ -1181,12 +1198,12 @@ async function send(r, op, again, typed = null) {
     const why = plain(e?.line ?? e?.message ?? '', me.project);
     me.said.set(r.key, { line: r.change?.refused?.(why, r) ?? `Not changed. ${why}`.trim(), refused: true });
     if (typed?.text && (typed.hint || e?.gone || !(e?.status < 500))) me.typed.set(typed.key, typed.text);
-    draw();
+    S.page.draw();
     return;
   }
   if (S !== me) return;
   me.busy = null;
-  if (me.editing) draw();
+  if (me.editing) S.page.draw();
   await load(again);
 }
 
@@ -1195,10 +1212,10 @@ async function analyse() {
   const r = S.cur;
   if (!r?.layer || S.busy) return;
   const me = S;
-  if (r.blocked) { me.said.set(r.key, { line: r.blocked, refused: true }); draw(); return; }
+  if (r.blocked) { me.said.set(r.key, { line: r.blocked, refused: true }); S.page.draw(); return; }
   me.busy = r.key;
   me.said.delete(r.key);
-  draw();
+  S.page.draw();
   try {
     const a = await me.api.post('/api/owner/reanalyse', { project: me.project, layer: r.layer });
     if (S !== me) return;

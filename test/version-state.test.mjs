@@ -263,7 +263,7 @@ test('live version_state updates, owner authority lock, class P withholding, sce
     const tokScoped = scoped.json.token;
     const scBr = (await tool(d, tokScoped, 'propose', {
       project: 'film',
-      branches: [{ scene: scThree, label: 'Scoped draft', rationale: 'for Part Three', state: 'building', built_s: 10, ranges: [{ asset: clip, in: 0, out: 1 }] }],
+      branches: [{ scene: scThree, label: 'Scoped draft', rationale: 'It waits for the clip of the boat', state: 'building', built_s: 10, ranges: [{ asset: clip, in: 0, out: 1 }] }],
     })).json.records.branches[0];
     assert.equal((await tool(d, tokScoped, 'propose', { project: 'film', version_states: [{ branch: scBr, built_s: 15, row: 'beat 2' }] })).status, 201);
     assert.equal((await tool(d, tokScoped, 'propose', { project: 'film', version_states: [{ branch: bTwo, built_s: 90 }] })).status, 403);

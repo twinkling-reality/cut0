@@ -15,7 +15,7 @@ const KNOWN = new Set([...vm.runInNewContext('Object.getOwnPropertyNames(globalT
   AbortController AbortSignal CSS Element HTMLButtonElement HTMLInputElement HTMLTextAreaElement HTMLVideoElement Node NodeFilter PublicKeyCredential
   TextDecoderStream URL URLSearchParams addEventListener cancelAnimationFrame clearInterval clearTimeout document fetch
   getComputedStyle getSelection history innerHeight innerWidth localStorage location matchMedia navigator performance queueMicrotask removeEventListener
-  atob requestAnimationFrame sessionStorage setInterval setTimeout structuredClone`.trim().split(/\s+/)]);
+  ResizeObserver atob requestAnimationFrame sessionStorage setInterval setTimeout structuredClone`.trim().split(/\s+/)]);
 const free = (files) => JSON.parse(execFileSync(process.execPath, ['--expose-internals', path.join(ROOT, 'test', 'free-names.cjs'), ...files], { encoding: 'utf8', maxBuffer: 1 << 26 }));
 const unknown = (files) => Object.entries(free(files)).flatMap(([f, names]) => Object.entries(names).filter(([n]) => !KNOWN.has(n)).map(([n, lines]) => `${path.basename(f)} ${lines[0]}: ${n}`));
 

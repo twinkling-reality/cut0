@@ -2,7 +2,7 @@
 // and local DSP audio-envelope onset cross-correlation for multi-cam sync.
 import { round6, rangeUri } from '../records.mjs';
 import {
-  DERIVED_ANALYZER_VERSION, SOUND_EVENT_FLOOR, SOUND_MERGE_GAP_S, SPEECH_GATE, MIN_SILENCE_S,
+  SOUND_EVENT_FLOOR, SOUND_MERGE_GAP_S, SPEECH_GATE, MIN_SILENCE_S,
   round2, round3, cleanLabel, mergeSpans, subtractSpanList, analyzerMetaOfRun,
 } from './common.mjs';
 

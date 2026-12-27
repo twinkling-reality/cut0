@@ -1,0 +1,519 @@
+// Where a film stands, for a chat that did not make it so far: what they said to the newest cut, what of older cuts nobody
+// answered, what the last chat left in its lists and its tries, what was tried and what they said to it, and what they
+// decided when they were asked. Nobody writes it down for the next one: all of it is read from what is there already, the
+// words as they were passed on, the lists of every cut, the tries in the folder, the questions on the board.
+//
+// brief.mjs puts the most of it that fits on the page a chat starts with; the rest is one ask away:
+//
+//   read("cut0://so-far/<project>")                    that page, for a program that does not hear by itself
+//   read("cut0://so-far/<project>/said[?cut=<name>]")  what they said, cut by cut, and what became of it
+//   read("cut0://so-far/<project>/shots[?part=<name>]")  what they want of each shot of the newest cut, by its place there
+//   read("cut0://so-far/<project>/tried")              every version of a part that was tried, and what they said to it
+//   read("cut0://so-far/<project>/decided[?about=<words>]")  what they answered when they were asked, and turned down
+//   read("cut0://so-far/<project>/left")               what was begun and not sent
+import fs from 'node:fs';
+import path from 'node:path';
+import { Refusal } from '../refusal.mjs';
+import { flushActivityDb } from '../activity.mjs';
+import { callLine } from '../activity-lines.mjs';
+import { foldPlan } from '../claude-code/connector.mjs';
+import { formatClock } from '../clock.mjs';
+import { momentIn } from '../film-notes.mjs';
+import { keepsOf } from '../keeps.mjs';
+import { MOST_WISH } from '../kit/asked.mjs';
+import { kitFilm, triesOf } from '../kit/versions.mjs';
+import { parseEditTableTsv } from '../edit-table-parse.mjs';
+import { copyIndexOf } from '../copies.mjs';
+import { leaningsOf, pullOf } from '../leaning.mjs';
+import { KEPT } from '../learning.mjs';
+import { mixAgainst, mixOf } from '../list-differs.mjs';
+import { notesOfProject } from '../notes.mjs';
+import { parseNoteOrigin } from '../note-origin.mjs';
+import { followedFor } from '../kit/film-here.mjs';
+import { inferProjectRoot, partsTold, readSentLedger, shotAt } from '../sent-films.mjs';
+import { realFolder } from '../ingest/place.mjs';
+import { stretchesOf } from '../stretches.mjs';
+import { cutsRead, thingsIn, stretchWords, undoneIn, wantWords, wishesOf } from '../undone.mjs';
+import { begunIn } from '../work-folders/begun.mjs';
+import { changesOf, matchShots, removedOf } from '../work-folders/changes.mjs';
+import { listKey } from '../work-folders/version-file.mjs';
+import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
+
+const at = (s) => formatClock(Math.max(0, s), { hours: true, floor: true });
+const lower = (t) => String(t ?? '').toLowerCase();
+// What stands in front of the words a chat gave with theirs: "About shot 3 in Day at 0:12 in cut-2: <its question>".
+const ABOUT = /^About .+?: /;
+const contextOf = (d) => { const c = typeof d.context === 'string' ? d.context.trim() : ''; return /^About /.test(c) ? (ABOUT.test(c) ? c.replace(ABOUT, '') : null) : c || null; };
+const asks = (t) => typeof t === 'string' && /\?\s*$/.test(t);
+// Words that say a shot is to stay, more than that they like it.
+const STAYS = /\b(?:keep|stays?|always|whatever happens|must (?:stay|be in)|(?:do not|don'?t|never) (?:lose|cut|drop|take)|has to (?:stay|be in))\b/i;
+export const saysItStays = (text) => STAYS.test(String(text ?? '').replace(/[\u2018\u2019]/g, "'"));
+
+// What is said of how one cut came out, and asks for nothing that later ones have to keep.
+const JUDGED = /\b(?:(?:much|lot|bit|way|far|already|looks?|feels?|is|it'?s) (?:better|worse)|(?:better|worse) (?:now|than)|best (?:one |cut |version )?(?:so far|yet)|(?:is|are|it'?s|feels?|looks?|sounds?) still|still (?:too|not|drags?|feels?|a bit|a little)|(?:almost|nearly|not quite|not) there)\b|^(?:better|worse)\b/i;
+// How long the film is to be: of two such words the newer holds.
+const NUMBER = '(?:\\d+(?:[.,]\\d+)?|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)';
+const LONG = new RegExp(`\\b\\d{1,2}:\\d\\d\\b|\\b${NUMBER}(?: (?:and a half|or ${NUMBER}))? min(?:ute)?s?\\b`, 'i');
+export const WANTS = 'What they asked for of the film as a whole. It holds in every cut until they say otherwise:';
+export const saysHowLong = (text) => LONG.test(String(text ?? ''));
+
+const SMALL = new Set(['about', 'after', 'again', 'also', 'and', 'any', 'are', 'but', 'can', 'could', 'did', 'does', 'for', 'from', 'have', 'here', 'how', 'into', 'its', 'like', 'may', 'more', 'not', 'one', 'our', 'out', 'over', 'please', 'should', 'some', 'than', 'that', 'the', 'them', 'then', 'there', 'they', 'this', 'under', 'very', 'want', 'was', 'what', 'when', 'where', 'which', 'while', 'who', 'why', 'will', 'with', 'would', 'you', 'your']);
+const OF_ANY = new Set(['film', 'video', 'movie', 'cut', 'shot', 'clip', 'part', 'scene']);
+const stem = (w) => w.replace(/(?:ing|ings|ed|es|s)$/, '').replace(/(.)\1$/, '$1');
+// The words of a text that say what it is about.
+export const themes = (text) => new Set((lower(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !SMALL.has(w)).map((w) => (w.length > 4 ? stem(w) : w)));
+const shared = (a, b) => [...a].filter((w) => b.has(w)).length;
+// Whether they said something beside what is read of it: "too long, and the colours are off".
+const saysMore = (text) => String(text ?? '').split(/[.!?;,:\n]+|\s[-\u2013]\s|\b(?:and|but|because|though)\b/i).some((x) => themes(x).size > 0 && !leaningsOf(x).length);
+
+export function createStands({ store, graph, carries, aside }) {
+  const { plain, quoted } = safeWords(carries);
+  const db = store.db;
+  const q = {
+    said: db.prepare(`SELECT p.id, p.event, p.time, p.author, p.kind, p.scene, p.scope, p.status, p.superseded_by, p.class, p.data, d.data AS decided FROM precedents p LEFT JOIN decisions d ON d.id = p.decision
+      WHERE p.project = ? AND p.author IN ('owner', 'relayed') ORDER BY p.event`),
+    posts: db.prepare("SELECT id, event, time, lane, title, data FROM posts WHERE project = ? AND kind = 'decision' AND superseded_by IS NULL ORDER BY event DESC"),
+    answer: db.prepare("SELECT event, time, author, data FROM answers WHERE post = ? AND author IN ('owner', 'relayed') ORDER BY event DESC LIMIT 1"),
+    steps: db.prepare("SELECT lane, time, via, tool, args, status FROM calls WHERE project = ? AND time > ? AND via <> 'claude-code' AND class = 'D' AND status BETWEEN 200 AND 399 AND tool NOT IN ('turn_news', 'version_faults', 'session_brief', 'lane_resume', 'board_inbox') ORDER BY id DESC LIMIT 8"),
+    planned: db.prepare("SELECT lane, class FROM calls WHERE project = ? AND time > ? AND (tool = 'TodoWrite' OR tool LIKE '%update_plan') ORDER BY id DESC LIMIT 1"),
+    versions: db.prepare("SELECT value FROM observations WHERE project = ? AND name = 'work_folder.version' ORDER BY event"),
+  };
+
+  // ---------- what is known ----------
+
+  // All they said of a film that this reader may have, the oldest first, each with where it was said of, whether it stands, and the
+  // question it answers. asked: what the chat had asked where they spoke of a place in a cut: that is said of the cut, whatever was asked.
+  function rowsOf(project, reader) {
+    return q.said.all(project).filter((r) => reader.seen(project, r.class)).map((r) => {
+      const d = JSON.parse(r.data);
+      const on = parseNoteOrigin(d.origin);
+      const context = contextOf(d);
+      const decision = r.decided ? JSON.parse(r.decided) : null;
+      const option = decision?.options?.find((o) => o.id === d.pick)?.label ?? null;
+      return {
+        id: r.id, event: r.event, time: r.time, kind: r.kind, scene: r.scene, scope: r.scope, text: typeof d.text === 'string' ? d.text : null, on, as_is: d.as_is === true,
+        stands: ['standing', 'open'].includes(r.status) && !r.superseded_by, superseded_by: r.superseded_by, supersedes: d.supersedes ?? [], context, option,
+        cut: on?.film ?? (/^cut:/.test(d.origin ?? '') ? d.origin.slice(4) : null), clip: /^clip:/.test(d.origin ?? '') ? d.origin.slice(5) : null,
+        question: decision?.question ?? d.question ?? (asks(context) && !on ? context : null), asked: on && asks(context) ? context : null, named: [d.pick, ...(d.rejected ?? []).map((x) => x.option)].filter((x) => typeof x === 'string'), sequence: d.sequence ?? null, branches: d.branches ?? [],
+      };
+    });
+  }
+  const holds = (r) => r.stands && r.text;
+  // What they were asked and answered, in the chat and on the board, the newest first. ofTry: the ids of what they said to a try.
+  const decidedIn = (project, rows, ofTry = new Set()) => [...rows.filter((r) => r.stands && (r.text || r.option) && (r.question ?? r.asked) && !ofTry.has(r.id)).map((r) => ({ id: r.id, event: r.event, time: r.time, question: r.question ?? r.asked, of_place: !r.question, text: r.text ?? r.option })), ...answered(project)].sort((a, b) => b.event - a.event);
+  // What they asked for of the film as a whole, and of no moment of it, the newest first. It was done with a cut, or it was not: either
+  // way the next one has to have it. but: the ids of what is told elsewhere.
+  const wantsIn = (rows, but = new Set()) => rows.filter((r) => holds(r) && r.kind === 'note' && !r.on && !r.clip && !r.question && !asks(r.text) && !JUDGED.test(r.text) && !but.has(r.id)).reverse();
+  // Those as lines, one for each. Of two that go against each other the newer is told, with the older one in it.
+  function wantLines(list) {
+    const older = new Map();
+    for (const r of list) {
+      if ([...older.values()].includes(r)) continue;
+      const o = list.find((x) => x.event < r.event && !older.has(x) && ![...older.values()].includes(x) && ((saysHowLong(x.text) && saysHowLong(r.text)) || pullOf(leaningsOf(x.text), leaningsOf(r.text), { film: true })));
+      if (o) older.set(r, o);
+    }
+    const inside = new Set(older.values());
+    return list.filter((r) => !inside.has(r)).map((r) => {
+      const o = older.get(r);
+      return { id: r.id, event: r.event, older: o ? [{ ref: o.id, event: o.event }] : [], text: `- ${r.id}${r.cut ? ` (of ${plain(r.cut)})` : ''}: ${quoted(r.text, MOST_WISH)}${o ? ` Earlier they said ${quoted(o.text, 90)} (${o.id}): where the two differ, this one holds.` : ''}${r.open ? ' Nobody answered it.' : r.reply ? ` Done with ${plain(r.reply.cut)}, as its maker said: ${quoted(r.reply.text, 60)}` : ''}` };
+    });
+  }
+  // The same of a film of which no cut was sent, or for a helper.
+  const wantsOf = (project, film, reader) => aside(project, 'What they asked for of the film', () => wantLines(film?.wants ?? wantsIn(rowsOf(project, reader)))) ?? [];
+  const noesIn = (rows, ofTry = new Set()) => rows.filter((r) => holds(r) && r.kind === 'rejection' && r.scope === 'item' && !r.on && !r.clip && !r.question && !ofTry.has(r.id)).reverse();
+
+  // Everything there is to tell of one film, or null where no cut of it was sent. Each piece that cannot be read is left out.
+  function gather(project, reader) {
+    const root = inferProjectRoot(store, project);
+    const ledger = readSentLedger(store, project, { root, words: false });
+    const newest = ledger.films.find((f) => f.name === ledger.current) ?? null;
+    if (!newest) return null;
+    const cut = cutsRead(store, project, root);
+    const now = cut(newest.name);
+    const work = root ? aside(project, 'The lists as they are', () => cut(null)) : null;
+    const film = { project, root, films: ledger.films, newest, cut, now, work, replies: new Map() };
+    for (const f of ledger.films) for (const r of f.replies ?? []) film.replies.set(r.note, { cut: f.name, text: r.text });
+    film.wishes = (aside(project, 'What they asked for', () => wishesOf(store, project, { root })) ?? []).filter((w) => reader.seen(project, w.private ? 'P' : 'D'));
+    film.things = now ? thingsIn(film.wishes, now) : [];
+    film.rows = rowsOf(project, reader);
+    film.tries = aside(project, 'What was tried', () => triedIn(film)) ?? [];
+    const ofTry = new Set(film.tries.flatMap((t) => t.said.map((r) => r.id)));
+    const open = new Set((aside(project, 'What nobody answered', () => notesOfProject(store, project, { status: 'open', reader }).notes) ?? []).map((n) => n.id));
+    // What the lists show to be done, or what a later word of theirs took the place of, is not open, whoever forgot to say so: all of it,
+    // where they said two things in one, or something besides.
+    const undone = new Set(film.things.map((x) => x.against?.id));
+    const settled = new Set(film.things.flatMap((x) => x.wishes.filter((w) => !undone.has(w.id) && !saysMore(w.text)).map((w) => w.id)));
+    const said = film.rows.filter(holds);
+    film.last = said.filter((r) => r.cut === newest.name && !r.question && !ofTry.has(r.id) && !['rule', 'reversal'].includes(r.kind));
+    // A rule or an answer said of it is a word on it too: nobody waits for one.
+    film.heard = said.some((r) => r.cut === newest.name && !ofTry.has(r.id));
+    // A no to a moment waits for an answer as a note does. A note that was answered and is open was opened again by them.
+    const waits = (r) => (r.kind === 'note' ? open.has(r.id) && (film.replies.has(r.id) || !settled.has(r.id)) : r.kind === 'rejection' && r.scope === 'item' && r.on && !settled.has(r.id) && !film.replies.has(r.id));
+    film.older = said.filter((r) => waits(r) && r.cut !== newest.name && (r.on || r.clip || asks(r.text) || JUDGED.test(r.text)) && !r.question && !ofTry.has(r.id)).reverse();
+    film.decided = decidedIn(project, film.rows, ofTry);
+    film.noes = noesIn(film.rows, ofTry);
+    film.wants = wantsIn(film.rows, new Set([...ofTry, ...film.last.map((r) => r.id)])).map((r) => ({ ...r, open: open.has(r.id), reply: open.has(r.id) ? null : film.replies.get(r.id) ?? null }));
+    // The cut they liked best, else the last they liked: where that is the newest, it stands with what they said of it.
+    const praised = said.filter((r) => r.kind === 'pick' && !r.on && r.cut && !r.question && !ofTry.has(r.id));
+    const liked = praised.findLast((r) => /\b(?:best|favou?rite)\b/i.test(r.text)) ?? praised.at(-1);
+    film.liked = liked && liked.cut !== newest.name ? liked : null;
+    film.waits = q.posts.all(project).filter((p) => !q.answer.get(p.id)).map((p) => ({ ...p, question: JSON.parse(p.data).detail?.question ?? p.title }));
+    film.plan = aside(project, 'What a chat had on its list', () => listLeft(project, newest, reader));
+    film.left = work && now ? aside(project, 'What the lists have that was not sent', () => ahead(film, reader)) ?? [] : [];
+    film.laid = work ? aside(project, 'How the film was laid', () => laidIn(work.tl.parts, root)) ?? null : null;
+    // The film is made in a folder inside the one they turned on: the command finds it, and a path alone would not.
+    film.inside = !!film.laid && ![null, realFolder(root)].includes(followedFor(store, project, realFolder(root)));
+    film.undone = film.left.length ? aside(project, 'What the lists take back', () => undoneIn(store, project, { root, reader, wishes: film.wishes, plain, quoted }).undone) ?? [] : [];
+    return film;
+  }
+
+  // The folder of the lists that `cut0 kit lay` made of a story, in which one line can be said again; null where another hand made them.
+  function laidIn(parts, root) {
+    const lists = parts.map((p) => p.list).filter((f) => f && /^# said \S+ \[/m.test(fs.readFileSync(f, 'utf8')));
+    return lists.length && root ? path.relative(root, path.dirname(lists[0])).split(path.sep).join('/') : null;
+  }
+
+  const answered = (project) => q.posts.all(project).flatMap((p) => {
+    const a = q.answer.get(p.id);
+    if (!a) return [];
+    const [d, v] = [JSON.parse(p.data).detail ?? {}, JSON.parse(a.data)];
+    const label = v.option !== undefined ? d.options?.find((o) => o.id === v.option)?.label ?? null : typeof v.yes === 'boolean' ? (v.yes ? 'Yes' : 'No') : null;
+    const text = [label, v.text].filter(Boolean);
+    return text.length ? [{ id: p.id, event: a.event, time: a.time, question: d.question ?? p.title, text: [...new Set(text)].join(': ') }] : [];
+  });
+
+  // The list of steps a chat kept for itself (TodoWrite, update_plan), as it stood when it was last changed since the newest cut:
+  // { time, now, open }, the step it was at and those after it. Null where nothing on it is open. What a chat did in its own window
+  // is private to the person, so it is told where they share that.
+  function listLeft(project, newest, reader) {
+    flushActivityDb(db);
+    const last = q.planned.get(project, newest.date);
+    const plan = last && reader.seen(project, last.class) ? foldPlan(store.activity.planRows(last.lane)) : null;
+    if (!plan) return null;
+    const open = plan.items.filter((x) => x.text && x.status !== 'completed');
+    return open.length ? { time: plan.time, now: open.find((x) => x.status === 'in_progress')?.text ?? null, open: open.filter((x) => x.status !== 'in_progress').map((x) => x.text) } : null;
+  }
+
+  // The versions of parts that were tried (cut0 kit try), the newest first, each with what they said to it: where the chat said
+  // which one it was about, or of the version cut0 read from its file.
+  function triedIn({ project, root, rows, newest }) {
+    if (!root) return [];
+    const kit = kitFilm(root, { store, project });
+    const branch = new Map();
+    for (const r of q.versions.all(project)) { const v = JSON.parse(r.value); if (v?.branch && v.file) branch.set(lower(v.file.split('/').at(-1)), v.branch); }
+    const done = kit.manifest.parts.flatMap((p) => triesOf(kit, p.name).map((t) => ({ part: p.name, name: t.name, why: t.why, asked: t.asked, time: t.at, done: true, file: lower(t.file.split('/').at(-1)) })));
+    const begun = begunIn(kit.partsDir, Date.now(), Infinity).map((t) => ({ part: t.part, name: t.name, why: t.why, asked: t.asked, time: Date.parse(t.since), done: false, file: null }));
+    const sent = Date.parse(newest.date) || 0;
+    const called = partsTold(store, project);
+    return [...done, ...begun].sort((a, b) => b.time - a.time).map((t) => {
+      const b = t.file ? branch.get(t.file) : null;
+      const names = (s) => { const x = lower(s); return x.includes(lower(t.name)) && x.includes(lower(t.part)); };
+      return { ...t, part: called(t.part), since_cut: t.time > sent, said: rows.filter((r) => r.stands && r.text && (names(r.context) || r.named.some(names) || (b && (r.sequence === b || r.branches.includes(b) || r.named.includes(b))))) };
+    });
+  }
+
+  // What the lists that are worked on have that the newest cut has not, part by part: [{ part, time, says: [..] }].
+  function ahead({ now, work }, reader) {
+    const { fps } = now.tl;
+    const listOf = (shots) => shots.map((s) => ({ asset: s.asset, media: s.media, in: s.src_in_s, out: s.src_out_s }));
+    const shot = (s) => `shot ${s.index}${s.asset && reader.shown({ asset: s.asset, in_s: s.src_in_s, out_s: s.src_out_s }) ? ` (${s.asset})` : ''}`;
+    // A part that is out of the lists, and parts that stand in another order.
+    const [had, has] = [now, work].map((x) => x.tl.parts.map((p) => p.name));
+    const among = (list) => (p) => list.some((q) => listKey(p) === listKey(q));
+    const [a, b] = [had.filter(among(has)), has.filter(among(had))];
+    const parts = [
+      ...had.filter((p) => !among(has)(p)).map((part) => ({ part, time: null, says: ['the part is out'] })),
+      ...(a.some((p, i) => listKey(p) !== listKey(b[i] ?? '')) ? [{ part: 'The film', time: null, says: [`its parts stand in another order: ${has.join(', ')}`] }] : []),
+    ];
+    return [...parts, ...work.tl.parts.flatMap((p) => {
+      const was = now.tl.parts.find((x) => listKey(x.name) === listKey(p.name));
+      const time = p.list ? fs.statSync(p.list, { throwIfNoEntry: false })?.mtimeMs ?? null : null;
+      if (!was) return [{ part: p.name, time, says: ['the part is new'], shots: new Map() }];
+      const [a, b] = [work.tl.shots.filter((s) => s.part === p.name), now.tl.shots.filter((s) => s.part === was.name)];
+      const [la, lb] = [listOf(a), listOf(b)];
+      const to = matchShots(la, lb);
+      const says = changesOf(la, lb, to, 1 / fps).flatMap((c, i) => {
+        if (c.change === 'new') return [`${shot(a[i])} is new`];
+        const [x, y] = [a[i], b[c.was]];
+        const long = Math.abs(x.duration_s - y.duration_s) > 0.05 ? `${shot(y)} is ${round2(x.duration_s)} s, was ${round2(y.duration_s)} s` : null;
+        return long ? [long] : c.change === 'moved' ? [`${shot(y)} stands elsewhere`] : c.change === 'trimmed' ? [`${shot(y)} plays another bit of its clip`] : [];
+      });
+      says.push(...removedOf(lb, to).map((j) => `${shot(b[j])} is out`));
+      if (p.list && was.list) {
+        const mix = (file) => mixOf(parseEditTableTsv(fs.readFileSync(file, 'utf8')).rows, fps);
+        const m = mixAgainst(mix(p.list), mix(was.list));
+        if (m.music) says.push('its song is another, or stands elsewhere');
+        if (m.music_db !== null) says.push(`its song is ${Math.abs(m.music_db)} dB ${m.music_db > 0 ? 'louder' : 'quieter'}`);
+        if (m.clips_db !== null) says.push(`its clips are ${Math.abs(m.clips_db)} dB ${m.clips_db > 0 ? 'louder' : 'quieter'}`);
+        if (m.look) says.push(`${plural(m.look, 'shot')} framed another way`);
+      }
+      return says.length ? [{ part: p.name, time, says }] : [];
+    })];
+  }
+
+  // ---------- as lines ----------
+
+  // The place of what they said in the newest cut: the shot and its time there, or null. The same moment of it.
+  function placeNow(film, on) {
+    const { cut, now } = film;
+    if (!on || !now) return null;
+    if (on.film === now.tl.name) { const shot = shotAt(now.tl.shots, on.t); return shot && { shot, at_s: on.t }; }
+    const was = cut(on.film);
+    const m = was && momentIn(was.tl, now.tl, on.t);
+    return m?.shot ? m : null;
+  }
+  const until = (on) => (on.until === undefined ? '' : ` to ${at(on.until)}`);
+  const inShot = (shot, reader) => `shot ${shot.index} in ${plain(shot.part)}${shot.asset && reader.shown({ asset: shot.asset, in_s: shot.src_in_s, out_s: shot.src_out_s }) ? ` (${shot.asset})` : ''}`;
+
+  // One thing they said, with its place: of the newest cut, what the lists have made of it by now; of an older one, where it is now.
+  function saidLine(film, r, reader, { most = 160, now = true } = {}) {
+    const { newest, work } = film;
+    const here = placeNow(film, r.on);
+    const own = r.cut === newest.name;
+    const place = !r.on ? (own ? 'the whole cut' : r.cut ? `the whole of ${plain(r.cut)}` : 'the film')
+      : own ? `${at(r.on.t)}${until(r.on)}${here ? `, ${inShot(here.shot, reader)}` : ''}`
+        : `${at(r.on.t)}${until(r.on)} of ${plain(r.cut)}${!now ? '' : here ? `, now ${at(here.at_s)}, ${inShot(here.shot, reader)}` : ', a shot that is not in the newest cut'}`;
+    const kind = r.as_is ? 'not to be touched, ' : r.kind === 'pick' ? 'yes, ' : r.kind === 'rejection' ? 'no, ' : '';
+    return `- ${r.id} (${kind}${place}): ${quoted(r.text, most)}${r.asked ? ` They were asked ${quoted(r.asked, 70)}` : ''}${own && work ? doneSoFar(film, r) : ''}`;
+  }
+  // What the lists have made of it since that cut was sent.
+  function doneSoFar({ wishes, now, work }, r) {
+    const w = wishes.find((x) => x.id === r.id);
+    if (!w) return '';
+    const [a, b] = [w.now(now), w.now(work, now)];
+    if (w.axis === 'in') return (a > 0) === (b > 0) ? '' : ` In the lists it is ${b > 0 ? 'back' : 'out'} already.`;
+    const unit = w.axis === 'loud' ? ' dB' : ' s';
+    return typeof a !== 'number' || typeof b !== 'number' || Math.abs(a - b) < 0.05 ? '' : ` In the lists it is ${round2(b)}${unit} by now, not ${round2(a)}.`;
+  }
+
+  const planLine = (x, most) => `The last chat had this on its own list, ${clock(x.time)}: ${[x.now ? `in the middle of ${quoted(x.now, 120)}` : null, x.open.length ? `not begun ${listed(x.open.slice(0, most).map((t) => quoted(t, 100)))}${x.open.length > most ? ` and ${x.open.length - most} more` : ''}` : null].filter(Boolean).join('; ')}.`;
+  const tryName = (t) => `${plain(t.part)}, ${quoted(t.name, MOST_TITLE)}`;
+  const tryLine = (t, { most = 140 } = {}) => {
+    const words = t.said.map((r) => `${quoted(r.text, most)} (${r.id})`);
+    return `- ${t.done ? '' : 'Begun, and not finished: '}${tryName(t)}${t.why ? `: ${quoted(t.why, 90)}` : ''}${t.asked ? ` They had asked: ${quoted(t.asked, 80)}.` : ''}${words.length ? ` They said to it: ${listed(words)}` : t.done ? ' They have said nothing to it.' : ''}`;
+  };
+  const decidedLine = (x, { most = 120 } = {}) => `- ${x.id}: asked ${quoted(x.question, 110)} they said ${quoted(x.text, most)}`;
+  // A part whose name they keep to themselves is told by its id.
+  const partName = (project, id, reader) => { const s = store.sceneRow(project, id); return s && reader.seen(project, s.class) ? plain(s.name) : `part ${plain(id)}`; };
+  const noLine = (r, reader) => `- ${r.id}: no to ${r.scene && r.scene !== 'film' ? `something in ${partName(r.project, r.scene, reader)}, ` : ''}${quoted(r.text, 120)}`;
+
+  // The kinds of line the page is made of, the most needed first, each with where all of it is. A line: { id?, event?, text }.
+  function sections(film, reader, lane) {
+    const { project, newest } = film;
+    const all = `cut0://so-far/${project}`;
+    const line = (r, text) => ({ id: r.id, event: r.event, text });
+    const out = [];
+    const sent = clock(newest.date);
+    out.push({
+      key: 'last', head: film.last.length ? `What they said of ${plain(newest.name)}, sent ${sent}:` : film.heard ? `Of ${plain(newest.name)}, sent ${sent}, they gave rules or answers alone, told below.` : `Nothing was said of ${plain(newest.name)} yet, sent ${sent}.`,
+      lines: film.last.map((r) => line(r, saidLine(film, r, reader))), more: `${all}/said?cut=${encodeURIComponent(newest.name)}`,
+    });
+    const left = [
+      ...(film.plan ? [{ text: `- ${planLine(film.plan, 3)}` }] : []),
+      ...film.left.map((x) => ({ text: `- ${plain(x.part)} in the lists is not as ${plain(newest.name)} has it: ${x.says.slice(0, 4).join(', ')}${x.says.length > 4 ? ` and ${x.says.length - 4} more` : ''}.${x.time ? ` Changed ${clock(x.time)}, not sent.` : ''}` })),
+      ...film.undone.map((x) => ({ text: `- That takes back ${x.text === null ? 'a private word of theirs' : quoted(x.text, 90)} (${x.id})${x.want ? `, said of ${x.of === 'film' ? 'the film' : x.of === 'part' ? plain(x.part) : `${x.of === 'shot' ? '' : `the ${x.of} under `}shot ${x.shot} in ${plain(x.part)}`}: they want ${x.want}, and it is ${round2(x.now)} ${x.axis === 'loud' ? 'dB' : 's'} by now.` : `: ${x.shot === null ? 'it is gone again' : `it is back, shot ${x.shot} in ${plain(x.part)}`}.`}` })),
+      ...film.tries.filter((t) => t.since_cut && !t.said.length).map((t) => ({ text: tryLine(t).replace(/^- (?!Begun)/, '- Tried: ').replace(' They have said nothing to it.', ' They have not seen it yet.') })),
+      ...film.waits.map((p) => ({ text: `- Asked ${clock(p.time)}${p.lane === lane ? '' : ` by ${p.lane}`}, not answered yet (${p.id}): ${quoted(p.question, 140)}` })),
+    ];
+    if (left.length) out.push({ key: 'left', head: 'Left by the last chat, and in no cut yet:', lines: left, more: `${all}/left` });
+    if (film.wants.length) out.push({ key: 'wants', head: WANTS, lines: wantLines(film.wants), more: `${all}/decided` });
+    if (film.older.length) out.push({ key: 'older', head: 'Said of earlier cuts, and nobody answered:', lines: film.older.map((r) => line(r, saidLine(film, r, reader))), more: `${all}/said` });
+    const old = film.tries.filter((t) => t.said.length);
+    if (old.length) out.push({ key: 'tried', head: 'Tried already, not to be made again unless they ask:', lines: old.map((t) => ({ text: tryLine({ ...t, why: null, asked: null }) })), more: `${all}/tried` });
+    const settled = [...film.decided.filter((x) => !x.of_place).map((x) => line(x, decidedLine(x))), ...film.noes.map((r) => line(r, noLine({ ...r, project }, reader)))];
+    if (film.liked) settled.unshift(line(film.liked, `- ${film.liked.id}: of ${plain(film.liked.cut)} as a whole they said ${quoted(film.liked.text, 120)}`));
+    if (settled.length) out.push({ key: 'decided', head: 'Decided, not to be asked again:', lines: settled, more: `${all}/decided` });
+    return out;
+  }
+
+  // What to do now, in one line: what is begun first, then what they said of the newest cut, then what is open.
+  function nextLine(film, asksOpen = 0) {
+    const name = plain(film.newest.name);
+    const steps = [];
+    if (film.left.length || film.tries.some((t) => t.since_cut && !t.said.length)) steps.push('go on from what was begun, not from the start');
+    if (film.last.length || film.heard) steps.push(`do what they said of ${name}`);
+    if (film.older.length || film.wants.some((r) => r.open)) steps.push(film.last.length ? 'and what nobody answered' : `do what nobody answered, in the lists of ${name}`);
+    if (asksOpen) steps.push(`answer what they ask`);
+    // The one command that changes a shot, so that nobody writes a program for it, and none to prove that the rest stayed.
+    const change = film.laid ? ` A shot is changed by its line alone, and the answer says what stayed: cut0 kit lay . --say "V5: 4-7" --make --name <the next cut>. The story lies in ${plain(film.laid)}${film.inside ? ' of the folder its answer names' : ''}, a line for each shot.` : '';
+    if (!film.last.length && !steps.length) return `Next: ${name} waits for their word. Ask what they think of it, or do what they ask for now.${change}`;
+    return `Next: ${steps.join(', ')}. Then send a cut, with a reply to each. Until then ${name} is what they see.${change}`;
+  }
+
+  // ---------- one ask each ----------
+
+  const MOST = 6500;
+  // A list as text, as much of it as is read in one go, and where the rest is.
+  function told(head, blocks, more) {
+    const out = [head];
+    let size = head.length;
+    let n = 0;
+    for (const b of blocks) { if (n && size + b.length > MOST) break; out.push(b); size += b.length + 1; n++; }
+    if (n < blocks.length) out.push(more(blocks.length - n, n));
+    return out.join('\n');
+  }
+  const TOPICS = ['said', 'shots', 'tried', 'decided', 'left'];
+  const FIX = (project) => `so-far address is cut0://so-far/${project}, for where the film stands, or one of ${TOPICS.map((t) => `/${t}`).join(', ')} after it, for all of that: said takes ?cut=<name>, shots takes ?part=<name>, decided takes ?about=<words>.`;
+
+  function saidTopic(film, reader, cutName) {
+    const names = film.films.map((f) => f.name).reverse();
+    if (cutName !== null && !names.includes(cutName)) throw new Refusal({ field: 'cut', fix: `no cut of that name was sent: ${names.slice(0, 5).map(plain).join(', ')} are the newest.` });
+    const by = Map.groupBy(film.rows.filter((r) => r.text && r.kind !== 'reversal'), (r) => r.cut ?? '');
+    const back = new Map(film.wishes.filter((w) => w.back).map((w) => [w.back, w]));
+    const become = (r) => {
+      const reply = film.replies.get(r.id);
+      const later = back.get(r.id);
+      return later && r.stands ? ` They changed that later: ${quoted(later.text, 90)} (${later.id}).` : !r.stands ? ` They took it back or changed it later${r.superseded_by ? ` (${r.superseded_by})` : ''}.` : reply ? ` Answered with ${plain(reply.cut)}: ${quoted(reply.text, 110)}${film.older.some((x) => x.id === r.id) ? ' They opened it again.' : ''}` : film.older.some((x) => x.id === r.id) ? ' Nobody answered it.' : '';
+    };
+    const block = (name) => {
+      const list = by.get(name) ?? [];
+      const f = film.films.find((x) => x.name === name);
+      return list.length || cutName ? [`${name ? `${plain(name)}${f ? `, sent ${clock(f.date)}, told as ${quoted(f.told, 140) || 'nothing'}` : ''}` : 'Of the film, and of no cut'}: ${list.length ? plural(list.length, 'thing') : 'nothing was said of it'}`, ...list.map((r) => `${saidLine(film, r, reader, { most: 200, now: false })}${become(r)}`)].join('\n') : null;
+    };
+    // Thing by thing, so that as many are told as there is room for: { cut, text }, the first of a cut with the line over it.
+    const things = (name) => { const [head, first, ...rest] = block(name)?.split('\n') ?? []; return head ? [first ? `${head}\n${first}` : head, ...rest].map((text) => ({ cut: name, text })) : []; };
+    const blocks = (cutName !== null ? [cutName] : [...names, '']).flatMap(things);
+    // What nobody answered may be of a cut that is long ago: it comes first of the older ones.
+    if (cutName === null) blocks.splice(blocks.filter((b) => b.cut === names[0]).length, 0, ...film.older.map((r, i) => ({ cut: null, text: `${i ? '' : 'Of earlier cuts, and nobody answered:\n'}${saidLine(film, r, reader, { most: 200 })}` })));
+    // What did not fit, once each, by the cuts it is of.
+    const rest = (n) => {
+      const idOf = (b) => /^- (\S+) /m.exec(b.text)?.[1];
+      const had = new Set(blocks.slice(0, n).map(idOf));
+      const left = blocks.slice(n).filter((b) => b.cut !== null && !had.has(idOf(b)));
+      const open = blocks.slice(n).filter((b) => b.cut === null).length;
+      const of = [...new Set(left.map((b) => b.cut).filter(Boolean))];
+      return `${left.length} more${open ? `, ${open} of them nobody answered` : ''}: ${of.length ? `cut0://so-far/${film.project}/said?cut=<name>, of ${of.slice(0, 12).map(plain).join(', ')}${of.length > 12 ? ' and older ones' : ''}` : `cut0://notes/${film.project}`}.`;
+    };
+    return told(`What they said, ${cutName === null ? 'cut by cut, the newest first' : `of ${plain(cutName)}`}. The time is by the clock of that cut.`, blocks.map((b) => b.text), (left, n) => (cutName === null ? rest(n) : `${left} more are at cut0://notes/${film.project}.`));
+  }
+
+  // Whether they said of a shot that it is to go, or no to it: too much of something in it is neither.
+  const saidNo = (x) => x.axis === 'in' && x.dir < 0 && (x.wishes[0].plainly || x.wishes[0].no);
+  // What holds for each shot of the newest cut, and what is not to be in it any more.
+  function shotsTopic(film, reader, partName) {
+    const { now, things, project } = film;
+    if (!now) return `The lists of ${plain(film.newest.name)} cannot be read, so what they said cannot be held against its shots. cut0://so-far/${project}/said has all of it.`;
+    const parts = now.tl.parts.filter((p) => partName === null || listKey(p.name) === listKey(partName));
+    if (!parts.length) throw new Refusal({ field: 'part', fix: `${plain(film.newest.name)} has no part of that name: it has ${listed(now.tl.parts.map((p) => plain(p.name)))}.` });
+    const kept = film.rows.filter((r) => r.stands && r.kind === 'pick' && r.on && r.text && !r.as_is);
+    const on = new Map();
+    const put = (s, text, id) => { if (!s) return; const l = on.get(s.index) ?? []; if (!l.some((x) => x.text === text)) l.push({ text, id }); on.set(s.index, l); };
+    const ids = (x) => x.wishes.slice(0, 4).map((w) => w.id).join(', ');
+    const words = (x) => quoted(x.wishes[0].text, 70);
+    const whole = [];
+    // A no to a shot and a yes to it: the newer word holds.
+    const newest = (l) => Math.max(0, ...l.map((id) => Number(id.slice(1))));
+    const yes = (s) => newest(kept.filter((r) => placeNow(film, r.on)?.shot === s).map((r) => r.id));
+    for (const x of things) {
+      if (x.axis === 'long' && x.of === 'shot') for (const s of x.shots) put(s, `${stretchWords(x) ? `${stretchWords(x)}, ${round2(x.now)} s: ` : ''}${wantWords(x)}: ${words(x)} (${ids(x)})`);
+      else if (x.axis === 'long') whole.push({ part: x.of === 'part' ? x.part : null, text: `- ${x.of === 'part' ? plain(x.part) : 'The film'} is to be ${wantWords(x)} long, and is ${round2(x.now)} s: ${words(x)} (${ids(x)})` });
+      else if (x.axis === 'in' && x.dir > 0) put(x.shots[0], `back in, as they asked: ${words(x)} (${ids(x)})`);
+      else if (saidNo(x) && x.now) for (const s of x.shots.filter((y) => yes(y) < newest([x.wishes[0].id]))) put(s, `${x.wishes[0].plainly ? 'to go out' : 'they said no to it'}: ${words(x)} (${ids(x)})`);
+      else if (x.axis === 'loud') whole.push({ part: x.part, text: `- The ${x.of} in ${plain(x.part)} is to stay ${wantWords(x)} loud, and is ${round2(x.now)} dB: ${words(x)} (${ids(x)})` });
+    }
+    // Said more than once of one shot, it is told once, the plainest word first and then the newest.
+    const liked = Map.groupBy(kept.map((r) => ({ r, shot: placeNow(film, r.on)?.shot, firm: saysItStays(r.text) })).filter((x) => x.shot && !things.some((y) => saidNo(y) && y.shots.includes(x.shot) && newest([y.wishes[0].id]) > newest([x.r.id]))), (x) => x.shot);
+    for (const [shot, all] of liked) {
+      const [first, ...rest] = all.toSorted((a, b) => b.firm - a.firm || b.r.event - a.r.event);
+      put(shot, `${first.firm ? 'keep it whole' : 'they like it: keep it whole'}: ${quoted(first.r.text, 60)} (${[first, ...rest].slice(0, 3).map((x) => x.r.id).join(', ')})`);
+    }
+    // Those they pressed Keep on, by the clip and the seconds of it, whichever file of the clip that is.
+    const same = keepsOf(store).canonOf(project);
+    for (const c of aside(project, 'What they keep', () => keepsOf(store).standing(project).filter((k) => k.measure === KEPT && k.asset)) ?? []) {
+      const shot = now.tl.shots.find((s) => s.asset && s.src_out_s !== null && same(s.asset) === same(c.asset) && Math.min(s.src_out_s, c.out_s) - Math.max(s.src_in_s, c.in_s) > 0.3);
+      const text = c.text && (!c.private || reader.seen(project, 'P')) ? `: ${quoted(c.text, 60)}` : '';
+      put(shot, `they keep it, whole${text} (${c.id})`);
+    }
+    const stays = aside(project, 'What they said not to touch', () => stretchNow(film, reader)) ?? [];
+    for (const x of stays) for (const s of now.tl.shots.filter((y) => x.from_s !== null && y.film_in_s < x.to_s - 0.05 && y.film_out_s > x.from_s + 0.05)) put(s, `not to be touched, with the shots beside it (${x.id})`);
+    const blocks = parts.map((p) => {
+      const shots = now.tl.shots.filter((s) => s.part === p.name && on.has(s.index));
+      return [`${plain(p.name)}, ${at(p.start_s)} to ${at(p.end_s)}:`, ...whole.filter((w) => w.part === p.name).map((w) => w.text), ...shots.map((s) => `- ${at(s.film_in_s)}, ${inShot(s, reader)}, ${round2(s.duration_s)} s: ${on.get(s.index).map((x) => x.text).join('; ')}`), ...(shots.length || whole.some((w) => w.part === p.name) ? [] : ['- nothing was said of it that holds now'])].join('\n');
+    });
+    if (partName === null) {
+      blocks.unshift(...whole.filter((w) => w.part === null).map((w) => w.text));
+      const out = things.filter((x) => x.axis === 'in' && x.dir < 0 && !x.now && !x.shots.length && x.wishes[0].plainly && reader.shown({ asset: x.clip.asset, in_s: x.clip.in_s, out_s: x.clip.out_s }));
+      if (out.length) blocks.unshift(`Taken out as they asked, not to come back: ${out.map((x) => `${x.clip.asset}, ${round2(x.clip.in_s)} to ${round2(x.clip.out_s)} s${x.wishes[0].name ? `, ${quoted(x.wishes[0].text, 60)}` : ''} (${x.wishes[0].id})`).join('; ')}.`);
+    }
+    return told(`What they want of each shot, by its place in ${plain(film.newest.name)}. The newest word on a shot counts, and older ones as far as they do not go against it.`, blocks, (n) => `${plural(n, 'more block')} did not fit: cut0://so-far/${project}/shots?part=<name> has one part whole.`);
+  }
+
+  // What they answered already to a question like the one put to them now, in their words, the nearest first, at most three: one is
+  // like it where half of what it is about was in the one before. That it is about a film or a shot says nothing.
+  function saidBefore(project, question) {
+    const reader = graph.reader();
+    const want = new Set([...themes(question)].filter((w) => !OF_ANY.has(w)));
+    return (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).map((x) => ({ x, n: shared(want, themes(`${x.question} ${x.text}`)) }))
+      .filter((y) => y.n > 1 && y.n >= want.size / 2).sort((a, b) => b.n - a.n || b.x.event - a.x.event).slice(0, 3).map(({ x }) => `${decidedLine(x, { most: 200 }).slice(2)} (${clock(x.time)})`);
+  }
+
+  // The stretches they said not to touch, and where each stands in the newest cut: { id, from_s, to_s, whole }, null where its
+  // shots do not follow one another there. whole: with the same sound under it too.
+  function stretchNow({ project, root, newest, now, cut }, reader) {
+    const became = new Map(stretchesOf(store).inFilm(project, { root, name: newest.name }).map((x) => [x.id, x.state === 'whole']));
+    return stretchesOf(store).standing(project, { root }).filter((x) => reader.seen(project, x.private ? 'P' : 'D')).map((x) => {
+      const was = cut(x.film);
+      const there = now && was ? x.was.shots.map((s) => momentIn(was.tl, now.tl, (s.at + s.end) / 2 / x.was.fps)?.shot ?? null) : [null];
+      const row = there.every((s, i) => s && (!i || s.index === there[i - 1].index + 1));
+      return { id: x.id, from_s: row ? there[0].film_in_s : null, to_s: row ? there.at(-1).film_out_s : null, whole: x.film === newest.name || became.get(x.id) === true };
+    });
+  }
+
+  const triedTopic = (film) => (film.tries.length ? told('Every version of a part that was tried beside the film, the newest first. `cut0 kit try` makes one, `cut0 kit next --take "<part>=<name>"` puts one into the next cut.', film.tries.map((t) => `${tryLine(t, { most: 300 })} Made ${clock(t.time)}.`), (n) => `${n} older ones are in the folder tries, beside the lists of the parts.`) : 'No version of a part was tried beside the film.');
+
+  function decidedTopic(film, reader, about) {
+    let list = [...film.wants.map((r) => ({ ...r, line: `- ${r.id}: asked for of the film as a whole, ${quoted(r.text, 200)}${film.replies?.has(r.id) ? ` Answered with ${plain(film.replies.get(r.id).cut)}.` : ''} (${clock(r.time)})`, of: r.text })), ...film.decided.map((x) => ({ ...x, line: `${decidedLine(x, { most: 300 })} (${clock(x.time)})`, of: `${x.question} ${x.text}` })), ...film.noes.map((r) => ({ ...r, line: `${noLine({ ...r, project: film.project }, reader)} (${clock(r.time)})`, of: r.text })),
+      ...film.rows.filter((r) => r.text && ['rule', 'correction'].includes(r.kind)).map((r) => ({ ...r, line: `- ${r.id}: ${r.kind === 'rule' ? 'a rule' : 'put right'}, ${quoted(r.text, 200)}${r.stands ? '' : `, which holds no longer: changed later${r.superseded_by ? ` with ${r.superseded_by}` : ''}`} (${clock(r.time)})`, of: r.text }))].sort((a, b) => b.event - a.event);
+    if (about !== null) {
+      const want = themes(about);
+      list = list.map((x) => ({ x, n: shared(want, themes(x.of)) })).filter((y) => y.n > 0).sort((a, b) => b.n - a.n || b.x.event - a.x.event).slice(0, 8).map((y) => y.x);
+      if (!list.length) return `They have decided nothing cut0 knows of about ${quoted(about, 80)}: ask them. Pass their answer on with relay, with your question as context, and it is not asked again.`;
+    }
+    if (!list.length) return 'They have been asked nothing yet that cut0 knows of. Pass an answer of theirs on with relay, with your question as context, and it is not asked again.';
+    return told(about === null ? 'What they decided, the newest first: what they asked for of the film as a whole, what they answered when they were asked, what they turned down, and their rules.' : `What they decided about ${quoted(about, 80)}, the nearest first:`, list.map((x) => x.line), (n) => `${n} older ones: cut0://so-far/${film.project}/decided?about=<words> finds one.`);
+  }
+
+  function leftTopic(film) {
+    const { newest } = film;
+    const steps = stepsOf(film.project, newest);
+    const blocks = [
+      ...(film.plan ? [planLine(film.plan, 20)] : []),
+      ...film.undone.map((x) => `The lists take back what they asked for. ${x.line}`),
+      ...film.left.map((x) => `${plain(x.part)} in the lists is not as ${plain(newest.name)} has it${x.time ? `, changed ${clock(x.time)}` : ''}: ${x.says.slice(0, 40).join(', ')}.`),
+      ...film.tries.filter((t) => t.since_cut).map((t) => tryLine(t, { most: 300 }).slice(2)),
+      ...film.waits.map((p) => `Asked ${clock(p.time)} by ${p.lane}, not answered yet (${p.id}): ${quoted(p.question, 280)}`),
+      ...(steps.length ? [['What chats last did with cut0, the newest first:', ...steps].join('\n')] : []),
+    ];
+    return blocks.length ? told(`What was begun since ${plain(newest.name)} was sent, ${clock(newest.date)}, and is not in a cut:`, blocks, (n) => `${n} more.`) : `Nothing: the lists are as ${plain(newest.name)} has them, nothing was tried since, and no question waits.`;
+  }
+  // The last things chats asked cut0 for, as the owner reads them in the activity log.
+  function stepsOf(project, newest) {
+    return aside(project, 'The last steps of a chat', () => {
+      flushActivityDb(db);
+      return q.steps.all(project, newest.date).map((r) => `- ${clock(r.time)}, ${plain(r.lane)}: ${plain(callLine({ ...r, args: JSON.parse(r.args), result: null }))}`);
+    }) ?? [];
+  }
+
+  // One of them as an agent reads it.
+  function topic(project, name, query) {
+    store.needProject(project);
+    const takes = { said: 'cut', shots: 'part', decided: 'about' }[name];
+    if (!TOPICS.includes(name) || [...query.keys()].some((k) => k !== takes)) throw new Refusal({ field: 'uri', fix: FIX(project) });
+    const reader = graph.reader();
+    const given = takes ? query.get(takes)?.trim() || null : null;
+    const film = gather(project, reader);
+    if (!film && name === 'decided') { const rows = rowsOf(project, reader); return { topic: name, text: decidedTopic({ project, rows, decided: decidedIn(project, rows), noes: noesIn(rows), wants: wantsIn(rows) }, reader, given) }; }
+    if (!film) return { topic: name, text: `No cut of ${project} was sent yet. What they said so far is at cut0://notes/${project}, their rules at cut0://precedents/${project}.` };
+    const text = name === 'said' ? saidTopic(film, reader, given) : name === 'shots' ? shotsTopic(film, reader, given) : name === 'tried' ? triedTopic(film) : name === 'decided' ? decidedTopic(film, reader, given) : leftTopic(film);
+    return { topic: name, text };
+  }
+  // Where a range of a clip plays in the newest cut, in seconds, or null.
+  const playsAt = ({ now }, { clip, in_s, out_s }) => now?.tl.shots.find((s) => s.asset === clip && s.src_out_s !== null && Math.min(s.src_out_s, out_s) - Math.max(s.src_in_s, in_s) > 0.3)?.film_in_s ?? null;
+  // Whether they said no to a range of a clip after they had said they keep it: { clip, in_s, out_s, said }.
+  const noSince = ({ project, things }, { clip, in_s, out_s, said }) => {
+    const { canonicalOf } = copyIndexOf(store, project);
+    return things.some((y) => saidNo(y) && y.clip.asset === (canonicalOf.get(clip) ?? clip) && Math.min(y.clip.out_s, out_s) - Math.max(y.clip.in_s, in_s) > 0.3 && said.every((id) => Number(y.wishes[0].id.slice(1)) > Number(id.slice(1))));
+  };
+  const hasDecided = (project, reader) => (aside(project, 'What they answered before', () => decidedIn(project, rowsOf(project, reader))) ?? []).length > 0;
+  return { hasDecided, wantsOf, gather, sections, nextLine, stretchNow, playsAt, noSince, topic, saidBefore };
+}

@@ -16,7 +16,6 @@
 // is the agent's own. held: when the list was saved that held the row first. seen: when it was said, where the
 // list has a time for it (said-when.mjs), else held. A row taken out of the list is gone from here.
 import crypto from 'node:crypto';
-import path from 'node:path';
 import { saysWhen, whenOf } from './said-when.mjs';
 import { cellsOf, columnsOf, timeOf, wordsOf } from './table-words.mjs';
 
@@ -137,7 +136,8 @@ const rowKey = (r) => `${r.way}\0${r.media}\0${r.in}\0${r.out}`;
 
 export function createMomentLists({ db, observe }) {
   const q = {
-    since: db.prepare('SELECT event, project, value FROM main.observations WHERE name = ? AND event > ? ORDER BY event'),
+    // Film by film, as that is how a measurement is found by its name.
+    since: db.prepare('SELECT event, project, value FROM main.observations WHERE project IN (SELECT id FROM main.projects) AND name = ? AND event > ? ORDER BY event'),
     hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
   };
   // By its id: the newest record of each list.

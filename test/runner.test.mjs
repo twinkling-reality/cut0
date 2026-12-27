@@ -319,7 +319,7 @@ test('a version whose steps take longer than the guide\'s time limit ends its ru
 
 test('a new run asked for while a done run\'s guide is made waits for the guide, and says how long it takes at most', async () => {
   // a run that has ended, its guide being made since 3 s ago
-  d.runner.live.set('run-990', { id: 'run-990', guiding: Date.now() - 3000 });
+  d.runner.live.set('run-990', { id: 'run-990', guiding: performance.now() - 3000 });
   try {
     const r = await owner('run', { mode: 'ask', project: 'demo', text: 'another' });
     assert.equal(r.status, 409, r.text);
@@ -545,7 +545,7 @@ test('each run records where its model calls go, and run.provider "anthropic" st
   // By default: Anthropic's API, as the stream's first event says too.
   const plain = await started({ mode: 'ask', project: 'demo', text: script('prov1', [init({ served_by_anthropic: true, apiKeySource: 'none' }), result('Fine.')]) });
   const p = await ended(plain);
-  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', route: 'anthropic', served_by_anthropic: true, api_key_source: 'none', reported_by_child: true, reported_note: 'reported by the child' });
+  assert.deepEqual(p.provider, { host: 'api.anthropic.com', via: 'default', source: 'default', anthropic: true, rule: 'any', served_by_anthropic: true, api_key_source: 'none', reported_by_child: true, reported_note: 'reported by the child' });
   assert.deepEqual(p.work.agent.provider, p.provider);
   assert.equal(p.steps[0].args.provider.host, 'api.anthropic.com');
   await setProvider('anthropic');

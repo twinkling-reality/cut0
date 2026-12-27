@@ -2,11 +2,11 @@
 // film (edit-names.mjs), and each of its lists stands for a version of its part. A part that did not change
 // from one film to the next is one version that stands in both, so a film is kept as what it is made of:
 //
-//   work_folder.film { id, folder, dir, name, working, made, sent, rejected, parts: [[part, version id]] }
+//   work_folder.film { id, folder, dir, name, working, made, sent, rejected, parts: [[part, version id]], in_order }
 //
 // an observation of class N, written when what a film is made of changes. made: when its lists were first
 // saved, the last of them, so that touching an old film does not make it the newest; of the film being worked
-// on, when it was last saved.
+// on, when it was last saved. in_order: its folder says in which order the parts play, and they are listed so.
 //
 // What is worked out at each read: a film that is all in another one is that one, saved twice; the newest; and
 // which version of each part the film has now, where the person picked none. Where films of a project have a
@@ -21,7 +21,8 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 export function createFilms({ db }) {
   const q = {
-    since: db.prepare('SELECT event, project, value FROM main.observations WHERE name = ? AND event > ? ORDER BY event'),
+    // Film by film, as that is how a measurement is found by its name.
+    since: db.prepare('SELECT event, project, value FROM main.observations WHERE project IN (SELECT id FROM main.projects) AND name = ? AND event > ? ORDER BY event'),
     hash: db.prepare('SELECT hash FROM events WHERE id = ?'),
   };
   // By its id: the newest record of each film.

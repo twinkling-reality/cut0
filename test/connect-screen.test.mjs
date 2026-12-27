@@ -52,7 +52,7 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       served.push(d);
       const p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
-      assert.deepEqual((await groups(p)).map((g) => g[1]), ['Film', 'Permissions', 'Runs', 'Footage', 'Chats', 'This Mac'], size);
+      assert.deepEqual((await groups(p)).map((g) => g[1]), ['General', 'Permissions', 'Runs', 'Folders', 'Analysed', 'Chats', 'This Mac', 'Film rules'], size);
       await toPart(p, 'chats');
       const rows = await chats(p);
       assert.deepEqual([rows.length, rows[0], rows.at(-2), rows.at(-1)], [9, ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '7 more', ['chat-add', 'Connect a chat', '']], size);
@@ -83,7 +83,7 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       // Its folder is said of the chat; the others stand with the footage.
       await toPart(p, 'claude-code');
       assert.ok(!(await lines(p)).some((l) => l.row === 'cc:-Users-someone-dev-ferry-film'), `${size}: the chat's folder is not there twice`);
-      assert.equal((await parts(p)).map((x) => x[0]).join(), 'folders,analysed,versions,claude-code', size);
+      assert.equal((await parts(p)).map((x) => x[0]).join(), 'folders,versions,claude-code', size);
       // Ended by its own word, after a press on Change, and nowhere else; its folder stands with the footage then.
       await toPart(p, 'chats');
       await toRow(p, 'chat:chat-14');
@@ -122,12 +122,12 @@ test('Settings opens at the section it is asked for, on the row that adds the fi
           try { if (window.late) await new Promise((r) => setTimeout(r, window.late)); const a = await real(u, o); await a.clone().text(); return a; } finally { window.out--; }
         };`);
       const openAt = async (at, late = 0) => {
-        await p.ev(`const s = await import('/settings.js'); const { createApi } = await import('/api.js'); s.closeSettings(); window.late = ${late};
+        await p.ev(`const s = await import('/settings-page.js'); const { createApi } = await import('/api.js'); s.closeSettings(); window.late = ${late};
           s.openSettings({ api: createApi(), project: 'ferry', title: 'A made-up ferry film', connect: () => { window.connects = (window.connects ?? 0) + 1; }, open: ${JSON.stringify(at) ?? 'undefined'} });`);
-        await p.wait("return !!document.querySelector('.settings .st-groups .grp-strip.open');");
+        await p.wait("return !document.querySelector('.page.leaving') && !!document.querySelector('.page .pg-groups .grp-strip.open');");
       };
       const settled = () => p.wait("return window.out === 0 && !!document.querySelector('.st-detail').dataset.row && new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(window.out === 0))));");
-      const group = () => p.ev("return document.querySelector('.st-groups .grp-strip.open').dataset.section;");
+      const group = () => p.ev("return document.querySelector('.pg-groups .grp-strip.open').dataset.section;");
       const press = (repeat) => p.tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: repeat });
       const lift = () => p.tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
       // The Return that opened Settings is still down: it goes on coming, before and after the reads are in.

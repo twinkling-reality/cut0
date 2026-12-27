@@ -1,0 +1,344 @@
+/* The Film page with a cut to watch (cut.js). The page's two text sizes, its own cards, and glass over the picture. */
+.cut { position: fixed; inset: 0; background: var(--page); overflow: hidden; }
+.cut-player, .cut-strip, .cut-branch, .cut-side { position: absolute; }
+:where(.cut h2) { margin: 0; font: inherit; letter-spacing: inherit; }
+:where(.cut button) { font: inherit; letter-spacing: inherit; color: inherit; }
+.cut :is(button, textarea):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+/* The player: the film's own card, as film-player.js draws it. */
+.cut-player { padding: 0 8px 8px; box-sizing: border-box; border-radius: 14px; background: var(--card); box-shadow: var(--lift); transform-origin: 8px 36px; }
+.cut-head { display: flex; align-items: center; gap: var(--gap); height: 36px; padding: 0 10px; white-space: nowrap; }
+.cut-name { display: flex; align-items: center; flex: none; padding: 0; border: 0; background: none; font-weight: 600; }
+button.cut-name { cursor: pointer; }
+.cut-name > .icon:first-child { margin: 0 2px 0 -6px; }
+.cut-name > .icon { width: 18px; height: 18px; margin-right: -4px; color: var(--ink-3); }
+button.cut-name:hover > .icon { color: var(--ink); }
+.cut-now[hidden] { display: none; }
+.cut-told { flex: 1; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; max-height: 36px; overflow: hidden; white-space: normal; color: var(--ink-2); }
+.cut-unlooked { flex: none; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); white-space: nowrap; }
+/* All of it, over the picture, where it is longer than its two lines. */
+.cut-told.all { -webkit-line-clamp: none; z-index: 2; align-self: flex-start; max-height: none; margin: 0 -10px; padding: 9px 10px 10px; border-radius: 0 0 10px 10px; background: var(--card); }
+.cut-clock { flex: none; font-size: var(--label-size); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.cut-picture { position: relative; overflow: hidden; margin: 0 auto; border-radius: 10px; background: var(--chapter-empty) center / cover; cursor: pointer; }
+.cut-picture > video { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* Over the foot of the picture: at the left Play and the sound, at the right the speed and the full screen, each group
+   on its own piece of smoked glass. There while it stands still and while the pointer moves. Glass stands over a
+   picture and nowhere else: on the plain page it is only grey. Each piece fades by itself: glass in a box that fades
+   sees nothing behind it. */
+.cut-controls { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #fff; pointer-events: none; }
+.cut-controls[hidden] { display: none; }
+.cut-gap { flex: 1; }
+.cut-player.playing:not(.awake) .cut-controls:not(:has(:focus-visible)) > * { opacity: 0; translate: 0 4px; pointer-events: none; }
+.cut-control { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 20px; background: none; cursor: pointer; font-variant-numeric: tabular-nums; transition: background 120ms ease-out; }
+.cut-control:hover { background: rgb(255 255 255 / 0.14); }
+.cut-control:active > .icon { scale: 0.9; }
+.cut-control > .icon { transition: scale 120ms ease-out; }
+.cut .cut-control:focus-visible, .cut-slide:focus-visible { outline: 1.5px solid #fff; outline-offset: -3px; }
+/* How loud, out of the sound. */
+.cut-loud { display: block; width: 0; overflow: hidden; transition: width 200ms cubic-bezier(0.2, 0, 0, 1); }
+.cut-sound:is(:hover, :has(:focus-visible), :active) > .cut-loud { width: 84px; }
+/* The speeds, out of the one it has. */
+.cut-speeds { display: flex; }
+.cut-control[data-speed] { width: 0; overflow: hidden; visibility: hidden; font-weight: var(--name-weight); opacity: 0; transition: width 200ms cubic-bezier(0.2, 0, 0, 1), opacity 120ms ease-out, background 120ms ease-out; }
+.cut-control[data-speed].on, .cut-rate.open .cut-control[data-speed] { width: 46px; visibility: visible; opacity: 1; }
+.cut-rate.open .cut-control[data-speed]:not(.on):not(:hover) { opacity: 0.7; }
+.cut-rate.open .cut-control[data-speed].on { background: rgb(255 255 255 / 0.18); }
+.cut-slide { -webkit-appearance: none; appearance: none; display: block; width: 68px; height: 40px; margin: 0 14px 0 2px; padding: 0; background: none; cursor: pointer; }
+.cut-slide::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, #fff calc(var(--share) * 100%), rgb(255 255 255 / 0.32) 0); }
+.cut-slide::-moz-range-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, #fff calc(var(--share) * 100%), rgb(255 255 255 / 0.32) 0); }
+.cut-slide::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border-radius: 50%; background: #fff; }
+.cut-slide::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+.cut-slide.line, .cut-time { display: none; }
+/* What a sign is called and its key, over it. */
+.cut-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); translate: -50% 0; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 9px; border-radius: 8px; background: rgb(22 24 26 / 0.86); font-size: var(--label-size); line-height: 26px; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; }
+.cut-tip > kbd { font: inherit; opacity: 0.66; }
+[data-control="full"] > .cut-tip { left: auto; right: 0; translate: 0 0; }
+[data-control="play"] > .cut-tip { left: 0; translate: 0 0; }
+@media (hover: hover) { .cut-control:is(:hover, :focus-visible) > .cut-tip { opacity: 1; visibility: visible; transition: opacity 120ms ease-out 400ms; } }
+@media (hover: none) { .cut-loud { display: none; } }
+.cut-player.full { padding: 0; border-radius: 0; background: #000; }
+.cut-player.full > .cut-head { display: none; }
+.cut-player.full > .cut-picture { width: 100% !important; height: 100% !important; border-radius: 0; background: #000 !important; }
+.cut-player.full .cut-controls { left: 28px; right: 28px; bottom: 28px; }
+.cut-player.full .cut-slide.line { display: block; flex: 0 0 100%; height: 20px; margin: 0; pointer-events: auto; filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.5)); }
+.cut-player.full .cut-time { display: flex; padding: 0 14px; font-variant-numeric: tabular-nums; }
+.cut-player.full.playing:not(.awake) { cursor: none; }
+.cut-player.full.playing:not(.awake) > .cut-picture { cursor: none; }
+
+/* The strip. */
+.cut-strip { height: 98px; user-select: none; -webkit-user-select: none; }
+.cut-part { position: absolute; top: 0; }
+.cut-part-head { display: flex; align-items: baseline; gap: var(--row); height: 20px; }
+.cut-part-name > .cut-under { flex: none; font-weight: 400; color: var(--ink-3); }
+.cut-part-name > .cut-under:hover { color: var(--ink); }
+.cut-part-name { position: relative; z-index: 1; display: flex; gap: var(--row); min-width: 0; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; white-space: nowrap; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); }
+.cut-part-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cut-part-name:hover > span:first-child { color: var(--ink); }
+.cut-part-name.now { color: var(--ink); font-weight: 600; }
+.cut-frames { display: flex; gap: 1px; height: 56px; overflow: hidden; border-radius: 6px; background: var(--chapter-empty); }
+.cut-frame { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.cut-frame > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cut-bar { position: absolute; left: 0; right: 0; top: 14px; height: 68px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; }
+.cut-now { position: absolute; left: -1px; top: 16px; width: 2px; height: 64px; background: var(--here); pointer-events: none; }
+/* The shots of the version that plays, hanging from the part it is of. Those the film has as well are pale, where others are not. */
+.cut-branch { height: 78px; pointer-events: none; }
+.cut-branch[hidden] { display: none; }
+.cut-branch-line { position: absolute; top: 0; width: 2px; height: 22px; background: var(--ink-3); }
+.cut-branch-row { position: absolute; top: 22px; height: 56px; pointer-events: auto; }
+.cut-branch-row > .cut-bar { top: -4px; height: 64px; }
+.cut-branch-row > .cut-now { top: -4px; }
+.cut-frame.same { opacity: 0.35; }
+/* Where something was said, or a heart where they like it. */
+.cut-mark { position: absolute; top: 79px; display: grid; place-items: center; width: 16px; height: 16px; margin-left: -8px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.cut-mark > .icon { width: 14px; height: 14px; }
+
+/* Beside it, on a card of its own, as tall as the player: what they said of it, each at its time, and the field. */
+.cut-side { display: flex; flex-direction: column; box-sizing: border-box; padding: 0 8px 8px; border-radius: 14px; background: var(--card); box-shadow: var(--lift); }
+.cut-title { flex: none; display: flex; align-items: center; height: 36px; padding: 0 10px; font-weight: 600; }
+.cut-comments { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.cut-comments::-webkit-scrollbar { display: none; }
+.cut-comment { display: flex; align-items: flex-start; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.cut-comment:hover, .cut-comment.now { background: var(--page); }
+.cut-at { flex: none; width: 40px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.cut-comment.now > .cut-at { color: var(--here); }
+.cut-comment > .cut-words { flex: 1; min-width: 0; padding: 0; overflow-wrap: anywhere; }
+.cut-comment .icon { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
+.cut-comment span + .icon { margin-left: 6px; }
+.cut-gone { display: block; color: var(--fault); }
+/* What their agent replied, under their words. */
+.cut-reply { display: block; margin-top: 4px; color: var(--ink-3); }
+.cut-comment > .cut-still { width: 64px; height: 36px; margin-right: var(--gap); }
+.cut-none { margin: 0; padding: 8px 10px; color: var(--ink-3); }
+.cut-say { position: relative; flex: none; display: flex; align-items: flex-start; border-radius: 10px; background: var(--button); }
+.cut-say > .cut-at { box-sizing: border-box; width: 50px; padding: 9px 0 9px 10px; }
+.cut-say:focus-within { outline: 1px solid var(--sign); outline-offset: -1px; background: var(--card); }
+.cut-field { flex: 1; display: block; box-sizing: border-box; min-width: 0; min-height: 36px; max-height: 140px; padding: 9px 4px 9px 0; border: 0; background: none; color: var(--ink); font: inherit; letter-spacing: inherit; resize: none; }
+.cut .cut-field:focus-visible { outline: none; }
+.cut-field::placeholder { color: var(--ink-3); }
+.cut :is(.cut-like, .cut-send) { display: grid; place-items: center; flex: none; align-self: flex-end; width: 36px; height: 36px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.cut :is(.cut-like, .cut-send)[hidden] { display: none; }
+.cut-like:active > .icon { scale: 0.86; }
+.cut-like > .icon { transition: scale 120ms ease-out; }
+.cut-send > .icon { width: 24px; height: 24px; padding: 4px; box-sizing: border-box; border-radius: 50%; background: var(--ink); color: var(--card); stroke-width: 2.4; }
+.cut-wrong { margin: 8px 10px 0; color: var(--fault); }
+.cut-foot { flex: none; }
+.cut-chose { margin: 8px 10px; }
+.cut-next { margin: 6px 6px 10px; color: var(--ink-2); }
+button.cut-chose { display: block; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+button.cut-chose::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 2px 2px 8px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; rotate: 45deg; transition: translate 120ms ease-out; }
+button.cut-chose:hover::after { translate: 2px 0; }
+
+/* What the panel shows: the open one behind a bar in the colour of where he is, as a heading of every left list. */
+.cut-tab { display: flex; align-items: center; height: 36px; margin-right: 18px; padding: 0; border: 0; background: none; font-weight: 600; color: var(--ink-3); cursor: pointer; }
+.cut-tab::before { content: ''; width: 5px; height: 14px; margin-right: 8px; background: var(--rule); transition: background 160ms ease-out; }
+.cut-tab:hover { color: var(--ink); }
+.cut-tab[aria-selected="true"] { color: var(--ink); }
+.cut-tab[aria-selected="true"]::before { background: var(--here); }
+
+/* The story: one row for each part of the film, on the line it plays along. The one it is in takes the room that is
+   left, so that the rows above and under it stand still while its reasons change. */
+.story { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-anchor: none; scrollbar-width: none; }
+.story::-webkit-scrollbar { display: none; }
+.story :is(p, button) { margin: 0; }
+.story-premise { flex: none; padding: 4px 10px 14px; }
+button.story-premise { width: 100%; border: 0; background: none; text-align: left; cursor: text; }
+button.story-premise:hover, button.story-premise.none { color: var(--ink-3); }
+button.story-premise.none:hover { color: var(--ink); }
+.story-part { --done: 0; position: relative; display: flex; flex-direction: column; flex: 0 0 var(--closed, 34px); min-height: 0; overflow: hidden; padding: 0 10px 0 33px; transition: flex-grow 340ms cubic-bezier(0.2, 0, 0, 1), flex-basis 340ms cubic-bezier(0.2, 0, 0, 1); }
+.story-part.now { flex: 1 0 150px; }
+.story.whole > .story-part { flex: 0 0 auto; padding-bottom: 14px; }
+.story-part::before { content: ''; position: absolute; left: 14px; top: 0; bottom: 0; width: 2px; background: linear-gradient(var(--here) calc(var(--done) * 100%), var(--rule) 0); }
+.story-part:first-of-type::before { top: calc(var(--closed, 34px) / 2); }
+.story-part:last-child:not(.now)::before { bottom: auto; height: calc(var(--closed, 34px) / 2); }
+.story-dot { position: absolute; left: 10px; top: calc(var(--closed, 34px) / 2 - 5px); box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--rule); border-radius: 50%; background: var(--card); transition: background 160ms ease-out, border-color 160ms ease-out; }
+.story-part.begun .story-dot { border-color: var(--here); background: var(--here); }
+.story-head { display: flex; align-items: center; flex: none; gap: var(--gap); width: 100%; height: var(--closed, 34px); padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.story-head > .story-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.story-part:not(.now) .story-head:not(:hover) > .story-name { font-weight: 400; }
+.story.whole .story-head > .story-name { font-weight: 600 !important; }
+.story-name { font-weight: 600; }
+.story-role { flex: none; color: var(--ink-3); font-size: var(--label-size); }
+.story-line { color: var(--ink-2); }
+.story-open { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; opacity: 0; transition: opacity 160ms ease-out; }
+.story-part.now > .story-open { opacity: 1; transition-delay: 140ms; }
+.story.whole .story-open { opacity: 1; overflow: visible; margin-top: -4px; }
+.story-shot { padding: 14px 0 12px; animation: story-comes 240ms cubic-bezier(0.2, 0, 0, 1); }
+@keyframes story-comes { from { opacity: 0; translate: 0 6px; } }
+.story-n { display: block; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.story-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 6); overflow: hidden; width: 100%; padding: 2px 0 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.story-why.all { -webkit-line-clamp: none; }
+.story-named { display: block; width: 100%; margin-top: 12px !important; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--page); text-align: left; cursor: pointer; }
+.story-named:hover { background: var(--button); }
+/* Met before in this film: its name alone. */
+:is(.story-named.met, .low .story-named) { width: auto; padding: 6px 12px; }
+:is(.story-named.met, .low .story-named) > .story-what { display: none; }
+.story.low .now:has(.story-shot) .story-line { display: none; }
+.story.low .story-shot { padding: 0 0 8px; }
+.story.low .story-n { display: none; }
+.story.low .story-named { margin-top: 8px !important; }
+/* Before it begins, in a low window: closer together, and lower still the names and what each is for in a word. */
+.story.whole.close .story-head { height: 22px; }
+.story.whole.close > .story-part { --closed: 22px; padding-bottom: 5px; }
+.story.whole.close .story-open { margin-top: 0; }
+.story.whole.close .story-premise { padding: 0 10px 8px; }
+.story.whole.names > .story-part { padding-bottom: 8px; }
+.story.whole.names .story-open { display: none; }
+.story-named > span { display: block; }
+.story-what { color: var(--ink-2); }
+
+/* A technique's name on the picture, at the moment it happens. */
+.cut-named { position: absolute; left: 20px; top: 48px; padding: 0 14px; border: 0; color: #fff; cursor: pointer; opacity: 0; translate: 0 -6px; visibility: hidden; transition: opacity 200ms ease-out, translate 200ms ease-out, visibility 0s 200ms; }
+.cut-named.on { opacity: 1; translate: 0 0; visibility: visible; transition-delay: 0s; }
+.cut-named > .story-what { display: none; }
+.cut-player.full > .cut-named { left: 28px; top: 28px; }
+/* On a phone its words take more than one line. */
+.cut .cut-player.full > .cut-named.cut-glass { box-sizing: border-box; height: auto; min-height: 40px; max-width: calc(100% - 56px); padding: 8px 14px; text-align: left; }
+.cut-player.full > .cut-named > .story-what { display: block; margin-left: 10px; color: rgb(255 255 255 / 0.8); }
+
+/* One technique: what it is, what it does, and every place of it in this cut. */
+.story-technique { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 10px; animation: story-comes 240ms cubic-bezier(0.2, 0, 0, 1); }
+.story-technique > p { flex: none; margin: 0 0 6px; }
+.story-back { height: 34px; }
+.story-places { flex: 1; min-height: 0; align-content: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; margin: 6px -6px 0; padding: 6px 6px 12px; overflow-y: auto; scrollbar-width: none; }
+.story-place { position: relative; padding: 0; border: 0; background: none; cursor: pointer; }
+.story-place > .cut-still { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.story-place.on > .cut-still { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cut-place { width: 8px; margin-left: -4px; }
+.cut-place::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); transition: scale 160ms ease-out, background 160ms ease-out; }
+.cut-place.on::before { scale: 1.7; background: var(--here); }
+
+/* The versions of the part it is in, as a tree: a dot for each on the line of what it came from, the ones the film had
+   filled, the one that plays in the colour of where he is. */
+.vers { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.vers::-webkit-scrollbar { display: none; }
+.vers + .cut-foot { margin-top: 6px; }
+.vers-part { margin: 0; padding: 2px 10px 6px; font-weight: 600; }
+.ver { position: relative; display: flex; align-items: flex-start; padding-left: var(--gutter, 28px); border-radius: 10px; }
+.ver-open { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }
+.ver-body { position: relative; display: flex; align-items: flex-start; gap: var(--gap); flex: 1; min-width: 0; padding: 7px 0; pointer-events: none; }
+.ver .cut-still { width: 80px; height: 45px; }
+.ver-words { flex: 1; min-width: 0; min-height: 45px; }
+.ver-words > span { display: block; overflow-wrap: anywhere; color: var(--ink-2); }
+.ver-words > .ver-head { display: flex; flex-wrap: wrap; column-gap: var(--row); }
+.ver-name { min-width: 0; color: var(--ink); }
+.ver-state { color: var(--ink-3); }
+.ver-words > .ver-unlooked { color: var(--ink-3); font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; }
+.ver-words > .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ver-words > .ver-head ~ span + span { margin-top: 6px; }
+.ver:not(.making):hover, .ver.now { background: var(--page); }
+.ver:not(:has(> .cut-choose)) { padding-right: 10px; }
+/* One being made has nothing to play yet: what it is made from stands there, pale. */
+.ver.making .cut-still > img { opacity: 0.35; }
+/* The one in the film stays in view, whichever is in hand and however long the list is, where there is room for both. */
+@media (min-height: 640px) {
+  .cut:not(.small) .ver.in-film { position: sticky; top: 0; bottom: 0; }
+  .ver.in-film ~ .ver.now { scroll-margin-top: 66px; }
+  .ver.now:has(~ .ver.in-film) { scroll-margin-bottom: 66px; }
+}
+.ver.held { z-index: 1; border-radius: 0; background: var(--card); box-shadow: 0 1px 0 var(--hair), 0 -1px 0 var(--hair); }
+.ver.held::before { content: ''; position: absolute; left: calc(var(--dot, 14px) - 5px); top: 25px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+.ver.held.now { background: var(--page); }
+.ver.held.now::before { background: var(--here); }
+.ver-more { padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
+.ver > .cut-choose { position: relative; height: 59px; align-self: flex-start; }
+.vers > .cut-more { height: 32px; margin: 4px 0 6px var(--gutter, 28px); padding: 0 16px; border-radius: 16px; background: var(--button); color: var(--ink); }
+.vers > .cut-more:hover { background: var(--hair); }
+.ver-lines { position: absolute; left: 0; top: 0; overflow: visible; fill: none; pointer-events: none; }
+.ver-lines > path { stroke: var(--rule); stroke-width: 1.5px; }
+.ver-lines > path.film { stroke: var(--ink-3); stroke-width: 2px; }
+.ver-lines > circle { fill: var(--card); stroke: var(--ink-3); stroke-width: 1.5px; }
+.ver-lines > circle.had { fill: var(--ink); stroke: var(--ink); }
+.ver-lines > circle.now { fill: var(--here); stroke: var(--here); }
+
+/* The one it came from, at the same moment: on the picture, while a version is in hand. */
+.cut-flip { position: relative; gap: 6px; max-width: 45%; height: 40px; padding: 0 14px 0 10px; border: 0; color: #fff; cursor: pointer; pointer-events: auto; }
+.cut-flip[hidden] { display: none; }
+.cut-flip > span:not(.cut-tip) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cut-flip:active > .icon { scale: 0.9; }
+@media (hover: hover) { .cut-flip:is(:hover, :focus-visible) > .cut-tip { opacity: 1; visibility: visible; transition: opacity 120ms ease-out 400ms; } }
+.cut-held { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+/* The cuts, under the name of the one that plays. */
+.cut-menu { position: absolute; z-index: 5; box-sizing: border-box; width: 340px; max-width: calc(100% - 20px); max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over), 0 12px 40px rgb(0 0 0 / 0.18); }
+.cut-menu[hidden] { display: none; }
+.cut-menu > .cut-card { margin: 0; background: none; box-shadow: none; }
+.cut-menu > .cut-card:is(:hover, .on) { background: var(--page); }
+/* Under them what was checked of the film: not a cut, so a line between. */
+.cut-menu > .cut-more { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap); box-sizing: border-box; width: 100%; height: 36px; margin-top: 13px; padding: 9px 4px; border: 0; border-radius: 10px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.cut-menu > .cut-more:first-child { margin-top: 0; }
+.cut-menu > .cut-more:not(:first-child)::before { content: ''; position: absolute; left: 4px; right: 4px; top: -7px; height: 1px; background: var(--hair); }
+.cut-menu > .cut-more:hover { background: var(--page); }
+.cut.small .cut-menu > .cut-more { height: 44px; padding-block: 13px; }
+
+/* Which of the versions is in the next cut: a round at the end of each, the one that is it filled. */
+.cut-choose { display: grid; place-items: center; flex: none; width: 38px; padding: 0; border: 0; background: none; color: transparent; cursor: pointer; }
+.cut-choose > .icon { box-sizing: border-box; border: 1.5px solid var(--rule); border-radius: 50%; stroke-width: 2.4; }
+.cut-choose:hover > .icon { border-color: var(--ink); }
+.cut-choose[aria-pressed="true"] { color: var(--card); }
+.cut-choose[aria-pressed="true"] > .icon { border-color: var(--ink); background: var(--ink); }
+
+/* A picture and its words. */
+.cut-card { margin-bottom: 10px; border-radius: 10px; background: var(--card); box-shadow: var(--lift); transition: box-shadow 120ms ease-out; }
+.cut-card:hover { box-shadow: var(--lift-over); }
+.cut-open { display: flex; align-items: center; gap: var(--gap); width: 100%; height: 66px; padding: 4px; border: 0; background: none; text-align: left; cursor: pointer; }
+.cut-still { flex: none; width: 103px; height: 58px; overflow: hidden; border-radius: 6px; background: var(--chapter-empty); }
+.cut-still > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cut-words { flex: 1; min-width: 0; padding-right: 6px; }
+.cut-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: var(--name-weight); }
+.cut-under { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--label-size); line-height: var(--label-line); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.cut-more { height: 28px; padding: 0; border: 0; background: none; color: var(--ink-3); cursor: pointer; }
+.cut-more:hover { color: var(--ink); }
+
+/* On a phone: one under another, each as wide as the screen; the versions go by in a row, and the field stands over
+   what was said, so that the film stays in view while they type. */
+.cut.small { overflow-y: auto; }
+.cut.small .cut-page { position: relative; display: flex; flex-direction: column; padding: 48px 10px 144px; }
+.cut.small :is(.cut-player, .cut-strip, .cut-branch, .cut-side) { position: relative; }
+.cut.small .cut-head { flex-wrap: wrap; row-gap: 0; height: auto; }
+.cut.small .cut-head > :is(.cut-name, .cut-clock) { display: flex; align-items: center; height: 36px; }
+.cut.small .cut-clock { margin-left: auto; }
+.cut.small .cut-told { order: 1; flex: 1 0 100%; margin: -4px 0 8px; }
+.cut.small .cut-told:empty { display: none; }
+.cut.small .cut-told.all { padding: 0; }
+.cut.small .cut-controls { left: 18px; right: 18px; bottom: 18px; }
+.cut.small :is(.cut-glass, .cut-control:not([data-speed])) { min-width: 44px; height: 44px; border-radius: 22px; }
+.cut.small .cut-control[data-speed] { height: 44px; }
+.cut.small .cut-strip { flex: none; margin-top: 14px; }
+.cut.small .cut-branch { flex: none; margin-top: -22px; }
+.cut.small .cut-choose { width: 44px; }
+.cut.small .cut-side { order: 2; flex: none; margin-top: 8px; }
+.cut.small .cut-title { order: 1; }
+.cut.small .cut-say { order: 2; }
+/* What they say next stands over the pages at the foot, whatever is scrolled. */
+.cut.small .cut-foot { position: fixed; z-index: 50; left: 0; right: 0; bottom: calc(49px + env(safe-area-inset-bottom, 0px)); padding: 8px 10px; background: var(--page); border-top: 1px solid var(--hair); }
+.cut.small .cut-chose { margin: 2px 10px 10px; }
+.cut.small .cut-comments { order: 3; overflow: visible; padding-top: 6px; }
+.cut.small :is(.story, .story-technique, .vers) { order: 3; overflow: visible; padding-top: 6px; }
+.cut.small .vers > .cut-more { height: 44px; border-radius: 22px; }
+/* The version in hand stays in view over what they say next, however far down the list it is: its words, and the round that
+   takes it into the next cut. The first one stands right under the part's name as it is. */
+.cut.small .ver ~ .ver.now { position: sticky; bottom: calc(49px + var(--foot, 60px) + env(safe-area-inset-bottom, 0px)); }
+.cut.small .cut-flip { height: 44px; }
+.cut.small .cut-side { --closed: 44px; }
+.cut.small .story-part.now { flex: 0 0 auto; min-height: 244px; }
+.cut.small .cut-tab { height: 44px; }
+.cut.small .story-places { overflow: visible; }
+.cut.small .cut-comment { min-height: 44px; padding: 12px 10px; }
+.cut.small .cut-field { min-height: 44px; padding: 11px 4px 11px 0; font-size: 16px; line-height: 22px; }
+.cut.small .cut-say > .cut-at { padding: 13px 0 13px 10px; }
+.cut.small :is(.cut-like, .cut-send) { width: 44px; height: 44px; }
+.cut.small .cut-send > .icon { width: 30px; height: 30px; padding: 6px; }
+@supports (corner-shape: squircle) {
+  :is(.cut-player, .cut-side) { corner-shape: squircle; border-radius: 26px; }
+  .cut-picture { corner-shape: squircle; border-radius: 18px; }
+  .cut-card { corner-shape: squircle; border-radius: 18px; }
+  .cut-still { corner-shape: squircle; border-radius: 14px; }
+  .cut-say { corner-shape: squircle; border-radius: 16px; }
+  .cut-comment { corner-shape: squircle; border-radius: 14px; }
+  .story-named { corner-shape: squircle; border-radius: 16px; }
+  .cut-menu { corner-shape: squircle; border-radius: 26px; }
+  .ver { corner-shape: squircle; border-radius: 16px; }
+  .cut-frames { corner-shape: squircle; border-radius: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .cut-glass, .cut-loud, .cut-control, .cut-like > .icon, .cut-card, .story-part, .story-open, .cut-named, .cut-place::before { transition: none; } .story-shot, .story-technique { animation: none; } }
+.cut[hidden] { display: none; }

@@ -508,7 +508,7 @@ test('standing no on a turned-down version holds over mixed-rate bases and allow
   }
   const rejectRanges = async (scene, ranges, label) => {
     const p = await tool(d, d.leadToken, 'propose', { project: S, branches: [
-      { scene, label: `${label}-keep`, rationale: 'alt', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 0.5 }] },
+      { scene, label: `${label}-keep`, rationale: 'alt, for the light', ranges: [{ asset: ids['clip25.mov'], in: 0, out: 0.5 }] },
       { scene, label, rationale: 'candidate', ranges },
     ] });
     assert.equal(p.status, 201, p.text);

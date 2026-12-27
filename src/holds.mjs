@@ -39,6 +39,9 @@ export function mutedBy(store) {
   };
 }
 
+// Things with a start and an end, cut to what is outside of the ranges.
+const clear = (list, r) => list.flatMap((x) => (x.out_s - x.in_s > 0.05 ? spansOutside([[x.in_s, x.out_s]], r) : overlaps(x.in_s, x.out_s + 1e-6, r) ? [] : [[x.in_s, x.out_s]]).map(([in_s, out_s]) => ({ ...x, in_s, out_s })));
+
 const SERIES = {
   'loudness.momentary': (v, r) => ({ ...v, values: v.values.map((x, k) => (overlaps(v.t0 + k * v.step - LOUDNESS_WINDOW, v.t0 + k * v.step, r) ? null : x)) }),
   // Each value is the change from the frame before: the first after a held range is from a held frame.
@@ -47,10 +50,19 @@ const SERIES = {
     return { ...v, times: v.times.filter((_, k) => keep[k]), values: v.values.filter((_, k) => keep[k]) };
   },
   'motion.held': (v, r) => { const frames = (v.frames ?? []).filter((f) => !within(f.t, r)); return { ...v, count: frames.length, frames }; },
+  // Where a shot ends inside what is held is not told, nor a change that begins or ends there.
+  'clip.shots': (v, r) => ({ ...v, changes: (v.changes ?? []).filter((c) => !overlaps(c.from_s - 1e-6, c.to_s + 1e-6, r)), flashes: (v.flashes ?? []).filter((f) => !overlaps(f.from_s, f.to_s, r)) }),
+  // What was put on a clip is told for the seconds that are not held, and no words of those that are.
+  'clip.marks': (v, r) => ({ ...v, pictures: clear(v.pictures ?? [], r), text: clear(v.text ?? [], r), logos: clear(v.logos ?? [], r) }),
+  // Each row tells what moved since the frame before: the first after a held range tells of a held frame too.
+  'clip.follow': (v, r) => ({ ...v, moves: (v.moves ?? []).filter((m) => !overlaps(m[0] - (v.step ?? 0.1) * 3, m[0] + 1e-6, r)), people: (v.people ?? []).filter((p) => !upTo(p.t, r)) }),
+  'clip.words': (v, r) => ({ ...v, lines: (v.lines ?? []).filter((l) => !overlaps(l.in_s, l.out_s + 1e-6, r)) }),
   'vision.frames': (v, r) => ({ ...v, frames: (v.frames ?? []).filter((f) => !within(f.t, r)) }),
   'sound.windows': (v, r) => ({ ...v, windows: (v.windows ?? []).filter((w) => !overlaps(w.t, w.t + w.d, r)) }),
   // A beat at a range's very end is the sound coming back, which the silence made: none is kept.
   'music.beats': (v, r) => ({ ...v, beats: (v.beats ?? []).filter((t) => !upTo(t, r)), downbeats: (v.downbeats ?? []).filter((t) => !upTo(t, r)), meter: null }),
+  'speech.voice': (v, r) => ({ ...v, stretches: (v.stretches ?? []).filter(([s, e]) => !overlaps(s, e, r)) }),
+  'speech.also': (v, r) => ({ ...v, lines: (v.lines ?? []).filter(([s, e]) => !overlaps(s, e, r)), ...(v.perhaps ? { perhaps: v.perhaps.filter(([s, e]) => !overlaps(s, e, r)) } : {}) }),
   'sound.speech': (v, r) => {
     const spans = (v.spans ?? []).filter(([s, e]) => !overlaps(s, e, r));
     return { ...v, spans, seconds: Math.round(spans.reduce((a, [s, e]) => a + e - s, 0) * 1e6) / 1e6 };

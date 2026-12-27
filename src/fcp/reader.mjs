@@ -21,7 +21,7 @@ import {
 } from './py.mjs';
 import {
   isMap, get, isBytes, frac, pair, parsePixelBounds, secs, rat, ozTime, num,
-  builtInEffect, ozmlParams, noteEffect, effectEntry, motionValues, customEffect, stackEffects,
+  builtInEffect, ozmlParams, noteEffect, effectEntry, customEffect, stackEffects,
 } from './effects.mjs';
 import {
   MAX_REF_DEPTH, AUDIO_SOURCE_TYPES, sequenceKind, extractMulticamAngles, readReferenceSequence,
@@ -509,7 +509,6 @@ export class Library {
 
   noteEffect(ent, intrinsic) { noteEffect(this.effectsUsed, ent, intrinsic); }
   effectEntry(st, pk) { return effectEntry(this, st, pk); }
-  motionValues(st, valuePks, userTemplate) { return motionValues(this, st, valuePks, userTemplate); }
   customEffect(st, ownerPk) { return customEffect(st, ownerPk); }
   stackEffects(st, stackPk) { return stackEffects(this, st, stackPk); }
 

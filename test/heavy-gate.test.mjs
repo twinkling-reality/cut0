@@ -103,6 +103,16 @@ test('small work somebody waits for is refused in plain words while memory is sh
   await assert.rejects(g.answer({ kind: 'test', waitMs: 60 }, async () => 1), (e) => e.status === 503 && /short of memory/.test(e.problems[0].fix));
 });
 
+test('work that takes next to no memory goes on while it is short, in a place and without one, until the Mac runs out', async () => {
+  let m = { level: 90, pressure: 2 }; const g = gateOf('gate-small', { memory: async () => m, readMs: 0 }); const late = () => AbortSignal.timeout(150);
+  const goes = async (more) => { try { const turn = await g.ask({ kind: 'test', signal: late(), ...more }); const n = await turn.run(async () => 1); turn.release(); return n; } catch (e) { assert.equal(e.name, 'AbortError'); return 0; } };
+  // 6 GB free is under the 10 that are kept, and over half of it.
+  for (const [now, all, small] of [[{ level: 90, pressure: 1 }, 1, 1], [{ level: 90, pressure: 2 }, 0, 1], [{ level: 6, pressure: 1 }, 0, 1], [{ level: 4, pressure: 1 }, 0, 0], [{ level: 90, pressure: 4 }, 0, 0]]) {
+    m = now; for (const place of [true, false]) assert.deepEqual([await goes({ place }), await goes({ place, small: true })], [all, small], `${JSON.stringify(now)} ${place}`);
+  }
+  assert.equal(g.places.taken(), 0);
+});
+
 // A watcher that says what it is told to: the readings of a Mac that ran out, with none of it taken.
 const played = () => {
   const w = { stopped: [], look: null };

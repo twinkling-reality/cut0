@@ -360,7 +360,7 @@ test('a tool that is there at the next start, and at the next cut0 doctor, is sa
   d = await start();
   for (let i = 0; i < 100 && !logs.some((l) => l.includes(`${f.project}: `)); i++) await new Promise((r) => setTimeout(r, 50));
   const line = logs.find((l) => l.includes(`${f.project}: `));
-  assert.match(line ?? '', new RegExp(`${f.project}: ${failed} tasks can be tried again: ffmpeg is here now\\. Nothing was started: in Settings, Footage, press Return on the folder, or run: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
+  assert.match(line ?? '', new RegExp(`${f.project}: ${failed} tasks can be tried again: ffmpeg is here now\\. Nothing was started: in Settings, Folders, press Return on the folder, or run: node bin/cut0\\.mjs ingest --project ${f.project} --retry-failed`));
   await d.ingest.idle();
   assert.equal((await f.row()).steps.failed, failed, 'nothing started alone');
   assert.equal(f.job('meta').id, meta);

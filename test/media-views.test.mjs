@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpDir, makeMedia, startTestDaemon, request, bearer, boardGet, ownerPost, tool, mint, withExif, setMp4Encoder } from './helpers.mjs';
-import { contentId, metaOfTags, iso6709, cameraOfStreams } from '../src/media.mjs';
+import { cameraWrote, contentId, metaOfTags, iso6709, cameraOfStreams } from '../src/media.mjs';
 import { mediaAssetId, sequenceAssetId } from '../src/fcp/connector.mjs';
 import { extractorActor, DAEMON, LATER_TIER } from '../src/store.mjs';
 import { makeLibrary, IDS } from './fcp-library.mjs';
@@ -203,6 +203,25 @@ test('a camera that names itself only in its encoder tag or stream handlers, as 
   assert.equal(taken?.value.day, '2025-03-04');
   const devices = (await media('&sources=files')).json.facets.device.map((x) => x.value);
   assert.ok(devices.includes('DJI Osmo Pocket 3'), devices.join(', '));
+});
+
+test('a file is taken for one its camera wrote when it names the camera and no other program left a trace in it', () => {
+  const apple = { 'com.apple.quicktime.make': 'Apple', 'com.apple.quicktime.model': 'iPhone 15 Pro', 'com.apple.quicktime.software': '17.1', 'com.apple.quicktime.creationdate': '2026-05-01T10:00:00+0200', creation_time: '2026-05-01T08:00:09.000000Z' };
+  const film = (tags = {}, tag = {}, duration = 9) => ({ format: { duration: String(duration), tags }, streams: [{ codec_type: 'video', tags: tag }] });
+  const by = (what, probed, yes) => assert.equal(cameraWrote(probed), yes, what);
+  by('a phone', film(apple, { handler_name: 'Core Media Video', encoder: 'HEVC' }), true);
+  by('a camera', film({ make: 'Canon', model: 'Canon EOS R6' }, { handler_name: 'VideoHandler', encoder: 'AVC Coding' }), true);
+  by('one that names itself where the encoder stands', film({ encoder: 'DJI OsmoPocket3' }, { handler_name: 'DJI.AVC' }), true);
+  by('one whose software is its own', film({ make: 'Acme', model: 'Eyes 2', software: 'Acme OS 4' }), true);
+  by('no camera named', film({ encoder: 'Lavf62.12.101' }, { handler_name: 'VideoHandler' }), false); by('nothing at all', {}, false);
+  // ffmpeg keeps the plain names of a .mov through a cut and a join, and what stands in the streams always.
+  by('cut by ffmpeg', film({ make: 'Canon', model: 'Canon EOS R6', encoder: 'Lavf62.12.101' }), false); by('the same of a DJI', film({ encoder: 'Lavf62.12.101' }, { handler_name: 'DJI.AVC' }), false);
+  by('written again by x264', film({ make: 'Canon' }, { encoder: 'Lavc62.28.101 libx264' }), false);
+  by('saved by another program', film({ ...apple, 'com.apple.quicktime.software': 'Captions 3.2' }), false);
+  // Apple's export keeps the names too, also where words were laid over the picture.
+  by('exported on a Mac', film({ make: 'Canon', model: 'Canon EOS R6' }, { handler_name: 'Core Media Video', encoder: 'H.264' }), false);
+  by('exported a day after it was taken', film({ ...apple, creation_time: '2026-05-02T08:00:00.000000Z' }, { handler_name: 'Core Media Video' }), false);
+  by('a long one, whose time is that of its end', film({ ...apple, creation_time: '2026-05-01T09:00:00.000000Z' }, {}, 3590), true);
 });
 
 test('meta jobs are never queued for non-local, gone, symlinked, sequence, or held-whole assets', async () => {

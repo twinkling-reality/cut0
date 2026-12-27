@@ -14,6 +14,7 @@ const step = (file) => f.hear(chat.token, 'version_faults', { ...S, at: 'step', 
 // One person in the boat and the net, another in the gull and the lamp, for all of their 20 s.
 async function seen(f) {
   await f.owned('setting', { name: 'vision.faces', value: true });
+  await f.owned('setting', { name: 'presence.say', value: true });
   const vision = extractorActor('vision', 'vision', '1');
   for (const [n, who, ...labels] of [['boat', 0, 'boat', 'people', 'beach'], ['net', 0, 'net', 'structure'], ['gull', 1], ['lamp', 1]]) {
     const run = f.d.store.startRun(vision, P, { asset: CLIPS[n], params: { every_s: 1 } });
@@ -74,14 +75,14 @@ test('a chat that starts: how much of everybody and everything is in the film as
 });
 
 test('a version proposed: the same comes with the answer', async () => {
-  const r = await f.ask(chat.token, 'propose', { project: P, branches: [{ scene: f.S.Market, label: 'Market A', rationale: 'A first try.', ranges: [{ asset: CLIPS.net, in: 0, out: 9 }, { asset: CLIPS.gull, in: 0, out: 2 }] }] });
+  const r = await f.ask(chat.token, 'propose', { project: P, branches: [{ scene: f.S.Market, label: 'Market A', rationale: 'A first try, for the light.', ranges: [{ asset: CLIPS.net, in: 0, out: 9 }, { asset: CLIPS.gull, in: 0, out: 2 }] }] });
   assert.deepEqual(r.counted, [{ version: r.records.branches[0], text: 'Person 1 is in 9 s of its 11 s; the next one, Person 2, is in 2 s.' }]);
 });
 
 test('off is one press of the owner', async () => {
   await f.owned('setting', { name: 'presence.say', value: false });
   assert.doesNotMatch(await step(f.write('market-v3', f.cut(['boat', 0, 10]))), /Counted in/);
-  const r = await f.ask(chat.token, 'propose', { project: P, branches: [{ scene: f.S.Market, label: 'Market B', rationale: 'A second try.', ranges: [{ asset: CLIPS.boat, in: 0, out: 6 }] }] });
+  const r = await f.ask(chat.token, 'propose', { project: P, branches: [{ scene: f.S.Market, label: 'Market B', rationale: 'A second try, for the light.', ranges: [{ asset: CLIPS.boat, in: 0, out: 6 }] }] });
   assert.equal(r.counted, undefined);
   assert.doesNotMatch(await f.hear(chat.token, 'session_brief', { session: 'dddddddd-4' }), /Counted in/);
 });
@@ -113,6 +114,9 @@ test('what cannot be read in the footage of a film leaves out its own line, not 
   const m = await madeFilm('told-odd', { parts: ['Opening'], quiet: false });
   try {
     await m.owned('setting', { name: 'vision.faces', value: true });
+    await m.owned('setting', { name: 'presence.say', value: true });
+    const repRule = (await m.owned('precedent', { kind: 'rule', scope: 'rule', text: 'No repeated moments.' })).ref;
+    await m.owned('check', { precedent: repRule, measure: 'footage.repeat', min_overlap_s: 0.2 });
     const run = m.d.store.startRun(extractorActor('vision', 'vision', '1'), P, { asset: CLIPS.boat, params: {} });
     m.d.store.observe(run, [{ name: 'vision.faces_reid', value: { frames: [null, { t: 0.5, faces: [null] }] } }]);
     const c = await m.chat();

@@ -19,6 +19,9 @@
 //     for what was asked later. A version followed from a file, or of a Final Cut project, is judged by
 //     what it plays now, and what it played when he kept the shot is read as it was (version-shots.mjs).
 //
+// A shot liked while a version of a part played on the Film page (`liked_in`) is kept like any other, and is wanted in
+// what comes: a version that was there already has not lost it.
+//
 // What the film plays of a part is the version he picked for it, else its newest (scene-tree.mjs
 // madeOf). Where the file of the one he picked was saved again since, the film goes on playing the
 // shots he picked, and those are read: a shot only the file has now is not in the film.
@@ -37,6 +40,8 @@ import { readTime, round6, ASSET_ID } from './records.mjs';
 import { HELD, PRIVATE } from './graph/schema.mjs';
 import { FILM } from './scenes.mjs';
 import { copyIndexOf } from './copies.mjs';
+import { shotOfNote } from './film-notes.mjs';
+import { parseNoteOrigin } from './note-origin.mjs';
 import { shotsOfVersion } from './shots.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
@@ -132,7 +137,7 @@ export function createKeeps({ store }) {
     const p = parse(row.data) ?? {};
     return {
       id: row.id, event: row.event, time: row.time, project: row.project, measure: row.measure, ...(p.condition ?? {}), asset: p.asset ?? null,
-      text: p.text ?? null, private: p.words_class === 'P', from: p.from ?? null, held_by: p.held_by ?? [], stood: p.stood ?? null,
+      text: p.text ?? null, private: p.words_class === 'P', from: p.from ?? null, liked_in: p.liked_in ?? null, held_by: p.held_by ?? [], stood: p.stood ?? null,
     };
   };
   const standing = (project) => q.standing.all(project, KEPT, LOCKED).map(recordOf);
@@ -301,7 +306,7 @@ export function createKeeps({ store }) {
     const h = holding(project, c, b.id);
     // A version that holds it says so whatever its age; one that does not is asked only when reached.
     if (h.state === 'kept') return { check: c, state: 'kept', shot: h.shot };
-    if (!reached(project, c, b)) return null;
+    if (!reached(project, c, b) || (c.liked_in?.version && !changedAfter(b, c.event))) return null;
     if (how === 'inside') {
       if (!partHeld(project, c, b)) return null;
       if (inFilm(project).some((x) => x.scene !== sceneOf(b) && relation(project, c.scene ?? FILM, x.scene) && filmHolds(project, c, x))) return null;
@@ -487,6 +492,14 @@ export function createKeeps({ store }) {
       const l = labels.forAsset(a);
       return l.label_source !== 'filename' ? l.label : reader.owner && l.file_name !== a.id ? l.file_name : null;
     }
+    // Which version of a part they liked it in, or kept it from: { version, label, part } or { cut, part }, the shot in it
+    // where that is known, and `line`; null where they did neither.
+    function likedIn(c) {
+      const l = c.liked_in ?? (c.from ? { version: c.from.version, shot: c.from.shot } : null);
+      if (!l) return null;
+      const part = l.version ? sceneName(store.getBranch(l.version)?.scene) : l.part;
+      return { ...l, ...(l.version ? { label: labelOf(l.version) } : {}), part, line: `${l.shot ? `shot ${l.shot} of ` : ''}${l.version ? `${named(l.version)}, a version of ${part}` : `${l.cut}, in ${part}`}` };
+    }
     const quote = (c) => { const w = words(c); return typeof w === 'string' ? ` The owner's words: "${w}"` : ''; };
     // Of the version's other shots an agent gets numbers: a followed file's clips and ranges are the
     // owner's side alone.
@@ -496,9 +509,11 @@ export function createKeeps({ store }) {
       const head = { id: c.id, scene: c.scene ?? null, scene_name: c.scene ? sceneName(c.scene) : null, time: c.time };
       if (!told(c)) return { ...head, ...HELD, text: words(c), line: 'The owner keeps a shot of a clip he holds back from agents: say so, and ask him before you cut around it.' };
       const what = whatIs(c);
+      const liked = c.liked_in && likedIn(c);
       return {
         ...head, clip: c.asset, in_s: c.in_s, out_s: c.out_s, what, text: words(c), from: c.from ? { version: c.from.version, label: labelOf(c.from.version), shot: c.from.shot, ...since(c.from.version, c) } : null,
-        line: `${reader.owner ? 'Kept' : 'Keep'}: ${what ? `${what}, ` : ''}${spanOf(c)}, ${c.least_s ? `at least ${r2(c.least_s)} s of it, ` : reader.owner ? '' : 'whole, '}${c.scene ? `in ${sceneName(c.scene)}` : 'anywhere in the film'}.${quote(c)}`,
+        ...(liked ? { liked_in: { ...c.liked_in, part: liked.part, ...(liked.label ? { label: liked.label } : {}) } } : {}),
+        line: `${reader.owner ? 'Kept' : 'Keep'}: ${what ? `${what}, ` : ''}${spanOf(c)}, ${c.least_s ? `at least ${r2(c.least_s)} s of it, ` : reader.owner ? '' : 'whole, '}${c.scene ? `in ${sceneName(c.scene)}` : 'anywhere in the film'}.${liked ? ` Liked ${liked.shot ? 'as' : 'in'} ${liked.line}.` : ''}${quote(c)}`,
       };
     }
     const lockedOut = (l) => ({
@@ -551,7 +566,7 @@ export function createKeeps({ store }) {
       for (const r of outcomeOf(project, id).kept) out.set(r.shot, [...(out.get(r.shot) ?? []), r.check.id]);
       return out;
     }
-    return { forVersion, reaching, marks, say: { told, whatIs, named, labelOf } };
+    return { forVersion, reaching, marks, say: { told, whatIs, named, labelOf, likedIn } };
   }
   const countsFor = (project, scene = null) => {
     const list_ = now(project).records.filter((c) => !scene || scene === FILM || relation(project, c.scene ?? FILM, scene));
@@ -605,8 +620,21 @@ export function createKeeps({ store }) {
     ])].filter((id) => id !== but);
     return by.length ? { held_by: by } : {};
   }
+  // Where a shot was liked, when that was while a version of a part played: a time of what an agent made, or of the cut
+  // the version is from, written as a comment's is.
+  function likedAt(project, origin, range) {
+    const made = /^made:(b\d+)(?::\d+(?:\.\d+)?)?$/.exec(isStr(origin) ? origin : '');
+    if (made) {
+      const { id } = versionIn(project, made[1], 'origin');
+      const at = heldIn(project, range, shotsFor(project, id));
+      return { version: id, ...(at?.state === 'kept' ? { shot: at.shot } : {}) };
+    }
+    const at = parseNoteOrigin(origin) && shotOfNote(store, project, origin);
+    if (!at) no('origin', 'origin is where the shot was liked: "made:<version>:<seconds>", or "watch:<cut>:<seconds>" with a cut that was sent.');
+    return { cut: at.film, part: at.part, shot: at.shot };
+  }
   function keepDraft(input, request) {
-    const project = opened(input, ['version', 'shot', 'asset', 'in', 'out', 'scene', 'text', 'class', 'let_go'], 'keep');
+    const project = opened(input, ['version', 'shot', 'asset', 'in', 'out', 'scene', 'origin', 'text', 'class', 'let_go'], 'keep');
     if (input.let_go !== undefined) {
       standingOne(project, input.let_go, KEPT, 'let_go');
       return draft(project, { retire: input.let_go }, request);
@@ -638,7 +666,7 @@ export function createKeeps({ store }) {
     const twin = standing(project).find((c) => c.measure === KEPT && canon(c.asset) === canon(asset) && (c.scene ?? null) === scene && Math.abs(c.in_s - from) < 0.005 && Math.abs(c.out_s - to) < 0.005);
     if (twin) no(input.version !== undefined ? 'shot' : 'asset', `this shot is kept already (${twin.id}).`, 409);
     return draft(project, {
-      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...heldNow(project, { asset, in_s: from, out_s: to }, kept?.version), ...wordsOf(input),
+      measure: KEPT, condition: { in_s: round6(from), out_s: round6(to), ...(scene ? { scene } : {}) }, scope: 'video', asset, ...(kept ? { from: kept } : {}), ...(input.origin !== undefined ? { liked_in: likedAt(project, input.origin, { asset, in_s: from, out_s: to }) } : {}), ...heldNow(project, { asset, in_s: from, out_s: to }, kept?.version), ...wordsOf(input),
     }, request);
   }
 
@@ -704,6 +732,6 @@ export function createKeeps({ store }) {
   return {
     // The work folders, so versions read from files are read here too.
     follow(workFolders) { followed = workFolders; held = { key: null }; },
-    standing, keepMoments, letGoMoments, stillHeld, holdsAct, viewFor, countsFor, rulesFor, filedShots, shotsFor, shotsAt, route, shotBack: back.shown, shotsFound: back.found,
+    standing, canonOf, keepMoments, letGoMoments, stillHeld, holdsAct, viewFor, countsFor, rulesFor, filedShots, shotsFor, shotsAt, route, shotBack: back.shown, shotsFound: back.found,
   };
 }

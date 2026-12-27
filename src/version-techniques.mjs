@@ -4,7 +4,7 @@
 // (sound_in, sound_out), or when it names a Final Cut project that holds the very same shots
 // (heardIn); else nothing is said of it.
 import { copyIndexOf } from './copies.mjs';
-import { createCheckHelpers } from './continuity/context.mjs';
+import { helpersOf } from './continuity/context.mjs';
 import { rateFor } from './frame-rate.mjs';
 import { Refusal } from './refusal.mjs';
 import { FILM } from './scenes.mjs';
@@ -40,7 +40,7 @@ export function techniquesIn({ store, project, ctx, film, ref, scene = null, tl,
   const signals = sigMap ?? loadShotSignals(store.db, project, ids);
   const list = parts ?? [{ at: 0, end: tl.duration.toNumber(), ...(/^b\d+$/.test(ref) ? { version: ref } : { version: film.nodes.get(scene)?.pick?.version?.branch ?? null, pinned: film.nodes.get(scene)?.pick?.pinned ?? null }) }];
   const sheet = sheetOf({
-    ctx, helpers: createCheckHelpers(store, project, ctx, ctx.reader), tl, active, clipOf, sigs: looksFor(ctx, signals, copiesOf), fps, edges: list.slice(1).map((x) => x.at),
+    ctx, helpers: helpersOf(ctx), tl, active, clipOf, sigs: looksFor(ctx, signals, copiesOf), fps, edges: list.slice(1).map((x) => x.at),
     opening: startsTheFilm(film, ref === FILM || (/^x\d+$/.test(ref) && !scene) ? FILM : scene),
   });
   // What a version file says of its shots is more than the ranges cut0 plays for it.
@@ -77,7 +77,7 @@ function heardIn({ store, ctx, film, v, own }) {
   const active = tl.items.filter((it) => it.enabled !== false && it.kind !== 'transition' && it.kind !== 'gap').sort((a, b) => a.at.cmp(b.at) || a.end.cmp(b.end));
   if (active.length !== own.shots.length) return null;
   const { clipOf } = copiesFor(store, v.project, new Set(active.map((it) => it.asset ?? it.libAsset).filter(Boolean)));
-  const sheet = sheetOf({ ctx, helpers: createCheckHelpers(store, v.project, ctx, ctx.reader), tl, active, clipOf, sigs: () => null, fps: rateFor(store, v.project, tl.rate).fps });
+  const sheet = sheetOf({ ctx, helpers: helpersOf(ctx), tl, active, clipOf, sigs: () => null, fps: rateFor(store, v.project, tl.rate).fps });
   const first = sheet.shots[0].at;
   const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < sheet.frame;
   if (!sheet.shots.every((x, i) => { const y = own.shots[i]; return x.clip && near(x.at - first, y.at) && near(x.end - first, y.end) && (y.under || (x.clip === y.clip && near(x.in, y.in))); })) return null;
@@ -165,13 +165,6 @@ function fileSheet({ store, ctx, film, v, signals = null, movieFps = null }) {
   const { times } = filmTimes(list, place);
   const ids = new Set(list.map((s) => s.asset).filter(Boolean));
   const { clipOf, copiesOf } = copiesFor(store, v.project, ids);
-  const takenAt = store.db.prepare("SELECT value FROM observations WHERE project = ? AND asset = ? AND name = 'meta.taken' ORDER BY event DESC LIMIT 1");
-  const takenOf = (id) => {
-    let t = null;
-    try { t = JSON.parse(takenAt.get(v.project, id)?.value ?? 'null')?.time ?? null; } catch { /* one that cannot be read says nothing */ }
-    const ms = Date.parse(t ?? ctx.assetOf(id)?.taken ?? '');
-    return Number.isFinite(ms) ? ms / 1000 : null;
-  };
   // The titles and the rendered pieces are timed in the version's movie. Where that is not known, a piece
   // may lie over any shot.
   const ahead = aheadOf(v, place);
@@ -184,7 +177,7 @@ function fileSheet({ store, ctx, film, v, signals = null, movieFps = null }) {
     })),
     fps: place.placed ? place.fps : movieFps, titles: v.titles && ahead !== null ? v.titles.map((t) => ({ from_s: t.from_s - ahead, to_s: t.to_s - ahead })) : null,
     pieces: (v.pieces ?? []).map((p) => (ahead === null ? { from_s: -Infinity, to_s: Infinity } : { from_s: p.from_s - ahead, to_s: p.to_s - ahead })),
-    look: looksFor(ctx, signals ?? loadShotSignals(store.db, v.project, ids), copiesOf), takenOf,
+    look: looksFor(ctx, signals ?? loadShotSignals(store.db, v.project, ids), copiesOf), takenOf: ctx.takenOf,
     soundIn: (id) => kindsOf(ctx.assetOf(id)).sound, loudOf: (id) => ctx.getLoudness(id),
     stillOf: (id) => kindsOf(ctx.assetOf(id)).still, heldOf: (s) => !ctx.reader.owner && ctx.isAssetRangeHeld(s.asset, ...[s.source_in_s, s.source_out_s].map((x) => (x === null ? null : seconds(x)))), opening: !!v.scene && startsTheFilm(film, v.scene),
   });

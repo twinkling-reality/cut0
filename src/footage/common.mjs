@@ -55,7 +55,8 @@ export function stem(w) {
   else if (x.length > 4 && x.endsWith('ed')) x = x.slice(0, -2);
   else if (x.length > 4 && /(?:ss|sh|ch|x|z)es$/.test(x)) x = x.slice(0, -2);
   else if (x.length > 3 && x.endsWith('s') && !x.endsWith('ss')) x = x.slice(0, -1);
-  if (x.length > 3 && /([bdfgklmnprt])\1$/.test(x) && x !== w) x = x.slice(0, -1);
+  // Running is run and travelling is travel; hills are no hil, and rolling is roll.
+  if (x.length > 3 && /(?:ing|ed)$/.test(w) && (/([bdfgkmnprt])\1$/.test(x) || /[aeiouy][^aeiouy]+[aeiouy]ll$/.test(x)) && x !== w) x = x.slice(0, -1);
   return x.length > 3 && x.endsWith('e') ? x.slice(0, -1) : x;
 }
 export const wordsIn = (text) => String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];

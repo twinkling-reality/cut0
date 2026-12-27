@@ -10,12 +10,16 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { adopt, jobNow } from './heavy/job.mjs';
-import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, withQos, soundRateOf, jobSignalNow, killOnAbort, tookTooLong } from './media.mjs';
+import { ffmpeg, run, nicedCmd, inputOf, toolVersion, whileIn, down6, up6, qosNow, withQos, soundRateOf, jobSignalNow, killOnAbort, tookTooLong } from './media.mjs';
+import { readMarks } from './clip-marks-read.mjs';
+import { readShots } from './clip-read.mjs';
 import { readRegularNoFollow } from './io-safe.mjs';
 import { whichOn, runProgram } from './doctor-probes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SWIFT_SOURCE = path.join(HERE, '..', 'native', 'cut0-extract.swift');
+// What is asked of voices beyond the words: built as the other is, by the first clip that needs it.
+export const VOICE_SOURCE = path.join(HERE, '..', 'native', 'cut0-voice.swift');
 export const FACES_REID_SCRIPT = path.join(HERE, '..', 'native', 'faces-reid.py');
 
 export function findOnnxPython() {
@@ -46,6 +50,8 @@ const RESAMPLE_PAD_S = 0.01;
 const RESAMPLE_TAPS = 20;
 export const MIN_SOURCE_RATE = 100;
 const REBUILD_MS = 10 * 60 * 1000;
+// How long the build may take: half a minute on a Mac with room. On a very full one it took more than five, and one that is stopped begins at nothing.
+const BUILD_MS = 20 * 60 * 1000;
 
 // The ranges to silence in the decode the music analysis reads, and the ranges then silent in it.
 // Held sound spreads past a range: through the resampler (RESAMPLE_PAD_S, RESAMPLE_TAPS at the
@@ -129,15 +135,16 @@ function runLines(bin, args, { input, onProgress, onItem, timeoutMs, signal } = 
 }
 
 // The kernel's path of a descriptor this process holds, as lsof reads it (the same vnode path); null
-// when it cannot tell. lsof writes a letter outside ASCII as its bytes (\xc3\xa9) and a backslash twice:
-// those are turned back, and the name is taken only when it leads to the very file that is open. A name
+// when it cannot tell. lsof writes a letter outside ASCII as its bytes (\xc3\xa9), a line's end or a tab as
+// \n or \t, and a backslash twice: those are turned back, and the name is taken only when it leads to the very file that is open. A name
 // with anything else escaped in it stays as it came and does not resolve, so it is never taken as inside.
 const LSOF = '/usr/sbin/lsof';
+const SPELLED = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
 export function plainLsofName(name) {
   if (!/\\/.test(name)) return name;
-  if (/\\(?!\\|x[0-9a-f]{2})/.test(name.replace(/\\\\/g, ''))) return null;
+  if (/\\(?!\\|[ntrbf]|x[0-9a-f]{2})/.test(name.replace(/\\\\/g, ''))) return null;
   const bytes = [];
-  for (const [, slash, hex, plain] of name.matchAll(/(\\\\)|\\x([0-9a-f]{2})|([^\\])/gu)) bytes.push(slash ? Buffer.from('\\') : hex ? Buffer.from(hex, 'hex') : Buffer.from(plain));
+  for (const [, slash, hex, letter, plain] of name.matchAll(/(\\\\)|\\x([0-9a-f]{2})|\\([ntrbf])|([^\\])/gu)) bytes.push(slash ? Buffer.from('\\') : hex ? Buffer.from(hex, 'hex') : Buffer.from(letter ? SPELLED[letter] : plain));
   return Buffer.concat(bytes).toString('utf8');
 }
 function sameFile(fd, file) {
@@ -184,11 +191,7 @@ export function createExtractor({
   workerIdleMs = 60000,
 } = {}) {
   const resolvedDataDir = dataDir ?? (workDir ? path.dirname(workDir) : null);
-  let building = null;
   let versions = null;
-  // The last build that failed, with the developer tools there: { at, error }. It is not tried again
-  // for REBUILD_MS, so a thousand clips do not start a thousand builds, unless forget() is called.
-  let failure = null;
   let unavailable = null;
   const rawCache = cacheDir !== undefined ? cacheDir : process.env.CUT0_EXTRACT_CACHE;
   const resolvedCache = typeof rawCache === 'string' && rawCache.trim() ? path.resolve(rawCache.trim()) : null;
@@ -248,22 +251,26 @@ export function createExtractor({
     if (w.dead || w.current) return;
     setSwiftWorkerRef(w, false);
     w.idleTimer = setTimeout(() => {
-      if (!w.dead && !w.current) {
-        w.dead = true;
-        swiftWorkers.delete(w);
-        syncExitHook();
-        try { w.proc.stdin.write(`${JSON.stringify({ id: ++swiftSeq, cmd: 'quit', args: [] })}\n`); } catch {}
-        try { w.proc.stdin.end(); } catch {}
-        setTimeout(() => { try { w.proc.kill('SIGTERM'); } catch {} }, 500).unref?.();
-      }
+      if (!w.dead && !w.current) closeSwiftWorker(w);
     }, workerIdleMs);
     w.idleTimer.unref?.();
   }
 
-  function spawnSwiftWorker(bin) {
-    const proc = spawn(...nicedCmd(bin, ['--batch']), { stdio: ['pipe', 'pipe', 'pipe'] });
+  // Ends one that has nothing to do.
+  function closeSwiftWorker(w) {
+    w.dead = true;
+    if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    swiftWorkers.delete(w);
+    syncExitHook();
+    try { w.proc.stdin.write(`${JSON.stringify({ id: ++swiftSeq, cmd: 'quit', args: [] })}\n`); } catch {}
+    try { w.proc.stdin.end(); } catch {}
+    setTimeout(() => { try { w.proc.kill('SIGTERM'); } catch {} }, 500).unref?.();
+  }
+
+  function spawnSwiftWorker({ bin, level, start }) {
+    const proc = spawn(...start, { stdio: ['pipe', 'pipe', 'pipe'] });
     const w = {
-      bin, proc, ready: false, dead: false, current: null, buf: '', stderr: '', idleTimer: null,
+      bin, level, proc, ready: false, dead: false, current: null, buf: '', stderr: '', idleTimer: null,
       readyResolve: null, readyReject: null, readyPromise: null,
     };
     w.readyPromise = new Promise((resolve, reject) => {
@@ -339,11 +346,12 @@ export function createExtractor({
       if (next.aborted) { swiftWaiters.shift(); continue; }
       let idle = null;
       for (const w of swiftWorkers) {
-        if (!w.dead && !w.current && w.bin === next.bin) { idle = w; break; }
+        if (!w.dead && !w.current && w.bin === next.bin && w.level === next.level) { idle = w; break; }
       }
-      if (!idle && swiftWorkers.size < maxSwiftWorkers) {
-        idle = spawnSwiftWorker(next.bin);
-      }
+      // One that has nothing to do makes room for one of the level that is asked for.
+      const other = !idle && swiftWorkers.size >= maxSwiftWorkers ? [...swiftWorkers].find((w) => !w.dead && !w.current) : null;
+      if (other) closeSwiftWorker(other);
+      if (!idle && swiftWorkers.size < maxSwiftWorkers) idle = spawnSwiftWorker(next);
       if (!idle) return;
       swiftWaiters.shift();
       next.assign(idle);
@@ -377,8 +385,9 @@ export function createExtractor({
         if (timer) { clearTimeout(timer); timer = null; }
         if (sig && onAbort) { sig.removeEventListener('abort', onAbort); onAbort = null; }
       };
+      // The level is that of who asks: the worker may be made, or handed over, at the end of another's work.
       const waiter = {
-        bin,
+        bin, level: qosNow(), start: nicedCmd(bin, ['--batch']),
         aborted: false,
         reject: (e) => {
           if (settled) return;
@@ -572,23 +581,32 @@ export function createExtractor({
     });
   }
 
-  // Build the Swift tool once per source version, into binDir, named by the source's hash.
+  // Build a Swift tool once per source version, into binDir, named by the source's hash.
   // When cacheDir (or CUT0_EXTRACT_CACHE) is set, reuse a verified cached binary across fresh runs
   // and save newly compiled binaries back into the cache atomically.
-  async function tool() {
-    if (building) {
-      const going = building;
+  // failure: the last build that failed, with the developer tools there: { at, error }. It is not tried again for
+  // REBUILD_MS, so a thousand clips do not start a thousand builds, unless forget() is called.
+  const reader = { name: 'cut0-extract', source: SWIFT_SOURCE, building: null, failure: null };
+  const voices = { name: 'cut0-voice', source: VOICE_SOURCE, building: null, failure: null };
+  const tool = () => builtOnce(reader);
+  // Who hears a clip goes on without this one (word-hearing.mjs): why it is not there is said here, once.
+  let toolless = null;
+  const voiceTool = () => builtOnce(voices).catch((e) => { if (e?.name !== 'AbortError' && toolless !== e.message) { toolless = e.message; log(`${e.message}. Words get rougher times, and no voice is told apart from what is around it`); } throw e; });
+  async function builtOnce(t) {
+    const { name: called, source } = t;
+    if (t.building) {
+      const going = t.building;
       const there = await going;
       if (fs.existsSync(there)) return there;
       // The tool was taken out of the data folder since: it is made again.
-      if (building === going) building = null;
-      return tool();
+      if (t.building === going) t.building = null;
+      return builtOnce(t);
     }
-    if (failure && Date.now() - failure.at < REBUILD_MS) throw failure.error;
-    building = (async () => {
-      const src = await fsp.readFile(SWIFT_SOURCE);
+    if (t.failure && Date.now() - t.failure.at < REBUILD_MS) throw t.failure.error;
+    t.building = (async () => {
+      const src = await fsp.readFile(source);
       const tag = crypto.createHash('sha256').update(src).digest('hex').slice(0, 12);
-      const name = `cut0-extract-${tag}`;
+      const name = `${called}-${tag}`;
       fs.mkdirSync(binDir, { recursive: true, mode: 0o700 });
       const bin = path.join(binDir, name);
       if (fs.existsSync(bin)) return bin;
@@ -596,7 +614,7 @@ export function createExtractor({
       if (resolvedCache) {
         const dirCheck = safeCacheDir(resolvedCache);
         if (!dirCheck.ok) {
-          if (!dirCheck.missing) log(`cache reuse skipped for cut0-extract (${tag}): ${dirCheck.why}`);
+          if (!dirCheck.missing) log(`cache reuse skipped for ${called} (${tag}): ${dirCheck.why}`);
         } else {
           const cached = path.join(resolvedCache, name);
           let renamed = false;
@@ -612,13 +630,13 @@ export function createExtractor({
               }
               await fsp.rename(tmp, bin);
               renamed = true;
-              log(`reused cached cut0-extract (${tag})`);
+              log(`reused cached ${called} (${tag})`);
               return bin;
             }
-            log(`cache reuse skipped for cut0-extract (${tag}): cached binary failed header check`);
+            log(`cache reuse skipped for ${called} (${tag}): cached binary failed header check`);
           } catch (e) {
             if (!['ENOENT', 'ELOOP', 'EIO_NOT_REGULAR', 'EIO_TOO_SMALL', 'EIO_TOO_LARGE', 'EIO_UID', 'EIO_MODE'].includes(e?.code)) {
-              log(`cache reuse skipped for cut0-extract (${tag}): ${e.message}`);
+              log(`cache reuse skipped for ${called} (${tag}): ${e.message}`);
             }
           } finally {
             if (!renamed) await fsp.rm(tmp, { force: true }).catch(() => {});
@@ -629,22 +647,23 @@ export function createExtractor({
       // there: it is not run then.
       const swiftc = await whichOn('swiftc');
       if (!swiftc || (swiftc === '/usr/bin/swiftc' && (await runProgram('/usr/bin/xcode-select', ['-p'])).code !== 0)) {
-        throw Object.assign(new Error('cut0-extract cannot be built: no Swift compiler'), { need: 'extractor', missing: 'swiftc' });
+        throw Object.assign(new Error(`${called} cannot be built: no Swift compiler`), { need: 'extractor', missing: 'swiftc' });
       }
-      log(`building cut0-extract (${tag})`);
-      // A build, never at the QoS of what the owner is looking at, whoever asked first.
+      log(`building ${called} (${tag})`);
+      // A build, never at the QoS of what the owner is looking at, whoever asked first. But all reading
+      // of footage waits for it: clamped, its 20 seconds of work took over 4 minutes on a full Mac.
       try {
-        await withQos('utility', () => run(...nicedCmd('swiftc', ['-O', SWIFT_SOURCE, '-o', tmp]), { timeoutMs: 5 * 60 * 1000 }));
+        await withQos('nice', () => run(...nicedCmd('swiftc', ['-O', source, '-o', tmp]), { timeoutMs: BUILD_MS }));
         await fsp.chmod(tmp, 0o700);
         await fsp.rename(tmp, bin);
       } catch (e) {
         await fsp.rm(tmp, { force: true }).catch(() => {});
         if (e?.name === 'AbortError') throw e;
-        const error = Object.assign(new Error(`cut0-extract could not be built: ${String(e.stderr || e.message).split('\n').find((l) => /error:/.test(l)) ?? e.message}`), { need: 'extractor', stderr: e.stderr, slow: e.signal === 'SIGTERM', cause: e });
-        failure = { at: Date.now(), error };
+        const error = Object.assign(new Error(`${called} could not be built: ${String(e.stderr || e.message).split('\n').find((l) => /error:/.test(l)) ?? e.message}`), { need: 'extractor', stderr: e.stderr, slow: e.signal === 'SIGTERM', cause: e });
+        t.failure = { at: Date.now(), error };
         throw error;
       }
-      failure = null;
+      t.failure = null;
       if (resolvedCache && path.resolve(binDir) !== resolvedCache) {
         const cached = path.join(resolvedCache, name);
         const ctmp = `${cached}.part-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -655,7 +674,7 @@ export function createExtractor({
             dirCheck = safeCacheDir(resolvedCache);
           }
           if (!dirCheck.ok) {
-            log(`could not save cut0-extract (${tag}) to cache: ${dirCheck.why}`);
+            log(`could not save ${called} (${tag}) to cache: ${dirCheck.why}`);
           } else {
             await fsp.copyFile(bin, ctmp);
             await fsp.chmod(ctmp, 0o700);
@@ -663,13 +682,13 @@ export function createExtractor({
           }
         } catch (e) {
           await fsp.rm(ctmp, { force: true }).catch(() => {});
-          log(`could not save cut0-extract (${tag}) to cache: ${e.message}`);
+          log(`could not save ${called} (${tag}) to cache: ${e.message}`);
         }
       }
       return bin;
     })();
-    building.catch(() => { building = null; });
-    return building;
+    t.building.catch(() => { t.building = null; });
+    return t.building;
   }
 
   // Tool names and versions, for every extractor run's registration. Kept once every tool answered:
@@ -697,7 +716,8 @@ export function createExtractor({
   }
 
   // Decode a sound stream to mono WAV in the work folder: 16 kHz for SoundAnalysis and Speech. The
-  // [t, t_end] ranges in `mute` (seconds from the first sample) are silent in it.
+  // [t, t_end] ranges in `mute` (seconds of the clip) are silent in it. A sound that begins later than the picture begins as
+  // much later in it, so that what is heard in it is at the clip's own seconds.
   async function wav(file, key, { start, duration, stream = 0, rate = 16000, mute = [] } = {}) {
     fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
     const out = path.join(workDir, `${key}.wav`);
@@ -712,7 +732,8 @@ export function createExtractor({
     // frame is silent when any of it is in a range, so nothing of a range is heard, and the silence
     // begins and ends at most one frame (under 6 ms at MUSIC_RATE) outside it. In fixed point, so the
     // downmix after it is the one an unmuted decode gets: outside the ranges the two are the same.
-    if (mute.length) args.push('-af', `aresample=${rate},asetpts=N/SR/TB,asetnsamples=n=${MUTE_FRAME}:p=0,volume=0:precision=fixed:enable='${whileIn(mute, { before: MUTE_FRAME / rate })}'`);
+    const placed = `aresample=${rate}:first_pts=0`;
+    if (!mute.length) args.push('-af', placed); else args.push('-af', `${placed},asetpts=N/SR/TB,asetnsamples=n=${MUTE_FRAME}:p=0,volume=0:precision=fixed:enable='${whileIn(mute, { before: MUTE_FRAME / rate })}'`);
     args.push('-ac', '1', '-ar', String(rate), '-c:a', 'pcm_s16le', '-f', 'wav', tmp);
     try {
       await ffmpeg(args);
@@ -731,8 +752,8 @@ export function createExtractor({
 
   // The path of an open file as the kernel has it now, for a descriptor this process holds: the
   // Swift tool inherits it as its fd 3. Null when the tool cannot tell. Until the tool is built (the
-  // first use of a new version builds it, which takes seconds), lsof tells it instead, so nothing
-  // the owner looks at waits on the build.
+  // first use of a new version builds it, which takes seconds), and when it was ended before it had
+  // answered (a Mac so full that it did not come to it), lsof tells it instead.
   let built = null;
   async function fdPath(fd) {
     if (!built) {
@@ -748,10 +769,10 @@ export function createExtractor({
       // A tool that is gone from the data folder is made again by the next step that needs it; until
       // then lsof tells.
       child.on('error', () => { clearTimeout(timer); built = null; resolve(lsofPath(fd)); });
-      child.on('close', () => {
+      child.on('close', (code, signal) => {
         clearTimeout(timer);
         const line = out.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((l) => l?.fd === 3);
-        resolve(typeof line?.path === 'string' ? line.path : null);
+        resolve(typeof line?.path === 'string' ? line.path : signal ? lsofPath(fd) : null);
       });
     });
   }
@@ -761,8 +782,8 @@ export function createExtractor({
     info,
     // Whether the last build of the Swift tool failed with the developer tools there, and why; and
     // to build it again the next time it is needed, however soon that is.
-    failed: () => (failure ? { slow: failure.error.slow === true } : null),
-    forget() { failure = null; },
+    failed: () => (reader.failure ? { slow: reader.failure.error.slow === true } : null),
+    forget() { reader.failure = voices.failure = null; },
     wav,
     dropWav,
     fdPath,
@@ -876,6 +897,46 @@ export function createExtractor({
       };
     },
 
+    // When each word of the given pieces of sound ({ file, offset }) is said, by the recogniser of dictation, which has that far
+    // better than the one above and mishears more of them: one list of [in_s, out_s, word, how sure] for each piece, null for one
+    // it could not hear. Null where no model of dictation is installed for that language (word-times.mjs then goes by the sound).
+    async wordTimes(pieces, { locale = 'en-US' } = {}) {
+      const { done, items } = await runLines(await voiceTool(), ['times', '--locale', locale], { input: `${pieces.map((p) => `${p.file}\t${p.offset}`).join('\n')}\n` });
+      if (!done.locale) return null;
+      const out = pieces.map(() => null);
+      for (const f of items) if (Array.isArray(f.words)) out[f.file] = f.words;
+      return out;
+    },
+
+    // What was said in the given pieces of sound with what else may have been said, by the recogniser of speech(): one list of
+    // [in_s, out_s, text, [others]] for each piece, null for one it could not hear (word-guesses.mjs reads them). Null where no
+    // model is installed for that language.
+    async guesses(pieces, { locale = 'en-US' } = {}) {
+      const { done, items } = await runLines(await voiceTool(), ['guesses', '--locale', locale], { input: `${pieces.map((p) => `${p.file}\t${p.offset}`).join('\n')}\n` });
+      if (!done.locale) return null;
+      const out = pieces.map(() => null);
+      for (const f of items) if (Array.isArray(f.heard)) out[f.file] = f.heard;
+      return out;
+    },
+
+    // The voice of each file without what is around it, as a WAV beside: [{ from, to }]. much: how much of what is around goes, in
+    // percent. bits: of a sample, 24 or 16. Throws where this Mac cannot.
+    async isolate(files, { much = 100, bits = 24 } = {}) {
+      const { items } = await runLines(await voiceTool(), ['isolate', '--much', String(much), '--bits', String(bits)], { input: `${files.map((f) => `${f.from}\t${f.to}`).join('\n')}\n` });
+      const bad = items.find((f) => f.error);
+      if (bad) throw new Error(bad.error);
+      return files;
+    },
+
+    // Talking, and what else a person is heard to do (laughing, breathing, coughing), in the windows sound() has: one list of
+    // { t, d, speech, top } for each file, null for one that could not be read.
+    async personSounds(files) {
+      const { items } = await runLines(await voiceTool(), ['sounds'], { input: `${files.join('\n')}\n` });
+      const out = files.map(() => null);
+      for (const f of items) if (Array.isArray(f.windows)) out[f.file] = f.windows;
+      return out;
+    },
+
     // Local unnamed speaker turn clustering over explicit [start, end] segments of one WAV file.
     async speakers(wavFile, segments) {
       const segArg = segments.map(([a, b]) => `${a}:${b}`).join(',');
@@ -913,16 +974,28 @@ export function createExtractor({
     },
 
     // Vision on one frame a second (a still is one frame). With a tolerance, each sample is the
-    // nearest frame that decodes cheaply within that many seconds; its own time is reported.
+    // nearest frame that decodes cheaply within that many seconds; its own time is reported. failed: those that could not be
+    // decoded; where that is all of them it throws, as every look at a movie does.
     async vision(file, { every = 1, size = 512, tolerance = 0, onProgress } = {}) {
       const { done, items } = await runSwift('vision', ['--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
-      return { frames: items, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
+      return { frames: items, failed: done.failed ?? 0, wall_s: done.wall_s, ms_per_frame: done.ms_per_frame ?? null };
     },
 
     // Local unnamed face feature prints per frame (opt-in only; Apple Vision on this Mac, no names).
     async faces(file, { every = 1, size = 768, tolerance = 0, onProgress } = {}) {
       const { done, items } = await runSwift('faces', ['--every', String(every), '--size', String(size), '--tolerance', String(tolerance), file], { onProgress });
-      return { frames: items, faces: done.faces ?? 0, dims: done.dims ?? 128, wall_s: done.wall_s };
+      return { frames: items, failed: done.failed ?? 0, faces: done.faces ?? 0, dims: done.dims ?? 128, wall_s: done.wall_s };
+    },
+
+    // What moves in a movie, ten times a second, and where people are five times a second (clip-tracks.mjs reads it).
+    async follow(file, { step = 0.1, people = 2, size = 640, skip = [], onProgress } = {}) {
+      const { done, items } = await runSwift('follow', ['--step', String(step), '--people', String(people), '--size', String(size), ...(skip.length ? ['--skip', skip.map(([a, b]) => `${a}:${b}`).join(',')] : []), file], { onProgress });
+      return { ...(items.find((x) => x.follow)?.follow ?? { step, moves: [], people: [] }), looked: done.looked ?? 0, wall_s: done.wall_s };
+    },
+    // How far the lips of every face are apart, fps times a second within the spans ([in, out] in seconds); never who.
+    async mouths(file, spans, { fps = 15, size = 768, onProgress } = {}) {
+      const { done, items } = await runSwift('mouths', ['--spans', spans.map(([a, b]) => `${a}:${b}`).join(','), '--fps', String(fps), '--size', String(size), file], { onProgress });
+      return { frames: items, looked: done.frames ?? 0, fps: done.fps ?? fps };
     },
 
     // Local 512-d AuraFace/ArcFace face re-ID via onnxruntime CoreML EP (strictly local, unnamed).
@@ -960,6 +1033,11 @@ export function createExtractor({
         fallback_calls: swiftFallbackCalls,
       };
     },
+
+    // The shots inside a clip (clip-read.mjs).
+    // What was put on a clip (clip-marks-read.mjs); the words in its frames are read by the Swift tool.
+    marks: (file, opts) => { fs.mkdirSync(workDir, { recursive: true, mode: 0o700 }); return readMarks(file, { ...opts, workDir, words: async (at, w, h, frames) => (await runSwift('words', ['--size', `${w}x${h}`, '--frames', frames.join(','), at])).items }); },
+    shots: (file, opts) => { fs.mkdirSync(workDir, { recursive: true, mode: 0o700 }); return readShots(file, { ...opts, workDir }); },
 
     // Frame prints of a movie (every `every` seconds, each the nearest frame within the
     // tolerance) or a still, written to `out`; none inside the skip ranges ([[t, t_end], ...]).

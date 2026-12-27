@@ -9,11 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { openPage, serveShots, madeShots } from './shots-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,7 +30,7 @@ const gridJs = `const box = document.querySelector('.sv-list'); const b = box.ge
   return { top: box.scrollTop, max: box.scrollHeight - box.clientHeight, scrolled: box.classList.contains('scrolled'), h: b.height, tiles, first: at(box.querySelector('.sv-tile[data-i="0"]')), chosen: at(box.querySelector('.sv-tile.chosen')) };`;
 
 test('a newly chosen version opens at its first shot; Left and Right still follow the shot in hand', { skip, timeout: 600000 }, async () => {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-shots4-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('shots4-clip'));
   const shots = madeShots();
   const d = await serveShots({ movie: path.join(clipDir, 'c1.mp4') });
   const chrome = await launchChrome();

@@ -1,0 +1,36 @@
+# The list of shots
+
+A film that is made with `cut0 kit` stands in lists: one for each part, under `film/v1/` in the film's folder, and `FILM.tsv`
+with the parts in their order. `cut0 kit lay` writes them from a story in words ([The shots, in words](../how-to/cut-by-cut.md#the-shots-in-words)),
+and every other command reads them. `cut0 kit init . --title "Lake weekend" --project <film> --fps 24 --parts "Weekend"` makes empty ones, with
+`--width 1080 --height 1920` for a film that is watched upright. A list can be changed by hand at any time: `cut0 kit lay` goes on from what stands in it ([Change a cut](change-a-cut.md)).
+
+A row is one shot, or one sound, with a tab between the columns; what is left empty is as usual.
+
+| Column | What it is |
+|---|---|
+| `kind` | `pic` a shot, `snd` a sound, `gap` black |
+| `row` | a name of your own for the row: `V1`, `A1`. A list may be numbered afresh at any time: cut0 knows a shot by what it shows |
+| `media`, `file` | the clip's id in cut0, and its file, seen from the film's folder |
+| `src_in`, `src_out` | from where to where in the clip, **in seconds** |
+| `rec_in`, `rec_out` | from where to where in the part, **in frames**; the first shot begins at 0 and each begins where the last one ends |
+| `lane` | 0 for the picture; any other number for sounds that play together |
+| `level_db` | how loud, 0 as recorded; `mute` for a shot whose own sound is not wanted |
+| `keys` | another loudness on the way: `frame:dB;frame:dB`, by the frames of the part. Each is added to `level_db`; between two it goes evenly from the one to the other, before the first and after the last it stays. `level_db` -4 with `100:0;112:-8` is -4 dB until frame 100 and -12 dB from frame 112 |
+| `fade_in`, `fade_out` | of the sound, in frames, inside the row: from silence at its start, to silence at its end |
+| `channels` | `L` or `R` to use one side of a recording alone |
+| `framing` | `fill` (as usual) or `fit`, which leaves bars; an upright clip fills with its middle |
+| `crop_l`, `crop_r`, `crop_t`, `crop_b` | how much of the clip is left out at each side, in percent of the clip, 45 at most. What is left fills the frame, so this alone moves into a picture: 20, 20, 15 and 25 show three fifths of it, a little above its middle |
+| `scale` | how large the picture is, in percent, after that: 100 fills the frame, 130 is closer |
+| `pos_x`, `pos_y` | how far the picture is moved, to the right and up, in the dots of the film's full size (`width` and `height` in `cut0.project.json`); it moves only as far as there is picture |
+| `speed` | 100 as filmed, 50 half as fast, 125 faster. `src_out` less `src_in` is then the length of the shot times the speed: a shot of 2 seconds at 125 takes 2.5 seconds of its clip |
+| `role` | what a sound is: `music`, `effects`, or `dialogue` for somebody speaking, which it is taken for where nothing is said |
+| `trans_out` | how a shot ends: `cut` (as usual), `dissolve:12` into the next one, `fade:48` to black; in frames |
+| `note` | why this shot is here. The person reads it beside the shot, so write it for them |
+
+A song over two parts, or a voice that goes over their border, is a row in each: in the second its `src_in` is where the first one stopped. cut0 joins
+them with no gap.
+
+A line that begins with `#` is no row. `cut0 kit lay` writes there, at the end of the list, the film's pictures a second and its size,
+and what was said of each shot, with a mark of the row as it was laid. Where the row is another by now, the row counts and not the words. Your own such lines stay. Where the
+song is said to lie elsewhere, or the whole story is said again, a list in which something was changed by hand is kept as `before` first.

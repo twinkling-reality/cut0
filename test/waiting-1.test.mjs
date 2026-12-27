@@ -27,18 +27,21 @@ const WATCH = `window.look = () => { window.seen = { opened: null, shown: null }
   window.look();
   const append = Element.prototype.append;
   Element.prototype.append = function (...kids) {
-    if (window.seen.opened === null && kids.some((k) => k?.matches?.('.techniques, .library, .breakdown'))) window.seen.opened = performance.now();
+    if (window.seen.opened === null && kids.some((k) => k?.matches?.('.page'))) window.seen.opened = performance.now();
     return append.apply(this, kids);
   };
   new MutationObserver(() => {
     if (window.seen.shown === null && document.querySelector('.wait > i')) window.seen.shown = performance.now();
   }).observe(document, { childList: true, subtree: true });`;
-const STANDS = `return [...document.querySelectorAll('.wait > i')].map((e) => ({ pic: e.classList.contains('wait-pic'), label: e.classList.contains('label'), x: parseFloat(e.style.left), y: parseFloat(e.style.top), w: parseFloat(e.style.width), h: e.getBoundingClientRect().height }));`;
+const STANDS = `return [...document.querySelectorAll('.page > :not([hidden]) > .wait > i')].map((e) => ({ pic: e.classList.contains('wait-pic'), label: e.classList.contains('label'), x: parseFloat(e.style.left), y: parseFloat(e.style.top), w: parseFloat(e.style.width), h: e.getBoundingClientRect().height }));`;
 const LOOK = `const probe = document.createElement('i'); document.body.append(probe); probe.style.color = 'var(--chapter-empty)'; const empty = getComputedStyle(probe).color; probe.remove();
-  const all = [...document.querySelectorAll('.wait > i')];
-  return { words: document.querySelector('.wait').textContent, fills: [...new Set(all.map((e) => getComputedStyle(e).backgroundColor))], empty,
+  const all = [...document.querySelectorAll('.page > :not([hidden]) > .wait > i')];
+  return { words: document.querySelector('.page > :not([hidden]) > .wait').textContent, fills: [...new Set(all.map((e) => getComputedStyle(e).backgroundColor))], empty,
     moving: document.getAnimations().length + all.filter((e) => { const s = getComputedStyle(e); return s.animationName !== 'none' || parseFloat(s.transitionDuration) > 0; }).length,
-    field: (() => { const r = document.querySelector('.tq-search-field').getBoundingClientRect(); return r.width > 0 && r.height > 0; })() };`;
+    field: (() => { const r = document.querySelector('.pg-field').getBoundingClientRect(); return r.width > 0 && r.height > 0; })() };`;
+
+// Where the list at the left begins.
+const LIST = `const e = document.querySelector('.pg-groups .grp-bar, .pg-groups .grp-heading, .page .grp-strip'); const b = e?.getBoundingClientRect(); return b && b.width > 0 ? { x: Math.round(b.left), y: Math.round(b.top) } : null;`;
 
 async function opened(chrome, url, { width, height }) {
   const tab = await chrome.tab();
@@ -69,9 +72,12 @@ for (const [width, height] of [[1440, 900], [1024, 768]]) {
       const { errors, ev, wait, shot } = await opened(chrome, d.url, { width, height });
       const seen = await wait('return window.seen.shown !== null && window.seen;');
       const after = seen.shown - seen.opened;
-      assert.ok(after >= 299, `not before 300 ms: ${after}`);
+      // The browser's timers and its clock are up to a few milliseconds apart.
+      assert.ok(after >= 295, `not before 300 ms: ${after}`);
       assert.ok(after < HOLD - 300, `long before the reads come: ${after}`);
       const stands = await ev(STANDS);
+      const list = await ev(LIST);
+      assert.ok(list, 'the list at the left is there from the start');
       const look = await ev(LOOK);
       assert.equal(look.words, '', 'no words');
       assert.deepEqual(look.fills, [look.empty], 'the empty picture fill only');
@@ -84,26 +90,25 @@ for (const [width, height] of [[1440, 900], [1024, 768]]) {
       await shot(`wait-techniques-${width}`);
       // The real ones, in the stand-ins' places.
       await wait("return !document.querySelector('.wait') && document.querySelector('.tq-cell .tq-pic') && document.querySelector('.tq-large').style.display !== 'none';");
-      const real = await ev(`const r = (s) => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width }; };
-        return { cell: r('.tq-cell'), words: r('.tq-cell-words'), large: r('.tq-large'), heading: r('.tq-groups .grp-heading') };`);
+      const real = await ev(`const r = (s) => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+        return { cell: r('.tq-cell'), pic: r('.tq-cell .tq-pic'), words: r('.tq-cell-words'), large: r('.tq-large') };`);
       const [first] = pics;
       near(real.cell.x, first.x, 'the first picture place, x');
       near(real.cell.w, first.w, 'the first picture place, width');
-      near(real.cell.y + real.cell.w, first.y + first.h, 'the first row\'s line, where a picture stands');
+      near(real.cell.y, first.y, 'where the first row begins');
       const name = lines.find((l) => l.label);
-      near(real.words.y, name.y, 'the name under it');
+      near(real.words.y - (real.pic.y + real.pic.h), name.y - (first.y + first.h), 'the name under it');
       const large = pics.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
       near(real.large.x, large.x, 'the large picture, x');
       near(real.large.y, large.y, 'the large picture, y');
-      near(real.heading.x, lines[0].x, 'the first heading, x');
-      near(real.heading.y, lines[0].y, 'the first heading, y');
+      assert.deepEqual(await ev(LIST), list, 'and stays where it was');
       await pause(400);
       await shot(`wait-techniques-${width}-loaded`);
       // A later visit: its reads are there at once, and nothing stands in.
       await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
-      await wait('return window.closedView === true && !document.querySelector(".techniques");');
+      await wait('return window.closedView === true && !document.querySelector(".page");');
       d.hold(0);
-      await ev("window.look(); const { createApi } = await import('/api.js'); const { openTechniques } = await import('/techniques.js'); openTechniques({ api: createApi(), project: 'film', title: 'A made-up trip' }); return true;");
+      await ev("window.look(); const { createApi } = await import('/api.js'); const { openFootage } = await import('/footage.js'); openFootage({ api: createApi(), project: 'film', title: 'A made-up trip', open: 'techniques' }); return true;");
       await wait("return document.querySelector('.tq-cell .tq-pic');");
       await pause(500);
       assert.equal(await ev('return window.seen.shown;'), null, 'no stand-in on a later visit');
@@ -113,40 +118,40 @@ for (const [width, height] of [[1440, 900], [1024, 768]]) {
   });
 }
 
-test('the Library stands in the same way: from 300 ms, its clips\' places, then its clips in them', { skip, timeout: 120000 }, async () => {
+test('the clips stand in the same way: from 300 ms, their places, then the clips in them', { skip, timeout: 120000 }, async () => {
   const d = await serveTechniques(madeTechniques(), { hold: HOLD });
   const chrome = await launchChrome();
   try {
     const { errors, ev, wait } = await opened(chrome, `${d.url}?view=library`, { width: 1440, height: 900 });
     const seen = await wait('return window.seen.shown !== null && window.seen;');
-    assert.ok(seen.shown - seen.opened >= 299 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
-    const look = await ev(LOOK.replace('.tq-search-field', '.lib-search'));
+    assert.ok(seen.shown - seen.opened >= 295 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
+    const look = await ev(LOOK);
     assert.deepEqual([look.words, look.fills, look.moving, look.field], ['', [look.empty], 0, true]);
     const first = (await ev(STANDS)).find((s) => s.pic);
     await wait("return !document.querySelector('.wait') && document.querySelector('.lib-cell .lib-pic');");
     const cell = await ev("const b = document.querySelector('.lib-cell').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width };");
     near(cell.x, first.x, 'the first clip\'s place, x');
     near(cell.w, first.w, 'the first clip\'s place, width');
-    near(cell.y + cell.w, first.y + first.h, 'the first row\'s line');
+    near(cell.y, first.y, 'where the first row begins');
     assert.deepEqual(errors, []);
   } finally { await chrome.close(); await d.close(); }
 });
 
-test('the Breakdown, which had only its top line while it waited, stands in from 300 ms, still, and they go when its reads come', { skip, timeout: 120000 }, async () => {
+test('who and what is in the footage stands in from 300 ms, still, and they go when its reads come', { skip, timeout: 120000 }, async () => {
   const d = await serveTechniques(madeTechniques(), { hold: HOLD });
   const chrome = await launchChrome();
   try {
     const { errors, ev, wait } = await opened(chrome, `${d.url}?view=breakdown`, { width: 1440, height: 900 });
     const seen = await wait('return window.seen.shown !== null && window.seen;');
-    assert.ok(seen.shown - seen.opened >= 299 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
-    const look = await ev(LOOK.replace("document.querySelector('.tq-search-field')", "document.querySelector('.breakdown .grp-list') ?? document.querySelector('.breakdown')"));
+    assert.ok(seen.shown - seen.opened >= 295 && seen.shown - seen.opened < HOLD - 300, `from 300 ms: ${seen.shown - seen.opened}`);
+    const look = await ev(LOOK);
     assert.deepEqual([look.words, look.fills, look.moving], ['', [look.empty], 0]);
+    const list = await ev(LIST);
+    assert.ok(list, 'the list at the left is there from the start');
     const stands = await ev(STANDS);
     assert.ok(stands.filter((s) => s.pic).length >= 4 && stands.filter((s) => !s.pic).length >= 6, JSON.stringify(stands));
-    await wait("return !document.querySelector('.wait') && document.querySelector('.breakdown .grp-strip');");
-    const heading = await ev("const b = document.querySelector('.breakdown .grp-heading').getBoundingClientRect(); return { x: b.left, y: b.top };");
-    near(heading.x, stands[0].x, 'the first heading, x');
-    near(heading.y, stands[0].y, 'the first heading, y');
+    await wait("return !document.querySelector('.wait') && document.querySelector('.page .grp-strip');");
+    assert.deepEqual(await ev(LIST), list, 'and stays where it was');
     assert.deepEqual(errors, []);
   } finally { await chrome.close(); await d.close(); }
 });

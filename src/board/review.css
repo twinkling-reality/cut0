@@ -1,14 +1,8 @@
-/* Review (review.js) on the tokens of board.css and the one sheet (style.html),
-   the Library's styles under its own names. Everything is placed by review.js in window pixels. */
-.review { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+/* Review (review.js) on the tokens of board.css, one part of its page (page.css). Everything is placed by
+   review.js in window pixels. */
+.review { display: contents; }
 .review > * { position: absolute; }
-
-/* The top line is the frame's (frame.js): the film's name pale, REVIEW, how many pale. */
-.review .rv-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* The groups are the left list (groups.js, board.css). What is said when an act fails stands over it. */
-.review .rv-pale { margin: 2px 0 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.review .rv-said { margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.review .rv-pale { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
 
 /* The list: under each part's name as a heading, a row for each finding or note, placed by
    review.js as the Library places its search results and in their measures (56 high, the picture's
@@ -17,11 +11,10 @@
    weight breaks them, so a row keeps its lines when it is chosen and said in that weight. The box
    fades at its foot and, once scrolled, at its head (board.css .scroll-fade); a row reaches 8 past
    its words on each side for the chosen row's band (board.css .chosen-band). */
-.review .rv-list { padding-left: 8px; box-sizing: border-box; }
 .review .rv-space { position: relative; }
-.review .rv-list-empty { margin: 2px 0 0; }
-.review .rv-part { position: absolute; left: 0; top: 0; margin: 0; height: 22px; font-size: var(--label-size); line-height: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.review .rv-line { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); height: 56px; margin-left: -8px; padding: 0 8px; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); text-align: left; color: var(--ink); cursor: pointer; }
+.review .rv-list-empty { position: absolute; left: 8px; top: 10px; }
+.review .rv-part { position: absolute; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0 8px; height: 22px; font-size: var(--label-size); line-height: 22px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review .rv-line { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: var(--gap); box-sizing: border-box; height: 56px; padding: 0 8px; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); text-align: left; color: var(--ink); cursor: pointer; }
 .review .rv-slot { flex: none; display: flex; align-items: center; justify-content: center; width: 64px; height: 48px; }
 .review .rv-pic { position: relative; flex: none; display: block; }
 .review .rv-line-words { flex: 1; min-width: 0; display: block; }
@@ -34,7 +27,6 @@
    its own shape, ONE line under it in the label size, the chosen one's line in ink; the pointer
    over one not in hand shows its corner marks at low strength, and pressed it gives a little
    (scale 0.97), neither with Reduce motion. The box itself is placed by review.js. */
-.review .rv-list.tiles { padding-left: 0; }
 .review .rv-tile { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); color: inherit; cursor: pointer; }
 .review .rv-tile .rv-pic { position: absolute; }
 .review .rv-tile-at { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -70,6 +62,7 @@
    box of pictures. The one that plays has the chosen mark and its line in ink. */
 .review .rv-place { position: absolute; padding: 0; border: 0; background: none; font: inherit; letter-spacing: var(--text-track); color: inherit; text-align: left; cursor: pointer; }
 .review .rv-place .rv-pic { position: absolute; left: 0; top: 0; }
+.review .rv-place .picture-play { left: 8px; bottom: 8px; }
 .review .rv-place-line { position: absolute; left: 0; right: 0; font-size: var(--label-size); line-height: var(--label-line); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .review .rv-place.playing .rv-pic::after { opacity: 1; }
 .review .rv-place.playing .rv-place-line { color: var(--ink); }
@@ -89,3 +82,17 @@
 .review .rv-rows { display: grid; grid-template-columns: 72px 1fr; column-gap: var(--gap); row-gap: 6px; margin: 18px 0 0; font-size: var(--text-size); line-height: var(--text-line); }
 .review .rv-rows dt { color: var(--ink-3); }
 .review .rv-rows dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
+/* What an agent marked, and a rule made of what was measured: a small heading over its words and its buttons. */
+.review .rv-more { flex: none; margin-top: 18px; font-size: var(--text-size); line-height: var(--text-line); }
+.review .rv-more-head { margin: 0 0 4px; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.review .rv-terms { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--gap); row-gap: 6px; margin: var(--row) 0 0; }
+.review .rv-terms dt { color: var(--ink-3); }
+.review .rv-terms dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.review .rv-select { width: auto; max-width: 100%; margin-top: var(--gap); }
+.review .rv-check { display: flex; align-items: center; gap: var(--row); min-height: 32px; margin-top: 4px; color: var(--ink-2); }
+.review .rv-check > input { margin: 0; accent-color: var(--ink); }
+.review .rv-acts { display: flex; flex-wrap: wrap; gap: var(--row); margin-top: var(--gap); }
+.review .rv-act { height: 28px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: var(--text-track); cursor: pointer; }
+.review .rv-act:hover { background: var(--hair); }
+.page.small .rv-act { height: 44px; padding: 0 18px; border-radius: 22px; }
+.page.small :is(.rv-select, .rv-check) { height: 44px; }

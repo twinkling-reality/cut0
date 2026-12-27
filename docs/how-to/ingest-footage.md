@@ -9,11 +9,11 @@ the lead adds as added by the lead.
 
 With no film yet, or a film with no footage, press `J` (Add footage) on the film and choose the folder in
 the Mac's own window. Choosing it adds it. The first folder makes the film, which takes the folder's
-name; change it in Settings, under Film. The pictures arrive by themselves as the clips are read in. A
+name; change it in Settings, under General. The pictures arrive by themselves as the clips are read in. A
 folder cut0 cannot use stands there by its name with why, and `J` chooses another. If it was the wrong
 one, `Z` takes it out again, as long as you have done nothing else.
 
-To add another folder to the film that is open: in Settings, under Footage, Folders, choose "Add
+To add another folder to the film that is open: in Settings, under Folders, choose "Add
 footage" and press Return (or press A from any folder), and choose the folder. Its row then says how far
 it is.
 
@@ -51,12 +51,12 @@ command line only.
 
 ## Take a folder out again
 
-In Settings, under Footage, Folders, choose the folder and press `Z`. It says how many clips leave the
+In Settings, under Folders, choose the folder and press `Z`. It says how many clips leave the
 film and how many stay, and Return takes the folder out. Only you can; no agent can.
 
 - The files stay where they are, and cut0 deletes nothing of its own either: its log gets one event more.
-- The folder's clips are in no answer from then on: not in the Library, the Breakdown or a search, and not
-  in what an agent reads. An agent that had a clip's id from before is told that it is not in the film any
+- The folder's clips are in no answer from then on: not on the Footage page or in a search, and not in what
+  an agent reads. An agent that had a clip's id from before is told that it is not in the film any
   more. What was running for them stops.
 - A clip that another folder of the film holds too stays. So does one a version uses, until that version is
   dropped or replaced by a newer one; a shot you kept, and one you asked back, hold their clip as well.
@@ -128,8 +128,9 @@ its reading-in stands (`state`), the same in a few plain words with how much of 
 Two more fields say what the line leaves out:
 
 - `waiting`: why nothing moves now, while the folder is not finished and ingest waits for the Mac:
-  "This Mac is busy now. Reading in goes on by itself when it is not." The ingest line of `cut0
-  status --project` names what it waits on (load or memory).
+  "This Mac is busy now. Reading in goes on by itself when it is not." While new clips are still to be found, copied
+  small or looked at, which goes on over the load limit too: "This Mac is busy now. New clips are read in all the same,
+  one after another." The ingest line of `cut0 status --project` names what it waits on (load or memory).
 - `wrong`: what went wrong, in whole sentences: "10 tasks failed: ffmpeg is missing. Fix: brew install
   ffmpeg.", "The folder is not there any more. Fix: Put it back."
 
@@ -163,6 +164,7 @@ A failed job is counted in `failed`, never in `finished`.
 | `job-memory`, `job-time` | The job took more memory or time than a job may, and was stopped. | Raise that [limit](limit-heavy-work.md) in Settings, This Mac |
 | `job-programs` | The job started more programs at once than a job may, and was stopped. | Try again; if it happens again it is a fault of cut0 |
 | `mac-memory` | The Mac ran short of memory, and this was the biggest job. | Try again when less is going on |
+| `mac-pictures` | The Mac could not decode or make pictures just then. That says nothing of the clip. | Nothing: cut0 tries again by itself, at each start and up to four times. If it stays, the clip cannot be decoded on this Mac |
 | `other` | cut0 does not know the cause. It says what the tool said, without any path. | Read those words, then try again |
 
 The names of the files are for you alone: they stand in Settings and in the board's own reads, and
@@ -172,7 +174,7 @@ never in the status command or in anything an agent reads.
 
 Put right what is named, then:
 
-- On the board, in Settings, Footage, Folders, choose the folder and press Return. cut0 looks at the Mac and
+- On the board, in Settings, Folders, choose the folder and press Return. cut0 looks at the Mac and
   the files first. While nothing has changed it says "Not tried." and starts nothing.
 - From the command line:
 
@@ -225,15 +227,21 @@ These are options of `cut0 serve`:
 
 - `--qos tier|background|utility|off` sets the QoS of ffmpeg and the footage reader. With `tier`, the
   default, proxies run at utility QoS and the analysis at background QoS, but the first look at new
-  footage, and the one that makes its pictures searchable, are only niced. One value sets one QoS
+  footage, what else a first cut is made from (what is heard and said, the beats of the songs), the look
+  that makes its pictures searchable, and what somebody asked for and waits for (a
+  version made to play, a cut with and without a technique, the film file) are only niced. One value sets one QoS
   for every job; `off` sets none. What the owner is looking at (first frames, and the previews the
   owner's board asks for) is never clamped or niced, whatever this says.
 - `--load-limit <n>` is the one-minute load average above which ingest jobs and agents' preview
   renders wait: by default the number of cores, at most 20. Jobs also wait while memory pressure is
-  high. What the owner is looking at never waits for the load. Unless you give a limit of your own
+  high, but for finding new clips and reading when each was filmed, one file after the other. What the owner is looking at never waits for the load. Unless you give a limit of your own
   here, neither do the first steps of footage you just added: finding its clips, their small copies, the
-  first look at them and the one that makes their pictures searchable. They start while less than 90
-  percent of the cores' time is in use, as a Mac with much open has a high load and free cores.
+  first look at them, the one that makes their pictures searchable, and what a first cut is made from: when a clip was
+  filmed, how loud it is, what is heard and said in it, and the beats of the songs, which come first. Two at a time go
+  on, as a Mac with much open has a high load and free cores, and one at a time while 90 percent of the cores' time or
+  more is in use. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
+  background gets next to nothing on a Mac that fills up, and would keep the places until it has room again.
+  A song is listened to right away, before the small copies of the clips are made: a cut is laid on its beats.
 - How many jobs run at once in all, what one may take and how much memory stays free are set in
   Settings, This Mac, not here: [Keep heavy work inside limits](limit-heavy-work.md).
 - `--remux-hevc` copies HEVC video into an MP4 instead of encoding an H.264 proxy, for files that
@@ -241,8 +249,8 @@ These are options of `cut0 serve`:
 
 ## Hold a clip back
 
-Press `H` on a clip in the Library. No agent is told about it from then on: not its name, its pictures, nor
-what is said in it. Its card says "Held back" in place of its picture, and `H` on it lets it go. cut0 shows
+Press `H` on a clip in Footage. No agent is told about it from then on: not its name, its pictures, nor
+what is said in it. Its card says "Held back" in place of its picture, and `H` on it stops holding it back. cut0 shows
 a held clip to nobody, not even you: `O` points at its file in Finder, where you can look at it. It says only
 which clip it is: its name, file, folder, length and size, and when it was taken. Its name is how you find it,
 and no list or count at the left has it for what is in it, until you let it go. A part of

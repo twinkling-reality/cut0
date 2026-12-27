@@ -27,6 +27,7 @@ import { Refusal, requestMeta } from '../refusal.mjs';
 import { redactText, sha256 } from '../redact.mjs';
 import { PRIVATE } from '../graph/schema.mjs';
 import { SOURCE } from './settings.mjs';
+import { emptyWal } from '../sqlite-safe.mjs';
 
 export const TEXT_CAP = 8000;
 export const HEARD_ID = /^hd[1-9]\d{0,11}$/;
@@ -116,7 +117,7 @@ const owed = new WeakSet();
 function forget(db) {
   if (db.isTransaction) { owed.add(db); return; }
   try {
-    const wc = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    const wc = emptyWal(db);
     if (wc?.busy) owed.add(db); else owed.delete(db);
   } catch { owed.add(db); }
 }

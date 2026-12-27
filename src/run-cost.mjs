@@ -44,7 +44,7 @@ export function leftFor(id, limit, spent, known = true) {
 }
 
 // Whose account a run is paid from, as far as cut0 knows it.
-const accountOf = (program, route) => (route === 'fireworks' ? 'Fireworks' : program === USUAL_AGENT ? 'Claude' : null);
+const accountOf = (program) => (program === USUAL_AGENT ? 'Claude' : null);
 const NO_BILL = 'On a plan with no bill for each run, that is what it would have cost.';
 // The example film's agent is a stand-in that asks no model (demo.mjs): nobody's money.
 export const FREE_LINE = 'Ask and Agent runs start the example film\'s stand-in: it asks no model and costs nothing.';
@@ -52,9 +52,9 @@ const FREE_SHORT = 'The example film\'s stand-in answers, at no cost';
 // line says it whole; short is the one line the board has room for: before a run beside the ask box, and at
 // a plan that waits. go_usd: the higher limit to agree to a plan with, once it has used up its own.
 // counts_usd: what a plan that did not say its cost counts as, which is all it was given.
-export function paidBy({ program, route = 'anthropic', limit_usd, spent_usd = null, counts_usd = null, plan = false, free = false }) {
+export function paidBy({ program, limit_usd, spent_usd = null, counts_usd = null, plan = false, free = false }) {
   if (free) return { account: null, program: null, limit_usd: null, free: true, ...(plan ? { spent_usd: null, left_usd: null } : {}), line: FREE_LINE, short: FREE_SHORT };
-  const account = accountOf(program, route);
+  const account = accountOf(program);
   const on = account ? `on your own ${account} account, with ${program}` : `with ${program}, on the account it is signed in to`;
   const known = isUsd(spent_usd);
   const spent = known ? spent_usd : counts_usd ?? limit_usd;

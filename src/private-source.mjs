@@ -15,6 +15,9 @@ const listed = (v) => (Array.isArray(v) ? v : []);
 // The records a text names by their ids, as an agent says where it has a quote from.
 const named = (text) => (typeof text === 'string' ? text.match(/\b[a-z]{1,2}\d{1,15}\b/g) ?? [] : []);
 
+// All that an agent writes in one story the film could be told by, and in a change to one that it passes on (stories.mjs).
+const storyWords = (p) => [p.name, p.does, p.costs, p.text, p.step?.text, p.step?.does, p.step?.costs, p.step?.job, p.step?.why, ...listed(p.moments).flatMap((m) => [m?.job, m?.why, m?.backwards]), ...listed(p.against).map((a) => a?.why)];
+
 // The records each kind of event rests on. What only names a record and says nothing about it, as a check
 // that goes or comes back, is not here. A lock in the place of another is of its own version.
 const RESTS_ON = {
@@ -32,6 +35,8 @@ const RESTS_ON = {
   version_state: (p, ref) => [ref],
   version_hold: (p, ref) => [ref],
   note_status: (p, ref) => [ref],
+  // A story made from a private one, and what is done with it: said of it, changed in it, chosen.
+  story_way: (p, ref) => [ref, p.from, ...storyWords(p).flatMap(named)],
 };
 // The words of an agent's that may be his, copied while he shared them: [what it gives as his, its own].
 const COPIES = {
@@ -39,6 +44,8 @@ const COPIES = {
   lift_proposal: (p) => [p.why],
   conflict: (p) => [p.why],
   precedent: (p) => [p.text, ...listed(p.rejected).map((r) => r?.reason)],
+  story_way: storyWords,
+  happening: (p) => [p.title, p.what, p.feels, p.good_for, p.looks],
 };
 
 const statements = new WeakMap();
@@ -50,7 +57,7 @@ function ask(db) {
       beside: db.prepare("SELECT class FROM precedents WHERE project = ? AND event < ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1"),
       shared: db.prepare("SELECT project FROM settings WHERE name = 'share.private' AND value = 'true'"),
       his: db.prepare(`SELECT id, class, payload FROM events WHERE actor_type = 'owner' AND project = ? AND id > ?
-        AND kind IN ('precedent', 'owner_words', 'check', 'verdict', 'version_state', 'version_hold', 'override', 'lift', 'agent_ask', 'answer', 'comment', 'note_status', 'project_premise') ORDER BY id`),
+        AND kind IN ('precedent', 'owner_words', 'check', 'verdict', 'version_state', 'version_hold', 'override', 'lift', 'agent_ask', 'answer', 'comment', 'note_status', 'project_premise', 'story_plan') ORDER BY id`),
       passed: db.prepare("SELECT event AS id, class, data AS payload FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? ORDER BY event"),
       exported: db.prepare("SELECT id, class FROM events WHERE actor_type = 'owner' AND kind = 'version_state' AND ref = ? AND json_type(payload, '$.export') IS NOT NULL ORDER BY id DESC LIMIT 1"),
       head: db.prepare('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1'),
@@ -81,7 +88,7 @@ export function exportClass(db, state, own) {
 }
 
 const plain = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const wordsIn = (p) => [p?.text, p?.note, p?.reason, p?.kind_of, p?.question, p?.context, p?.premise, p?.verdict?.text, ...listed(p?.rejected).map((r) => r?.reason)].filter((x) => typeof x === 'string').map(plain).filter(Boolean).map((x) => ` ${x} `);
+const wordsIn = (p) => [p?.text, p?.note, p?.reason, p?.kind_of, p?.question, p?.context, p?.premise, p?.verdict?.text, ...listed(p?.rejected).map((r) => r?.reason), ...listed(p?.parts).flatMap((x) => [x?.name, x?.role, x?.feel]), ...listed(p?.songs).flatMap((x) => [x?.title, x?.part, x?.role, x?.feel])].filter((x) => typeof x === 'string').map(plain).filter(Boolean).map((x) => ` ${x} `);
 // His words in a film, and those passed on for him: [{ id, class, words }]. Each is read from the log once, as
 // a start reads a log of days anew and holds all that agents wrote in it against them. The hash of the newest
 // event there was says whether they are the log's still: a write that is undone leaves its number to another.
@@ -126,11 +133,11 @@ function copied(db, at, texts) {
 export function classFrom(db, ev) {
   const of = RESTS_ON[ev.kind];
   const own = ev.class ?? 'D';
-  if (!of || own === 'N') return own;
+  if ((!of && !COPIES[ev.kind]) || own === 'N') return own;
   const p = ev.payload ?? {};
   const at = ev.id ?? Number.MAX_SAFE_INTEGER;
   let cls = own;
-  for (const id of of(p, ev.ref)) if (id) cls = most(cls, recordClass(db, id));
+  for (const id of of?.(p, ev.ref) ?? []) if (id) cls = most(cls, recordClass(db, id));
   // His words on a check, the same as on a private rule of his: that rule's, whether it names it or not.
   if (cls === 'D' && ev.kind === 'check' && p.text && ask(db).beside.get(ev.project, at, p.text)?.class === 'P') cls = 'P';
   if (cls === 'D' && ev.type === 'agent' && COPIES[ev.kind] && copied(db, at, COPIES[ev.kind](p))) cls = 'P';

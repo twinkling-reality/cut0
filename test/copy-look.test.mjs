@@ -4,13 +4,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { record, remake, write } from './copy-made.mjs';
 import { later, lookAt, mayBe } from '../src/copy-look.mjs';
 import { inspect } from '../src/media.mjs';
+import { tmpDir } from './helpers.mjs';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-copy-look-'));
+const dir = tmpDir('copy-look');
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const PX = 320 * 180, HZ = 24000;
 const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p'];

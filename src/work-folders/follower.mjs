@@ -37,15 +37,15 @@ import path from 'node:path';
 import { Refusal, checkProjectId, requestMeta, extractorActor } from '../refusal.mjs';
 import { openRegularNoFollow, writeFileAtomic } from '../io-safe.mjs';
 import { marksOf, signedText, whole } from '../read-marks.mjs';
-import { inspect, remuxable, makeRemux, makeProxy, serveFile, jobSignalNow } from '../media.mjs';
+import { inspect, remuxable, makeRemux, makeProxy, serveFile, jobSignalNow, withQos } from '../media.mjs';
 import { openGate } from '../heavy/gate.mjs';
 import { plainly } from '../heavy/job.mjs';
 import { pathField } from '../redact.mjs';
 import { keyIn } from '../own-keys.mjs';
-import { FILE_STATE, saidWhen, versionShotsOf } from '../version-shots.mjs';
+import { FILE_STATE, versionShotsOf } from '../version-shots.mjs';
 import { shownIn, HIDDEN } from '../reasons.mjs';
-import { NO_LINE, reasonOf } from '../says-why.mjs';
-import { createProjectContext, filmForReader } from '../compare.mjs';
+import { NO_LINE, noReason, reasonOf } from '../says-why.mjs';
+import { createProjectContext, filmForReader, filmNow } from '../compare.mjs';
 import { loadShotSignals, computeActionFrame, computeShotCrop, changeSaid, withTechniques } from '../shots.mjs';
 import { kindsOf } from '../preview-plan.mjs';
 import { differences } from '../techniques.mjs';
@@ -55,14 +55,19 @@ import { seconds } from '../time.mjs';
 import { SOURCE, previewId, validateWorkFolder, readSwitches } from './settings.mjs';
 import { CHANGED, stillAt } from '../ingest/place.mjs';
 import { LIST_EXT, MAX_DEPTH, MAX_FILE_BYTES, TABLE_EXT, nameKey, safeText, readVersion, createLook, plainFile, namedPreview, stemOf } from './version-file.mjs';
+import { begunIn } from './begun.mjs';
+import { SENT_NOTE, filmFolder, isIgnoredPath, partNamed, readProjectFormat, readFilmManifest } from './project-format.mjs';
+import { sceneKey } from '../scenes.mjs';
 import { SHOWN, matchShots, changesOf, removedOf, steady } from './changes.mjs';
 import { listChanges, titleKey, pieceKey } from './extras.mjs';
 import { createOwnParts } from './own-parts.mjs';
 import { LIST_FIELDS, createEditLists } from './edit-lists.mjs';
 import { createMomentLists, readMoments } from './moment-lists.mjs';
 import { inPlay } from './edit-names.mjs';
+import { parseEditTableTsv } from '../edit-table-parse.mjs';
+import { mixAgainst, mixOf } from '../list-differs.mjs';
 import { MAX_TABLE_BYTES, createChecks } from './checks.mjs';
-import { askOf, runCompare, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
+import { askOf, runCompare, soundSaid, countsOf, flaggedOf, withWords, compareLine, compareProblems } from './compare.mjs';
 
 export const OBSERVATION = FILE_STATE;
 const ACTOR = extractorActor('work-folder', 'cut0-work-folder', '1');
@@ -86,7 +91,7 @@ const BY_NEIGHBOURS = new Set(['method', 'join']);
 // reader takes from it (a shot's liked, what is inside a rendered piece, its sound) reaches its version.
 export const READER = 8;
 // The same of an edit list.
-const LIST_READER = 6;
+const LIST_READER = 7;
 // How long the files wait for the chats to be read again first.
 const CHATS_FIRST_MS = 2 * 60 * 1000;
 // What a version file may give as lists in the version's own clock, kept as the file gives them.
@@ -122,7 +127,18 @@ export function createWorkFolders({
   const states = versionShotsOf(store);
   const { versions, clipMatch, clipOf, matched, projectsOf, rateFor, placeOf } = states;
   const parts = createOwnParts({ store, versions, tool: TOOL, now });
-  const editLists = createEditLists({ store, states, parts, filesNow: () => state.files, now,
+  // Where the film of a followed folder is made: there, or in a folder inside it that an agent began it in, as the last look found
+  // them (root -> their paths in it). And how its lists lie there.
+  const filmDirs = new Map();
+  const filmIn = (root, project) => filmFolder(store, project, root, filmDirs.get(root) ?? null);
+  const formatIn = (root, project) => { const at = filmIn(root, project); return { at, fmt: readProjectFormat(at, store, project) }; };
+  // Whether a path in a followed folder is no part of the film: inside the folder the film is made in, by how that one is laid out.
+  const ignoredIn = (root, project) => {
+    const { at, fmt } = formatIn(root, project); if (at === root) return (rel) => isIgnoredPath(rel, fmt);
+    const outer = readProjectFormat(root, store, project); const under = `${path.relative(root, at)}${path.sep}`;
+    return (rel) => (rel.startsWith(under) ? isIgnoredPath(rel.slice(under.length), fmt) : isIgnoredPath(rel, outer));
+  };
+  const editLists = createEditLists({ store, states, parts, filesNow: () => state.files, now, filmIn,
     record: (sw, root, rel, id, v, hash, make) => record(sw, root, path.join(root, rel), rel, id, v, hash, make), observe: observeOnce });
   const momentLists = createMomentLists({ db, observe: observeOnce });
   // The lists that stand for a version a file gives, with the names of its clips as they have them.
@@ -135,6 +151,8 @@ export function createWorkFolders({
   const folderProblems = new Map();
   // What was found in each folder, kept from look to look (version-file.mjs createLook).
   const looks = new Map();
+  const ignores = new Map(); // root -> whether a path in it is no part of the film, as of the last look
+  const begun = new Map(); // a folder: what its agents are making of its parts now, as one text
   const jobs = new Map();
   const checks = createChecks({ store });
   // The edit table each version names, as last read: id -> { file, size, mtime, parsed }, or
@@ -162,6 +180,24 @@ export function createWorkFolders({
     if (here === p.made) continue;
     if (fs.existsSync(here)) p.made = here; else delete state.previews[id];
   }
+  // One movie has one copy, however many versions play it; an older cut0 made each version its own.
+  const copyOfMovie = new Map();
+  for (const p of Object.values(state.previews)) {
+    if (!p?.made || p.status !== 'ready') continue;
+    const movie = `${p.file}\0${p.size}\0${p.mtime}`;
+    if (!copyOfMovie.has(movie)) copyOfMovie.set(movie, p.made);
+    else if (p.made !== copyOfMovie.get(movie)) { p.made = copyOfMovie.get(movie); dirty = true; }
+  }
+  const making = new Map();
+  // A copy no version plays any more goes, and what was left of one that cut0 stopped in the middle of.
+  function sweep() {
+    if (making.size) return;
+    const used = new Set(Object.values(state.previews).map((p) => p?.made && path.basename(p.made)));
+    let names = [];
+    try { names = fs.readdirSync(playDir); } catch { return; }
+    for (const f of names) if (/^wf[0-9a-f]{12}-/.test(f) && !used.has(f)) try { fs.rmSync(path.join(playDir, f), { force: true }); } catch { /* the next time */ }
+  }
+  if (copyOfMovie.size) sweep();
 
   function save() {
     if (!dirty) return;
@@ -274,10 +310,20 @@ export function createWorkFolders({
 
   // ---------- one file ----------
 
+  // What a version file carries of how it came to be, kept as the file gives it.
+  const TRIED = ['from_version', 'from_list', 'asked'];
+  const triedOf = (v) => Object.fromEntries(TRIED.filter((k) => v[k]).map((k) => [k, v[k]]));
+  // The version it was tried from: by its id in cut0, else by the list it names. root: its folder, where it is not kept yet.
+  function triedFrom(project, v, root = v.folder) {
+    if (v.from_version) { const b = store.getBranch(v.from_version); if (b?.project === project) return [...versions.values()].find((x) => x.branch === b.id) ?? { branch: b.id }; }
+    const at = v.from_list && root ? state.files[path.resolve(root, v.from_list)]?.id : null;
+    const x = at ? versions.get(at) : null;
+    return x?.branch && x.project === project ? x : null;
+  }
   // The version as a branch on its part: { id, scene }. Refused (a Refusal) when the store refuses it.
   // scene: one of the film's, or only a name, for a part this version makes. source: what it is known by
   // there: its id, with what it was before once it stood in another part.
-  function branchFor(project, id, v, shots, scene, tie, by, source = id) {
+  function branchFor(project, id, v, shots, scene, tie, by, source = id, root) {
     // Its title is read by every agent of the film, so a part's name the owner keeps private is not in it.
     const title = scene.id && store.sceneRow(project, scene.id)?.class === 'P' ? v.version : `${scene.name} ${v.version}`;
     const seen = db.prepare('SELECT id FROM branches WHERE project = ? AND src = ?').get(project, `${SOURCE}:${source}`);
@@ -290,7 +336,7 @@ export function createWorkFolders({
     const tries = tie
       ? [...(tie.length && tie.length.toNumber() > 0 ? [[{ asset: tie.sequence, in: '0', out: tie.length.toString() }]] : []), [`cut0://asset/${tie.sequence}`]]
       : [...(now.ranges.length ? [now.ranges.map((r) => ({ asset: r.asset, in: r.in, out: r.out }))] : []), []];
-    const after = v.after ? [...versions.values()].find((x) => x.project === project && x.branch && nameKey(x.part) === nameKey(v.part) && nameKey(x.version) === nameKey(v.after)) : null;
+    const after = triedFrom(project, v, root) ?? (v.after ? [...versions.values()].find((x) => x.project === project && x.branch && nameKey(x.part) === nameKey(v.part) && nameKey(x.version) === nameKey(v.after)) : null);
     let d;
     for (let i = 0; i < tries.length; i++) {
       const ranges = tries[i];
@@ -313,13 +359,16 @@ export function createWorkFolders({
     return store.getBranch(ev.ref);
   }
 
+  // What a list said of a shot's own sound stays with it when a version file is read again that says nothing of it.
+  const ownSoundKept = (was, s) => (was?.own_sound && s.own_sound === undefined && s.sound_in === undefined && s.sound_out === undefined && ['media', 'in', 'out'].every((k) => was[k] === s[k]) ? { own_sound: was.own_sound } : {});
+
   // One state of a version file, written to the log: the version (once) and this state of it.
   // Returns a plain reason when the version could not be placed as a record, else null. make: a part
   // may be made for it, when the film has none of the name.
   function record(sw, root, file, rel, id, v, hash, make = false) {
     const project = sw.project;
     const prev = versions.get(id);
-    const shots = v.shots.map((s) => ({ ...s, asset: s.media ? clipOf(project, s.media) : null }));
+    const shots = v.shots.map((s, i) => ({ ...s, ...ownSoundKept(prev?.shots[i], s), asset: s.media ? clipOf(project, s.media) : null }));
     const taken = prev?.branch ? madeOf(project, id, prev.branch) : null;
     const goes = !!taken || parts.leaves(project, prev, v.part);
     const stays = !!prev?.branch && !goes;
@@ -333,7 +382,7 @@ export function createWorkFolders({
       const writer = writerOf([file, ...(sw.given ? [path.join(sw.given, rel)] : [])]) ?? `${SOURCE}-${sw.first}`;
       try {
         const made = store.atomic(() => {
-          const b = branchFor(project, id, v, shots, scene.id ? scene : { name: parts.freeName(project, v.part) }, tie, writer, goes ? `${id}:${prev.branch}` : id);
+          const b = branchFor(project, id, v, shots, scene.id ? scene : { name: parts.freeName(project, calledIn(root, project, v.part)) }, tie, writer, goes ? `${id}:${prev.branch}` : id, root);
           if (goes) parts.replaced(project, prev, b.scene);
           return b;
         });
@@ -345,7 +394,7 @@ export function createWorkFolders({
     }
     if (branch && branch === prev?.branch) scene = { id: prev.scene, name: prev.scene_name };
     const value = {
-      id, folder: root, file: rel, hash, part: v.part, version: v.version, title: v.title, line: v.line, after: v.after,
+      id, folder: root, file: rel, hash, part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, ...triedOf(v),
       branch, scene: branch ? scene.id : null, scene_name: branch ? scene.name : null, ...(branch ? {} : { unplaced: problem ?? scene.why }),
       by, fcp: tie ? { sequence: tie.sequence, name: tie.name } : prev?.fcp ?? null, fcp_named: v.fcp, preview_named: v.preview,
       ...(v.fps ? { fps: v.fps } : {}), ...(typeof v.preview_from_s === 'number' ? { preview_from_s: v.preview_from_s } : {}),
@@ -442,19 +491,22 @@ export function createWorkFolders({
     if (!found.lists.length) return;
     const unread = [];
     const film = filmKnown(sw.project);
+    // Or what was written of the cut it was sent in, which may come after its lists.
+    const notes = new Map(found.json.filter((x) => x.st && path.basename(x.rel) === SENT_NOTE).map((x) => [path.dirname(x.file), x.st.mtime]));
+    const filmOf = (file) => { const at = notes.get(path.dirname(file)); return at ? `${film}:${at}` : film; };
     for (const f of found.lists) {
       const { st } = f;
       if (!st || st.size > MAX_FILE_BYTES) continue;
       here.add(f.file);
       const known = state.files[f.file];
-      if ((!known && found.partial) || (known && known.r === LIST_READER && known.size === st.size && known.mtime === st.mtime && !(known.unsure && known.film !== film))) continue;
+      if ((!known && found.partial) || (known && known.r === LIST_READER && known.size === st.size && known.mtime === st.mtime && !(known.unsure && known.film !== filmOf(f.file)))) continue;
       if (now() - st.mtime < settleMs) continue;
       unread.push(f);
     }
     if (!unread.length) return;
     const first = !Object.keys(state.files).some((file) => LIST_EXT.has(path.extname(file).toLowerCase()) && file.startsWith(root + path.sep));
     editLists.begin();
-    const ctx = editLists.around(sw.project, root, found.lists.map((f) => f.rel));
+    const ctx = editLists.around(sw.project, root, found.lists.map((f) => f.rel), theirsIn(root, sw.project));
     const made = new Map();
     for (const f of unread) { const d = path.dirname(f.file); made.set(d, Math.max(made.get(d) ?? 0, f.st.mtime)); }
     const order = new Map(unread.map((f) => {
@@ -466,7 +518,7 @@ export function createWorkFolders({
       return x.turn - y.turn || (x.at === y.at ? 0 : x.at - y.at) || (x.dir < y.dir ? -1 : x.dir > y.dir ? 1 : 0) || x.tried - y.tried || inPlay(x.part, y.part) || a.st.mtime - b.st.mtime || (a.file < b.file ? -1 : 1);
     });
     for (const f of unread) ctx.waiting.set(f.file, f);
-    for (const f of unread) { ctx.waiting.delete(f.file); readList(sw, root, f, ctx, first, film); }
+    for (const f of unread) { ctx.waiting.delete(f.file); readList(sw, root, f, ctx, first, filmOf(f.file)); }
     editLists.keepFilms(sw, root);
   }
   // What a list cut0 was not sure of is read again for: the film has other clips or parts.
@@ -500,8 +552,14 @@ export function createWorkFolders({
       if (folderProblems.get(root) !== 'gone') { folderProblems.set(root, 'gone'); ver++; }
       return;
     }
-    if (!looks.has(root)) looks.set(root, createLook({ maxDepth, maxEntries, now }));
+    ignores.set(root, ignoredIn(root, sw.project));
+    if (!looks.has(root)) looks.set(root, createLook({ maxDepth, maxEntries, now, ignore: (rel) => ignores.get(root)(rel) }));
     const found = looks.get(root)(root, { all });
+    const dirs = found.json.filter((f) => path.basename(f.rel) === 'cut0.project.json' && path.dirname(f.rel) !== '.').sort((a, b) => (b.st?.mtime ?? 0) - (a.st?.mtime ?? 0)).map((f) => path.dirname(f.rel));
+    filmDirs.set(root, found.partial ? [...new Set([...dirs, ...(filmDirs.get(root) ?? [])])] : dirs);
+    const { at: made, fmt } = formatIn(root, sw.project);
+    const making = begunIn(path.join(made, fmt.parts_dir ?? 'film/v1'), now()).map((x) => [x.part, x.name]).join('\n');
+    if ((begun.get(root) ?? '') !== making) { begun.set(root, making); ver++; }
     const problem = found.truncated ? 'truncated' : null;
     if ((folderProblems.get(root) ?? null) !== problem) { if (problem) folderProblems.set(root, problem); else folderProblems.delete(root); ver++; }
     const here = new Set();
@@ -528,7 +586,8 @@ export function createWorkFolders({
     if (!found.partial) for (const file of Object.keys(state.files)) {
       if (!here.has(file) && file.startsWith(root + path.sep)) { delete state.files[file]; changed(); }
     }
-    for (const v of versions.values()) if (v.folder === root && v.project === sw.project) { watchPreview(root, v, found.movies); watchNamed(root, v); }
+    listed = { root, project: sw.project, parts: readFilmManifest(made, fmt)?.parts ?? [] };
+    try { for (const v of versions.values()) if (v.folder === root && v.project === sw.project) { watchPreview(root, v, found.movies); watchNamed(root, v); } } finally { listed = null; }
   }
 
   // The other files a version names: its edit table and its rendered pieces. Looked for on each
@@ -585,7 +644,7 @@ export function createWorkFolders({
   function place(sw, v, make = false) {
     const file = path.join(v.folder, v.file);
     if (v.from === 'list' ? !editLists.held(v.id) : state.files[file]?.hash !== v.hash) return;
-    const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table_named ? { edit_table: v.edit_table_named } : {}), shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out, ...(v.from === 'list' ? { list: Object.fromEntries(LIST_FIELDS.filter((k) => v[k] !== undefined).map((k) => [k, v[k]])) } : {}) };
+    const shape = { part: v.part, version: v.version, title: v.title, line: v.line, after: v.after, ...triedOf(v), fcp: v.fcp_named, preview: v.preview_named, fps: v.fps ?? null, preview_from_s: v.preview_from_s ?? null, ...Object.fromEntries(LISTS.filter((k) => v[k]).map((k) => [k, v[k]])), ...(v.edit_table_named ? { edit_table: v.edit_table_named } : {}), shots: v.shots.map(({ asset: _a, ...s }) => s), left_out: v.left_out, ...(v.from === 'list' ? { list: Object.fromEntries(LIST_FIELDS.filter((k) => v[k] !== undefined).map((k) => [k, v[k]])) } : {}) };
     const placed = make || (!v.branch && (madeOf(v.project, v.id) ?? parts.partOf(v.project, v.part)).id);
     const tied = !v.fcp && tieOf(v.project, shape);
     if (!placed && !tied) return;
@@ -600,9 +659,28 @@ export function createWorkFolders({
   // The movie of a version: the one the file names, else the one named <file's name>-preview
   // anywhere under the folder (an MP4 before another kind, then the newest). Every film saved as edit lists
   // has a list of the same name, so one of those is named for its version, or lies beside a list of it.
+  // The movie the film's list of parts names for a part (FILM.tsv) is of the list the part is cut from now, and of no
+  // earlier version of it: where cut0 knows which version that list stands for, it is that one's alone, and not before
+  // it was made again after the list was saved.
+  let listed = null; // while a folder is gone through: its list of parts, read once
+  // A part as the film's own list calls it ("The lake"), where the file of its shots has only what a file name can hold (THE_LAKE.tsv).
+  const calledIn = (root, project, part) => { const name = partNamed(listedNow(root, project), part)?.name; return name && sceneKey(name) === sceneKey(part) ? name : part; };
+  const listedNow = (root, project) => (listed?.root === root && listed.project === project ? listed.parts : partsListed(root, project));
+  const partsListed = (root, project) => { const { at, fmt } = formatIn(root, project); return readFilmManifest(at, fmt)?.parts ?? []; };
+  function nowMovie(root, v) {
+    const parts = listedNow(root, v.project);
+    // By its list where that is known: a list may call its part otherwise than the film does.
+    const p = parts.find((x) => x.table_file && state.files[x.table_file]?.id === v.id) ?? partNamed(parts, v.part);
+    if (!p?.preview_file) return null;
+    const list = p.table_file ? state.files[p.table_file] : null;
+    if (!list?.id) return p.preview_file;
+    return list.id === v.id && (plainFile(p.preview_file)?.mtime ?? 0) >= list.mtime ? p.preview_file : null;
+  }
   function movieOf(root, v, movies) {
     const named = namedPreview(root, path.join(root, v.file), v.preview_named);
     if (named) return named;
+    const fromManifest = nowMovie(root, v);
+    if (fromManifest) return fromManifest;
     const list = (v.from === 'list' ? editLists.moviesOf(v, root, movies) : movies.get(stemOf(v.file).toLowerCase()) ?? [])
       .map((m) => ({ ...m, st: plainFile(m.file) })).filter((m) => m.st)
       .sort((a, b) => (a.ext === '.mp4' ? 0 : 1) - (b.ext === '.mp4' ? 0 : 1) || b.st.mtime - a.st.mtime);
@@ -611,7 +689,17 @@ export function createWorkFolders({
   function watchPreview(root, v, movies) {
     const file = movieOf(root, v, movies);
     const p = state.previews[v.id];
-    if (!file) return;
+    if (!file) {
+      // One that had the movie of its part's list, and is not what that list says now: it keeps it while the movie is
+      // still as it was then, and has none once the next version's is there.
+      if (p && !jobs.has(v.id) && listedNow(root, v.project).some((x) => x.preview_file === p.file)) {
+        const is = plainFile(p.file);
+        if (!p.its || (!p.made && (is?.size !== p.size || is.mtime !== p.mtime))) { delete state.previews[v.id]; changed(); }
+      }
+      return;
+    }
+    const its = file === nowMovie(root, v);
+    if (its && p?.file === file && p.status === 'ready' && !p.its) { p.its = true; changed(); }
     const st = plainFile(file);
     if (!st) return;
     // A movie left as being looked at with no job behind it (cut0 stopped first) is looked at again.
@@ -626,10 +714,10 @@ export function createWorkFolders({
     if (jobs.has(v.id)) return;
     state.previews[v.id] = { file, root, ...st, status: 'pending' };
     changed();
-    jobs.set(v.id, prepare(v, file, root, st, p?.made ?? null).then(() => queueChecks(v.id), (e) => {
+    jobs.set(v.id, prepare(v, file, root, st).then(() => { if (its && state.previews[v.id]) state.previews[v.id].its = true; queueChecks(v.id); }, (e) => {
       state.previews[v.id] = { file, root, ...st, status: 'failed', error: plainly(e) ?? String(e?.problems?.[0]?.fix ?? e?.message ?? e).split('\n')[0].slice(0, 300) };
       changed();
-    }).finally(() => { jobs.delete(v.id); markBuilt(v.id); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
+    }).finally(() => { jobs.delete(v.id); sweep(); markBuilt(v.id); if (!stopping) { try { save(); } catch { /* next look */ } tell(); } }));
   }
 
   // What is done with a version's movie once it plays: each step by the name its result is kept
@@ -671,17 +759,24 @@ export function createWorkFolders({
     }
   }
   // What plays: the movie as it is when a browser plays it, else a copy made on this Mac.
-  async function prepare(v, file, root, st, old) {
-    const tag = `${v.id}-${st.size.toString(16)}-${st.mtime.toString(16)}`;
-    const info = await inspect(file, 'preview', { id: tag });
-    if (info.type !== 'video') throw new Error('the preview is not a movie');
-    let made = null;
-    if (!info.reasons.every((r) => PLAYS_AS_IT_IS.has(r))) {
+  // The copy is named by the movie, not by the version: versions that play one movie wait for one copy of it.
+  function toPlay(file, st) {
+    const tag = `wf${sha(file).slice(0, 12)}-${st.size.toString(16)}-${st.mtime.toString(16)}`;
+    if (!making.has(tag)) making.set(tag, (async () => {
+      const info = await inspect(file, 'preview', { id: tag });
+      if (info.type !== 'video') throw new Error('the preview is not a movie');
+      if (info.reasons.every((r) => PLAYS_AS_IT_IS.has(r))) return { info, made: null };
       const m = { ...info, path: file };
       const make = () => (remuxable(m) ? makeRemux : makeProxy)(m, { proxyDir: playDir, log });
-      made = (await heavy.run({ kind: 'a movie to play', first: true, signal: stopper.signal }, make)).out;
-    }
-    if (old && old !== made) { try { fs.rmSync(old, { force: true }); } catch { /* kept */ } }
+      return { info, made: (await heavy.run({ kind: 'a movie to play', first: true, signal: stopper.signal }, () => withQos('nice', make))).out };
+    })().finally(() => making.delete(tag)));
+    return making.get(tag);
+  }
+  async function prepare(v, file, root, st) {
+    const same = Object.values(state.previews).find((p) => p?.made && p.status === 'ready' && p.file === file && p.size === st.size && p.mtime === st.mtime && fs.existsSync(p.made));
+    const { info, made } = same
+      ? { made: same.made, info: { reasons: same.why_made, duration: same.duration_s, fps: same.fps, width: same.width, height: same.height, audio: same.sound } }
+      : await toPlay(file, st);
     state.previews[v.id] = {
       file, root, ...st, status: 'ready', as_is: !made, ...(made ? { made, why_made: info.reasons } : {}),
       duration_s: info.duration ?? null, fps: info.fps ?? null, width: info.width ?? null, height: info.height ?? null, sound: Boolean(info.audio),
@@ -704,11 +799,16 @@ export function createWorkFolders({
     } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version state not set: ${String(e?.message ?? e).slice(0, 200)}`); }
   }
 
+  // What is wrong with the reason a version's file gives, in words, where it gives one that is none; else null.
+  function emptyLine(v) {
+    const { before } = v.line ? linkOf(v) : {};
+    return v.line ? noReason(v.line, { names: [v.version, v.part], before: before?.branch ? { name: before.branch, reason: before.line } : null }) : null;
+  }
   // A version whose file said why it is there only after it was first read: its record says so from then.
   function sayWhy(id) {
     const v = versions.get(id);
     const b = v?.branch && v.line ? store.getBranch(v.branch) : null;
-    if (!b || reasonOf(b)) return;
+    if (!b || emptyLine(v) || !noReason(reasonOf(b), { names: [v.version, v.part] })) return;
     try { store.setVersionState({ actor: b.author, type: 'agent', ...TOOL }, v.project, { branch: b.id, why: safeText(v.line) }); } catch (e) { if (!(e instanceof Refusal)) log(`work folders: version reason not set: ${String(e?.message ?? e).slice(0, 200)}`); }
   }
 
@@ -806,10 +906,10 @@ export function createWorkFolders({
   // All of this is worked out when it is read, from the newest state of every version, and never
   // written: a file that arrives late, or is read again, changes what another version carries
   // only through the chain of versions the files themselves name.
-  let derived = { key: null, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map() };
+  let derived = { key: null, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map(), heard: new Map() };
   function derivedNow() {
     const key = `${store.head().hash}\0${ver}`;
-    if (derived.key !== key) derived = { key, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map() };
+    if (derived.key !== key) derived = { key, parts: null, links: new Map(), outs: new Map(), tables: new Map(), lists: new Map(), compares: new Map(), heard: new Map() };
     return derived;
   }
   const nameOf = (v) => `${v.part} ${v.version}`;
@@ -832,6 +932,8 @@ export function createWorkFolders({
   // The version a file names in "after": of its own part, by name. With more than one of that
   // name, the one in the same folder, else the one read first.
   function namedBy(v) {
+    const from = triedFrom(v.project, v);
+    if (from?.id && from.id !== v.id) return from;
     if (!v.after) return null;
     const k = nameKey(v.after);
     return peersOf(v).filter((x) => nameKey(x.version) === k)
@@ -842,7 +944,7 @@ export function createWorkFolders({
   // cut0 has not found is compared with nothing: it is never compared with another one instead.
   function beforeOf(v) {
     if (v.from === 'list') return listBefore(v);
-    if (v.after) {
+    if (v.after || namedBy(v)) {
       const b = namedBy(v);
       return b ? { before: b, by: 'after', line: null }
         : { before: null, by: null, line: `the file says it follows "${v.after}", and no followed version of this part has that name, so it is compared with nothing and no reason is carried` };
@@ -946,6 +1048,8 @@ export function createWorkFolders({
     if (!q) return not(`${names.before}, the version before, has no movie, so the movie of ${names.now} is compared with nothing`);
     if (q.status === 'failed') return not(`the movie of ${names.before}, the version before, cannot be played, so the movie of ${names.now} is compared with nothing`);
     if (p.status !== 'ready' || q.status !== 'ready') return { status: 'pending', line: 'Both movies are being looked at first.', before: b, names };
+    // One file is made over and over for a part: what it holds now is one of the two.
+    if (p.file === q.file && !q.made) return not(`the movie of ${names.before}, the version before, was made over by the one of ${names.now}, so the two are not compared`);
     const nowAt = clockOf(v);
     const wasAt = clockOf(b);
     if (!nowAt || !wasAt) {
@@ -967,6 +1071,13 @@ export function createWorkFolders({
     if (!d.compares.has(v.id)) d.compares.set(v.id, compareOf(v));
     return d.compares.get(v.id);
   }
+  // Whether the two lists say themselves that the version is heard another way: louder, quieter, another song or place in it.
+  function soundDiffers(v, before) {
+    const { heard } = derivedNow();
+    const mix = (x) => { try { return mixOf(parseEditTableTsv(fs.readFileSync(listOf(x), 'utf8')).rows, placeFor(x).fps ?? 24); } catch { return null; } };
+    if (!heard.has(v.id)) { const { look: _l, ...m } = mixAgainst(mix(v), mix(before)); heard.set(v.id, Object.values(m).some(Boolean)); }
+    return heard.get(v.id);
+  }
   // Where a version's comparison stands: { c, r }, r the answer kept for what is asked now, or
   // what says why there is none. Null with no version before. An answer kept for another state
   // of the movies or the files is not shown: it is being made again.
@@ -975,7 +1086,8 @@ export function createWorkFolders({
     if (!c) return null;
     if (!c.ask) return { c, r: { status: c.status, line: c.line } };
     const r = state.previews[v.id]?.compare;
-    return { c, r: r && r.mark === c.mark ? r : { status: 'pending', line: `The movie is being compared with the movie of ${c.names.before}.` } };
+    if (!r || r.mark !== c.mark) return { c, r: { status: 'pending', line: `The movie is being compared with the movie of ${c.names.before}.` } };
+    return { c, r: r.changed_not_said && soundDiffers(v, c.before) ? soundSaid(r) : r };
   }
   // The comparison as a read gives it. 'counts': where it stands, one line and the counts.
   // 'full' (the owner, one version): the whole answer too, with the words of the two files.
@@ -1191,7 +1303,7 @@ export function createWorkFolders({
   const listOut = (v) => ({ ...(v.saved ? { saved: new Date(v.saved).toISOString() } : {}), ...Object.fromEntries(['working', 'tried', 'sent', 'rejected'].filter((k) => v[k]).map((k) => [k, true])) });
   const filmsOut = (project) => filmsOf(project).films.map((f, i, all) => ({
     id: f.id, project, name: f.name, ...(f.also.length ? { also: f.also } : {}), made: new Date(f.made).toISOString(), ...(f.working ? { working: true } : {}), ...(f.sent ? { sent: true } : {}), ...(f.rejected ? { rejected: true } : {}),
-    parts: [...f.parts.values()].map((id) => versions.get(id)).filter(Boolean).sort((a, b) => inPlay(a.part, b.part))
+    parts: [...f.parts.values()].map((id) => versions.get(id)).filter(Boolean).sort((a, b) => (f.in_order ? 0 : inPlay(a.part, b.part)))
       .map((v) => ({ part: v.scene_name ?? v.part, scene: v.scene ?? null, branch: v.branch ?? null, version: v.version, changed: !!all[i + 1] && all[i + 1].parts.get(placeKey(v)) !== v.id })),
   }));
 
@@ -1201,6 +1313,13 @@ export function createWorkFolders({
   };
   // An edit list cut0 shows nowhere, for the agent that saved it: by its name alone, never its path.
   const unreadOut = (file, x) => ({ id: `list:${sha(`${file}\0${x.unsure}`).slice(0, 16)}`, name: stemOf(file), why: x.unsure, ...(x.loose ? { loose: true } : {}) });
+  // Whether a list that names no part of the film is somebody's own, and nothing is missing by it: one beside the folder a
+  // project says its parts lie in, or under the name of a cut that was sent (the list of its shots, which they asked for).
+  const ofTheirs = (root, file, fmt) => {
+    const lies = (dir) => { const at = path.relative(path.resolve(root, dir), file); return at !== '' && !at.startsWith('..') && !path.isAbsolute(at); };
+    return (['file', 'store'].includes(fmt?.source) && !!fmt.parts_dir && !lies(fmt.parts_dir)) || (!!fmt?.sent_dir && fs.existsSync(path.join(root, fmt.sent_dir, stemOf(file))));
+  };
+  const theirsIn = (root, project) => { const { at, fmt } = formatIn(root, project); return (file) => ofTheirs(at, file, fmt); };
   // The edit lists of a folder that were saved after the newest version read in it, could not be read, and
   // wait for a day or more; none while what is saved there is read.
   const DAY_MS = 24 * 3600000;
@@ -1263,7 +1382,7 @@ export function createWorkFolders({
     const none = all.filter(noWhy).length;
     return {
       on, versions: all.length, no_why: none, problems: problems.length,
-      mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null, checked(v), compared(v)]), problems])).slice(0, 12),
+      mark: sha(JSON.stringify([on, all.map((v) => [v.id, v.branch ?? null, v.revisions, v.time, play(v), state.previews[v.id]?.mtime ?? null, checked(v), compared(v)]), problems, [...begun.values()]])).slice(0, 12),
       newest: all.slice(0, STREAM_LIST).map((v) => ({ id: v.id, project: v.project, branch: v.branch ?? null, part: v.part, version: v.version, revisions: v.revisions, changed: v.time, preview: play(v), checks: checked(v), compare: compared(v) })),
       problem_list: problems.slice(0, STREAM_LIST),
       line: `${plural(on, 'folder')} ${on === 1 ? 'is' : 'are'} followed, ${plural(all.length, 'version')} found${none ? ` (${none} with no why on any shot)` : ''}, ${plural(problems.length, 'problem')}.`,
@@ -1349,7 +1468,7 @@ export function createWorkFolders({
     if (shotsCache.key !== key) { shotsCache.key = key; shotsCache.map = new Map(); }
     let full = shotsCache.map.get(v.id);
     if (!full) {
-      const ctx = createProjectContext(store, project, OWNER_READER);
+      const { ctx, film } = filmNow(store, project, OWNER_READER);
       const list = matched(v);
       const clips = new Set(list.map((s) => s.asset).filter(Boolean));
       const sigMap = loadShotSignals(db, project, clips);
@@ -1438,7 +1557,6 @@ export function createWorkFolders({
           + (since.lost.length ? `; ${likedLine(v, since)}` : '')
           + (since.link.line ? `; ${since.link.line}` : '') + '.',
       };
-      const film = filmForReader(ctx);
       const read = techniquesOf(v, ctx, film, sigMap);
       full = withTechniques(full, read);
       // Against the version before, shot by shot, where both are known.
@@ -1515,6 +1633,8 @@ export function createWorkFolders({
     },
     // The versions of a film that are followed, newest first, by their branch.
     followedBranches: (project) => [...versions.values()].filter((v) => v.project === project && v.branch).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).map((v) => v.branch),
+    // The file a followed version is read from, and what it calls its part: for the engine's own use (stretches.mjs).
+    fileOf: (project, branch) => { const v = ofBranch(branch); return v && v.project === project ? { file: path.join(v.folder, v.file), part: v.part } : null; },
     // For what an agent hears by itself (agent-loop/). Whether a folder of the film is followed.
     follows: (project) => [...switches.folders.values()].some((sw) => sw.on && sw.project === project),
     // The version in a file an agent saved a moment ago, read now and not at the next look: the same
@@ -1532,6 +1652,7 @@ export function createWorkFolders({
       if (!on) return null;
       const [root, sw] = on;
       const rel = path.relative(root, real);
+      if (ignoredIn(root, sw.project)(rel)) return null;
       const steps = rel.split(path.sep);
       if (steps.length - 1 > (maxDepth ?? MAX_DEPTH) || steps.some((x) => x.startsWith('.')) || steps.slice(0, -1).includes('node_modules')) return null;
       const st = plainFile(real);
@@ -1543,7 +1664,7 @@ export function createWorkFolders({
         else {
           const rels = Object.keys(state.files).filter((x) => x !== real && x.startsWith(root + path.sep) && LIST_EXT.has(path.extname(x).toLowerCase())).map((x) => path.relative(root, x));
           editLists.begin();
-          readList(sw, root, { file: real, rel, st }, editLists.around(sw.project, root, [...rels, rel]));
+          readList(sw, root, { file: real, rel, st }, editLists.around(sw.project, root, [...rels, rel], theirsIn(root, sw.project)));
           editLists.keepFilms(sw, root);
         }
         const v = versions.get(state.files[real]?.id);
@@ -1553,7 +1674,7 @@ export function createWorkFolders({
       const f = state.files[real];
       const v = f?.id ? versions.get(f.id) : null;
       if (f?.problem) return { version: null, problem: f.problem };
-      if (f?.unsure) return { version: null, problem: null, unread: unreadOut(real, f) };
+      if (f?.unsure) return { version: null, problem: null, unread: { ...unreadOut(real, f), ...(f.loose && theirsIn(root, sw.project)(real) ? { theirs: true } : {}) } };
       return v && (v.from === 'list' || LIST_EXT.has(ext) || v.hash === f.hash) ? { version: v.branch ?? null, problem: null, ...(v.branch ? {} : { waits: { id: v.id, state: v.turned } }) } : null;
     },
     // The edit lists of a film's folders that cut0 is not sure of, as look gives one: [{ id, name, why, loose }].
@@ -1562,8 +1683,13 @@ export function createWorkFolders({
       const out = [];
       for (const [root, sw] of switches.folders) {
         if (!sw.on || sw.project !== project || !near(root, under)) continue;
+        const ignored = ignoredIn(root, project); const theirs = theirsIn(root, project);
         const late = new Set(unreadSince(root).map((x) => x.file));
-        for (const [file, x] of Object.entries(state.files)) if (x.unsure && file.startsWith(root + path.sep) && (!x.before || late.has(file))) out.push(unreadOut(file, x));
+        for (const [file, x] of Object.entries(state.files)) {
+          if (x.unsure && file.startsWith(root + path.sep) && !ignored(path.relative(root, file)) && !(x.loose && theirs(file)) && (!x.before || late.has(file))) {
+            out.push(unreadOut(file, x));
+          }
+        }
       }
       return out;
     },
@@ -1601,17 +1727,30 @@ export function createWorkFolders({
       const v = ofBranch(branch);
       if (!v || v.project !== project) return null;
       const root = v.folder;
+      const { fmt } = formatIn(root, project);
       const beside = () => namedPreview(root, path.join(root, v.file), v.preview_named)
+        ?? nowMovie(root, v)
         ?? ['.mp4', '.mov', '.m4v'].map((x) => path.join(path.dirname(path.join(root, v.file)), `${stemOf(v.file)}-preview${x}`)).find((f) => plainFile(f));
       const m = movieChecksOut(v);
       return {
-        state: v.turned, time: v.time, shots: v.shots.length, line: Boolean(v.line), before: linkOf(v).before?.branch ?? null,
+        state: v.turned, time: v.time, shots: v.shots.length, line: Boolean(v.line) && !emptyLine(v), empty: emptyLine(v), before: linkOf(v).before?.branch ?? null,
+        format: v.from === 'list' || LIST_EXT.has(path.extname(v.file ?? '').toLowerCase()) ? 'table' : 'json',
+        reason_column: fmt.reason_column ?? 'note',
         no_why: changesFor(v).said.flatMap((x, i) => (x.why ? [] : [i + 1])),
         missing: matched(v).flatMap((s, i) => (!s.asset || s.unusable ? [i + 1] : [])),
         preview: state.previews[v.id]?.status ?? (beside() ? 'pending' : 'none'),
         movie: m && m.status !== 'pending' ? { findings: m.total ?? 0, kinds: m.kinds ?? {} } : null,
         kept: parts.kept(project, v),
       };
+    },
+    manifest(project) {
+      for (const [root, sw] of switches.folders) {
+        if (!sw.on || sw.project !== project) continue;
+        const { at, fmt } = formatIn(root, project);
+        const m = readFilmManifest(at, fmt);
+        if (m) return { root: at, format: fmt, ...m };
+      }
+      return null;
     },
     // Whether a version's file says of no shot where its sound starts or ends, and nothing else tells cut0:
     // its clips have sound, and no Final Cut project it names holds the same cut.
@@ -1620,8 +1759,8 @@ export function createWorkFolders({
       if (!v || v.project !== project || v.shots.length < 2 || v.shots.some((s) => s.sound_in !== undefined || s.sound_out !== undefined)) return false;
       if (!matched(v).some((s) => s.asset && kindsOf(store.getAsset(s.asset)).sound)) return false;
       if (!v.fcp?.sequence) return true;
-      const ctx = createProjectContext(store, project, OWNER_READER);
-      return !knowsSound(techniquesOf(v, ctx, filmForReader(ctx)));
+      const { ctx, film } = filmNow(store, project, OWNER_READER);
+      return !knowsSound(techniquesOf(v, ctx, film));
     },
     unplaced(project) {
       return [...versions.values()].filter((v) => v.project === project && !v.branch && !wasWork(v)).map((v) => ({
@@ -1638,7 +1777,19 @@ export function createWorkFolders({
   // that last changed what the file says and the one that holds it; or null for any other version.
   function versionOf(project, branch) {
     const v = ofBranch(branch);
-    return v && v.project === project ? { shots: matched(v), frame: frameOf(v), event: v.turned, read: v.event } : null;
+    if (!v || v.project !== project) return null;
+    return {
+      shots: matched(v), frame: frameOf(v), event: v.turned, read: v.event, folder: v.folder, name: v.version,
+      // Why it is there, where its file says something, and what was asked for; the version its file says it is from.
+      line: v.line && !emptyLine(v) ? v.line : null, asked: v.asked ?? null, from: namedBy(v)?.branch ?? null, tried: !!(v.from_version || v.from_list),
+      list: listOf(v),
+    };
+  }
+  // The list that stands for a version now, by its path, or null: the one its file names, else its own, else any that does.
+  function listOf(v) {
+    const of = editLists.listsOf(v.id);
+    const own = v.edit_table_named ? namedPreview(v.folder, path.join(v.folder, v.file), v.edit_table_named, TABLE_EXT) : path.join(v.folder, v.file);
+    return own && of.includes(own) ? own : of[0] ?? null;
   }
 
   return {

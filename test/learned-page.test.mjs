@@ -148,7 +148,7 @@ test('a film he has said nothing of opens on what cut0 found: the two, the quest
   e.agents = { ...e.agents, rule: null, since: null, said: 0, versions: e.agents.versions.map((v) => ({ ...v, when: 'before' })) };
   learned.entries = [e];
   learned.ruled = ([x]) => [{ ...x, id: 't77', found: false, agents: { ...agents(['v3', 'v5']), said: 1 } }];
-  await page(learned, '', async ({ d, ev, wait, press, words, shot }) => {
+  await page(learned, '?rule=learned', async ({ d, ev, wait, press, words, shot }) => {
     await wait(READY);
     assert.deepEqual(await ev(NAMES), ['Found in v3']);
     const said = await words();
@@ -172,7 +172,7 @@ test('while cut0 still listens the page says so, then opens what it found, or th
   const learned = { ...made(), looking: true };
   const found = { ...learned.entries[2], id: 'w30', found: true, note: null };
   learned.entries = [];
-  await page(learned, '', async ({ ev, wait, words, shot }) => {
+  await page(learned, '?rule=learned', async ({ ev, wait, words, shot }) => {
     await wait("return !!document.querySelector('.ln-looking');");
     assert.match(await words(), /^\s*Listening for a cut inside a word\s*$/);
     await shot('listening');
@@ -182,7 +182,7 @@ test('while cut0 still listens the page says so, then opens what it found, or th
     assert.deepEqual(await ev(NAMES), ['Found in v3']);
   });
   Object.assign(learned, { entries: [], looking: true });
-  await page(learned, '', async ({ wait, words }) => {
+  await page(learned, '?rule=learned', async ({ wait, words }) => {
     await wait("return !!document.querySelector('.ln-looking');");
     learned.looking = false;
     await wait("return document.querySelector('.grp-strip.open') && !document.querySelector('[data-section=learned]');");

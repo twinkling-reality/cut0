@@ -1,13 +1,13 @@
 // Scene version branches, version_state updates, and version_hold responses.
-import { Refusal, isStr, isNum, isBool, unknownFields } from '../refusal.mjs';
+import { Refusal, isStr, unknownFields } from '../refusal.mjs';
 import {
-  ASSET_ID, readTime, round6, checkDirection, checkVersionState, checkVersionDate, checkVersionVerdict,
+  readTime, round6, checkDirection, checkVersionState, checkVersionDate, checkVersionVerdict,
   checkVersionExport, checkDurationSeconds, checkMethodRefs, checkAnswersNotes, checkReferenceLink, checkClipRole,
 } from '../records.mjs';
 import { FILM } from '../scenes.mjs';
 import { saidWhen, sinceSaid } from '../version-shots.mjs';
 import { pointedRight } from '../question-fields.mjs';
-import { isForm, reasonOf } from '../says-why.mjs';
+import { noReason, reasonOf } from '../says-why.mjs';
 import { json, OPTION_ID, check } from './schema.mjs';
 
 export function createBranchStore(ctx, h) {
@@ -253,9 +253,13 @@ export function createBranchStore(ctx, h) {
     const c = check();
     const given = c.cls(input.class);
     const why = gives ? c.text(input.why, 'why', { required: true, max: 8000, fix: 'why says why this version is there, in your own words.' }) : undefined;
-    if (why && isForm(why)) c.fail('why', 'why still holds the form it was asked in: put your own reason in its place.');
+    const its = json(b.data);
+    const names = [its?.label, get('SELECT name FROM scenes WHERE id = ?', its?.scene ?? null)?.name];
+    const said = why && !noReason(reasonOf(its), { names });
+    const no = why && !said ? noReason(why, { names }) : null;
+    if (no) c.fail('why', `why ${no}: put your own reason in its place, what this version does that the one before does not.`);
     c.done();
-    if (why && reasonOf(json(b.data))) throw new Refusal({ field: 'why', fix: `version ${b.id} gives its reason already: make a new version for a new one.` }, 409);
+    if (said) throw new Refusal({ field: 'why', fix: `version ${b.id} gives its reason already: make a new version for a new one.` }, 409);
     // It is read with its version, wherever that is read: it is of the version's class, and never more private.
     if (why && given === 'P' && b.class === 'D') throw new Refusal({ field: 'class', fix: `version ${b.id} is open, and its reason is read with it: leave class out to give the reason openly, or save a new version with class "P" for one that stays private.` });
     const cls = why ? b.class : given;

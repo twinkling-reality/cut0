@@ -38,12 +38,15 @@ export function askRows(things, questionOf) {
   }
   return out.map((t) => ({ ...t, row: t.x.place && out.some((o) => o !== t && o.text === t.text) ? `${t.x.place}: ${t.text}` : t.text }));
 }
+// Whether one is at work for him: a chat he disconnected is not, whatever it did a minute ago; one that never had a key
+// and whose versions come from its folder is.
+export const works = (r) => !!r.working && (r.connected || !r.lane);
 // The button's words: a chat to connect first, or one he had that went quiet, then what waits for him, then who works.
 // first: no chat is connected, and one press would connect every one.
 export function buttonWords({ offers, rows, waits, first = false }) {
   const quiet = rows.some((r) => r.since_deaf);
   const connect = !!offers || quiet || first;
-  const at = rows.filter((r) => r.working && !r.waits).length;
+  const at = rows.filter((r) => works(r) && !r.waits).length;
   const text = connect ? (quiet && !offers ? BUTTON.reconnect : BUTTON.connect) : waits ? BUTTON.needs(waits) : at ? BUTTON.working(at) : BUTTON.rest;
-  return { text, connect, aloud: BUTTON.aloud(text) };
+  return { text, connect };
 }

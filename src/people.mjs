@@ -328,7 +328,7 @@ export const toReadSaid = (n) => (n ? `${toRead(n)} for who is in ${n === 1 ? 'i
 // ---------- the people of a project ----------
 
 const kept = forgettable();
-const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), someone: Object.freeze([]), seenBy: () => [], looked: () => null, named: () => new Map(), byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], numbered: () => null, at: () => null });
+const NOBODY = Object.freeze({ enabled: false, source: null, people: Object.freeze([]), someone: Object.freeze([]), seenBy: () => [], looked: () => null, named: () => new Map(), letters: () => new Map(), byLetter: () => null, byKey: () => null, beside: () => ({ likely: new Set(), maybe: [] }), inClip: () => [], numbered: () => null, at: () => null });
 
 function mark(store, project) {
   const of = (sql, ...a) => { const r = store.db.prepare(sql).get(...a); return `${r.m ?? 0}:${r.c}`; };
@@ -448,7 +448,14 @@ export function peopleOf(store, project, { extractor = null } = {}) {
       const open = new Set([...found.clips].filter(([, c]) => reader.owner || reader.seen(project, c.class)).map(([a]) => a));
       return open.size ? (asset) => open.has(ctx.canonicalAsset(asset)) : null;
     },
-    named: (reader) => new Map(people.filter((p) => p.name && (reader.owner || reader.seen(project, p.name.class))).map((p) => [p.id, p.name])),
+    // Names stay class P (owner-only unless share.private is on); letter labels (A..H) are always visible to agents.
+    named: (reader) => new Map(people.filter((p) => p.name?.name && (reader.owner || reader.seen(project, p.name.class))).map((p) => [p.id, p.name])),
+    letters: () => new Map(people.filter((p) => p.name?.letter).map((p) => [p.id, p.name.letter])),
+    byLetter(letter) {
+      if (typeof letter !== 'string' || !/^[A-Za-z]$/.test(letter.trim())) return null;
+      const want = letter.trim().toUpperCase();
+      return people.find((p) => p.name?.letter === want) ?? null;
+    },
     // The person a key stands for: one the owner named, or the one whose face the key was made of.
     byKey(key) {
       const hit = people.find((p) => p.person_key === key);
@@ -471,7 +478,7 @@ export function peopleOf(store, project, { extractor = null } = {}) {
     // Who is in a clip, those seen longest first, after all the ones in passing: [{ id, name, seconds, passing?, likely? }].
     inClip(asset) {
       const id = ctx.canonicalAsset(asset);
-      return people.flatMap((p) => p.clips.filter((c) => c.asset === id).map((c) => ({ id: p.id, name: p.name?.name ?? null, seconds: c.seconds, ...(p.passing ? { passing: true } : {}), ...(c.likely ? { likely: true } : {}) })))
+      return people.flatMap((p) => p.clips.filter((c) => c.asset === id).map((c) => ({ id: p.id, name: p.name?.name ?? null, ...(p.name?.letter ? { letter: p.name.letter } : {}), seconds: c.seconds, ...(p.passing ? { passing: true } : {}), ...(c.likely ? { likely: true } : {}) })))
         .sort((a, b) => !!a.passing - !!b.passing || b.seconds - a.seconds);
     },
     at: (face) => people.find((p) => p.tracks.some((t) => t.asset === ctx.canonicalAsset(face.asset) && t.items.some((x) => isFace(x, face)))) ?? null,
@@ -519,8 +526,8 @@ const onNobody = (row) => !row.faces && RANK_ID.test(row.person);
 export function openNames(store, project) {
   const people = peopleOf(store, project);
   if (!people.people.length) return [];
-  const given = new Set(people.people.map((p) => p.name?.name.trim().toLowerCase()));
-  const open = [...store.personNameMap(project).values()].filter((row) => onNobody(row) && !given.has(row.name.trim().toLowerCase()));
+  const given = new Set(people.people.map((p) => p.name?.name?.trim().toLowerCase()).filter(Boolean));
+  const open = [...store.personNameMap(project).values()].filter((row) => onNobody(row) && typeof row.name === 'string' && row.name.trim() && !given.has(row.name.trim().toLowerCase()));
   return [...new Set(open.sort((x, y) => x.event - y.event).map((row) => row.name))];
 }
 
@@ -579,7 +586,7 @@ export function namedAlike(store, project, { person, face, name }) {
   const people = peopleOf(store, project);
   const me = personOf(people, { person, face }, 'person');
   const word = name.trim().toLowerCase();
-  return people.people.find((p) => p !== me && p.name?.name.trim().toLowerCase() === word)?.id ?? null;
+  return people.people.find((p) => p !== me && p.name?.name && p.name.name.trim().toLowerCase() === word)?.id ?? null;
 }
 
 export function laterFaces(store, project, input) {

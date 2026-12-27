@@ -20,7 +20,7 @@ import { heard, hears, hide } from './own-film.mjs';
 
 export const BOUND = Object.freeze({
   tools: {
-    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', propose: 'own', propose_many: 'own', export_fcpxml: 'own', ingest: 'own',
+    find: 'own', brief: 'own', frame_lookup: 'own', preview: 'own', lay_shots: 'own', look_at_happenings: 'own', propose: 'own', propose_many: 'own', export_fcpxml: 'own', ingest: 'own',
     board_inbox: 'lane', lane_resume: 'lane', lane_checkpoint: 'lane', board_post: 'own',
     read: 'uri', read_many: 'uri', relay: 'refused',
     // Asks to listen in its project, and looks up its own listens of that project alone.
@@ -38,12 +38,12 @@ export const BOUND = Object.freeze({
   resources: {
     projects: 'own', project: 'own', asset: 'own', range: 'own', observation: 'own', claim: 'own', post: 'own', run: 'own',
     export: 'own', decision: 'own', precedent: 'own', branch: 'own', step: 'own', guide: 'own', checks: 'own', levels: 'own',
-    story: 'own', precedents: 'own', md: 'own',
+    story: 'own', 'story-plan': 'own', stories: 'own', precedents: 'own', md: 'own',
     // The film's Final Cut projects and likely sections, and one scene laid out: by project.
     film: 'own', scene: 'own',
     // Version A/B diff, local craft continuity checks, ranked moments, timecode resolution, reference metrics, critic stage, opt-in local faces, beat-locked rough-cut assembly, glass-box explanation, unified range facts, speech search, open-until-answered notes, compound footage queries, analyzer provenance/comparison, and the editorial reads: by project.
-    compare: 'own', continuity: 'own', moments: 'own', resolve: 'own', references: 'own', critic: 'own', problems: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
-    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', acts: 'own', learning: 'own', readback: 'own', 'movie-compare': 'own', batches: 'own',
+    compare: 'own', continuity: 'own', moments: 'own', seconds: 'own', resolve: 'own', references: 'own', critic: 'own', problems: 'own', faces: 'own', presence: 'own', assemble: 'own', explain: 'own', facts: 'own', speech: 'own', notes: 'own', footage: 'own', analyzers: 'own',
+    coverage: 'own', copies: 'own', ledger: 'own', shots: 'own', 'export-checks': 'own', 'people-moments': 'own', 'speech-meta': 'own', flags: 'own', places: 'own', happenings: 'own', 'song-maps': 'own', 'edit-table': 'own', taste: 'own', history: 'own', acts: 'own', learning: 'own', readback: 'own', 'movie-compare': 'own', 'sent-films': 'own', 'sent-compare': 'own', 'so-far': 'own', repeats: 'own', 'film-shape': 'own', fits: 'own', batches: 'own',
     identities: 'reach', identity: 'reach', bible: 'reach', outlet: 'reach',
     fact: 'reach', override: 'reach', arc: 'reach', series: 'reach', setup: 'reach', payoff: 'reach', reference: 'reach', lift: 'reach', conflict: 'reach',
     // What an agent can ask, the same for every work.
@@ -101,10 +101,10 @@ export const routeOf = (method, p) => `${method} ${/^\/api\/tools\/[a-z_]+$/.tes
 
 const RECORD_TABLES = { claim: 'claims', observation: 'observations', post: 'posts', run: 'runs', export: 'exports', decision: 'decisions', precedent: 'precedents', branch: 'branches', step: 'steps', guide: 'guides' };
 // The kinds whose address begins with the project it is of.
-const BY_PROJECT = new Set(['project', 'checks', 'levels', 'story', 'precedents', 'md', 'heard', 'film', 'scene', 'compare', 'continuity', 'moments', 'resolve',
+const BY_PROJECT = new Set(['project', 'checks', 'levels', 'story', 'story-plan', 'stories', 'precedents', 'md', 'heard', 'film', 'scene', 'compare', 'continuity', 'moments', 'seconds', 'resolve',
   'references', 'critic', 'problems', 'faces', 'presence', 'assemble', 'explain', 'facts', 'speech', 'notes', 'footage', 'analyzers', 'coverage', 'copies',
-  'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning',
-  'readback', 'movie-compare', 'batches']);
+  'ledger', 'shots', 'export-checks', 'people-moments', 'speech-meta', 'flags', 'places', 'happenings', 'song-maps', 'edit-table', 'taste', 'history', 'acts', 'learning',
+  'readback', 'movie-compare', 'sent-films', 'sent-compare', 'so-far', 'repeats', 'film-shape', 'fits', 'batches']);
 const LEVEL_RECORD = /^(fact|override|arc|series|setup|payoff|reference|lift|conflict)$/;
 
 // The refusal of a project that is not there: the one the store gives (store.mjs needProject), naming the

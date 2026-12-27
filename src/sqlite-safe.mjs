@@ -7,6 +7,15 @@ import fs from 'node:fs';
 // Undo the transaction a failed write was in, when there still is one.
 export function undo(db) { if (db.isTransaction !== false) db.exec('ROLLBACK'); }
 
+// The write-ahead log goes into the database and is cut to nothing. SQLite counts no change for it, although both
+// files move: whoever looks at them (store.mjs, onlyOurs) asks here how often cut0 did it itself.
+const emptied = new WeakMap();
+export const timesEmptied = (db) => emptied.get(db) ?? 0;
+export function emptyWal(db) {
+  emptied.set(db, timesEmptied(db) + 1);
+  return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+}
+
 // Whether something failed because the disk is full. It may work as it is once there is room again.
 let filled = false;
 export function diskFull(e) {

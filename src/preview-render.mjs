@@ -46,14 +46,15 @@ export function stillArgs(sp, filePath, out) {
   ];
 }
 // ffmpeg arguments for the still of a finished movie: the first picture of its first seconds that is not
-// as good as black, for many a movie fades in; with `any`, its very first one.
+// as good as black, for many a movie fades in; with `any`, its very first one. Of a place in a movie (`at`) it is
+// the picture there, however dark: a later one may be another shot's.
 const FADE_S = 3;
 const NOT_BLACK = 24; // the mean brightness, 16 being black
-export function stillMovieArgs(sp, out, { any = false } = {}) {
+export function stillMovieArgs(sp, out, { any = sp.movie.at !== undefined } = {}) {
   const { w, h } = sp.box;
   const lit = any ? '' : `,signalstats,metadata=mode=select:key=lavfi.signalstats.YAVG:value=${NOT_BLACK}:function=greater`;
   return [
-    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(any ? [] : ['-t', String(FADE_S)]), ...inputOf(sp.movie.file),
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...(sp.movie.at ? ['-ss', String(sp.movie.at)] : []), ...(any ? [] : ['-t', String(FADE_S)]), ...inputOf(sp.movie.file),
     '-map', '0:v:0', '-frames:v', '1', '-vf', `scale=${w}:${h},setsar=1${lit}`,
     '-map_metadata', '-1', '-q:v', '4', '-f', 'image2', out,
   ];

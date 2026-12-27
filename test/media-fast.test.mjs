@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { openStore, DAEMON, agentActor, extractorActor } from '../src/store.mjs';
@@ -17,8 +16,9 @@ import { createProjectContext } from '../src/compare.mjs';
 import { createStory, storyOf } from '../src/story.mjs';
 import { createScenePlans } from '../src/scene-plan.mjs';
 import { keepsOf } from '../src/keeps.mjs';
-import { createExplain } from '../src/explain.mjs';
+import { explainFilm } from '../src/explain.mjs';
 import { recordsOf, sequenceAssetId } from '../src/fcp/connector.mjs';
+import { tmpDir } from './helpers.mjs';
 
 const P = 'made-up';
 const PROBE = extractorActor('probe', 'ffprobe', 'test');
@@ -131,10 +131,8 @@ function cutFilm(reads, file = ':memory:') {
 test('the first Film page reads no more of the story when the library was read four times as often', () => {
   const cost = [3, 12].map((reads) => {
     const { store } = cutFilm(reads);
-    const explain = createExplain({ store });
-    const q = new URLSearchParams({ project: P });
     let story = null;
-    const queries = asked(store, () => { story = storyOf(store, P, { reader: OWNER_READER }); explain.route('/api/board/explain', q); });
+    const queries = asked(store, () => { story = storyOf(store, P, { reader: OWNER_READER }); explainFilm(store, P); });
     assert.equal(queries.filter((sql) => /'fcp\.file'/.test(sql)).length, 1, 'which file is which clip is read once, for all who ask');
     assert.equal(story.film.children.length, 2);
     for (const sql of queries.filter((x) => /music\.beats', 'music\.tempo/.test(x))) assert.match(plan(store, sql), /\(project=\? AND name=\?/);
@@ -242,7 +240,7 @@ test('after one new measurement no read of the board goes through every record o
 });
 
 test('what is kept of a film and brought up to date says what a full read says', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-kept-'));
+  const dir = tmpDir('kept');
   const file = path.join(dir, 'cut0.db');
   const { store, ids, read } = cutFilm(2, file);
   const all = (s) => {

@@ -47,11 +47,35 @@ def find_text_onnx(models_dir: str) -> str:
     raise FileNotFoundError(f"SigLIP 2 text ONNX model not found in {models_dir}")
 
 
-def make_session(model_path: str, threads: int) -> ort.InferenceSession:
+def select_providers(use_coreml: bool = False, device: str | None = None, cache_dir: str | None = None):
+    mode = (device if device is not None else os.environ.get("CUT0_SIGLIP_DEVICE", "auto")).strip().lower()
+    if mode not in ("auto", "coreml", "cpu"):
+        mode = "auto"
+    avail = ort.get_available_providers()
+    if use_coreml and mode != "cpu" and "CoreMLExecutionProvider" in avail:
+        coreml_opts = {"MLComputeUnits": "ALL", "ModelFormat": "MLProgram"}
+        if cache_dir:
+            try:
+                os.makedirs(cache_dir, exist_ok=True)
+                if os.access(cache_dir, os.W_OK):
+                    coreml_opts["ModelCacheDirectory"] = cache_dir
+            except OSError:
+                pass
+        return [("CoreMLExecutionProvider", coreml_opts), "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
+
+
+def make_session(model_path: str, threads: int, use_coreml: bool = False, cache_dir: str | None = None, device: str | None = None) -> ort.InferenceSession:
     so = ort.SessionOptions()
     so.intra_op_num_threads = max(1, threads)
     so.inter_op_num_threads = 1
     so.log_severity_level = 3
+    providers = select_providers(use_coreml=use_coreml, device=device, cache_dir=cache_dir)
+    if providers[0] != "CPUExecutionProvider":
+        try:
+            return ort.InferenceSession(model_path, sess_options=so, providers=providers)
+        except Exception:
+            pass
     return ort.InferenceSession(model_path, sess_options=so, providers=["CPUExecutionProvider"])
 
 
@@ -182,9 +206,11 @@ def run_text_worker(models_dir: str, threads: int):
         sys.stdout.flush()
 
 
-def run_embed_batch(models_dir: str, threads: int, default_bs: int):
+def run_embed_batch(models_dir: str, threads: int, default_bs: int, device: str = "auto"):
     v_path = find_vision_onnx(models_dir)
-    v_sess = make_session(v_path, threads)
+    use_coreml = device != "cpu"
+    cache_dir = os.path.join(models_dir, ".coreml-cache")
+    v_sess = make_session(v_path, threads, use_coreml=use_coreml, cache_dir=cache_dir, device=device)
     dim = 1152
     for o in v_sess.get_outputs():
         if o.name == "pooler_output" and o.shape and isinstance(o.shape[-1], int):
@@ -202,13 +228,20 @@ def run_embed_batch(models_dir: str, threads: int, default_bs: int):
             is_image = bool(req.get("is_image", False))
             bs = int(req.get("batch_size") or default_bs)
             decoded = decode_frames(media_path, timestamps, is_image)
-            frames = embed_frames(v_sess, decoded, batch_size=bs)
+            try:
+                frames = embed_frames(v_sess, decoded, batch_size=bs)
+            except Exception:
+                if "CoreMLExecutionProvider" not in v_sess.get_providers():
+                    raise
+                v_sess = make_session(v_path, threads, use_coreml=False)
+                frames = embed_frames(v_sess, decoded, batch_size=bs)
             resp = {
                 "ok": True,
                 "model": MODEL_NAME,
                 "dim": dim,
                 "frames": frames,
                 "count": len(frames),
+                "providers": list(v_sess.get_providers()),
                 "ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
         except Exception as e:
@@ -218,6 +251,9 @@ def run_embed_batch(models_dir: str, threads: int, default_bs: int):
 
 
 def main():
+    env_device = os.environ.get("CUT0_SIGLIP_DEVICE", "auto").strip().lower()
+    if env_device not in ("auto", "coreml", "cpu"):
+        env_device = "auto"
     ap = argparse.ArgumentParser()
     ap.add_argument("--models-dir", required=True)
     ap.add_argument("--info", action="store_true")
@@ -225,18 +261,26 @@ def main():
     ap.add_argument("--embed-batch", action="store_true")
     ap.add_argument("--threads", type=int, default=min(12, os.cpu_count() or 8))
     ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--device", choices=("auto", "coreml", "cpu"), default=env_device)
     args = ap.parse_args()
 
     if args.info:
         v_path = find_vision_onnx(args.models_dir)
         t_path = find_text_onnx(args.models_dir)
+        avail = list(ort.get_available_providers())
+        providers = (
+            ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+            if (args.device != "cpu" and "CoreMLExecutionProvider" in avail)
+            else ["CPUExecutionProvider"]
+        )
         print(json.dumps({
             "model": MODEL_NAME,
             "dim": 1152,
             "vision_onnx": os.path.basename(v_path),
             "text_onnx": os.path.basename(t_path),
             "onnxruntime": ort.__version__,
-            "providers": ["CPUExecutionProvider"],
+            "available_providers": avail,
+            "providers": providers,
         }))
         return
 
@@ -245,7 +289,7 @@ def main():
         return
 
     if args.embed_batch:
-        run_embed_batch(args.models_dir, threads=args.threads, default_bs=args.batch_size)
+        run_embed_batch(args.models_dir, threads=args.threads, default_bs=args.batch_size, device=args.device)
         return
 
     ap.error("specify one of --info, --text-worker, or --embed-batch")

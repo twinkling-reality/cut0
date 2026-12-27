@@ -39,12 +39,9 @@ export const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : nul
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n') : '');
 const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
 
-// The HTTP status of an API error the CLI reports ("API Error: 401 ..."), or null.
-const apiStatus = (t) => { const m = /\bAPI Error:?\s*(\d{3})\b/.exec(typeof t === 'string' ? t : ''); return m ? Number(m[1]) : null; };
-
 // One event of Claude Code's stream-json output as the steps the runner acts on. Anything it does
 // not know gives no step.
-export function stepsOf(ev, { routed = false } = {}) {
+export function stepsOf(ev) {
   if (!ev || typeof ev !== 'object') return [];
   if (ev.type === 'system' && ev.subtype === 'init') {
     return [{
@@ -54,15 +51,13 @@ export function stepsOf(ev, { routed = false } = {}) {
       served: typeof ev.served_by_anthropic === 'boolean' ? ev.served_by_anthropic : null, keySource: str(ev.apiKeySource),
     }];
   }
-  if (routed && ev.type === 'assistant' && (ev.isApiErrorMessage === true || typeof ev.error === 'string')) return [{ kind: 'api_error', status: apiStatus(textOf(ev.message?.content)) }];
   if (ev.type === 'assistant' || ev.type === 'user') {
     const c = ev.message?.content;
     const blocks = Array.isArray(c) ? c : typeof c === 'string' && ev.type === 'assistant' ? [{ type: 'text', text: c }] : [];
     const parent = typeof ev.parent_tool_use_id === 'string' && ev.parent_tool_use_id ? { parent_tool_use_id: ev.parent_tool_use_id } : {};
     const out = [];
     for (const b of blocks) {
-      if (routed && ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && /^\s*API Error\b/.test(b.text)) out.push({ kind: 'api_error', status: apiStatus(b.text) });
-      else if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text, ...parent });
+      if (ev.type === 'assistant' && b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text, ...parent });
       else if (ev.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
         out.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {}, ...parent });
       } else if (ev.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
@@ -73,10 +68,8 @@ export function stepsOf(ev, { routed = false } = {}) {
   }
   if (ev.type === 'result') {
     const success = ev.subtype === undefined || ev.subtype === 'success';
-    const failedTurn = routed && (ev.terminal_reason === 'api_error' || (ev.is_error === true && success));
     return [{
-      kind: 'result', ok: ev.is_error !== true && !failedTurn && success, subtype: str(ev.subtype),
-      ...(failedTurn ? { apiError: { status: apiStatus(ev.result) } } : {}),
+      kind: 'result', ok: ev.is_error !== true && success, subtype: str(ev.subtype),
       text: str(ev.result), cost: num(ev.total_cost_usd), turns: Number.isInteger(ev.num_turns) ? ev.num_turns : null, ms: num(ev.duration_ms),
       denials: Array.isArray(ev.permission_denials) ? ev.permission_denials.length : null,
     }];
@@ -218,11 +211,11 @@ export const canon = (v) => {
   } catch { return null; }
 };
 
-export const unkeyText = (t, key) => withoutKeys(key ? t.split(key).join(SECRET) : t);
+export const unkeyText = (t) => withoutKeys(t);
 
 // Every string in a parsed event, so a key escaped in its JSON is caught too (iterative, stack-safe).
-export function unkeyAll(root, key) {
-  if (typeof root === 'string') return unkeyText(root, key);
+export function unkeyAll(root) {
+  if (typeof root === 'string') return unkeyText(root);
   if (!root || typeof root !== 'object') return root;
   const out = Array.isArray(root) ? new Array(root.length) : {};
   const stack = [{ src: root, dst: out }];
@@ -231,14 +224,14 @@ export function unkeyAll(root, key) {
     if (Array.isArray(src)) {
       for (let i = 0; i < src.length; i++) {
         const x = src[i];
-        if (typeof x === 'string') dst[i] = unkeyText(x, key);
+        if (typeof x === 'string') dst[i] = unkeyText(x);
         else if (x && typeof x === 'object') { const sub = Array.isArray(x) ? new Array(x.length) : {}; dst[i] = sub; stack.push({ src: x, dst: sub }); }
         else dst[i] = x;
       }
     } else {
       for (const [k, x] of Object.entries(src)) {
-        const nk = unkeyText(k, key);
-        if (typeof x === 'string') dst[nk] = unkeyText(x, key);
+        const nk = unkeyText(k);
+        if (typeof x === 'string') dst[nk] = unkeyText(x);
         else if (x && typeof x === 'object') { const sub = Array.isArray(x) ? new Array(x.length) : {}; dst[nk] = sub; stack.push({ src: x, dst: sub }); }
         else dst[nk] = x;
       }
@@ -265,7 +258,7 @@ export function attachStdoutReader(child, run, { onLine, onOverflow }) {
 }
 
 // Create per-runner stream event handlers (init, intent, tool_use, tool_result, bounded uses).
-export function createStreamHandler({ store, door, q, key, note, kill, log, MODES, PHASES, getAsset }) {
+export function createStreamHandler({ store, door, q, note, kill, log, MODES, PHASES, getAsset }) {
   function pushPending(run, text) {
     let s = text;
     const len = Buffer.byteLength(s);
@@ -421,10 +414,10 @@ export function createStreamHandler({ store, door, q, key, note, kill, log, MODE
     if (run.finished || run.ending) return;
     if (jsonDepthOver(text, MAX_JSON_DEPTH)) { if (text.trim()) run.garbled++; return; }
     let ev;
-    try { ev = unkeyAll(JSON.parse(text), key); } catch { if (text.trim()) run.garbled++; return; }
+    try { ev = unkeyAll(JSON.parse(text)); } catch { if (text.trim()) run.garbled++; return; }
     try {
       if (ev?.type === 'assistant' && typeof ev.message?.model === 'string' && run.models.length < MODELS_MAX) run.models.push(ev.message.model.slice(0, 120));
-      for (const s of stepsOf(ev, { routed: run.provider?.route === 'fireworks' })) {
+      for (const s of stepsOf(ev)) {
         if (run.finished || run.ending) break;
         if (s.kind === 'init') onInit(run, s);
         else if (s.kind === 'text') {
@@ -433,7 +426,6 @@ export function createStreamHandler({ store, door, q, key, note, kill, log, MODE
           run.pendingParent = parent;
           pushPending(run, s.text);
         }
-        else if (s.kind === 'api_error') run.apiError = { status: s.status ?? run.apiError?.status ?? null };
         else if (s.kind === 'tool_use') { onUse(run, s); store.activity.changed?.(); }
         else if (s.kind === 'tool_result') onResult(run, s);
         else if (s.kind === 'result') {

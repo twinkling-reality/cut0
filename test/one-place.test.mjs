@@ -1,8 +1,8 @@
 // The one button at the top right of every page and the panel it opens (src/board/one-place.js), in headless
 // Chrome on the made-up film with things waiting (agents-made.mjs). The button says the most important true
-// thing, in the same place and at the same size on every page. In the panel: what needs him, answered there in
-// one act, a connection first; his chats, those at work first, a chat that does not hear him with Connect in its
-// row; done today; the field at the foot, over which nothing ever lies. With 12 chats, 9 questions and a name
+// thing, in the same place and at the same size on every page. The panel holds one thing at a time: a question,
+// answered there in one act, a connection first; or who works now, and the field; or all his chats, which Settings
+// opens, those at work first, a chat that does not hear him with Connect in its row, and what was made today. With 12 chats, 9 questions and a name
 // of 60 letters nothing stands past the panel or over another; with nobody connected, and with cut0 not answering,
 // it says so. Set CUT0_PLACE_SHOTS to a folder for pictures.
 import { test } from 'node:test';
@@ -27,13 +27,13 @@ const SEEN = `const t = (e) => e?.textContent ?? null; const all = (s, e = docum
   if (!v) return { button: t(button), at: box(button), colour: el?.backgroundColor ?? null, open: false };
   const card = (k) => v.querySelector('[data-card="' + k + '"]');
   return { button: t(button), at: box(button), colour: el.backgroundColor, open: true, cards: all('.place-card', v).map((c) => c.dataset.card ?? 'ask'),
-    who: t(card('needs')?.querySelector('.place-who')), question: t(card('needs')?.querySelector('.place-question')), lines: all('[data-card=needs] .place-lines li > span, [data-card=needs] .place-lines li:not(:has(span))', v).map(t), acts: all('[data-card=needs] .place-act', v).map(t), others: all('[data-card=needs] .place-row.one', v).map(t),
+    who: t(card('needs')?.querySelector('.place-who')), question: t(card('needs')?.querySelector('.place-question')), from: t(card('needs')?.querySelector('.place-from')), does: t(card('needs')?.querySelector('.place-does')), choices: all('[data-card=needs] .place-turn', v).map((e) => [...all('.place-choice > span', e).map(t), e.getAttribute('aria-checked')]), acts: all('[data-card=needs] .place-act', v).map(t), others: all('[data-card=needs] .place-row.one', v).map(t),
     more: all('.place-more', v).map(t), fault: t(v.querySelector('.place-fault')), answered: t(v.querySelector('.place-answered')), away: t(v.querySelector('.place-away')), quiet: all('.place-quiet', v).map(t),
     chats: all('.place-chat', v).map((c) => [t(c.querySelector('.place-name')), t(c.querySelector('.place-doing')), t(c.querySelector(':scope > .place-act'))]), opened: all('.place-chat.open .place-act', v).map(t), steps: all('.place-chat.open .place-step', v).length,
     done: t(card('done')?.querySelector('.place-when')), field: v.querySelector('.place-field').placeholder, to: t(v.querySelector('.place-who-gets')), focus: document.activeElement?.className ?? '',
     column: box(v.querySelector('.place-column')), list: box(v.querySelector('.place-list')), ask: box(v.querySelector('.place-ask')), window: [innerWidth, innerHeight] };`;
 // What stands wrong in the panel: past its side, under another, or cut at the side with no mark of it.
-const WRONG = `const col = document.querySelector('.place-column').getBoundingClientRect(); const ask = document.querySelector('.place-ask').getBoundingClientRect(); const out = [];
+const WRONG = `const col = document.querySelector('.place-column').getBoundingClientRect(); const foot = document.querySelector('.place-ask'); const ask = foot.hidden ? { top: innerHeight, bottom: 0 } : foot.getBoundingClientRect(); const out = [];
   const texts = [...document.querySelectorAll('.place-column p, .place-column li, .place-column h2, .place-column button, .place-column .place-name, .place-column .place-doing, .place-column .place-when')].filter((e) => e.getClientRects().length);
   for (const e of texts) { const r = e.getBoundingClientRect(); if (r.left < col.left - 1 || r.right > col.right + 1) out.push(['past the side', e.className, e.textContent.slice(0, 40)]); if (e.scrollWidth > e.clientWidth + 1 && e.children.length === 0 && !e.closest('.place-who-gets') && getComputedStyle(e).display !== 'inline' && getComputedStyle(e).textOverflow !== 'ellipsis') out.push(['cut', e.className, e.textContent.slice(0, 40)]); }
   for (const c of document.querySelectorAll('.place-list > *')) { const r = c.getBoundingClientRect(); const l = document.querySelector('.place-list').getBoundingClientRect(); if (Math.min(r.bottom, l.bottom) > ask.top + 0.5) out.push(['under the field', c.dataset.card]); }
@@ -48,12 +48,14 @@ async function film(chrome, waits, chats, how = {}, size = SIZES[0]) {
   const p = await openPage(chrome, made.d.url, { width: size[0], height: size[1], shots: SHOTS });
   await p.wait("return document.querySelectorAll('.chapters .item img').length >= 2 && document.querySelector('.place-button')");
   const see = () => p.ev(SEEN);
-  return { ...made, p, see, async open() { await p.press('.place-button', 900); return see(); }, async says(text) { await p.wait(`return document.querySelector('.place-button')?.textContent === ${JSON.stringify(text)}`); },
+  // All his chats, as Settings opens them, here by the old address of the Agents page.
+  const all = async () => { await p.tab.navigate(`${made.d.url}?view=agents#code=made-up`); await p.wait("return !!document.querySelector('.place-chat')"); await pause(900); };
+  return { ...made, p, see, all, async open() { await p.press('.place-button', 900); return see(); }, async says(text) { await p.wait(`return document.querySelector('.place-button')?.textContent === ${JSON.stringify(text)}`); },
     async close() { assert.deepEqual(p.errors, []); await p.close(); left.delete(made.d); await made.d.close(); } };
 }
 
 test("cut0's own work stands among the chats as one at work, and while it waits it is not counted as working", () => {
-  const own = (more = {}) => ({ id: 'cut0', name: 'cut0', working: true, since: '2026-12-01T08:00:00Z', last: '2026-12-01T09:00:00Z', helpers: { today: 0, working: 0 }, doing: { text: 'Looks at the pictures of 40 new clips, so that they can be searched.', time: '2026-12-01T09:00:00Z' }, made: [], counts: {}, read: 0, notes: 0, ...more });
+  const own = (more = {}) => ({ id: 'cut0', name: 'cut0', working: true, since: '2026-12-01T08:00:00Z', last: '2026-12-01T09:00:00Z', helpers: { today: 0, working: 0 }, doing: { text: 'Measures picture and sound for 40 new clips, so that they can be searched.', time: '2026-12-01T09:00:00Z' }, made: [], counts: {}, read: 0, notes: 0, ...more });
   const rows = (more) => chatRows({ work: { chats: [own(more)] }, chats: { chats: [], everywhere: [] } });
   assert.deepEqual(rows().map((r) => [r.name, r.own, r.connected, r.lane, r.since_deaf]), [['cut0', true, true, null, null]], 'nothing to connect');
   const says = (more) => buttonWords({ offers: 0, rows: rows(more), waits: 0 }).text;
@@ -88,16 +90,19 @@ test('the button says the most important thing that is true, and a chat is one r
   const ended = { live: false, refused: { times: 2, first: '2026-01-05T10:00:00Z', last: '2026-01-05T11:30:00Z' } };
   const rows = of([at({}), working], [key('a'), key('b'), key('b-window')]);
   assert.deepEqual(rows.map((r) => [r.name, r.connected, r.lane]), [['A', true, 'a'], ['A', true, 'b']].reverse());
-  assert.deepEqual(buttonWords({ offers: 1, rows, waits: 2 }), { text: 'Connect your chat', connect: true, aloud: 'Your chats. Connect your chat' });
-  assert.deepEqual(buttonWords({ offers: 0, rows: of([working], [key('b', ended)]), waits: 2 }), { text: 'Reconnect your chat', connect: true, aloud: 'Your chats. Reconnect your chat' });
-  assert.equal(buttonWords({ offers: 0, rows, waits: 2 }).text, '2 need you');
-  assert.equal(buttonWords({ offers: 0, rows, waits: 1 }).text, '1 needs you');
+  assert.deepEqual(buttonWords({ offers: 1, rows, waits: 2 }), { text: 'Connect your chat', connect: true });
+  assert.deepEqual(buttonWords({ offers: 0, rows: of([working], [key('b', ended)]), waits: 2 }), { text: 'Reconnect your chat', connect: true });
+  assert.equal(buttonWords({ offers: 0, rows, waits: 2 }).text, '2 questions');
+  assert.equal(buttonWords({ offers: 0, rows, waits: 1 }).text, '1 question');
   assert.equal(buttonWords({ offers: 0, rows, waits: 0 }).text, '1 working');
   assert.equal(buttonWords({ offers: 0, rows: [], waits: 0 }).text, 'Ask');
   // One he disconnected does not call for him: its row stands last, with Reconnect; one made for no film is not his
   // chat of this one until it did something here.
   const gone = of([], [key('c', { live: false, heard: null, folders: ['/films/coast'] }), key('d', { hears: null })]);
   assert.deepEqual([gone.map((r) => [r.lane, r.connected, r.since_deaf]), buttonWords({ offers: 0, rows: gone, waits: 0 }).text], [[['c', false, null]], 'Ask']);
+  // One he disconnected a minute after it worked is not at work; one that never had a key and works in its folder is.
+  assert.equal(buttonWords({ offers: 0, rows: of([working], [key('b', { live: false })]), waits: 0 }).text, 'Ask');
+  assert.equal(buttonWords({ offers: 0, rows: of([working], []), waits: 0 }).text, '1 working');
   // A connection he said no to stays a row, so that it can still be a yes.
   assert.deepEqual(of([], [], [offerOf({ state: 'no' })]).map((r) => [r.name, r.connected]), [['Claude Code in coast-film', false]]);
 });
@@ -106,16 +111,16 @@ test('one button in one place on every page, opened by it or by A, closed by Esc
   const chrome = await launchChrome();
   try {
     const { p, see, says, close } = await film(chrome, 3, 4);
-    await says('3 need you');
+    await says('3 questions');
     const first = await see();
-    for (const view of ['library', 'breakdown', 'review', 'techniques', 'settings', 'film']) {
+    for (const view of ['footage', 'settings', 'film']) {
       await p.press(`.frame-view[data-view="${view}"]`, 600);
       const s = await see();
       assert.deepEqual([s.button, s.at], [first.button, first.at], view);
       assert.equal(await p.ev("return document.querySelectorAll('.place-button').length === document.querySelectorAll('.frame-line').length"), true, view);
       await p.key('a', 700);
       assert.equal((await see()).open, true, `${view}: A opens it`);
-      await p.key(view === 'library' ? 'a' : 'Esc', 400);
+      await p.key(view === 'footage' ? 'a' : 'Esc', 400);
       assert.equal((await see()).open, false, `${view}: and closes it`);
       assert.equal(await p.ev("return [...document.querySelectorAll('.frame-view.here')].at(-1).dataset.view"), view, `${view}: the page is where it was`);
     }
@@ -141,7 +146,7 @@ test('a narrow window and a long name of the film: the row of views closes up, a
     for (const [size, long] of [[[1024, 768], 'short'], [[1024, 768], 'long'], [[1280, 720], 'long'], [[1440, 900], 'short']]) {
       const at = `${size[0]} wide, a ${long} name`;
       const { p, says, close } = await film(chrome, 3, 4, { title: names[long] }, size);
-      await says('3 need you');
+      await says('3 questions');
       const s = await p.ev(`const r = (q) => document.querySelector(q).getBoundingClientRect(); const line = r('.frame-line'); const name = document.querySelector('.frame-title'); const views = [...document.querySelectorAll('.frame-view')].map((v) => v.getBoundingClientRect());
         return { past: Math.round(r('.place-button').right - line.right), apart: views[0].left - name.getBoundingClientRect().right, between: Math.min(...views.slice(1).map((v, i) => v.left - views[i].right)), cut: [name, ...name.children].some((e) => e.scrollWidth > e.clientWidth + 1) };`);
       assert.equal(s.past, 0, `${at}: the button ends where the line ends`);
@@ -155,40 +160,69 @@ test('a narrow window and a long name of the film: the row of views closes up, a
   } finally { await closeAll(chrome); }
 });
 
+test('on a phone the button in the corner is the sign that closes what it opened', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  try {
+    const { p, see, says, close } = await film(chrome, 2, 3, {}, [390, 844]);
+    await says('2 questions');
+    const before = await see();
+    const sign = () => p.ev("const b = document.querySelector('.place-button'); const r = b.getBoundingClientRect(); return { says: b.textContent, sign: b.querySelector('.icon')?.dataset.icon ?? null, name: b.getAttribute('aria-label'), wide: Math.round(r.width), right: Math.round(r.right), high: Math.round(r.height) };");
+    const rest = await sign();
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await sign()).sign, null);
+      await p.press('.place-button', 700);
+      assert.equal((await see()).open, true);
+      assert.deepEqual(await sign(), { says: '', sign: 'remove', name: 'Close', wide: 44, right: rest.right, high: rest.high });
+      await p.press('.place-button', 500);
+      assert.deepEqual([(await see()).open, await sign()], [false, rest], 'closed, and it says again what is true');
+    }
+    assert.deepEqual((await see()).at, before.at);
+    // A wide window has Escape and the page beside it, and the button keeps its words.
+    await p.press('.place-button', 700);
+    await p.tab.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+    await p.wait("return document.querySelector('.place-button').textContent === '2 questions'");
+    await close();
+  } finally { await closeAll(chrome); }
+});
+
 test('what needs him: the first in full, answered there in one act, the next one in its place, and a refusal says why', { skip, timeout: 240000 }, async () => {
   const chrome = await launchChrome();
   try {
     const { d, open, p, see, close } = await film(chrome, 7, 4);
     const first = await open();
-    assert.deepEqual(first.cards.slice(0, 2), ['needs', 'chats']);
+    assert.deepEqual([first.cards, first.chats.length], [['needs', 'ask'], 0], 'one question, and nothing of his chats');
     assert.ok(first.question && first.acts.length >= 3, JSON.stringify(first.acts));
     assert.ok(!first.acts.some((a) => /^\d/.test(a)), 'the answers are words');
-    assert.deepEqual([first.others.length, first.more.includes('2 more')], [4, true]);
-    // Another is opened in its place, and the first one folds.
-    await p.press('.place-row.one', 400);
+    assert.match(first.who, /1 of 7$/);
+    // Put off, the next stands in its place; the button says as many as before, and opened again it is the first.
+    await p.press('[data-act="Later"]', 400);
     const other = await see();
-    assert.deepEqual([other.question, other.others[0]], [first.others[0], first.question]);
-    await p.press('.place-row.one', 400);
+    assert.notEqual(other.question, first.question);
+    assert.deepEqual([/2 of 7$/.test(other.who), other.button], [true, '7 questions']);
+    await p.key('Esc', 400);
+    assert.equal((await open()).question, first.question);
     await p.press('[data-card=needs] .place-act', 900);
     assert.equal(d.acts.length, 1, 'one act');
     const after = await see();
-    assert.deepEqual([after.question, after.button, after.fault], [other.question, '6 need you', null]);
-    // What he answered stands over the field, with the chat that has it.
-    assert.deepEqual(await p.ev("return [document.querySelector('.place-mine')?.textContent, /^Sent to .+\\.$/.test(document.querySelector('.place-asked .place-quiet')?.textContent ?? '')]"), [first.acts[0], true]);
+    assert.deepEqual([after.question, after.button, after.fault], [other.question, '6 questions', null]);
     await close();
+    // After the last one what he answered stands over the field, with the chat that has it.
+    const only = await film(chrome, [0], 2);
+    const said = (await only.open()).acts[0];
+    await only.p.press('[data-card=needs] .place-act', 900);
+    assert.deepEqual([(await only.see()).question, ...(await only.p.ev("return [document.querySelector('.place-mine')?.textContent, /^Sent to .+\\.$/.test(document.querySelector('.place-asked .place-quiet')?.textContent ?? '')]"))], [null, said, true]);
+    await only.close();
     const r = await film(chrome, [0], 2, { refuse: () => ({ status: 409, line: 'This was answered already.' }) });
     const one = await r.open();
     await r.p.press('[data-card=needs] .place-act', 900);
     const back = await r.see();
-    assert.deepEqual([back.question, back.button], [one.question, '1 needs you']);
+    assert.deepEqual([back.question, back.button], [one.question, '1 question']);
     assert.equal(back.fault, 'cut0 did not take your answer. It does not fit the story as it is now.');
     await r.close();
     // One that takes his own words: the field takes them, and says who gets them.
     const own = await film(chrome, [9], 2);
-    const asked = await own.open();
-    assert.ok(asked.acts.includes('Answer in your own words'), asked.acts.join());
-    await own.p.press('[data-act="Answer in your own words"]', 400);
-    assert.equal((await own.see()).field, 'Your answer');
+    assert.equal((await own.open()).field, 'Answer in your own words');
+    await own.p.press('.place-field', 200);
     await own.p.type('The football, very low.');
     await own.p.key('Return', 900);
     assert.match(JSON.stringify(own.d.acts), /The football, very low\./);
@@ -204,19 +238,26 @@ test('a connection that waits comes first, is a yes by one press or a no by anot
     await says('Connect your chat');
     const blue = (await see()).colour;
     const s = await open();
-    assert.deepEqual([s.who, s.question], ['Claude Code in coast-film, 8 min ago', 'Connect this chat to A made-up trip?']);
-    assert.deepEqual(s.lines, ['It hears what you pick and say here.', 'Its versions appear here, 73 so far.', '263 new clips are read in, on this Mac only.']);
-    assert.deepEqual([s.acts, s.others.length], [['Connect', 'Not now'], 2]);
-    assert.ok(s.quiet.includes('It takes about 40 min.'));
+    assert.deepEqual([s.question, s.from, s.does], ['Connect Claude Code to A made-up trip?', 'From coast-film, 8 min ago', 'It sees your comments and choices, and its versions show up here.']);
+    assert.deepEqual(s.choices, [['263 new clips', 'Read on this Mac only, in about 40 min', 'true']]);
+    assert.deepEqual([s.acts, s.others.length, await p.ev("return document.querySelector('.place-ask').hidden")], [['Not now', 'Connect'], 0, true]);
+    // Everything on the card can be seen and pressed with no pointer over it, in rows a finger can hit, and all of it ends at one edge.
+    const card = await p.ev(`const r = (s) => document.querySelector('[data-card=needs] ' + s).getBoundingClientRect(); const all = [...document.querySelectorAll('[data-card=needs] :is(button, .switch-sign)')];
+      return { hidden: all.filter((e) => !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length, row: r('.place-turn').height, left: ['.place-question', '.place-from', '.place-does', '.place-choice'].map((s) => Math.round(r(s).left)), right: ['.switch-sign', '.place-act.first'].map((s) => Math.round(r(s).right)) }`);
+    assert.deepEqual([card.hidden, card.row >= 44, new Set(card.left).size, new Set(card.right).size], [0, true, 1, 1], JSON.stringify(card));
     assert.notEqual(s.colour, blue, 'once it is open the colour is on what does it');
-    // One line left out, put back, left out again; then the yes to the rest.
-    for (const word of ['Put back', 'Leave out', 'Put back']) { await p.press('.place-lines li:last-child .place-leave', 200); assert.equal(await p.ev("return document.querySelector('.place-lines li:last-child .place-leave').textContent"), word); }
+    // The footage turned off, on and off again; then the yes to the rest.
+    for (const on of ['false', 'true', 'false']) { await p.press('.place-turn', 250); assert.equal(await p.ev("return document.querySelector('.place-turn').getAttribute('aria-checked')"), on); }
     offers.set('s4', offerOf({ state: 'yes', items: [{ key: 'hear', done: { value: 'On' } }, { key: 'follow', n: 73, done: { value: 'On' } }, { key: 'footage:0', n: 263, done: { value: 'Left out', off: true } }] }));
     await p.press('[data-card=needs] .place-act.first', 900);
     assert.deepEqual(d.acts, [{ op: 'turn_on', offer: 's4', seen: 'seen-1', take: ['hear', 'follow'] }]);
     const after = await see();
-    assert.deepEqual([after.answered, after.button], ['Connected. Keep talking to your chat.', '2 need you']);
+    assert.deepEqual([after.answered, after.button], ['Connected. Keep talking to your chat.', '2 questions']);
     await close();
+    // A folder of photos with clips in it names both, since the yes is for both.
+    const both = await film(chrome, [], 2, { offers: [offerOf({ items: [{ key: 'hear' }, { key: 'footage:0', n: 1478, stills: true, both: { clips: 1341, stills: 1478 } }] })] });
+    assert.deepEqual((await both.open()).choices, [['1,341 new clips and 1,478 new photos', 'Read on this Mac only', 'true']]);
+    await both.close();
     // A no, and the row that can still make it a yes.
     const n = await film(chrome, [], 2, { offers: [offerOf()] });
     await n.open();
@@ -224,7 +265,10 @@ test('a connection that waits comes first, is a yes by one press or a no by anot
     await n.p.press('[data-act="Not now"]', 900);
     assert.deepEqual(n.d.acts, [{ op: 'turn_on', offer: 's4', seen: 'seen-1', take: [] }]);
     const no = await n.see();
-    assert.deepEqual([no.button, no.chats.at(-1)], ['1 working', ['Claude Code in coast-film', 'Not connected', 'Connect']]);
+    assert.deepEqual([no.button, no.chats.length, no.answered ?? no.quiet[0]], ['1 working', 0, 'Not connected. You can still connect it in Settings.']);
+    await n.p.key('Esc', 300);
+    await n.all();
+    assert.deepEqual((await n.see()).chats.at(-1), ['Claude Code in coast-film', 'Not connected', 'Connect']);
     await n.p.press('.place-chat.deaf > .place-act', 900);
     assert.deepEqual(n.d.acts.at(-1), { op: 'turn_on', offer: 's4', seen: 'seen-1', take: ['hear', 'follow', 'footage:0'] });
     await n.close();
@@ -253,8 +297,8 @@ test('his chats: those at work first, a row opens its steps, four things to pres
     assert.notEqual(grey[0], grey[1], 'one that stopped is quieter');
     await p.press('.place-chat .place-row', 500);
     const o = await see();
-    assert.deepEqual(o.opened, ['Show it in the film', 'Ask it'], 'ending one is in Settings, away from these');
-    assert.ok(o.more.includes('Settings for this chat') && o.steps >= 3 && o.steps <= 5);
+    assert.deepEqual(o.opened, ['Show it in the film', 'Ask it', 'Settings for this chat'], 'ending one is in Settings, away from these');
+    assert.ok(o.steps >= 3 && o.steps <= 5);
     // What it made stands under its words, and every picture of the panel is as high as the others.
     const [name, ...kids] = await p.ev("const l = (e) => Math.round(e.getBoundingClientRect().left); const c = document.querySelector('.place-chat.open'); return [c.querySelector('.place-name'), ...c.querySelectorAll('.place-step, .place-acts, .place-inside > .place-more')].map(l);");
     assert.deepEqual([...new Set(kids)], [name]);
@@ -314,9 +358,14 @@ test('12 chats, 9 questions and a name of 60 letters: nothing past the panel, no
     assert.ok(NAMES.some((n) => n.length === 60));
     for (const size of SIZES) {
       const at = size.join(' by ');
-      const { p, see, open, close } = await film(chrome, 9, 12, { offers: [offerOf()], working: 5 }, size);
-      const s = await open();
-      assert.deepEqual([s.button, s.others.length, s.more.slice(0, 2)], ['Connect your chat', 4, ['5 more', '7 more chats']], at);
+      const { p, see, open, all, close } = await film(chrome, 9, 12, { offers: [offerOf()], working: 5 }, size);
+      const q = await open();
+      assert.deepEqual([q.button, q.cards], ['Connect your chat', ['needs', 'ask']], at);
+      assert.deepEqual(await p.ev(WRONG), [], `${at}: a question`);
+      await p.key('Esc', 300);
+      await all();
+      const s = await see();
+      assert.deepEqual([s.cards, s.more[0]], [['chats', 'done', 'ask'], '7 more chats'], at);
       assert.ok(Math.abs(s.column[2] - s.at[2]) <= 1, `${at}: under the button, on its right edge`);
       assert.ok((s.column[2] - s.column[0]) / s.window[0] < 0.4, `${at}: about a third of the window`);
       assert.deepEqual(await p.ev(WRONG), [], `${at}: at rest`);
@@ -359,7 +408,7 @@ test('nobody connected: what to say to a chat; cut0 not answering: what stood th
     await a.p.wait("return document.querySelector('.place-away')?.textContent.startsWith('cut0 is not answering. This is from ')", 30000);
     const now = await a.see();
     assert.deepEqual([now.question, now.chats.length], [was.question, was.chats.length]);
-    assert.equal(await a.p.ev("return [...document.querySelectorAll('[data-card=needs] .place-act:not(.quiet)')].every((b) => b.disabled) && document.querySelector('.place-field').disabled"), true);
+    assert.equal(await a.p.ev("return [...document.querySelectorAll('[data-card=needs] .place-acts.told .place-act')].every((b) => b.disabled) && document.querySelector('.place-field').disabled"), true);
     await a.p.shot('place-away');
     await a.p.close();
   } finally { await closeAll(chrome); }

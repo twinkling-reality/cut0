@@ -1,44 +1,40 @@
-// The Library: every clip cut0 holds and what its analysis found in each, opened over the film with
-// L and closed with Escape. The same composition as the main screen: the film's name small on top,
-// the collection in the left half, the chosen clip large in the right half with its words under it,
-// the commands as key caps bottom right. Same tokens (board.css), same squircles, same key caps.
+// The clips of Footage (footage.js): every clip cut0 holds and what its analysis found in each.
 //
-//   left half    one search field (what is seen or said); under it the ways to narrow as plain
-//                text with counts, groups that fold; beside
-//                them the clips, six across, drawn only where they are in view
-//   right half   the chosen clip large at its own shape, its moments as one row of small pictures,
-//                then what was found in it as label and value rows
+//   left     CLIPS (all of them, in the film, not used, the best unused, and those of one he came from), SAID,
+//            SOUND and TAKEN: ways to narrow, one of each at a time and together
+//   middle   the clips as pictures, drawn only where they are in view; or those a sentence found (found.js), each
+//            its frame at the second it was found at, under one line on how many there are
+//   right    the one in hand large at its own shape, why it was found in one line, its moments as one row of small
+//            pictures, then what was found in it as label and value rows
 //
-// Reads, all from this daemon only: /api/board/media (every clip in a short row, then what is shown of
-// those in view), /api/board/breakdown (people, things and places seen, with time on screen),
-// /api/board/asset/<id>/record (what the right half shows of one clip), /api/board/search (what is seen
-// or said), /api/board/stills (pictures). Acts: asset_label and name_person. Search text goes nowhere but
-// this daemon.
+// Reads, all from this daemon only: /api/board/media (every clip in a short row, then what is shown of those in
+// view), /api/board/asset/<id>/record (what the right half shows of one clip), /api/board/footage and
+// /api/board/search (what a sentence finds), /api/board/ledger, /api/board/speech-meta, /api/board/stills
+// (pictures), and those of ask-moment.js. Acts: asset_label, hold and release. What is typed goes nowhere but this
+// daemon; an ask about what was found goes through the panel of the one button (one-place.js).
 import { h, fill } from './view.js';
-import { sheet } from './live.js';
-import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
-import { groupsList, groupsReveal, groupsStep } from './groups.js';
+import { GAP, layoutOf } from './page.js';
 import { fadeHead } from './fade.js';
+import { playSign } from './icons.js';
+import { numberOf } from './version-words.js';
 import { MOVE, calmNow } from './motion.js';
-import { setPicture, boxOf, faceCrop } from './picture.js';
+import { setPicture } from './picture.js';
 import { linesIn } from './grid.js';
 import { clipsById } from './clips.js';
 import { calledOf, nameIn, nameOf, withoutEnding } from './clip-name.js';
 import { plainLabels, spaced as words, whoIs } from './label-words.js';
+import { onClip } from './on-clip.js';
 import { picturesIn, waiting } from './waiting.js';
+import { CLOSE, FEW, foundAt, foundBy, headOf, pictureAt, withoutOf } from './found.js';
+import { momentAsk } from './ask-moment.js';
 
-// Five clips across, fewer when a picture would be under CELL_LEAST wide (a narrow window).
-const COLS = 5;
-const CELL_LEAST = 64;
-const GAP = 12;
-const ROWS_IN_GROUP = 6;
-// The people who come back all stand there up to so many of them; who is only seen in passing is behind one row.
-const PEOPLE_IN_GROUP = 12;
 const STILLS_ASKED = 24;
 // The boxes that show stills, in the order their stills are asked for: the large picture, the clips
-// or the results in view, the chosen clip's moments, the faces.
-const BOXES = ['large', 'list', 'moments', 'faces'];
+// or the results in view, the chosen clip's moments.
+const BOXES = ['large', 'list', 'moments'];
 const PAGE = 100;
+// Of the days more than so many rest folded.
+const DAYS = 6;
 // The screen's own words for two measures the daemon gives as numbers: the median frame change
 // (motion.summary) under HELD_BELOW reads as held, else moving; integrated loudness (LUFS) under
 // QUIET_BELOW reads as quiet, over LOUD_ABOVE as loud. The daemon gives no such cut of its own.
@@ -47,18 +43,8 @@ const QUIET_BELOW = -32;
 const LOUD_ABOVE = -18;
 
 let L = null;
-export const libraryOpen = () => !!L;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-// The chosen clip's facts shown at rest; the rest fold under one row that F opens.
-const FACTS_AT_REST = 8;
-// How long on screen, said as a length: 40 s, 18 min, 2 h 37 min.
-const span = (t) => {
-  const s = Math.max(0, Math.round(Number(t) || 0));
-  if (s < 60) return `${s} s`;
-  const m = Math.round(s / 60);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
-};
 const time = (t) => { const s = Math.max(0, Math.round(Number(t) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -69,28 +55,43 @@ const shapeOf = (c) => (c?.width > 0 && c?.height > 0 ? c.width / c.height : 16 
 const usedOf = (c) => !!c?.used;
 const has = (c, name) => !!c.has?.includes(name);
 
-// Opens the Library over the board. `film` gives the main screen's film (for the parts' names),
-// `goPart` chooses a part there.
-export async function openLibrary({ api, project, title, film = () => null, goPart = () => {}, closed = () => {} }) {
-  if (L || !project) return;
-  L = {
-    api, project, title, film, goPart, closed,
-    clips: [], byId: new Map(), needs: new Map(), told: false, sum: null, people: [], said: '',
-    open: 'seen', narrow: {}, seen: [], sound: null, best: null, delivery: null,
-    list: [], chosen: 0, focus: 'grid', gcur: null, rowAt: new Map(), unfolded: null,
-    q: '', results: null, rchosen: 0, searching: false,
-    records: new Map(), moment: 0, renaming: null, posters: new Map(),
+// `film` gives the main screen's film (for the parts' names), `goPart` chooses a part there; `onHeld` is called
+// once he has held back or let go the last of a few.
+export function clipsRoom(page, { api, project, film = () => null, runs = () => [], goPart = () => {}, see = () => {}, nameOf = () => null, ask = () => {}, onHeld = () => {} }) {
+  const me = L = {
+    page, api, project, film, goPart, onHeld, askPanel: ask,
+    clips: [], byId: new Map(), needs: new Map(), told: false, said: '',
+    narrow: {}, rowAt: new Map(), sound: null, best: null, delivery: null,
+    happenings: null, hpTimer: 0, hpExpire: 0, hpBusy: false, hpAgain: false,
+    list: [], chosen: 0, results: null, rchosen: 0,
+    others: new Map(), records: new Map(), moment: 0, renaming: null, posters: new Map(),
     stills: new Map(), shows: new Map(BOXES.map((b) => [b, new Map()])), waits: new Set(), came: 0, go: 0, asking: false, imgs: new Map(),
     play: null, cells: new Map(), rows: new Map(),
   };
-  const me = L;
-  await styled();
-  if (L !== me) return;
+  me.ask = momentAsk({ page, api, project, film, runs, nameOf, moment: momentInHand, see: (thing) => { page.close(); queueMicrotask(() => see(thing)); } });
   build();
-  addEventListener('keydown', onKey, true);
-  addEventListener('resize', draw);
   me.wait = waiting(me.el, waitPlaces);
-  draw();
+  return {
+    el: me.el, read: read(me), shows: false, sections, chosen: () => [...L.rowAt].filter(([, r]) => r.on).map(([k]) => k),
+    take(key, press) { dropResults(); if (press) pick(key); }, show: dropResults,
+    draw, commands, command, key: onKey, back, count, status: lookStatus, said: () => L.said, hand: () => chosenClip()?.id,
+    typing: (ev) => (ev ? ev.target instanceof HTMLInputElement && ev.target.classList.contains('lib-rename') : !!L.renaming),
+    looking: () => !!L.results, look: runSearch,
+    // The clips of one person, thing or place: { key, text, ids }.
+    narrowTo(who) { L.narrow = { who: { ...who, ids: new Set(who.ids) } }; refilter(); L.parts.grid.scrollTop = 0; },
+    // The log moved on: an agent may have answered or written scene descriptions.
+    changed() { L.ask.changed(); readHappeningsSoon(me); },
+    // The main screen read the film again.
+    reread() { if (L.ask.any()) page.drawSoon(); },
+    // What the panel of the one button (one-place.js) asks about here: the moment found that is in hand.
+    about: () => (L.results ? L.ask.about() : null),
+    leave() { stopPlay(); dropResults(); L.renaming = null; clearTimeout(again); again = 0; clearTimeout(me.hpTimer); me.hpTimer = 0; clearTimeout(me.hpExpire); me.hpExpire = 0; for (const box of L.shows.values()) box.clear(); },
+    end() { clearTimeout(again); again = 0; clearTimeout(me.settling); clearTimeout(me.hpTimer); me.hpTimer = 0; clearTimeout(me.hpExpire); me.hpExpire = 0; stopPlay(); me.ask.end(); me.wait.done(); L = null; },
+  };
+}
+async function read(me) {
+  // How far the scenes are looked through comes beside the clips: they never wait for it.
+  readHappenings(me);
   try {
     const clips = await readClips(me);
     if (L !== me) return;
@@ -99,17 +100,117 @@ export async function openLibrary({ api, project, title, film = () => null, goPa
     me.byId = new Map(clips.flatMap((c) => c.files.map((id) => [id, c])));
     refilter();
     // The first clips drawn are drawn whole.
-    me.lay = layoutOf(innerWidth, innerHeight);
-    for (const i of [...rowsInView(0, innerHeight).clips, me.chosen]) needs(me.list[i]);
+    me.lay ??= placesOf(innerWidth, innerHeight);
+    for (const i of [...rowsInView(gridRows().rows, 0, innerHeight).clips, me.chosen]) needs(me.list[i]);
     await tell(me);
     if (L !== me) return;
   } catch (e) {
     if (L !== me) return;
-    me.said = `The library could not be read. ${e?.line ?? ''}`.trim();
+    me.said = `The clips could not be read. ${e?.line ?? ''}`.trim();
   }
   me.wait.done();
-  draw();
-  await readGroups(me, draw, 2000);
+  me.page.draw();
+  await readGroups(me, me.page.draw, 2000);
+}
+
+// ---------- scene look-through status ----------
+
+const sceneWord = (n) => (n === 1 ? 'scene' : 'scenes');
+const isSceneLooked = (h) => h?.by?.what === 'agent' || h?.by?.what === 'person';
+const BY_LABEL = { agent: 'Written by agent', person: 'Written by person', local: 'Written by this Mac' };
+const clipLookOf = (c) => (!L?.happenings || !c ? null : c.files.map((f) => L.happenings.byClip.get(f)).find(Boolean) ?? null);
+function writtenMarkEl(by) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('aria-hidden', 'true');
+  const shape = document.createElementNS(ns, 'polyline');
+  shape.setAttribute('points', '2.5,6.2 5,8.6 9.5,3.5');
+  svg.append(shape);
+  return h('span', { class: 'lib-written-mark', 'data-by': by, 'aria-hidden': 'true' }, svg);
+}
+function readHappeningsSoon(me) {
+  if (L !== me) return;
+  clearTimeout(me.hpTimer);
+  // A long read is asked for less often, so that a page left open never keeps cut0 at it.
+  me.hpTimer = setTimeout(() => readHappenings(me), Math.min(2000, Math.max(200, 4 * (me.hpTook ?? 0))));
+}
+async function readHappenings(me) {
+  if (L !== me) return;
+  if (me.hpBusy) { me.hpAgain = true; return; }
+  me.hpBusy = true;
+  const began = performance.now();
+  try {
+    const r = await me.api.read(`/api/board/story/happenings?${new URLSearchParams({ project: me.project })}`).catch(() => null);
+    if (L !== me || !Array.isArray(r?.happenings)) return;
+    const list = r.happenings;
+    const byClip = new Map();
+    const leftIds = new Set();
+    const lookingIds = new Set();
+    let looked = 0;
+    let looking = 0;
+    let nextExpire = null;
+    for (const hp of list) {
+      const done = isSceneLooked(hp);
+      if (done) looked += 1;
+      const active = !done && !!hp.working;
+      if (active) {
+        looking += 1;
+        const until = Date.parse(hp.working.until ?? '');
+        if (Number.isFinite(until) && (nextExpire === null || until < nextExpire)) nextExpire = until;
+      }
+      for (const c of hp.clips ?? []) {
+        byClip.set(c.asset, { what: c.what ?? null, by: c.by ?? null, how: c.how ?? null, wrong: c.wrong ?? null, working: active ? hp.working : null, happeningId: hp.id, looked: done });
+        if (!done || !c.what || c.by === 'local') leftIds.add(c.asset);
+        if (active) lookingIds.add(c.asset);
+      }
+    }
+    const total = Number.isInteger(r.total) ? r.total : list.length;
+    looked = Number.isInteger(r.looked) ? r.looked : looked;
+    looking = Number.isInteger(r.looking) ? r.looking : looking;
+    me.happenings = { list, looked, total, looking, byClip, leftIds, lookingIds, nextExpire };
+    if (me.narrow.looked) {
+      if (looked >= total || !leftIds.size) delete me.narrow.looked;
+      else me.narrow.looked.ids = leftIds;
+      refilter();
+    }
+    clearTimeout(me.hpExpire);
+    me.hpExpire = 0;
+    if (lookingIds.size && nextExpire !== null) {
+      me.hpExpire = setTimeout(() => { if (L === me) readHappenings(me); }, Math.min(30000, Math.max(500, nextExpire - Date.now() + 250)));
+    }
+    drawSoon();
+  } finally {
+    me.hpBusy = false;
+    me.hpTook = performance.now() - began;
+    if (me.hpAgain && L === me) { me.hpAgain = false; readHappeningsSoon(me); }
+  }
+}
+function toggleLeft() {
+  if (!L?.happenings) return;
+  stopPlay();
+  dropResults();
+  if (L.narrow.looked) delete L.narrow.looked;
+  else if (L.happenings.leftIds.size) L.narrow.looked = { key: 'left', text: 'Not looked through', ids: L.happenings.leftIds };
+  refilter();
+  L.parts.grid.scrollTop = 0;
+  L.page.draw();
+}
+function lookStatus() {
+  const hp = L?.happenings;
+  if (!hp || !hp.total) return null;
+  const { looked, total, looking } = hp;
+  if (looked >= total) {
+    return h('span', { class: 'lib-looked done', 'data-looked': String(looked), 'data-total': String(total), text: `All ${total} ${sceneWord(total)} looked through` });
+  }
+  const leftOn = !!L.narrow.looked;
+  const pct = Math.max(0, Math.min(100, (looked / total) * 100));
+  const workPct = Math.max(0, Math.min(100 - pct, (looking / total) * 100));
+  return h('button', { type: 'button', class: `lib-looked${leftOn ? ' on' : ''}`, 'aria-pressed': String(leftOn), 'data-looked': String(looked), 'data-total': String(total), onmousedown: (ev) => ev.preventDefault(), onclick: toggleLeft },
+    h('span', { class: 'lib-looked-text', text: `${looked} of ${total} ${sceneWord(total)} looked through` }),
+    h('span', { class: 'lib-looked-bar', 'aria-hidden': 'true' },
+      h('i', { class: 'lib-looked-fill', style: { width: `${pct}%` } }),
+      workPct > 0 ? h('i', { class: 'lib-looked-work', style: { left: `${pct}%`, width: `${workPct}%` } }) : null));
 }
 
 // Every clip in a short row, page after page.
@@ -129,11 +230,6 @@ async function readClips(me) {
 // What the groups at the left are made of; `came` after each that has come.
 async function readGroups(me, came, rest) {
   const { project, api } = me;
-  // What is seen and who, each with its time on screen. Which clips show a thing is asked only when
-  // the owner narrows by it.
-  await Promise.all([readSeen(me), readPeople(me, me.allPeople)]);
-  if (L !== me) return;
-  came();
   // The best unused moments (ledger.mjs, view unused: scored 4 or 5, in no version), each clip at its
   // first and strongest one; the lines said to the camera and in
   // the background (speech-meta.mjs, timings only). A read refused or missing leaves its group out.
@@ -172,42 +268,14 @@ function regroup(me) {
     if (!still()) return;
     for (const c of clips) if (me.byId.has(c.id)) Object.assign(me.byId.get(c.id), { has: c.has, used: c.used });
     drawSoon();
+    me.onHeld();
     await readGroups(me, () => { if (still()) drawSoon(); }, 0);
     if (!still()) return;
-    for (const g of groupsOf()) {
-      const on = g.rows.find((r) => r.on && r.pick);
-      const v = on ? await on.pick() : null;
-      if (!still()) return;
-      if (v && L.narrow[g.key]?.key === v.key) L.narrow[g.key] = v;
-    }
+    sections();
+    for (const r of L.rowAt.values()) if (r.on && r.pick) L.narrow[r.of] = r.pick();
     drawSoon();
   }, SETTLED);
 }
-
-export function closeLibrary() {
-  if (!L) return;
-  clearTimeout(again);
-  again = 0;
-  clearTimeout(L.settling);
-  stopPlay();
-  L.wait?.done();
-  removeEventListener('keydown', onKey, true);
-  removeEventListener('resize', draw);
-  // The film and the Library cross-fade, the frame still: the Library fades off the film under it.
-  const el = L.el;
-  if (el && !calmNow()) {
-    el.classList.add('leaving');
-    for (const a of el.getAnimations()) a.cancel();
-    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE.view, easing: 'ease-out', fill: 'forwards' }).finished.then(() => el.remove(), () => el.remove());
-  } else el?.remove();
-  document.getElementById('board')?.removeAttribute('aria-hidden');
-  const was = L;
-  L = null;
-  was.closed();
-}
-
-// The Library's own sheet, once, before it first draws.
-const styled = () => sheet('library');
 
 // The clips of a read of short rows: each with its shape and its day, what was found in it, and
 // whether the film uses it and whether it has a name better than its file's.
@@ -256,49 +324,6 @@ function tellSoon() {
   tell(me).then(() => { if (L === me) drawSoon(); }, () => {});
 }
 
-// The breakdown read's lists of both sides together: what is seen, most on screen first, and the
-// people, each with the still that shows the face and where the face is in it.
-const listed = (me, list, offset, limit) => me.api.read(`/api/board/breakdown?${new URLSearchParams({ project: me.project, list, offset: String(offset), limit: String(limit) })}`);
-const LISTED = 500;
-async function readSeen(me) {
-  const seen = [];
-  for (let total = 1; seen.length < total;) {
-    const r = await listed(me, 'seen', seen.length, LISTED).catch(() => null);
-    if (!r?.items?.length) break;
-    seen.push(...r.items);
-    total = r.total;
-  }
-  me.seen = seen;
-}
-// The first PEOPLE at once; the others when the list is unfolded or the keys go past its fold.
-const PEOPLE = 60;
-const PASSING = 'Seen in passing';
-async function readPeople(me, all = false) {
-  const [sum, r] = await Promise.all([
-    me.api.read(`/api/board/breakdown?${new URLSearchParams({ project: me.project })}`).catch(() => null),
-    listed(me, 'people', 0, all ? LISTED : PEOPLE).catch(() => null),
-  ]);
-  if (!sum || !r) return;
-  const people = [];
-  const put = (items, from) => items.forEach((x, i) => { people[from + i] = { id: x.id, name: x.name, seconds: x.seconds, still: x.still ? { project: me.project, recipe: 'range', of: { asset: x.still[0], in: x.still[1], out: x.still[2] } } : null, box: boxOf(x.box) }; });
-  people.length = r.total;
-  put(r.items, 0);
-  for (let at = r.items.length; all && at < r.total;) {
-    const next = await listed(me, 'people', at, LISTED).catch(() => null);
-    if (!next?.items?.length) break;
-    put(next.items, at);
-    at += next.items.length;
-  }
-  me.sum = sum;
-  me.people = people;
-}
-function allPeople() {
-  const me = L;
-  if (me.allPeople || !me.people.length || Object.keys(me.people).length === me.people.length) return;
-  me.allPeople = true;
-  readPeople(me, true).then(() => { if (L === me) drawSoon(); });
-}
-
 // Every clip a search finds, by id, page by page.
 async function searchIds(q, kind) {
   const ids = new Set();
@@ -310,84 +335,56 @@ async function searchIds(q, kind) {
   return ids;
 }
 
-// ---------- the groups: ways to narrow ----------
+// ---------- the headings: ways to narrow ----------
 
-// Each group's rows, each with its number and what it counts: a time on screen, or clips, those with the
-// other groups' narrowing applied.
-const inClips = (n) => plural(n, 'clip');
-function groupsOf() {
+// Each heading's rows, each with how many clips it holds under what the others narrow to. `of` is what a row
+// narrows; `pick` what it narrows to.
+function sections() {
   const n = L.narrow;
-  const others = (key) => L.clips.filter((c) => keep(c, key));
-  const count = (key, test) => others(key).filter(test).length;
+  L.rowAt = new Map();
+  const others = (of) => L.clips.filter((c) => keep(c, of));
+  const row = (of, key, text, narrowed, count = others(of).filter((c) => within(c, narrowed)).length) => {
+    const r = { of, on: n[of]?.key === key, pick: () => ({ key, text, ...narrowed }) };
+    L.rowAt.set(`${of}:${key}`, r);
+    return { key: `${of}:${key}`, text, count };
+  };
+  const heading = (key, title, rows, more = {}) => ({ key, heading: title, rows, narrowed: L.narrow[key]?.text ?? null, ...more });
   const analysed = (name) => L.clips.some((c) => has(c, name));
-  const groups = [];
-  // SEEN: the things seen most, each with its time on screen; narrowing by one asks which clips.
-  groups.push({
-    key: 'seen', title: 'Seen',
-    empty: !L.seen.length && (L.sum ? 'Not analysed yet' : null),
-    rows: L.seen.map((s) => ({ key: s.label, text: s.label, count: span(s.seconds), on: n.seen?.key === s.label,
-      pick: async () => { s.ids ??= await searchIds(s.label, 'vision').catch(() => null); return s.ids && { key: s.label, ids: s.ids }; } })),
-  });
-  // PEOPLE: each face cut0 holds, its still and its time on screen, and its name ("Person 3" until one is
-  // given); R names the one in hand. How many, and how many named, said once under the title.
-  const people = L.people;
-  const named = L.sum?.named ?? 0;
-  const { people: back = people.length, passing = 0 } = L.sum?.counts ?? {};
-  const all = back <= PEOPLE_IN_GROUP;
-  groups.push({
-    key: 'people', title: 'People', count: back || null,
-    empty: !L.sum ? null : !L.sum.vision_faces_enabled ? 'Find faces is off' : people.length ? null : L.sum.to_read ?? 'Not analysed yet',
-    head: L.sum?.to_read ?? (people.length ? (named ? `${named} named` : 'None named yet') : null),
-    ...(passing && all ? { fold: back, more: { text: PASSING, count: passing } } : all ? { fold: PEOPLE_IN_GROUP } : {}),
-    rows: Array.from(people, (p, i) => ({ ...(p ? { key: p.id, person: p, text: whoIs(p) ?? '', count: span(p.seconds) } : { key: `not read ${i}`, text: '', skip: true }), ...(passing && i === back ? { over: PASSING } : {}) })),
-  });
-  // SAID: clips with words said, and without; one held back whole is neither.
-  const silent = (c) => !away(c) && !has(c, 'speech.text');
-  groups.push({
-    key: 'said', title: 'Said',
-    empty: L.clips.length && !analysed('speech.text') ? 'Not analysed yet' : null,
-    rows: [
-      { key: 'with', text: 'With speech', count: inClips(count('said', (c) => has(c, 'speech.text'))), on: n.said?.key === 'with', pick: () => ({ key: 'with', test: (c) => has(c, 'speech.text') }) },
-      { key: 'without', text: 'Without speech', count: inClips(count('said', silent)), on: n.said?.key === 'without', pick: () => ({ key: 'without', test: silent }) },
-      // Said to the camera, and in the background (speech-meta.mjs: timings only, no words).
-      ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => ({ key, text, count: inClips(count('said', (c) => inAny(c, L.delivery[key]))), on: n.said?.key === key, pick: () => ({ key, ids: L.delivery[key] }) })) : []),
-    ],
-  });
-  // SOUND: music heard, from the sound search. Listed only once it can narrow (or to say it is not
-  // analysed); motion and loudness are not in the media read, so they are not ways to narrow.
-  const soundEmpty = L.clips.length && !analysed('sound.labels') ? 'Not analysed yet' : null;
-  if (soundEmpty || L.sound?.size) {
-    groups.push({
-      key: 'sound', title: 'Sound', empty: soundEmpty,
-      rows: L.sound?.size ? [{ key: 'music', text: 'Music', count: inClips(count('sound', (c) => inAny(c, L.sound))), on: n.sound?.key === 'music', pick: () => ({ key: 'music', ids: L.sound }) }] : [],
-    });
-  }
-  // TAKEN: by day, in date order, for the clips whose date taken cut0 read (a clip's day in the
-  // media read is otherwise the day it was copied).
+  const NOT_YET = 'Not analysed yet';
+  // CLIPS: all of them; used, not used, and the best unused: the clips whose strongest moments no version uses
+  // (when the ledger read answers), each then at its peak; and the one whose clips he came to see.
+  L.rowAt.set('clips:all', { on: !Object.keys(n).length });
+  const clips = heading('clips', 'Clips', !L.clips.length ? [] : [
+    { key: 'clips:all', text: 'All', count: L.clips.length },
+    ...(n.who ? [row('who', n.who.key, n.who.text, { ids: n.who.ids })] : []),
+    row('film', 'used', 'In the film', { test: usedOf }), row('film', 'unused', 'Not used', { test: (c) => !usedOf(c) }),
+    ...(L.best?.size ? [row('film', 'best', 'Best unused', { ids: new Set(L.best.keys()) })] : []),
+  ], { count: L.clips.length || null, narrowed: n.who?.text ?? n.film?.text ?? null });
+  // SAID: clips with words said, and without (one held back whole is neither); said to the camera, and in the
+  // background (speech-meta.mjs: timings only, no words).
+  const speech = (c) => has(c, 'speech.text');
+  const unheard = L.clips.length && !analysed('speech.text') ? NOT_YET : null;
+  const said = heading('said', 'Said', unheard ? [] : [
+    row('said', 'with', 'With speech', { test: speech }), row('said', 'without', 'Without speech', { test: (c) => !away(c) && !speech(c) }),
+    ...(L.delivery ? [['camera', 'To camera'], ['background', 'Background']].map(([key, text]) => row('said', key, text, { ids: L.delivery[key] })) : []),
+  ], { empty: unheard });
+  // SOUND: music heard, from the sound search. Motion and loudness are not in the media read, so they are not
+  // ways to narrow.
+  const none = L.clips.length && !analysed('sound.labels') ? NOT_YET : null;
+  const sound = none || L.sound?.size ? [heading('sound', 'Sound', L.sound?.size ? [row('sound', 'music', 'Music', { ids: L.sound })] : [], { empty: none })] : [];
+  // TAKEN: by day, in date order, for the clips whose date taken cut0 read (a clip's day in the media read is
+  // otherwise the day it was copied).
   const days = new Map();
   for (const c of others('taken')) if (c.day && has(c, 'meta.taken')) days.set(c.day, (days.get(c.day) ?? 0) + 1);
-  groups.push({
-    key: 'taken', title: 'Taken',
-    empty: L.clips.length && !days.size && !n.taken ? 'Not analysed yet' : null,
-    rows: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => ({ key: d, text: dayName(d) ?? d, count: inClips(k), on: n.taken?.key === d, pick: () => ({ key: d, test: (c) => c.day === d && has(c, 'meta.taken') }) })),
-  });
-  // IN THE FILM: used, not used, and last the best unused: the clips whose strongest moments no
-  // version uses (when the ledger read answers); chosen, each clip stands at its peak.
-  const best = L.best?.size ? new Set(L.best.keys()) : null;
-  groups.push({
-    key: 'film', title: 'In the film',
-    rows: [
-      { key: 'used', text: 'Used', count: inClips(count('film', usedOf)), on: n.film?.key === 'used', pick: () => ({ key: 'used', test: usedOf }) },
-      { key: 'unused', text: 'Not used', count: inClips(count('film', (c) => !usedOf(c))), on: n.film?.key === 'unused', pick: () => ({ key: 'unused', test: (c) => !usedOf(c) }) },
-      ...(best ? [{ key: 'best', text: 'Best unused', count: inClips(count('film', (c) => inAny(c, best))), on: n.film?.key === 'best', pick: () => ({ key: 'best', ids: best }) }] : []),
-    ],
-  });
-  return groups;
+  const taken = heading('taken', 'Taken', [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, k]) => row('taken', d, dayName(d) ?? d, { test: (c) => c.day === d && has(c, 'meta.taken') }, k)),
+    { fold: DAYS, empty: L.clips.length && !days.size && !n.taken ? NOT_YET : null });
+  return [clips, said, ...sound, taken];
 }
 // Whether one of a clip's files is among these.
 const inAny = (c, ids) => c.files.some((id) => ids.has(id));
+const within = (c, v) => (v.ids ? inAny(c, v.ids) : v.test(c));
 function keep(c, except = null) {
-  return Object.entries(L.narrow).every(([k, v]) => k === except || !v || (v.ids ? inAny(c, v.ids) : v.test(c)));
+  return Object.entries(L.narrow).every(([k, v]) => k === except || within(c, v));
 }
 function refilter() {
   const was = L.list[L.chosen]?.id;
@@ -395,6 +392,17 @@ function refilter() {
   const at = L.list.findIndex((c) => c.id === was);
   L.chosen = at >= 0 ? at : 0;
   L.moment = 0;
+}
+
+// A row taken: narrowed to it, or to it no longer.
+function pick(key) {
+  const r = L.rowAt.get(key);
+  if (!r) return;
+  stopPlay();
+  if (!r.of) L.narrow = {}; else if (r.on) delete L.narrow[r.of]; else L.narrow[r.of] = r.pick();
+  L.page.keys = 'middle';
+  refilter();
+  L.parts.grid.scrollTop = 0;
 }
 
 // ---------- pictures ----------
@@ -417,7 +425,7 @@ function clipAsk(c, t) {
   return { project: L.project, recipe: 'range', of: { asset: c.id, in: a, out: b } };
 }
 const startOf = (c) => Math.min(1, (Number(c?.duration) || 0) / 2);
-// Whether the Library narrows to the best unused clips (the last row of IN THE FILM).
+// Whether they are narrowed to the best unused clips.
 const atBest = (c) => L.narrow.film?.key === 'best' && !!L.best?.has(c.id);
 // Where a clip's picture is taken: at its best unused moment while that row narrows, else near its start.
 const atOf = (c) => (atBest(c) ? L.best.get(c.id) : startOf(c));
@@ -555,75 +563,40 @@ function fadeIn(img) {
   return calmNow() ? null : img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.picture, easing: 'ease-out' });
 }
 
-let soon = 0;
-function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
+const drawSoon = () => L?.page.drawSoon();
 
 // ---------- the page ----------
 
 function build() {
-  const el = h('section', { class: 'library', 'aria-label': 'Library' });
-  const search = h('input', { class: 'field lib-search', type: 'text', placeholder: 'Search what is seen or said', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search what is seen or said' });
-  search.addEventListener('focus', () => { L.focus = 'search'; drawSoon(); });
-  const grid = h('div', { class: 'lib-grid scroll-fade' }, h('div', { class: 'lib-space' }));
+  const grid = h('div', { class: 'lib-grid pg-mid scroll-fade' }, h('div', { class: 'lib-space' }));
   grid.addEventListener('scroll', () => { drawGrid(); askSoon(); tellSoon(); }, { passive: true });
-  const results = h('div', { class: 'lib-results scroll-fade' }, h('div', { class: 'lib-space' }));
-  results.addEventListener('scroll', () => { drawResults(); askSoon(); tellSoon(); }, { passive: true });
-  el.append(h('header', { class: 'lib-top' }), search, h('div', { class: 'lib-groups scroll-fade' }), grid, results,
-    h('div', { class: 'lib-large' }), h('div', { class: 'lib-words' }), h('div', { class: 'lib-commands' }));
-  document.body.append(el);
-  // The film and the Library cross-fade, the frame still: the Library fades in over the film.
-  if (!calmNow()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE.view, easing: 'ease-out' });
-  document.getElementById('board')?.setAttribute('aria-hidden', 'true');
-  L.el = el;
-  L.parts = { top: el.querySelector('.lib-top'), search, groups: el.querySelector('.lib-groups'), grid, results, large: el.querySelector('.lib-large'), words: el.querySelector('.lib-words'), commands: el.querySelector('.lib-commands') };
+  const results = h('div', { class: 'lib-results pg-mid scroll-fade' }, h('div', { class: 'lib-space' }));
+  results.addEventListener('scroll', () => { drawGrid(); askSoon(); tellSoon(); }, { passive: true });
+  const large = h('div', { class: 'lib-large pg-one' });
+  const words = h('div', { class: 'lib-words pg-one' });
+  L.el = h('div', { class: 'library' }, grid, results, large, words);
+  L.parts = { grid, results, large, words };
 }
 
-// Where everything sits at a window W by H, in window pixels.
-function layoutOf(W, H) {
-  // The frame is the main screen's (frame.js): its margins, top line and command row.
-  const fr = frameOf(W, H);
-  const top = fr.top;
-  const mid = Math.round(W / 2);
-  const left = { x: fr.left, r: mid - 20 };
-  const right = { x: mid + 20, r: fr.right };
-  const bar = fr.barTop;
-  // The lists end one clear gap above the command row: the bottom band is the commands' alone.
-  const end = fr.barTop - 24;
-  const groupsW = Math.round(clamp(0.12 * W, 176, 200));
-  const below = top + 32 + 20;
-  const gx = left.x + groupsW + 28;
-  // Room on the right for the scroll bar, so the brackets round the last column are never cut.
-  const gw = left.r - gx - 14;
-  const cols = clamp(Math.floor((gw + GAP) / (CELL_LEAST + GAP)), 3, COLS);
-  const cw = Math.floor((gw - (cols - 1) * GAP) / cols);
-  return { fr, top, mid, left, right, bar, end, bottom: bar - 20, groupsW, below, grid: { x: gx, y: below, w: gw, h: end - below }, cols, cw, rowH: cw + GAP + underPictures() };
-}
+// The page's boxes (page.js) with this part's own measures: how many pictures stand across, and how wide each is.
+const placesOf = (W, H) => ownPlaces(layoutOf(W, H));
+const ownPlaces = (lay) => { const { cols, cw } = lay.across(); return { ...lay, cols, cw }; };
 
-function draw() {
-  if (!L?.el) return;
-  const W = innerWidth;
-  const H = innerHeight;
-  const lay = layoutOf(W, H);
-  L.lay = lay;
+function draw(lay) {
+  L.lay = ownPlaces(lay);
   for (const box of L.shows.values()) box.clear();
   const P = L.parts;
-  // Top line: the film's name small, LIBRARY, and pale how many clips.
-  const n = L.list.length;
-  const count = !L.clips.length ? '' : n === L.clips.length ? plural(n, 'clip') : `${n} of ${plural(L.clips.length, 'clip')}`;
-  // The film's name as on the film, then the Library's count; the row of views says where he is.
-  frameLine(P.top, lay.fr, [filmTitle(L.title), h('span', { class: 'lib-count', text: count })], viewsRow('library'));
-  Object.assign(P.search.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.left.r - lay.left.x}px` });
-  drawGroups(lay);
-  const showResults = !!L.results;
-  for (const [box, on] of [[P.grid, !showResults], [P.results, showResults]]) {
-    Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y - 8}px`, width: `${lay.grid.w + 30}px`, height: `${lay.grid.h + 8}px`, visibility: on ? '' : 'hidden' });
-  }
-  if (showResults) drawResults(); else drawGrid();
-  drawChosen(lay, W, H);
-  drawCommands(lay);
+  for (const [box, on] of [[P.grid, !L.results], [P.results, !!L.results]]) Object.assign(box.style, lay.box, { visibility: on ? '' : 'hidden' });
+  drawGrid();
+  drawChosen(L.lay, lay.fr.H);
   L.wait?.draw();
   askSoon();
   tellSoon();
+}
+// Beside the film's name: how many clips, and of how many while they are narrowed.
+function count() {
+  const n = L.list.length;
+  return !L.clips.length ? '' : n === L.clips.length ? plural(n, 'clip') : `${n} of ${plural(L.clips.length, 'clip')}`;
 }
 // What stands in while the clips are read (waiting.js): the rows of pictures that fit, each with its name under
 // it, and at the right a wide picture, its name, its small line, its strip of moments and four facts. The
@@ -631,99 +604,30 @@ function draw() {
 const WAIT_ROWS = 4;
 const WAIT_UNDER = 34;
 function waitPlaces(W, H) {
-  const lay = layoutOf(W, H);
+  const lay = placesOf(W, H);
   const { grid, cols, cw } = lay;
-  const pitch = cw + GAP + WAIT_UNDER;
+  const high = Math.round((cw * 9) / 16);
+  const pitch = high + GAP + WAIT_UNDER;
   const rows = clamp(Math.floor((grid.h + GAP) / pitch), 0, WAIT_ROWS);
+  const names = picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, high, names: [0.4] });
+  if (lay.small) return names;
   const rw = lay.right.r - lay.right.x;
   const ph = Math.round(Math.min(0.5 * H, (rw * 9) / 16));
   const x = lay.right.x;
   const y = lay.top + ph + 24;
   const mw = Math.round((40 * 16) / 9);
   return [
-    ...picturesIn({ x: grid.x, y: grid.y, cols, cw, gap: GAP, pitch, rows, names: [0.4] }),
+    ...names,
     { pic: [x, lay.top, Math.round((ph * 16) / 9), ph] }, { line: [x, y, rw * 0.15] }, { line: [x, y + 20, rw * 0.2], label: true },
     ...[0, 1, 2].map((k) => ({ pic: [x + k * (mw + 6), y + 46, mw, 40] })),
     ...[0.5, 0.25, 0.45, 0.15].flatMap((s, i) => [{ line: [x, y + 110 + i * 24, 48] }, { line: [x + 72 + GAP, y + 110 + i * 24, rw * s] }]),
   ];
 }
 
-// The left list (groups.js): a section a group, its rows the ways to narrow, one chosen in each
-// group that narrows; the keys' row (L.gcur) kept apart from those, its band the hover band. A row's
-// key is its group's and its own, so the same word in two groups is two rows.
-function groupsData() {
-  const groups = groupsOf();
-  L.rowAt = new Map();
-  const chosen = [];
-  if (L.open !== L.unfolded) L.unfolded = null;
-  const sections = groups.map((g) => ({
-    key: g.key, heading: g.title, count: g.count, empty: g.empty, head: g.head, fold: g.fold ?? ROWS_IN_GROUP, more: g.more, unfolded: L.unfolded === g.key,
-    // No number at its right but how many people there are: a clip can be in several of its rows, so they have no sum.
-    rows: g.rows.map((r, i) => {
-      const key = `${g.key}:${r.key}`;
-      L.rowAt.set(key, { g, r });
-      if (r.on) chosen.push(key);
-      // A face is asked for only where it can be seen: the open group, above its fold.
-      const fold = g.fold ?? ROWS_IN_GROUP;
-      const seen = g.key === L.open && (i < fold || L.unfolded === g.key);
-      if (g.key === 'people' && i === fold - 1 && (L.unfolded === g.key || L.gcur === key)) allPeople();
-      return { key, text: r.text, count: r.count, pale: r.pale, over: r.over, lead: r.person && seen ? faceOf(r.person) : null,
-        node: L.renaming?.kind === 'person' && L.renaming.id === r.key ? renameBox(r.person.name ?? '') : null };
-    }),
-  }));
-  if (L.gcur != null && !L.rowAt.has(L.gcur)) L.gcur = null;
-  return { sections, open: L.open, chosen, cur: L.focus === 'groups' ? L.gcur : null };
-}
-const curRow = () => (L.focus === 'groups' ? L.rowAt.get(L.gcur)?.r ?? null : null);
-function pressGroups(next) {
-  L.focus = 'groups';
-  if (next.unfold) { L.unfolded = next.unfold; return draw(); }
-  L.open = next.open;
-  if (!next.row) return draw();
-  L.gcur = next.row;
-  const at = L.rowAt.get(next.row);
-  if (at) pickRow(at.g, at.r);
-}
-function drawGroups(lay) {
-  const box = L.parts.groups;
-  const list = groupsList(groupsData(), pressGroups, { label: 'Groups' });
-  if (L.said) list.prepend(h('p', { class: 'lib-said', text: L.said }));
-  fill(box, [list]);
-  Object.assign(box.style, { left: `${lay.left.x}px`, top: `${lay.below}px`, width: `${lay.groupsW}px`, maxHeight: `${lay.end - lay.below}px` });
-  groupsReveal(box);
-  fadeHead(box);
-  const focusInput = box.querySelector('.lib-rename');
-  if (focusInput && document.activeElement !== focusInput) focusInput.focus();
-}
-function faceOf(p) {
-  const key = p.still ? `face:${p.id}` : null;
-  if (key) stillFor('faces', key, p.still);
-  const el = h('span', { class: 'lib-face' });
-  // The whole frame, placed so the face is in the middle, when the read says where the face is in
-  // a clip of a known shape.
-  const clip = L.byId.get(p.still?.of?.asset);
-  const crop = p.box && clip?.width > 0 && clip?.height > 0 ? faceCrop(p.box, clip.width / clip.height, 22) : null;
-  setPicture(el, 22, 22, key ? picture('face', key) : null, key ? stillState(key) : 'waiting', crop);
-  return el;
-}
-async function pickRow(g, r) {
-  if (!r.pick) return;
-  const me = L;
-  const v = r.on ? null : await r.pick();
-  if (L !== me || (!r.on && !v)) return;
-  L.narrow[g.key] = v;
-  if (!v) delete L.narrow[g.key];
-  dropResults();
-  L.focus = 'grid';
-  refilter();
-  L.parts.grid.scrollTop = 0;
-  draw();
-}
-
 // The room for words under each picture: two lines when a clip shown has a plain label or is held back in
 // part, a third when that one is held for looking like another, and none otherwise. One held whole has its
 // words in its picture's place (AWAY high).
-const underPictures = () => (L?.list.some((c) => c.like && !away(c)) ? 48 : L?.list.some((c) => c.labeled || (heldBack(c) && !away(c))) ? 34 : 0);
+const underPictures = (clips) => (clips.some((c) => c.like && !away(c)) ? 48 : clips.some((c) => c.labeled || (heldBack(c) && !away(c))) ? 34 : 0);
 const AWAY = 48;
 // The place of a clip's picture in its cell, its foot on the row's line.
 function placeOf(c, cw) {
@@ -732,228 +636,214 @@ function placeOf(c, cw) {
   return a >= 1 ? [cw, cw / a] : [cw * a, cw];
 }
 
-// The rows of the grid in view, and one each side, of those there are, with their clips' places.
-function rowsInView(top, high) {
-  const { rowH, cols } = L.lay;
-  const from = Math.max(0, Math.floor(top / rowH) - 1);
-  const to = Math.min(Math.ceil(L.list.length / cols), Math.ceil((top + high) / rowH) + 1);
-  const last = Math.min(L.list.length, to * cols);
-  return { from, to, clips: Array.from({ length: Math.max(0, last - from * cols) }, (_, i) => from * cols + i) };
+// The rows of the grid: which clips stand in each (`from` to `to`), where it begins and how much room is `over` it, how
+// high its pictures are (as the highest one in it, so that wide ones leave no hole over them), and how high it is with
+// what stands under them. What only comes close begins a row of its own, a gap and a line lower.
+const CLOSE_OVER = 24;
+const LINE = 14;
+function gridRows({ clips, top, split = 0, words = false } = middle()) {
+  const { cw, cols } = across();
+  const under = GAP + Math.max(underPictures(clips), words ? 34 : 0);
+  const rows = [];
+  let y = top;
+  for (let from = 0, to; from < clips.length; from = to) {
+    to = Math.min(from + cols, from < split ? split : clips.length);
+    const over = split && from === split ? CLOSE_OVER + LINE + HEAD_UNDER : 0;
+    y += over;
+    const tall = Math.max(...clips.slice(from, to).map((c) => placeOf(c, cw)[1]));
+    rows.push({ from, to, over, y, tall, high: tall + under });
+    y += tall + under;
+  }
+  return { rows, end: y };
 }
-// The clips, five across, only the rows in view (and one each side) in the page.
+const rowOf = (rows, i) => rows.findIndex((r) => i < r.to);
+// Those in view, and one each side, with their clips' places.
+function rowsInView(rows, top, high) {
+  const at = (y) => { const i = rows.findIndex((r) => r.y + r.high > y); return i < 0 ? rows.length : i; };
+  const from = Math.max(0, at(top) - 1);
+  const to = Math.min(rows.length, at(top + high) + 2);
+  return { from, to, clips: rows.slice(from, to).flatMap((r) => Array.from({ length: r.to - r.from }, (_, i) => r.from + i)) };
+}
+// How many stand across, and how wide each is: a few that were found stand two across, so that they fill the middle.
+function across() {
+  const { grid, cols, cw } = L.lay;
+  return L.results?.done && (L.results.fit || L.results.rows.length) <= FEW ? { cols: 2, cw: Math.floor((grid.w - GAP) / 2) } : { cols, cw };
+}
+// What the middle shows: the clips he narrowed to, or those a sentence found, under the line that says how many. Each
+// has a box of its own, so that leaving what was found comes back to the clips as they stood. `take` takes one in
+// hand, `pictureOf` is its picture: near its start, or of what was found the frame at the second it was found at,
+// asked for only while it is in view.
+const HEAD_UNDER = 12;
+const LISTS = {
+  clips: { get clips() { return L.list; }, get at() { return L.chosen; }, take: (i) => { L.chosen = i; L.moment = 0; }, top: 8, get box() { return L.parts.grid; }, get cells() { return L.cells; }, kind: 'lib-cell',
+    pictureOf: (i, c) => clipPicture('grid', c, atOf(c), atBest(c)) },
+  found: { get clips() { return L.results.rows.map((r) => r.clip); }, get at() { return L.rchosen; }, take: (i) => { L.rchosen = i; L.moment = null; }, get top() { return L.results.top ?? 8; },
+    get split() { const { fit, rows } = L.results; return fit < rows.length ? fit : 0; }, get words() { return L.results.rows.some((r) => r.lacks); }, get box() { return L.parts.results; }, get cells() { return L.rows; }, kind: 'lib-cell lib-result',
+    pictureOf: (i, c, inView) => { const { at } = L.results.rows[i]; return at ? foundPicture('list', 'result', c, pictureAt(at), inView) : clipPicture('result', c, startOf(c)); } },
+};
+const middle = () => (L.results ? LISTS.found : LISTS.clips);
+// Only the rows in view (and one each side) are in the page.
 function drawGrid() {
-  if (!L?.lay || L.results) return;
-  const { cw, rowH } = L.lay;
+  if (!L?.lay) return;
+  const { cw } = across();
   L.shows.get('list').clear();
-  const box = L.parts.grid;
+  const of = middle();
+  const { box, cells, clips: all, at: chosen } = of;
   const space = box.firstChild;
-  const COLS = L.lay.cols;
-  const rows = Math.ceil(L.list.length / COLS);
-  space.style.height = `${rows * rowH + 8}px`;
-  const { from, to, clips } = rowsInView(box.scrollTop, box.clientHeight);
+  if (L.results) drawHead(space);
+  const { rows, end } = gridRows(of);
+  space.style.height = `${end}px`;
+  if (L.results) drawClose(space, rows[rowOf(rows, of.split)]);
+  const { from, to, clips } = rowsInView(rows, box.scrollTop, box.clientHeight);
   const want = new Set();
   for (const i of clips) {
-    const [r, k] = [Math.floor(i / COLS), i % COLS];
-    const c = L.list[i];
+    const c = all[i];
     want.add(c.id);
-    let el = L.cells.get(c.id);
+    let el = cells.get(c.id);
     if (!el) {
-      el = h('div', { class: 'lib-cell', 'data-clip': c.id }, h('div', { class: 'lib-pic' }), h('span', { class: 'lib-cell-name' }));
-      el.addEventListener('click', () => { L.focus = 'grid'; L.chosen = L.list.findIndex((x) => x.id === c.id); L.moment = 0; stopPlay(); draw(); });
-      L.cells.set(c.id, el);
+      el = h('div', { class: of.kind, 'data-clip': c.id }, h('div', { class: 'lib-pic' }), h('span', { class: 'lib-cell-name' }));
+      el.addEventListener('click', () => { of.take(of.clips.findIndex((x) => x.id === c.id)); stopPlay(); L.page.chose(); L.page.draw(); });
+      cells.set(c.id, el);
     }
-    const x = 8 + k * (cw + GAP);
-    const y = 8 + r * rowH;
+    const row = rows[rowOf(rows, i)];
+    const x = 8 + (i - row.from) * (cw + GAP);
+    const { y, tall, high } = row;
     el.style.transform = `translate(${x}px, ${y}px)`;
     el.style.width = `${cw}px`;
     const [pw, ph] = placeOf(c, cw);
     const pic = el.firstChild;
-    const best = atBest(c);
-    const got = clipPicture('grid', c, atOf(c), best);
-    setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting');
+    const got = of.pictureOf(i, c, y + high > box.scrollTop && y < box.scrollTop + box.clientHeight);
+    const look = !away(c) ? clipLookOf(c) : null;
+    const isLooking = !!look?.working;
+    // Only what an agent or a person wrote, and only while some are left: a mark on every clip says nothing.
+    const isWritten = !!look?.what && look.by !== 'local' && L.happenings.looked < L.happenings.total;
+    const extras = [];
+    if (isLooking) extras.push(pic.querySelector(':scope > .lib-look-pip') ?? h('span', { class: 'lib-look-pip', 'aria-hidden': 'true' }));
+    if (isWritten) {
+      const oldMark = pic.querySelector(':scope > .lib-written-mark');
+      extras.push(oldMark?.dataset.by === look.by ? oldMark : writtenMarkEl(look.by));
+    }
+    setPicture(pic, pw, ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under, extras);
+    el.classList.toggle('lib-looking', isLooking);
+    el.classList.toggle('lib-written', isWritten);
+    if (isLooking) el.dataset.look = 'looking'; else if (isWritten) el.dataset.look = 'written'; else delete el.dataset.look;
+    if (isWritten && look.by) el.dataset.by = look.by; else delete el.dataset.by;
     // At its own shape, its foot on the row's line, in the middle of its place.
-    Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${cw - ph}px` });
-    el.style.height = `${rowH - GAP}px`;
+    Object.assign(pic.style, { left: `${(cw - pw) / 2}px`, top: `${tall - ph}px` });
+    el.style.height = `${high - GAP}px`;
     // Under it only a name that says something, cut down to what tells it apart where the whole of it has
-    // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right).
+    // no room (clip-name.js); a camera's file name says nothing (the chosen one's is on the right). Under one that only
+    // comes close, what it lacks.
     const name = el.lastChild;
-    const lines = !c.told ? [] : heldBack(c) ? heldLines(c, cw) : calledOf(c) ? twoLines(nameIn(c, (t) => !twoLines(t, cw).at(-1)?.endsWith('…')), cw) : [];
+    const lacks = L.results?.rows[i].lacks;
+    const lines = !c.told && !lacks ? [] : heldBack(c) ? heldLines(c, cw) : lacks ? twoLines(lacks, cw) : calledOf(c) ? twoLines(nameIn(c, (t) => !twoLines(t, cw).at(-1)?.endsWith('…')), cw) : [];
     if (name.dataset.text !== `${lines.join('|')}|${cw}`) { fill(name, lines.map((t) => h('span', { text: t }))); name.dataset.text = `${lines.join('|')}|${cw}`; }
     el.classList.toggle('held', heldBack(c));
     el.classList.toggle('away', away(c));
-    Object.assign(name.style, { top: `${away(c) ? cw - AWAY : cw + 6}px`, height: away(c) ? `${AWAY}px` : '' });
-    el.classList.toggle('chosen', i === L.chosen);
+    Object.assign(name.style, { top: `${away(c) ? tall - AWAY : tall + 6}px`, height: away(c) ? `${AWAY}px` : '' });
+    el.classList.toggle('chosen', i === chosen);
     if (el.parentNode !== space) space.append(el);
   }
-  for (const [id, el] of L.cells) if (!want.has(id)) { el.remove(); L.cells.delete(id); }
+  for (const [id, el] of cells) if (!want.has(id)) { el.remove(); cells.delete(id); }
   // Told with those in view, the rows a scroll or a step comes to next.
-  const near = (rows) => L.list.slice(Math.max(0, (from - rows) * COLS), (to + rows) * COLS);
+  const near = (n) => all.slice(rows[Math.max(0, from - n)]?.from ?? 0, rows[Math.min(rows.length, to + n) - 1]?.to ?? 0);
   if (near(AHEAD).some((c) => !c.told)) near(FAR).forEach(needs);
   // The chosen mark: four corner marks round the chosen picture, as on the main screen.
   let mark = space.querySelector(':scope > .lib-mark');
-  const i = L.chosen;
-  const c = L.list[i];
-  if (c && L.focus !== 'results') {
+  const c = all[chosen];
+  if (c) {
     if (!mark) { mark = h('div', { class: 'lib-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k }))); space.append(mark); }
     const [pw, ph] = placeOf(c, cw);
-    const x = 8 + (i % COLS) * (cw + GAP) + (cw - pw) / 2;
-    const y = 8 + Math.floor(i / COLS) * rowH + cw - ph;
+    const row = rows[rowOf(rows, chosen)];
+    const x = 8 + (chosen - row.from) * (cw + GAP) + (cw - pw) / 2;
+    const y = row.y + row.tall - ph;
     Object.assign(mark.style, { transform: `translate(${x - 4}px, ${y - 4}px)`, width: `${pw + 8}px`, height: `${ph + 8}px` });
   } else mark?.remove();
   fadeHead(box);
+}
+// Over what was found, what the pictures do not say of it (found.js), and where nothing fits the one press that asks
+// again without a piece of it; they begin under it.
+function drawHead(space) {
+  const head = space.querySelector(':scope > .lib-results-head') ?? space.appendChild(h('p', { class: 'lib-results-head', role: 'status' }));
+  const said = headOf(L.results);
+  if (head.textContent !== said) head.textContent = said;
+  head.classList.toggle('none', L.results.done && !L.results.rows.length);
+  // What the pictures under it are of.
+  head.dataset.of = L.results.done ? L.results.q : '';
+  head.style.width = `${L.lay.grid.w}px`;
+  L.results.top = 8 + (said ? head.offsetHeight + HEAD_UNDER : 0);
+  const without = withoutOf(L.results);
+  let press = space.querySelector(':scope > .lib-without');
+  if (!without) { press?.remove(); return; }
+  press ??= space.appendChild(h('button', { class: 'lib-part lib-without', type: 'button', onclick: () => { const { ask } = withoutOf(L.results) ?? {}; if (ask) L.page.ask(ask); } }));
+  if (press.textContent !== without.said) press.textContent = without.said;
+  Object.assign(press.style, { top: `${L.results.top - HEAD_UNDER}px`, maxWidth: `${L.lay.grid.w}px` });
+  L.results.top += press.offsetHeight;
+}
+// Over those that only come close, where some fit: that they do.
+function drawClose(space, row) {
+  const split = LISTS.found.split;
+  let line = space.querySelector(':scope > .lib-results-close');
+  if (!split) { line?.remove(); return; }
+  line ??= space.appendChild(h('p', { class: 'lib-results-close', text: CLOSE }));
+  line.style.top = `${row.y - HEAD_UNDER - LINE}px`;
 }
 // Keeps the chosen clip in view, scrolling the grid only as far as it must and clear of the fades
 // at the box's head and foot (32 each, board.css .scroll-fade); the first row at the top unscrolled.
 const FADE = 32;
 function reveal() {
-  const box = L.results ? L.parts.results : L.parts.grid;
-  const rowH = L.results ? RESULT_H : L.lay.rowH;
-  const r = L.results ? L.rchosen : Math.floor(L.chosen / L.lay.cols);
-  const y = (L.results ? 30 : 8) + r * rowH;
-  if (y < box.scrollTop + FADE) box.scrollTop = r === 0 ? 0 : y - FADE;
-  else if (y + rowH + FADE > box.scrollTop + box.clientHeight) box.scrollTop = y + rowH + FADE - box.clientHeight;
+  const of = middle();
+  const { box } = of;
+  const { rows } = gridRows(of);
+  const r = rowOf(rows, of.at);
+  const { y, high, over } = rows[r] ?? { y: 8, high: 0, over: 0 };
+  if (y - over < box.scrollTop + FADE) box.scrollTop = r === 0 ? 0 : y - over - FADE;
+  else if (y + high + FADE > box.scrollTop + box.clientHeight) box.scrollTop = y + high + FADE - box.clientHeight;
 }
 
 // ---------- search ----------
 
-const RESULT_H = 64;
-const SLOT = 86;
-// Results gone: their rows leave the page with them.
+// Results gone: their pictures leave the page with them.
 function dropResults() {
+  if (!L.results) return;
   L.results = null;
   for (const el of L.rows.values()) el.remove();
   L.rows.clear();
-  L.parts.results.querySelector('.lib-results-head')?.remove();
+  for (const el of L.parts.results.querySelectorAll('.lib-results-head, .lib-results-close, .lib-without')) el.remove();
   L.parts.results.scrollTop = 0;
 }
-async function runSearch(q) {
-  q = q.trim();
-  L.q = q;
+// The clip of a file that was found; one that is no clip of the grid, a photo or a sound, is told of as the clips are.
+function clipFound(id, card) {
+  if (L.byId.has(id)) return L.byId.get(id);
+  if (!L.others.has(id)) L.others.set(id, { type: 'image', ...card, id, told: false, files: [id], has: [], held: 'open' });
+  return L.others.get(id);
+}
+async function runSearch(text) {
+  const q = text.trim();
   dropResults();
-  if (!q) { draw(); return; }
+  if (!q) { L.page.returned(); L.page.draw(); return; }
   const me = L;
-  me.searching = true;
-  me.results = { q, rows: [], total: null };
+  const mine = me.results = { q, rows: [], typed: [], left: [], done: false };
   me.came = Date.now();
   me.rchosen = 0;
   me.moment = null;
-  me.focus = 'results';
-  draw();
-  try {
-    for (let offset = 0; offset < 2000; offset += PAGE) {
-      const r = await me.api.read(`/api/board/search?${new URLSearchParams({ project: me.project, q, limit: String(PAGE), offset: String(offset), per: '1' })}`);
-      if (L !== me || me.results?.q !== q) return;
-      for (const g of r?.groups ?? []) {
-        const id = g.asset?.id;
-        if (!id) continue;
-        const clip = me.byId.get(id) ?? { ...g.asset, told: false, files: [id] };
-        // Found in two files of one clip: it is one result, where it was found first.
-        if (me.results.rows.some((x) => x.clip === clip)) { me.results.twice = (me.results.twice ?? 0) + 1; continue; }
-        me.results.rows.push({ clip, m: g.moments?.[0] ?? null });
-      }
-      // Clips are clips and sounds are sounds, also among what was found.
-      const sounds = me.results.rows.filter((x) => x.clip.type === 'audio').length;
-      const rest = (r?.assets == null ? me.results.rows.length : r.assets - (me.results.twice ?? 0)) - sounds;
-      me.results.total = [rest ? plural(rest, 'clip') : null, sounds ? plural(sounds, 'sound') : null].filter(Boolean).join(' and ');
-      draw();
-      if (!r?.groups?.length || offset + PAGE >= (r.assets ?? 0)) break;
-    }
-  } catch (e) {
-    if (L !== me) return;
-    me.results.said = `The search did not answer. ${e?.line ?? ''}`.trim();
-  }
-  me.searching = false;
-  if (L === me) draw();
+  me.page.draw();
+  const r = await foundBy(me.api, me.project, q, clipFound);
+  if (L !== me || me.results !== mine) return;
+  Object.assign(mine, r, { done: true });
+  me.page.draw();
 }
-// One line saying why a result matched: what was said, seen or heard, its matched words marked.
-const KIND = { name: 'Name', speech: 'Said', vision: 'Seen', sound: 'Heard', moment: 'Moment', music: 'Music', owner_words: 'Your words', claim: 'Noted', note: 'Note' };
-function whyOf(m) {
-  if (!m) return [];
-  const text = String(m.text ?? '');
-  const out = [h('span', { class: 'lib-why-kind', text: KIND[m.kind] ?? '' })];
-  let at = 0;
-  const marks = (Array.isArray(m.marks) ? m.marks : []).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
-  const body = h('span', { class: 'lib-why-text' });
-  for (const [a, b] of marks) {
-    if (a < at) continue;
-    body.append(text.slice(at, a), h('b', { text: text.slice(a, b) }));
-    at = b;
-  }
-  body.append(text.slice(at));
-  out.push(body);
-  return out;
-}
-// The time a result was found at, or "throughout" where the stretch found is the whole clip, to
-// within THROUGH_S at each end (and, in a clip of a few seconds, most of it).
-const THROUGH_S = 1;
-function foundAt(c, at) {
-  if (!at) return '';
-  const dur = Number(c?.duration);
-  const through = dur > 0 && at.in_s <= THROUGH_S && at.out_s >= dur - THROUGH_S && at.out_s - at.in_s >= dur / 2;
-  return through ? 'throughout' : time(at.in_s);
-}
-function drawResults() {
-  if (!L?.results) return;
-  L.shows.get('list').clear();
-  const box = L.parts.results;
-  const space = box.firstChild;
-  const rows = L.results.rows;
-  const head = space.querySelector(':scope > .lib-results-head') ?? space.appendChild(h('p', { class: 'lib-results-head' }));
-  head.textContent = L.results.said ?? (L.results.total == null ? 'Searching' : L.results.total ? `${L.results.total} for "${L.results.q}"` : `Nothing matches "${L.results.q}"`);
-  head.classList.toggle('none', !L.results.said && L.results.total === 0);
-  space.style.height = `${rows.length * RESULT_H + 40}px`;
-  const top = 30;
-  const from = Math.max(0, Math.floor((box.scrollTop - top) / RESULT_H) - 1);
-  const to = Math.min(rows.length, Math.ceil((box.scrollTop + box.clientHeight) / RESULT_H) + 1);
-  const want = new Set();
-  const w = L.lay.grid.w;
-  for (let i = from; i < to; i++) {
-    const { clip: c, m } = rows[i];
-    want.add(i);
-    let el = L.rows.get(i);
-    if (!el || el.dataset.clip !== c.id) {
-      el?.remove();
-      el = h('div', { class: 'lib-result hover-band', 'data-clip': c.id }, h('div', { class: 'lib-slot' }, h('div', { class: 'lib-pic' }), h('span', { class: 'lib-away', text: 'Held back' })),
-        h('div', { class: 'lib-result-words' }, h('p', { class: 'lib-result-name' }), h('p', { class: 'lib-why' })), h('span', { class: 'lib-result-at' }));
-      el.addEventListener('click', () => { L.focus = 'results'; L.rchosen = i; L.moment = null; stopPlay(); draw(); });
-      L.rows.set(i, el);
-    }
-    el.dataset.clip = c.id;
-    // The row reaches 8 before and after its picture and words for the chosen row's band.
-    el.style.transform = `translate(0, ${top + i * RESULT_H}px)`;
-    // Clear of the scroll bar; every picture in one slot so the words line up.
-    el.style.width = `${w + 16}px`;
-    const a = shapeOf(c);
-    const ph = 48;
-    const pw = Math.min(SLOT, ph * a);
-    const y = top + i * RESULT_H;
-    const inView = y + RESULT_H > box.scrollTop && y < box.scrollTop + box.clientHeight;
-    // The frame of the moment found; one found with no time in the clip is the clip's own picture.
-    const got = m?.at ? foundPicture('list', 'result', c, m.at.in_s, inView) : clipPicture('result', c, startOf(c));
-    const pic = el.firstChild.firstChild;
-    setPicture(pic, pw, a >= 1 ? pw / a : ph, got.img, got.key ? stillState(got.key) : 'waiting', null, got.under);
-    // One held back since it was found no longer says what is in it.
-    const why = away(c) && m?.kind !== 'name' ? null : m;
-    fill(el.querySelector('.lib-why'), whyOf(why));
-    el.querySelector('.lib-result-at').textContent = foundAt(c, why?.at);
-    el.classList.toggle('away', away(c));
-    el.classList.toggle('chosen', i === L.rchosen && L.focus === 'results');
-    el.classList.toggle('chosen-band', i === L.rchosen && L.focus === 'results');
-    if (el.parentNode !== space) space.append(el);
-    // Its name as the grid says it, in the room of its line; measured at the chosen row's weight, so that
-    // it stays the same when it is chosen.
-    const name = el.querySelector('.lib-result-name');
-    const now = `${c.told ? nameOf(c) : ''}|${w}`;
-    if (name.dataset.text !== now) {
-      name.style.fontWeight = '600';
-      const said = c.told ? nameIn(c, (t) => { name.textContent = t; return name.scrollWidth <= name.clientWidth; }) : '';
-      name.style.fontWeight = '';
-      name.textContent = said;
-      name.dataset.text = now;
-    }
-  }
-  for (const [i, el] of L.rows) if (!want.has(i)) { el.remove(); L.rows.delete(i); }
-  fadeHead(box);
+const rowInHand = () => L.results?.rows[L.rchosen] ?? null;
+// Why the one in hand was found, in one line; one held back since says no more than its name does.
+const whyInHand = (c) => { const r = rowInHand(); return r && (r.kind === 'name' || !away(c)) ? r.why : null; };
+// What an agent is asked about: the clip in hand where it was found, or the moment of it he took.
+function momentInHand() {
+  const c = chosenClip();
+  if (!c?.told || away(c)) return null;
+  const rec = L.records.get(c.id);
+  const own = rec ? ownMoment(momentsOf(rec)) : null;
+  const at = own ? { in_s: own.in, out_s: own.out } : rowInHand()?.at ?? (Number(c.duration) > 0 ? { in_s: 0, out_s: Number(c.duration) } : null);
+  return { asset: c.id, files: c.files, name: nameOf(c), at, says: foundAt(at, c.duration) };
 }
 
 // ---------- the chosen clip ----------
@@ -965,7 +855,7 @@ function chosenClip() {
 // How many of those in a clip are said one by one.
 const WHO_SAID = 4;
 // What of a clip's record is shown: these observations, and not its history nor what it is made of.
-const SHOWN = ['segment.moment', 'vision.labels', 'vision.people', 'vision.faces', 'speech.text', 'sound.labels', 'loudness.summary', 'motion.summary', 'meta.taken', 'meta.camera'];
+const SHOWN = ['segment.moment', 'vision.labels', 'vision.people', 'vision.faces', 'speech.text', 'sound.labels', 'loudness.summary', 'motion.summary', 'meta.taken', 'meta.camera', 'clip.marks'];
 const UNSHOWN = 'frames,.asset,.analysis,.analyzer_history,.paths,.claims,.owner_words,.steps,.links,.posts,.uses,.library,.jobs';
 function recordOf(c) {
   if (!c) return null;
@@ -999,7 +889,7 @@ function momentsOf(rec) {
 }
 // Where the search found the chosen result in its clip, in seconds: the moment in hand (L.moment is
 // null) until he takes one of the clip's own. None for a clip of the grid, or one found with no time.
-const foundIn = () => L.results?.rows[L.rchosen]?.m?.at?.in_s ?? null;
+const foundIn = () => rowInHand()?.at?.in_s ?? null;
 // The clip's own moment in hand, if one is.
 const ownMoment = (moments) => (L.moment == null ? null : moments[L.moment] ?? null);
 // One moment on or back; from the one the search found, to the clip's own next after it or the last
@@ -1010,65 +900,59 @@ function stepMoment(d) {
   const before = (rec ? momentsOf(rec) : []).filter((x) => x.in <= (foundIn() ?? 0)).length;
   L.moment = d > 0 ? before : before - 1;
 }
-// The analysis as label and value rows, only those with a value, in this order: Held back and Also when he
-// holds it, Seen, People, Said, Sound, Motion, Camera, Taken, Used in, Also when there are other files of
-// it. The clip's name stands over them, and nowhere else. Of one held back whole only what says which clip it is.
-function rowsOf(c, rec) {
+// What is known of a clip, in a few plain lines, only those with something to say: who is in it, what is seen, what was put
+// on it before it came here, what is said, how it sounds and moves, where the film uses it, when and with what it was
+// taken, and its other files. What he holds back comes first. Each line is made of pieces, [what it is, its words]; its
+// name stands over them, and nowhere else. Of one held back whole only what says which clip it is.
+function factsOf(c, rec) {
   const o = obsOf(rec);
-  const rows = [];
+  const line = (...pieces) => { const p = pieces.filter((x) => x && x[1]); return p.length ? [p] : []; };
   const taken = rec?.taken ?? o.one('meta.taken');
   const tDay = dayName(taken?.day ?? taken?.time);
-  const when = tDay ? ['Taken', `${tDay}${/T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1] ? `, ${/T(\d{2}:\d{2})/.exec(taken.time)[1]}` : ''}`, null, 'taken'] : null;
-  // What he holds back is said first, with the clip it looks like when that alone holds it, and how many files
-  // of the clip are held with it.
+  const at = /T(\d{2}:\d{2})/.exec(String(taken?.time ?? ''))?.[1];
+  const when = tDay ? `${tDay}${at ? `, ${at}` : ''}` : null;
   const others = c.files.length - 1;
-  const also = others > 0 ? [['Also', plural(others, 'copy', 'copies'), null, 'copies']] : [];
-  const parts = Array.isArray(rec?.hold) ? ` ${rec.hold.map(([a, b]) => `${time(a)} to ${time(Math.ceil(b))}`).join(', ')}` : ' it';
-  const held = rec?.hold ? [['Held back', `No agent is told about${parts}`, null, 'held'], ...(rec.like ? [['Looks like', rec.like.name, null, 'like']] : []), ...also] : [];
-  if (away(c)) return rec?.hold ? [...held, ...fileRows(c, rec, when)] : [];
-  const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
-  if (seen.length) rows.push(['Seen', seen.join(', '), null, 'seen']);
-  const people = o.one('vision.people');
-  const faces = o.one('vision.faces');
+  const copies = line(['copies', others > 0 && `${others} more ${others === 1 ? 'copy' : 'copies'}`]);
+  // What he holds back, with the clip it looks like when that alone holds it, and how many files of the clip are held with it.
+  const parts = Array.isArray(rec?.hold) ? rec.hold.map(([a, b]) => `${time(a)} to ${time(Math.ceil(b))}`).join(', ') : 'it';
+  const held = rec?.hold ? [...line(['held', `No agent is told about ${parts}`]), ...line(['like', rec.like && `Looks like ${rec.like.name}`]), ...copies] : [];
+  if (away(c)) return rec?.hold ? [...held, ...fileOf(c, rec, when, line)] : [];
   // Who they are, by the word the Breakdown and an agent have for them, those cut0 is not sure of last, and how many are
-  // only seen in passing.
-  const passing = (rec?.who ?? []).filter((x) => x.passing).length;
-  const who = (rec?.who ?? []).filter((x) => !x.passing).sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
-  if (people || faces || who.length || passing) {
-    const most = Number(people?.max) || 0;
-    const fc = Number(faces?.count) || 0;
-    const parts = [most ? `Up to ${plural(most, 'person', 'people')} at once` : 'No one seen'];
-    if (fc) parts.push(`${plural(fc, 'face')}, unnamed`);
-    const said = [...who.slice(0, WHO_SAID), ...(who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : []), ...(passing ? [`${passing} seen in passing`] : [])].join(', ');
-    rows.push(['People', !said ? parts.join(', ') : most > 1 ? `${said}; up to ${most} at once` : said, null, 'people']);
-  }
+  // only seen in passing; how many at once where that is more than are named.
+  const most = Number(o.one('vision.people')?.max) || 0;
+  const all = rec?.who ?? [];
+  const passing = all.filter((x) => x.passing).length;
+  const who = all.filter((x) => !x.passing).sort((a, b) => !!a.likely - !!b.likely).map((x) => `${x.likely ? 'likely ' : ''}${whoIs(x)}`);
+  // The clip's own name says them already.
+  const named = who.length > 0 && who.every((w) => nameOf(c).includes(w));
+  const names = [...(named ? [] : who.slice(0, WHO_SAID)), ...(!named && who.length > WHO_SAID ? [`${who.length - WHO_SAID} more`] : []), ...(passing ? [`${passing} seen in passing`] : [])];
+  if (most > who.length) names.push(`up to ${plural(most, 'person', 'people')} at once`);
+  const seen = plainLabels((o.one('vision.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 6);
+  const on = onClip(o.one('clip.marks'));
   const lines = o.all('speech.text').slice().sort((a, b) => (a.about?.in_s ?? 0) - (b.about?.in_s ?? 0)).map((x) => String(x.value?.text ?? '').trim()).filter(Boolean);
-  if (lines.length) rows.push(['Said', L.factsOpen ? lines.slice(0, 2) : lines.slice(0, 1), L.factsOpen && lines.length > 2 ? `and ${lines.length - 2} more ${lines.length - 2 === 1 ? 'line' : 'lines'}` : null, 'said']);
-  const sound = plainLabels((o.one('sound.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 4);
-  const lufs = Number(o.one('loudness.summary')?.integrated);
-  const loud = Number.isFinite(lufs) ? (lufs < QUIET_BELOW ? 'quiet' : lufs > LOUD_ABOVE ? 'loud' : 'even') : null;
-  if (sound.length || loud) rows.push(['Sound', [sound.join(', '), loud].filter(Boolean).join('; '), null, 'sound']);
-  const motion = o.one('motion.summary');
-  if (motion && Number.isFinite(Number(motion.median))) rows.push(['Motion', Number(motion.median) < HELD_BELOW ? 'Held' : 'Moving', null, 'motion']);
+  const heard = plainLabels((o.one('sound.labels')?.labels ?? []).map((l) => (Array.isArray(l) ? l[0] : l))).slice(0, 4);
+  const lufs = o.one('loudness.summary')?.integrated;
+  const loud = !Number.isFinite(Number(lufs ?? NaN)) ? '' : lufs < QUIET_BELOW ? 'quiet ' : lufs > LOUD_ABOVE ? 'loud ' : '';
+  const motion = o.one('motion.summary')?.median;
   const cam = rec?.camera ?? o.one('meta.camera');
-  const camera = [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device || null;
-  if (camera) rows.push(['Camera', camera, null, 'camera']);
-  if (when) rows.push(when);
   const uses = (rec?.film ?? c.film)?.uses ?? [];
-  if (uses.length) rows.push(['Used in', usesOf(uses), null, 'used']);
-  return held.length ? [...held, ...rows] : [...rows, ...also];
+  const known = [
+    ...line(['people', first(names.join(', '))]),
+    ...line(['seen', first(seen.join(', '))]),
+    ...line(['on', on && `Has ${on[0].toLowerCase()}${on.slice(1)}`]),
+    ...line(['said', lines.length ? lines : null]),
+    ...line(['sound', heard.length ? first(`${loud}sounds of ${heard.join(', ')}`) : loud ? first(`${loud}sound`) : null], ['motion', Number.isFinite(Number(motion ?? NaN)) && (motion < HELD_BELOW ? 'The camera is still' : 'The camera moves')]),
+    ...line(['used', uses.length ? usesOf(uses) : null]),
+    ...line(['taken', when], ['camera', [cam?.make, cam?.model].filter(Boolean).join(' ') || c.device]),
+  ];
+  return held.length ? [...held, ...known] : [...known, ...copies];
 }
-// What tells a clip held whole apart, since its picture is not shown: its file, the folder that is in, how long
-// it is, when it was taken and its size.
-function fileRows(c, rec, when) {
+const first = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+// What tells a clip held whole apart, since its picture is not shown: its file and the folder that is in; how long it is,
+// when it was taken and its size.
+function fileOf(c, rec, when, line) {
   const f = rec.held_file;
-  return [
-    f && f.name !== nameOf(c) && ['File', f.name, null, 'file'],
-    f && ['Folder', f.folder, null, 'folder'],
-    Number(c.duration) > 0 && ['Length', time(c.duration), null, 'length'],
-    when,
-    f?.size > 0 && ['Size', sizeOf(f.size), null, 'size'],
-  ].filter(Boolean);
+  return [...line(['file', f && f.name !== nameOf(c) && f.name], ['folder', f && `in ${f.folder}`]), ...line(['length', Number(c.duration) > 0 && time(c.duration)], ['taken', when], ['size', f?.size > 0 && sizeOf(f.size)])];
 }
 // As Finder says a size: 1000 to the step, one place after the point from a million bytes on.
 const sizeOf = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${Math.round(n / 1e5) / 10} MB` : `${Math.round(n / 1e7) / 100} GB`);
@@ -1080,12 +964,12 @@ function usesOf(uses) {
     if (seen.has(u.scene)) continue;
     const node = f?.byId?.get(u.scene);
     const v = node?.versions?.find((x) => x.branch === u.version || x.id === u.version);
-    seen.set(u.scene, { scene: u.scene, name: node?.name ?? 'A part', version: v && !v.now ? v.label : null });
+    seen.set(u.scene, { scene: u.scene, name: node?.name ?? 'A part', version: v && !v.now ? numberOf(v, node).replace(/^v(?=\d)/i, 'version ') : null });
   }
   return [...seen.values()];
 }
 
-function drawChosen(lay, W, H) {
+function drawChosen(lay, H) {
   const P = L.parts;
   const c = chosenClip();
   if (!c) {
@@ -1102,13 +986,26 @@ function drawChosen(lay, W, H) {
   const found = foundIn();
   if (L.moment != null || found == null) L.moment = clamp(L.moment ?? 0, 0, Math.max(0, moments.length - 1));
   const m = ownMoment(moments);
-  const t = atBest(c) && found == null ? atOf(c) : m ? m.in : found ?? startOf(c);
+  const t = atBest(c) && found == null ? atOf(c) : m ? m.in : found != null ? pictureAt(rowInHand().at) : startOf(c);
   // The words: name, a small line, the moments, then the rows.
-  const kids = [L.renaming?.kind === 'clip' && L.renaming.id === c.id ? renameBox(calledOf(c) ?? '') : h('p', { class: 'lib-clip-name', text: nameOf(c) })];
-  const sub = [time(c.duration)];
+  const kids = [L.renaming?.id === c.id ? renameBox(calledOf(c) ?? '') : h('p', { class: 'lib-clip-name', text: nameOf(c) })];
+  const at = m ? null : foundAt(rowInHand()?.at, c.duration);
+  const sub = [Number(c.duration) > 0 ? time(c.duration) : 'A photo'];
   if (m) sub.push(`moment ${L.moment + 1} of ${moments.length}`);
-  if (!away(c)) kids.push(h('p', { class: 'lib-clip-sub', text: sub.join(', ') }));
-  const upright = a < 1 && !away(c);
+  if (!away(c)) kids.push(h('p', { class: 'lib-clip-sub', text: at ?? sub.join(', ') }));
+  const clipLook = !away(c) ? clipLookOf(c) : null;
+  if (!away(c) && clipLook?.working && !clipLook.what) kids.push(h('p', { class: 'lib-looking-now', text: 'Being looked at now' }));
+  if (!away(c) && clipLook?.what) {
+    kids.push(h('div', { class: 'lib-wrote', 'data-by': clipLook.by ?? 'agent' },
+      h('p', { class: 'lib-wrote-text', text: clipLook.what }),
+      h('p', { class: 'lib-wrote-by', text: BY_LABEL[clipLook.by] ?? 'Written by agent' })));
+  }
+  const why = whyInHand(c);
+  if (why) kids.push(h('p', { class: 'lib-why', text: why }));
+  const talk = away(c) ? [] : L.ask.under(c.files);
+  kids.push(...talk);
+  // On a phone they are always under it.
+  const upright = a < 1 && !away(c) && !lay.small;
   const rw = lay.right.r - lay.right.x;
   // An upright clip stands at most half the right half wide, its words beside it.
   const uph = upright ? Math.max(120, Math.min(0.68 * H, lay.bottom - lay.top, (0.5 * rw - 32) / a)) : 0;
@@ -1121,28 +1018,19 @@ function drawChosen(lay, W, H) {
     moments.forEach((x, i) => {
       const key = clipKey(c, x.in);
       stillFor('moments', key, clipAsk(c, x.in));
-      const pic = h('button', { class: `lib-moment${i === L.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), onclick: () => { L.moment = i; stopPlay(); draw(); } });
+      const pic = h('button', { class: `lib-moment${i === L.moment ? ' on' : ''}`, type: 'button', 'data-moment': String(i), onclick: () => { L.moment = i; stopPlay(); L.page.draw(); } });
       setPicture(pic, mw, mh, picture(`moment${i}`, key), stillState(key));
       strip.append(pic);
     });
     kids.push(strip);
   }
-  const dl = h('dl', { class: `lib-rows${L.factsOpen ? ' open' : ''}` });
+  const open = L.factsOpen || lay.small;
+  const facts = h('div', { class: `lib-facts${open ? ' open' : ''}` });
   if (rec === null && !L.records.has(c.id)) recordOf(c);
-  const all = rec || rec === false ? rowsOf(c, rec || null) : [];
-  const shown = L.factsOpen || all.length <= FACTS_AT_REST ? all : all.slice(0, FACTS_AT_REST);
-  L.factsMore = all.length - shown.length;
-  for (const [k, v, pale, id] of shown) {
-    let dd;
-    if (id === 'said') dd = h('dd', {}, ...v.map((line) => h('span', { class: 'lib-said-line', text: line })), pale ? h('span', { class: 'lib-pale', text: pale }) : null);
-    else if (id === 'used') dd = h('dd', {}, ...v.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
-    else dd = h('dd', { class: v ? '' : 'lib-pale', text: v ?? pale });
-    dd.dataset.row = id;
-    dl.append(h('dt', { text: k }), dd);
-  }
-  if (L.factsMore) dl.append(h('dt', {}, h('span', { class: 'frame-key', text: 'F' })), h('dd', { class: 'lib-pale', 'data-row': 'more', text: `and ${L.factsMore} more` }));
-  if (rec === false) dl.append(h('dt', { text: '' }), h('dd', { class: 'lib-pale', text: 'Its analysis could not be read.' }));
-  kids.push(dl);
+  // Beside what he asked about it and what was answered, only what tells the clip apart; F has the rest.
+  for (const pieces of rec || rec === false ? factsOf(c, rec || null).filter(([[id]]) => !talk.length || L.factsOpen || BESIDE.has(id)) : []) facts.append(h('p', { class: `lib-fact${PALE.has(pieces[0][0]) ? ' lib-pale' : ''}` }, ...pieces.flatMap(([id, words], i) => [i ? (id === 'motion' ? '. ' : ', ') : null, factOf(id, words, open)])));
+  if (rec === false) facts.append(h('p', { class: 'lib-fact lib-pale', text: 'What is in it could not be read.' }));
+  kids.push(facts);
   if (L.finder?.clip === c.id && L.finder.said) kids.push(h('p', { class: 'lib-finder', text: L.finder.said }));
   fill(P.words, kids, c.id);
   P.words.dataset.clip = c.id;
@@ -1167,7 +1055,7 @@ function drawChosen(lay, W, H) {
     ww = rw;
     Object.assign(P.words.style, { width: `${ww}px`, maxHeight: '' });
     const need = P.words.scrollHeight;
-    ph = Math.max(80, Math.min(0.5 * H, lay.bottom - lay.top - need - 24, rw / a));
+    ph = Math.max(lay.small ? 160 : 80, Math.min((lay.small ? 0.42 : 0.5) * H, lay.bottom - lay.top - need - 24, rw / a));
     pw = ph * a;
     wx = lay.right.x;
     wy = lay.top + ph + 24;
@@ -1182,26 +1070,39 @@ function drawChosen(lay, W, H) {
   P.large.style.display = '';
   Object.assign(P.large.style, { left: `${lay.right.x}px`, top: `${lay.top}px` });
   const key = clipKey(c, t);
-  // The moment a search found, as its row shows it; else the still at t.
-  let got = { img: picture('large', key), under: null };
-  if (!m && found != null) got = foundPicture('large', 'large', c, t);
-  else stillFor('large', key, clipAsk(c, t));
+  // A photo is its own picture; the moment a search found, as its row shows it; else the still at t.
+  const photo = isPhoto(c) ? posterOf(c, 'large') : undefined;
+  const got = photo !== undefined ? { img: photo, under: null } : !m && found != null ? foundPicture('large', 'large', c, t) : { img: picture('large', key), under: null };
+  if (photo === undefined && (m || found == null)) stillFor('large', key, clipAsk(c, t));
   const video = L.play?.clip === c.id ? L.play.el : null;
-  setPicture(P.large, pw, ph, got.img, stillState(key), null, got.under);
-  if (video && video.parentNode !== P.large) P.large.append(video);
+  let playBtn = null;
+  if (plays(c)) {
+    playBtn = L.playButton = playSign(L.playButton, !!video && !video.paused, () => play());
+  }
+  setPicture(P.large, pw, ph, got.img, photo !== undefined ? 'waiting' : stillState(key), null, got.under, [video, playBtn].filter(Boolean));
   // A press on the picture plays and pauses it, as its Play does.
-  P.large.classList.toggle('plays', !!c.url);
-  P.large.onclick = c.url ? () => play() : null;
-  if (!c.url) return;
-  L.playButton ??= h('button', { class: 'play-button picture-play', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.stopPropagation(); play(); } });
-  L.playButton.textContent = video && !video.paused ? 'Pause' : 'Play';
-  P.large.append(L.playButton);
+  P.large.classList.toggle('plays', plays(c));
+  P.large.onclick = plays(c) ? () => play() : null;
+}
+
+// One piece of a clip's lines: what is said in it as it was said, two lines of it once he opens them; and the parts it is
+// used in, each a way there.
+const PALE = new Set(['taken', 'camera', 'length', 'copies']);
+const BESIDE = new Set([...PALE, 'held', 'like', 'used']);
+function factOf(id, words, open) {
+  if (id === 'said') {
+    const shown = words.slice(0, open ? 2 : 1);
+    const more = words.length - shown.length;
+    return h('span', { 'data-row': id, class: words.length > 1 ? 'lib-more' : null, title: words.length > 1 && !open ? 'More of it (F)' : null, onclick: words.length > 1 ? moreFacts : null }, ...shown.map((text) => h('span', { class: 'lib-said-line', text: `\u201c${text}\u201d` })), more > 0 && open ? h('span', { class: 'lib-pale', text: `and ${more} more ${more === 1 ? 'line' : 'lines'}` }) : null);
+  }
+  if (id === 'used') return h('span', { 'data-row': id }, 'In ', ...words.flatMap((u, i) => [i ? ', ' : null, h('button', { class: 'lib-part', type: 'button', 'data-scene': u.scene, onclick: () => goTo(u.scene) }, u.name), u.version ? h('span', { class: 'lib-pale', text: ` ${u.version}` }) : null]));
+  return h('span', { 'data-row': id, text: words });
 }
 
 // Back on the main screen, with the part chosen there.
 function goTo(scene) {
   const go = L.goPart;
-  closeLibrary();
+  L.page.close();
   queueMicrotask(() => go(scene));
 }
 
@@ -1219,30 +1120,23 @@ async function saveRename(text) {
   if (!r) return;
   L.renaming = null;
   const next = text.trim() || null;
-  const op = r.kind === 'clip'
-    ? { op: 'asset_label', project: L.project, asset: r.id, label: next }
-    : { op: 'name_person', project: L.project, person: r.id, name: next };
   const me = L;
-  draw();
-  try { await me.api.act([op]); } catch (e) {
+  me.page.draw();
+  try { await me.api.act([{ op: 'asset_label', project: me.project, asset: r.id, label: next }]); } catch (e) {
     if (L !== me) return;
-    me.said = e?.problems?.[0]?.field === 'same' ? `Nothing was changed. ${next} is somebody in this film already: to join the two, name this one in the Breakdown.` : `Nothing was changed. ${e?.line ?? ''}`.trim();
+    me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
     // What he typed is in its field again, while what it names is still in hand.
-    if (!me.renaming && (r.kind === 'clip' ? chosenClip() : curRow()?.person)?.id === r.id) me.renaming = { ...r, text };
-    draw();
+    if (!me.renaming && chosenClip()?.id === r.id) me.renaming = { ...r, text };
+    me.page.draw();
     return;
   }
   if (L !== me) return;
-  // Read again what changed: the clip's name, shown at once as typed, or the people.
-  if (r.kind === 'clip') {
-    const c = me.byId.get(r.id);
-    if (c && next) Object.assign(c, { label: next, label_source: 'owner', label_short: null, labeled: true });
-    if (c) { c.told = !!next; me.needs.set(c.id, c); await tell(me).catch(() => {}); }
-  } else {
-    for (const rec of me.records.values()) for (const x of rec?.who ?? []) if (x.id === r.id) x.name = next;
-    await readPeople(me, me.allPeople);
-  }
-  if (L === me) draw();
+  // Shown at once as typed, then as it is read again.
+  me.said = '';
+  const c = me.byId.get(r.id);
+  if (c && next) Object.assign(c, { label: next, label_source: 'owner', label_short: null, labeled: true });
+  if (c) { c.told = !!next; me.needs.set(c.id, c); await tell(me).catch(() => {}); }
+  if (L === me) me.page.draw();
 }
 
 // ---------- held back ----------
@@ -1279,15 +1173,15 @@ async function holdOrLetGo() {
   if (rec) me.records.set(c.id, { ...rec, hold: hold || null, like: null });
   if (hold) stopPlay();
   forget(me, c);
-  me.said = null;
-  draw();
+  me.said = '';
+  me.page.draw();
   try { await me.api.act([hold ? { op: 'hold', project: me.project, asset: c.id, hold: true } : { op: 'release', project: me.project, asset: c.id }]); } catch (e) {
     Object.assign(c, { held, like }, name);
     if (rec) me.records.set(c.id, rec);
     me.holding = null;
     if (L !== me) return;
     me.said = `Nothing was changed. ${e?.line ?? ''}`.trim();
-    draw();
+    me.page.draw();
     return;
   }
   me.holding = null;
@@ -1297,7 +1191,7 @@ async function holdOrLetGo() {
   for (const id of [...me.records.keys()]) if (id !== c.id) me.records.delete(id);
   await Promise.all([tell(me).catch(() => {}), readRecord(c)]);
   if (L !== me) return;
-  draw();
+  me.page.draw();
   regroup(me);
 }
 
@@ -1310,7 +1204,7 @@ async function showInFinder() {
   me.finder = { clip: c.id, going: true, said: null };
   const said = await me.api.post('/api/owner/show-in-finder', { project: me.project, asset: c.id }).then((r) => (r?.shown ? null : 'cut0 cannot open Finder on this Mac.'), (e) => e?.problems?.[0]?.fix ?? e?.line ?? 'cut0 does not answer.');
   me.finder = { clip: c.id, going: false, said };
-  if (L === me) draw();
+  if (L === me) me.page.draw();
 }
 
 // ---------- play ----------
@@ -1321,13 +1215,16 @@ function stopPlay() {
   L.play.el.remove();
   L.play = null;
 }
+// A photo has a file too, and nothing in it plays.
+const isPhoto = (c) => c.type === 'image' && !(Number(c.duration) > 0);
+const plays = (c) => !!c?.url && !isPhoto(c);
 function play() {
   const c = chosenClip();
-  if (!c?.url || away(c)) return;
+  if (!plays(c) || away(c)) return;
   if (L.play?.clip === c.id) {
     const v = L.play.el;
     if (v.paused) v.play().catch(() => {}); else v.pause();
-    draw();
+    L.page.draw();
     return;
   }
   stopPlay();
@@ -1342,10 +1239,10 @@ function play() {
   el.addEventListener('ended', () => { stopPlay(); drawSoon(); });
   L.play = { clip: c.id, el };
   el.play().catch(() => { el.muted = true; el.play().catch(() => {}); });
-  draw();
+  L.page.draw();
 }
 
-// A clip's label in two lines of `room`, measured in a hidden label of the Library's own (grid.js).
+// A clip's label in two lines of `room`, measured in a hidden label of its own (grid.js).
 function twoLines(text, room) {
   const box = L.el.querySelector(':scope > .lib-measure') ?? L.el.appendChild(h('span', { class: 'lib-cell-name lib-measure', 'aria-hidden': 'true' }, h('span', {})));
   return linesIn(text, room, box.firstChild);
@@ -1353,117 +1250,77 @@ function twoLines(text, room) {
 
 // ---------- commands and keys ----------
 
-// At most four commands, the way out among them. Where what is in hand has more, the arrows give way,
-// the groups' first, and keep working, as on the storyboard.
-function drawCommands(lay) {
-  const playing = !!L.play && !L.play.el.paused;
-  const renaming = !!L.renaming;
-  const inSearch = L.focus === 'search';
-  const person = curRow()?.person;
-  const cmds = renaming
-    ? [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }]
-    : inSearch
-      ? [{ id: 'search', keys: ['Return'], label: 'Search' }, { id: 'back', keys: ['Esc'], label: 'Back' }]
-      : [
-        { id: 'groups', keys: ['↑', '↓'], label: 'Groups' },
-        { id: 'clips', keys: ['←', '→'], label: 'Clips' },
-        // Space plays the clip in hand, with the groups in hand too. One that is held back has no picture
-        // here and is looked at in Finder.
-        away(chosenClip()) ? L.focus !== 'groups' && { id: 'finder', keys: ['O'], label: 'Show in Finder' }
-          : chosenClip()?.url && { id: 'play', keys: ['Space'], label: playing ? 'Pause' : 'Play' },
-        ...(L.focus === 'groups'
-          ? [person ? { id: 'rename', keys: ['R'], label: 'Name' } : { id: 'search', keys: ['/'], label: 'Search' }]
-          : [chosenClip() && { id: 'rename', keys: ['R'], label: 'Rename' }, chosenClip()?.told && { id: 'hold', keys: ['H'], label: heldBack(chosenClip()) ? 'Let go' : 'Hold back' }]),
-        (L.play || L.results) && { id: 'back', keys: ['Esc'], label: 'Back' },
-      ].filter(Boolean);
-  for (const id of ['groups', 'clips']) if (cmds.length > 4) cmds.splice(cmds.findIndex((c) => c.id === id), 1);
-  frameBar(L.parts.commands, lay.fr, cmds, command, `${chosenClip()?.id} ${person?.id}`);
+function commands() {
+  const c = chosenClip();
+  if (L.renaming) return [{ id: 'save', keys: ['Return'], label: 'Save' }, { id: 'back', keys: ['Esc'], label: 'Cancel' }];
+  return [
+    { id: 'groups', keys: ['↑', '↓'], label: 'Groups' },
+    c && { id: 'step', keys: ['←', '→'], label: 'Clips' },
+    // One that is held back has no picture here and is looked at in Finder.
+    away(c) ? { id: 'finder', keys: ['O'], label: 'Show in Finder' } : plays(c) && !L.page.small && { id: 'play', keys: ['Space'], label: L.play && !L.play.el.paused ? 'Pause' : 'Play' },
+    L.results && momentInHand() && { id: 'ask', keys: ['A'], label: 'Tell your agent' },
+    ...(L.page.keys === 'list' ? [{ id: 'take', keys: ['Return'], label: 'Choose' }]
+      : [c && { id: 'rename', keys: ['R'], label: 'Rename' }, c?.told && { id: 'hold', keys: ['H'], label: heldBack(c) ? 'Stop holding back' : 'Hold back' }]),
+    (L.play || L.results || L.page.from) && { id: 'back', keys: ['Esc'], label: 'Back' },
+  ];
 }
 function command(id) {
-  if (id === 'search') { if (L.focus === 'search') runSearch(L.parts.search.value); else L.parts.search.focus(); return; }
   if (id === 'play') return play();
+  if (id === 'ask') { stopPlay(); return L.askPanel(); }
   if (id === 'rename') return startRename();
   if (id === 'hold') return holdOrLetGo();
   if (id === 'finder') return showInFinder();
   if (id === 'save') return saveRename(L.el.querySelector('.lib-rename')?.value ?? '');
-  if (id === 'back') return escape();
-  if (id === 'clips') { L.focus = L.results ? 'results' : 'grid'; L.parts.search.blur(); draw(); }
-  if (id === 'groups') { L.parts.search.blur(); toGroups(); }
+  if (id === 'step') return step(1);
+  if (id === 'take') return L.page.reach(L.page.cur, L.page.open);
 }
 function startRename() {
-  const row = curRow();
-  if (row?.person) L.renaming = { kind: 'person', id: row.person.id };
-  else { const c = chosenClip(); if (!c) return; L.renaming = { kind: 'clip', id: c.id }; }
-  draw();
+  const c = chosenClip();
+  if (!c) return;
+  L.renaming = { id: c.id };
+  L.page.draw();
 }
-function escape() {
-  if (L.renaming) { L.renaming = null; draw(); return; }
-  if (document.activeElement === L.parts.search) { L.parts.search.blur(); L.focus = L.results ? 'results' : 'grid'; draw(); return; }
-  if (L.play) { stopPlay(); draw(); return; }
-  if (L.results) { dropResults(); L.focus = 'grid'; L.parts.search.value = ''; draw(); return; }
-  closeLibrary();
+const moreFacts = () => { if (!chosenClip()) return; L.factsOpen = !L.factsOpen; L.page.draw(); };
+// One step back: out of what he types, what plays, what was found, the clips of the one he came from.
+function back() {
+  const { page } = L;
+  if (L.renaming) { L.renaming = null; return true; }
+  if (L.play) { stopPlay(); return true; }
+  if (page.small && page.phase === 'one') return false;
+  if (L.results) { dropResults(); page.clear(); page.returned(); return true; }
+  if (!page.from) return false;
+  L.narrow = {};
+  refilter();
+  return page.returned();
+}
+function step(d) {
+  const of = middle();
+  const to = clamp(of.at + d, 0, Math.max(0, of.clips.length - 1));
+  L.page.keys = 'middle';
+  if (to !== of.at) {
+    of.take(to);
+    L.factsOpen = false;
+    stopPlay();
+  }
+  L.page.draw();
+  reveal();
 }
 function onKey(ev) {
-  if (!L) return;
-  // While the Library is open every key is its own; nothing reaches the main screen.
-  ev.stopPropagation();
-  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = ev.key;
-  const inRename = ev.target instanceof HTMLInputElement && ev.target.classList.contains('lib-rename');
-  if (inRename) {
-    if (k === 'Enter') { ev.preventDefault(); saveRename(ev.target.value); } else if (k === 'Escape') { ev.preventDefault(); escape(); }
-    return;
+  if (L.renaming && ev.target.classList?.contains('lib-rename')) {
+    if (k === 'Enter') { ev.preventDefault(); saveRename(ev.target.value); } else if (k === 'Escape') { ev.preventDefault(); L.page.back(); }
+    return true;
   }
-  if (ev.target === L.parts.search) {
-    if (k === 'Enter') { ev.preventDefault(); runSearch(L.parts.search.value); L.parts.search.blur(); } else if (k === 'Escape') { ev.preventDefault(); escape(); } else if (k === 'ArrowDown') { ev.preventDefault(); L.parts.search.blur(); L.focus = L.results ? 'results' : 'grid'; draw(); }
-    return;
-  }
-  const done = () => { ev.preventDefault(); };
-  if (k === '/') { done(); L.parts.search.focus(); L.parts.search.select(); return; }
-  if (k === 'Escape') { done(); escape(); return; }
-  if (k === ' ') { done(); play(); return; }
-  if (k === 'r' || k === 'R') { done(); startRename(); return; }
-  if ((k === 'h' || k === 'H') && L.focus !== 'groups') { done(); holdOrLetGo(); return; }
-  if ((k === 'o' || k === 'O') && L.focus !== 'groups') { done(); showInFinder(); return; }
-  if (k === 'f' || k === 'F') { done(); if (chosenClip()) { L.factsOpen = !L.factsOpen; draw(); } return; }
-  if (ev.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { done(); stepMoment(k === 'ArrowLeft' ? -1 : 1); stopPlay(); draw(); return; }
-  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) return;
-  done();
-  if (k === 'ArrowUp' || k === 'ArrowDown') { if (L.focus !== 'groups') return toGroups(); return groupKey(k); }
-  if (L.focus === 'groups' && k === 'Enter') return groupKey(k);
-  if (L.results) {
-    if (k === 'ArrowLeft' || k === 'ArrowRight') { L.rchosen = clamp(L.rchosen + (k === 'ArrowLeft' ? -1 : 1), 0, L.results.rows.length - 1); L.focus = 'results'; }
-    else if (k === 'Enter') return enter();
-    L.moment = null; L.factsOpen = false; stopPlay(); draw(); reveal();
-    return;
-  }
-  const i = L.chosen;
-  if (k === 'Enter') return enter();
-  const d = { ArrowLeft: -1, ArrowRight: 1 }[k];
-  const to = clamp(i + d, 0, L.list.length - 1);
-  L.focus = 'grid';
-  if (to !== i) { L.chosen = to; L.moment = 0; L.factsOpen = false; stopPlay(); }
-  draw();
-  reveal();
+  // With the keys in the list a clip is not in hand to be named or held back.
+  const does = { ' ': play, o: showInFinder, f: moreFacts, ...(L.page.keys === 'list' ? {} : { r: startRename, h: holdOrLetGo, Enter: enter }) }[k.length === 1 ? k.toLowerCase() : k];
+  if (does) { does(); return true; }
+  if (k !== 'ArrowLeft' && k !== 'ArrowRight') return false;
+  const d = k === 'ArrowLeft' ? -1 : 1;
+  if (!ev.shiftKey) step(d); else { stepMoment(d); stopPlay(); L.page.draw(); }
+  return true;
 }
 // Return on a clip used in the film goes to its first part on the main screen.
 function enter() {
-  const c = chosenClip();
-  const uses = c?.film?.uses ?? [];
+  const uses = chosenClip()?.film?.uses ?? [];
   if (uses.length) goTo(uses[0].scene);
-}
-// The keys come to the list on the row chosen first, else the open group's first row.
-function toGroups() {
-  const d = groupsData();
-  L.focus = 'groups';
-  L.gcur = d.chosen[0] ?? d.sections.find((x) => x.key === L.open)?.rows[0]?.key ?? d.sections.find((x) => x.rows.length)?.rows[0]?.key ?? null;
-  draw();
-}
-function groupKey(k) {
-  if (k === 'ArrowUp' || k === 'ArrowDown') {
-    const to = groupsStep(groupsData(), k === 'ArrowUp' ? -1 : 1);
-    if (to) { L.open = to.open; L.gcur = to.row; }
-  } else if (k === 'ArrowRight') L.focus = L.results ? 'results' : 'grid';
-  else if (k === 'Enter') { const at = L.rowAt.get(L.gcur); if (at) return pickRow(at.g, at.r); }
-  draw();
 }

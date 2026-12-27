@@ -1,4 +1,4 @@
-// The Techniques view's rules page as a test drives it (rules-1.test.mjs, rules-acts-1.test.mjs):
+// The rules in Settings as a test drives them (rules-1.test.mjs, rules-acts-1.test.mjs):
 // opened at a size in headless Chrome, its keys and presses, what it says read off the page, and what
 // is wrong with how it is laid out. Set CUT0_RULES_SHOTS to a folder for the shots.
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ export async function open(chrome, url, [width, height]) {
   tab.on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') errors.push(p.args?.map((a) => a.value ?? a.description).join(' ')); });
   await tab.send('Runtime.enable').catch(() => {});
   await tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  await tab.navigate(url);
+  await tab.navigate(url.includes('?') ? url : `${url}?view=rules`);
   const ev = (js) => tab.evaluate(`(async () => { ${js} })()`);
   const wait = async (js, ms = 10000) => {
     for (let i = 0; i < ms / 50; i++) { const v = await ev(js).catch(() => null); if (v) return v; await pause(50); }
@@ -44,7 +44,7 @@ export async function open(chrome, url, [width, height]) {
   // A press in the middle of what is named, where the pointer really lands on it.
   // `times` 3 takes a field's whole line, as a triple click does.
   p.press = async (sel, n = 0, times = 1) => {
-    const r = await ev(`const e = [...document.querySelectorAll(${JSON.stringify(sel)})][${n}]; if (!e) return null; const r = e.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2; const on = document.elementFromPoint(x, y); return { x, y, on: !!on && (e.contains(on) || on.contains(e)) };`);
+    const r = await ev(`const e = [...document.querySelectorAll(${JSON.stringify(sel)})][${n}]; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2; const on = document.elementFromPoint(x, y); return { x, y, on: !!on && (e.contains(on) || on.contains(e)) };`);
     assert.ok(r, `${sel} is on the page`);
     assert.ok(r.on, `${sel} is what the pointer lands on`);
     p.pointer++;
@@ -59,13 +59,13 @@ export async function open(chrome, url, [width, height]) {
     const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  await wait("return !!document.querySelector('.tq-groups .grp-strip[data-section=film]') && !!document.querySelector('.tq-name')");
+  await wait("return !!document.querySelector('.pg-groups .grp-strip.open:is([data-section=suggested], [data-section=person], [data-section=work])')");
   // What waits for his answer, one press away under what the view opens on.
   p.waiting = async (row = 's:', n = 0) => { if (await p.ev("return !document.querySelector('.grp-strip[data-section=suggested]').classList.contains('open');")) await p.press('.grp-strip[data-section=suggested]'); await p.press(`.grp-row[data-row^="${row}"]`, n); };
   return p;
 }
 
-export const LIST = `return [...document.querySelectorAll('.tq-groups .grp-list > *')].map((e) => e.matches('.grp-over') ? ['-', e.textContent, '', false] : e.matches('.grp-strip') ? ['#' + e.dataset.section, e.querySelector('.grp-heading').textContent, e.querySelector('.grp-count')?.textContent.replace(/\\u00a0/g, ' ') ?? '', e.classList.contains('open')]
+export const LIST = `return [...document.querySelectorAll('.pg-groups .grp-list > *')].map((e) => e.matches('.grp-over') ? ['-', e.textContent, '', false] : e.matches('.grp-strip') ? ['#' + e.dataset.section, e.querySelector('.grp-heading').textContent, e.querySelector('.grp-count')?.textContent.replace(/\\u00a0/g, ' ') ?? '', e.classList.contains('open')]
   : [e.dataset.row, e.querySelector('.grp-text, .tq-new > span').textContent.replace(/\\u00a0/g, ' '), e.querySelector('.tq-broken, .tq-word')?.textContent.replace(/\\u00a0/g, ' ') ?? '', e.classList.contains('chosen-band')]);`;
 // What an agent suggests, or a rule he dropped, stands as the one question block; a rule he writes or
 // changes in the panel. Read alike: who, his words, the rule, what checks it, what it clashes with.
@@ -79,7 +79,7 @@ export const PANEL = `const q = document.querySelector('.tq-asked'); const e = q
     field: field.hidden ? null : field.placeholder, stood: new Set(all.map((c) => c.getBoundingClientRect().left)).size === 1, value: field.value, typing: document.activeElement === field, top: Math.round(e.getBoundingClientRect().top), foot: Math.round(e.getBoundingClientRect().bottom) };`;
 export const FACTS = `const n = document.querySelector('.tq-words .tq-name'); return n && { rule: n.textContent, ...Object.fromEntries([...document.querySelectorAll('.tq-words dt')].map((e) => [e.textContent, e.nextElementSibling.textContent])) };`;
 export const SHOT = `const l = document.querySelector('.tq-large'); return { head: document.querySelector('.tq-space .tq-kind:not(.tq-apart)')?.textContent ?? null, apart: document.querySelector('.tq-apart')?.textContent ?? null, of: [...document.querySelectorAll('.tq-of')].map((e) => e.textContent), tiles: [...document.querySelectorAll('.tq-cell')].map((e) => e.querySelector('.tq-cell-name').textContent.replace(/\\u00a0/g, ' ')), chosen: document.querySelector('.tq-cell.chosen')?.getAttribute('aria-label') ?? null, plain: document.querySelector('.tq-plain')?.textContent ?? null, large: getComputedStyle(l).display !== 'none', under: document.querySelector('.tq-under').hidden ? null : document.querySelector('.tq-under').textContent.replace(/\\u00a0/g, ' ') };`;
-export const COMMANDS = "return [...document.querySelectorAll('.techniques .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + e.querySelector('.frame-label').textContent);";
+export const COMMANDS = "return [...document.querySelectorAll('.page .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join('') + ' ' + e.querySelector('.frame-label').textContent);";
 // What is wrong with how the page is laid out, at rest: a text cut or over another, anything off the
 // window, a text size but 11 and 13, a fifth command, ten like lines in one column, the panel off
 // its place or over the commands, a colour of a fault on anything but how many shots break a rule.
@@ -94,7 +94,7 @@ export const WRONG = `const out = [];
     if (!['11px', '13px'].includes(s.fontSize)) out.push('size ' + s.fontSize + ' ' + what);
     if (s.color === fault && !(e.matches('.tq-broken') && /^\\d+\\u00a0(shot|version)s?$/.test(e.textContent))) out.push('fault on ' + what);
     let r = rect(e);
-    const box = e.closest('.tq-groups, .tq-centre, .tq-words, .tq-panel, .tq-asked');
+    const box = e.closest('.pg-groups, .tq-centre, .tq-words, .tq-panel, .tq-asked');
     if (box && box !== e) { const b = rect(box); if (r.bottom <= b.top + 1 || r.top >= b.bottom - 1) continue; if (box.matches('.tq-panel, .tq-words, .tq-asked') && (r.bottom > b.bottom + 1 || r.top < b.top - 1) && !e.matches('.tq-panel-rule')) out.push('cut ' + what); }
     if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) if (!box) out.push('off the window ' + what);
     if (!e.matches('.grp-text, .tq-cell-name, dd, .grp-heading, .tq-under, .frame-view') && (e.scrollWidth > e.clientWidth + 1 && s.overflow === 'hidden')) out.push('cut ' + what);
@@ -105,10 +105,10 @@ export const WRONG = `const out = [];
     if (a[0].contains(b[0]) || b[0].contains(a[0]) || a[0].closest('.tq-centre') && b[0].closest('.tq-centre')) continue;
     if (a[1].left < b[1].right - 1 && b[1].left < a[1].right - 1 && a[1].top < b[1].bottom - 1 && b[1].top < a[1].bottom - 1) out.push(a[2] + ' over ' + b[2]);
   }
-  const commands = document.querySelectorAll('.techniques .frame-command').length; if (commands > 4) out.push(commands + ' commands');
-  let run = 0; for (const e of document.querySelectorAll('.tq-groups .grp-list > *')) { run = e.matches('.grp-row') ? run + 1 : 0; if (run >= 10) { out.push('ten like lines'); break; } }
+  const commands = document.querySelectorAll('.page .frame-command').length; if (commands > 4) out.push(commands + ' commands');
+  let run = 0; for (const e of document.querySelectorAll('.pg-groups .grp-list > *')) { run = e.matches('.grp-row') ? run + 1 : 0; if (run >= 10) { out.push('ten like lines'); break; } }
   if (document.querySelectorAll('.tq-words dt').length > 8) out.push('over eight facts');
-  const bar = rect(document.querySelector('.techniques .frame-commands'));
+  const bar = rect(document.querySelector('.page .frame-commands'));
   const panel = document.querySelector('.tq-panel'); const large = document.querySelector('.tq-large'); const under = document.querySelector('.tq-under');
   if (panel) { const r = rect(panel); if (Math.abs(r.bottom - (bar.top - 20)) > 1) out.push('the panel ends at ' + r.bottom + ', the commands start at ' + bar.top); }
   const asked = document.querySelector('.tq-asked'); if (asked) { const r = rect(asked); if (r.top !== rect(document.querySelector('.tq-words')).top) out.push('the question stands at ' + r.top); if (r.bottom > bar.top - 18) out.push('the question ends over the commands'); if (seen(large) && r.bottom > rect(large).top) out.push('the shot is over the question'); }

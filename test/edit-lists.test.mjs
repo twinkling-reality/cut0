@@ -11,6 +11,7 @@ import { contentId } from '../src/media.mjs';
 import { day } from '../src/local-time.mjs';
 import { readEditTable } from '../src/work-folders/edit-rows.mjs';
 import { nameOfList, placesOf, versionName } from '../src/work-folders/edit-names.mjs';
+import { listKey } from '../src/work-folders/version-file.mjs';
 import { soundOf, soundsAlike, pairUp } from '../src/work-folders/edit-pairs.mjs';
 import { wide, short, saver } from './edit-lists-made.mjs';
 import { P, madeFilm } from './loop-made.mjs';
@@ -47,6 +48,26 @@ test('a sound row says where the sound of a shot is cut, and how long it fades t
   const [one, two] = read(faded.join('\n')).edit.shots;
   assert.deepEqual([one.sound_in, one.sound_out, one.sound_fade_in, one.sound_fade_out], [one.in, one.out, 0.02, 0.25]);
   assert.deepEqual([two.sound_in, two.sound_fade_in, two.sound_fade_out], [two.in, undefined, undefined]);
+});
+
+// The table with cells of its rows changed: { '1': { level_db: -96 } } by the number of a picture's row.
+const withCells = (text, by, { sounds = false } = {}) => { const [head, ...rows] = text.trimEnd().split('\n').map((l) => l.split('\t')); return `${[head, ...rows.filter((r) => sounds || r[0] !== 'snd').map((r) => head.map((h, i) => (r[0] === 'pic' ? by[r[1]]?.[h] : undefined) ?? r[i] ?? ''))].map((r) => r.join('\t')).join('\n')}\n`; };
+
+test('a table that says how loud its pictures are says where their own sound is heard', () => {
+  const own = (text) => read(text).edit.shots.map((s) => s.own_sound);
+  // With the picture, off where nobody hears it, and as long as it takes to come up and to go down.
+  assert.deepEqual(own(withCells(wide(SEA), { 1: { level_db: -6 }, 2: { level_db: 'mute' }, 3: { level_db: -96 }, 4: { fade_in: 2, fade_out: 6 } })), [{ in: 1, out: 3 }, 'off', 'off', { in: 0.5, out: 2, fade_in: 0.083333, fade_out: 0.25 }]);
+  assert.deepEqual(own(withCells(wide(SEA), { 1: { keys: '0:-60;12:0;40:0;48:-60' } }))[0], { in: 1, out: 3, fade_in: 0.5, fade_out: 0.333333 });
+  // The keys count from the start of the list, as the row that begins at its frame 48 does.
+  assert.deepEqual(own(withCells(wide(SEA), { 2: { keys: '48:-60;60:0;76:0;84:-60' } }))[1], { in: 4.5, out: 6, fade_in: 0.5, fade_out: 0.333333 });
+  // With a sound row of the clip beside it, that row says it; in a table without levels nothing does.
+  assert.deepEqual(own(wide(SEA)), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(own(short(SEA)), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(own(withCells(wide(SEA), { 2: { speed: 50, src_out: '5.250' } }))[1], undefined, 'at another speed it is not known');
+  // Under a picture that lies over it the sound of a shot runs on.
+  const head = wide(SEA).split('\n')[0].split('\t');
+  const over = `${withCells(wide(SEA), {}).trimEnd()}\n${head.map((c) => ({ kind: 'pic', row: 50, media: 'town', file: 'town.mp4', src_in: '5.000', src_out: '6.000', rec_in: 12, rec_out: 36, lane: 1, level_db: -96 })[c] ?? '').join('\t')}\n`;
+  assert.deepEqual(own(over).slice(0, 3), [{ in: 1, out: 2.5 }, 'off', { in: 2.5, out: 3 }]);
 });
 
 test('a table with other words (clip, in, out, start, duration) is read the same', () => {
@@ -92,12 +113,12 @@ test('a table that could be a version and lacks something says what, and gives n
 // ---------- the names ----------
 
 test('the part and the version are read from the file, its folder and its name', () => {
-  const rels = ['cuts/film-v7/DAY-A.tsv', 'cuts/film-v7/ENDING.tsv', 'cuts/film-v7/DAY-A-without.tsv', 'cuts/DAY-A.tsv', 'cuts/old/DAY-A-v3-rejected.tsv', 'cuts/sent/film-v6/ENDING.tsv', 'tables/opening-v3.csv', 'opening/v3.csv'];
+  const rels = ['cuts/film-v7/DAY-A.tsv', 'cuts/film-v7/ENDING.tsv', 'cuts/film-v7/DAY-A-without.tsv', 'cuts/DAY-A.tsv', 'cuts/old/DAY-A-v3-rejected.tsv', 'cuts/sent/film-v6/ENDING.tsv', 'tables/opening-v3.csv', 'opening/v3.csv', 'cuts/tries/ENDING-from-the-hut.tsv'];
   const places = placesOf(rels);
   const of = (rel) => { const n = nameOfList({ rel, parts: ['Day A', 'Ending'], places }); return [n.part, versionName(n), n.sent, n.rejected]; };
   assert.deepEqual(rels.map(of), [
     ['DAY-A', 'v7', false, false], ['ENDING', 'v7', false, false], ['DAY-A', 'v7 without', false, false], ['DAY-A', 'working', false, false],
-    ['DAY-A', 'v3', false, true], ['ENDING', 'v6', true, false], ['opening', 'v3', false, false], ['opening', 'v3', false, false],
+    ['DAY-A', 'v3', false, true], ['ENDING', 'v6', true, false], ['opening', 'v3', false, false], ['opening', 'v3', false, false], ['ENDING', 'from the hut', false, false],
   ]);
 });
 
@@ -131,6 +152,12 @@ async function film(t, name, { parts = [], follow = true } = {}) {
   return it;
 }
 
+test('a part is called what the list of the film calls it, also where that begins with a word a file name does not count', () => {
+  const part = (more) => nameOfList({ rel: 'film/v1/sent/cut-1/THE_WAY_THERE.tsv', ...more }).part;
+  assert.equal(part({ called: ['The way there', 'The water'] }), 'THE_WAY_THERE'); assert.equal(part({ parts: ['The way there'] }), 'THE_WAY_THERE', 'and once cut0 has it');
+  assert.equal(part({}), 'WAY_THERE'); assert.equal(part({ parts: ['Way there'], called: ['The way there'] }), 'WAY_THERE', 'one that is in the film under the short name stays that part');
+});
+
 test('a folder that holds one table to a part is one version of the whole film', async (t) => {
   const f = await film(t, 'whole', { follow: false });
   const ago = 3 * 24 * 60;
@@ -148,6 +175,127 @@ test('a folder that holds one table to a part is one version of the whole film',
   assert.equal(option.duration_s, 7.25, 'it plays from the clips cut0 has');
   assert.deepEqual([option.films.map((x) => x.name), option.date], [['v7'], day(Date.now() - ago * 60000)], 'of the day it was saved');
   assert.deepEqual((await f.parts()).map((p) => [p.name, p.in_film.by, p.in_film.film.name]), [['INTRO', 'film', 'v7'], ['DAY-A', 'film', 'v7'], ['ENDING', 'film', 'v7']], 'the parts stand in the order they play');
+});
+
+test('parts nobody gave a place stand as the newest cut plays them, and before there is one as the plan of the story has them', async (t) => {
+  const f = await film(t, 'order', { follow: false });
+  const names = async () => (await f.parts()).map((p) => p.name);
+  put(f, 'cuts/v1', { MONDAY: SEA, SUNDAY: FIRST, TUESDAY: TOWN }, 300);
+  await f.follow();
+  assert.deepEqual(await names(), ['MONDAY', 'SUNDAY', 'TUESDAY'], 'nothing says an order');
+  ok(await ownerPost(f.d, 'story_plan', { project: 'film', premise: 'Three days at the sea.', parts: [{ name: 'Sunday' }, { name: 'Monday' }, { name: 'Tuesday' }] }));
+  assert.deepEqual(await names(), ['SUNDAY', 'MONDAY', 'TUESDAY'], 'as the plan has them');
+  // Sent in another order than the plan's, and without one of its parts: the cut is what is seen.
+  f.save('cuts/sent/cut-1/SENT.json', JSON.stringify({ told: 'The first cut.', date: new Date().toISOString(), parts: [{ name: 'Tuesday', frames: 132, starts: 0 }, { name: 'Sunday', frames: 60, starts: 132 }] }), 200);
+  put(f, 'cuts/sent/cut-1', { SUNDAY: later(FIRST, 0), TUESDAY: later(TOWN, 0) }, 200);
+  await f.look();
+  assert.deepEqual((await f.read()).films[0].parts.map((p) => p.part), ['TUESDAY', 'SUNDAY']);
+  assert.deepEqual(await names(), ['TUESDAY', 'SUNDAY', 'MONDAY'], 'as the cut plays them, and the one it lacks behind the one the plan has it after');
+});
+
+test('a cut that was sent with parts the film never had is taken in as it is, as one laid from a story is', async (t) => {
+  const f = await film(t, 'told-otherwise', { follow: false });
+  put(f, 'cuts/v1', { SUNDAY: FIRST, MONDAY: SEA }, 300);
+  await f.follow();
+  // Not sent, and named like nothing in the film: that may be anything.
+  put(f, 'cuts/tests-2', { ALPHA: FIRST, BETA: TOWN }, 250);
+  await f.look();
+  assert.deepEqual((await f.parts()).map((p) => p.name).sort(), ['MONDAY', 'SUNDAY']);
+  const sent = (name, parts) => f.save(`cuts/sent/${name}/SENT.json`, JSON.stringify({ told: `${name}, in your order.`, date: new Date().toISOString(), parts: parts.map((p, i) => ({ name: p, frames: 60, starts: 60 * i })) }), 200);
+  const made = async (name) => (await f.read()).films.find((x) => x.name === name)?.parts.map((p) => p.part) ?? null;
+  // Whatever the cut is called: it was sent.
+  sent('first', ['The goodbye', 'The boat runs']);
+  put(f, 'cuts/sent/first', { THE_BOAT_RUNS: later(FIRST, 0), THE_GOODBYE: later(TOWN, 0) }, 200);
+  await f.look();
+  assert.deepEqual(await made('first'), ['THE_GOODBYE', 'THE_BOAT_RUNS'], 'as it plays');
+  assert.deepEqual((await f.parts()).map((p) => p.name).slice(0, 2), ['THE_GOODBYE', 'THE_BOAT_RUNS']);
+  // cut0 looked before it was written down that it was sent.
+  put(f, 'cuts/sent/cut-2', { WET_DOG: later(FIRST, 0, 0.75), A_LIGHT: later(TOWN, 0, 0.75) }, 150);
+  await f.look();
+  assert.equal(await made('2'), null);
+  sent('cut-2', ['Wet dog', 'A light']);
+  await f.look();
+  assert.deepEqual(await made('2'), ['WET_DOG', 'A_LIGHT']);
+});
+
+test('a film told anew again and again: each cut that was sent is there whole, however many parts those before it had', async (t) => {
+  const f = await film(t, 'told-anew', { follow: false });
+  await f.follow();
+  // Eighteen places each time, and none of them in a story before it: the third goes over what files may make by themselves.
+  let k = 0;
+  const shot = () => { k++; return [['sea.mp4', k * 0.25, k * 0.25 + 1.5, `shot ${k}`]]; };
+  for (const [n, name] of ['cut-1', 'cut-2', 'cut-3', 'cut-4'].entries()) {
+    const parts = Array.from({ length: 18 }, (_, i) => `${'ABCD'[n]}${String.fromCharCode(65 + i)} happens`);
+    f.save(`cuts/sent/${name}/SENT.json`, JSON.stringify({ told: `${name}.`, date: new Date(Date.now() - (200 - n * 20) * 60000).toISOString(), parts: parts.map((p, i) => ({ name: p, frames: 36, starts: 36 * i })) }), 200 - n * 20);
+    put(f, `cuts/sent/${name}`, Object.fromEntries(parts.map((p) => [p.toUpperCase().replace(' ', '_'), shot()])), 200 - n * 20);
+    await f.look();
+    assert.equal((await f.read()).films.find((x) => x.name === String(n + 1))?.parts.length, 18, name);
+    assert.equal(ok(await boardGet(f.d, '/api/board/film-cut?project=film')).newest, name, 'and it is the newest on the Film page');
+  }
+  // What nobody sent makes no more of them.
+  put(f, 'cuts/v9', Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`OTHER_${'ABCD'[i]}`, shot()])), 100);
+  await f.look();
+  assert.equal((await f.read()).films.find((x) => x.name === 'v9'), undefined);
+});
+
+test('a part whose name begins or ends as another one does is a part of its own where the cut calls it so', async (t) => {
+  const part = (stem, more) => { const n = nameOfList({ rel: `film/v1/sent/cut-1/${stem}.tsv`, ...more }); return [n.part, n.tried]; };
+  const called = ['The kite', 'The kite goes up', 'Out we go', 'Out we go (2)'];
+  assert.deepEqual(part('THE_KITE_GOES_UP', { called, beside: ['THE_KITE'] }), ['THE_KITE_GOES_UP', null]);
+  assert.deepEqual(part('OUT_WE_GO_2', { called, parts: ['Out we go'] }), ['OUT_WE_GO_2', null]);
+  assert.deepEqual(part('THE_KITE_WITHOUT', { called, beside: ['THE_KITE'] }), ['THE_KITE', 'WITHOUT'], 'what the cut does not name is a try');
+  assert.deepEqual(part('THE_NEW_BOAT', { called: ['The new boat'], parts: ['Boat'] }), ['THE_NEW_BOAT', null], 'also where the other words are those of a file');
+  assert.equal(listKey('Der große Hund'), listKey('DER_GROSSE_HUND'), 'and a list is written in capitals');
+  const f = await film(t, 'alike', { follow: false });
+  put(f, 'cuts/v1', { KITE: SEA, SUNDAY: FIRST, BOAT: TOWN }, 300);
+  await f.follow();
+  const names = [...called, 'The new boat', 'Der große Hund'];
+  f.save('cuts/sent/cut-1/SENT.json', JSON.stringify({ told: 'Your story.', date: new Date().toISOString(), parts: names.map((name, i) => ({ name, frames: 60, starts: 60 * i })) }), 200);
+  put(f, 'cuts/sent/cut-1', { THE_KITE: later(SEA, 0), THE_KITE_GOES_UP: later(TOWN, 0), OUT_WE_GO: later(FIRST, 0), OUT_WE_GO_2: later(FIRST, 1), THE_NEW_BOAT: later(TOWN, 1), DER_GROSSE_HUND: later(SEA, 1) }, 200);
+  await f.look();
+  // The film had "The kite" as "Kite" before it had a list of its parts: that one stays, and stands where the cut plays it.
+  assert.deepEqual((await f.read()).films.find((x) => x.name === '1')?.parts.map((p) => p.part), ['KITE', 'THE_KITE_GOES_UP', 'OUT_WE_GO', 'OUT_WE_GO_2', 'THE_NEW_BOAT', 'DER_GROSSE_HUND']);
+});
+
+test('the lists of a story told before that lie beside those of a sent cut are not in that cut', async (t) => {
+  // `cut0 kit send` takes along every list that lies beside the film's: more new parts than old ones, and fewer.
+  for (const n of [5, 2]) {
+    const f = await film(t, `beside-${n}`, { follow: false });
+    let k = 0;
+    const lists = (letters) => Object.fromEntries([...letters].map((l) => { k++; return [`${l}_HAPPENS`, [['sea.mp4', k, k + 1.5, `shot ${k}`]]]; }));
+    const sent = (name, parts, ago) => f.save(`cuts/sent/${name}/SENT.json`, JSON.stringify({ told: `${name}.`, date: new Date(Date.now() - ago * 60000).toISOString(), parts: Object.keys(parts).map((p, i) => ({ name: p.replace('_', ' ').toLowerCase(), frames: 36, starts: 36 * i })) }), ago);
+    const [before, now] = [lists('ABC'), lists('PQRST'.slice(0, n))];
+    sent('cut-1', before, 200);
+    put(f, 'cuts/sent/cut-1', before, 200);
+    await f.follow();
+    sent('cut-2', now, 100);
+    put(f, 'cuts/sent/cut-2', { ...before, ...now }, 100);
+    await f.look();
+    assert.deepEqual((await f.read()).films.find((x) => x.name === '2')?.parts.map((p) => p.part), Object.keys(now));
+    assert.deepEqual((await f.parts()).filter((p) => p.in_film?.film?.name === '2').map((p) => p.name), Object.keys(now), 'nor is any said to be in it');
+    assert.deepEqual((await f.names()).filter((x) => /^[ABC]_/.test(x)), ['A_HAPPENS 1', 'B_HAPPENS 1', 'C_HAPPENS 1'], 'and each is the version it was');
+  }
+});
+
+test('a cut laid from a story of theirs is said to be made of that story', async (t) => {
+  const f = await film(t, 'laid', { follow: false });
+  const got = async (what) => (await boardGet(f.d, `/api/board/story/${what}?project=film`)).json;
+  // Clips that say no time are one happening until somebody parts them.
+  const [all] = (await got('happenings')).happenings;
+  ok(await ownerPost(f.d, 'happening_part', { project: 'film', happening: all.id, from: all.clips.at(-1).asset }));
+  const { happenings } = await got('happenings');
+  const names = new Map(await Promise.all(Object.keys(LENGTH).map(async (n) => [(await contentId(path.join(footage, n))).id, n])));
+  const [one, two] = [all.clips[0], all.clips.at(-1)].map(({ asset }) => ({ id: happenings.find((h) => h.clips.some((c) => c.asset === asset)).id, cut: [[names.get(asset), 1, 2, 'as they said']] }));
+  assert.notEqual(one.id, two.id);
+  for (const order of [[two.id], [one.id]]) ok(await ownerPost(f.d, 'story_begin', { project: 'film', happenings: order }));
+  const theirs = (await got('stories')).stories.filter((s) => s.state === 'yours').find((s) => s.moments[0].happening === one.id);
+  put(f, 'cuts/v1', { SUNDAY: SEA }, 300);
+  f.save('cuts/sent/cut-1/SENT.json', JSON.stringify({ told: 'Your story.', date: new Date().toISOString(), parts: ['The boat', 'The town'].map((name, i) => ({ name, frames: 60, starts: 60 * i })) }), 200);
+  for (const [name, cut, line] of [['THE_BOAT', one.cut, `${one.id} | The wish | 0.1 | It leaves.`], ['THE_TOWN', two.cut, `${two.id} | It ends | -0.2 | Nobody is there.`]]) f.save(`cuts/sent/cut-1/${name}.tsv`, `${wide(cut)}# story ${theirs.id} ${line}\n`, 200);
+  await f.follow();
+  const cut = (await got('stories')).stories.find((s) => s.state === 'in the film');
+  assert.deepEqual([cut?.laid_from, cut?.name, cut?.moments.map((m) => [m.happening, m.job])], [theirs.id, 'cut-1', [[one.id, 'The wish'], [two.id, 'It ends']]]);
+  assert.ok(Date.parse(cut.by.time), 'and when it was cut');
 });
 
 // One shot of a cut, a little later.
@@ -304,11 +452,11 @@ test('an agent hears of a table cut0 cannot read once, with what is missing, and
   const cut = [['boat.mov', 0, 4, 'the boat leaves'], ['gull.mov', 2, 5, 'a gull looks'], ['net.mov', 1, 3, 'the net comes up']];
   const odd = save('film-v2/MARKET.tsv', 'clip\tend\trec_in\trec_out\tlane\nboat.mov\t3\t0\t48\t0\nnet.mov\t6\t48\t84\t0\n');
   const told = await say({ at: 'step', files: [odd] });
-  assert.match(told, /^cut0 does not show the edit list "MARKET" as a version: no column says where a shot starts in its clip\. It reads a table with one row to a shot/);
+  assert.match(told, /^cut0 skipped "MARKET" \(no column says where a shot starts in its clip\)/);
   assert.equal(await say({ at: 'step', files: [odd] }), '', 'once');
   assert.doesNotMatch(await say({ at: 'end' }), /MARKET/);
   const boats = save('tests/BOATS.tsv', wide(cut));
-  assert.match(await say({ at: 'step', files: [boats] }), /^cut0 can read the edit list "BOATS", but the film has no part of that name, so it is not shown\. .* the parts are "Opening", "Market" and "Evening"\.$/);
+  assert.match(await say({ at: 'step', files: [boats] }), /^cut0 read "BOATS", which does not match a known part \("Opening", "Market" and "Evening"\)\./);
   for (const part of ['OPENING', 'MARKET', 'EVENING']) save(`film-v2/${part}.tsv`, wide(part === 'MARKET' ? cut.slice(1) : part === 'EVENING' ? [...cut].reverse() : cut));
   const said = await say({ at: 'end' });
   assert.match(said, /http:\/\/localhost:\d+\/#\/see\/b\d+-b\d+-b\d+/);

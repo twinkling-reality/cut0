@@ -1,20 +1,15 @@
-/* The Breakdown (breakdown.js) on the tokens of board.css, with the Library's own values
-   (library.css): the same ground, greys, two type sizes, squircles, corner marks and key caps.
+/* Who, what and where in Footage (breakdown.js) on the tokens of board.css, in the page's own boxes (page.css).
    Everything is placed by breakdown.js in window pixels. */
-.breakdown { position: fixed; inset: 0; z-index: 10; background: var(--page); color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.breakdown { display: contents; }
 .breakdown > * { position: absolute; }
 
-/* The top line is the frame's (frame.js): the film's name, then its length pale. */
-.breakdown .bd-count { color: var(--ink-3); font-size: var(--label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* The left list is groups.js's (board.css). A row of words in the middle box: one line, its words
+/* A row of words in the middle box: one line, its words
    8 in, the chosen one's band (board.css). */
 .breakdown .bd-line { display: flex; align-items: center; flex: none; gap: var(--row); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); text-align: left; cursor: pointer; }
 .breakdown .bd-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breakdown .bd-row-count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .breakdown .bd-line.chosen .bd-row-count { color: var(--ink); font-weight: 400; }
 .breakdown .bd-pale { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-3); }
-.breakdown .bd-said { flex: none; margin: 0 0 var(--row); font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
 
 /* The open list's members: each picture a squircle at its own shape, its name and its time under
    it. The box fades at its foot and, once scrolled, at its head (board.css .scroll-fade). */
@@ -89,3 +84,14 @@
 .breakdown .bd-offers { display: flex; flex-wrap: wrap; gap: 2px var(--block); flex: none; margin: 8px 0 0; }
 .breakdown .bd-offers button { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); cursor: pointer; }
 .breakdown .bd-offers button:hover { color: var(--ink); }
+/* A value that is pressed: a value like the others, with a line under it once it is reached (where nothing
+   points, always). Among the letters the one they have is in ink. */
+.breakdown .bd-press { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; text-underline-offset: 3px; cursor: pointer; }
+.breakdown .bd-press:is(:hover, :focus-visible), .page.small .bd-press { text-decoration: underline; }
+.breakdown .bd-letters { display: flex; }
+.breakdown .bd-letters > .bd-press { width: 24px; color: var(--ink-3); text-decoration: none; }
+.breakdown .bd-letters > .bd-press:is(:hover, :focus-visible, .on) { color: var(--ink); }
+.breakdown .bd-letters > .bd-press.on { font-weight: 600; }
+.page.small .bd-letters > .bd-press { width: 36px; height: 36px; margin: -9px 0; }
+.page.small :is(.bd-line, .bd-rename, .bd-who) { height: 44px; }
+.page.small :is(.bd-rename, .bd-who) { margin: 0; }

@@ -372,6 +372,10 @@ function bins(times, values, length, shift) {
   }
   return Array.from(sum, (x, k) => (count[k] ? x / count[k] : null));
 }
+// A link that was undone for the sound alone: the pictures of the two go together from end to end, or too little moves in them to say
+// that they do not. A voice made clean, or other sound laid under a clip, is that: the one shows what the other does.
+const partWays = (n) => n?.motion_varies >= MOTION_SAYS && (n.motion < MOTION_ALIKE || n.motion_apart > MOTION_APART);
+export const onlySoundParts = (undone) => undone?.why === 'sound' && !partWays(undone.numbers);
 export function later(a, b, { duration, offset_s: offset = 0, sound_offset_s: heardLater = offset }) {
   const out = { same: true, why: null, numbers: {} };
   const no = (why) => { out.same = false; out.why ??= why; };

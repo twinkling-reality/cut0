@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { SHOTS, shotsTold } from './clip-cuts.mjs';
+import { MARKS, MARK_WORDS, marksTold } from './clip-marks-told.mjs';
+import { FOLLOW } from './clip-tracks.mjs';
 import { Refusal, checkProjectId, isStr, unknownFields, didYouMean } from './refusal.mjs';
 import { checkAddress } from './addresses.mjs';
 import { keyRefusal } from './own-keys.mjs';
@@ -18,8 +21,8 @@ import { underHold, recordUnderHold, mutedBy, heardHeld, placementHeld } from '.
 import { parseSubject, checkHold, checkRanges, mergeHolds, readTime, round6, gridOf, ASSET_ID, checkAnswersNotes } from './records.mjs';
 import { PRIVATE } from './graph.mjs';
 import { coveredBy, filmIn } from './not-searched.mjs';
+import { withAskedOut } from './asks-out.mjs';
 import { buildFcpxml, buildCutListFcpxml } from './fcpxml.mjs';
-import { FRAMING_FIELDS, checkFraming } from './fcpxml-framing.mjs';
 import { MOST_EDITS, MOST_RANGES, unknownEditFields } from './fcp/export.mjs';
 import { NO_BASE_LINE, STALE_LINE } from './fcp/bases.mjs';
 import { seconds, readTv, readRangeUri, rateOf, isProjectRate } from './time.mjs';
@@ -40,19 +43,37 @@ import { BUDGET, fitList, inboxForAgent, firstAssets, projectForAgent } from './
 import { CEILING, asItGoes, firstOf, fitAnswer, restOf, splitMore } from './read-parts.mjs';
 import { BEST, BESIDE, pageOf } from './footage/short.mjs';
 import { NOTHING } from './footage/looked.mjs';
+import { emptiedLine } from './footage/asked.mjs';
+import { piecesGiven } from './footage/sentence.mjs';
 import { plainLabels } from './footage/common.mjs';
 import { problemsAt } from './problems.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
-import { askInRecords } from './says-why.mjs';
+import { askInRecords, needReasons } from './says-why.mjs';
 import { checkShape } from './door-filter.mjs';
 import { createNamedClips, namedLine } from './named-clips.mjs';
-import { listed } from './agent-loop/words.mjs';
+import { listed, safeWords } from './agent-loop/words.mjs';
 import { queryRangeFacts } from './range-facts.mjs';
+import { nextUseOf } from './next-use.mjs';
 import { deriveCameraMotionFacts, deriveShotFramingFacts, deriveVisualQualityFacts, loadRunsIndex } from './footage-analysis.mjs';
 import { BATCH_ID, clampLimit } from './batches/schema.mjs';
 import { batchMetricsOf, taskCountsOf, elapsedSecondsOf } from './batches/digest.mjs';
+import { validateStoryPlanInput, storyPlanAdvisory } from './story-plan.mjs';
+import { layShots } from './door-tools/lay-shots.mjs';
+import { lookAtHappenings } from './door-tools/look.mjs';
+import { unlookedShots } from './happenings.mjs';
+import { resolveCutList } from './door-tools/cut-list.mjs';
+import { SPEECH_WITHHELD } from './speech-switch.mjs';
+import { isRangeFactInput } from './range-facts-store.mjs';
+import { relayBatchVerdicts } from './door-tools/relay-verdicts.mjs';
+import { offered, offeredLine, relayedStory } from './door-tools/stories.mjs';
+import { clipsOfFilm, theirWords } from './their-words.mjs';
 
 const READ_MANY_MAX = 50;
+const assetOfRange = (r) => (typeof r === 'object' && r ? (r.asset ?? null) : typeof r === 'string' ? (/^cut0:\/\/(?:range|asset)\/([^/?#]+)/.exec(r)?.[1] ?? null) : null);
+const unlookedOfBranches = (store, project, branchIds, reader) => {
+  const assets = branchIds.flatMap((id) => (store.getBranch(id)?.ranges ?? []).map(assetOfRange).filter(Boolean));
+  return assets.length ? unlookedShots(store, project, assets, reader) : null;
+};
 const READ_MANY_DEFAULT_BYTES = CEILING;
 const READ_MANY_MAX_BYTES = 1024 * 1024;
 const PROPOSE_MANY_MAX = 50;
@@ -71,7 +92,7 @@ const MANY = { scenes: 'scene changes', version_states: 'version states', prior_
 // looks like a split edit (sound and picture cut apart), which a range gives as audioStart and audioDuration.
 // Why a post does not take a file, the same for every one it does not take: where it would be taken,
 // what the owner does for it, and the way that needs no post.
-export const NO_POST_FILE = 'a post takes a video, still or sound file only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Footage, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
+export const NO_POST_FILE = 'a post takes a video, still or sound file only from a folder the owner added as footage of a film, and not from a folder of frames, proxies or renders inside it: give its absolute path there, or ask the owner to add its folder in cut0 (Settings, Folders, Add footage). The movie of a version needs no post: saved beside its version file in a followed folder, under the same name with -preview at the end, it plays with that version by itself.';
 const EXPORT_FIELDS = ['project', 'name', 'ranges', 'title', 'event', 'labels', 'rate', 'dry_run'];
 const EXPORT_EXTRA_FIELDS = ['version', 'answers_notes'];
 const RANGE_FIELDS = ['asset', 'in', 'out', 'audioStart', 'audioDuration'];
@@ -122,7 +143,7 @@ const doneOf = (list) => (Array.isArray(list) ? list.filter((x) => x?.state === 
 export function createDoorTools({
   store, ingest, dataDir, keyDir, origin, footage, previews, remakeFor, exportStep, bases, listener, deliver = null, chatView = null, frames = null,
   graph, checks, rulings, gate, need, sameLane, env, hourAgo, boundOf, filmsOf,
-  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, loopTiming = {}, log = () => {},
+  exportDir, partOf, withHolds, wholly, baseShown, guard = (x) => x, carries = () => false, markClean = (x) => x, redact = (e) => e, workFolders = null, filmCut = null, loopTiming = {}, log = () => {},
 }) {
   const addFolder = createFolderIngest({ store, ingest, dataDir, keyDir });
 
@@ -185,7 +206,7 @@ export function createDoorTools({
   const speechAllowed = (cls, project) => graph.speechSeen(project, cls);
   const privateAllowed = (cls, project) => graph.seen(project, cls);
   const claimAllowed = (c) => privateAllowed(c.class, c.project);
-  const withheld = (cls) => ({ withheld: cls === 'P' ? 'class P: transcript lines are shared with agents only when the owner turns on share.speech for this project' : cls === 'held' ? 'about media the owner holds' : 'class N' });
+  const withheld = (cls) => ({ withheld: cls === 'P' ? SPEECH_WITHHELD : cls === 'held' ? 'about media the owner holds' : 'class N' });
   const claimWithheld = (c) => (c.class === 'N' ? withheld('N') : c.class === 'P' && !claimAllowed(c) ? PRIVATE : withheld('held'));
   // The owner's hold on an asset now, from the log.
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
@@ -204,6 +225,15 @@ export function createDoorTools({
   const resolveModel = (ctx, explicit = null) => checkModel(explicit) ?? checkModel(ctx.model) ?? store.activity?.laneModel?.(ctx.lane) ?? null;
 
   // ---------- views an agent sees ----------
+
+  // What the clip an agent has in its hands could be used for next (next-use.mjs). Beside the answer: where it cannot
+  // be told, the answer goes out without it.
+  function couldBe(project, asset, span = null) {
+    try {
+      const lines = nextUseOf(store, project, graph.reader()).of(asset, span);
+      return lines.length ? { could_be: lines } : {};
+    } catch (e) { log(`what ${asset} could be used for: ${e.stack ?? e.message}`); return {}; }
+  }
 
   function assetView(a, project) {
     if (!a) return null;
@@ -245,6 +275,12 @@ export function createDoorTools({
     if (o.name === 'motion.ydif') return { frames: v.values.length };
     if (o.name === 'sound.windows') return { windows: v.windows.length };
     if (o.name === 'vision.frames') return { frames: v.frames.length };
+    if (o.name === 'speech.voice') return { stretches: v.stretches.length };
+    if (o.name === 'speech.also') return { lines: v.lines.length };
+    if (o.name === SHOTS) return { frames: v.frames, rate: v.rate, changes: v.changes.length };
+    if (o.name === MARKS) return { found: v.pictures.length + v.text.length + v.logos.length };
+    if (o.name === MARK_WORDS) return { lines: v.lines.length };
+    if (o.name === FOLLOW) return { step: v.step, moves: v.moves.length, people: v.people.length };
     if (o.name === 'music.beats') return { beats: v.beats.length, downbeats: v.downbeats.length, meter: v.meter };
     if (o.name === 'listen.loudness') return { label: v.label, points: v.mix.length, step: v.step, max: Math.max(...v.mix), unit: v.unit };
     return v;
@@ -351,7 +387,7 @@ export function createDoorTools({
       ?? of(store.lastCheckpoint(ctx.lane)?.project) ?? of(lastPost.get(ctx.lane)?.project) ?? films?.[0] ?? onlyFilm();
   };
   // What an agent hears without asking (agent-loop/): its own tools, beside those an agent calls.
-  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, keyDir, carries, log, timing: loopTiming });
+  const loop = createAgentLoop({ store, graph, need, filmOf, origin, follows: workFolders, newestCut: (project) => filmCut?.playing(project) ?? null, keyDir, carries, log, timing: loopTiming });
   // What a chat with no hooks gives the person of what it has just made (agent-loop/hand-over.mjs).
   const handed = (ctx, project, records) => (records.branches?.length || records.decisions?.length || records.version_states?.length ? loop.offer(ctx.lane, project) : {});
   // What the owner typed that this lane has not read, for brief and lane_resume: nothing for a token that
@@ -367,19 +403,28 @@ export function createDoorTools({
     // As much as a chat takes whole, unless it says how many it wants; or what was left out of an answer.
     const more = splitMore(uri);
     const at = more?.uri ?? uri;
-    const fit = (r) => { const said = saidFirst(at, bound, r); return more ? restOf(said, { ...more, limit: more.limit ?? pageOf(at, more.path) }) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
+    const fit = (r) => { const said = askedFirst(bound ?? filmIn(at) ?? filmSaid(r), saidFirst(at, bound, r)); return more ? restOf(said, { ...more, limit: more.limit ?? pageOf(at, more.path) }) : /[?&]limit=/.test(at) ? said : fitAnswer(said, at); };
     let res;
     try { res = readBare(at, bound, more ?? false); } catch (e) { refused(e); }
     return typeof res?.then === 'function' ? res.then(fit, refused) : fit(res);
   }
+  // The film an answer is of, where neither the chat nor the address says it.
+  const filmSaid = (res) => res?.project?.id ?? res?.project ?? res?.branch?.project ?? (typeof res?.asset === 'string' ? store.assetPaths(res.asset)[0]?.project : null) ?? null;
+  // An answer that names a clip in which somebody asks that it stays out says so first (asks-out.mjs).
+  const askedFirst = (project, res) => (typeof project === 'string' ? withAskedOut(store, project, graph.reader(), res) : res);
   function saidFirst(uri, bound, res) {
     const covers = coveredBy(uri);
     if (!covers.length || / not searched/.test(res.line ?? '')) return res;
-    const line = graph.notShared(covers, bound ?? filmIn(uri) ?? res.project ?? res.branch?.project ?? (res.asset ? store.assetPaths(res.asset)[0]?.project : null) ?? null);
+    const line = graph.notShared(covers, bound ?? filmIn(uri) ?? filmSaid(res));
     if (!line) return res;
     const { uri: at, ...rest } = res;
     return { uri: at, not_shared: line, ...rest };
   }
+  // The shots inside a clip that was edited before, or inside a stretch of it: a piece is best cut within one.
+  const shotsIn = (obs, hold, within) => { const shots = shotsTold(obs.find((o) => o.name === SHOTS)?.value, within, hold); return shots ? { shots } : {}; };
+  // And what was put on it before it came here, or on that stretch of it.
+  const marksOn = (obs, within) => { const words = obs.find((o) => o.name === MARK_WORDS); const on = marksTold(obs.find((o) => o.name === MARKS)?.value ?? null, { words: words && observationView(words, { full: true })?.withheld === undefined ? words.value : null, within }); return on ? { on_the_picture: on } : {}; };
+  const decoded = (s) => { try { return decodeURIComponent(s); } catch { throw new Refusal({ field: 'uri', fix: 'This address is cut0://so-far/<project>, or one of /said, /shots, /tried, /decided, /left after it, as start_here gives it.' }); } };
   // rest: with nothing left out, for the rest of a list; { limit } when that many of it were asked for.
   function readBare(uri, bound, rest = false) {
     checkAddress(uri, Object.keys(tools));
@@ -388,6 +433,7 @@ export function createDoorTools({
     const film = bound ?? gate.film(uri);
     let m;
     if (uri === 'cut0://projects') return { uri, projects: store.listProjects().filter((p) => hears(p.id)).map((p) => ({ ...p, uri: `cut0://project/${p.id}` })) };
+    if ((m = /^cut0:\/\/so-far\/([^/?]+)(?:\/([^/?]+))?(?:\?(.*))?$/.exec(uri))) return { uri, ...loop.soFar(decoded(m[1]), m[2] ?? null, new URLSearchParams(m[3] ?? ''), graph.asking()) };
     if (heard() && uri === 'cut0://identities') return { uri, identities: store.listIdentities().filter((x) => heard().some((film) => x.id === placementOf(store.db, film)?.identity)) };
     if ((m = /^cut0:\/\/project\/([^/?]+)(?:\?limit=(.*))?$/.exec(uri))) {
       const p = store.needProject(m[1]) && store.getProject(m[1]);
@@ -411,8 +457,9 @@ export function createDoorTools({
       return {
         uri, project, asset: assetView(a, project), ...(copy ? { copy } : {}),
         observations: obs.filter((o) => !['segment.moment', 'speech.text'].includes(o.name)).map((o) => observationView(o)).filter(Boolean),
-        moments, speech: speech.map((s) => (s.withheld ? { id: s.id, about: s.about, withheld: s.withheld } : { id: s.id, about: s.about, text: s.value.text })),
+        ...shotsIn(obs, hold), ...marksOn(obs), moments, speech: speech.map((s) => (s.withheld ? { id: s.id, about: s.about, withheld: s.withheld } : { id: s.id, about: s.about, text: s.value.text })),
         claims: store.listClaims({ project, asset: a.id }).map(claimView).filter(Boolean),
+        ...couldBe(project, a.id),
       };
     }
     if ((m = readRangeUri(uri))) {
@@ -451,6 +498,7 @@ export function createDoorTools({
         uri: s.subject, asset: a.id, in: s.about.in, out: s.about.out, in_s: round6(lo), out_s: round6(hi),
         loudness: lv.length ? { max: Math.max(...lv), mean: round6(10 * Math.log10(lv.reduce((x, v) => x + 10 ** (v / 10), 0) / lv.length)), unit: 'LUFS momentary' } : null,
         motion: mv.length ? { mean: round6(mv.reduce((x, v) => x + v, 0) / mv.length), max: Math.max(...mv), held_frames: held } : null,
+        ...shotsIn(obs, hold, [lo, hi]), ...marksOn(obs, [lo, hi]),
         camera_motion: camMotion.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
         framing: framing.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
         visual_quality: visQuality.map((x) => ({ from_s: x.from_s, to_s: x.to_s, label: x.label, raw: x.raw, analyzer: x.analyzer })),
@@ -463,6 +511,7 @@ export function createDoorTools({
         analyzers: rangeAnalyzers,
         claims: store.listClaims({ project, asset: a.id, overlap: [lo, hi] }).map(claimView).filter(Boolean),
         owner_words: store.listOwnerWords({ project, asset: a.id, overlap: [lo, hi] }).map(wordsView).filter(Boolean),
+        ...couldBe(project, a.id, [lo, hi]),
       };
     }
     if ((m = /^cut0:\/\/observation\/(o\d+)$/.exec(uri))) {
@@ -588,46 +637,55 @@ export function createDoorTools({
       const types = a.type ? [].concat(a.type) : undefined;
       const known = ['claim', 'observation', 'post', 'owner_words', 'asset', 'fact', 'range_fact', ...GRAPH_TYPES];
       if (types && types.some((t) => !known.includes(t))) throw new Refusal({ field: 'type', fix: `type is one of ${known.join(', ')}.` });
-      const phrasings = graph.phrasingsOf(a);
+      let phrasings = graph.phrasingsOf(a);
+      if (a.pieces !== undefined && !a.project) throw new Refusal({ field: 'project', fix: 'pieces are looked for in the footage of one film: name its project.' });
+      const pieces = a.pieces === undefined ? null : piecesGiven(a.pieces);
       const said = graph.declared(a);
       const standing = a.project ? graph.standing(a.project, said) : undefined;
-      const asked = isStr(a.text) ? a.text.trim() : '';
+      let asked = isStr(a.text) ? a.text.trim() : '';
       const ofFootage = !types || types.some((t) => FOOTAGE_TYPES.has(t));
       // Who looks for laughing is told which lines end in a laugh, which no words find.
       const laughs = a.project && ofFootage ? graph.laughsFor(a.project, [asked, ...phrasings], { asset: a.asset ?? null }) : null;
       const out = (found, past = 0, left = null) => {
         // Where the footage was searched too: how much of it there was to look through, and where to look next.
         const there = a.project && asked && ofFootage ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
-        const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : {};
+        const coming = !there && a.project && types && ofFootage ? graph.comingFor(a.project) : null;
+        const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : coming ? { looked: coming } : {};
         const { items, items_left_out: cut } = fitList({ items: found, ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
         const more = past + (cut?.count ?? 0);
         return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...rulesIn(standing) };
       };
-      if (phrasings.length) {
+      const inFootage = () => {
         // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
         // footage is named, is in items; the other of the two stands beside it under its own name.
         const own = types?.filter((t) => !FOOTAGE_TYPES.has(t));
-        const records = graph.search({ text: a.text, phrasings, project: a.project, scene: said.scene, topics: said.topics, types: own, limit, show: (h) => line(h, true) });
+        const records = graph.search({ text: asked, phrasings: phrasings.length || asked ? phrasings : pieces.filter((p) => typeof p.value === 'string').map((p) => p.value), project: a.project, scene: said.scene, topics: said.topics, types: own, limit, show: (h) => line(h, true) });
         if (!a.project) {
           const footage = { looked: 'No footage was searched: it is searched in one film at a time, so name a project.' };
           return types && !own.length ? { count: 0, ...footage, items: [], records: records.slice(0, BESIDE.records) } : { ...out(records, 0, graph.notShared(['records'])), ...footage };
         }
         const time = (t) => (t === undefined || t === null ? NaN : Number(readTime(t)?.toNumber()));
         const within = a.asset ? [time(a.in), time(a.out)] : [];
-        const shots = graph.shotsFor(a.project, asked ? [asked, ...phrasings] : phrasings, { asset: a.asset ?? null, within: within.length && within.every(Number.isFinite) ? within : null });
+        const question = [a.project, asked ? [asked, ...phrasings] : phrasings, { asset: a.asset ?? null, within: within.length && within.every(Number.isFinite) ? within : null, pieces: a.pieces ?? null }];
+        const first = graph.picturesFirst(...question);
+        if (first) return first.then(inFootage);
+        const shots = graph.shotsFor(...question);
         const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
-        if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, Math.min(shots.close, BESIDE.shots)) };
-        const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
-        const { close, total_clips: all } = shots;
-        const some = `${plural(all - close, close ? 'more clip' : 'clip')} ${all - close === 1 ? 'has' : 'have'} a word or two of yours`;
-        const fit = !all ? NOTHING : !close ? `Nothing fits closely, which does not say that there is none: ${some}, best first.` : `${plural(close, 'clip')} ${close === 1 ? 'fits' : 'fit'}${all > close ? `, ${some}` : ''}, best first.`;
+        if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots) };
+        const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
+        const { total_clips: all, near, near_clips: some } = shots;
+        const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
+        const fit = !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;
+        const [alone, never] = [true, false].map((seen) => (shots.asked?.could_not_use ?? []).filter((x) => !!x.pictures === seen).map((x) => `"${x.said}"`).join(', '));
+        const not = `${never ? ` Without ${never}, which could not be looked for.` : ''}${alone ? ` ${alone}: looked for in the pictures alone, and what looks most like it stands first.` : ''}`;
         const rest = all > items.length ? ` ${items.length} given: ${cut ? 'more would be too long for one answer' : 'limit (up to 100) gives more'}.` : '';
         const how = [...(items.length ? ['One shot with every measure: cut0://range/<asset>/<from_s>-<to_s>.'] : []), ...(records.length > BESIDE.records ? ['More of the records: name their type.'] : [])].join(' ');
         return {
-          count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${rest}`, looked: shots.looked,
-          ...(close ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: Math.max(2, phrasings.length) }).next }), items, ...(how ? { how } : {}), ...beside,
+          count: items.length, ...(all > items.length ? { more: all - items.length } : {}), line: `${fit}${not}${rest}`, looked: shots.looked, ...(shots.asked ? { asked: shots.asked } : {}),
+          ...(all ? {} : { next: graph.lookedFor(a.project, { asset: a.asset ?? null, ways: phrasings.length }).next }), items, ...(how ? { how } : {}), ...beside,
         };
-      }
+      };
+      if (phrasings.length || pieces) return inFootage();
       if (types?.length === 1 && (types[0] === 'fact' || types[0] === 'range_fact')) {
         if (!a.project) throw new Refusal({ field: 'project', fix: 'give project to search or list range facts, e.g. {"project": "demo", "type": "fact"}.' });
         const fromS = a.in !== undefined && a.in !== null ? Number(readTime(a.in)?.toNumber()) : null;
@@ -673,11 +731,14 @@ export function createDoorTools({
       }
       if (isStr(a.text)) {
         const among = types?.some((t) => t !== 'asset') ? types.filter((t) => t !== 'asset') : undefined;
-        return out(graph.shownHits({ text: a.text, project: a.project, types: among, classes: ['D'].filter(graph.allows), privateTypes: a.project ? graph.privateTypes(a.project) : [] }, limit, (h) => {
+        const hits = graph.shownHits({ text: a.text, project: a.project, types: among, classes: ['D'].filter(graph.allows), privateTypes: a.project ? graph.privateTypes(a.project) : [] }, limit, (h) => {
           if (a.asset && h.asset !== a.asset) return null;
           const l = line(h, true);
           return l && (!a.status || l.status === a.status) ? l : null;
-        }), 0, graph.leftOut(a.project, among));
+        });
+        // No record has every word of it: it is a sentence then, and the footage is asked it as one.
+        if (!hits.length && a.project && ofFootage && !types && /\S\s+\S/.test(asked)) { [phrasings, asked] = [[asked], '']; return inFootage(); }
+        return out(hits, 0, graph.leftOut(a.project, among));
       }
       let items = [];
       if (!a.project) throw new Refusal({ field: 'text', fix: 'give text to search for, or a project and a type to list, e.g. {"project": "demo", "type": "asset"}.' });
@@ -897,7 +958,7 @@ export function createDoorTools({
       if (allClaims.length > 500 || totalCount > 500) {
         throw new Refusal({ field: 'items', fix: `propose_many accepts up to 500 total claims/records across up to ${PROPOSE_MANY_MAX} items (got ${totalCount}).` });
       }
-      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
+      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'story_plan', 'story_way', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
       if (used + totalCount > b.claims_per_hour) {
         throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
       }
@@ -909,11 +970,14 @@ export function createDoorTools({
       const { ids, records } = store.atomic(() => {
         const outIds = allClaims.length ? store.propose(who, a.project, allClaims) : [];
         const outRecords = listKeys.length ? graph.writeLists(who, a.project, mergedBody, listKeys) : {};
+        needReasons(store, a.project, mergedLists.branches);
         return { ids: outIds, records: outRecords };
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
       const measured = measuredReply(store, a.project, graph.reader(), records);
+      const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
+      const unlookedMany = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
@@ -928,52 +992,70 @@ export function createDoorTools({
         ...(named.length ? { named } : {}),
         ...rulesIn(standing),
         ...(checked.checks && checked.ranges ? { checks: checked } : {}),
+        ...(planAdv ? { advisories: [planAdv] } : {}),
+        ...(unlookedMany ? { unlooked: { shots: unlookedMany.shots, of: unlookedMany.of, clips: unlookedMany.clips } } : {}),
         ...measured.reply,
-        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
+        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} across ${a.items.length} item${a.items.length === 1 ? '' : 's'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''}${checks.line(checked)}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedMany ? ` ${unlookedMany.agentLine}` : ''}${askInRecords(store, a.project, doneOf(mergedLists.version_states), ctx.lane)}`,
       };
     },
 
     propose(ctx, a = {}) {
       const b = need(ctx, 'propose');
       sameLane(ctx, a);
-      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', 'answers_asks', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
+      const bad = unknownFields(a, ['project', 'model', 'scene', 'topics', 'claims', 'premise', 'story_plan', 'stories', 'answers_asks', ...Object.keys(RECORD_LISTS), 'lane'], { what: 'propose', skip: ['part'] });
       if (bad.length) throw new Refusal(bad);
       const { input, named, already } = clipNames.take(a.project, a, { mayAsk: graph.ofFilm(ctx.lane, a.project) });
       a = input;
-      if (already.size && !['claims', 'premise', 'answers_asks', ...Object.keys(RECORD_LISTS)].some((k) => a[k] !== undefined)) return { ids: [], named, line: namedLine(named) };
+      if (already.size && !['claims', 'premise', 'story_plan', 'stories', 'answers_asks', ...Object.keys(RECORD_LISTS)].some((k) => a[k] !== undefined)) return { ids: [], named, line: namedLine(named) };
       const lists = graph.listsIn(a);
       const said = graph.declared(a);
       const hasPremise = a.premise !== undefined;
+      const hasStoryPlan = a.story_plan !== undefined;
       const hasAsks = a.answers_asks !== undefined;
-      if (a.claims === undefined && !lists.length && !hasPremise && !hasAsks) throw new Refusal({ field: 'claims', fix: `add claims, premise, answers_asks, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
-      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + (hasPremise ? 1 : 0) + (hasAsks ? 1 : 0) + lists.reduce((s, k) => s + a[k].length, 0);
-      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
+      const stories = offered(store, a, { reader: graph.reader(), lane: ctx.lane });
+      if (a.claims === undefined && !lists.length && !hasPremise && !hasStoryPlan && !stories && !hasAsks) throw new Refusal({ field: 'claims', fix: `add claims, premise, story_plan, stories, answers_asks, or one of ${Object.keys(RECORD_LISTS).join(', ')}: each a list of records.` });
+      const n = (Array.isArray(a.claims) ? a.claims.length : 0) + (hasPremise ? 1 : 0) + (hasStoryPlan ? 1 : 0) + (stories?.n ?? 0) + (hasAsks ? 1 : 0) + lists.reduce((s, k) => s + a[k].length, 0);
+      const used = store.countSince(ctx.lane, ['claim', 'project_premise', 'story_plan', 'story_way', 'agent_ask_reply', ...Object.values(RECORD_LISTS)], hourAgo());
       if (used + n > b.claims_per_hour) throw new Refusal({ field: 'budget', fix: `${ctx.lane} proposed ${used} claims and records in the last hour; the budget is ${b.claims_per_hour}.` }, 429);
       if (Array.isArray(a.claims)) checkShape(a.claims, 'claims');
       if (hasPremise) checkShape(a.premise, 'premise');
+      let cleanStoryPlan = null;
+      if (hasStoryPlan) {
+        checkShape(a.story_plan, 'story_plan');
+        cleanStoryPlan = validateStoryPlanInput(a.story_plan, { store, project: a.project });
+      }
       for (const k of lists) checkShape(a[k], k);
       const explicitModel = checkModel(a.model);
       const answerModel = resolveModel(ctx, explicitModel);
       const who = env({ ...ctx, model: explicitModel ?? ctx.model });
-      const { ids, records, premiseRecorded, asksAnswered } = store.atomic(() => {
+      const { ids, records, premiseRecorded, storyPlanRecorded, storiesMade, asksAnswered } = store.atomic(() => {
         const outIds = a.claims !== undefined ? store.propose(who, a.project, a.claims) : [];
         const outRecords = lists.length ? graph.writeLists(who, a.project, a, lists) : {};
+        needReasons(store, a.project, a.branches);
         let prem = null;
         if (hasPremise) {
           const ev = store.setProjectPremise(who, a.project, a.premise);
           prem = ev.id;
         }
+        let sp = null;
+        if (cleanStoryPlan) {
+          const ev = store.setStoryPlan(who, a.project, cleanStoryPlan);
+          sp = ev.id;
+        }
+        const made = stories?.write(who) ?? null;
         let answered = null;
         if (hasAsks) {
-          const linkedRef = outRecords.branches?.[0] ?? outRecords.version_states?.[0] ?? outRecords.decisions?.[0] ?? outIds[0] ?? null;
+          const linkedRef = outRecords.branches?.[0] ?? outRecords.version_states?.[0] ?? outRecords.decisions?.[0] ?? outIds[0] ?? made?.[0]?.story ?? null;
           const ev = store.answerAsks(who, a.project, a.answers_asks, { ref: linkedRef, model: answerModel });
           answered = ev.id;
         }
-        return { ids: outIds, records: outRecords, premiseRecorded: prem, asksAnswered: answered };
+        return { ids: outIds, records: outRecords, premiseRecorded: prem, storyPlanRecorded: sp, storiesMade: made, asksAnswered: answered };
       });
       const standing = graph.standing(a.project, said);
       const checked = checks.run(a.project, checks.rangesOf(ids, records));
       const measured = measuredReply(store, a.project, graph.reader(), records);
+      const planAdv = records.branches?.length ? storyPlanAdvisory(store, a.project, { reader: graph.reader() }) : null;
+      const unlookedOne = records.branches?.length ? unlookedOfBranches(store, a.project, records.branches, graph.reader()) : null;
       const open = hasAsks ? stillOpen(store, a.answers_asks) : null;
       let criticHolds = null;
       if (records.branches?.length && store.settingsOf(a.project)['run.critic'] === true) {
@@ -997,12 +1079,14 @@ export function createDoorTools({
       const counts = [
         ...(ids.length ? [`${ids.length} claim${ids.length === 1 ? '' : 's'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''})`] : []),
         ...(premiseRecorded ? ['film premise'] : []),
+        ...(storyPlanRecorded ? ['story and songs plan'] : []),
+        ...(storiesMade ? offeredLine(storiesMade) : []),
         ...(asksAnswered ? ['ask reply'] : []),
         ...Object.entries(records).filter(([k]) => k !== 'actions_skipped' && k !== 'withdraw').map(([k, v]) => `${v.length} ${v.length === 1 ? ONE[k] : MANY[k] ?? k}`),
       ];
       return {
-        ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
-        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
+        ids, ...(lists.length ? { records } : {}), ...(named.length ? { named } : {}), ...handed(ctx, a.project, records), ...(premiseRecorded ? { premise_event: premiseRecorded } : {}), ...(storyPlanRecorded ? { story_plan_event: storyPlanRecorded } : {}), ...(storiesMade ? { stories: storiesMade } : {}), ...(asksAnswered ? { ask_reply_event: asksAnswered } : {}), ...rulesIn(standing), ...(checked.checks && checked.ranges ? { checks: checked } : {}), ...(criticHolds ? { critic: criticHolds } : {}), ...(records.branches?.length ? { problems: records.branches.map((id) => problemsAt(a.project, id)) } : {}), ...(planAdv ? { advisories: [planAdv] } : {}), ...(unlookedOne ? { unlooked: { shots: unlookedOne.shots, of: unlookedOne.of, clips: unlookedOne.clips } } : {}), ...measured.reply, ...(open ? { asks_open: open.asks } : {}),
+        line: records.withdraw && !counts.length ? tookBack(records).trim() : `${tookBack(records)}Proposed ${counts.join(', ') || 'nothing new'} in ${a.project}.${named.length ? ` ${namedLine(named)}` : ''} The owner's verdicts and rulings come back in board_inbox.${standing?.list.length ? ` Follow the ${standing.list.length} standing precedent${standing.list.length === 1 ? '' : 's'} listed for this scene and its topics.${standing.left ? ` ${standing.left.line}` : ''}` : ''}${checks.line(checked)}${criticHolds ? ` Critic held back ${criticHolds.map((h) => h.branch).join(', ')}.` : ''}${measured.line}${planAdv ? ` Advisory: ${planAdv.message}` : ''}${unlookedOne ? ` ${unlookedOne.agentLine}` : ''}${records.branches?.length ? ` What is wrong with ${records.branches.length === 1 ? 'it' : 'each'}, in one list: read ${problemsAt(a.project, records.branches.length === 1 ? records.branches[0] : '<version>')}.` : ''}${askInRecords(store, a.project, doneOf(a.version_states), ctx.lane)}${open?.line ?? ''}`,
       };
     },
 
@@ -1084,7 +1168,8 @@ export function createDoorTools({
       if (proxies.length) postNotes.push(`making ${proxies.length === 1 ? 'a proxy' : `${proxies.length} proxies`} (${[...new Set(proxies.flatMap((f) => f.reasons))].join(', ')})`);
       if (p.supersedes) postNotes.push(`folds ${p.supersedes} under it`);
       const left = input.answers_asks === undefined ? null : stillOpen(store, input.answers_asks);
-      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}` };
+      const before = p.kind === 'decision' ? loop.saidBefore(p.project, p.detail?.question ?? p.title) : [];
+      return { id: post.id, url: `${origin}/#/p/${post.id}`, ...(p.kind === 'decision' ? loop.offer(ctx.lane, p.project) : {}), ...rulesIn(pushed), ...(left ? { asks_open: left.asks } : {}), ...(before.length ? { said_before: before } : {}), line: `Posted ${p.kind} ${post.id} "${p.title}" in ${ctx.lane}${postNotes.length ? `; ${postNotes.join('; ')}` : ''}.${pushed?.left ? ` ${pushed.left.line}` : ''}${left?.line ?? ''}${before.length ? ` To a question like it they have answered before: ${before[0]}. Where that settles this one, go by it, and do not wait for them.` : ''}` };
     },
 
     board_inbox(ctx, a = {}) {
@@ -1176,6 +1261,7 @@ export function createDoorTools({
       need(ctx, 'read');
       sameLane(ctx, a);
       if (a.model !== undefined && !(typeof a.model === 'string' && a.model.length <= 120)) throw new Refusal({ field: 'model', fix: 'model is the name of the model you run on, up to 120 characters.' });
+      if (a.project !== undefined) store.needProject(checkProjectId(a.project, 'project'));
       const lane = ctx.lane;
       const films = filmsOf(ctx);
       const row = store.lane(lane);
@@ -1188,12 +1274,12 @@ export function createDoorTools({
       const claims = store.listClaims({ author: lane }).filter((c) => hears(c.project));
       const w = store.workOfLane(lane);
       const on = scopeOf(store, lane);
-      const project = on?.project ?? w?.project ?? null;
+      const project = on?.project ?? w?.project ?? a.project ?? null;
       const work = { role: w?.name ?? null, title: w?.title ?? null, team_goal: w?.team?.title ?? null, project, scene: on?.scene ?? null, thread: on?.thread ?? null };
       const last = store.lastCheckpoint(lane);
       const checkpoint = last && !hears(last.project) ? null : last;
-      const film = filmOf(ctx);
-      const part = on?.scene ?? (() => { const aw = store.activeWorkOf?.(lane); return aw?.project === film ? aw?.scene ?? null : null; })();
+      const film = a.project ?? filmOf(ctx);
+      const part = (on?.project === film ? on.scene : null) ?? (() => { const aw = store.activeWorkOf?.(lane); return aw?.project === film ? aw?.scene ?? null : null; })();
       const keeps = film && store.getProject(film) ? { project: film, scene: part, ...keepsOf(store).countsFor(film, part) } : null;
       const heard = film && store.getProject(film) ? heardOf(ctx, film) : null;
       const asks = film && store.getProject(film) ? graph.openAsks(film, { lane, scene: part }) : [];
@@ -1318,175 +1404,7 @@ export function createDoorTools({
       }
       const getAsset = (id) => (store.inProject(a.project, id) ? store.getAsset(id) : null);
 
-      const resolveCutList = (cl) => {
-        if (!cl || typeof cl !== 'object' || Array.isArray(cl)) {
-          throw new Refusal({ field: 'cut_list', fix: 'cut_list is an object { spine: [...], connected?: [...], markers?: [...] }.' });
-        }
-        const badTop = unknownFields(cl, ['spine', 'connected', 'markers'], { what: 'cut_list' });
-        if (badTop.length) throw new Refusal(badTop);
-        if (!Array.isArray(cl.spine) || !cl.spine.length || cl.spine.length > MOST_RANGES) {
-          throw new Refusal({ field: 'cut_list.spine', fix: `cut_list.spine is a non-empty list of up to ${MOST_RANGES} spine items (clip, gap, or transition).` });
-        }
-        if (cl.connected !== undefined && (!Array.isArray(cl.connected) || cl.connected.length > MOST_RANGES)) {
-          throw new Refusal({ field: 'cut_list.connected', fix: `cut_list.connected is a list of up to ${MOST_RANGES} connected clips.` });
-        }
-        if (cl.markers !== undefined && (!Array.isArray(cl.markers) || cl.markers.length > 500)) {
-          throw new Refusal({ field: 'cut_list.markers', fix: 'cut_list.markers is a list of up to 500 markers.' });
-        }
-        const checkMarkers = (list, field) => {
-          if (list === undefined) return [];
-          if (!Array.isArray(list) || list.length > 100) throw new Refusal({ field, fix: `${field} is a list of up to 100 markers.` });
-          return list.map((m, idx) => {
-            const f = `${field}[${idx}]`;
-            if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Refusal({ field: f, fix: 'marker is { at_s, value, duration_s?, kind? }.' });
-            const bad = unknownFields(m, ['at_s', 'duration_s', 'value', 'kind'], { what: 'marker' });
-            if (bad.length) throw new Refusal(bad);
-            if (typeof m.at_s !== 'number' || !Number.isFinite(m.at_s) || m.at_s < 0) throw new Refusal({ field: `${f}.at_s`, fix: 'at_s is a non-negative number of seconds.' });
-            if (m.duration_s !== undefined && (typeof m.duration_s !== 'number' || !Number.isFinite(m.duration_s) || m.duration_s <= 0)) {
-              throw new Refusal({ field: `${f}.duration_s`, fix: 'duration_s is a positive number of seconds.' });
-            }
-            if (!isStr(m.value) || !m.value.trim() || m.value.length > 200) throw new Refusal({ field: `${f}.value`, fix: 'value is marker text up to 200 characters.' });
-            const kind = m.kind ?? 'standard';
-            if (!['standard', 'chapter', 'todo', 'todo-done'].includes(kind)) throw new Refusal({ field: `${f}.kind`, fix: 'kind is standard, chapter, todo, or todo-done.' });
-            return { at_s: m.at_s, duration_s: m.duration_s, value: m.value.trim(), kind };
-          });
-        };
-        const checkAudioOpts = (item, f) => {
-          const out = {};
-          if (item.volume_db !== undefined) {
-            if (typeof item.volume_db !== 'number' || !Number.isFinite(item.volume_db) || item.volume_db < -96 || item.volume_db > 24) {
-              throw new Refusal({ field: `${f}.volume_db`, fix: 'volume_db is a number from -96 to 24 dB.' });
-            }
-            out.volume_db = item.volume_db;
-          }
-          for (const k of ['fade_in_s', 'fade_out_s']) {
-            if (item[k] !== undefined) {
-              if (typeof item[k] !== 'number' || !Number.isFinite(item[k]) || item[k] < 0 || item[k] > 60) {
-                throw new Refusal({ field: `${f}.${k}`, fix: `${k} is a number from 0 to 60 seconds.` });
-              }
-              out[k] = item[k];
-            }
-          }
-          for (const k of ['fade_in_type', 'fade_out_type']) {
-            if (item[k] !== undefined) {
-              if (!['linear', 'easeIn', 'easeOut', 'easeInOut'].includes(item[k])) {
-                throw new Refusal({ field: `${f}.${k}`, fix: `${k} is linear, easeIn, easeOut, or easeInOut.` });
-              }
-              out[k] = item[k];
-            }
-          }
-          if (item.volume_keyframes !== undefined) {
-            if (!Array.isArray(item.volume_keyframes) || item.volume_keyframes.length > 200) {
-              throw new Refusal({ field: `${f}.volume_keyframes`, fix: 'volume_keyframes is a list of up to 200 { at_s, db, interp? } points.' });
-            }
-            out.volume_keyframes = item.volume_keyframes.map((k, idx) => {
-              const kf = `${f}.volume_keyframes[${idx}]`;
-              if (!k || typeof k !== 'object' || Array.isArray(k)) throw new Refusal({ field: kf, fix: 'each volume keyframe is { at_s, db, interp? }.' });
-              const bad = unknownFields(k, ['at_s', 'db', 'interp'], { what: 'volume keyframe' });
-              if (bad.length) throw new Refusal(bad);
-              if (typeof k.at_s !== 'number' || !Number.isFinite(k.at_s) || k.at_s < 0) {
-                throw new Refusal({ field: `${kf}.at_s`, fix: 'at_s is a non-negative number of seconds relative to the clip start.' });
-              }
-              if (typeof k.db !== 'number' || !Number.isFinite(k.db) || k.db < -96 || k.db > 24) {
-                throw new Refusal({ field: `${kf}.db`, fix: 'db is a number from -96 to 24 dB.' });
-              }
-              if (k.interp !== undefined && !['linear', 'ease', 'easeIn', 'easeOut'].includes(k.interp)) {
-                throw new Refusal({ field: `${kf}.interp`, fix: 'interp is linear, ease, easeIn, or easeOut.' });
-              }
-              return { at_s: round6(k.at_s), db: Math.round(k.db * 100) / 100, ...(k.interp ? { interp: k.interp } : {}) };
-            }).sort((a, b) => a.at_s - b.at_s);
-          }
-          if (item.role !== undefined) {
-            if (!isStr(item.role) || item.role.length > 40) throw new Refusal({ field: `${f}.role`, fix: 'role is a short role name like video, music, dialogue, or effects.' });
-            out.role = item.role.trim();
-          }
-          return out;
-        };
-        const resolveMediaItem = (item, f) => {
-          if (typeof item.asset !== 'string' || !ASSET_ID.test(item.asset)) {
-            throw new Refusal({ field: `${f}.asset`, fix: 'asset is an asset id like a0123456789abcdef.' });
-          }
-          const asset = getAsset(item.asset);
-          const src = asset && store.assetPaths(asset.id, a.project)[0]?.path;
-          if (!asset || !src) throw new Refusal({ field: `${f}.asset`, fix: `asset ${item.asset} is not in project ${a.project}.` }, 404);
-          const held = store.holdOf(asset.id, src);
-          if (held === true) throw new Refusal({ field: f, fix: `${asset.id} is held by the owner; it is not exported.` }, 403);
-          const common = {
-            asset,
-            src,
-            held,
-            name: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : undefined,
-            note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : undefined,
-            markers: checkMarkers(item.markers, `${f}.markers`),
-            ...checkAudioOpts(item, f),
-            ...checkFraming({ ...item, asset }, f),
-          };
-          if (asset.type === 'image') {
-            const dur = item.duration ?? (item.out !== undefined && item.in !== undefined ? Number(item.out) - Number(item.in) : null);
-            if (typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0 || dur > 3600) {
-              throw new Refusal({ field: `${f}.duration`, fix: 'a still image item requires a positive duration in seconds.' });
-            }
-            return { ...common, duration: dur };
-          }
-          const ri = item.in !== undefined ? readTime(item.in) : readTime(0);
-          const ro = item.out !== undefined ? readTime(item.out) : (item.duration !== undefined ? readTime(Number(ri?.toNumber() ?? 0) + Number(item.duration)) : readTime(asset.duration));
-          if (!ri || !ro || ro.cmp(ri) <= 0) {
-            throw new Refusal({ field: f, fix: 'in and out are seconds on the asset with out > in.' });
-          }
-          const split = {};
-          for (const k of ['audioStart', 'audioDuration']) {
-            if (item[k] === undefined) continue;
-            split[k] = readTime(item[k]);
-            if (split[k] === null) throw new Refusal({ field: `${f}.${k}`, fix: `${k} is seconds on the asset.` });
-          }
-          return { ...common, in: ri.toString(), out: ro.toString(), ...split };
-        };
-
-        const spine = cl.spine.map((item, i) => {
-          const f = `cut_list.spine[${i}]`;
-          if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each spine item is an object.' });
-          const bad = unknownFields(item, ['kind', 'asset', 'in', 'out', 'duration', 'label', 'note', 'name', 'role', 'audioStart', 'audioDuration', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers', ...FRAMING_FIELDS], { what: 'spine item' });
-          if (bad.length) throw new Refusal(bad);
-          const kind = item.kind ?? (item.asset ? 'clip' : 'gap');
-          if (!['clip', 'gap', 'transition'].includes(kind)) throw new Refusal({ field: `${f}.kind`, fix: 'kind is clip, gap, or transition.' });
-          const framed = kind !== 'clip' && FRAMING_FIELDS.find((k) => item[k] !== undefined);
-          if (framed) throw new Refusal({ field: `${f}.${framed}`, fix: `a ${kind} has no picture to frame: leave the field out.` });
-          if (kind === 'transition') {
-            const dur = item.duration ?? 0.5;
-            if (typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0 || dur > 10) {
-              throw new Refusal({ field: `${f}.duration`, fix: 'transition duration is a positive number up to 10 seconds.' });
-            }
-            return { kind: 'transition', name: item.name ?? item.label ?? 'Cross Dissolve', duration: dur };
-          }
-          if (kind === 'gap') {
-            if (typeof item.duration !== 'number' || !Number.isFinite(item.duration) || item.duration <= 0 || item.duration > 3600) {
-              throw new Refusal({ field: `${f}.duration`, fix: 'gap duration is a positive number of seconds.' });
-            }
-            return { kind: 'gap', duration: item.duration, label: item.label ?? 'Gap', note: item.note, markers: checkMarkers(item.markers, `${f}.markers`) };
-          }
-          return { kind: 'clip', ...resolveMediaItem(item, f) };
-        });
-
-        const connected = (cl.connected ?? []).map((item, i) => {
-          const f = `cut_list.connected[${i}]`;
-          if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Refusal({ field: f, fix: 'each connected item is an object.' });
-          const bad = unknownFields(item, ['lane', 'at_s', 'asset', 'in', 'out', 'duration', 'label', 'note', 'role', 'volume_db', 'volume_keyframes', 'fade_in_s', 'fade_out_s', 'fade_in_type', 'fade_out_type', 'markers', ...FRAMING_FIELDS], { what: 'connected item' });
-          if (bad.length) throw new Refusal(bad);
-          if (!Number.isInteger(item.lane) || item.lane === 0 || item.lane < -16 || item.lane > 16) {
-            throw new Refusal({ field: `${f}.lane`, fix: 'lane is a non-zero whole number (-16 to -1 for audio/music, 1 to 16 for B-roll/photos).' });
-          }
-          const atS = item.at_s ?? 0;
-          if (typeof atS !== 'number' || !Number.isFinite(atS) || atS < 0) {
-            throw new Refusal({ field: `${f}.at_s`, fix: 'at_s is a non-negative timeline time in seconds.' });
-          }
-          return { lane: item.lane, at_s: atS, ...resolveMediaItem(item, f) };
-        });
-
-        const markers = checkMarkers(cl.markers, 'cut_list.markers');
-        return { spine, connected, markers };
-      };
-
-      const resolvedCutList = withCutList ? resolveCutList(a.cut_list) : null;
+      const resolvedCutList = withCutList ? resolveCutList(a.cut_list, { project: a.project, store, getAsset }) : null;
       const clips = withCutList ? [] : (a.ranges ?? []).map((r, i) => {
         const field = `ranges[${i}]`;
         let about = null;
@@ -1663,6 +1581,7 @@ export function createDoorTools({
       await fsp.rename(part, file);
       await turn();
       const checked = checks.run(a.project, ranges, { whole: true, ...over });
+      const unlookedExp = unlookedShots(store, a.project, ranges.map((r) => r.asset), graph.reader());
       const link = `${origin}/#/x/${ev.ref}`;
       const opens = isOf ? `It is the file of ${isOf.id} ("${short(isOf.label)}"), and the owner finds it there (${link}).`
         : `The owner opens it from the board (${link}).${Number.isInteger(ctx.budget?.exports) ? '' : ' It is the file of no version: give version ("b12") and it stands with that one.'}`;
@@ -1671,7 +1590,8 @@ export function createDoorTools({
         return {
           id: ev.ref, name: a.name, format, ...(isOf ? { version: isOf.id } : {}), base: base.id, base_version: base.base_version, ...(parentBranch ? { parent: parentBranch } : {}), edits: made.edits, made: m.made, notes: m.notes, carried: m.carried ?? [], stale: base.stale, sha256: sha,
           ...(checked.checks ? { checks: checked } : {}),
-          line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}`,
+          ...(unlookedExp ? { unlooked: { shots: unlookedExp.shots, of: unlookedExp.of, clips: unlookedExp.clips } } : {}),
+          line: `Exported "${a.name}" as ${ev.ref}: the owner's timeline (base ${base.id}) with ${plural(m.edits, 'edit')}${m.notes.length ? `; ${m.notes.join(' ')}` : ''}. ${base.stale ? `Base ${base.id}: ${STALE_LINE}. ` : ''}${opens}${checks.line(checked)}${checked.unchecked?.length ? ` Checks ${checked.unchecked[0].words}.` : ''}${unlookedExp ? ` ${unlookedExp.agentLine}` : ''}`,
         };
       }
       return {
@@ -1679,9 +1599,13 @@ export function createDoorTools({
         ...(withCutList ? { connected: info.connected?.length ?? 0, transitions: info.transitions ?? 0, markers: info.markers ?? 0 } : {}),
         warnings: info.warnings, ...framedAs, sha256: sha,
         ...(checked.checks ? { checks: checked } : {}),
-        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${lost}${checks.line(checked)}`,
+        ...(unlookedExp ? { unlooked: { shots: unlookedExp.shots, of: unlookedExp.of, clips: unlookedExp.clips } } : {}),
+        line: `Exported "${a.name}" as ${ev.ref}: ${info.clips.length} clips${withCutList && info.connected?.length ? `, ${info.connected.length} connected` : ''}, ${round6(info.duration_s)} s at ${info.rate_name} fps. ${NO_BASE_LINE} ${opens}${lost}${checks.line(checked)}${unlookedExp ? ` ${unlookedExp.agentLine}` : ''}`,
       };
     },
+
+    look_at_happenings(ctx, a = {}) { need(ctx, 'propose'); return lookAtHappenings(a, { store, env: env(ctx), reader: graph.reader() }); },
+    lay_shots(ctx, a = {}) { need(ctx, 'read'); return layShots(a, { store, reader: graph.reader() }); },
 
     async frame_lookup(ctx, a = {}) {
       need(ctx, 'read');
@@ -1711,7 +1635,7 @@ export function createDoorTools({
       if (!frames) throw new Refusal({ field: 'tool', fix: 'frames are not set up on this daemon.' }, 404);
       // What the owner shares of a film goes to its own agents, pictures as well as words.
       if (typeof a.project === 'string' && !graph.ofFilm(ctx.lane, a.project)) throw new Refusal({ field: 'project', fix: 'still pictures of a film go to the agents of that film alone, and your work is in another.' }, 403);
-      return frames.look(ctx, a, graph.reader());
+      return frames.look(ctx, a, graph.reader()).then((r) => ({ ...r, ...couldBe(r.project, r.asset, a.in === undefined && a.out === undefined ? null : [r.in_s, r.out_s]) }));
     },
 
     async listen(ctx, a = {}) {
@@ -1732,17 +1656,25 @@ export function createDoorTools({
     },
 
     relay(ctx, a = {}) {
-      need(ctx, 'relay');
+      // A chat the person connected themself is one they talk in: what they say of the film there is kept. The rest is the lead's.
+      if (!((a.verdicts !== undefined || a.story !== undefined) && ctx.by_person && ctx.scopes.includes('propose'))) need(ctx, 'relay');
       const bad = unknownFields(a, [
         'post', 'text', 'chat_time', 'option', 'yes', 'project', 'about', 'context', 'class', 'model',
-        'precedent', 'practice', 'identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference',
+        'version', 'verdicts',
+        'precedent', 'practice', 'identity', 'outlet', 'placement', 'override', 'arc', 'series', 'reference', 'story',
       ], { what: 'relay', skip: ['author', 'words'] });
       if (bad.length) throw new Refusal(bad);
       const relayModel = resolveModel(ctx, a.model);
       const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane, ...(relayModel ? { relayed_model: relayModel } : {}) };
+      if (a.verdicts !== undefined) {
+        return relayBatchVerdicts({ store, voice, project: a.project, verdicts: a.verdicts, defaultVersion: a.version ?? null, checkShape, hears: { reader: graph.reader(), typed: graph.allows('P'), rulings: graph.rulingsFor(a.project, null).list, ...safeWords(carries), log } });
+      }
+      if (a.story !== undefined) { checkShape(a.story, 'story'); if (typeof a.text === 'string') a = { ...a, text: theirWords(a.text, 'text', clipsOfFilm(store, a.project)) }; return relayedStory(store, voice, a, { reader: graph.reader(), cutStory: (...x) => filmCut?.story?.(...x) ?? null }); }
       if (a.precedent !== undefined || a.practice !== undefined) {
         const what = a.precedent !== undefined ? 'precedent' : 'practice';
-        checkShape(a[what], what);
+        // What they said is taken as they said it, with a file they name in it (their-words.mjs).
+        if (what === 'precedent' && typeof a.precedent?.text === 'string') a = { ...a, precedent: { ...a.precedent, text: theirWords(a.precedent.text, 'precedent.text', clipsOfFilm(store, a.project)) } };
+        checkShape(what === 'precedent' ? { ...a.precedent, text: undefined } : a[what], what);
         if (what === 'precedent') {
           const r = store.addPrecedent(voice, a.project, a.precedent);
           return { id: r.id, duplicate: r.duplicate, line: `${r.duplicate ? 'Already recorded' : 'Recorded'} the owner's words as precedent ${r.id} (author relayed).` };
@@ -1752,7 +1684,8 @@ export function createDoorTools({
       }
       const lv = graph.relayKey(a);
       if (lv) { checkShape(a[lv], lv); return graph.relayLevel(voice, lv, a[lv]); }
-      checkShape({ text: a.text, context: a.context }, 'relay');
+      if (typeof a.text === 'string') a = { ...a, text: theirWords(a.text, 'text', clipsOfFilm(store, a.post === undefined ? a.project : store.getPost(a.post)?.project)) };
+      checkShape({ context: a.context }, 'relay');
       if (a.post !== undefined) {
         const ev = store.relay(ctx.lane, a, { model: relayModel });
         return { id: ev.id, line: `Relayed the owner's chat words on ${a.post} (event ${ev.id}, author relayed).` };
@@ -1785,6 +1718,9 @@ export function createDoorTools({
       };
     },
   };
+
+  const { find } = tools;
+  tools.find = (ctx, a = {}) => { const r = find(ctx, a); const say = (x) => askedFirst(a.project, x); return typeof r?.then === 'function' ? r.then(say) : say(r); };
 
   return { tools: { ...tools, ...loop.tools }, readUri, loop };
 }

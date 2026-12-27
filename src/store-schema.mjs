@@ -24,20 +24,23 @@ import { FINE_VIEWS, FINE_TABLES } from './finding-fine.mjs';
 import { DID_VIEWS, DID_TABLES } from './learned-did.mjs';
 import { KEPT_VIEWS, KEPT_TABLES } from './learned-kept.mjs';
 import { VERSION_RESULT_KINDS, VERSION_RESULT_VIEWS, VERSION_RESULT_TABLES } from './version-results-store.mjs';
+import { STORY_PLAN_KINDS, STORY_PLAN_VIEWS, STORY_PLAN_TABLES } from './story-plan-store.mjs';
+import { STORY_WAY_KINDS, STORY_WAY_VIEWS, STORY_WAY_TABLES } from './stories-store.mjs';
+import { HAPPENING_KINDS, HAPPENING_VIEWS, HAPPENING_TABLES } from './happenings/store.mjs';
 import { OUT_VIEWS, OUT_TABLES, show } from './clips-out.mjs';
 
 // Owner events the session alone writes once a passkey is enrolled: they change nothing agents act
 // on (a look at reasons before a pick, reasons.mjs).
 export const SESSION_KINDS = ['reveal'];
-export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner, ...CLIP_LABEL_KINDS.owner];
-export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', 'project_premise', ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent, ...RANGE_FACT_KINDS.agent, ...ASK_KINDS.agent];
+export const OWNER_KINDS = ['answer', 'comment', 'verdict', 'owner_words', 'setting', 'hold', 'passkey', 'check', 'asset_tag', 'project_title', 'project_premise', ...STORY_PLAN_KINDS.owner, ...STORY_WAY_KINDS.owner, ...GRAPH_KINDS.owner, 'connector', ...LEVEL_KINDS.owner, 'run_decision', 'allow', ...ROLE_KINDS.owner, ...SCENE_KINDS.owner, 'listen_decision', 'connect', 'disconnect', ...BATCH_KINDS.owner, ...RANGE_FACT_KINDS.owner, ...NOTE_KINDS.owner, ...ASK_KINDS.owner, ...PERSON_NAME_KINDS.owner, ...CLIP_LABEL_KINDS.owner, ...HAPPENING_KINDS.owner];
+export const AGENT_KINDS = ['project', 'folder', 'claim', 'post', 'checkpoint', 'export', 'hold', 'token', 'revoke', 'answer', 'owner_words', 'project_premise', ...STORY_PLAN_KINDS.agent, ...STORY_WAY_KINDS.agent, ...GRAPH_KINDS.agent, ...LEVEL_KINDS.agent, ...SCENE_KINDS.agent, ...RANGE_FACT_KINDS.agent, ...ASK_KINDS.agent, ...HAPPENING_KINDS.agent];
 export const EXTRACTOR_KINDS = ['run', 'observation', 'asset', 'asset-path', 'asset-media', 'asset-hash', 'claim'];
 // Extractors that also log the steps they observe between two versions of an edit.
 export const STEP_EXTRACTORS = ['cut0.fcp-library'];
 // log_format: the log holds from here on what older versions would read wrongly (log-format.mjs).
 // chain: a new chain begun after the key of the old one was lost (new-chain.mjs).
-export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon];
-export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed];
+export const DAEMON_KINDS = ['chain', 'log_format', 'project', 'folder', 'token', 'revoke', 'post-media', 'hold', 'export', 'export_download', ...GRAPH_KINDS.daemon, ...ROLE_KINDS.daemon, ...SCENE_KINDS.daemon, ...BATCH_KINDS.daemon, ...RANGE_FACT_KINDS.daemon, ...VERSION_RESULT_KINDS.daemon, ...ASK_KINDS.daemon, ...HAPPENING_KINDS.daemon];
+export const RELAYED_KINDS = ['answer', 'owner_words', ...GRAPH_KINDS.relayed, ...LEVEL_KINDS.relayed, ...STORY_WAY_KINDS.relayed];
 export const ZERO = '0'.repeat(64);
 export const COLS = ['id', 'time', 'schema', 'kind', 'project', 'actor', 'actor_type', 'actor_tool', 'actor_version', 'run', 'ref',
   'about_asset', 'about_in', 'about_out', 'derived_from', 'class', 'payload'];
@@ -148,7 +151,9 @@ CREATE INDEX IF NOT EXISTS events_owner ON events (id) WHERE actor_type = 'owner
 CREATE INDEX IF NOT EXISTS events_proj_id ON events (project, id, class) WHERE class <> 'N';
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, lane TEXT NOT NULL, scopes TEXT NOT NULL, budget TEXT NOT NULL, event INTEGER NOT NULL,
   time TEXT NOT NULL, actor TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, note TEXT);
+-- The words of the records: those every reader may read, and the others apart, whose number and words would else move the order of the open ones (word-fit.mjs).
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
+CREATE VIRTUAL TABLE IF NOT EXISTS search_private USING fts5(text, ref UNINDEXED, type UNINDEXED, project UNINDEXED, class UNINDEXED, asset UNINDEXED);
 ${MOMENT_SEARCH}
 ${CHECK_VIEWS}
 ${PRIVATE_VIEWS}
@@ -166,6 +171,9 @@ ${CLIP_LABEL_VIEWS}
 ${FINE_VIEWS}
 ${DID_VIEWS}
 ${KEPT_VIEWS}
+${STORY_PLAN_VIEWS}
+${STORY_WAY_VIEWS}
+${HAPPENING_VIEWS}
 ${OUT_VIEWS}`;
 
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
@@ -184,11 +192,15 @@ CREATE INDEX IF NOT EXISTS precedents_proj_status_kind ON precedents (project, s
 CREATE INDEX IF NOT EXISTS precedents_proj_event ON precedents (project, event);
 CREATE INDEX IF NOT EXISTS precedents_decision ON precedents (project, decision, event) WHERE decision IS NOT NULL;
 CREATE INDEX IF NOT EXISTS precedents_branches ON precedents (project, status, event) WHERE json_extract(data, '$.branches') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS precedents_relayed_pending ON precedents (project, status) WHERE author = 'relayed' AND superseded_by IS NULL;
+CREATE INDEX IF NOT EXISTS checks_standing_event ON checks (event DESC) WHERE status = 'standing';
+CREATE INDEX IF NOT EXISTS range_facts_intent_live ON range_facts (project, event DESC) WHERE superseded_by IS NULL AND checked != 'rejected' AND lower(kind) IN ('intent', 'edit_intent', 'callback', 'intended');
 CREATE INDEX IF NOT EXISTS precedent_levels_above ON precedent_levels (level, event) WHERE level <> 'work';
 CREATE INDEX IF NOT EXISTS claims_proj_live_event ON claims (project, event) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS claims_proj_pred_live ON claims (project, predicate, event) WHERE superseded_by IS NULL AND status <> 'rejected';
 CREATE INDEX IF NOT EXISTS checkpoints_lane_event ON checkpoints (lane, event);
 CREATE INDEX IF NOT EXISTS events_chain ON events (id) WHERE kind = 'chain';
+CREATE INDEX IF NOT EXISTS events_kind ON events (kind);
 CREATE INDEX IF NOT EXISTS events_format ON events (id) WHERE kind = 'log_format';
 `;
 const EACH_INDEX = VIEW_INDEXES.split(';\n').filter((x) => x.trim());
@@ -276,8 +288,14 @@ export const JOB_PLAN = {
   loudness: ['cpu', 2], sound: ['cpu', 2], speech: ['cpu', 2], music: ['cpu', 2],
   motion: ['decode', 2], vision: ['decode', 2], faces: ['decode', 2], prints: ['decode', 2],
   'faces-reid': ['gpu', 2], 'visual-embed': ['gpu', 3],
-  vlm: ['gpu', 2], 'vlm-batch': ['gpu', 2],
+  vlm: ['gpu', 2], 'vlm-batch': ['gpu', 2], 'look-here': ['gpu', 3],
   segment: ['cpu', 3], hash: ['cpu', 3],
+  // The shots inside a clip: behind all that is needed to find and play it.
+  shots: ['decode', 3],
+  // What moves in it, ten times a second, and who comes and goes.
+  follow: ['decode', 3],
+  // And what was put on it, words, a logo or bars: the last of all.
+  marks: ['decode', 4],
   'fcp-read': ['light', 2], meta: ['light', 2],
 };
 export const RESOURCES = ['encode', 'decode', 'cpu', 'gpu', 'cloud', 'light'];
@@ -295,25 +313,28 @@ export function defaultResourceSlots({ cpus = os.availableParallelism(), memGb =
     light: 4,
   });
 }
-export const DEFAULT_RESOURCE_SLOTS = defaultResourceSlots();
 // Tiers before this one are the media the board plays: no analysis starts while one is queued or running.
 export const FIRST_ANALYSIS_TIER = 2;
+// What stepped back with a part of it done, so that each new clip has its turn before any is finished.
+export const BEGUN_TIER = 4;
 // Work for clips that came in before cut0 did it: one at a time, and only while nothing else is queued or
 // running and no preview the owner asked for waits.
 export const LATER_TIER = 9;
 // Among those who is in a clip goes first, since nobody in it counts until it is read. Then the quick ones,
 // whatever they are and whenever they were queued: how long one takes, as SQL for a row of jobs, in steps of about
-// half a minute. 0 is a look of a second or so, whatever the clip.
+// half a minute. 0 is a look of a second or so, whatever the clip, and the shots of a clip that plays in a cut and
+// what was put on it. What was put on the others comes last, and behind it what the model here describes: that takes hours.
 const QUICK_KINDS = ['twin', 'meta', 'hash'];
-export const LATER_LENGTH_SQL = `CASE WHEN jobs.kind = 'faces-reid' THEN -1 WHEN jobs.kind IN (${QUICK_KINDS.map((k) => `'${k}'`).join(', ')}) THEN 0
-  ELSE coalesce((SELECT CASE a.type WHEN 'image' THEN 0 ELSE CAST(coalesce(json_extract(a.data, '$.duration'), 0) / 20 AS INTEGER) END FROM assets a WHERE a.id = jobs.ref), 0) END`;
+export const LATER_LENGTH_SQL = `CASE WHEN jobs.kind = 'faces-reid' THEN -1 WHEN jobs.kind = 'look-here' THEN 20000 WHEN jobs.kind IN (${QUICK_KINDS.map((k) => `'${k}'`).join(', ')}) OR (jobs.kind IN ('shots', 'marks') AND json_extract(jobs.data, '$.used')) THEN 0
+  ELSE coalesce((SELECT CASE a.type WHEN 'image' THEN 0 ELSE CAST(coalesce(json_extract(a.data, '$.duration'), 0) / 20 AS INTEGER) END FROM assets a WHERE a.id = jobs.ref), 0) + CASE jobs.kind WHEN 'marks' THEN 10000 ELSE 0 END END`;
 export const planOf = (kind, data = null) => {
   if ((kind === 'vlm' || kind === 'vlm-batch') && data?.backend === 'cloud') return ['cloud', 2];
-  return JOB_PLAN[kind] ?? ['cpu', 2];
+  const [resource, tier] = JOB_PLAN[kind] ?? ['cpu', 2];
+  return [resource, data?.begun ? Math.max(tier, BEGUN_TIER) : tier];
 };
 
 export const VIEW_TABLES = ['projects', 'settings', 'folders', 'assets', 'asset_paths', 'asset_tags', 'runs', 'observations', 'claims', 'verdicts', 'owner_words',
-  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES, ...DID_TABLES, ...KEPT_TABLES];
+  'holds', 'posts', 'media', 'answers', 'post_comments', 'lanes', 'checkpoints', 'exports', 'tokens', 'search', 'search_private', 'moment_search', ...OUT_TABLES, ...PRIVATE_TABLES, ...CHECK_TABLES, ...LEVEL_TABLES, ...ROLE_TABLES, ...GRAPH_TABLES, ...SCENE_TABLES, ...BATCH_TABLES, ...RANGE_FACT_TABLES, ...NOTE_TABLES, ...VERSION_RESULT_TABLES, ...ASK_TABLES, ...PERSON_NAME_TABLES, ...CLIP_LABEL_TABLES, ...FINE_TABLES, ...DID_TABLES, ...KEPT_TABLES, ...STORY_PLAN_TABLES, ...STORY_WAY_TABLES, ...HAPPENING_TABLES];
 
 export const SCHEMA_HASH = sha256(JSON.stringify({
   log_format: LOG_FORMAT,
@@ -387,57 +408,60 @@ export function syncTriggers(db, text = SCHEMA) {
 }
 
 // The tables measurements are in: nearly all of a long log.
-export const BIG = ['runs', 'observations', 'search', 'moment_search'];
+export const BIG = ['runs', 'observations', 'search', 'search_private', 'moment_search'];
+// Where the number of a row says which event it is of: a search of the rules finds them by it (graph/precedents.mjs).
+// So it is kept when the table is filled, and counts when it is compared.
+export const NUMBERED = ['precedent_search'];
 // The tables a database has in the given schema, by name: how each is made, with its indexes. What a
-// search index is kept in goes by that index.
+// search index is kept in goes by that index: of two whose names begin alike, by the later one in BIG.
 export function madeOf(db, schema = 'main') {
   const of = new Map(VIEW_TABLES.map((t) => [t, []]));
   for (const x of db.prepare(`SELECT type, name, tbl_name, sql FROM ${schema}.sqlite_master ORDER BY name`).all()) {
-    const t = of.has(x.tbl_name) ? x.tbl_name : BIG.find((b) => x.tbl_name.startsWith(`${b}_`));
+    const t = of.has(x.tbl_name) ? x.tbl_name : BIG.findLast((b) => x.tbl_name.startsWith(`${b}_`));
     if (t) of.get(t).push([x.type, x.name, x.sql]);
   }
   return of;
 }
-// Whether those tables have the columns they have now, whatever is hung on them.
-function bigAsNow(db) {
+// The tables whose columns are not the ones they have now, whatever is hung on them. A column an older cut0 was
+// given later (ALTER TABLE) stands at the end and is the same one.
+function otherColumns(db) {
   const now = new DatabaseSync(':memory:');
   try {
     now.exec(`CREATE TABLE events (${COLS.join(', ')}); ${VIEWS}`);
-    const tables = (d) => JSON.stringify(BIG.map((t) => madeOf(d).get(t).filter(([type]) => type === 'table')));
-    return tables(db) === tables(now);
+    const columns = (d, t) => JSON.stringify(d.prepare("SELECT name, type, pk FROM pragma_table_info(?, 'main')").all(t).map((c) => [c.name, c.type.toUpperCase(), c.pk]).sort());
+    return VIEW_TABLES.filter((t) => columns(db, t) !== columns(now, t));
   } finally { now.close(); }
 }
 
 // Ensure all tables, views, triggers, and migrations exist. Returns true if views must be rebuilt.
 // later: who asks checks all of the log next, so tables that can be kept until then are: filling them
-// again is what takes long.
-export function ensureSchema(db, onStep = null, { later = false } = {}) {
+// again is what takes long. log is told which had another shape.
+export function ensureSchema(db, onStep = null, { later = false, log = () => {} } = {}) {
   let stale = false;
   // The tables themselves are looked at and made here, not the views in front of them (clips-out.mjs).
   show(db);
   db.exec('PRAGMA journal_mode = WAL');
+  // What stands under the name of a table and is none can be neither filled nor dropped as one.
+  for (const { name } of db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'view'").all()) if (VIEW_TABLES.includes(name)) db.exec(`DROP VIEW main.${name}`);
   db.exec(SCHEMA);
   syncTriggers(db);
   // Views an older cut0 made with other columns are made again, and filled from the log below.
   const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   const hasTable = (table) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
   const hadEvents = !!db.prepare('SELECT 1 FROM events LIMIT 1').get();
-  const hadBranchStates = hasTable('branch_states');
-  const hadPriorRoutes = hasTable('prior_routes');
-  const hadBatches = hasTable('batches');
-  const hadRangeFacts = hasTable('range_facts');
-  const hadNoteStates = hasTable('note_states');
-  const hadAgentAsks = hasTable('agent_asks');
-  const hadPersonNames = hasTable('person_names');
-  const hadPlaceNames = hasTable('place_names');
-  const hadAssetLabels = hasTable('asset_labels');
   // Their old name is kept for an older cut0 (log-format.mjs).
   if (hasTable('comments')) db.exec('DROP TABLE IF EXISTS post_comments; ALTER TABLE comments RENAME TO post_comments');
-  const hadComments = hasTable('post_comments');
+  const were = new Set(VIEW_TABLES.filter(hasTable));
+  // All of them are filled again, but those that measurements are in stay when they have their shape: they are
+  // compared with the log first (store-parts.mjs).
+  const anew = (other) => {
+    for (const t of VIEW_TABLES) if (!later || !BIG.includes(t) || other.includes(t)) db.exec(`DROP TABLE IF EXISTS ${t}`);
+    db.exec(VIEWS);
+  };
   try {
     db.exec(VIEWS);
     // Purely additive nullable columns on existing tables upgrade in place without a full log rebuild.
-    if (hadBranchStates) {
+    if (were.has('branch_states')) {
       for (const [col, def] of [
         ['version_date', 'TEXT'],
         ['verdict', 'TEXT'],
@@ -450,7 +474,7 @@ export function ensureSchema(db, onStep = null, { later = false } = {}) {
         if (!hasCol('branch_states', col)) db.exec(`ALTER TABLE branch_states ADD COLUMN ${col} ${def}`);
       }
     }
-    if (hadRangeFacts) {
+    if (were.has('range_facts')) {
       for (const [col, def] of [
         ['raw', 'TEXT'],
         ['analyzer', 'TEXT'],
@@ -460,23 +484,32 @@ export function ensureSchema(db, onStep = null, { later = false } = {}) {
         if (!hasCol('range_facts', col)) db.exec(`ALTER TABLE range_facts ADD COLUMN ${col} ${def}`);
       }
     }
-    if (hadPersonNames && !hasCol('person_names', 'faces')) db.exec('ALTER TABLE person_names ADD COLUMN faces TEXT');
-    if (hadAgentAsks && !hasCol('agent_asks', 'answers')) refillAsks(db);
-    if (hadBatches) {
+    if (were.has('person_names') && !hasCol('person_names', 'faces')) db.exec('ALTER TABLE person_names ADD COLUMN faces TEXT');
+    if (were.has('agent_asks') && !hasCol('agent_asks', 'answers')) refillAsks(db);
+    if (were.has('batches')) {
       if (!hasCol('batches', 'shard')) db.exec('ALTER TABLE batches ADD COLUMN shard TEXT');
       if (!hasCol('batch_tasks', 'shard_assets')) db.exec('ALTER TABLE batch_tasks ADD COLUMN shard_assets TEXT');
     }
-    if (!hasCol('projects', 'last_worked') || !hasCol('projects', 'premise') || !hasCol('exports', 'downloaded') || !hasCol('scenes', 'role') || !hasCol('scenes', 'line') || !hasCol('scenes', 'planned_after') || !hasCol('threads', 'kind') || !hasCol('batches', 'last_event') || !hasCol('branch_states', 'held_options') || !hasCol('branch_states', 'version_date') || !hasCol('range_facts', 'analyzer') || !hasCol('agent_asks', 'answered_model') || (hadEvents && (!hadBranchStates || !hadPriorRoutes || !hadBatches || !hadRangeFacts || !hadNoteStates || !hadAgentAsks || !hadPersonNames || !hadPlaceNames || !hadAssetLabels || !hadComments))) {
-      const keep = later && bigAsNow(db) ? BIG : [];
-      for (const t of VIEW_TABLES) if (!keep.includes(t)) db.exec(`DROP TABLE IF EXISTS ${t}`);
-      db.exec(VIEWS);
-      stale = true;
+    // The words of the private records were beside the open ones: they go to their own place, in the order they
+    // were written in, and nothing has to be filled again.
+    if (were.has('search') && !were.has('search_private')) {
+      const cols = 'text, ref, type, project, class, asset';
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`INSERT INTO search_private (${cols}) SELECT ${cols} FROM search WHERE class <> 'D' ORDER BY rowid; DELETE FROM search WHERE class <> 'D'; COMMIT`);
+      } catch (e) { undo(db); throw e; }
+      were.add('search_private');
     }
+    // One that was not there yet has to be filled with what the log says already.
+    if (hadEvents && were.size < VIEW_TABLES.length) stale = true;
+    // A table in any other shape is made anew.
+    const other = otherColumns(db);
+    if (other.length) log(`${other.length === 1 ? 'A table was' : 'Tables were'} made in another way than this cut0 makes ${other.length === 1 ? 'it' : 'them'}, as before an update, and ${other.length === 1 ? 'is' : 'are'} filled again from the log: ${other.join(', ')}.`);
+    if (other.length || stale) { stale = true; anew(other); }
     makeIndexes(db, onStep);
     if (keptAsRecords(db)) stale = true;
   } catch {
-    for (const t of VIEW_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`);
-    db.exec(VIEWS);
+    anew(otherColumns(db));
     makeIndexes(db, onStep);
     stale = true;
   }

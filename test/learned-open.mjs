@@ -2,11 +2,11 @@
 // CUT0_LEARNED_SHOTS names a folder for the shots; CUT0_LEARNED_SCALE is how sharp they are.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { makeCanvasMedia } from './canvas-harness.mjs';
 import { madeTechniques, serveTechniques } from './techniques-made.mjs';
+import { tmpDir } from './helpers.mjs';
 
 export const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 export const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -15,7 +15,7 @@ const KEYS = { 1: ['1', 49, 'Digit1'], 2: ['2', 50, 'Digit2'], enter: ['Enter', 
 
 // The page on `learned` (techniques-made.mjs), at a path; what `run` is given of it.
 export async function page(learned, query, run, { width = 1440, height = 900 } = {}) {
-  const clipDir = await makeCanvasMedia(fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-learned-clip-')));
+  const clipDir = await makeCanvasMedia(tmpDir('learned-clip'));
   const d = await serveTechniques(madeTechniques(), { clipDir, learned });
   const chrome = await launchChrome();
   try {

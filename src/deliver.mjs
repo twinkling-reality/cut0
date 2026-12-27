@@ -13,7 +13,7 @@
 // An agent with the export scope may ask for a film file and ask how it stands (request). It settles
 // nothing: a part that is missing, held or out of date waits for the person.
 //
-// The work is a job like any other: low priority, kept over a restart, waiting while the disk is full.
+// The work is a job like any other: behind the apps in front, kept over a restart, waiting while the disk is full.
 // cut0 keeps what it would otherwise make twice in <data>/deliver/<project>: the parts it had to encode
 // again, what it measured of each part, and the small parts of the phone copy. When a part changes,
 // only that part's are made again; the film itself is put together again, which is a copy.
@@ -37,6 +37,7 @@ import { RATE, sampleOf, measurePart, measureFile, levelFor, makeSound, loudness
 import { checkFilm } from './deliver/check.mjs';
 import { makeOwn } from './deliver/own.mjs';
 import { SOURCE, checkSettings, checkFolder, readSettings, phoneSize } from './deliver/settings.mjs';
+import { readStoredProjectFormat } from './work-folders/project-format.mjs';
 
 export const KIND = 'deliver';
 // Raised when a piece or a measure would come out otherwise than before, so that old ones are not used.
@@ -592,11 +593,15 @@ export function createDeliver({
     const film = st.film ? (({ recipe, mark, ...x }) => ({ ...x, parts: x.parts.map(({ mark: _, shows: __, ...p }) => p), there, since: since(project, st.film) }))(st.film) : null;
     const phone = st.phone ? (({ recipe, mark, video, pieces, ...x }) => ({ ...x, there: sameMark(st.phone.mark, markOf(st.phone.file)), of: recipe === st.film?.recipe ? st.film.id : null }))(st.phone) : null;
     const failed = last?.data?.film === st.ask?.id ? last?.data?.failed ?? null : null;
+    const fmt = readStoredProjectFormat(store, project);
+    const delivery = fmt?.delivery ?? null;
     return {
-      project, status: live ? (live.status === 'running' ? 'being made' : 'queued') : failed ? 'failed' : film ? 'made' : 'none',
+      project, status: live ? (live.status === 'running' ? 'being made' : 'queued') : failed ? 'failed' : film ? 'made' : delivery?.mode === 'external' ? 'external' : 'none',
+      ...(delivery ? { delivery } : {}),
       ...(live ? { progress: Math.round((live.progress ?? 0) * 100) / 100, doing: live.note ?? null } : {}),
       ...(failed ? { failed, ...(last.data.said ? {} : { unsaid: true }) } : {}), film, phone, settings: settingsOf(project),
-      line: live ? `The film file is being made${live.note ? `: ${live.note}` : ''}.` : failed ? failed : !film ? 'No film file was made yet.'
+      line: live ? `The film file is being made${live.note ? `: ${live.note}` : ''}.` : failed ? failed : !film
+        ? (delivery?.mode === 'external' ? `This project delivers without Final Cut (${delivery.tool ?? 'external builder'}).` : 'No film file was made yet.')
         : !there ? 'The film file that was made is not where it was, or was changed: make it again for a new one.' : `${lineOf(st.film, phone?.of ? phone : null)}${film.since.length ? ` ${film.since.join(' ')}` : ''}`,
     };
   }

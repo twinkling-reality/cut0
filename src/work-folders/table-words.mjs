@@ -71,6 +71,8 @@ const OTHERS = {
   pos_x: [['pos', 'x'], ['position', 'x'], ['x']], pos_y: [['pos', 'y'], ['position', 'y'], ['y']],
   crop: [['crop'], ['crop', 'l'], ['crop', 'r'], ['crop', 't'], ['crop', 'b'], ['crop', 'left'], ['crop', 'right'], ['crop', 'top'], ['crop', 'bottom']],
   peak: [['peak'], ['peak', 's']],
+  // How loud the row is, and the moments its loudness changes at (frame:dB;frame:dB).
+  level: [['level', 'db'], ['volume', 'db'], ['gain', 'db'], ['volume'], ['gain']], keys: [['keys']],
   role: [['role']],
   fps: [['fps'], ['frame', 'rate']],
   text: [['text'], ['words']],

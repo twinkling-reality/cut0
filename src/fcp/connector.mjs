@@ -124,15 +124,6 @@ export function lastRuns(store, project) {
 export function usesOf(store, project, asset) {
   return Object.values(lastRuns(store, project)).flatMap((r) => store.listObservations({ project, asset, name: 'fcp.use', run: r.id, latest: false, full: true }));
 }
-// How many timeline uses each file has: Map of asset id to count.
-export function useCounts(store, project) {
-  const runs = Object.values(lastRuns(store, project)).map((r) => r.id);
-  const out = new Map();
-  if (!runs.length) return out;
-  const rows = store.db.prepare(`SELECT asset, count(*) AS n FROM observations WHERE project = ? AND name = 'fcp.use' AND run IN (${runs.map(() => '?').join(',')}) GROUP BY asset`).all(project, ...runs);
-  for (const r of rows) out.set(r.asset, r.n);
-  return out;
-}
 
 // Keep the newest copies of one library (at least two), so the next read has the one before to compare with.
 // Also cap stale .media-*.json caches under fcp-copies so removed libraries do not accumulate forever.

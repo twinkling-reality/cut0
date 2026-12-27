@@ -5,6 +5,7 @@
 // Told on stdin, one JSON a line:
 //   {"on": pid, "job": name}    the program and all it starts belong to the job; with "group": true it
 //                               leads a process group of its own, and so does all that is in that group
+//   {"in": pid, "job": name}    the same of a group whose leader has ended while others go on in it
 //   {"off": pid, "job": name}   it no longer does (a worker that stays for the next job)
 //   {"end": name}               the job is over: nothing of it is looked at any more
 //   {"stop": name, "grace": ms} stop all of it: asked to end first, killed after the grace
@@ -12,6 +13,8 @@
 //   {"level": percent of the memory that is available, "pressure": the kernel's level, "jobs": {name: [bytes, programs]}}
 //   {"stopped": name, "found": programs that were still running, "left": programs that would not go}
 // When stdin ends, the cut0 that started it is gone: what is left of its jobs is stopped, and it ends.
+// Nothing else ends it: whoever tells a whole tree of programs to end reaches this one too, and it would
+// go before the programs it is there to stop.
 // Only what a job started is ever stopped, each by its id and its start time.
 ObjC.import('Foundation');
 ObjC.bindFunction('proc_listpids', ['int', ['uint32', 'uint32', 'void *', 'int']]);
@@ -26,7 +29,7 @@ ObjC.bindFunction('sigaction', ['int', ['int', 'void *', 'void *']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
 const SIZE = 65536;
-const TERM = 15; const KILL = 9; const STOP = 17; const CONT = 19; const PIPE = 13;
+const HUP = 1; const INT = 2; const KILL = 9; const PIPE = 13; const TERM = 15; const CONT = 19;
 const buf = $.NSMutableData.dataWithLength(SIZE);
 const p = buf.mutableBytes;
 const fromBase64 = (s) => $.NSMutableData.dataWithData($.NSData.alloc.initWithBase64EncodedStringOptions(s, 0));
@@ -127,12 +130,17 @@ function tell(job, signal, told = new Set()) {
   for (const [pid, start] of job.live) {
     if (told.has(pid)) continue;
     const c = costOf(pid);
-    if (c && c.start === start) { $.kill(pid, signal); told.add(pid); }
+    if (!c || c.start !== start) continue;
+    $.kill(pid, signal);
+    // One that was paused hears it only once it goes on.
+    if (signal === TERM) $.kill(pid, CONT);
+    told.add(pid);
   }
   return told;
 }
-// Stops all of a job. Each is held still first and looked at again, so that a program which starts
-// others as fast as it can has nothing left running to start one with.
+// Stops all of a job, round after round: what a program started in the moment before it was killed is found
+// in the next one by the number of who started it. None is paused first, not even for a moment: if this
+// ended just then, they would stay so for good.
 function stop(name, grace) {
   const job = jobs.get(name);
   if (!job) { say({ stopped: name, found: 0, left: 0 }); return; }
@@ -151,17 +159,12 @@ function stop(name, grace) {
     look(job); adoptOrphans(); look(job);
     if (!job.live.size) { if (++none === 3) break; wait(10); continue; }
     none = 0;
-    const held = new Set();
-    for (let before = -1; before !== job.live.size;) { before = job.live.size; tell(job, STOP, held); look(job); }
     tell(job, KILL);
     wait(round < 5 ? 10 : 50);
   }
   look(job);
-  const left = job.live.size;
-  // One that would not go is not left held still.
-  if (left) tell(job, CONT);
   jobs.delete(name);
-  say({ stopped: name, found, left });
+  say({ stopped: name, found, left: job.live.size });
 }
 
 let silent = false;
@@ -173,10 +176,12 @@ function say(o) {
 function told(line) {
   let m;
   try { m = JSON.parse(line); } catch { return; }
-  if (m.on) {
+  if (m.on || m.in) {
     if (!jobs.has(m.job)) jobs.set(m.job, { live: new Map(), ids: new Set(), groups: new Set() });
-    if (m.group) jobs.get(m.job).groups.add(m.on);
-    take(jobs.get(m.job), m.on);
+    const job = jobs.get(m.job);
+    // A number that leads a program again is another program's.
+    if (m.group || (m.in && !costOf(m.in))) job.groups.add(m.on ?? m.in);
+    if (m.on) take(job, m.on);
   } else if (m.off) {
     const job = jobs.get(m.job);
     const todo = job?.live.has(m.off) ? [m.off] : [];
@@ -187,9 +192,9 @@ function told(line) {
 
 function run(argv) {
   const every = Math.max(50, Number(argv[0]) || 1000);
-  // Writing to a cut0 that is gone must not end this before it has stopped what is left.
+  // Neither writing to a cut0 that is gone nor being told to end may end this before it has stopped what is left.
   const ignore = fromBase64('AQAAAAAAAAAAAAAAAAAAAA==');
-  $.sigaction(PIPE, ignore.mutableBytes, null);
+  for (const signal of [PIPE, HUP, INT, TERM]) $.sigaction(signal, ignore.mutableBytes, null);
   // poll() on stdin: { fd 0, events POLLIN }
   const input = fromBase64('AAAAAAEAAAA=');
   orphans = new Set(childrenOf(1));

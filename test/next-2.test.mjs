@@ -223,18 +223,21 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       // From another view one press goes to it on the film; the panel of the one button has it first.
       const { p, close } = await film(chrome, 7);
       await p.key('l', 900);
-      assert.ok(await p.ev("return !!document.querySelector('.library')"));
+      assert.ok(await p.ev("return !!document.querySelector('.footage-page')"));
       await p.key('j', 700);
-      assert.equal(await p.ev("return !!document.querySelector('.library')"), false);
+      assert.equal(await p.ev("return !!document.querySelector('.footage-page')"), false);
       assert.equal((await p.seen()).question, 'Which song does the walk down end on?');
       await p.key('a', 1200);
-      const list = () => p.ev("return { button: document.querySelector('.place-button').textContent, question: document.querySelector('.place [data-waits] .place-question')?.textContent ?? null, others: [...document.querySelectorAll('.place-row.one')].map((e) => e.textContent) }");
-      await p.ev("[...document.querySelectorAll('.place-more')].find((e) => /more$/.test(e.textContent))?.click()");
+      const list = () => p.ev("return { button: document.querySelector('.place-button').textContent, question: document.querySelector('.place [data-waits] .place-question')?.textContent ?? null, at: document.querySelector('.place-at')?.textContent ?? null }");
+      const later = async (n) => { const all = [await list()]; for (let i = 1; i < n; i++) { await p.press('.place [data-act="Later"]', 150); all.push(await list()); } return all; };
       const v = await list();
-      assert.deepEqual([v.button, v.others.length], ['7 need you', 6]);
-      assert.ok(v.others.every(Boolean), 'each with what is asked');
+      assert.deepEqual([v.button, v.at], ['7 questions', '1 of 7']);
       assert.equal(v.question, 'Which song does the walk down end on?', 'the first is in hand');
-      await p.ev("[...document.querySelectorAll('.place-row.one')].find((e) => /^Should the music start/.test(e.textContent)).click()");
+      const all = await later(7);
+      assert.deepEqual([new Set(all.map((x) => x.question)).size, all.every((x) => x.question), all.at(-1).at], [7, true, '7 of 7'], 'each with what is asked');
+      await p.key('Esc', 400);
+      await p.key('a', 700);
+      for (let i = all.findIndex((x) => /^Should the music start/.test(x.question)); i > 0; i--) await p.press('.place [data-act="Later"]', 150);
       assert.equal((await list()).question, 'Should the music start before the first boat is seen?');
       await p.press('.place [data-act="Show it in the film"]', 700);
       assert.equal(await p.ev("return !!document.querySelector('.place')"), false);
@@ -245,8 +248,9 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
       // Twenty: every one of them there.
       const { p, close } = await film(chrome, 20);
       await p.key('a', 1200);
-      await p.ev("[...document.querySelectorAll('.place-more')].find((e) => /more$/.test(e.textContent)).click()");
-      assert.equal(await p.ev("return document.querySelectorAll('.place [data-card=needs] [data-waits]').length"), 20);
+      const seen = new Set();
+      for (let i = 0; i < 20; i++) { seen.add(await p.ev("return document.querySelector('.place [data-card=needs] [data-waits]').dataset.waits")); await p.press('.place [data-act="Later"]', 60); }
+      assert.deepEqual([seen.size, await p.ev("return !!document.querySelector('.place [data-card=needs]')")], [20, false], 'and after the last the field');
       await close();
     }
     {
@@ -259,10 +263,10 @@ test('by the pointer alone, a refusal, his own words, a link, and what arrives',
   } finally { await chrome.close(); await closeAll(); }
 });
 
-test('a version held for him is answered four ways, all under its question; a suggested rule comes last, in Techniques', { skip, timeout: 200000 }, async () => {
+test('a version held for him is answered four ways, all under its question; a suggested rule comes last, in Settings', { skip, timeout: 200000 }, async () => {
   const chrome = await launchChrome();
   const weight = "return getComputedStyle(document.querySelector('.frame-command[data-command=\"next\"] .frame-label')).fontWeight";
-  const here = (p) => p.ev("return document.querySelector('body > .techniques:not(.leaving)') ? 'techniques' : 'film'");
+  const here = (p) => p.ev("return document.querySelector('body > .settings-page:not(.leaving)') ? 'settings' : 'film'");
   try {
     for (const [keys, send] of [[['2'], { op: 'hold_answer', option: 'o2' }], [['g'], { op: 'hold_lift' }], [['x'], { op: 'hold_decline' }], [['/'], { op: 'hold_answer', text: 'Neither, let it be quiet' }]]) {
       const { d, p, close } = await film(chrome, [1, 0]);
@@ -294,17 +298,17 @@ test('a version held for him is answered four ways, all under its question; a su
       const { f, p, close } = await film(chrome, [0], SIZES[0], { change: (x) => { x.answers['/api/board/rules/waiting'] = () => rule; } });
       assert.equal((await p.seen()).corner, 'Answer Harbour');
       await p.key('a', 1200);
-      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.place [data-waits] .place-question, .place .place-row.one')].map((c) => c.textContent)"), ['Should the music start before the first boat is seen?', `A suggested rule: ${rule.next.text}`]);
+      assert.deepEqual(await p.ev("return [...document.querySelectorAll('.place [data-waits] .place-question')].map((c) => c.textContent)"), ['Should the music start before the first boat is seen?'], 'a rule is no question: it is read in Settings');
       await p.key('Esc', 400);
       await p.key('j', 700);
       await p.key('1', 700);
       assert.equal((await p.seen()).corner, 'Look at a suggested rule');
       await p.key('j', 1200);
-      assert.equal(await here(p), 'techniques');
+      assert.equal(await here(p), 'settings');
       // Answered there: gone from the corner when he is back.
       f.answers['/api/board/rules/waiting'] = () => ({ project: 'film', waiting: 0, since: null, next: null });
       await p.key('f', 100);
-      await p.press('.techniques .frame-view', 1200);
+      await p.press('.page .frame-view', 1200);
       assert.equal(await here(p), 'film');
       assert.equal((await p.seen()).corner, null);
       await close();

@@ -477,7 +477,7 @@ export function measureVersionForReference(store, project, versionRef, { reader 
     const can = ctx.canonicalAsset(aid);
     if (beatsCache.has(can)) return beatsCache.get(can);
     let res = [];
-    for (const id of [can, ...ctx.aliasesOf(can)]) {
+    if (ctx.hasAnyBeatsFor(can)) for (const id of [can, ...ctx.aliasesOf(can)]) {
       const obs = store.listObservations({ project, asset: id, name: 'music.beats', full: true })[0];
       if (obs?.value?.beats?.length) { res = obs.value.beats; break; }
     }

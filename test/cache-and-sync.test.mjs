@@ -76,7 +76,7 @@ test('per-asset profile cache survives unrelated writes and rebuilds only dirty 
   // Adding a branch updates film_uses WITHOUT rebuilding any asset observations!
   const prop = await tool(d, d.leadToken, 'propose', {
     project: 'proj',
-    branches: [{ scene: scene1, label: 'v1', rationale: 'test', ranges: [{ asset: clipA, in: 0, out: 2 }] }],
+    branches: [{ scene: scene1, label: 'v1', rationale: 'test, for the light', ranges: [{ asset: clipA, in: 0, out: 2 }] }],
   });
   assert.equal(prop.status, 201, prop.text);
   projectClipProfiles(d.store, 'proj');

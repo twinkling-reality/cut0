@@ -35,7 +35,10 @@ for (const [how, more] of [['a short start', {}], ['one that answers from a seco
     const d = await startTestDaemon('both', o);
     try {
       for (const host of ['127.0.0.1', '::1']) assert.equal(await opens(port, host), 'EADDRINUSE', `${host} is cut0's`);
-      for (const host of ['127.0.0.1', '[::1]', 'localhost']) assert.equal((await fetch(`http://${host}:${port}/api/status`)).status, 401, host);
+      for (const host of ['127.0.0.1', '[::1]', 'localhost']) {
+        const r = await fetch(`http://${host}:${port}/api/status`); assert.equal(r.status, 401, host);
+        assert.ok(Number(/timeout=(\d+)/.exec(r.headers.get('keep-alive'))[1]) >= 60, 'a connection is kept for longer than a full Mac lets cut0 stand still, or a question that lies on it is lost unread');
+      }
     } finally { await d.stop(); }
   });
 }

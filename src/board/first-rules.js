@@ -171,19 +171,21 @@ export function createFirstRules({ api, draw, there }) {
     if (!list.length) return null;
     const open = openOf(list);
     const high = Math.round(Math.max(PICTURE.least, Math.min(PICTURE.most, (((box.w - PICTURE.gap) / 2) * 9) / 16, box.high - ROW * (shown(list).length + 1) - WORDS)));
-    const films = [...new Map(list.map((x) => [x.e.from_film.id, x.e.from_film.title])).values()];
+    const several = new Set(list.map((x) => x.e.from_film.id)).size > 1;
     const el = h('section', { class: 'first-rules question', 'aria-label': 'Rules' },
-      h('header', {}, h('h2', { class: 'first-rules-name', text: films.length === 1 ? `Rules from ${films[0]}` : 'Rules from your films' }),
+      h('header', {}, h('h2', { class: 'first-rules-name', text: name() }),
         waits().length > 1 ? commandButton({ id: 'keep-all', keys: ['K'], label: 'Keep all for this film' }, keepAll) : null),
       h('ol', { class: 'first-rules-list' }, ...shown(list).map((row) => h('li', { class: `first-rule${row === open ? ' open' : ''}${row.kind === 'dropped' ? ' dropped' : ''}`, 'data-rule': row.key },
         h('button', { class: 'first-rules-row', type: 'button', 'aria-expanded': String(row === open), onmousedown: (ev) => ev.preventDefault(), onclick: () => go(row === open ? '' : row.key) },
           h('span', { class: 'first-rules-text', text: row.e.name }),
-          h('span', { class: 'first-rules-state', text: row.kind === 'dropped' ? 'Dropped' : row.kind === 'stands' ? REACH[row.e.agents?.rule?.level] ?? '' : films.length > 1 ? row.e.from_film.title : '' })),
+          h('span', { class: 'first-rules-state', text: row.kind === 'dropped' ? 'Dropped' : row.kind === 'stands' ? REACH[row.e.agents?.rule?.level] ?? '' : several ? row.e.from_film.title : '' })),
         ...(row === open ? openRow(row, high) : []))),
       shown(list).length < list.length ? h('li', { class: 'first-rule more' }, h('button', { class: 'first-rules-row', type: 'button', onmousedown: (ev) => ev.preventDefault(), onclick: () => { R.all = true; draw(); } }, h('span', { class: 'first-rules-state', text: `and ${list.length - SHOWN} more` }))) : null));
     Object.assign(el.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, maxHeight: `${box.high}px` });
     stills.askSoon();
     return el;
   }
-  return { read, node, rows, forget };
+  // What the list is called.
+  const name = () => { const films = [...new Map(rows().map((x) => [x.e.from_film.id, x.e.from_film.title])).values()]; return films.length === 1 ? `Rules from ${films[0]}` : 'Rules from your films'; };
+  return { read, node, rows, name, forget };
 }

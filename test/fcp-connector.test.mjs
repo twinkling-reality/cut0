@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { tmpDir, startTestDaemon, request, bearer, ownerPost, mint, tool, makeMedia } from './helpers.mjs';
-import { recordsOf, mediaAssetId, sequenceAssetId, copiesRoot, usesOf, useCounts } from '../src/fcp/connector.mjs';
+import { recordsOf, mediaAssetId, sequenceAssetId, copiesRoot, usesOf } from '../src/fcp/connector.mjs';
 import { contentId } from '../src/media.mjs';
 import { extractorActor, DAEMON } from '../src/store.mjs';
 import { readLibrary, toJson, MOVIES } from '../src/fcp/reader.mjs';
@@ -187,7 +187,7 @@ test('each media file is joined to the asset of the same bytes, which then knows
   assert.equal(uses.length, 1);
   assert.deepEqual([uses[0].about.in, uses[0].about.out], ['1001/500', '1001/250']);
   assert.deepEqual([uses[0].value.sequence, uses[0].value.item, uses[0].value.at], [seq, IDS.c1, { in: '0', out: '1001/500' }]);
-  assert.deepEqual(Object.fromEntries(useCounts(d.store, 'joined')), { [ids.m1]: 1, [ids.m2]: 1 }, 'the still is in the library but on no timeline');
+  assert.deepEqual([ids.m2, ids.still].map((id) => usesOf(d.store, 'joined', id).length), [1, 0], 'the still is in the library but on no timeline');
   const [place] = d.store.listObservations({ project: 'joined', asset: seq, name: 'fcp.placement', full: true });
   assert.deepEqual(place.value.files, [`cut0://range/${ids.m1}/1001/500-1001/250`]);
   const written = d.store.db.prepare("SELECT payload FROM events WHERE project = 'joined' AND actor = 'cut0.fcp-library'").all().map((r) => r.payload).join('\n');
@@ -209,7 +209,7 @@ test('a watch reads each new finished backup once, as a background job on the li
   const name = 'Trip Library 7';
   const backup = (stamp, iso, v2 = false) => makeLibrary(path.join(root, name, `${stamp}_EST.fcpbundle`), { backupDate: iso, originalURL: pathToFileURL(live).href, media: files, v2 });
   backup('20250302_1000', '2025-03-02T15:00:00Z');
-  const d3 = await startTestDaemon('fcp-watch', { fcpWait: { quiet: 0, settle: 0 }, fcpWatchMs: 3600000 });
+  const d3 = await startTestDaemon('fcp-watch', { qos: 'tier', fcpWait: { quiet: 0, settle: 0 }, fcpWatchMs: 3600000 });
   const watch = (body) => request(`http://127.0.0.1:${d3.port}/api/import/fcp/watch`, { method: body ? 'POST' : 'GET', headers: bearer(d3.leadToken), ...(body ? { body } : {}) });
   try {
     const lane = await mint(d3, 'lane-w', ['read', 'propose']);

@@ -72,6 +72,7 @@ test('under his words stands the one technique cut0 knows at that moment already
   Object.assign(learned.marks.lists[0].moments[11], { clip: null, known: false, now: null });
   await page(learned, '?rule=learned', async ({ ev, wait }) => {
     await wait(READY);
+    await wait("return !!document.querySelector('.mk-term:not([hidden])');");
     const terms = await ev("return [...document.querySelectorAll('.mk-moment')].map((e) => [e.dataset.id, e.querySelector('.mk-term').hidden ? null : e.querySelector('.mk-term').textContent]);");
     const places = await ev("const r = await (await fetch('/api/board/techniques?project=film')).json(); return [...r.film, ...r.other].flatMap((t) => t.places.map((p) => [p.clip, p.in_s, p.out_s]));");
     const known = (m) => places.some(([clip, a, b]) => clip === m.clip && Math.min(m.to_s, b) - Math.max(m.from_s, a) >= Math.min(0.5, (m.to_s - m.from_s) / 2));
@@ -82,10 +83,9 @@ test('under his words stands the one technique cut0 knows at that moment already
     const [id, name] = terms.find(([, n]) => n) ?? [];
     assert.ok(id, 'at least one is known');
     await ev(`document.querySelector('.mk-moment[data-id=${id}] .mk-term').click();`);
-    await wait("return !document.querySelector('.mk-open');");
-    assert.ok((await ev("return document.querySelector('.tq-view, .techniques, #techniques')?.innerText ?? document.body.innerText;")).includes(name), name);
-    await ev("document.querySelector('[data-section=learned]').click();");
-    await wait("return document.querySelector('.mk-open')?.dataset.way === 'liked';");
+    const at = await wait('return window.openedAt;');
+    assert.equal(at.name, name);
+    assert.ok(await ev(`const r = await (await fetch('/api/board/techniques?project=film')).json(); const m = ${JSON.stringify(moments.find((x) => x.id === id))}; return r[${JSON.stringify(at.group)}].find((t) => t.concept === ${JSON.stringify(at.id)}).places.some((p) => p.clip === m.clip);`), 'where it stands in the footage');
   });
 });
 

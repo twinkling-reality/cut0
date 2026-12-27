@@ -96,7 +96,7 @@ test('a backup, a rebuild and the first event of a later format are cut0\'s own'
   try {
     d.store.createProject(DAEMON, { id: 'harbour', title: 'Made up' });
     const k = await ask(d, { text: 'open on the water' });
-    d.backup();
+    await d.backup();
     assert.equal((await ask(d, { take_back: k.ref })).status, 201);
     d.store.rebuildViews();
     assert.throws(() => d.store.atomic(() => { d.store.rebuild(); throw new Error('made up'); }), /made up/);

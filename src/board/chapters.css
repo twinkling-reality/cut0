@@ -134,7 +134,7 @@
 .chapters .facts-note:hover > .goes { color: var(--ink); }
 .chapters .facts-note:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .chapters .facts-acts { display: flex; gap: var(--row); padding: var(--gap) 0; border-top: 1px solid var(--hair); }
-.chapters .act { display: inline-flex; align-items: center; height: 32px; padding: 0 14px; text-decoration: none; border: 0; border-radius: 5px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 120ms ease-out; }
+.chapters .act { display: inline-flex; align-items: center; height: 32px; padding: 0 16px; text-decoration: none; border: 0; border-radius: 16px; background: var(--button); color: var(--ink); font: inherit; letter-spacing: inherit; font-weight: var(--name-weight); cursor: pointer; transition: background-color 120ms ease-out; }
 .chapters .act:hover { background: var(--hair); }
 .chapters .act:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 
@@ -160,12 +160,12 @@
 /* The frame's top line and command row (frame.js, board.css) over the film. */
 .chapters .chapter-fixed { position: absolute; inset: 0; pointer-events: none; }
 /* The chosen mark (pick 4): four thin ink corner marks around the picture in hand. */
-.chapters .chapter-mark { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
-.chapters .chapter-mark > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
-.chapters .chapter-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
-.chapters .chapter-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
-.chapters .chapter-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
-.chapters .chapter-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+:is(.chapters, .cut-strip) .chapter-mark { position: absolute; left: 0; top: 0; pointer-events: none; transition: none; }
+:is(.chapters, .cut-strip) .chapter-mark > i { position: absolute; width: 10px; height: 10px; border: 0 solid var(--ink); }
+:is(.chapters, .cut-strip) .chapter-mark > .tl { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+:is(.chapters, .cut-strip) .chapter-mark > .tr { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+:is(.chapters, .cut-strip) .chapter-mark > .bl { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+:is(.chapters, .cut-strip) .chapter-mark > .br { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
 /* The small panel: a card, lifted more than the others since it lies over them; squircle 22, padding 16 and 12 between pieces. Its bottom edge is fixed; it grows upward. */
 .chapters .chapter-ask { position: absolute; z-index: 3; display: flex; flex-direction: column; gap: var(--gap); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: var(--lift-over); font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); pointer-events: auto; }
 @supports (corner-shape: squircle) { .chapters .chapter-ask { corner-shape: squircle; border-radius: 22px; } }

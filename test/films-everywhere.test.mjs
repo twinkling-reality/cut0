@@ -12,8 +12,9 @@ import { openPage, pause } from './next-page.mjs';
 
 const skip = process.env.CUT0_TEST_CHROME === '0' ? 'CUT0_TEST_CHROME=0' : !fs.existsSync(CHROME) && 'Google Chrome is not installed';
 const SHOTS = process.env.CUT0_FILMS_SHOTS || null;
-const PAGES = ['library', 'breakdown', 'review', 'techniques', 'settings'];
+const PAGES = ['footage', 'settings'];
 // The page in front, its name in the top line, and his films where they are open.
+// What cut0 reads out of the clips meanwhile is counted on the page as it comes: those counts are no part of how he left it.
 const SEEN = `const pages = [...document.body.children].filter((e) => e.querySelector('.frame-line') && !e.classList.contains('leaving') && getComputedStyle(e).visibility !== 'hidden');
   const front = pages.at(-1); const name = front.querySelector('.frame-title'); const r = name.getBoundingClientRect(); const s = getComputedStyle(name); const i = name.querySelector('i')?.getBoundingClientRect();
   const on = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -21,7 +22,7 @@ const SEEN = `const pages = [...document.body.children].filter((e) => e.querySel
     look: [name.tagName, Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), s.fontSize, s.fontWeight, s.color, i && Math.round(i.left)].join(' '),
     films: [...document.querySelectorAll('.films .card-name, .films .film-new .frame-label')].map((e) => e.textContent), held: [...document.querySelectorAll('.films .chapter-mark')].find((x) => x.style.display !== 'none')?.dataset.key ?? null,
     cmds: [...front.querySelectorAll('.frame-commands .frame-label')].map((e) => e.textContent), keys: document.activeElement?.className ?? null, hears: document.getElementById('board').getAttribute('aria-hidden'),
-    words: front.textContent.replace(/\\s+/g, ' '), behind: document.querySelectorAll('[data-behind]:not(.leaving)').length, same: window.__view === front };`;
+    words: front.textContent.replace(/\\s+/g, ' ').replace(/(People|Things|Places|Said|Sound|Taken|Techniques)\\d+/g, '$1'), behind: document.querySelectorAll('[data-behind]:not(.leaving)').length, same: window.__view === front };`;
 
 test('his films open behind the name on every page, and Esc goes back to the page he came from', { skip, timeout: 400000 }, async () => {
   const dir = tempDir('films-everywhere');
@@ -47,7 +48,7 @@ test('his films open behind the name on every page, and Esc goes back to the pag
     const FILMS = ['Canal days', 'Harbour days', 'New film'];
     // The name in front: where it is pressed, and where the keys are put on it.
     const name = "[...document.querySelectorAll('.film-name')].filter((e) => getComputedStyle(e).visibility !== 'hidden').at(-1)";
-    const press = async () => { await p.ev(`document.querySelector('[data-front]')?.removeAttribute('data-front'); ${name}.dataset.front = '';`); await p.press('[data-front]', 100); };
+    const press = () => p.pressOn(name, 100);
     // Film's own, and then each page as he would go to it.
     const open = async (id) => {
       if (id === 'shots') { await p.press('.card.part', 600); await p.key('Return', 0); return until('the shots', (s) => s.front === 'view' && s.here === 'film'); }
@@ -100,23 +101,23 @@ test('his films open behind the name on every page, and Esc goes back to the pag
       await p.wait("return document.querySelector('.card.part .item img')");
     }
     // The film he is in, chosen over another page, is gone to on Film; E goes on along the row from there; a new film.
-    await open('library');
+    await open('footage');
     await press();
-    await until('his films over the Library', (x) => x.films.length === 3);
+    await until('his films over Footage', (x) => x.films.length === 3);
     await p.press('[data-key="film:harbour"]', 400);
     let s = await until('Film', (x) => !x.films.length);
     assert.deepEqual([s.front, s.here, s.title], ['board', 'film', 'Harbour days']);
-    await open('review');
+    await open('footage');
     await press();
-    await until('his films over Review', (x) => x.films.length === 3);
+    await until('his films over Footage again', (x) => x.films.length === 3);
     await p.key('e', 100);
-    s = await at('techniques');
+    s = await at('settings');
     assert.deepEqual([s.front, s.behind], ['view', 0]);
     await press();
-    await until('his films over Techniques', (x) => x.films.length === 3);
+    await until('his films over Settings', (x) => x.films.length === 3);
     await p.press('.film-new', 100);
     await p.wait("return document.querySelector('#board').dataset.first === 'nothing' && location.search === '?new=1'");
-    assert.equal(await p.ev("return document.querySelectorAll('body > :not(#board) .frame-line').length"), 0, 'no page stands over it');
+    assert.equal(await p.ev("return document.querySelectorAll('body > :not(#board, .leaving) .frame-line').length"), 0, 'no page stands over it');
     await p.key('Esc', 0);
     await until('the film he came from', (x) => x.title === 'Harbour days' && x.here === 'film');
     assert.deepEqual(p.errors, []);

@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { startTestDaemon, boardGet, ownerPost, mint, tool } from './helpers.mjs';
+import { startTestDaemon, boardGet, ownerPost, mint, tool, tmpDir } from './helpers.mjs';
 import { DAEMON, extractorActor } from '../src/store.mjs';
 import { runExportChecks, buildPlainExportFindings } from '../src/export-checks.mjs';
 
@@ -53,13 +52,13 @@ test('ordered shots storyboard with portrait 16:9 crop + verbatim timecode note 
         {
           scene: partTwoId,
           label: 'Part Two v1',
-          rationale: 'two shots',
+          rationale: 'two shots, for the light',
           ranges: [
             { asset: vertId, in: 1, out: 5 },
             { asset: wideId, in: 0, out: 4 },
           ],
         },
-        { scene: partTwoId, label: 'Part Two alt', rationale: 'alt', ranges: [{ asset: wideId, in: 4, out: 8 }] },
+        { scene: partTwoId, label: 'Part Two alt', rationale: 'alt, for the light', ranges: [{ asset: wideId, in: 4, out: 8 }] },
       ],
     });
     assert.equal(br.status, 201, br.text);
@@ -119,7 +118,7 @@ test('ordered shots storyboard with portrait 16:9 crop + verbatim timecode note 
 
 test('export checks detect silent stretches, black frames, loudness, and deduplicated plain sentences', async () => {
   const d = await startTestDaemon('p3-export-checks');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-exp-'));
+  const tmp = tmpDir('exp');
   try {
     const store = d.store;
     store.createProject(DAEMON, { id: 'reel', title: 'Reel' });

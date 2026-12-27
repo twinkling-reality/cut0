@@ -82,6 +82,7 @@ test('asked by a clip: who it is, the clips that are surely theirs and those onl
   // Told without being asked, it is said too.
   const three = f.version('three', [[a, 0, 3], [c, 0, 2]]);
   f.do('precedent', { kind: 'pick', branches: [three, one], pick: three });
+  f.do('setting', { name: 'presence.say', value: true });
   assert.match(filmSaid(f.store, 'film', agent)[0], /\(5 s\): Person 1 in 5 s \(2 s of it only likely\)/);
   f.do('precedent', { kind: 'pick', branches: [three, one], pick: one });
 

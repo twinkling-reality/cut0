@@ -100,7 +100,7 @@ test('each clock is put right by what the cameras heard, a day at a time, with h
 
 test('what shows this moment from another side: the shots another camera has too, and the version does not', async () => {
   const [[p0, a0, f0], [p1, a1, f1], [long, a5, f5]] = [is.pocket00, is.pocket11, is.long05];
-  const prop = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label: 'first', rationale: 'a try', ranges: [
+  const prop = await tool(d, token, 'propose', { project: 'film', branches: [{ scene, label: 'first', rationale: 'a try, for the light', ranges: [
     { asset: a0, in: f0 + 2, out: f0 + 6 }, { asset: p1, in: 3, out: 6 }, { asset: a1, in: f1 + 3, out: f1 + 6 }, { asset: a5, in: 0, out: 3 }, { asset: a5, in: f5 + 4, out: f5 + 8 },
   ] }] });
   assert.equal(prop.status, 201, prop.text);

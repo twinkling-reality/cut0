@@ -115,10 +115,10 @@ async function nearestExisting(dir) {
 
 // The engine's names, from the modules that own them.
 async function engineParts() {
-  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, chain, keys, backup, check, cost, upkeep, safe] = await Promise.all([
+  const [daemon, extract, listen, browser, route, claude, records, batches, visual, awake, service, lock, look, heads, keys, backup, check, cost, upkeep, safe] = await Promise.all([
     import('./daemon.mjs'), import('./extract.mjs'), import('./listen.mjs'), import('./listen-browser.mjs'), import('./runner-route.mjs'),
     import('./claude-code/connector.mjs'), import('./records.mjs'), import('./batches/schema.mjs'), import('./visual-search.mjs'),
-    import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./store-chain.mjs'),
+    import('./keep-awake.mjs'), import('./service.mjs'), import('./folder-lock.mjs'), import('./log-look.mjs'), import('./head-kept.mjs'),
     import('./key-folder.mjs'), import('./backup.mjs'), import('./log-check.mjs'), import('./run-cost.mjs'), import('./upkeep.mjs'), import('./sqlite-safe.mjs'),
   ]);
   return {
@@ -126,14 +126,14 @@ async function engineParts() {
     SWIFT_SOURCE: extract.SWIFT_SOURCE, findOnnxPython: extract.findOnnxPython,
     LISTEN_SOURCE: listen.LISTEN_SOURCE, separateCommand: listen.separateCommand, CHROME: browser.CHROME,
     FREE_LINE: cost.FREE_LINE, RUN_LIMIT: `${cost.usd(cost.DEFAULT_COST_MAX_USD)} unless you set another limit for a film (${cost.COST_SETTING})`,
-    FIREWORKS_KEY_FILE: route.FIREWORKS_KEY_FILE, MANAGED_SETTINGS: route.MANAGED_SETTINGS,
+    MANAGED_SETTINGS: route.MANAGED_SETTINGS,
     claudeRoot: claude.defaultRoot, SCHEMA_KEYED: records.SCHEMA_KEYED,
     // An unattended batch stops under this much free space (its default min_free_gb), so the
     // doctor asks for the same.
     FREE_FLOOR_GB: batches.DEFAULT_BATCH_LIMITS.min_free_gb,
     siglipDir: visual.defaultSiglipModelsDir, CAFFEINATE: awake.DEFAULT_CAFFEINATE,
     agentState: service.agentState, agentGone: service.agentGone, defaultAgentsDir: service.defaultAgentsDir, installCommand: service.installCommand, readAgent: service.readAgent,
-    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, linkBreak: look.linkBreak, openToLook: look.openToLook, noRoomAt: safe.noRoomAt, readHeadFile: chain.readHeadFile, command: keys.command,
+    folderHolder: lock.folderHolder, lookAtLog: look.lookAtLog, linkBreak: look.linkBreak, openToLook: look.openToLook, noRoomAt: safe.noRoomAt, nextHead: heads.nextHead, command: keys.command,
   };
 }
 
@@ -179,7 +179,7 @@ async function limited(def, ms) {
 //       Ask and Agent runs), separate (the separation model's folder, or the command the daemon
 //       was given for it) and separateDevice, agentsDir (where the service's file would be),
 //       running (true when the daemon asks about itself: the port is its own), broken (what that
-//       daemon knows to be wrong with its log), kept (the daemon's comparison of what it keeps of the films), fireworks (true when that daemon holds a key), only: 'start'
+//       daemon knows to be wrong with its log), kept (the daemon's comparison of what it keeps of the films), only: 'start'
 //       (only what stops a start) or 'steps' (only what the steps of ingest need: STEP_NEEDS).
 // deps: the lookups, for tests: nodeVersion, platform, env, which, run, probePort, statfs, volumeOf, realpath,
 //       python, uid, limitMs, toolsLimitMs, packageFile, parts (any of the engine's names).
@@ -253,7 +253,7 @@ export async function runDoctor(opts = {}, deps = {}) {
 
   // ---------- what several checks ask, asked once ----------
   // The head kept in the key folder is read first: while a cut0 writes, the log is only ever ahead of it.
-  const head = once(async () => { at(keyDir); return parts.readHeadFile(path.join(keyDir, 'head.json')); });
+  const head = once(async () => { at(keyDir); return parts.nextHead(keyDir); });
   const log = once(async () => {
     const kept = silent.length ? null : await head();
     return parts.lookAtLog(at(dbFile), { at: kept?.id ?? null, own: opts.running === true, busyMs: Math.min(3000, Math.max(500, d.limitMs - 1000)) });
@@ -376,7 +376,7 @@ export async function runDoctor(opts = {}, deps = {}) {
     const newer = parts.newerLog(at(dbFile));
     if (newer) return { ok: false, line: `${newer.charAt(0).toUpperCase()}${newer.slice(1)}`, fix: 'Update this clone (git pull), then run cut0 doctor again.' };
     const { broken, seen } = opts.broken ? { broken: opts.broken()?.event, seen: l.events } : await parts.linkBreak(at(dbFile)).catch(() => ({ broken: null, seen: 0 }));
-    if (broken) {
+    if (Number.isInteger(broken)) {
       return {
         ok: false, line: `The log does not hold together at event ${broken}: it was changed outside cut0, or written while the disk was full. cut0 writes nothing more to it, and does not start on it.`,
         fix: `${(await holder()) || opts.running ? 'Stop cut0. Then put' : 'Put'} a backup from before event ${broken} in its place; the database there now is kept beside it. This lists them: ${parts.command('restore', '--data', dataDir, ...(opts.keyDir ? ['--keys', givenKeys] : []), ...(opts.backupDir ? ['--backups', path.resolve(opts.backupDir)] : []))}`,
@@ -502,10 +502,10 @@ export async function runDoctor(opts = {}, deps = {}) {
     add('extractor', NEEDS.extractor.name, 'footage analysis', 'main', async () => {
       const name = `cut0-extract-${await sourceTag(parts.SWIFT_SOURCE)}`;
       if (await isFile(at(path.join(binDir, name)))) return { ok: true, found: 'built', line: `Built (${name} in the data folder).` };
-      if (cacheDir && await isFile(path.join(cacheDir, name))) return { ok: true, found: 'built', line: `A built copy is in ${cacheDir}; cut0 takes it at the first ingest.` };
+      if (cacheDir && await isFile(path.join(cacheDir, name))) return { ok: true, found: 'built', line: `A built copy is in ${cacheDir}; cut0 takes it soon after it starts.` };
       const [m, t] = [await macos(), await tools()];
       const can = m.major >= EXTRACT_MACOS && !!t.swift && !(t.sdkMajor !== null && t.sdkMajor !== undefined && t.sdkMajor < EXTRACT_MACOS);
-      if (can) return { ok: true, found: 'not built', line: 'Not built yet; cut0 builds it from native/cut0-extract.swift at the first ingest.' };
+      if (can) return { ok: true, found: 'not built', line: 'Not built yet; cut0 builds it from native/cut0-extract.swift soon after it starts.' };
       return { ok: false, line: 'cut0\'s footage reader is not built, and cannot be built here until macOS and the developer tools above are ready.', ...needSaid('extractor') };
     }, d.toolsLimitMs);
 
@@ -627,19 +627,6 @@ export async function runDoctor(opts = {}, deps = {}) {
       if (await agentFile()) return { ok: true, line: `The default route: runs use Claude Code's own sign-in, which cut0 cannot see from outside. ${key}` };
       return { ok: false, line: `The default route needs Claude Code, which was not found. ${key}`, fix: 'Install Claude Code (https://claude.com/claude-code) and sign in to it once: claude' };
     });
-    add('route.fireworks', 'Route fireworks', 'Fireworks runs', 'optional', async () => {
-      const file = path.join(keyDir, parts.FIREWORKS_KEY_FILE);
-      const step = `Put the key alone in ${file}, run chmod 600 ${quoted(file)}, then start cut0 again.`;
-      if (opts.fireworks === true) return { ok: true, line: 'This daemon holds a Fireworks key.' };
-      if (set('CUT0_FIREWORKS_KEY')) return { ok: true, line: 'CUT0_FIREWORKS_KEY is set here; a daemon started from here uses it.' };
-      at(file);
-      let st;
-      try { st = await fsp.lstat(file); } catch { return { ok: false, line: 'No Fireworks key: CUT0_FIREWORKS_KEY is not set here and the key folder has no fireworks.key.', fix: step }; }
-      if (!st.isFile()) return { ok: false, line: 'fireworks.key in the key folder is not a file, so cut0 does not use it.', fix: step };
-      if (notMine(st)) return { ok: false, line: 'fireworks.key in the key folder belongs to another user, so cut0 does not use it.', fix: step };
-      if ((st.mode & 0o077) !== 0) return { ok: false, line: 'fireworks.key in the key folder can be read by others, so cut0 does not use it.', fix: `chmod 600 ${quoted(file)}` };
-      return { ok: true, line: 'fireworks.key is in the key folder, yours alone to read.' };
-    });
     add('route.environment', 'Other routing', 'Ask and Agent runs', 'optional', async () => {
       const names = ROUTING_NAMES.filter(set);
       const managed = await isFile(parts.MANAGED_SETTINGS);
@@ -674,7 +661,7 @@ export async function runDoctor(opts = {}, deps = {}) {
           try {
             const seen = await parts.linkBreak(at(path.join(backups, b.name)));
             if (mark && !b.log && seen.log && parts.markOf(seen.log) !== mark) continue;
-            if (seen.broken) why = `the log in it does not hold together at event ${seen.broken}`;
+            if (Number.isInteger(seen.broken)) why = `the log in it does not hold together at event ${seen.broken}`;
             else if (!seen.seen && b.head) why = 'there is no event in it';
           } catch (e) { if (e instanceof Limit) throw e; why = `it does not open as a database (${String(e?.message ?? e).split('\n')[0].slice(0, 120)})`; }
         }

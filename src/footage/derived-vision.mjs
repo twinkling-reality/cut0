@@ -1,6 +1,6 @@
 // Derived time-ranged facts from vision frames, camera motion, visual quality, shot changes, framing, and VLM descriptions.
+import { cameraWay } from '../camera-way.mjs';
 import { round6, rangeUri } from '../records.mjs';
-import { vlmSearchText } from '../vlm.mjs';
 import {
   DERIVED_ANALYZER_VERSION, VISION_LABEL_FLOOR, SHOT_CHANGE_THRESHOLD,
   round2, round3, cleanLabel, labelKey, analyzerMetaOfRun, labelCategory,
@@ -89,9 +89,8 @@ export function deriveVisionLabelFacts(frames, assetId, assetDur, runMeta, obsId
 
 function classifyCameraFrame(fr, ydifVal) {
   const moves = Array.isArray(fr?.moves) && fr.moves.length >= 2 ? fr.moves : null;
-  const dx = moves && Number.isFinite(moves[0]) ? Number(moves[0]) : 0;
-  const dy = moves && Number.isFinite(moves[1]) ? Number(moves[1]) : 0;
-  const grow = typeof fr?.grow === 'number' && Number.isFinite(fr.grow) ? fr.grow : 0;
+  const way = cameraWay(fr);
+  const [dx, dy, grow] = [way.x || 0, way.y || 0, way.grow || 0];
   const speed = Math.hypot(dx, dy);
   const absDx = Math.abs(dx);
   const absDy = Math.abs(dy);

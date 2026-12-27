@@ -130,7 +130,7 @@ function sharedSize(sizes) {
 export function createPreviews({
   store, dataDir, log = () => {}, secret, roots = () => [], capBytes = 32 * MIB, cacheBytes = 1024 * MIB, keepRecords = 2000,
   loadLimit = Math.min(20, os.availableParallelism()), ttlSeconds = 3600, retryMs = 5 * 60 * 1000, pollMs = 2000, pathOf = null,
-  heavy = openGate,
+  heavy = openGate, copies = null,
 } = {}) {
   const dir = path.join(dataDir, 'previews');
   const filesDir = path.join(dir, 'files');
@@ -153,9 +153,9 @@ export function createPreviews({
   const later = [];
   const waiters = [];
   // The preview being made in each turn: the owner's (what the owner looks at, made at once at
-  // owner QoS and never held by the load limit) and the agents' (at utility QoS, waiting while the
-  // Mac is busy), so neither waits on the other. Both ask the gate of this Mac (heavy/gate.mjs): the
-  // agents' waits there for a place, the owner's only for memory.
+  // owner QoS and never held by the load limit) and the agents' (which wait while the Mac is busy, and
+  // then run niced, on every core that is free), so neither waits on the other. Both ask the gate of
+  // this Mac (heavy/gate.mjs): the agents' waits there for a place, the owner's only for memory.
   const runs = { owner: null, agents: null };
   const aborts = new Set();
   let stopping = false;
@@ -188,9 +188,9 @@ export function createPreviews({
   const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
   const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
   // The served folders, resolved at most once a second.
-  let served = { at: 0, roots: [] };
+  let served = { at: -Infinity, roots: [] };
   const servedRoots = () => {
-    if (Date.now() - served.at > 1000) served = { at: Date.now(), roots: roots().map((r) => real(r) ?? r) };
+    if (performance.now() - served.at > 1000) served = { at: performance.now(), roots: roots().map((r) => real(r) ?? r) };
     return served.roots;
   };
   // Versions laid out, files found, and asset metadata, kept for one state of the log (its head's
@@ -231,6 +231,8 @@ export function createPreviews({
         ?? relocateDataPath(m.serve, realDataDir, 'store');
       if (relocated && ok(relocated)) return { path: relocated, sound };
     }
+    // One that was put away (space.mjs) is named as if it were there: it is made again when it is opened (media.mjs).
+    if (copies?.away(id)) return { path: copies.fileOf(id), sound };
     const paths = store.assetPaths(id).map((p) => p.path);
     const src = paths.find(ok) ?? paths.map((p) => relocateDataPath(p, realDataDir, 'store')).find((p) => p && ok(p));
     if (src) return { path: src, sound: a.sound?.stream ?? 0 };
@@ -625,7 +627,7 @@ export function createPreviews({
         const hit = queue.find((q) => q.plan.key === plan.key);
         if (hit && hit.background) {
           hit.lane = lane;
-          hit.qos = 'utility';
+          hit.qos = 'nice';
           hit.background = false;
           if (persist) persistEnqueue({ kind: 'preview', preview_id: rec.id, render_key: plan.key, qos: 'agent', lane, wait: false, spec: rec.spec });
           if (start) pump();
@@ -711,7 +713,7 @@ export function createPreviews({
           aborts.delete(wait);
           next.waiting = false;
           state.waiting = null;
-          return render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'utility'));
+          return render(next.plan, next.rec, next.qos ?? (turn === 'owner' ? 'owner' : 'nice'));
         }).finally(() => aborts.delete(wait));
         bumpVer();
         if (!stopping) persistRemove('preview', next.rec.id);
@@ -720,7 +722,7 @@ export function createPreviews({
       // One the owner asked for while it waited is made in the owner's turn.
       if (!stopping && !next.promoted) {
         const line = plainly(e) ?? String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
-        failures.set(next.plan.key, { line, at: Date.now() });
+        failures.set(next.plan.key, { line, at: performance.now() });
         bumpVer();
         persistRemove('preview', next.rec.id);
         log(`preview ${next.rec.id} failed: ${line}`);
@@ -826,7 +828,7 @@ export function createPreviews({
     const file = fileOf(plan.key);
     if (fs.existsSync(file)) return { rec, plan, status: 'ready', file, bytes: fs.statSync(file).size };
     const failed = failures.get(plan.key);
-    if (failed && Date.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
+    if (failed && performance.now() - failed.at < retryMs) return { rec, plan, status: 'failed', error: failed.line };
     if (isLater(plan.key)) return { rec, plan, status: 'waiting', line: WAITING_LINE };
     if (!q) return queued(plan.key) ? { rec, plan, status: 'pending', ...(state.waiting ? { waiting: state.waiting } : {}) } : { rec, plan, status: 'not made', line: 'made when the owner opens it' };
     if (enqueue(plan, rec, lane, { wait, owner })) return { rec, plan, status: 'waiting', line: WAITING_LINE };
@@ -858,7 +860,7 @@ export function createPreviews({
     stillsDir, stillOf, retryMs, ttlSeconds, pathOf, roots, log,
     assetOf, fileFor, playable, holdOf, versionOf, specOf, idOf, load, save,
     persistEnqueue, persistRemove, sigOf, validSig, touch, settle, aborts, sleep,
-    isStopping: () => stopping, movieOf: (id) => movieAsIs?.(id) ?? null,
+    isStopping: () => stopping, movieOf: (id) => movieAsIs?.(id) ?? frameOf?.(id) ?? null,
   });
   const { stillPlanOf, ensureStill, stillFor, movieStillFor, serveStill, lookupStill, stillState } = stills;
 
@@ -1076,6 +1078,8 @@ export function createPreviews({
   // movieAsIs(id) is the movie itself, { file, roots }, { waiting } while it is being checked, or null.
   let asIsOf = null;
   let movieAsIs = null;
+  // frameOf(id): a frame of a film as it was sent, { file, roots, at } (film-cut.mjs); a still and never a movie.
+  let frameOf = null;
   // One preview, for a caller that has checked access (the route above, or a post that carries it).
   async function serveId(req, res, id, { pathOf } = {}) {
     const own = asIsOf ? asIsOf(String(id)) : null;
@@ -1213,6 +1217,7 @@ export function createPreviews({
     prerender, prerenderExport, serve, serveId, serveStill, stillFor, recover, peek, board, evict, signedUrl, dir, filesDir, stillsDir, state, stills: stillState,
     version: () => stateVer,
     asIs(fn, movie) { asIsOf = fn; movieAsIs = movie ?? null; },
+    frames(fn) { frameOf = fn; },
     // The file of a movie that plays now, by its id; null while it is being made or checked, or gone.
     movieFile(id) {
       const own = movieAsIs?.(String(id));

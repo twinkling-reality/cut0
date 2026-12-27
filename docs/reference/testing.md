@@ -4,13 +4,42 @@
 npm test
 ```
 
-The suite runs every `test/*.test.mjs` file with Node's test runner, one file at a time. The tests
-make their own media with ffmpeg (test patterns and tones) in a temporary folder and run the daemon
+That is `node scripts/test-all.mjs`. It runs every `test/*.test.mjs` file with Node's test runner, each in a
+process of its own, several side by side and the longest first, inside the limits of this Mac that heavy
+work has. The tests that measure how long something takes run by themselves at the end. It says first whether
+all is clean, then what failed, what was cut off, what ended before its report did, and what was skipped and why,
+and it ends with 1 unless everything ran and passed.
+
+| Say | To run |
+| --- | --- |
+| `node scripts/test-all.mjs chats 'canvas*'` | These files. |
+| `node scripts/test-all.mjs --near changed` | At most 40 files, those nearest to what changed: what is not committed, and what was committed on this branch and is on no other. `--since <ref>` measures it from there. |
+| `node scripts/test-all.mjs --near src/explain.mjs` | Those nearest to these files. `--far` adds every test that reaches them on its way, which is most: nearly every test starts a cut0. |
+| `node scripts/test-all.mjs --again` | Those that were not clean the last time in this folder. |
+| `--list` with any of these | Nothing: it says what would run. |
+| `--parts <n>` | How many run side by side. Without it: three quarters of the cores, at most one for every 4 GB of memory, and 3 inside `cut0 run`. |
+
+A test that has to run by itself says so in a comment line: `// test-all: alone`, or `// test-all: many programs`
+where it starts more programs at once than one job of this Mac may.
+
+The tests make their own media with ffmpeg (test patterns and tones) in a temporary folder and run the daemon
 on a free port, with its keys beside its temporary data folder. The Swift extractor is built once
 for the whole run.
 
 The music tests make songs from sine tones and seeded noise, with known beats, downbeats, sections
-and stops (`src/music-eval.mjs`). No real audio is used.
+and stops (`src/music-eval.mjs`). No real audio is used. The cutting of songs is tested on songs composed for it, of which
+every bar, chord and sung word is known (`src/song-cut-songs.mjs`), and measured by a program that listens to the result
+(`node scripts/song-cut-eval.mjs`, in the [command line reference](cli.md)).
+
+The tests of the shots inside a clip draw their clips with a program of their own (`test/cut-clips-made.mjs`):
+places, people, a camera that stands, pans, shakes or whips round, light that flashes or strobes, and cuts,
+dissolves and fades known to the frame. `node scripts/shots-eval.mjs` reads forty kinds of them for as many
+rounds as you ask for and prints what was right, missed and wrong. Those of what was put on a clip draw words, a
+logo and bars over them (`test/marked-clips-made.mjs`, with this Mac's own fonts), and signs and shirts into them;
+`node scripts/marks-eval.mjs` measures how often the two are told apart. And since most clips come straight from a camera,
+`test/filmed-clips-made.mjs` draws those that look edited and are not: small print in the hand, a watch, a car's panel, a hand
+before the lens, quick turns of the head with frames missing. `node scripts/filmed-eval.mjs` counts what is told of them, all
+of it false.
 
 Listening is tested with a stand-in capture tool and a stand-in separation model
 (`test/fixtures/stub-capture.mjs`, `test/fixtures/stub-separate.mjs`) that speak the real tools'

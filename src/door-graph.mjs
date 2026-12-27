@@ -9,12 +9,14 @@
 // (standing, open, superseded, reversed); replaced ones come after what replaced them. Sources are
 // quoted by text and file; the line is found when the source is shown. The door's filters apply:
 // class P only when the owner turns on share.private for the project, nothing about held media.
+import { withAskedOut } from './asks-out.mjs';
 import { readRangeUri } from './time.mjs';
 import fs from 'node:fs';
 import { limitsRead } from './limits.mjs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, isStr, unknownFields, didYouMean } from './refusal.mjs';
+import { skillParts, skillText } from './skill-parts.mjs';
 import { readTime } from './records.mjs';
 import { recordUnderHold } from './holds.mjs';
 import { inside } from './media.mjs';
@@ -28,7 +30,17 @@ import { heard, heardKey, hears, within } from './own-film.mjs';
 import { filmChoices, sceneRanges } from './first-cut.mjs';
 import { compareVersions } from './compare.mjs';
 import { continuityOf, continuitySummary, checkLoudnessThreshold } from './continuity.mjs';
+import { projectRepeats } from './repeat-finder.mjs';
+import { readSentLedger, repliesByNote, sentMark } from './sent-films.mjs';
+import { placeOfNote } from './film-notes.mjs';
+import { saidOnly } from './kept-in-film.mjs';
+import { stretchesOf } from './stretches.mjs';
+import { compareProjectSent } from './sent-compare.mjs';
+import { readStoriesAt } from './door-tools/stories.mjs';
+import { askedAt, askedAtWords } from './stories.mjs';
+import { readStoryPlan } from './story-plan.mjs';
 import { rankMoments, parseMomentsQuery } from './moments.mjs';
+import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
 import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
 import { projectLedger, parseLedgerQuery } from './ledger.mjs';
@@ -45,7 +57,9 @@ import { evaluateTasteRules, parseTasteQuery } from './taste-rules.mjs';
 import { versionResultsOf } from './version-results.mjs';
 import { firstOf } from './read-parts.mjs';
 import { BEST, BESIDE, IN_LINES } from './footage/short.mjs';
-import { NOTHING } from './footage/looked.mjs';
+import { MORE_COME, NOTHING } from './footage/looked.mjs';
+import { findingClips } from './kit/files-in.mjs';
+import { problemsOfCut } from './problems-cut.mjs';
 import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
 import { askMap } from './ask-map.mjs';
 import { askTool } from './tool-list.mjs';
@@ -61,23 +75,26 @@ import { resolveTimecode } from './resolve.mjs';
 import { projectReferences } from './reference-metrics.mjs';
 import { reviewVersion } from './critic.mjs';
 import { facesOfProject } from './faces.mjs';
+import { fitsAsked, fitsTold } from './door-tools/fits.mjs';
+import { happeningsForAgent } from './door-tools/happenings.mjs';
 import { askedOf, whereElse } from './where-else.mjs';
 import { assembleBeatFit, parseAssembleQuery } from './assemble.mjs';
 import { explainFilm } from './explain.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 import { queryRangeFacts, parseFactsQuery, briefVerifiedFacts } from './range-facts.mjs';
+import { lookUp, wantedOf, withPictureWords } from './footage/picture-words.mjs';
 import { footageLooked, queryFootage, queryFootageAsync, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from './footage-analysis.mjs';
 import { searchSpeech, parseSpeechQuery } from './speech-search.mjs';
 import { notesOfProject, parseNotesQuery, briefOpenNotes } from './notes.mjs';
 import { presenceOfProject } from './presence.mjs';
 import { checkWordsClass, countersOf, createChecks, MEASURES, wordless } from './learning.mjs';
-import { LEVEL_TYPES } from './levels.mjs';
 import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
 import { notSearched, leftOutLine } from './not-searched.mjs';
+import { createMarkdownViews } from './door-graph/markdown.mjs';
 import { exportClass } from './private-source.mjs';
 
 export const GRAPH_TYPES = ['decision', 'precedent', 'branch', 'concept', 'step', 'guide'];
@@ -91,7 +108,7 @@ const PROPOSE_LEVEL_FIELDS = {
   setups: ['range', 'promise', 'arc', 'class'],
   payoffs: ['range', 'setup', 'text', 'class'],
   conflicts: ['between', 'why'],
-  check_proposals: ['measure', 'quote', 'said', 'acts', 'precedent', 'why', 'heard', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {})]))],
+  check_proposals: ['measure', 'quote', 'said', 'acts', 'precedent', 'why', 'heard', 'scene', 'person', ...new Set(Object.values(MEASURES).flatMap((m) => [...Object.keys(m.params), ...Object.keys(m.lists ?? {}), ...(m.booleans ?? []), ...Object.keys(m.enums ?? {})]))],
 };
 // scenes: changes to the film's scenes, as proposals for the owner (scene-plan.mjs).
 // threads: threads across scenes, a lane's own (threads.mjs).
@@ -105,8 +122,6 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TURNED_DOWN = new Set(['reject', 'cut']);
 const NOTE_EXT = new Set(['.md', '.markdown', '.txt']);
 const MAX_NOTE = 4 * 1024 * 1024;
-// How to work with cut0, for agents: the same file as skills/cut0/SKILL.md.
-export const SKILL_FILE = new URL('../skills/cut0/SKILL.md', import.meta.url);
 // Words that say nothing of what is looked for.
 const SMALL_WORDS = new Set('the and for with from that this are was were has have had not but you your our his her its their them they into onto over when where what which who how then than there here very just like some any all one out off about before after while make made does did can will would should'.split(' '));
 const ASSET_URI = /^cut0:\/\/asset\/(a[0-9a-f]{16})$/;
@@ -153,7 +168,7 @@ export function lineOfQuote(text, quote) {
 }
 
 // The lane of the call being answered (door.mjs runs each call in as()), the classes its token is capped
-// to, if it is (a run on the Fireworks route reads class D alone), and the project it is bound to, if any.
+// to, if it is, and the project it is bound to, if any.
 const calling = new AsyncLocalStorage();
 const capping = new AsyncLocalStorage();
 const binding = new AsyncLocalStorage(); // the films a call hears of are own-film.mjs's
@@ -161,7 +176,7 @@ const allows = (cls) => { const cap = capping.getStore(); return !cap || cap.inc
 
 const CLASS_N = Object.freeze({ withheld: 'class N' });
 
-export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null, heavy = null }) {
+export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean = (x) => x, previews = null, dataDir = null, workFolders = null, heavy = null, filmShape = null, filmCut = null }) {
   followMovies(store, workFolders);
   const heldOf = (asset) => (typeof asset === 'string' ? store.heldOf(asset) : null);
   const shown = (about) => !about?.asset || recordUnderHold(about, heldOf(about.asset));
@@ -297,9 +312,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     return store.openAsksFor(project, { lane, role, scene, limit: 100 }).filter((a) => seen(project, a.class)).map((a) => {
       // The technique it names, with its meaning, and the shot it points at (ask-techniques.mjs).
       const points = askPoints(store, project, a, { ...reader(), lane });
-      const on = a.scene ? ` on ${scenesOf(project).find((s) => s.id === a.scene)?.name ?? a.scene}${a.branch ? ` (${a.branch})` : ''}` : a.branch ? ` on ${a.branch}` : '';
+      const at = askedAt(store, project, a.event, reader());
+      const on = a.scene ? ` on ${scenesOf(project).find((s) => s.id === a.scene)?.name ?? a.scene}${a.branch ? ` (${a.branch})` : ''}` : a.branch ? ` on ${a.branch}` : askedAtWords(at, JSON.stringify);
       return {
-        id: a.id, time: a.time, lane: a.lane, role: a.role, scene: a.scene, branch: a.branch, text: a.text, for: a.for, ...(a.shot_back ? { shot_back: shotBack(project, a) } : {}), ...(points ? { techniques: points.techniques, points_at: points.points_at, there_now: points.now, means: points.line } : {}),
+        id: a.id, time: a.time, lane: a.lane, role: a.role, scene: a.scene, branch: a.branch, ...(at ? { story: at.story, happening: at.happening } : {}), text: a.text, for: a.for, ...(a.shot_back ? { shot_back: shotBack(project, a) } : {}), ...(points ? { techniques: points.techniques, points_at: points.points_at, there_now: points.now, means: points.line } : {}),
         line: `The owner asks${on}: "${a.text}"${points ? ` ${points.line}` : ''}${a.for === 'anyone' ? ' No agent is on this part, so it is yours to answer.' : ''} ${a.shot_back ? 'Propose a version that plays the shot.' : `Answer with answers_asks ["${a.id}"] in propose or board_post.`}`,
       };
     });
@@ -552,12 +568,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const r = h.type === 'branch' ? store.getBranch(h.ref) : h.type === 'step' ? store.getStep(h.ref) : null;
       return !!r && reasons(r.project)[h.type](r);
     };
-    // Reason hits this reader may not read are passed over: read on until `limit` it may, or none left.
-    let readable = [];
-    for (let n = args.limit; ; n *= 4) {
-      const got = store.search({ ...args, reasons: true, limit: n });
-      readable = got.filter(mayRead);
-      if (readable.length >= args.limit || got.length < n) break;
+    // Reason hits this reader may not read are passed over, down to `limit` it may.
+    const readable = [];
+    for (const h of store.search({ ...args, reasons: true })) {
+      if (readable.length >= args.limit) break;
+      if (mayRead(h)) readable.push(h);
     }
     const out = new Map();
     for (const h of [...store.search(args), ...readable]) {
@@ -625,8 +640,15 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // The footage of a film by one thing said in several ways: the best shot of each clip that has any of it, by
   // what it is described as, and by what was recognised, heard and, where it is shared, said in it.
   const footageReader = () => ({ owner: false, seen, speechSeen, shown, unread });
-  function shotsFor(project, ways, { asset = null, within = null } = {}) {
-    return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
+  // pieces: the question taken apart already (footage/sentence.mjs).
+  function shotsFor(project, ways, { asset = null, within = null, pieces = null } = {}) {
+    return queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), ways, ...(pieces ? { pieces } : {}), view: 'clips', short: true, asset, within }, footageReader(), { dataDir });
+  }
+  // The words of it nothing here knows, while they are looked up for the pictures (footage/picture-words.mjs); null where
+  // there is nothing to wait for.
+  function picturesFirst(...asked) {
+    const words = wantedOf(shotsFor(...asked), { dataDir });
+    return words.length ? lookUp(words, { dataDir, heavy }) : null;
   }
   // The lines that end in a laugh, for a question with laughing in it: the first few, and where they all are.
   function laughsFor(project, asked, { asset = null } = {}) {
@@ -635,6 +657,8 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const { total, clean, laughs, words } = queryFootage(store, project, { ...parseFootageQuery(new URLSearchParams()), view: 'laughs', asset, limit: BESIDE.shots }, footageReader(), { dataDir });
     return total ? { line: `${total} ${total === 1 ? 'line ends' : 'lines end'} in a laugh, ${clean} of them clean.`, ...(words ? { words } : {}), best: laughs, read: uri } : null;
   }
+  // Whether a list of the clips of a film may be short because cut0 still goes through a folder of it.
+  const comingFor = (project) => (findingClips(store, project) ? MORE_COME : null);
   const lookedFor = (project, opts) => footageLooked(store, project, footageReader(), { ...opts, dataDir });
   const saysLooked = ({ uri, ...res }, found, { looked, next }) => ({ uri, looked, ...(found ? {} : { next: `${NOTHING} ${next}` }), ...res });
   function list(type, { project, scene, status, kind, decision, branch }) {
@@ -730,7 +754,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // owner's words, value and note; a precedent it may see names no ruling it may not see.
   function inboxItem(item) {
     if (item.type === 'precedent') {
-      if (seen(item.project, item.class)) return item.supersedes ? { ...item, supersedes: item.supersedes.filter(seenRuling) } : item;
+      if (seen(item.project, item.class)) {
+        const on = placeOfNote(store, item.project, item.origin, { shown });
+        return { ...item, ...(on ? { written_on: on } : {}), ...(item.supersedes ? { supersedes: item.supersedes.filter(seenRuling) } : {}) };
+      }
       return { type: item.type, project: item.project, time: item.time, author: item.author, ...PRIVATE };
     }
     if (item.type === 'version_hold') {
@@ -821,7 +848,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (briefMemo.head !== head) briefMemo = { head, byKey: new Map() };
     const laneNow = calling.getStore() ?? '';
     const capKey = readsAs();
-    const bKey = `${project}\0${laneNow}\0${capKey}\0${d.scene ?? ''}\0${d.scene_name ?? ''}\0${(d.topics ?? []).join(',')}`;
+    const bKey = `${project}\0${laneNow}\0${capKey}\0${d.scene ?? ''}\0${d.scene_name ?? ''}\0${(d.topics ?? []).join(',')}\0${sentMark(store, project)}`;
     const cached = briefMemo.byKey.get(bKey);
     if (cached) return cached;
     const p = store.getProject(project);
@@ -845,7 +872,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (none || (laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))))) {
       const scopeScene = laneScope?.project === project ? laneScope.scene : null;
       continuity = {
-        duplicate_footage: 0, flash_frames: 0, gaps: 0, loudness_jumps: 0,
+        duplicate_footage: 0, flash_frames: 0, shot_ends: 0, gaps: 0, loudness_jumps: 0,
         adjacent_same_moment: 0, weak_drop_pick: 0, song_fade_cut: 0, camera_clash: 0,
         placeholder_done: 0, mid_word_cut: 0, unducked_music: 0, findings: 0,
         beat_sync: { available: false, aligned: 0, off_beat: 0, total: 0, share: null },
@@ -866,15 +893,21 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const openAsks = none || outOfScope ? [] : openAsksOf(project, { lane: laneNow || null, scene: scene ?? reportedScene });
     // What the owner keeps that reaches this part, to be followed before anything is cut (keeps.mjs).
     const kept = none || outOfScope ? { kept_shots: [], locked_parts: [] } : keepsOf(store).viewFor(project, briefReader).reaching(scene);
+    if (!none && !outOfScope) kept.kept_shots.push(...saidOnly(store, project, briefReader));
+    const whole = none || outOfScope ? [] : stretchesOf(store).forReader(project, briefReader);
+    // What a cut they were sent since says of a note: it is done, and stays done.
+    const replies = repliesByNote(store, project);
+    const answered = (r) => { const by = replies.get(r.id)?.at(-1); return by ? { ...r, answered: { cut: by.cut, text: by.text } } : r; };
     const keptLine = keepsLine({ kept_shots: kept.kept_shots.length, locked_parts: kept.locked_parts.length });
     const turnedDown = versions.filter((b) => ownerVerdict(b)?.turned_down).length;
     const unshared = notShared(['records', 'joins'], project);
     const rawRes = {
-      project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
-      standing: rules,
+      project: { id: p.id, title: p.title }, ...(unshared ? { not_shared: unshared } : {}), ...withAskedOut(store, project, briefReader, {}, { always: true }), scene, ...(none ? { scene_name: d.scene_name } : {}), ...(work ? { work } : {}), topics: d.topics ?? [],
+      standing: replies.size ? rules.map(answered) : rules,
       ...(rulesLeft ? { standing_left_out: rulesLeft } : {}),
       kept_shots: kept.kept_shots,
       locked_parts: kept.locked_parts,
+      ...(whole.length ? { not_to_touch: whole } : {}),
       open_decisions: open.map((x) => ({ id: x.id, uri: x.uri, question: x.question, status: x.status, scene: x.scene, options: x.options.map((o) => ({ id: o.id, label: o.label, ...(o.recommended === true ? { recommended: true } : {}) })) })),
       open_notes: openNotes,
       open_asks: openAsks,
@@ -945,82 +978,9 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (p.rejected?.some((r) => r.reason)) for (const r of p.rejected.filter((x) => x.reason)) out.push(`  - turned down "${one(r.label ?? r.id)}": ${one(r.reason)}`);
     return out.join('\n');
   }
-  const verdictLine = (v) => (!v ? '' : v.withheld ? '. The owner gave a verdict, withheld here'
-    : `. Owner: ${[v.turned_down ? `turned down (${v.status})` : v.status, v.text ? `"${one(short(v.text, 300))}"` : null, v.changed_since?.line].filter(Boolean).join(', ')}`);
-  const markdown = {
-    brief(project) {
-      const b = guard(brief({ project }));
-      return [
-        `# ${one(b.project.title)}`, '', ...headOf(b.not_shared), '', '## Standing precedents', '',
-        ...(b.standing.length ? b.standing.map((p) => `- **${p.id}** ${one(p.line)}`) : ['None yet.']), ...(b.standing_left_out ? ['', one(b.standing_left_out.line)] : []), '',
-        ...(b.kept_shots.length || b.locked_parts.length ? ['## Kept by the owner', '', ...[...b.locked_parts, ...b.kept_shots].map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
-        ...(b.open_asks.length ? ['## The owner asks', '', ...b.open_asks.map((x) => `- **${x.id}** ${one(x.line)}`), ''] : []),
-        '## Open decisions', '',
-        ...(b.open_decisions.length ? b.open_decisions.map((d) => `- **${d.id}** ${one(d.question)} (${d.options.map((o) => `${o.id}: ${one(o.label)}${o.recommended === true ? ', recommended' : ''}`).join('; ')})`) : ['None.']), '',
-        '## Scenes', '',
-        ...(b.scenes.length ? b.scenes.map((x) => `- ${one(x.name)} (\`${x.id}\`, \`${x.key}\`)`) : ['None named yet.']), '',
-        '## Versions', '',
-        ...(b.branches.length ? b.branches.map((x) => `- **${x.id}** ${one(x.label)}, ${x.scene}, ${x.duration_s === null || x.duration_s === undefined ? 'unbuilt' : `${x.duration_s} s`}${x.parent ? `, from ${x.parent}` : ''}${verdictLine(x.verdict)}`) : ['None yet.']), '',
-        '## Where this work sits', '', one(b.levels.line), '',
-        ...(b.levels.arcs.length ? b.levels.arcs.map((x) => `- Arc **${x.id}** (identity): "${one(x.destination)}"`) : []),
-        ...b.levels.checks.filter((x) => !x.overridden_here).map((x) => `- Rule **${x.id}** (${x.level}), measured: ${one(x.text ?? x.says)}`),
-        ...b.levels.open_setups.map((x) => `- Open setup **${x.id}** (work ${x.project}): ${one(x.promise)}`),
-        ...b.levels.conflicts.map((x) => `- Conflict: ${one(x.line)}`),
-        ...b.levels.overrides.map((x) => `- Override **${x.id}** sets aside ${x.rule} here${x.reason ? `: "${one(x.reason)}"` : '. Why is withheld here'}`), '',
-        '## Continuity', '',
-        `Duplicate footage: ${b.continuity.duplicate_footage}, flash frames: ${b.continuity.flash_frames}, gaps: ${b.continuity.gaps}, loudness jumps: ${b.continuity.loudness_jumps}. `
-          + (b.continuity.beat_sync.available
-            ? `Beat sync: ${b.continuity.beat_sync.aligned}/${b.continuity.beat_sync.total} cuts aligned${b.continuity.beat_sync.share !== null ? ` (${Math.round(b.continuity.beat_sync.share * 100)}%)` : ''}, ${b.continuity.beat_sync.off_beat} off-beat.`
-            : 'Beat sync: unavailable.'), '',
-      ].join('\n');
-    },
-    // The identity's bible: everything recorded at its level, read only.
-    bible(project) {
-      const at = store.placementOf(project);
-      return at ? bibleOf(at.identity) : [`# Bible`, '', HEAD, '', `Work ${project} is in no identity yet.`, ''].join('\n');
-    },
-    precedents(project) {
-      const v = guard(precedentsOf(project));
-      const byScene = new Map();
-      for (const p of v.precedents) {
-        const k = p.scene ?? FILM;
-        if (!byScene.has(k)) byScene.set(k, []);
-        byScene.get(k).push(p);
-      }
-      const out = [`# Precedents: ${project}`, '', ...headOf(notShared(['records'], project)), '', 'Each line keeps the owner\'s scope: one item, a kind of item, or a standing rule. Superseded and reversed ones come after what replaced them.', ''];
-      for (const [k, list] of byScene) out.push(`## ${k}`, '', ...list.map(mdPrecedent), '');
-      if (!v.precedents.length) out.push('None yet.', '');
-      return out.join('\n');
-    },
-    decisions(project) {
-      const list = guard(store.listDecisions({ project }).map(decisionView).filter(Boolean));
-      const out = [`# Decisions: ${project}`, '', ...headOf(notShared(['records'], project)), ''];
-      for (const d of list) {
-        out.push(`## ${d.id}: ${one(d.question)}`, '', `Status: ${d.status}${d.scene ? `. Scene: ${d.scene}` : ''}${d.topics?.length ? `. Topics: ${d.topics.join(', ')}` : ''}.`, '');
-        for (const o of d.options) out.push(`- ${o.id}: ${one(o.label)}${o.recommended === true ? ' (recommended)' : ''}`);
-        if (d.context) out.push('', one(d.context));
-        out.push('');
-      }
-      if (!list.length) out.push('None yet.', '');
-      return out.join('\n');
-    },
-    glossary() {
-      const list = guard(store.listConcepts().map(conceptView));
-      const out = ['# Glossary', '', HEAD, ''];
-      for (const c of list) {
-        out.push(`## ${one(c.prefLabel)}`, '');
-        if (c.altLabel?.length) out.push(`Also: ${c.altLabel.map(one).join(', ')}.`, '');
-        out.push(one(c.definition), '');
-        if (c.scopeNote) out.push(one(c.scopeNote), '');
-        for (const a of c.app_steps ?? []) {
-          out.push(`${a.app}${a.version ? ` ${a.version}` : ''}:`, '', ...a.steps.map((s, i) => `${i + 1}. ${one(s)}`), '');
-        }
-        if (c.broader?.length || c.related?.length) out.push(`See: ${[...(c.broader ?? []), ...(c.related ?? [])].join(', ')}.`, '');
-        if (c.sources?.length) out.push(`Sources: ${c.sources.join(' ')}`, '');
-      }
-      return out.join('\n');
-    },
-  };
+  const markdown = createMarkdownViews({
+    store, guard, brief, precedentsOf, decisionView, conceptView, bibleOf, notShared, headOf, HEAD, mdPrecedent, one, short,
+  });
 
   // What he did and whether it helps stay in the film they are about: a lane whose work is in one
   // project, whole or one scene of it, reads them for no other, though it may read other works' records.
@@ -1124,6 +1084,41 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       }
       return { uri, ...compareVersions(store, proj, refA, refB, { techniques: true, reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
     }
+    if (uri.startsWith('cut0://sent-compare/')) {
+      const scm = /^cut0:\/\/sent-compare\/([^/?]+)\/([^/?]+)\/([^/?]+)$/.exec(uri);
+      if (!scm) throw new Refusal({ field: 'uri', fix: 'sent-compare address is cut0://sent-compare/<project>/<prev>/<cur>.' });
+      let proj; let a; let b;
+      try { proj = decodeURIComponent(scm[1]); a = decodeURIComponent(scm[2]); b = decodeURIComponent(scm[3]); } catch { throw new Refusal({ field: 'uri', fix: 'sent-compare address is cut0://sent-compare/<project>/<prev>/<cur>.' }); }
+      return { uri, ...compareProjectSent(store, proj, a, b) };
+    }
+    if (uri.startsWith('cut0://sent-films/')) {
+      const sm = /^cut0:\/\/sent-films\/([^/?]+)$/.exec(uri);
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'sent-films address is cut0://sent-films/<project>.' });
+      let proj;
+      try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'sent-films address is cut0://sent-films/<project>.' }); }
+      return { uri, ...readSentLedger(store, proj, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if ((m = /^cut0:\/\/film-shape\/([^/?]+)(?:\/([^/?]+))?$/.exec(uri)) && filmShape) {
+      let [proj, cut] = [];
+      try { [proj, cut] = [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null]; } catch { throw new Refusal({ field: 'uri', fix: 'film-shape address is cut0://film-shape/<project> or cut0://film-shape/<project>/<cut>.' }); }
+      return filmShape.read(proj, cut, { owner: false, seen, shown, lane: calling.getStore() ?? null }).then((r) => ({ uri, ...r }));
+    }
+    if (uri.startsWith('cut0://fits/') && filmCut?.fits) return filmCut.fits.at({ ...fitsAsked(uri), reader: { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } }).then((a) => fitsTold(uri, a));
+    if (uri.startsWith('cut0://repeats/')) {
+      const rm = /^cut0:\/\/repeats\/([^/?]+)$/.exec(uri);
+      if (!rm) throw new Refusal({ field: 'uri', fix: 'repeats address is cut0://repeats/<project>.' });
+      let proj;
+      try { proj = decodeURIComponent(rm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'repeats address is cut0://repeats/<project>.' }); }
+      return { uri, ...projectRepeats(store, proj, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if (uri.startsWith('cut0://story-plan/')) {
+      const spm = /^cut0:\/\/story-plan\/([^/?]+)$/.exec(uri);
+      if (!spm) throw new Refusal({ field: 'uri', fix: 'story-plan address is cut0://story-plan/<project>.' });
+      let proj;
+      try { proj = decodeURIComponent(spm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'story-plan address is cut0://story-plan/<project>.' }); }
+      return { uri, ...readStoryPlan(store, proj, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null } }) };
+    }
+    if (uri.startsWith('cut0://stories/')) return readStoriesAt(store, uri, { reader: { owner: false, seen, shown, lane: calling.getStore() ?? null }, cutStory: (...a) => filmCut?.story?.(...a) ?? null, rulings: standingAll });
     if (uri.startsWith('cut0://continuity/')) {
       const qIdx = uri.indexOf('?');
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
@@ -1159,6 +1154,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(mm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'moments address is cut0://moments/<project>.' }); }
       return listed('moments', query, parseMomentsQuery(query), (asked) => rankMoments(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
+    }
+    if ((m = /^cut0:\/\/seconds\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(uri))) {
+      let proj; let clip;
+      try { [proj, clip] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])]; } catch { throw new Refusal({ field: 'uri', fix: 'seconds address is cut0://seconds/<project>/<clip>[?long=3].' }); }
+      return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://coverage/')) {
       const qIdx = uri.indexOf('?');
@@ -1249,6 +1249,7 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       try { proj = decodeURIComponent(fm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'flags address is cut0://flags/<project>.' }); }
       return listed('flags', query, parseFlagsQuery(query), (asked) => projectFlagProposals(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
     }
+    if (uri.startsWith('cut0://happenings/')) return happeningsForAgent(store, uri, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null });
     if (uri.startsWith('cut0://places/')) {
       const qIdx = uri.indexOf('?');
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
@@ -1403,13 +1404,22 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       };
     }
     if (uri.startsWith('cut0://problems/')) {
+      const takes = 'problems address is cut0://problems/<project>/<version>[?limit=<n>]: one at a time, a version of a part ("b12", from cut0://story/<project>) or a cut you sent, by its name (from cut0://sent-films/<project>).';
       const pm = /^cut0:\/\/problems\/([^/?]+)\/([^/?]+)(?:\?limit=(\d{1,4}))?$/.exec(uri);
-      if (!pm) throw new Refusal({ field: 'uri', fix: 'problems address is cut0://problems/<project>/<version>[?limit=<n>]: one version at a time, a branch id ("b12") from cut0://story/<project>.' });
+      if (!pm) throw new Refusal({ field: 'uri', fix: takes });
       let proj; let version;
-      try { proj = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { throw new Refusal({ field: 'uri', fix: 'problems address is cut0://problems/<project>/<version>.' }); }
+      try { proj = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { throw new Refusal({ field: 'uri', fix: takes }); }
       const limit = pm[3] ? Math.max(1, Number(pm[3])) : null;
-      const all = problemsOf(store, proj, version, { limit, reader: { ...reader(), owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null } });
-      return limit || rest ? all : problemsForAgent(all, BUDGET.problems);
+      const who = { ...reader(), owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null };
+      const out = (all) => (limit || rest ? all : problemsForAgent(all, BUDGET.problems));
+      store.needProject(proj);
+      const cut = filmCut?.playing(proj, version) ?? null;
+      if (cut) return problemsOfCut(store, proj, cut, { limit, reader: who, shape: filmShape ? (name) => filmShape.read(proj, name, who) : null }).then(out);
+      if (!/^(?:[bx]\d+|sc\d+|a[0-9a-f]{16}|film)$/.test(version)) {
+        const cuts = readSentLedger(store, proj, { reader: who }).films.map((x) => x.name);
+        throw new Refusal({ field: 'version', fix: `${JSON.stringify(version)} is no cut that was sent${cuts.length ? ` (the newest: ${cuts.slice(-5).join(', ')})` : ', and none was sent yet'}, and no version of a part ("b12", from cut0://story/${proj}).` }, 404);
+      }
+      return out(problemsOf(store, proj, version, { limit, reader: who }));
     }
     if (uri.startsWith('cut0://critic/')) {
       const qIdx = uri.indexOf('?');
@@ -1532,12 +1542,12 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const sm = /^cut0:\/\/speech\/([^/]+)$/.exec(baseUri);
-      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&limit=<n>].' });
+      if (!sm) throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>[?q=<query>&asset=<aid>&speaker=speaker-1&takes=1&limit=<n>].' });
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech address is cut0://speech/<project>.' }); }
       if (query.has('project')) throw new Refusal({ field: 'uri', fix: 'project goes in the path of cut0://speech/<project>, not in the query string.' });
-      const spoken = listed('hits', query, parseSpeechQuery(query), (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
-      return query.get('q') ? saysLooked(spoken, spoken.hits?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
+      const what = parseSpeechQuery(query); const spoken = listed(what.takes ? 'said_again' : 'hits', query, what, (asked) => searchSpeech(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null, unread }));
+      return query.get('q') ? saysLooked(spoken, (spoken.hits ?? spoken.said_again)?.length, lookedFor(proj, { asset: query.get('asset'), speech: true })) : spoken;
     }
     if (uri.startsWith('cut0://facts/')) {
       const qIdx = uri.indexOf('?');
@@ -1570,8 +1580,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (parsed.visual_q) {
         return queryFootageAsync(store, proj, { ...parsed, ...(short ? { short } : {}) }, rdr, { bound, dataDir, ...(heavy ? { heavy } : {}) }).then((res) => (short ? best(res) : { uri, ...res }));
       }
-      if (short) return best(queryFootage(store, proj, { ...parsed, short }, rdr, { bound, dataDir }));
-      return key ? listed(key, query, IN_LINES.has(key) && !query.has('limit') ? { ...parsed, limit: BEST } : parsed, (asked) => queryFootage(store, proj, asked, rdr, { bound, dataDir })) : { uri, ...queryFootage(store, proj, parsed, rdr, { bound, dataDir }) };
+      let raw = null;
+      const ask = (asked) => (raw = queryFootage(store, proj, asked, rdr, { bound, dataDir }));
+      const answer = () => (short ? best(ask({ ...parsed, short })) : key ? listed(key, query, IN_LINES.has(key) && !query.has('limit') ? { ...parsed, limit: BEST } : parsed, ask) : { uri, ...ask(parsed) });
+      return withPictureWords(answer, { dataDir, heavy, raw: () => raw });
     }
     if (uri.startsWith('cut0://analyzers/')) {
       const qIdx = uri.indexOf('?');
@@ -1639,7 +1651,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const t = m && TOOLS.find((x) => x.name === m[1]);
       throw new Refusal({ field: 'uri', fix: t ? `${m[1]} has no field ${m[2]}.${didYouMean(m[2], Object.keys(t.inputSchema.properties))} Its fields: ${Object.keys(t.inputSchema.properties).join(', ')}.` : `ask about a tool: cut0://ask/<tool> or cut0://ask/<tool>/<field>. The tools: ${TOOLS.map((x) => x.name).filter((x) => x !== 'open_shown').join(', ')}.` }, 404);
     }
-    if (uri === 'cut0://skill') return { uri, mimeType: 'text/markdown', markdown: fs.readFileSync(SKILL_FILE, 'utf8') };
+    if ((m = /^cut0:\/\/skill(?:\/([a-z0-9-]{1,60}))?$/.exec(uri))) {
+      const markdown = skillText(m[1] ?? null); if (markdown === null) throw new Refusal({ field: 'uri', fix: `how to work with cut0 has no part ${m[1]}.${didYouMean(m[1], skillParts())} The parts: ${skillParts().join(', ')}.` }, 404);
+      return { uri, mimeType: 'text/markdown', markdown };
+    }
     if ((m = /^cut0:\/\/md\/([^/]+)\/([a-z]+)$/.exec(uri))) {
       if (!MD_VIEWS.includes(m[2])) throw new Refusal({ field: 'uri', fix: `the Markdown views are ${MD_VIEWS.map((v) => `cut0://md/<project>/${v}`).join(', ')}.` }, 404);
       if (m[2] === 'glossary') return { uri, mimeType: 'text/markdown', markdown: markdown.glossary() };
@@ -1695,5 +1710,5 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const on = scopeOf(store, calling.getStore());
     return scene || on?.project === project ? standing(project, scene ? { scene } : {}) : { list: standingAll(project), left: null };
   };
-  return { rulingsFor, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, laughsFor, lookedFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
+  return { rulingsFor, asking: () => calling.getStore() ?? null, as: (lane, fn, cap = null, film = null, films = film ? [film] : null) => within(films, () => binding.run(film, () => capping.run(cap, () => calling.run(lane, () => store.namedBy((project) => seen(project, 'P'), fn)))), { run: !!film }), allows, ofFilm, seen, ruleSeen, asHeard: fromElsewhere, speechSeen, reader, openAsks: openAsksOf, shownHits, privateTypes, leftOut, notShared, line, list, search, shotsFor, picturesFirst, laughsFor, lookedFor, comingFor, declared, phrasingsOf, standing, listsIn, writeLists, inboxItem, brief, briefCached, read, vocabulary, relayKey, relayLevel, roles: roleView.brief };
 }

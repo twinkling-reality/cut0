@@ -31,6 +31,8 @@ const OBS_TO_LAYER = Object.freeze({
   'vision.faces_reid': 'faces_reid',
   'speech.text': 'speech',
   'speech.turn': 'speech',
+  'speech.voice': 'speech',
+  'speech.also': 'speech',
   'sound.windows': 'sound',
   'sound.labels': 'sound',
   'motion.ydif': 'motion',
@@ -40,6 +42,9 @@ const OBS_TO_LAYER = Object.freeze({
   'segment.moment': 'segment',
   'vlm.shot': 'vlm',
 });
+
+// What is read by hearing: of a clip with no sound there is nothing to wait for.
+const HEARD_LAYERS = ['sound', 'speech', 'loudness'];
 
 const coverageCache = forgettable();
 
@@ -140,6 +145,8 @@ function buildCoverageSnapshot(store, project) {
       has_meta: hasMeta,
       has_audio: Boolean(a.audio || a.sound),
       layers: new Set(hasMeta ? ['meta'] : []),
+      // The layers that were read of it and found nothing, or that it has nothing for.
+      nothing: new Set(hasMeta && !a.audio && !a.sound ? HEARD_LAYERS : []),
     });
   }
 
@@ -150,6 +157,13 @@ function buildCoverageSnapshot(store, project) {
     if (!v) continue;
     for (const name of names) if (OBS_TO_LAYER[name]) v.layers.add(OBS_TO_LAYER[name]);
   }
+
+  // A clip was listened to for words where its sound has no speech in it, or where it was written down and no line came
+  // of it. Nothing is stored of the words then, so it is told by the reading itself.
+  const quiet = new Map(db.prepare("SELECT asset, json_array_length(value, '$.spans') AS n FROM observations WHERE project = ? AND asset IS NOT NULL AND name = 'sound.speech' ORDER BY event").all(project).map((r) => [r.asset, r.n === 0]));
+  const written = db.prepare("SELECT DISTINCT asset FROM runs WHERE project = ? AND asset IS NOT NULL AND extractor = 'cut0.speech'").all(project).map((r) => r.asset);
+  for (const id of [...[...quiet].filter(([, none]) => none).map(([id]) => id), ...written]) byId.get(id)?.nothing.add('speech');
+  for (const v of videos) for (const l of v.nothing) if (v.layers.has(l)) v.nothing.delete(l); else v.layers.add(l);
 
   // Distinguish VLM cloud vs local via events actor_tool.
   const vlmRows = db.prepare(`
@@ -190,6 +204,12 @@ function buildCoverageSnapshot(store, project) {
   return snapshot;
 }
 
+// Whether the words are all there, so that nobody waits for more of them.
+function wordsLine({ covered, total, nothing_found: none = 0 }) {
+  const has = `${covered - none} ${covered - none === 1 ? 'has' : 'have'} words${none ? ` and ${none} ${none === 1 ? 'has' : 'have'} none` : ''}`;
+  return covered === total ? `Listened to every video for spoken words: ${has}.` : `Listened to ${covered} of ${total} videos for spoken words${covered ? `: ${has}` : ''}. Not to the rest yet.`;
+}
+
 export function projectCoverage(store, project, opts = {}, reader = OWNER_READER) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
@@ -217,8 +237,11 @@ export function projectCoverage(store, project, opts = {}, reader = OWNER_READER
   for (const l of COVERAGE_LAYERS) {
     const cov = pool.filter((v) => v.layers.has(l)).length;
     const missing = pool.filter((v) => !v.layers.has(l)).map((v) => v.id);
+    const nothing = pool.filter((v) => v.nothing.has(l)).length;
     layers[l] = {
       covered: cov,
+      // Of those that are covered: read, and nothing was found.
+      ...(nothing ? { nothing_found: nothing } : {}),
       total: pool.length,
       missing: missing.length,
       pct: pool.length ? Math.round((cov / pool.length) * 1000) / 10 : 100,
@@ -265,7 +288,7 @@ export function projectCoverage(store, project, opts = {}, reader = OWNER_READER
     by_source: bySource,
     missing_by_layer: missingByLayer,
     ...(assetsOut ? { missing_assets: assetsOut } : {}),
-    line: `Coverage for ${project}: ${fullyLabelled}/${pool.length} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${pool.length}, segment ${layers.segment.covered}/${pool.length}, faces_reid ${layers.faces_reid.covered}/${pool.length}).`,
+    line: `Coverage for ${project}: ${fullyLabelled}/${pool.length} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${pool.length}, segment ${layers.segment.covered}/${pool.length}, faces_reid ${layers.faces_reid.covered}/${pool.length}).${pool.length ? ` ${wordsLine(layers.speech)}` : ''}`,
   };
 }
 
