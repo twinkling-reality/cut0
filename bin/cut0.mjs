@@ -5,15 +5,19 @@
 // doctor: 0 when nothing stops cut0 from starting, 1 when something does.
 // What a person caused or can fix is one plain line with the step that fixes it (src/cli-said.mjs); a
 // fault in cut0 keeps its trace.
-// Only Node's own modules, and the two files that say what is wrong, are imported up here: the engine
-// is loaded by the command that needs it, so doctor still runs, and says so, on a Node too old for it.
+// Only Node's own modules, the two files that say what is wrong and the one that says where the data is
+// are imported up here: the engine is loaded by the command that needs it, so doctor still runs, and
+// says so, on a Node too old for it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandOf, COMMANDS, optionsLine, parse } from '../src/cli-options.mjs';
 import { Said, nodeLine, unknownCommand, plainError, lastPort, startStep, noAnswer, notSent, keyLine, holderOf, notThere, SERVICE_ENV, NOT_STARTED } from '../src/cli-said.mjs';
+import { appOf, usualData } from '../src/usual-data.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+// A command an agent runs from inside the Mac app finds the programs the app brought, as its cut0 does.
+if (appOf()) process.env.PATH = [path.join(appOf(), 'Contents', 'Resources', 'tools'), process.env.PATH].filter(Boolean).join(path.delimiter);
+
 const USAGE = `usage: cut0 <command> [options]
 
   New here: cut0 doctor says what this Mac needs, cut0 demo opens an example film, and
@@ -26,7 +30,7 @@ const USAGE = `usage: cut0 <command> [options]
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
              [--agent <program>] [--agent-model <name>] [--max-runs <n>]   (the claude CLI that runs Ask and Agent requests)
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
-  demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--no-serve]
+  demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--clips <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
   doctor     [--data <dir>] [--keys <dir>] [--port 4756] [--cache <dir>] [--separate <dir>] [--agent <program>]
              [--claude-projects <dir>] [--separate-device mps|cpu] [--backups <dir>] [--agents <dir>] [--json]
@@ -151,7 +155,7 @@ const USAGE = `usage: cut0 <command> [options]
   --accept-log starts even when the log does not match its chain or head, and says so in the log.
   --new starts an empty log where cut0 would ask about the one that was there before.`;
 
-const defaultData = () => path.resolve(HERE, '..', '..', 'cut0-data');
+const defaultData = () => usualData();
 
 const dataOf = (a) => path.resolve(a.data ?? defaultData());
 
@@ -623,6 +627,7 @@ async function main(argv) {
           keyDir: typeof a.keys === 'string' ? a.keys : undefined,
           boardDir: typeof a.board === 'string' ? a.board : undefined,
           cacheDir: typeof a.cache === 'string' ? a.cache : undefined,
+          clipsDir: typeof a.clips === 'string' ? a.clips : undefined,
           quiet: true,
         });
       } catch (e) {

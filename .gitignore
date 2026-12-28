@@ -12,3 +12,4 @@ dist/
 *.wav
 *.fcpbundle
 __pycache__/
+/mac/vendor/

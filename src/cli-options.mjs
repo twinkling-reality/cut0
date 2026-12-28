@@ -15,7 +15,7 @@ const SERVE = { values: 'data port keys board cache backups claude-projects clau
 const MINT = 'lane scopes model role title goal project scene thread';
 export const COMMANDS = {
   serve: takes(SERVE),
-  demo: takes({ values: 'port data keys board cache', flags: 'no-serve' }),
+  demo: takes({ values: 'port data keys board cache clips', flags: 'no-serve' }),
   doctor: takes({ values: 'data keys port cache separate separate-device agent claude-projects agents backups', flags: 'json' }),
   service: takes({
     sub: {

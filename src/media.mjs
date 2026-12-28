@@ -474,6 +474,14 @@ function ffmpegRun(io, { onProgress, duration, onLine, onData, signal }) {
   });
 }
 
+// Which encoders this ffmpeg was built with, looked up once (used by demo/fallback where libx264 is absent).
+let encoders = null;
+export async function hasEncoder(name) {
+  encoders ??= run('ffmpeg', ['-hide_banner', '-v', 'error', '-encoders'], { timeoutMs: 30000 })
+    .then(({ stdout }) => new Set(stdout.split('\n').map((l) => /^\s*[VAS][A-Z.]{5}\s+(\S+)/.exec(l)?.[1]).filter(Boolean)), (e) => { encoders = null; throw e; });
+  return (await encoders).has(name);
+}
+
 let ffmpegVersion = null;
 export async function toolVersion() {
   if (!ffmpegVersion) {

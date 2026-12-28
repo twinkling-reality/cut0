@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appOf } from './usual-data.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -101,9 +102,11 @@ export function lastPort(keyDir) {
   } catch { return null; }
 }
 
-// The command that starts cut0, for the port and the data folder a command was looking for.
-export function startStep({ port = null, data = null, usual = 4756 } = {}) {
+// The command that starts cut0, for the port and the data folder a command was looking for. The cut0 inside
+// the Mac app is started by the app, on the port and the folder it keeps.
+export function startStep({ port = null, data = null, usual = 4756, app = appOf() } = {}) {
   const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+  if (app) return `open ${q(app)}`;
   return `${port && port !== usual ? `CUT0_PORT=${port} ` : ''}${data ? `CUT0_DATA=${q(data)} ` : ''}zsh scripts/dev.zsh start`;
 }
 

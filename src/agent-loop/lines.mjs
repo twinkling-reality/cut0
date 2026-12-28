@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { lastPort, startStep } from '../cli-said.mjs';
 import { CLONE, defaultKeyDir, readRecord, realOf } from '../key-folder.mjs';
 import { gateFolder } from '../heavy/limits.mjs';
+import { usualData } from '../usual-data.mjs';
 
 export const CUT0 = fs.realpathSync(fileURLToPath(new URL('../../bin/cut0.mjs', import.meta.url)));
 const quoted = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`);
@@ -35,7 +36,7 @@ export const MCP_REMOVE = ['mcp', 'remove', '--scope', 'local', 'cut0'];
 export const mcpWords = (lane, keyDir) => ['mcp', 'add', '--transport', 'stdio', '--scope', 'local', 'cut0', '--', nodePath(), CUT0, 'mcp', '--lane', lane, '--keys', keyDir];
 export const mcpAdd = (lane, keyDir) => ['claude', ...mcpWords(lane, keyDir)].map(quoted).join(' ');
 // A person reads and pastes these: the key folder cut0 finds by itself is left out.
-const USUAL = realOf(path.resolve(CLONE, '..', 'cut0-data'));
+const USUAL = realOf(usualData(CLONE));
 const keys = (keyDir) => (!keyDir || keyDir === defaultKeyDir(USUAL) ? [] : ['--keys', keyDir]);
 export const addLine = (lane, keyDir) => line('hooks', 'add', lane, ...keys(keyDir));
 // What an agent runs to ask the person for a folder (setup/use.mjs), and to use a tool of cut0's from the

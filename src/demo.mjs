@@ -13,6 +13,7 @@ import { Refusal } from './refusal.mjs';
 import { holdFolder, LOCK_FILE, NOTE } from './folder-lock.mjs';
 import { startDaemon } from './daemon.mjs';
 import { probePort, whichOn } from './doctor-probes.mjs';
+import { hasEncoder } from './media.mjs';
 import { needSaid } from './needs.mjs';
 import { Said } from './cli-said.mjs';
 import { extractorActor } from './store.mjs';
@@ -53,15 +54,17 @@ const DEMO_CLIPS = [
   { file: 'dusk.mp4', uid: 'U-DUSK', filter: 'yuvtestsrc=size=320x180:rate=30:duration=4', freq: 880, duration: 4 },
 ];
 
-async function generateClips(footageDir) {
+// With a folder of clips by these names, as the Mac app has one, the example film is made of them.
+export async function makeClips(footageDir, from = null) {
   fs.mkdirSync(footageDir, { recursive: true, mode: 0o700 });
   for (const c of DEMO_CLIPS) {
     const out = path.join(footageDir, c.file);
     if (fs.existsSync(out)) continue;
+    if (from && fs.existsSync(path.join(from, c.file))) { fs.copyFileSync(path.join(from, c.file), out); continue; }
     await ff([
       '-f', 'lavfi', '-i', c.filter,
       '-f', 'lavfi', '-i', `aevalsrc=0.1*sin(2*PI*${c.freq}*t):s=48000:d=${c.duration}`,
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      ...(await hasEncoder('libx264') ? ['-c:v', 'libx264', '-preset', 'ultrafast'] : ['-c:v', 'h264_videotoolbox', '-allow_sw', '1']), '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-shortest', '-movflags', '+faststart',
       out,
     ]);
@@ -217,7 +220,7 @@ export async function createDemo(opts = {}) {
   try {
     if (fs.readdirSync(realData).some((n) => n !== NOTE && n !== LOCK_FILE)) throw new Refusal({ field: 'data', fix: 'the demo data folder already exists and is not empty: give a fresh folder so existing data is never overwritten.' }, 409);
     opts.begin?.();
-    await generateClips(footageDir);
+    await makeClips(footageDir, opts.clipsDir ? path.resolve(opts.clipsDir) : null);
     // Its Claude Code chats are an empty folder of its own: an example never looks in the person's.
     fs.mkdirSync(path.join(realData, CHATS), { mode: 0o700 });
   } catch (e) { held.release(); throw e; }

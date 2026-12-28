@@ -79,6 +79,8 @@ export const SLOW = 'This Mac is busy now. New clips are read in all the same, o
 function closedWhy(real, open) {
   try { open(real); return null; } catch (e) { return e?.code === 'EPERM' ? FIX.denied : e?.code === 'EACCES' ? FIX.closed : FIX.missing; }
 }
+// Its code, so that the page in the Mac app can open the very place where that is allowed.
+const closed = (why) => new Refusal({ field: 'folder', fix: why, ...(why === FIX.denied ? { code: 'denied' } : {}) }, why === FIX.missing ? 404 : 403);
 const openFolder = (dir) => { const d = fs.opendirSync(dir); try { d.readSync(); } finally { d.closeSync(); } };
 
 // keep: the folders cut0 keeps its own files in (the data folder, the key folder): never ingested.
@@ -112,7 +114,7 @@ function footageFolder(folder, { keep = [], stat = fs.statSync, open = openFolde
   if (at.disk || at.home) bad('folder', FIX.wide);
   if (at.own) bad('folder', FIX.own);
   const why = closedWhy(real, open);
-  if (why) bad('folder', why, why === FIX.missing ? 404 : 403);
+  if (why) throw closed(why);
   return real;
 }
 
@@ -206,7 +208,7 @@ export function createOwnerIngest({ store, ingest, dataDir, keyDir = null }) {
     if (typeof input.project === 'string') again(input.project, real);
     const until = Date.now() + LOOK_MS;
     let more = false;
-    const files = await listMedia(real, { skip: keep.filter(Boolean), stop: () => (more ||= Date.now() > until) });
+    const files = await listMedia(real, { skip: keep.filter(Boolean), stop: () => (more ||= Date.now() > until) }).catch((e) => { throw e?.code ? closed(closedWhy(real, () => { throw e; })) : e; });
     return { name: path.basename(real), clips: files.length, ...(more ? { more } : {}) };
   }
   // The folder the owner said yes to, looked at again: still at its path, and still one cut0 reads in.

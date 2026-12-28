@@ -40,11 +40,30 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return fal
 const syncDir = (dir) => { const fd = fs.openSync(dir, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
 const no = (...lines) => ({ code: 2, lines });
 
-// The backups in a folder, one line each, newest first, those of this data folder's log before any
-// other. log: the hash of its first event, or null when nothing says which log it is.
-function listed(dir, again, log) {
+// The backups in a folder, newest first, as listBackups has them, with other: whether it is of another log
+// than the one with this first event's hash (null when nothing says which log it is).
+export function copiesIn(dir, log) {
   const mark = markOf(log);
-  const all = listBackups(dir).map((b) => ({ ...b, other: !!mark && ![mark, null].includes(b.log ?? markOf(firstIn(path.join(dir, b.name)))) }));
+  return listBackups(dir).map((b) => ({ ...b, other: !!mark && ![mark, null].includes(b.log ?? markOf(firstIn(path.join(dir, b.name)))) }));
+}
+// Where a data folder's backups are and which there are: the folder named, else the one it was last
+// started with, else the one in it.
+export function copiesOf({ dataDir: asked, given = null, root = keysRoot(), backupsDir = null }) {
+  const dataDir = realOf(asked);
+  const was = readRecord(given ? realOf(given) : keyDirOf(dataDir, { root }));
+  const dir = path.resolve(backupsDir ?? was?.backups ?? path.join(dataDir, 'backups'));
+  return { dir, all: () => copiesIn(dir, hashAt(path.join(dataDir, DB_NAME), 1) ?? was?.log) };
+}
+
+// The backups of this log for its own cut0 while it runs, each with its size in bytes.
+export function ownBackups(dir, db) {
+  const first = db.prepare('SELECT hash FROM events ORDER BY id LIMIT 1').get();
+  return copiesIn(dir, first?.hash ?? null).filter((b) => !b.other).map((b) => ({ ...b, bytes: fs.statSync(path.join(dir, b.name)).size }));
+}
+
+// The same, one line each, those of this data folder's log before any other.
+function listed({ dir, all: copies }, again) {
+  const all = copies();
   if (!all.length) return no(`There is no backup in ${dir}. Name the folder they are in with --backups <folder>, or give a backup's path: ${again('<backup>')}`);
   const line = (b) => `  ${b.name}  ${b.ahead ? "made while this Mac's clock was ahead" : day(nameTime(b.time))}, ${events(b.head)}${b.hand ? ', made by hand' : ''}${b.broken ? '. Its log does not hold together, so it cannot be put back' : ''}`;
   const [own, others] = [all.filter((b) => !b.other), all.filter((b) => b.other)];
@@ -70,11 +89,14 @@ function fileOf(backup, dir) {
 // What a restore that was cut off (the Mac went down) can leave: its copy of the backup, which is
 // taken away, and the old database moved aside with its side files still in place. Those go to the
 // database they belong to: the newest one set aside without any.
-function mend(dataDir) {
+export function clearHalf(dataDir) {
   for (const f of fs.readdirSync(dataDir)) {
     const pid = /^\.cut0\.db\.restore-(\d+)-[0-9a-f]{8}(-wal|-shm|-journal)?$/.exec(f)?.[1];
     if (pid && Number(pid) !== process.pid && !alive(Number(pid))) fs.rmSync(path.join(dataDir, f), { force: true });
   }
+}
+function mend(dataDir) {
+  clearHalf(dataDir);
   const at = path.join(dataDir, DB_NAME);
   if (exists(at) || !SIDES.some((s) => exists(at + s))) return;
   const kept = fs.readdirSync(dataDir).filter((f) => /^cut0\.db\.replaced-\d{8}T\d{6}Z(-\d+)?$/.test(f)).sort();
@@ -83,7 +105,9 @@ function mend(dataDir) {
 }
 
 // opts: backup (a path or a name; without one the backups are listed), dataDir, given (--keys), root,
-// backupsDir, replace. onStep is for tests: it is called before each step that changes something.
+// backupsDir, replace. look: only say whether it could be put back, and change nothing. What comes back
+// has full when the disk had no room. onStep is for tests: it is called before each step that changes
+// something.
 export async function restore(opts) {
   let begun = false;
   try {
@@ -91,14 +115,14 @@ export async function restore(opts) {
   } catch (e) {
     const why = inTheWay(e, realOf(opts.dataDir));
     if (!why) throw e;
-    return no(`${why[0]} ${begun ? 'The restore was cut off, and nothing is lost: run it again, and it goes on from there.' : 'Nothing was changed.'}`, why[1]);
+    return { ...(why.full ? { full: true } : {}), ...no(`${why[0]} ${begun ? 'The restore was cut off, and nothing is lost: run it again, and it goes on from there.' : 'Nothing was changed.'}`, why[1]) };
   }
 }
 
 // What the disk or the permissions had against a file that was to be written, as [what is wrong, the
 // step], or null when it is something else. A backup that cannot be read is said before (cannotRead).
 function inTheWay(e, dataDir) {
-  if (diskFull(e) || e?.code === 'EDQUOT') return [`The disk ${dataDir} is on is full: a restore needs room there, up to the size of the database.`, 'Make room on it, then run this again.'];
+  if (diskFull(e) || e?.code === 'EDQUOT') return Object.assign([`The disk ${dataDir} is on is full: a restore needs room there, up to the size of the database.`, 'Make room on it, then run this again.'], { full: true });
   const file = e?.dest ?? e?.path;
   if (typeof file !== 'string') return null;
   const at = !e.dest && exists(file) ? file : path.dirname(file);
@@ -117,18 +141,17 @@ function cannotRead(file) {
   }
 }
 
-async function putBack({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, replace = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
+async function putBack({ backup = null, dataDir: asked, given = null, root = keysRoot(), backupsDir = null, replace = false, look = false, onStep = () => {}, onEvents = null, now = () => new Date() }) {
   const dataDir = realOf(asked);
-  // Where the backups are: the folder named, else the one this data folder was last started with.
-  const was = readRecord(given ? realOf(given) : keyDirOf(dataDir, { root }));
-  const folder = path.resolve(backupsDir ?? was?.backups ?? path.join(dataDir, 'backups'));
+  const there = copiesOf({ dataDir, given, root, backupsDir });
+  const folder = there.dir;
   const keyed = given ? ['--keys', realOf(given)] : [];
   const own = ['--data', dataDir, ...keyed, ...(backupsDir ? ['--backups', folder] : [])];
   // The folder of the nights, for the start after this one: cut0 makes them there only when it is named.
   const nights = folder === path.join(dataDir, 'backups') ? null : folder;
   const again = (name, ...more) => command('restore', name, ...own, ...more);
   const db = path.join(dataDir, DB_NAME);
-  if (!backup) return listed(folder, again, hashAt(db, 1) ?? was?.log);
+  if (!backup) return listed(there, again);
   const named = fileOf(backup, folder);
   if (!named) return no(`There is no backup at ${backup}${backup.includes('/') ? '' : `, nor in ${folder}`}. ${command('restore', ...own)} lists them.`);
   let source;
@@ -164,6 +187,8 @@ async function putBack({ backup = null, dataDir: asked, given = null, root = key
     const end = read.ends.last;
     const shared = notShared(dir, dataDir, { log: read.ends.first.hash, root });
     if (shared) return no(`${shared.line} Nothing was changed.`, `If you meant that one: ${command('restore', backup, '--data', otherWith(dir, dataDir, read.ends.first.hash), ...keyed, ...(backupsDir ? ['--backups', folder] : []))}. To make a second data folder from this backup, run this again without --keys.`);
+
+    if (look) return { code: 0, lines: [] };
 
     // ---------- what is there now ----------
     const said = compare(db, read.ends, part);
