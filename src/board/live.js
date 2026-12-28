@@ -17,6 +17,7 @@
 // A request that nothing answers is why cut0 is asked (lost), never by itself a reason to say so.
 // While it does not answer it is asked again each AGAIN_MS, and what the page wanted to read waits
 // for it (api.js); once it answers again every `back` is run, so the page is brought up to date.
+import { canChoose, signIn } from './mac-app.js';
 
 const AGAIN_MS = 2000;
 export const ANSWER_MS = 10000;
@@ -91,7 +92,16 @@ async function asked() {
   if (down && !K.down) for (const f of aways) f();
   K.down = down;
   document.documentElement.toggleAttribute('data-away', !!down);
-  if (!down) { K.closed = K.open && s?.signed_in === false; K.says = s; if (!K.closed) K.way = null; }
+  if (!down) {
+    let signedOut = K.open && s?.signed_in === false;
+    if (signedOut && canChoose() && (await signIn())) {
+      signedOut = false;
+      if (s) s.signed_in = true;
+    }
+    K.closed = signedOut;
+    K.says = s;
+    if (!K.closed) K.way = null;
+  }
   if (down || K.closed) again();
   tell();
   settled();

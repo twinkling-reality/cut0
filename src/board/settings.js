@@ -46,6 +46,7 @@ import { fadeHead } from './fade.js';
 import { chatsPart, deafChat, followChats, READS as READS_CHAT, TYPED as TYPED_CHAT, VERSIONS as VERSIONS_CHAT } from './chats.js';
 import { chooseFolder, nameOfFolder, lookIn, leavingWords, saidOf, IN_FILM } from './choose-folder.js';
 import { identityGroup } from './identity-settings.js';
+import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
@@ -395,18 +396,21 @@ async function copyOf(r) {
   const line = await navigator.clipboard.writeText(r.copy).then(() => 'Copied.', () => 'Not copied. Select the line and press Command C.');
   if (S === me) { me.said.set(r.key, { line }); me.page.draw(); }
 }
-// This browser, which stays signed in for as long as it is used.
-const browserRow = () => ({
-  key: 'browser', name: 'This browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}`,
-  change: { kind: 'do', label: 'Sign out', run: async (r) => {
-    const me = S;
-    me.busy = r.key;
-    draw();
-    try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return me.page.draw(); }
-    forgetSince();
-    location.assign('/');
-  } },
-});
+// This browser, which stays signed in for as long as it is used. In the Mac app the window signs itself in
+// automatically, so there is no Sign out button to leave it stuck.
+const browserRow = () => (canChoose()
+  ? { key: 'browser', name: 'This app', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}` }
+  : {
+    key: 'browser', name: 'This browser', value: signedSince() ? `Signed in since ${dayOf(signedSince())}` : 'Signed in', short: signedSince() && `Since ${dayOf(signedSince())}`,
+    change: { kind: 'do', label: 'Sign out', run: async (r) => {
+      const me = S;
+      me.busy = r.key;
+      draw();
+      try { await me.api.post('/api/session/logout'); } catch { me.busy = null; me.said.set(r.key, { line: 'cut0 could not be reached, so this browser is still signed in.', refused: true }); return me.page.draw(); }
+      forgetSince();
+      location.assign('/');
+    } },
+  });
 
 // The most one run may cost, its plan and its change together, with whose account it is and what the runs
 // that ended really cost (run-cost.mjs), so that the number is set from those. They are of every film.
@@ -521,11 +525,13 @@ function folderFacts(x, moving) {
 // Return on a folder where something failed: what failed and can work now is queued again, and
 // nothing that finished is. While what stops it is still so the daemon's reason says that, and not
 // twice, since it stands right over that line already.
-const tryAgain = (x) => ({
-  kind: 'act', label: 'Try again', again: ['folders'], post: ['/api/owner/try-again', { project: S.project, folder: x.path }],
-  took: (a, r) => S.said.set(r.key, { line: a?.line ?? '' }),
-  refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
-});
+const tryAgain = (x) => (shut(x.ingest?.problems)
+  ? { kind: 'do', label: ALLOW, run: () => allow() }
+  : {
+    kind: 'act', label: 'Try again', again: ['folders'], post: ['/api/owner/try-again', { project: S.project, folder: x.path }],
+    took: (a, r) => S.said.set(r.key, { line: a?.line ?? '' }),
+    refused: (line, r) => (line.toLowerCase() === `not tried: ${r.value}.`.toLowerCase() ? 'Not tried.' : line),
+  });
 
 // The row that adds one to a part: a folder chosen in the Mac's own window (choose-folder.js; `folder` is
 // what for), wherever folders are listed, its path typed where no window can open; `how` for what is

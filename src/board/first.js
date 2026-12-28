@@ -15,6 +15,7 @@ import { agoOf } from './chapters-agents.js';
 import { nextLabel } from './next.js';
 import { firstOf, ACTS, FIELDS, fieldOf } from './first-facts.js';
 import { filmName, drawBehind } from './film-about.js';
+import { ALLOW } from './mac-app.js';
 
 const NAME = { under: 12, line: 14 };
 // The one place: 16% of the window high, or what a quarter of its width gives a 16 by 9 picture.
@@ -34,8 +35,8 @@ const FILLS = new Set(['add', 'again']);
 export function cornerOf(st, first, waiting, undo = null) {
   if (st.ask.on) return [{ id: 'send', keys: ['Return'], label: FIELDS[st.ask.mode]?.[1] ?? 'Send' }, { id: 'cancel', keys: ['Esc'], label: 'Cancel' }];
   // A folder chosen is added by that. One cut0 could not take leaves nothing to go back from, so the place
-  // goes on asking for footage, with why under it.
-  if (st.chosen) return st.chosen.busy ? [] : [{ id: 'next', keys: ['J'], label: ACTS.add }];
+  // goes on asking for footage, with why under it; one macOS kept shut opens System Settings in one press.
+  if (st.chosen) return st.chosen.busy ? [] : [{ id: 'next', keys: ['J'], label: st.chosen.shut ? ALLOW : ACTS.add }];
   const label = waiting ? nextLabel(waiting) : first.act ? ACTS[first.act] : null;
   // With a question or his answer in hand and nothing after it, the way back to the footage.
   const next = label ? [{ id: 'next', keys: ['J'], label }] : st.chap.loose ? [{ id: 'escape', keys: ['Esc'], label: 'Back' }] : [];

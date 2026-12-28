@@ -5,6 +5,27 @@
 // /api/owner/begin and /finish as before.
 import { sseParser } from './model.js';
 import { ANSWER_MS, opened, opens, lost, refused, whole, streaming, heard, told } from './live.js';
+import { canChoose, signIn } from './mac-app.js';
+
+const APP_PASSKEY_MSG = 'Passkeys and Touch ID are not available in the Mac app window. Choose File → Open in Browser (⌘⇧B) to sign with a passkey.';
+function isPasskeyUnavailable(err) {
+  if (!err) return false;
+  return err.name === 'NotSupportedError' || err.name === 'SecurityError' || err.name === 'TypeError';
+}
+async function getPasskeyAssertion(publicKey, cancelledLine) {
+  if (!globalThis.PublicKeyCredential || !navigator.credentials?.get) {
+    throw new Refused(canChoose() ? APP_PASSKEY_MSG : cancelledLine);
+  }
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey) });
+  } catch (err) {
+    if (canChoose() && isPasskeyUnavailable(err)) throw new Refused(APP_PASSKEY_MSG);
+    throw new Refused(cancelledLine);
+  }
+  if (!cred) throw new Refused(cancelledLine);
+  return cred;
+}
 
 export class Refused extends Error {
   constructor(line, status = 0, error = null, problems = [], answer = null) {
@@ -49,6 +70,7 @@ async function call(path, init, held = null) {
     }
     try { return answer(r, text); } catch (e) {
       if (!e.gone) throw e;
+      if (canChoose() && !tries && (await signIn())) continue;
       const out = refused();
       if (!held || !opens() || (!(await out) && tries)) throw e;
       held();
@@ -84,8 +106,7 @@ export function createApi() {
     },
     async signInPasskey() {
       const begin = await post('/api/session/passkey/begin', {});
-      const cred = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(begin.publicKey) }).catch(() => null);
-      if (!cred) throw new Refused('Sign-in cancelled: the passkey was not given.');
+      const cred = await getPasskeyAssertion(begin.publicKey, 'Sign-in cancelled: the passkey was not given.');
       return post('/api/session/passkey/finish', { assertion: cred.toJSON() });
     },
     read: (path) => reading(path, { credentials: 'same-origin' }).then((x) => { opened(); return x; }),
@@ -94,8 +115,7 @@ export function createApi() {
       const begin = await post('/api/owner/begin', { ops });
       const body = { challenge: begin.challenge, events: begin.events };
       if (begin.publicKey) {
-        const cred = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(begin.publicKey) }).catch(() => null);
-        if (!cred) throw new Refused('Nothing was changed: the passkey was not given.');
+        const cred = await getPasskeyAssertion(begin.publicKey, 'Nothing was changed: the passkey was not given.');
         body.assertion = cred.toJSON();
       }
       return post('/api/owner/finish', body);

@@ -50,6 +50,7 @@ import { createLinked, idsIn, keepLinked, takeLinked } from './linked.js';
 import { createFilms, NEW } from './films.js';
 import { filmName } from './film-about.js';
 import { cornersOf, travel, calmNow } from './motion.js';
+import { SHUT, allow, canChoose, shut, signIn as macAppSignIn, tryAllowed } from './mac-app.js';
 
 const root = document.getElementById('board');
 // What is asked here is asked for the film that is open: an answer that comes when he has gone to another is
@@ -426,7 +427,7 @@ const firstWaits = () => nextOf(st.waiting.filter((x) => x.kind !== 'rule' || !f
 // one panel, or Settings where a chat is connected.
 function firstAct(act = null) {
   if (st.gone || st.ask.on || !firstMinute()) return;
-  if (st.chosen && !act) return chooseFootage();
+  if (st.chosen && !act) return st.chosen.shut ? allow() : chooseFootage();
   if (beforeStanding(st.project)) { if (!act) nextBefore(); else if (!askBefore()) openPlace('ask'); return; }
   const first = { ...firstOf(st.first), ...(act ? { act } : {}) };
   if (first.act === 'connect') return openPlace('chats');
@@ -445,38 +446,43 @@ function openFirst(first) {
 // The folder his footage is in. Choosing it is the yes: it is added at once, and its name and how many
 // clips are in it stand in the empty place meanwhile. One cut0 cannot take stands there with why, and the
 // place goes on asking. Cancelled, the screen is as it was. Where no window can open, the path is typed.
-async function chooseFootage() {
-  if (st.chosen?.busy) return;
-  let folder = null;
-  let name = null;
-  // With clips there by now, or a version, the words stand where the film's do.
-  const not = (line) => {
+async function tryChosenFolder(folder, name = nameOfFolder(folder)) {
+  const not = (line, isShut = false) => {
     const place = folder && firstMinute() && !st.first.clips.length;
-    st.chosen = place ? { folder, name, line, fault: true } : null;
+    st.chosen = place ? { folder, name, line, fault: true, ...(isShut ? { shut: true } : {}) } : null;
     if (!place) st.said = line;
     draw();
   };
   try {
-    const a = await chooseFolder(api);
-    if (!a || st.gone) return;
-    if (a.none) { if (!st.ask.on && firstMinute()) openFirst({ act: 'add', path: firstOf(st.first).path }); return; }
-    folder = a.folder;
-    name = nameOfFolder(folder);
     st.said = '';
     st.chosen = { folder, name, busy: true };
     draw();
     const look = await lookIn(api, folder, st.project);
+    if (look.shut) return not(SHUT, true);
     st.chosen = { folder, name, line: look.line, fault: look.fault, busy: look.ready };
     draw();
     if (!look.ready) return;
     const r = await addFolder(folder);
-    if (r.refused) return not(saidOf(r.refused));
+    if (r.refused) return not(saidOf(r.refused), !!r.shut);
     st.chosen = null;
     await showAdded(r.project);
   } catch (e) {
     if (gone(e)) return;
-    // Not added, and why.
-    not(e instanceof Refused ? saidOf(e.line) : 'cut0 could not be reached. Nothing was added.');
+    const isShut = e instanceof Refused && shut(e.problems);
+    not(isShut ? SHUT : e instanceof Refused ? saidOf(e.line) : 'cut0 could not be reached. Nothing was added.', isShut);
+  }
+}
+async function chooseFootage() {
+  if (st.chosen?.busy) return;
+  try {
+    const a = await chooseFolder(api);
+    if (!a || st.gone) return;
+    if (a.none) { if (!st.ask.on && firstMinute()) openFirst({ act: 'add', path: firstOf(st.first).path }); return; }
+    await tryChosenFolder(a.folder, nameOfFolder(a.folder));
+  } catch (e) {
+    if (gone(e)) return;
+    st.said = e instanceof Refused ? saidOf(e.line) : 'cut0 could not be reached. Nothing was added.';
+    draw();
   }
 }
 // The way back from a folder cut0 could not take to the screen as it was.
@@ -499,7 +505,7 @@ async function addFolder(folder) {
   const add = (title) => api.act([{ op: 'ingest', project, folder, ...(made ? { title } : {}) }, ...(!made && title ? [{ op: 'project_title', project, title }] : [])]);
   // A folder whose name cannot be a film's (one that reads as a file's) gives the film a plain one.
   const r = await add(named).catch((e) => { if (named && e.problems?.some((p) => p.field === 'title')) return add(PLAIN_TITLE); throw e; });
-  if (r?.ingest?.refused) return { refused: r.ingest.refused };
+  if (r?.ingest?.refused) return { refused: r.ingest.refused, shut: /macOS does not let cut0 read/i.test(r.ingest.refused) };
   if (!made && named) st.title = named;
   st.undo = { project, folder };
   return { project };
@@ -2062,6 +2068,12 @@ function live() {
     if (st.live.apply(msg).reread || heard) { rereadSoon(); footageChanged(); settingsChanged(); storyChanged(); }
   }, { after: readAt });
 }
+// Back from System Settings: retry a folder that macOS kept shut, and any already-added denied folders.
+addEventListener('focus', () => {
+  if (!canChoose() || st.gone) return;
+  if (st.chosen?.shut && !st.chosen.busy) tryChosenFolder(st.chosen.folder, st.chosen.name);
+  else if (st.project) tryAllowed(api, st.project).then((did) => { if (did) { rereadSoon(); settingsChanged(); } }, () => {});
+});
 // The address opened while the page is there: on its own film at once, on another by opening it again.
 addEventListener('hashchange', async () => {
   const ids = idsIn(location.hash);
@@ -2130,6 +2142,7 @@ async function start() {
   if (!linked.ids) clean();
   let signed = false;
   if (code) signed = await api.open(code).then(() => true, () => false);
+  if (!signed && canChoose()) signed = await macAppSignIn();
   if (signed) markSince();
   if (!signed) {
     const s = await status();

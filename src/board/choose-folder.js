@@ -2,6 +2,7 @@
 // app the app opens the window (mac/App.swift) and cut0 is never asked for a second one; in a browser
 // cut0 opens it (src/ingest/choose.mjs). Where neither can, the path is typed.
 import { Refused } from './api.js';
+import { shut } from './mac-app.js';
 
 const app = () => globalThis.webkit?.messageHandlers?.folder ?? null;
 let inApp = false;
@@ -39,7 +40,8 @@ export async function lookIn(api, folder, project = null) {
     return { line: line && line[0].toUpperCase() + line.slice(1), ready: a.clips > 0 || !!a.more };
   } catch (e) {
     if (!(e instanceof Refused) || e.gone) throw e;
-    return { line: e.problems.some((p) => p?.code === 'in-film') ? IN_FILM : saidOf(e.line), fault: true, ready: false };
+    const isShut = shut(e.problems);
+    return { line: e.problems.some((p) => p?.code === 'in-film') ? IN_FILM : saidOf(e.line), fault: true, ready: false, ...(isShut ? { shut: true } : {}) };
   }
 }
 // The question before a folder is taken out of the film, from what it would do (/api/owner/leaving).
