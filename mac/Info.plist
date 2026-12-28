@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>cut0</string>
+  <key>CFBundleDisplayName</key><string>cut0</string>
+  <key>CFBundleIdentifier</key><string>dev.cut0.app</string>
+  <key>CFBundleExecutable</key><string>cut0</string>
+  <key>CFBundleIconFile</key><string>cut0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array><dict><key>CFBundleURLName</key><string>dev.cut0.app</string><key>CFBundleURLSchemes</key><array><string>cut0</string></array></dict></array>
+  <key>NSDesktopFolderUsageDescription</key><string>cut0 reads the footage in the folders you add, and leaves it where it is.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>cut0 reads the footage in the folders you add, and leaves it where it is.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>cut0 reads the footage in the folders you add, and leaves it where it is.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>cut0 reads the footage in the folders you add, and leaves it where it is.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>cut0 reads the footage in the folders you add, and leaves it where it is.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>cut0 listens to the sound of this Mac while you ask it to, and to nothing else.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict>
+</plist>
