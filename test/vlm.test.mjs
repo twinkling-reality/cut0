@@ -8,11 +8,15 @@ import { openStore } from '../src/store.mjs';
 import { createOwnerViews } from '../src/owner-views.mjs';
 import { queryRangeFacts, parseFactsQuery } from '../src/range-facts.mjs';
 import { queryFootage, parseFootageQuery, analyzersOfProject, parseAnalyzersQuery } from '../src/footage-analysis.mjs';
+import http from 'node:http';
 import {
   analyseAssetVlm,
+  callAnthropicVision,
   selectUnheldTimestamps,
   parseVlmJson,
+  vlmPriceOf,
   VLM_MAX_PX,
+  VLM_SYSTEM_CLIP,
 } from '../src/vlm.mjs';
 import { STILLS_A_CLIP, STILLS_CALL_MAX_USD, STILLS_CAP_USD, createStillsSentViews, stillsSpentUsd } from '../src/stills-sent.mjs';
 import { startTestDaemon, request, forged, boardGet } from './helpers.mjs';
@@ -334,6 +338,73 @@ test('the stills that went are read by the owner alone', async () => {
     assert.deepEqual([(await boardGet(d, '/api/board/stills-sent')).status, (await boardGet(d, '/api/board/stills-sent?project=no-such')).status].map((x) => x >= 400 && x < 500), [true, true]);
   } finally {
     await d.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cloud VLM uses ephemeral prompt caching, respects vlm.cloud_model pricing, and falls back locally when requested', async () => {
+  const dir = makeTempDir('cut0-vlm-cache-');
+  const dbPath = path.join(dir, 'cut0.db');
+  const vid = path.join(dir, 'clip.mp4');
+  makeTestVideo(vid, 4, 640, 360);
+  const store = openStore(dbPath);
+  const received = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      received.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        model: body.model,
+        content: [{ type: 'text', text: JSON.stringify({ segments: [{ from_s: 0, to_s: 4, shot_description: 'Test bars', action: 'static', framing: 'wide', camera_motion: 'locked' }] }) }],
+        usage: { input_tokens: 1000, output_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 800 },
+      }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const apiUrl = `http://127.0.0.1:${server.address().port}/v1/messages`;
+  try {
+    const actor = { actor: 'lead', type: 'agent' };
+    const ext = { actor: 'cut0.probe', type: 'extractor', tool: 'ffprobe', version: 'test' };
+    store.createProject(actor, { id: 'film', title: 'Cache Film' });
+    const aid = 'a0000000000000099';
+    store.recordAsset(ext, 'film', { id: aid, path: vid, type: 'video', probe: { duration: 4, width: 640, height: 360, rate: '24/1' } });
+
+    // Local-first fallback when vlm.cloud is off and fallbackToLocal is true.
+    let localRan = 0;
+    const fb = await analyseAssetVlm({
+      store, project: 'film', assetId: aid, file: vid, backend: 'cloud', fallbackToLocal: true, workDir: dir,
+      callLocal: async () => { localRan += 1; return { model: 'Qwen3-VL-8B-Instruct-Q4_K_M', cost_usd: 0, text: JSON.stringify({ segments: [{ from_s: 0, to_s: 4, shot_description: 'Local fallback' }] }) }; },
+    });
+    assert.equal(fb.status, 'done');
+    assert.equal(fb.backend, 'local');
+    assert.equal(localRan, 1);
+
+    // Enable cloud VLM and select cheaper Haiku model via owner settings.
+    const beg = store.ownerBegin([
+      { op: 'setting', project: 'film', name: 'vlm.cloud', value: true },
+      { op: 'setting', project: 'film', name: 'vlm.cloud_model', value: 'claude-haiku-4-5' },
+    ]);
+    store.ownerFinish(beg);
+
+    const out = await analyseAssetVlm({
+      store, project: 'film', assetId: aid, file: vid, backend: 'cloud', force: true, workDir: dir,
+      callCloud: (o) => callAnthropicVision({ ...o, apiKey: 'sk-ant-test-key-12345', apiUrl }),
+    });
+    assert.equal(out.status, 'done');
+    assert.equal(out.model, 'claude-haiku-4-5');
+    assert.equal(out.cache_read_input_tokens, 800);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].model, 'claude-haiku-4-5');
+    assert.deepEqual(received[0].system, [{ type: 'text', text: VLM_SYSTEM_CLIP, cache_control: { type: 'ephemeral' } }]);
+    const haiku = vlmPriceOf('claude-haiku-4-5');
+    const expectedCost = Math.round(((1000 * haiku.input + 100 * haiku.output + 800 * haiku.cache_read) / 1e6) * 1e6) / 1e6;
+    assert.equal(out.cost_usd, expectedCost);
+  } finally {
+    server.close();
+    store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

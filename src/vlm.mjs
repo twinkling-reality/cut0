@@ -29,7 +29,20 @@ import { ANSWER_MS, WHO_SERVES, keepRefusal, notAnthropic, refusalOf, standingOf
 import { STILLS_CALL_MAX_USD, STILLS_MAX_PX, beginSend, roomUnder, sendAnswered, sendFailed, stillsLimits, stillsSpentUsd, within } from './stills-sent.mjs';
 
 export const VLM_CLOUD_MODEL = 'claude-sonnet-4-6';
-export const VLM_CLOUD_TOOL = 'Anthropic Claude Sonnet Vision';
+export const VLM_CLOUD_MODELS = Object.freeze(['claude-sonnet-4-6', 'claude-haiku-4-5']);
+export const VLM_CLOUD_PRICES = Object.freeze({
+  'claude-sonnet-4-6': Object.freeze({ input: 3, output: 15, cache_write: 3.75, cache_read: 0.30 }),
+  'claude-haiku-4-5': Object.freeze({ input: 1, output: 5, cache_write: 1.25, cache_read: 0.10 }),
+  'claude-opus-4-6': Object.freeze({ input: 5, output: 25, cache_write: 6.25, cache_read: 0.50 }),
+});
+export function vlmPriceOf(model = VLM_CLOUD_MODEL) {
+  if (Object.hasOwn(VLM_CLOUD_PRICES, model)) return VLM_CLOUD_PRICES[model];
+  const m = String(model ?? '').toLowerCase();
+  if (m.includes('haiku')) return VLM_CLOUD_PRICES['claude-haiku-4-5'];
+  if (m.includes('opus')) return VLM_CLOUD_PRICES['claude-opus-4-6'];
+  return VLM_CLOUD_PRICES[VLM_CLOUD_MODEL];
+}
+export const VLM_CLOUD_TOOL = 'Anthropic Claude Vision';
 export const VLM_LOCAL_MODEL = 'Qwen3-VL-8B-Instruct-Q4_K_M';
 export const VLM_LOCAL_TOOL = 'Qwen3-VL-8B-Instruct (llama-mtmd-cli)';
 export const VLM_LOCAL_VERSION = 'qwen3-vl-8b-q4_k_m; local-vlm-1';
@@ -40,30 +53,36 @@ const VLM_STR_FIELDS = [
   'place_setting', 'lighting', 'expression', 'wardrobe', 'quality_notes',
 ];
 
-const VLM_PROMPT_CLIP = (timestamps, durationS) => [
-  `You are a film editor's visual footage logger. You are given ${timestamps.length} downscaled keyframes from ONE video clip (duration ${durationS.toFixed(1)} s) sampled at timestamps (seconds): ${timestamps.map((t) => t.toFixed(1)).join(', ')}.`,
+// Static instruction blocks cached across repeated clip passes with Anthropic ephemeral prompt caching.
+export const VLM_SYSTEM_CLIP = [
+  "You are a film editor's visual footage logger.",
   'Do NOT guess private personal names or specific proper place names unless printed directly on a visible sign.',
   'Return ONLY a single valid JSON object (no markdown fences, no commentary) with this exact schema:',
   '{"segments":[{"from_s":<number>,"to_s":<number>,"shot_description":"<1-2 concise sentences of what is visible>","action":"<what subjects/elements are doing>","framing":"<extreme_closeup|closeup|medium_closeup|medium|medium_wide|wide|extreme_wide|aerial|pov|insert>","camera_motion":"<locked|handheld|pan|tilt|push_in|pull_back|tracking|orbit|whip_pan|drone_glide>","place_setting":"<visual environment/location type>","ocr_signs":["<exact readable text on signs/labels, empty array if none>"],"lighting":"<lighting quality & time of day>","expression":"<visible facial expressions/mood or none>","wardrobe":"<visible clothing/gear/colors or none>","quality_notes":"<sharpness, exposure, shake, lens flare, occlusion notes>"}]}',
   'Produce 1 segment if the shot is continuous, or 2 to 4 chronological non-overlapping segments covering [0, duration] if framing, action, or setting changes clearly across the keyframes.',
 ].join('\n');
 
-const VLM_PROMPT_MOMENT = (inS, outS, timestamps) => [
-  `You are a film editor's visual footage logger analyzing a specific moment [${inS.toFixed(1)}s - ${outS.toFixed(1)}s] from keyframes at ${timestamps.map((t) => t.toFixed(1)).join(', ')}s.`,
+export const VLM_SYSTEM_MOMENT = [
+  "You are a film editor's visual footage logger analyzing a specific moment of a video clip.",
   'Do NOT guess private personal names or specific proper place names unless printed directly on a visible sign.',
   'Return ONLY a single valid JSON object (no markdown fences, no commentary):',
-  '{"shot_description":"<1-2 vivid, concrete sentences of what happens in this moment>","action":"<specific physical action/interaction>","framing":"<extreme_closeup|closeup|medium_closeup|medium|medium_wide|wide|extreme_wide|aerial|pov|insert>","camera_motion":"<locked|handheld|pan|tilt|push_in|pull_back|tracking|orbit|whip_pan|drone_glide>","place_setting":"<visual environment/setting>","ocr_signs":["<exact readable text on signs, empty array if none>"],"lighting":"<lighting quality & mood>","expression":"<visible facial expressions/energy or none>","wardrobe":"<visible clothing/gear/colors or none>","quality_notes":"<focus, sharpness, exposure, shake, composition notes>"}',
+  '{"shot_description":"<1-2 vivid, concrete sentences of what happens in this moment>","action":"<specific physical action/interaction>","framing":"<extreme_closeup|closeup|medium_closeup|medium|medium_wide|wide|extreme_wide|aerial|pov|insert>","camera_motion":"<locked|handheld|pan|tilt|push_in|pull_back|tracking|orbit|whip_pan|drone_glide>","place_setting":"<visual environment/setting>","ocr_signs":["<exact readable text on signs/labels, empty array if none>"],"lighting":"<lighting quality & mood>","expression":"<visible facial expressions/energy or none>","wardrobe":"<visible clothing/gear/colors or none>","quality_notes":"<focus, sharpness, exposure, shake, composition notes>"}',
 ].join('\n');
 
-// A stretch whose edges were measured (clip-seconds.mjs): what lies between them is asked for, in few words, and no second. A
-// model of this size tells the seconds of a clip wrong more often than not, and tells well what somebody does.
-const VLM_PROMPT_BETWEEN = (n, long) => [
-  `You are given ${n} picture${n === 1 ? '' : 's'} of ONE stretch of ${long.toFixed(1)} seconds of a video, in the order of time.${n === 3 ? ' The first is as it begins, the second where the most moves, the last as it ends.' : ''}`,
+export const VLM_SYSTEM_BETWEEN = [
   'Say what happens between the first picture and the last: who does what. Say only what can be seen. If nobody does anything, say what moves. If only the light, the focus or the camera changes, or if it cannot be told from the pictures, leave action empty.',
   'Do NOT guess names of people or places, and do NOT name any times.',
   'Return ONLY one JSON object (no markdown fences, no commentary):',
   '{"action":"<at most ten words with a verb, as: a man pulls a boat onto the beach>","shot_description":"<one plain sentence of what is seen>","expression":"<the look on a face, or none>"}',
 ].join('\n');
+
+const VLM_USER_CLIP = (timestamps, durationS) => `You are given ${timestamps.length} downscaled keyframes from ONE video clip (duration ${durationS.toFixed(1)} s) sampled at timestamps (seconds): ${timestamps.map((t) => t.toFixed(1)).join(', ')}.`;
+const VLM_USER_MOMENT = (inS, outS, timestamps) => `Analyze moment [${inS.toFixed(1)}s - ${outS.toFixed(1)}s] from keyframes at ${timestamps.map((t) => t.toFixed(1)).join(', ')}s.`;
+const VLM_USER_BETWEEN = (n, long) => `You are given ${n} picture${n === 1 ? '' : 's'} of ONE stretch of ${long.toFixed(1)} seconds of a video, in the order of time.${n === 3 ? ' The first is as it begins, the second where the most moves, the last as it ends.' : ''}`;
+
+const VLM_PROMPT_CLIP = (timestamps, durationS) => `${VLM_USER_CLIP(timestamps, durationS)}\n${VLM_SYSTEM_CLIP}`;
+const VLM_PROMPT_MOMENT = (inS, outS, timestamps) => `${VLM_USER_MOMENT(inS, outS, timestamps)}\n${VLM_SYSTEM_MOMENT}`;
+const VLM_PROMPT_BETWEEN = (n, long) => `${VLM_USER_BETWEEN(n, long)}\n${VLM_SYSTEM_BETWEEN}`;
 
 function cleanStr(v, maxLen = 400) {
   if (typeof v !== 'string') return '';
@@ -314,7 +333,6 @@ function sleepMs(ms) {
 // `left`, whether the stills had gone, `cost_usd` when it is known, `most_usd` the most it could have
 // been, `again` when it is worth another try.
 const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
-const PRICE = { input: 3, output: 15, cache_write: 3.75, cache_read: 0.30 }; // $ a million tokens, Claude Sonnet
 const STILL_TOKENS = 1600; // the most a still can be to this model
 // What an error says when the connection never stood, so nothing went over it.
 const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID']);
@@ -326,21 +344,31 @@ const failed = (message, { why, left, cost_usd = null, most_usd = null, again = 
 // whoever runs it. A test that gives a key names its own address for the API too.
 const programOf = (agent) => { try { return agentCommand(agent); } catch (e) { throw failed(e.message, { why: 'no agent program', left: false }); } };
 
-export async function callAnthropicVision({ frames, prompt, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, answerMs, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
+export async function callAnthropicVision({ frames, prompt, system = null, model = VLM_CLOUD_MODEL, agent = null, apiKey = agent?.key ?? null, maxTokens = 900, timeoutMs = 120000, before = () => {}, answerMs, apiUrl = null, managedSettings = MANAGED_SETTINGS }) {
   if (!Array.isArray(frames) || !frames.length) throw failed('no keyframes to analyze', { why: 'no stills', left: false });
-  const content = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
-  content.push({ type: 'text', text: prompt });
-  return hasKey(apiKey)
-    ? askAnthropic({ content, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl })
-    : askClaudeCode({ content, model, timeoutMs, answerMs, before, managedSettings, program: programOf(agent) });
+  const images = frames.map((fr) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(fr.path).toString('base64') } }));
+  if (hasKey(apiKey)) {
+    const content = [...images, { type: 'text', text: prompt }];
+    return askAnthropic({ content, system, model, apiKey: apiKey.trim(), maxTokens, timeoutMs, before, apiUrl });
+  }
+  const combined = system ? `${prompt}\n${system}` : prompt;
+  return askClaudeCode({ content: [...images, { type: 'text', text: combined }], model, timeoutMs, answerMs, before, managedSettings, program: programOf(agent) });
 }
 
-async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
+async function askAnthropic({ content, system = null, model, apiKey, maxTokens, timeoutMs, before, apiUrl }) {
   if (!apiUrl && trialOf()) throw failed('A test named no address for the API, and cut0 never takes the real one in a test', { why: 'none named in a test', left: false });
-  const body = JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.1, messages: [{ role: 'user', content }] });
+  const price = vlmPriceOf(model);
+  const payload = {
+    model,
+    max_tokens: maxTokens,
+    temperature: 0.1,
+    ...(system ? { system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] } : {}),
+    messages: [{ role: 'user', content }],
+  };
+  const body = JSON.stringify(payload);
   // A still is at most STILL_TOKENS, and a token of text is a byte or more.
-  const words = Buffer.byteLength(content.at(-1).text) + 100;
-  const most_usd = (((content.length - 1) * STILL_TOKENS + words) * PRICE.input + maxTokens * PRICE.output) / 1e6;
+  const words = Buffer.byteLength(content.at(-1).text) + (system ? Buffer.byteLength(system) : 0) + 100;
+  const most_usd = (((content.length - 1) * STILL_TOKENS + words) * price.input + maxTokens * price.output) / 1e6;
   let res;
   let data;
   before();
@@ -354,11 +382,16 @@ async function askAnthropic({ content, model, apiKey, maxTokens, timeoutMs, befo
   if (!res.ok) throw failed(data?.error?.message ?? `Anthropic HTTP ${res.status}`, { why: `HTTP ${res.status}`, left: true, most_usd, again: res.status === 429 || res.status >= 500 });
   const u = data?.usage ?? null;
   const [input, output, write, read] = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((k) => Number(u?.[k] ?? 0));
+  const usedPrice = vlmPriceOf(data?.model ?? model);
   return {
     text: (data?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'),
     model: data?.model ?? model,
-    cost_usd: u ? round6((input * PRICE.input + output * PRICE.output + write * PRICE.cache_write + read * PRICE.cache_read) / 1e6) : null,
-    most_usd, input_tokens: input + write + read, output_tokens: output,
+    cost_usd: u ? round6((input * usedPrice.input + output * usedPrice.output + write * usedPrice.cache_write + read * usedPrice.cache_read) / 1e6) : null,
+    most_usd,
+    input_tokens: input + write + read,
+    output_tokens: output,
+    cache_creation_input_tokens: write,
+    cache_read_input_tokens: read,
   };
 }
 
@@ -675,6 +708,8 @@ export async function analyseAssetVlm({
   file,
   backend = 'local',
   pass = 'clip',
+  model = null,
+  fallbackToLocal = false,
   momentRange = null,
   capUsd = null,
   maxFrames = null,
@@ -692,7 +727,8 @@ export async function analyseAssetVlm({
     throw new Refusal({ field: 'backend', fix: 'backend is "cloud" or "local".' }, 422);
   }
   if (backend === 'cloud' && store.settingOf(project, 'vlm.cloud') !== true) {
-    throw new Refusal({ field: 'vlm.cloud', fix: `cloud VLM is off for project ${project}. Enable owner setting vlm.cloud to allow downscaled unheld keyframes.` }, 403);
+    if (fallbackToLocal) backend = 'local';
+    else throw new Refusal({ field: 'vlm.cloud', fix: `cloud VLM is off for project ${project}. Enable owner setting vlm.cloud to allow downscaled unheld keyframes.` }, 403);
   }
 
   const asset = store.getAsset(assetId);
@@ -724,7 +760,10 @@ export async function analyseAssetVlm({
     return all;
   }
 
-  const targetModel = backend === 'cloud' ? VLM_CLOUD_MODEL : VLM_LOCAL_MODEL;
+  const cloudModel = typeof model === 'string' && model.trim()
+    ? model.trim()
+    : (store.settingOf(project, 'vlm.cloud_model') || VLM_CLOUD_MODEL);
+  const targetModel = backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL;
   if (!force) {
     const existing = hasCompletedVlmRun(store, project, asset.id, { backend, pass, model: targetModel, momentRange });
     if (existing) return { status: 'skipped', reason: 'already_done', run: existing, asset: assetId };
@@ -737,10 +776,16 @@ export async function analyseAssetVlm({
     const spent = stillsSpentUsd(store, project);
     return { status: 'budget_stopped', reason: `stopped at $${capOf().toFixed(2)}: $${spent.toFixed(2)} of it is spent, and a call may cost up to $${STILLS_CALL_MAX_USD.toFixed(2)}`, spent_usd: spent, asset: assetId };
   };
-  if (backend === 'cloud' && roomUnder(store, project, capOf()) === 'stop') return atStop();
+  if (backend === 'cloud' && roomUnder(store, project, capOf()) === 'stop') {
+    if (fallbackToLocal) backend = 'local';
+    else return atStop();
+  }
   // Refused a moment ago: nothing is cut out of this clip for it, and it is not said again.
   const refusedBefore = { status: 'skipped', reason: 'not_served_by_anthropic', asset: assetId };
-  if (backend === 'cloud' && refusedNow(agent)) return refusedBefore;
+  if (backend === 'cloud' && refusedNow(agent)) {
+    if (fallbackToLocal) backend = 'local';
+    else return refusedBefore;
+  }
 
   const dur = Number(asset.duration) || 0;
   if (!(dur > 0)) return { status: 'skipped', reason: 'no_duration', asset: assetId };
@@ -769,6 +814,12 @@ export async function analyseAssetVlm({
   }
 
   try {
+    const systemPrompt = edges ? VLM_SYSTEM_BETWEEN : pass === 'moment' && Array.isArray(momentRange)
+      ? VLM_SYSTEM_MOMENT
+      : VLM_SYSTEM_CLIP;
+    const userPrompt = edges ? VLM_USER_BETWEEN(extracted.frames.length, momentRange[1] - momentRange[0]) : pass === 'moment' && Array.isArray(momentRange)
+      ? VLM_USER_MOMENT(momentRange[0], momentRange[1], extracted.frames.map((f) => f.t))
+      : VLM_USER_CLIP(extracted.frames.map((f) => f.t), dur);
     const prompt = edges ? VLM_PROMPT_BETWEEN(extracted.frames.length, momentRange[1] - momentRange[0]) : pass === 'moment' && Array.isArray(momentRange)
       ? VLM_PROMPT_MOMENT(momentRange[0], momentRange[1], extracted.frames.map((f) => f.t))
       : VLM_PROMPT_CLIP(extracted.frames.map((f) => f.t), dur);
@@ -794,7 +845,7 @@ export async function analyseAssetVlm({
           toS: defTo,
           keyframesS: frames.map((f) => f.t),
           backend,
-          model: res.model ?? targetModel,
+          model: res.model ?? (backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL),
           pass,
           costUsd: i === 0 ? (res.cost_usd ?? 0) : 0,
         });
@@ -810,15 +861,16 @@ export async function analyseAssetVlm({
 
     // The run and its observations; `sent` is the record of the stills that left for it.
     const written = (res, normSegs, wallMs, sent = null) => {
+      const usedModel = res.model ?? (backend === 'cloud' ? cloudModel : VLM_LOCAL_MODEL);
       const env = backend === 'cloud'
-        ? extractorActor('vlm', VLM_CLOUD_TOOL, `${res.model ?? VLM_CLOUD_MODEL}; cloud-vlm-1`)
+        ? extractorActor('vlm', VLM_CLOUD_TOOL, `${usedModel}; cloud-vlm-1`)
         : extractorActor('vlm', VLM_LOCAL_TOOL, VLM_LOCAL_VERSION);
       const run = store.startRun(env, project, {
         asset: asset.id,
         params: {
           backend,
           provider: backend === 'cloud' ? 'anthropic' : 'local',
-          model: res.model ?? targetModel,
+          model: usedModel,
           pass,
           ...(momentRange ? { moment_range: momentRange } : {}), ...(edges ? { edges: 'measured', at_s: edges.at_s } : {}),
           max_px: VLM_MAX_PX,
@@ -827,6 +879,8 @@ export async function analyseAssetVlm({
           ...(sent && !Number.isFinite(res.cost_usd) ? { most_usd: res.most_usd ?? STILLS_CALL_MAX_USD } : { cost_usd: res.cost_usd ?? 0 }),
           input_tokens: res.input_tokens ?? 0,
           output_tokens: res.output_tokens ?? 0,
+          ...(res.cache_creation_input_tokens ? { cache_creation_input_tokens: res.cache_creation_input_tokens } : {}),
+          ...(res.cache_read_input_tokens ? { cache_read_input_tokens: res.cache_read_input_tokens } : {}),
           wall_ms: wallMs,
           ...(sent ? { sent } : {}),
         },
@@ -847,10 +901,11 @@ export async function analyseAssetVlm({
         asset: asset.id,
         backend,
         pass,
-        model: res.model ?? targetModel,
+        model: usedModel,
         segments: obsItems.length,
         keyframes: frames.length,
         cost_usd: res.cost_usd ?? 0,
+        ...(res.cache_read_input_tokens ? { cache_read_input_tokens: res.cache_read_input_tokens } : {}),
         wall_ms: wallMs,
       };
     };
@@ -874,14 +929,14 @@ export async function analyseAssetVlm({
       if (no) throw Object.assign(new Error(`not sent: ${no}`), { skip: no, why: 'not sent', left: false });
     };
     for (let n = 0; ; n++) {
-      const sent = await beginSend({ store, project, asset: asset.id, stills: frames.length, params: { model: VLM_CLOUD_MODEL, pass }, capOf, may });
+      const sent = await beginSend({ store, project, asset: asset.id, stills: frames.length, params: { model: cloudModel, pass }, capOf, may });
       if (sent.stopped) return atStop();
       if (sent.no) return { status: 'skipped', reason: sent.no, asset: assetId };
       const t0 = performance.now();
       let res = null;
       let segs;
       try {
-        res = await callCloud({ frames, prompt, model: VLM_CLOUD_MODEL, before, agent });
+        res = await callCloud({ frames, prompt: userPrompt, system: systemPrompt, model: cloudModel, before, agent });
         segs = segmentsOf(res);
       } catch (e) {
         const known = res ?? e;
