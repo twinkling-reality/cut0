@@ -7,7 +7,7 @@ import { markSince } from './sign-in.js';
 import { keepStarted, startAgain } from './how-started.js';
 import { still } from './canvas.js';
 import {
-  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, rereadCut,
+  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, rereadCut, preloadView,
 } from './lazy-views.js';
 import { placeChanged, openPlace } from './one-place.js';
 import { readOnce, onceGone } from './claude-once.js';
@@ -356,6 +356,9 @@ export function createLiveSync({
   }
 
   async function bootBoard() {
+    const initLink = new URLSearchParams(location.search);
+    if (initLink.get('shown')) preloadView('shown');
+    else if (initLink.get('view')) preloadView(initLink.get('view'));
     await openFilm();
     placeChanged();
     openNamed();

@@ -396,6 +396,18 @@ test('UI: Shown view unsearched speech bar and agent Spoken Words permission car
     assert.equal(d.store.globalSettings()['share.speech'], true);
     assert.equal(d.store.settingOf('film2', 'share.speech'), true);
     assert.equal(d.store.settingOf('film1', 'share.private'), undefined);
+
+    // C. Phone viewport (390x844): reloading ?project=film1&view=settings keeps Settings active in phone dock!
+    await tab.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await tab.navigate(`${d.origin}/?project=film1&view=settings`);
+    for (let i = 0; i < 80; i++) {
+      if (await tab.evaluate("!!document.querySelector('.st') && !!document.querySelector('.phone-dock-btn.on')")) break;
+      await pause(100);
+    }
+    const dock = await tab.evaluate("[...document.querySelectorAll('.phone-dock-btn')].map((b) => ({ view: b.dataset.dockView, on: b.classList.contains('on'), current: b.getAttribute('aria-current') }))");
+    assert.deepEqual(dock.filter((x) => x.on).map((x) => x.view), ['settings']);
+    assert.equal(dock.find((x) => x.view === 'settings')?.current, 'page');
+
     assert.deepEqual(errors, []);
     await tab.send('Page.close').catch(() => {});
   } finally {

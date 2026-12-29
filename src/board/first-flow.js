@@ -233,16 +233,6 @@ export function createFirstFlow({
     draw();
   }
 
-  for (const what of ['keydown', 'click']) {
-    addEventListener(what, (ev) => {
-      if (!st.undo || ev.metaKey || ['Shift', 'Control', 'Alt', 'CapsLock'].includes(ev.key)) return;
-      if (what === 'click' ? ev.target.closest?.('[data-command="undo"]') : ev.key.toLowerCase() === 'z') return;
-      // Drawn once what he did is done, so that a button under the pointer is still there for it.
-      st.undo = null;
-      setTimeout(draw, 0);
-    }, true);
-  }
-
   // A folder where something failed, tried again by the engine, which looks at the Mac and the files
   // first. What is wrong still stands there with its fix, so a refusal that says only that says less.
   async function tryAgain(folder) {

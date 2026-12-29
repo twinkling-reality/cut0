@@ -5,7 +5,7 @@
 // First-minute / folder onboarding lives in first-flow.js, playback / stills in playback.js,
 // and film reads / SSE sync / navigation in live-sync.js.
 import { createApi, Refused } from './api.js';
-import { opens, SIGNED_OUT, back, away, reloads, look, wayIn, signsIn, whyNot } from './live.js';
+import { opens, SIGNED_OUT, back, away, reloads, look, wayIn, notice, signsIn, whyNot } from './live.js';
 import { normalize, createLive, pickRead, beatsOf, storyParts, waitingParts, refusalWords, postOf, CanvasRefusal, plansMade, makersOf, inFilm } from './model.js';
 import { waitingOf, nextOf, partOf, sceneOfPost, asTheFilmPlays } from './next.js';
 import { only, setViews, setName } from './frame.js';
@@ -34,7 +34,7 @@ import {
   standCut, typeInCut, seeInCut,
   openWatch, closeWatch, watchOpen,
   openFaceCheck, closeFaceCheck, faceCheckOpen,
-  warmSecondaryViews,
+  openingView, onViewLoadError, onViewOpened, warmSecondaryViews,
 } from './lazy-views.js';
 import { startPlace, placeChanged, openPlace, placeOpen, placeTyped } from './one-place.js';
 import { renderFirst } from './first.js';
@@ -161,6 +161,7 @@ function draw() {
   }
   root.querySelector(':scope > .plane.first')?.remove();
   renderChapters(root, st, on);
+  drawPhoneDock();
   liveSync.keepPlace();
   playback.askStillsSoon();
   askShots();
@@ -582,6 +583,16 @@ async function goFile(id) {
   draw();
 }
 
+// Clear one-shot Take Out undo on the next key/click, before capture shortcuts stop propagation.
+for (const what of ['keydown', 'click']) {
+  addEventListener(what, (ev) => {
+    if (!st.undo || ev.metaKey || ['Shift', 'Control', 'Alt', 'CapsLock'].includes(ev.key)) return;
+    if (what === 'click' ? ev.target.closest?.('[data-command="undo"]') : ev.key.toLowerCase() === 'z') return;
+    st.undo = null;
+    setTimeout(draw, 0);
+  }, true);
+}
+
 addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== 'j') return;
   if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target?.isContentEditable) return;
@@ -637,6 +648,7 @@ function reviewGoto({ part, film_s }) {
 function goPart(id) { const i = st.row.parts.findIndex((p) => p.id === id); if (i >= 0) chooseChapter(i); }
 function goView(id, ref = null) {
   if (st.gone || !st.read || !st.project) return;
+  notice(null);
   if (id === 'film') st.partsUp = false;
   const named = ref != null && (st.chap.about || pageOf(id) === id);
   for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen() && (k !== id || named)) v.close();
@@ -654,8 +666,16 @@ function goView(id, ref = null) {
 let phoneDockEl = null;
 function currentViewId() {
   for (const [k, v] of Object.entries(VIEWS)) if (v.isOpen()) return k;
+  const pending = openingView();
+  if (pending && Object.hasOwn(VIEWS, pending)) return pending;
   return 'film';
 }
+onViewOpened((id) => { notice(null); drawPhoneDock(id); });
+onViewLoadError((id, _err, retry) => {
+  drawPhoneDock();
+  const label = VIEWS[id]?.label ?? 'This view';
+  notice([{ text: `${label} could not be opened.`, fault: true }, { text: 'Try again', run: () => { notice(null); retry(); } }]);
+});
 function drawPhoneDock(activeId = currentViewId()) {
   if (!st.project || st.gone) { phoneDockEl?.remove(); phoneDockEl = null; return; }
   if (!phoneDockEl) {
