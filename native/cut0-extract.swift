@@ -2264,7 +2264,7 @@ func tempoPath(_ env: [Float], low: [Float], fps: Double) -> TempoPath {
 // Ellis 2007's dynamic programming with a period for every frame; librosa's local score, first beat,
 // last beat and trim. Returns beat frames. Follows librosa/beat.py (https://github.com/librosa/librosa),
 // changed: Copyright (c) 2013--2026, librosa development team. ISC License, in THIRD_PARTY_NOTICES.md.
-func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA) -> [Int] {
+func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA, ms: [Float]? = nil) -> [Int] {
     let F = env.count
     let mean = env.reduce(0, +) / Float(F)
     let sd = sqrt(env.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(F))
@@ -2290,11 +2290,26 @@ func trackBeats(_ env: [Float], period: [Double], alpha: Double = M_ALPHA) -> [I
     guard let m = median(peaks.map { cum[$0] }), let last = peaks.last(where: { cum[$0] >= 0.5 * m }) else { return [] }
     var beats = [last]
     while back[beats[0]] >= 0 { beats.insert(back[beats[0]], at: 0) }
-    // Trim weak beats at both ends: under half the RMS of the local score at beats, Hann-smoothed.
+    // Trim dead-air and phantom trailing beats at both ends without chopping quiet intros or fade-outs:
+    // require the beat itself (not only Hann-smoothed neighbors) to carry onset energy above the floor
+    // and audible signal level near the beat.
     let at = beats.map { local[$0] }
+    let rmsAt = sqrt(at.reduce(0) { $0 + $1 * $1 } / Double(max(1, at.count)))
     let smooth = at.indices.map { i in (i > 0 ? 0.5 * at[i - 1] : 0) + at[i] + (i + 1 < at.count ? 0.5 * at[i + 1] : 0) }
-    let cut = 0.5 * sqrt(smooth.reduce(0) { $0 + $1 * $1 } / Double(max(1, smooth.count)))
-    guard let a = smooth.firstIndex(where: { $0 > cut }), let b = smooth.lastIndex(where: { $0 > cut }) else { return [] }
+    let rmsSmooth = sqrt(smooth.reduce(0) { $0 + $1 * $1 } / Double(max(1, smooth.count)))
+    let cutAt = 0.08 * rmsAt
+    let cutSmooth = 0.08 * rmsSmooth
+    let peakDb = ms.flatMap { $0.max() }.map { db(Double($0)) } ?? 0.0
+    let floorDb = max(M_SILENT_DB, peakDb - 40.0)
+    let win = max(1, Int((med * 0.15).rounded()))
+    let audible = { (i: Int) -> Bool in
+        if at[i] <= cutAt || smooth[i] <= cutSmooth { return false }
+        guard let ms = ms, ms.count == F else { return true }
+        let b = beats[i]
+        let hi = (max(0, b - win)...min(F - 1, b + win)).reduce(Float(0)) { max($0, ms[$1]) }
+        return db(Double(hi)) > floorDb
+    }
+    guard let a = smooth.indices.first(where: audible), let b = smooth.indices.last(where: audible) else { return [] }
     return Array(beats[a...b])
 }
 
@@ -2363,22 +2378,25 @@ func musicCommand(_ path: String) throws {
             out["no_beat"] = "no steady beat"
         } else {
             let period = (0..<F).map { tp.lags[min(tp.lags.count - 1, Int((Double($0) / Double(tp.hopFrames)).rounded()))] }
-            beatFrames = trackBeats(env, period: period, alpha: drifting ? M_DRIFT_ALPHA : M_ALPHA)
+            let rawBeatFrames = trackBeats(env, period: period, alpha: drifting ? M_DRIFT_ALPHA : M_ALPHA, ms: s.ms)
+            // Each beat where its sound starts. The tracker picks the peak of the smoothed flux,
+            // which comes after the start: the window's taper hears a sound only once it is well
+            // inside, and a sound that keeps building moves the peak later. So the beat goes back
+            // to the steepest rise of the flux within half a window before the peak, at the end of
+            // the last window that does not yet hear it. Drop any beat at or past the file's end.
+            let reach = max(1, s.n / 2 / s.hop)
+            let beatPairs = rawBeatFrames.compactMap { b -> (Int, Double)? in
+                var best = b, slope = -Float.infinity
+                for f in max(1, b - reach)...min(F - 1, b + 1) where flux[f] - flux[f - 1] > slope { slope = flux[f] - flux[f - 1]; best = f }
+                let t = windowEnd(best - 1)
+                return t < seconds ? (b, t) : nil
+            }
+            beatFrames = beatPairs.map { $0.0 }
+            let beats = beatPairs.map { $0.1 }
             if beatFrames.count < M_MIN_BEATS {
                 beatFrames = []
                 out["no_beat"] = "no steady beat"
             } else {
-                // Each beat where its sound starts. The tracker picks the peak of the smoothed flux,
-                // which comes after the start: the window's taper hears a sound only once it is well
-                // inside, and a sound that keeps building moves the peak later. So the beat goes back
-                // to the steepest rise of the flux within half a window before the peak, at the end of
-                // the last window that does not yet hear it.
-                let reach = max(1, s.n / 2 / s.hop)
-                let beats = beatFrames.map { b -> Double in
-                    var best = b, slope = -Float.infinity
-                    for f in max(1, b - reach)...min(F - 1, b + 1) where flux[f] - flux[f - 1] > slope { slope = flux[f] - flux[f - 1]; best = f }
-                    return windowEnd(best - 1)
-                }
                 // The tempo curve from the beats themselves, so the two always agree: a new entry where
                 // M_TEMPO_HOLD beat intervals running agree with each other and all differ from the
                 // current tempo by more than 4 percent, its tempo the mean interval over its beats. The
