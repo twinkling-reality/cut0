@@ -16,7 +16,7 @@ export const ASK = Object.freeze([
     ['cut0://stories/<p>', 'ways to tell it, offered and chosen; /how before you offer'],
     ['cut0://story-plan/<p>', 'the agreed premise, planned parts and songs'],
     ['cut0://so-far/<p>', 'one page on where the film stands, for a chat that did not make it: the newest cut, what they said of it, what was left, has to stay, was tried and decided, comes next'],
-    ['cut0://so-far/<p>/shots', 'what the owner wants of each shot of the newest cut, read before you change one; also /said, cut by cut with what became of it, /tried, /decided (?about=<words>, before you ask them something) and /left, what was begun and not sent'],
+    ['cut0://so-far/<p>/shots', 'what the owner wants per shot of the newest cut; also /said, /tried, /decided (?about=), and /left'],
     ['cut0://explain/<p>/<v>', 'what the film or a version is doing and why'],
     ['cut0://scene/<p>/<s>', 'one part laid out item by item'],
     ['cut0://film/<p>', 'the Final Cut projects last read'],
@@ -24,7 +24,7 @@ export const ASK = Object.freeze([
   ] },
   { want: 'find footage', ask: [
     ['cut0://happenings/<p>', 'what happened, the film on a page, each with who and its best seconds; /<happening>: its clips'],
-    ['cut0://footage/<p>?q=&people=none&time_of_day=&place=', 'shots by the words they are described with, how many people are in them (none, one, two, more; faces=true), when and where; also seen=, sound=, camera_motion=, no_speech=true; view=beats or people; folder=<name> or since=<time>: only clips of that folder, or read in since'],
+    ['cut0://footage/<p>?q=&people=none&time_of_day=&place=', 'shots by description, people count, time, place, seen, sound, camera_motion, no_speech; view=beats|people; folder= or since='],
     ['cut0://footage/<p>?view=laughs', 'the lines that end in a laugh, the cleanest first, with the seconds of both'],
     ['cut0://footage/<p>?view=angles', 'what shows a shot of the film from another side: other cameras at the same moment; version=<v>,<v>, or asset=<id> for one clip'],
     ['cut0://footage/<p>?view=takes', 'what two cameras filmed together, and how far their clocks were off; view=retakes: what was filmed again'],
@@ -87,6 +87,7 @@ export const ASK = Object.freeze([
   { want: 'know more of a clip or a film', ask: [
     ['cut0://facts/<p>?asset=', 'every time-ranged fact, measured or told'],
     ['cut0://speech-meta/<p>', 'when someone speaks, and to whom, without the words'],
+    ['cut0://fusion/<p>', 'on-camera vs voiceover windows, reactions, and J/L-cut frame offsets'],
     ['cut0://flags/<p>', 'number plates, signs, private talk, strangers: proposals'],
     ['cut0://faces/<p>?clip=', 'who is in a clip, and where else they are: surely, or only likely; ?person= for somebody known'],
     ['cut0://levels/<p>', 'the identity, outlet and person the work belongs to'],

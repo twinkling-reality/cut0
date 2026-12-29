@@ -16,6 +16,7 @@ const table = {
   facts: of('facts', [P], 'asset kind label q source checked from_s to_s include_measured analyzer version run include_history limit'),
   speech: of('speech', [P], 'q asset speaker takes limit'),
   'speech-meta': of('speech-meta', [P], 'asset delivery mentions_name limit'),
+  fusion: of('fusion', [P, `${P}/<asset>`], 'asset song kind min_lead_s max_lead_s include_words limit'),
   'people-moments': of('people-moments', [P], 'asset person strangers me_alone limit'),
   happenings: of('happenings', [P, `${P}/<happening>`], 'day not_looked_at limit'),
   places: of('places', [P], 'asset place inferred_only max_gap_s limit'),

@@ -49,6 +49,7 @@ import { askPoints } from './ask-techniques.mjs';
 import { readExportChecks, parseExportChecksQuery, followMovies } from './export-checks.mjs';
 import { peoplePerMoment, parsePeopleMomentsQuery } from './people-moments.mjs';
 import { speechMetaOfProject, parseSpeechMetaQuery } from './speech-meta.mjs';
+import { fusionOfProject, parseFusionQuery } from './signal-fusion.mjs';
 import { projectFlagProposals, parseFlagsQuery } from './flag-proposals.mjs';
 import { projectPlaces, parsePlacesQuery } from './places-infer.mjs';
 import { projectSongMaps, parseSongMapsQuery } from './song-maps.mjs';
@@ -1238,6 +1239,21 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj;
       try { proj = decodeURIComponent(sm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'speech-meta address is cut0://speech-meta/<project>.' }); }
       return listed('lines', query, parseSpeechMetaQuery(query), (asked) => speechMetaOfProject(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
+    }
+    if (uri.startsWith('cut0://fusion/')) {
+      const qIdx = uri.indexOf('?');
+      const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
+      const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
+      const fm = /^cut0:\/\/fusion\/([^/]+)(?:\/([^/]+))?$/.exec(baseUri);
+      if (!fm) throw new Refusal({ field: 'uri', fix: 'fusion address is cut0://fusion/<project>[/<asset>][?song=&kind=&min_lead_s=&max_lead_s=&include_words=&limit=].' });
+      let proj; let aid = null;
+      try {
+        proj = decodeURIComponent(fm[1]);
+        aid = fm[2] ? decodeURIComponent(fm[2]) : null;
+      } catch { throw new Refusal({ field: 'uri', fix: 'fusion address is cut0://fusion/<project>[/<asset>].' }); }
+      const parsed = parseFusionQuery(query);
+      if (aid && !/^a[0-9a-f]{16}$/.test(aid)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id like a0123456789abcdef.' });
+      return listed('clips', query, { ...parsed, ...(aid ? { asset: aid } : {}) }, (asked) => fusionOfProject(store, proj, asked, { owner: false, seen, speechSeen, shown, lane: calling.getStore() ?? null }));
     }
     if (uri.startsWith('cut0://flags/')) {
       const qIdx = uri.indexOf('?');
