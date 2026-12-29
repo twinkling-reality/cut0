@@ -617,8 +617,9 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
 
   // A run's choice is on the scene the owner started it on (its first work, given at its start); one
   // started on no scene, on a thread, or on a scene no longer in the film or ended is unplaced.
+  const workList = store.listWork(project);
   const runScene = new Map();
-  for (const w of store.listWork(project)) if (w.run && !runScene.has(w.run)) runScene.set(w.run, w.scene ?? null);
+  for (const w of workList) if (w.run && !runScene.has(w.run)) runScene.set(w.run, w.scene ?? null);
   const runsUnplaced = [];
   for (const c of runChoices()) {
     const at = runScene.get(c.run) ?? null;
@@ -691,7 +692,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
     tokened.add(t.lane);
   }
   const newestWork = new Map();
-  for (const w of store.listWork(project)) newestWork.set(w.lane, w);
+  for (const w of workList) newestWork.set(w.lane, w);
   const reportedByLane = new Map();
   for (const rp of store.listReportedParts?.(project) ?? []) reportedByLane.set(rp.lane, rp);
   const working = [];
@@ -724,7 +725,7 @@ export function storyOf(store, project, { previews = null, runner = null, scene 
   const connected = [...tokened].filter((lane) => !/^run-/.test(lane) && writeScopeOf(store, lane)?.project === project).sort().map((lane) => {
     const w = writeScopeOf(store, lane);
     const rp = reportedByLane.get(lane);
-    const t = store.tokens().filter((x) => x.lane === lane && !x.revoked).pop();
+    const t = allTokens.filter((x) => x.lane === lane && !x.revoked).pop();
     return { lane, by: byOf(lane), scene: w.scene ?? rp?.scene ?? null, thread: w.thread, since: t?.time ?? null };
   });
   function sceneFieldOf(n, col) {

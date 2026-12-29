@@ -58,8 +58,14 @@ export const STAYS = (row, clip = 'asset') => `NOT EXISTS (SELECT 1 FROM main.cl
 // The observations, as `row`, looked up by the run that found them: an index is named of a table, never
 // of a view, so this names the table and leaves the clips that are out to `stays`, for its WHERE. For a
 // query that is prepared when it is asked.
+const hasObsView = new WeakMap();
 export function rowsByRun(db, row = 'observations') {
-  return standing(db).has('observations')
+  let has = hasObsView.get(db);
+  if (has === undefined) {
+    has = standing(db).has('observations');
+    hasObsView.set(db, has);
+  }
+  return has
     ? { from: `main.observations AS ${row} ${byRun(db)}`, stays: STAYS(row) }
     : { from: `observations AS ${row} ${byRun(db)}`, stays: '1 = 1' };
 }
@@ -78,6 +84,7 @@ export function hide(db) {
     db.exec(`CREATE TEMP VIEW ${table} AS SELECT * FROM main.${table} AS row_ WHERE ${STAYS('row_', clip)}${scan}`);
   }
   if (!have.has(FOLDERS)) db.exec(`CREATE TEMP VIEW ${FOLDERS} AS SELECT * FROM main.${FOLDERS} AS row_ WHERE NOT EXISTS (SELECT 1 FROM main.folders_out gone_ WHERE gone_.project = row_.project AND gone_.path = row_.path)`);
+  hasObsView.set(db, true);
 }
 // The same for a connection of its own, also to a database from before this: the doctor's. Every other reader
 // of cut0.db asks the store, which has the views, or reads the log alone (test/folder-out-live.test.mjs).
@@ -87,6 +94,7 @@ export function hideIn(db) {
 export function show(db) {
   const have = standing(db);
   for (const table of [...Object.keys(HIDDEN), FOLDERS]) if (have.has(table)) db.exec(`DROP VIEW temp.${table}`);
+  hasObsView.set(db, false);
 }
 
 // The clips of a film that are out, for a read that looks through all of it and leaves them out at the end.

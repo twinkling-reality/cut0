@@ -6,7 +6,7 @@ import { underHold, overlaps, heardRange, heardHeld, mutedBy } from '../holds.mj
 import { facesOfProject } from '../faces.mjs';
 import { FACE_CLUSTERING_VERSION } from '../face-groups.mjs';
 import { filmUsesByAsset } from '../moments.mjs';
-import { forgettable, found } from '../newest.mjs';
+import { forgettable, found, keptTurn } from '../newest.mjs';
 import {
   OWNER_READER, MAX_CACHE,
   round2, round3, dayOf, cellOf,
@@ -40,40 +40,46 @@ const WANT_OBS_BASE = [
   'music.beats', 'music.tempo', 'music.section', 'music.mark', 'music.phrase', 'music.entry', 'music.ending',
 ];
 
-function watermarkRow(db, sql, ...args) {
-  const r = db.prepare(sql).get(...args);
-  return { m: Number(r?.m ?? 0), c: Number(r?.c ?? 0) };
+const profileWmStmts = new WeakMap();
+function profileWmStmt(db) {
+  const turn = keptTurn();
+  const cached = profileWmStmts.get(db);
+  if (cached && cached.turn === turn) return cached;
+  const base = db.prepare(`SELECT
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM runs WHERE project = ?) AS runs,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM holds) AS holds,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM asset_paths WHERE project = ?) AS asset_paths,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM assets) AS assets,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM person_names WHERE project = ?) AS person_names,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM person_links WHERE project = ?) AS person_links,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM place_names WHERE project = ?) AS place_names,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scenes WHERE project = ?) AS scenes,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scene_changes WHERE project = ?) AS scene_changes,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM branches WHERE project = ?) AS branches,
+    (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM precedents WHERE project = ? AND kind = 'pick') AS picks`);
+  const faceObs = db.prepare("SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) AS k FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')");
+  const entry = { turn, base, faceObs };
+  profileWmStmts.set(db, entry);
+  return entry;
 }
-
-function wmKey(r) { return `${r.m}:${r.c}`; }
 
 function readProfileWatermarks(store, project, facesEnabled) {
   const db = store.db;
   const { last, count } = found(store, project);
   const obs = { m: last, c: count };
-  const faceObs = facesEnabled
-    ? watermarkRow(db, "SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM observations WHERE project = ? AND name IN ('vision.faces', 'vision.faces_reid', 'fcp.file')", project)
-    : { m: 0, c: 0 };
-  const runs = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM runs WHERE project = ?', project);
-  const holds = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds');
-  const assetPaths = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project);
-  const assets = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets');
-  const personNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project);
-  const personLinks = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project);
-  const placeNames = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project);
-  const scenes = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project);
-  const sceneChanges = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scene_changes WHERE project = ?', project);
-  const branches = watermarkRow(db, 'SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM branches WHERE project = ?', project);
-  const picks = watermarkRow(db, "SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM precedents WHERE project = ? AND kind = 'pick'", project);
+  const obsKey = `${last}:${count}`;
+  const st = profileWmStmt(db);
+  const r = st.base.get(project, project, project, project, project, project, project, project, project);
+  const faceKey = facesEnabled ? (st.faceObs.get(project)?.k ?? '0:0') : '0:0';
   return {
     obs,
-    obsKey: wmKey(obs),
-    runsKey: wmKey(runs),
-    holdKey: wmKey(holds),
-    assetKey: `${wmKey(assetPaths)}|${wmKey(assets)}`,
-    facesKey: `${facesEnabled ? 1 : 0}|${wmKey(faceObs)}|${wmKey(holds)}|${wmKey(personNames)}|${wmKey(personLinks)}|${wmKey(assets)}`,
-    placeNamesKey: wmKey(placeNames),
-    filmUsesKey: `${wmKey(scenes)}|${wmKey(sceneChanges)}|${wmKey(branches)}|${wmKey(picks)}|${wmKey(obs)}|${wmKey(holds)}`,
+    obsKey,
+    runsKey: r.runs,
+    holdKey: r.holds,
+    assetKey: `${r.asset_paths}|${r.assets}`,
+    facesKey: `${facesEnabled ? 1 : 0}|${faceKey}|${r.holds}|${r.person_names}|${r.person_links}|${r.assets}`,
+    placeNamesKey: r.place_names,
+    filmUsesKey: `${r.scenes}|${r.scene_changes}|${r.branches}|${r.picks}|${obsKey}|${r.holds}`,
   };
 }
 
@@ -92,18 +98,25 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     ? 'O'
     : `${reader.seen?.(project, 'D') !== false ? 1 : 0}${reader.seen?.(project, 'P') ? 1 : 0}${canSeeSpeech(reader, project, 'P') ? 1 : 0}${heardKey()}`;
   const key = `${project}\0${visKey}`;
-  const facesEnabled = store.settingOf(project, 'vision.faces') === true;
-  const wm = readProfileWatermarks(store, project, facesEnabled);
-
+  const headHash = store.head?.()?.hash ?? null;
+  const turn = keptTurn();
   let storeMap = profileCache.get(store);
   if (!storeMap) {
     storeMap = new Map();
     profileCache.set(store, storeMap);
   }
   let pc = storeMap.get(key);
+  if (pc?.result && headHash !== null && pc.headHash === headHash && pc.kept === turn) {
+    pc.stats.hits += 1;
+    return pc.result;
+  }
+  const facesEnabled = store.settingOf(project, 'vision.faces') === true;
+  const wm = readProfileWatermarks(store, project, facesEnabled);
   if (!pc) {
     if (storeMap.size >= MAX_CACHE) storeMap.clear();
     pc = {
+      headHash: null,
+      kept: -1,
       obsMaxEv: -1,
       obsCount: -1,
       obsKey: null,
@@ -138,6 +151,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     && pc.placeNamesKey === wm.placeNamesKey
     && pc.filmUsesKey === wm.filmUsesKey
   ) {
+    pc.headHash = headHash;
+    pc.kept = turn;
     pc.stats.hits += 1;
     return pc.result;
   }
@@ -176,6 +191,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
         entry.clip.film_seconds = fu ? round2(fu.s) : 0;
       }
     }
+    pc.headHash = headHash;
+    pc.kept = turn;
     pc.stats.hits += 1;
     return pc.result;
   }
@@ -950,6 +967,8 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     for (const f of entry.facts) allMeasuredFacts.push(f);
   }
 
+  pc.headHash = headHash;
+  pc.kept = turn;
   pc.obsMaxEv = wm.obs.m;
   pc.obsCount = wm.obs.c;
   pc.obsKey = wm.obsKey;

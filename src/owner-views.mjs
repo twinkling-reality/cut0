@@ -158,32 +158,34 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   const search = createMomentSearch({ store, card, names: true });
   const mediaCache = new Map();
   const mediaRespCache = new Map();
+  let mediaWmCache = { turn: -1, stmt: null };
 
   function mediaWatermark(project) {
-    const qMax = (sql, ...args) => {
-      const r = db.prepare(sql).get(...args);
-      return `${r?.m ?? 0}:${r?.c ?? 0}`;
-    };
+    const turn = keptTurn();
+    if (mediaWmCache.turn !== turn) {
+      mediaWmCache = {
+        turn,
+        stmt: db.prepare(`SELECT
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM runs WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM asset_paths WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM assets) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM holds) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM asset_tags WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM asset_labels WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM person_names WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM person_links WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM place_names WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM folders WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scenes WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scene_changes WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM branches WHERE project = ?) || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM precedents WHERE project = ? AND kind = 'pick') || '|' ||
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM settings WHERE project = ?) AS wm`),
+      };
+    }
     const { last, count } = found(store, project);
-    return [
-      `${last}:${count}`,
-      keptTurn(),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM runs WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_paths WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM assets'),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM holds'),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_tags WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM asset_labels WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_names WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM person_links WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM place_names WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM folders WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scenes WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM scene_changes WHERE project = ?', project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM branches WHERE project = ?', project),
-      qMax("SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM precedents WHERE project = ? AND kind = 'pick'", project),
-      qMax('SELECT COALESCE(MAX(event), 0) AS m, COUNT(*) AS c FROM settings WHERE project = ?', project),
-    ].join('|');
+    const rest = mediaWmCache.stmt.get(project, project, project, project, project, project, project, project, project, project, project, project, project).wm;
+    return `${last}:${count}|${turn}|${rest}`;
   }
 
   // Map each library asset id to its ingested file asset id in this project (or absent if not ingested).
@@ -380,10 +382,17 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   );
 
   function mediaData(project, sources) {
-    const wm = mediaWatermark(project);
     const key = `${project}\0${sources}`;
     const prev = mediaCache.get(key);
-    if (prev && prev.wm === wm) return prev.entry;
+    const headHash = store.head?.()?.hash ?? null;
+    const turn = keptTurn();
+    if (prev && headHash !== null && prev.headHash === headHash && prev.turn === turn) return prev.entry;
+    const wm = mediaWatermark(project);
+    if (prev && prev.wm === wm) {
+      prev.headHash = headHash;
+      prev.turn = turn;
+      return prev.entry;
+    }
     // Invalidate response cache entries for this project only.
     const prefix = `${project}\0`;
     for (const k of mediaRespCache.keys()) {
@@ -396,7 +405,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
     const entry = { folderList, folderById, folderByPath, rows, labels, people: people ?? [], peopleById, faceClustering: faceClustering ?? null };
     if (mediaCache.size >= 16) mediaCache.delete(mediaCache.keys().next().value);
-    mediaCache.set(key, { wm, entry });
+    mediaCache.set(key, { wm, headHash, turn, entry });
     return entry;
   }
 

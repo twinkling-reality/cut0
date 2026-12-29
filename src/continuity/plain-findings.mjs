@@ -491,9 +491,14 @@ export function continuityOf(store, project, { scene = null, version = null, lou
   }
   plainRaw.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0) || a.kind.localeCompare(b.kind));
   const plainMeasurements = [];
+  const lastAtByKind = new Map();
   for (const pf of plainRaw) {
-    const dup = pf.at_s !== null && plainMeasurements.some((e) => e.kind === pf.kind && e.at_s !== null && Math.abs((e.at_s ?? 0) - (pf.at_s ?? 0)) <= 1.0);
-    if (!dup) plainMeasurements.push(pf);
+    if (pf.at_s !== null) {
+      const prev = lastAtByKind.get(pf.kind);
+      if (prev !== undefined && pf.at_s - prev <= 1.0) continue;
+      lastAtByKind.set(pf.kind, pf.at_s);
+    }
+    plainMeasurements.push(pf);
   }
 
   // Separate neutral measurements, rule-gated findings (broken standing owner rules), and quiet

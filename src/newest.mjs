@@ -10,8 +10,15 @@ import { ASSET_ID } from './records.mjs';
 // index is missing: an older cut0 started on the same data makes the tables again without it.
 const hasIndex = new WeakMap();
 export function byRun(db) {
-  if (!hasIndex.has(db)) hasIndex.set(db, db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'observations_run_asset'"));
-  return hasIndex.get(db).get() ? 'INDEXED BY observations_run_asset' : '';
+  const cached = hasIndex.get(db);
+  if (cached === true) return 'INDEXED BY observations_run_asset';
+  const stmt = cached ?? db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'observations_run_asset'");
+  if (stmt.get()) {
+    hasIndex.set(db, true);
+    return 'INDEXED BY observations_run_asset';
+  }
+  if (!cached) hasIndex.set(db, stmt);
+  return '';
 }
 
 // (project, asset, name) -> the newest run that found something of that name there, or null. A run is

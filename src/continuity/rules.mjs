@@ -302,7 +302,8 @@ const parseJson = (s) => { try { return JSON.parse(s); } catch { return null; } 
 
 function rawStandingChecksFor(store, project) {
   const head = store.head?.()?.hash ?? null;
-  const cached = head ? rulesCache.get(store) : null;
+  const cacheObj = store.db ?? store;
+  const cached = head ? rulesCache.get(cacheObj) : null;
   if (cached && cached.head === head && cached.checks.has(project)) return cached.checks.get(project);
   const rows = store.db.prepare("SELECT * FROM checks WHERE status = 'standing' AND measure NOT IN ('shot.kept', 'part.locked') ORDER BY event DESC").all();
   const overrides = new Set(
@@ -333,7 +334,7 @@ function rawStandingChecksFor(store, project) {
   if (head) {
     const slot = cached && cached.head === head ? cached : { head, checks: new Map(), intents: new Map() };
     slot.checks.set(project, raw);
-    rulesCache.set(store, slot);
+    rulesCache.set(cacheObj, slot);
   }
   return raw;
 }
@@ -364,7 +365,8 @@ export function standingChecksFor(store, project, reader = { owner: true }) {
 
 function rawIntentMarksFor(store, project) {
   const head = store.head?.()?.hash ?? null;
-  const cached = head ? rulesCache.get(store) : null;
+  const cacheObj = store.db ?? store;
+  const cached = head ? rulesCache.get(cacheObj) : null;
   if (cached && cached.head === head && cached.intents.has(project)) return cached.intents.get(project);
   const rows = store.db.prepare(`
     SELECT id, asset, from_s, to_s, kind, label, value, note, author, actor_type, class
@@ -376,7 +378,7 @@ function rawIntentMarksFor(store, project) {
   if (head) {
     const slot = cached && cached.head === head ? cached : { head, checks: new Map(), intents: new Map() };
     slot.intents.set(project, rows);
-    rulesCache.set(store, slot);
+    rulesCache.set(cacheObj, slot);
   }
   return rows;
 }

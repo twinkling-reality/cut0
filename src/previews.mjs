@@ -195,11 +195,29 @@ export function createPreviews({
   };
   // Versions laid out, files found, and asset metadata, kept for one state of the log (its head's
   // hash: a batch rolled back leaves its id to the next event).
-  let laid = { head: null, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map() };
+  let laid = { head: null, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map(), branches: new Map(), branchesLoaded: new Set(), decisions: new Map(), decisionsLoaded: new Set() };
   const now = () => {
     const head = store.head().hash;
-    if (laid.head !== head) laid = { head, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map() };
+    if (laid.head !== head) laid = { head, versions: new Map(), files: new Map(), assets: new Map(), inProject: new Map(), runs: new Map(), branches: new Map(), branchesLoaded: new Set(), decisions: new Map(), decisionsLoaded: new Set() };
     return laid;
+  };
+  const branchOf = (project, id) => {
+    const { branches, branchesLoaded } = now();
+    if (project && !branchesLoaded.has(project)) {
+      branchesLoaded.add(project);
+      for (const b of store.listBranches({ project })) branches.set(b.id, b);
+    }
+    if (!branches.has(id)) branches.set(id, store.getBranch(id));
+    return branches.get(id);
+  };
+  const decisionOf = (project, id) => {
+    const { decisions, decisionsLoaded } = now();
+    if (project && !decisionsLoaded.has(project)) {
+      decisionsLoaded.add(project);
+      for (const d of store.listDecisions({ project })) decisions.set(d.id, d);
+    }
+    if (!decisions.has(id)) decisions.set(id, store.getDecision(id));
+    return decisions.get(id);
   };
   const assetOf = (id) => {
     const { assets } = now();
@@ -304,12 +322,12 @@ export function createPreviews({
     // A range of a sequence in a list plays as the read the side pinned lays it out.
     const sequence = (asset) => (side.runs?.[asset] ? versionOf(project, { kind: 'sequence', asset, run: side.runs[asset] }) : null);
     if (side.kind === 'branch') {
-      const b = store.getBranch(side.branch);
+      const b = branchOf(project, side.branch);
       const then = side.state ? shots.played(side.branch, saidWhen(side.state)) : null;
       return rangesVersion(viewStore, (then ?? b).ranges, { playable, song: b.song, sequence, sounds: then?.sounds, said: then?.said, rate: then?.rate ? seconds(then.rate) : null, film: shots.filmRate(project) });
     }
     if (side.kind === 'option') {
-      const o = store.getDecision(side.decision).options.find((x) => x.id === side.option);
+      const o = decisionOf(project, side.decision).options.find((x) => x.id === side.option);
       return rangesVersion(viewStore, o.media, { playable, song: o.song, sequence, film: shots.filmRate(project) });
     }
     if (side.kind === 'ranges') return rangesVersion(viewStore, side.ranges, { playable, sequence });
@@ -331,18 +349,18 @@ export function createPreviews({
   // the shots it was asked for when the file is saved again. at: the state that held at an event.
   function branchSide(project, branch, at) {
     const state = shots.pinOf(branch, Number.isInteger(at) ? saidWhen(at) : null);
-    return { kind: 'branch', branch, ...(state !== null ? { state } : readsOf(project, store.getBranch(branch)?.ranges)) };
+    return { kind: 'branch', branch, ...(state !== null ? { state } : readsOf(project, branchOf(project, branch)?.ranges)) };
   }
   // A branch, or a decision's option, pinned: { kind: 'branch', branch } or { kind: 'option', decision,
   // option }, with the newest read of each sequence it holds (runs).
   function recordSide(project, o, field) {
     if (o.branch !== undefined) {
       if (o.decision !== undefined || o.option !== undefined) throw new Refusal({ field, fix: `give ${field} a branch, or decision and option, not both.` });
-      const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? store.getBranch(o.branch) : null;
+      const b = typeof o.branch === 'string' && /^b\d+$/.test(o.branch) ? branchOf(project, o.branch) : null;
       if (!b || b.project !== project) throw new Refusal({ field: `${field}.branch`, fix: `${said(o.branch)} is not a branch of project ${project}: find them with find {"type": "branch"}.` }, 404);
       return branchSide(project, b.id, o.at);
     }
-    const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? store.getDecision(o.decision) : null;
+    const dec = typeof o.decision === 'string' && /^d\d+$/.test(o.decision) ? decisionOf(project, o.decision) : null;
     if (!dec || dec.project !== project) throw new Refusal({ field: `${field}.decision`, fix: `${said(o.decision)} is not a decision of project ${project}: find them with find {"type": "decision"}.` }, 404);
     const opt = dec.options.find((x) => x.id === o.option);
     if (!opt) throw new Refusal({ field: `${field}.option`, fix: `option is one of ${dec.options.map((x) => x.id).join(', ')}, the options of ${dec.id}.` });
