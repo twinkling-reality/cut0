@@ -284,6 +284,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private var port: Int?
   private var keys: URL?
   private var loaded = false
+  private var loading = false
   private var leaving = false
   private var retryDelay: TimeInterval = 0.15
   private var titleObservation: NSKeyValueObservation?
@@ -527,10 +528,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     guard example == nil, !leaving else { return }
     let w = keeper.word
     if w.state == "up", let p = w.port, let k = w.keys {
-      // The page itself goes on when cut0 was away for a moment (src/board/live.js).
-      if loaded, port == p { return uncover() }
-      if port != p { retryDelay = 0.15 }
-      (port, keys) = (p, URL(fileURLWithPath: k))
+      let nextKeys = URL(fileURLWithPath: k).standardizedFileURL
+      let sameTarget = (port == p && keys?.standardizedFileURL == nextKeys)
+      // The page itself goes on when the same cut0 was away for a moment (src/board/live.js);
+      // a different cut0 on the same port (different key folder) must reload and sign in anew.
+      if loaded, sameTarget { return uncover() }
+      if loading, sameTarget { return }
+      if !sameTarget { retryDelay = 0.15 }
+      (port, keys) = (p, nextKeys)
       return openPage()
     }
     say(w.line ?? "cut0 is not running.", more: w.more ?? [], working: w.state != "off" && w.you != true, act: w.act)
@@ -538,7 +543,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
   private func openPage() {
     loaded = false
+    loading = false
     guard let k = keys, let u = boardLink(in: k), u.port == port else { return again() }
+    loading = true
     web.load(URLRequest(url: u))
   }
   private func again() {
@@ -572,6 +579,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     example = nil
     e?.stop()
     loaded = false
+    loading = false
     retryDelay = 0.15
     follow()
   }
@@ -597,6 +605,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     guard let e = Engine() else { return say("cut0 found no free port on this Mac. Quit and open it again.") }
     example = e
     loaded = false
+    loading = false
     (port, keys) = (Int(e.port), e.keys)
     updateStatusItem()
     updateWindowTitle()
@@ -632,6 +641,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     loaded = true
+    loading = false
     retryDelay = 0.15
     updateWindowTitle()
     if example != nil || keeper.word.state == "up" { uncover() }
@@ -639,6 +649,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   }
 
   func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+    loading = false
     if let x = example { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.look(x) } } else { again() }
   }
 

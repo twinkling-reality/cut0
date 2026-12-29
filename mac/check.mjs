@@ -342,6 +342,29 @@ try {
   assert.equal(await app.over, 0);
   held('one that does not run is started when the person says so, where its data is');
 
+  // Another cut0 taking the same port with a different key folder forces a fresh page load.
+  const otherDir = path.join(h.home, 'other-films');
+  const otherKeys = path.join(h.home, 'other-keys');
+  const hand1 = byHand();
+  await until('first cut0 answers', () => answers(PORT + 2));
+  app = h.open();
+  await h.is('joined first cut0', (x) => x.word.state === 'up' && !x.covered);
+  await h.js("window.__samePortMarker = 'first'; return true;");
+  hand1.kill('SIGTERM');
+  await hand1.over;
+  await h.is('first cut0 stopped', (x) => x.word.state === 'off');
+  const hand2 = spawn(process.execPath, [path.join(CLONE, 'bin', 'cut0.mjs'), 'serve', '--port', String(PORT + 2), '--data', otherDir, '--keys', otherKeys], { cwd: h.home, stdio: 'ignore', env: { HOME: h.home, TMPDIR: os.tmpdir(), PATH: [process.env.CUT0_CHECK_PATH, STAND_IN, '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':') } });
+  started.add(hand2.pid);
+  hand2.over = new Promise((r) => hand2.once('exit', r));
+  await until('second cut0 answers on same port', () => answers(PORT + 2));
+  await h.is('joined second cut0 on same port', (x) => x.word.state === 'up' && !x.covered);
+  await h.wait("return window.__samePortMarker === undefined;");
+  await h.ask('pick', 'Quit cut0');
+  assert.equal(await app.over, 0);
+  hand2.kill('SIGTERM');
+  await hand2.over;
+  held('another cut0 taking the same port reloads the page with the new key folder');
+
   // A folder macOS keeps from this app: macOS's own page is one press away.
   const g = person('kept-out', PORT + 3);
   const shut = path.join(g.home, 'Shut away');
