@@ -57,6 +57,7 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
   let restUntil = 0;
   let watching = false;
   let ended = false;
+  let liveApi = null; // last endpoint that proved this chat's key
 
   function headersOf({ method, params }) {
     const plain = (s) => (/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(s) ? s : `=?base64?${Buffer.from(String(s)).toString('base64')}?=`);
@@ -69,27 +70,53 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     };
   }
 
-  // One message to cut0: { body } as it answered, or { line } for the chat, with why 'none' when it is worth
-  // another try; sent when the message had gone out.
-  async function send(msg, waitMs = 0) {
-    const key = readKey(keyDir, lane);
-    if (!key) return { why: 'ended', line: SAID.ended(lane) };
-    const port = lastPort(keyDir);
-    const api = port ? `http://127.0.0.1:${port}` : key.api;
-    const r = await ask(api, key.token, { method: 'POST', route: '/mcp', body: msg, lane, waitMs, headers: headersOf(msg) });
+  function classify(api, r) {
     // One that says it is still starting (starting-page.mjs) was sent nothing: the same wait is for it.
     if (r.why === 'none' || r.why === 'starting') return { why: 'none', sent: r.sent === true, starting: r.why === 'starting' };
     if (r.why === 'unknown' || r.status === 401) return { why: 'ended', line: SAID.ended(lane) };
     if (r.why) return { why: r.why, line: SAID.other(api) };
-    if (r.out?.jsonrpc === '2.0') return { body: r.out, headers: r.headers };
+    if (r.out?.jsonrpc === '2.0') { liveApi = api; return { body: r.out, headers: r.headers }; }
+    if ([502, 503, 504].includes(r.status)) return { why: 'none', sent: true };
     return { why: 'refused', line: r.out?.line ?? `cut0 could not answer (${r.status}).` };
   }
 
-  // The same, with the wait for a cut0 that is gone or starting.
+  // One message to cut0: { body } as it answered, or { line } for the chat, with why 'none' when it is worth
+  // another try; sent when the message had gone out. On failure before the request was delivered, checks the
+  // daemon's live lock port and stored key API so port rebinds recover without dropping mid-edit calls.
+  async function send(msg, waitMs = 0) {
+    const key = readKey(keyDir, lane);
+    if (!key) return { why: 'ended', line: SAID.ended(lane) };
+    const reqOpts = { method: 'POST', route: '/mcp', body: msg, lane, waitMs, headers: headersOf(msg) };
+    const port = lastPort(keyDir);
+    const primary = port ? `http://127.0.0.1:${port}` : key.api;
+    const first = await ask(primary, key.token, reqOpts);
+    const out = classify(primary, first);
+    if (out.body || first.sent === true || (out.why === 'refused')) return out;
+    // Nothing was delivered yet: check whether cut0 rebound to another port or is actively starting elsewhere.
+    const has = await holder();
+    const alts = [];
+    const addAlt = (u) => { if (typeof u === 'string' && u && u !== primary && !alts.includes(u)) alts.push(u); };
+    if (has?.port && ['up', 'starting'].includes(has.state)) addAlt(`http://127.0.0.1:${has.port}`);
+    const freshPort = lastPort(keyDir);
+    if (freshPort) addAlt(`http://127.0.0.1:${freshPort}`);
+    addAlt(key.api);
+    for (const alt of alts) {
+      const r = await ask(alt, key.token, reqOpts);
+      const next = classify(alt, r);
+      if (next.body || r.sent === true) return next;
+      if (next.why === 'none' && next.starting) return next;
+    }
+    // If another program took the old port while cut0 is actively starting or restarting, wait for cut0.
+    if (['other', 'older'].includes(out.why) && has?.state === 'starting') return { why: 'none', sent: false, starting: true };
+    return out;
+  }
+
+  // The same, with bounded exponential-backoff wait for a cut0 that is gone, restarting, or rebinding ports.
   async function passed(msg, w) {
     const began = Date.now();
     let r = await send(msg);
     let lost = r.sent ? 1 : 0;
+    let delay = Math.min(limits.every, 200);
     while (r.why === 'none') {
       if (lost && (!onlyReads(msg) || lost > 1)) return { line: SAID.lost };
       const has = await holder();
@@ -99,7 +126,8 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
         watch();
         return { line: !there ? SAID.gone(startLine(keyDir)) : !r.starting && has.state === 'up' ? SAID.busy : SAID.starting(has?.doing) };
       }
-      await sleep(limits.every);
+      await sleep(delay);
+      delay = Math.min(limits.every, Math.max(delay, Math.round(delay * 1.8)));
       if (w.dropped || ended) return {};
       r = await send(msg);
       if (r.sent) lost++;
@@ -142,7 +170,8 @@ export function createChatLine({ keyDir, lane, write, limits = LIMITS, ask = ask
     const key = cwd && readKey(keyDir, lane);
     if (!key) return null;
     const port = lastPort(keyDir);
-    const loop = (route, body) => ask(port ? `http://127.0.0.1:${port}` : key.api, key.token, { method: 'POST', route: `/api/tools/${route}`, body, lane, waitMs: limits.beside }).catch(() => ({ why: 'none' }));
+    const api = liveApi ?? (port ? `http://127.0.0.1:${port}` : key.api);
+    const loop = (route, body) => ask(api, key.token, { method: 'POST', route: `/api/tools/${route}`, body, lane, waitMs: limits.beside }).catch(() => ({ why: 'none' }));
     const r = await loop('version_faults', { session: sitting, at: 'step', cwd, beside: true });
     if (r.why || r.status !== 200 || !r.out?.text) return null;
     result.content.push({ type: 'text', text: r.out.text });

@@ -271,3 +271,79 @@ test('run by hand with no chat it says what it is for', async () => {
   assert.equal(r.code, 2);
   assert.match(r.err, /^Say which chat this is for: cut0 mcp --lane <chat>\./);
 });
+
+test('a chat survives a port rebind even when another program takes the old port', async () => {
+  const a = await made({ ...FAST, gone: 1500, starting: 1500 });
+  const oldPort = a.port;
+  const newPort = await freePort();
+  const s1 = await standIn(oldPort);
+  assert.equal(textOf(await a.call('find')), 'done');
+  assert.equal(s1.of('tools/call').length, 1);
+  await s1.gone();
+
+  // Another program takes the old port while cut0 is starting and then comes up on a new port.
+  const foreignSeen = [];
+  const foreign = http.createServer((req, res) => {
+    foreignSeen.push(JSON.stringify(req.headers));
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('not cut0');
+  });
+  await new Promise((res) => foreign.listen(oldPort, '127.0.0.1', res));
+  extra.push({ stop: () => new Promise((res) => { foreign.close(res); foreign.closeAllConnections(); }) });
+
+  const hold = await holdFolder(a.data);
+  try {
+    hold.say({ state: 'starting', doing: 'restarting on new port' });
+    const pendingWrite = a.call('propose', { project: 'p1', claims: [] });
+    const pendingRead = a.call('find', { project: 'p1', text: 'boat' });
+    await pause(80);
+    const s2 = await standIn(newPort);
+    // Daemon binds newPort in running.json even before key.api or board-link is rewritten.
+    hold.say({ state: 'up', port: newPort, doing: null });
+    const [wr, rd] = await Promise.all([pendingWrite, pendingRead]);
+    assert.equal(wr.result.isError, false, textOf(wr));
+    assert.equal(rd.result.isError, false, textOf(rd));
+    assert.equal(s2.of('tools/call').filter((m) => m.params.name === 'propose').length, 1, 'write sent once to new port');
+    assert.equal(s2.of('tools/call').filter((m) => m.params.name === 'find').length, 1, 'read sent to new port');
+    assert.equal(foreignSeen.some((h) => h.includes(KEY)), false, 'key never sent to foreign server on old port');
+  } finally {
+    hold.release();
+  }
+});
+
+test('transient 503 during daemon shutdown retries reads safely and never duplicates writes', async () => {
+  const a = await made({ ...FAST, gone: 400 });
+  let reads = 0;
+  let writes = 0;
+  const s = http.createServer(async (req, res) => {
+    const { localAddress, localPort, remoteAddress, remotePort } = req.socket;
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/api/proof') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ proof: proofForLane(KEY, url.searchParams.get('lane'), url.searchParams.get('n'), { localAddress, localPort, remoteAddress, remotePort }) }));
+    }
+    let text = '';
+    for await (const x of req) text += x;
+    const msg = JSON.parse(text);
+    if (msg.params?.name === 'find' && reads++ === 0) {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'shutting down' }));
+    }
+    if (msg.params?.name === 'propose') {
+      writes++;
+      res.writeHead(503, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'shutting down' }));
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'recovered' }], isError: false } }));
+  });
+  await new Promise((res) => s.listen(a.port, '127.0.0.1', res));
+  extra.push({ stop: () => new Promise((res) => { s.close(res); s.closeAllConnections(); }) });
+
+  assert.equal(textOf(await a.call('find')), 'recovered');
+  assert.equal(reads, 2, 'read retried once after 503');
+  const wr = await a.call('propose');
+  assert.equal(wr.result.isError, true);
+  assert.match(textOf(wr), /^cut0 stopped before it answered/);
+  assert.equal(writes, 1, 'write never duplicated after 503');
+});
