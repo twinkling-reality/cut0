@@ -28,7 +28,8 @@ const USAGE = `usage: cut0 <command> [options]
              [--board <dir>] [--cache <dir>] [--load-limit <cores>] [--accept-log] [--new] [--verify-full] [--backups <dir>] [--qos tier|background|utility|off] [--remux-hevc]
              [--claude-projects <dir>]      (where Claude Code keeps session transcripts; ~/.claude/projects by default)
              [--claude-skip <dir>]          (a working folder whose Claude Code sessions are never read; the data folder never is)
-             [--agent <program>] [--agent-model <name>] [--max-runs <n>]   (the claude CLI that runs Ask and Agent requests)
+             [--claude-config <dir>]        (CLAUDE_CONFIG_DIR passed to agent runs and used for Claude Code sessions)
+             [--agent <program>] [--agent-model <name>] [--profile <name>] [--max-runs <n>]   (the claude CLI that runs Ask and Agent requests)
              [--separate <dir>] [--separate-device mps|cpu]  (the local model that splits sound for listen)
   demo       [--port 4810] [--data <dir>] [--keys <dir>] [--board <dir>] [--cache <dir>] [--clips <dir>] [--no-serve]
                                             (creates a synthetic film with parts, versions, threads, a finished run and a live run, then serves it)
@@ -83,6 +84,11 @@ const USAGE = `usage: cut0 <command> [options]
                                             (mints the lane's token and prints the one claude mcp add line that
                                              connects an agent chat; --json prints the .mcp.json entry instead)
   disconnect --lane <name>                  (revokes the lane's token and prints the claude mcp remove line)
+  profile    list [--keys <dir>] [--data <dir>] [--json]
+             | set <name> [--claude-config <dir>] [--agent <program>] [--model <name>] [--routing same|tiered] [--note <text>] [--activate] [--keys <dir>] [--data <dir>] [--json]
+             | use <name|default> [--keys <dir>] [--data <dir>] [--json]
+             | remove <name> [--keys <dir>] [--data <dir>] [--json]
+                                            (switch agent/account profiles in one step without breaking connected lanes or hooks)
   hooks      show | add [--tools] | remove <chat> [--folder <dir>] [--yes]
                                             (what lets a Claude Code chat hear cut0 by itself, in the settings of the
                                              project in this folder: shown, then put in with your yes, and taken out;
@@ -608,6 +614,8 @@ async function main(argv) {
           usual: true, // a person's own cut0: with none named it starts claude, but not in a trial (agent-program.mjs)
           ...(typeof a.agent === 'string' ? { command: [a.agent] } : {}),
           ...(typeof a['agent-model'] === 'string' ? { model: a['agent-model'] } : {}),
+          ...(typeof a.profile === 'string' ? { profile: a.profile } : {}),
+          ...(typeof a['claude-config'] === 'string' ? { claudeConfigDir: path.resolve(a['claude-config']) } : {}),
           ...(a['max-runs'] !== undefined ? { maxRuns: Number(a['max-runs']) } : {}),
         },
         chooser: { usual: true }, // folders are chosen in the Mac's own window (src/ingest/choose.mjs)
@@ -724,6 +732,49 @@ async function main(argv) {
     case 'mcp': return endNow(await (await import('../src/mcp-stdio.mjs')).serveChat(a, { keysOf }));
     case 'connect': return connect(a);
     case 'disconnect': return disconnect(a);
+    case 'profile': {
+      const sub = rest[0] ?? 'list';
+      if (!['list', 'set', 'use', 'remove'].includes(sub)) {
+        console.error('usage: cut0 profile list | set <name> [--claude-config <dir>] [--agent <program>] [--model <name>] [--routing same|tiered] [--note <text>] [--activate] | use <name|default> | remove <name>');
+        return 2;
+      }
+      const { listProfiles, setProfile, useProfile, removeProfile } = await import('../src/agent-profiles.mjs');
+      const { keyDirOf, realOf } = await import('../src/key-folder.mjs');
+      const dir = (await keysOf(a)) ?? keyDirOf(realOf(dataOf(a)));
+      let out;
+      if (sub === 'list') {
+        out = listProfiles(dir);
+        if (a.json) { console.log(JSON.stringify(out, null, 2)); return 0; }
+        if (!out.profiles.length) { console.log('No saved agent profiles. Save one with: cut0 profile set work --claude-config ~/.claude-work --activate'); return 0; }
+        for (const p of out.profiles) {
+          const bits = [p.claude_config_dir && `config ${p.claude_config_dir}`, p.agent && `agent ${p.agent}`, p.model && `model ${p.model}`, p.model_routing && `routing ${p.model_routing}`, p.note].filter(Boolean);
+          console.log(`${p.active ? '* ' : '  '}${p.name}${bits.length ? `  (${bits.join(', ')})` : ''}`);
+        }
+        return 0;
+      }
+      if (sub === 'set') {
+        out = setProfile(dir, rest[1], {
+          claude_config_dir: typeof a['claude-config'] === 'string' ? a['claude-config'] : undefined,
+          agent: typeof a.agent === 'string' ? a.agent : undefined,
+          model: typeof a.model === 'string' ? a.model : undefined,
+          model_routing: typeof a.routing === 'string' ? a.routing : undefined,
+          note: typeof a.note === 'string' ? a.note : undefined,
+        }, { use: a.activate === true });
+        if (a.json) console.log(JSON.stringify(out, null, 2));
+        else console.log(`Saved profile ${out.name}${out.active === out.name ? ' (active)' : ''}.`);
+        return 0;
+      }
+      if (sub === 'use') {
+        out = useProfile(dir, rest[1]);
+        if (a.json) console.log(JSON.stringify(out, null, 2));
+        else console.log(out.active ? `Active profile: ${out.active}. Connected lanes and hooks stay intact.` : 'Active profile cleared (using default account).');
+        return 0;
+      }
+      out = removeProfile(dir, rest[1]);
+      if (a.json) console.log(JSON.stringify(out, null, 2));
+      else console.log(`Removed profile ${out.removed}.`);
+      return 0;
+    }
     case 'ingest': return ingest(a);
     case 'status':
       a.lead = true;

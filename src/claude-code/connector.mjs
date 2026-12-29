@@ -64,7 +64,9 @@ import { day } from '../local-time.mjs';
 
 export { folderNameOf };
 
-export const defaultRoot = () => path.join(os.homedir(), '.claude', 'projects');
+export const defaultRoot = (env = process.env) => (typeof env?.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+  ? path.join(path.resolve(env.CLAUDE_CONFIG_DIR.trim()), 'projects')
+  : path.join(os.homedir(), '.claude', 'projects'));
 export const EVERY_MS = 2000;
 // A folder turned on is read back this far: the sessions written to in the day before.
 export const LOOKBACK_MS = 24 * 3600 * 1000;

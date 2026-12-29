@@ -236,6 +236,7 @@ const READS = {
   space: () => '/api/board/space',
   strangers: (p) => `/api/board/faces/precision-sample?${new URLSearchParams({ project: p, limit: '1' })}`,
   claude: () => '/api/board/claude',
+  profiles: () => '/api/board/profiles',
 };
 const IDENTITY_READS = {
   levels: (p) => `/api/board/levels?${new URLSearchParams({ project: p })}`,
@@ -639,10 +640,36 @@ function groupsOf() {
   // one that sends none stands between them. Last what they are told, so no other row takes more presses.
   const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
     { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow(), settingRow('presence.say')];
+  const savedProfiles = S.d.profiles?.profiles ?? [];
+  const profileRow = savedProfiles.length ? (() => {
+    const active = S.d.profiles?.effective ?? null;
+    const pinned = S.d.profiles?.cli_profile ?? null;
+    const cur = savedProfiles.find((x) => x.name === active) ?? null;
+    const facts = cur ? [
+      cur.claude_config_dir ? ['Config folder', cur.claude_config_dir] : null,
+      cur.agent ? ['Program', cur.agent] : null,
+      cur.model ? ['Model', cur.model] : null,
+      cur.model_routing ? ['Routing', cur.model_routing === 'tiered' ? 'Fast ask and plan' : 'Same model'] : null,
+      cur.note ? ['Note', cur.note] : null,
+    ].filter(Boolean) : [['Account', 'Default Claude Code sign-in']];
+    return [{
+      key: 'agent-profile', name: 'Account profile', value: active ?? 'Default', absent: !active,
+      sentence: pinned ? `Started with --profile ${pinned}; restart without --profile to switch here.` : 'Switches the account and model preset for runs without disconnecting chats.',
+      facts,
+      change: pinned ? null : {
+        kind: 'choice',
+        options: [[null, 'Default'], ...savedProfiles.map((x) => [x.name, x.name])],
+        now: active,
+        op: (v) => ({ op: 'agent_profile', name: v }),
+        again: ['profiles'],
+      },
+    }];
+  })() : [];
   const runs = [
     settingRow('run.provider'), costRow(),
     ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake'].map((n) => settingRow(n)),
     settingRow('run.model_routing', [['Ask and plan', 'Haiku'], ['Make', 'Sonnet']]),
+    ...profileRow,
     settingRow('reasons.before_pick'),
   ];
 

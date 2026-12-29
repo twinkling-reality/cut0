@@ -40,19 +40,20 @@ export function providerOf(env = {}, managedFile = MANAGED_SETTINGS) {
   return proxy ? { ...p, proxy: true } : p;
 }
 
-export function buildChildEnv({ envKeep = ENV_KEEP } = {}) {
+export function buildChildEnv({ envKeep = ENV_KEEP, claudeConfigDir = null } = {}) {
   const out = {};
   for (const k of envKeep) if (process.env[k] !== undefined) out[k] = process.env[k];
+  if (typeof claudeConfigDir === 'string' && claudeConfigDir.trim()) out.CLAUDE_CONFIG_DIR = claudeConfigDir.trim();
   // No telemetry, error reports or update checks from a run.
   out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   return out;
 }
 
 // Validate a project's run.provider setting against environment and managed settings.
-export function inspectRouteProvider({ store, project, envKeep, managedSettings }) {
+export function inspectRouteProvider({ store, project, envKeep, managedSettings, claudeConfigDir = null }) {
   const settings = store.settingsOf(project);
   const rule = settings['run.provider'] ?? 'any';
-  const p = providerOf(buildChildEnv({ envKeep }), managedSettings);
+  const p = providerOf(buildChildEnv({ envKeep, claudeConfigDir }), managedSettings);
   if (rule === 'anthropic' && !p.anthropic) {
     throw new Refusal({ field: 'provider', fix: `run.provider is "anthropic" for ${project}, and this run's agent would send its model calls to ${p.host ?? p.via} (from ${p.source}). Turn that routing off, or set run.provider to "any".` }, 409);
   }

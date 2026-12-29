@@ -78,9 +78,9 @@ export const AGAIN_S = 30;
 
 // The options of `cut0 serve` that `cut0 service install` keeps, as serve takes them: folders and
 // programs as absolute paths. --accept-log and --verify-full are for one start, so they are refused.
-const SERVE_FOLDERS = ['keys', 'board', 'cache', 'backups', 'claude-projects', 'claude-skip', 'separate'];
+const SERVE_FOLDERS = ['keys', 'board', 'cache', 'backups', 'claude-projects', 'claude-skip', 'claude-config', 'separate'];
 const SERVE_FOLDER_LISTS = ['footage', 'notes'];
-const SERVE_VALUES = ['load-limit', 'qos', 'agent-model', 'max-runs', 'separate-device'];
+const SERVE_VALUES = ['load-limit', 'qos', 'agent-model', 'max-runs', 'separate-device', 'profile'];
 const SERVE_FLAGS = ['remux-hevc'];
 const ONE_START = ['accept-log', 'verify-full', 'new'];
 const QOS = ['tier', 'background', 'utility', 'off'];

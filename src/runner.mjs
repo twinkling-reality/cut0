@@ -19,6 +19,7 @@ import { lineFor } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { agentCommand } from './agent-program.mjs';
+import { activeProfile } from './agent-profiles.mjs';
 import { COST_RANGE, COST_SETTING, DEFAULT_COST_MAX_USD, checkRunLimit, costLimit, costOfRows, costsOf, leftFor, paidBy, round as roundUsd, usd } from './run-cost.mjs';
 import { HIDDEN, runWaits } from './reasons.mjs';
 import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
@@ -68,11 +69,12 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
 export const PHASE_MODELS = Object.freeze({
   tiered: Object.freeze({ ask: 'haiku', plan: 'haiku', make: 'sonnet' }),
 });
-export function resolvePhaseModel(settings = {}, { phase, explicit = null, fallback = null } = {}) {
+export function resolvePhaseModel(settings = {}, { phase, explicit = null, fallback = null, profileRouting = null } = {}) {
   if (typeof explicit === 'string' && MODEL.test(explicit)) return explicit;
   const perPhase = settings?.[`run.model_${phase}`];
   if (typeof perPhase === 'string' && MODEL.test(perPhase)) return perPhase;
-  if (settings?.['run.model_routing'] === 'tiered' && PHASE_MODELS.tiered[phase]) return PHASE_MODELS.tiered[phase];
+  const routing = settings?.['run.model_routing'] ?? profileRouting;
+  if (routing === 'tiered' && PHASE_MODELS.tiered[phase]) return PHASE_MODELS.tiered[phase];
   return typeof fallback === 'string' && MODEL.test(fallback) ? fallback : null;
 }
 const TOUCHED_MAX = 200;
@@ -213,7 +215,7 @@ export function agentArgs({ mode, phase = null, config, model = null, maxBudgetU
 export const DEFAULT_BATCH_MAX_RUNS = 4;
 
 export function createRunner({
-  store, door, api, dataDir, log = () => {}, command = null, why = null, free = false, maxRuns: rawMaxRuns, limits = {}, model = null, envKeep = ENV_KEEP,
+  store, door, api, dataDir, keyDir = null, log = () => {}, command = null, why = null, free = false, maxRuns: rawMaxRuns, limits = {}, model = null, profile = null, claudeConfigDir = null, envKeep = ENV_KEEP,
   managedSettings = MANAGED_SETTINGS, onLiveChange = () => {},
 }) {
   // The program is named by whoever starts the daemon, or there is none and no run starts (agent-program.mjs).
@@ -802,8 +804,15 @@ export function createRunner({
   }
   recover();
 
-  const childEnv = () => buildChildEnv({ envKeep });
-  const providerFor = (project) => inspectRouteProvider({ store, project, envKeep, managedSettings });
+  const activeProf = () => activeProfile(keyDir, { override: profile });
+  const claudeConfigNow = () => activeProf()?.claude_config_dir ?? claudeConfigDir ?? null;
+  const commandNow = () => {
+    const base = agentCommand(agent);
+    const profAgent = activeProf()?.agent;
+    return profAgent ? [profAgent] : base;
+  };
+  const childEnv = () => buildChildEnv({ envKeep, claudeConfigDir: claudeConfigNow() });
+  const providerFor = (project) => inspectRouteProvider({ store, project, envKeep, managedSettings, claudeConfigDir: claudeConfigNow() });
 
   function check(body) {
     const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -956,7 +965,8 @@ export function createRunner({
   }
 
   function launch(r, phase) {
-    agentCommand(agent);
+    commandNow();
+    const prof = activeProf();
     const leftUsd = leftFor(r.id, r.limitUsd, r.spentUsd ?? 0, r.spentKnown);
     const limitS = limitOf(phase);
     const expires = new Date(Date.now() + (limitS + 60) * 1000).toISOString();
@@ -975,12 +985,14 @@ export function createRunner({
       forget({ dir, config });
       throw e;
     }
-    const phaseModel = resolvePhaseModel(store.settingsOf(r.project), { phase, explicit: r.explicitModel ?? null, fallback: r.model ?? null });
+    const phaseModel = resolvePhaseModel(store.settingsOf(r.project), {
+      phase, explicit: r.explicitModel ?? null, fallback: prof?.model ?? r.model ?? null, profileRouting: prof?.model_routing ?? null,
+    });
     const args = agentArgs({ mode: r.mode, phase, config, model: phaseModel, maxBudgetUsd: leftUsd });
     let resolve;
     const done = new Promise((res) => { resolve = res; });
     const run = {
-      id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
+      id: r.id, mode: r.mode, phase, project: r.project, team: r.team ?? null, name: r.name ?? null, provider: r.provider ?? null, profile: prof?.name ?? null, token: minted.token, dir, config, limitS, expires, started: Date.now(), resolve, done,
       exports: Number.isInteger(r.exports) ? r.exports : null,
       critic: r.critic === true,
       managedAutoGo: r.managedAutoGo === true,
@@ -990,12 +1002,12 @@ export function createRunner({
     };
     live.set(r.id, run);
     try { onLiveChange(); } catch { /* ignore */ }
-    return { run, args, model: phaseModel, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
+    return { run, args, model: phaseModel, profile: prof?.name ?? null, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
   }
 
   function spawnAgent(run, args, prompt) {
     try {
-      const [program, ...first] = agentCommand(agent);
+      const [program, ...first] = commandNow();
       run.child = spawn(program, [...first, ...args], { cwd: run.dir, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       run.spawnError = e.code ?? 'error';
@@ -1078,10 +1090,10 @@ export function createRunner({
     const role = join(r, id, team, title);
     const roster = store.roleOfLane?.(id) ?? null;
     const name = roster?.name ?? `${MODES[r.mode]} ${n}`;
-    const { run, args, shown, model: phaseModel } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
+    const { run, args, shown, model: phaseModel, profile: usedProfile } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
-      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(agentCommand(agent)[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: phaseModel, ...(r.explicitModel ? { explicit_model: r.explicitModel } : {}), provider: r.provider, expires: run.expires,
+      run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(commandNow()[0]), flags: shown },
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: phaseModel, ...(r.explicitModel ? { explicit_model: r.explicitModel } : {}), ...(usedProfile ? { profile: usedProfile } : {}), provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
       limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(againOf ? { again_of: againOf } : {}),
@@ -1100,7 +1112,7 @@ export function createRunner({
   }
 
   // Whose account a run is on, with which program and up to how much, in fields and in one line.
-  const paidOf = (limit_usd, more = {}) => paidBy({ program: path.basename(agentCommand(agent)[0]), limit_usd, free, ...more });
+  const paidOf = (limit_usd, more = {}) => paidBy({ program: path.basename(commandNow()[0]), limit_usd, free, ...more });
 
   function stateOf(lane) {
     if (live.has(lane)) return { status: 'running', phase: live.get(lane).phase };

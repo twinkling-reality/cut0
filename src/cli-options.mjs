@@ -11,7 +11,7 @@ const takes = ({ values = '', lists = '', flags = '', maybe = '', count = 0, sub
 // What every command takes that asks the daemon.
 const asks = ({ values = '', flags = '', ...rest } = {}) => takes({ values: `${values} api port token data keys`, flags: `${flags} json`, ...rest });
 
-const SERVE = { values: 'data port keys board cache backups claude-projects claude-skip separate load-limit qos agent-model max-runs separate-device agent', lists: 'footage notes', flags: 'remux-hevc accept-log verify-full new' };
+const SERVE = { values: 'data port keys board cache backups claude-projects claude-skip claude-config separate load-limit qos agent-model max-runs separate-device agent profile', lists: 'footage notes', flags: 'remux-hevc accept-log verify-full new' };
 const MINT = 'lane scopes model role title goal project scene thread';
 export const COMMANDS = {
   serve: takes(SERVE),
@@ -39,6 +39,14 @@ export const COMMANDS = {
   mcp: takes({ values: 'lane keys' }),
   connect: asks({ values: MINT }),
   disconnect: asks({ values: 'lane' }),
+  profile: takes({
+    sub: {
+      list: takes({ values: 'keys data', flags: 'json' }),
+      set: takes({ values: 'keys data claude-config agent model routing note', flags: 'activate json', count: 1 }),
+      use: takes({ values: 'keys data', flags: 'json', count: 1 }),
+      remove: takes({ values: 'keys data', flags: 'json', count: 1 }),
+    },
+  }),
   ingest: asks({ values: 'project folder title skip', flags: 'reference derived', maybe: 'retry-failed' }),
   status: asks({ values: 'project' }),
   // --part is from before scenes: it is sent on, and the daemon says what to give instead.

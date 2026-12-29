@@ -24,6 +24,7 @@ import { logText } from './log-text.mjs';
 import { proofFor, proofForLane, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { agentLine, agentProgram, trialOf } from './agent-program.mjs';
+import { activeProfile, createProfileViews } from './agent-profiles.mjs';
 import { COST_SETTING, DEFAULT_COST_MAX_USD, FREE_LINE, usd } from './run-cost.mjs';
 import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
@@ -378,8 +379,10 @@ async function startOn(servers, opts, hold, say = () => {}) {
   // Final Cut libraries read again after each finished automatic backup.
   const fcpWatch = createFcpWatch({ store, dataDir: realData, ingest, log, ...(opts.fcpWatchMs ? { everyMs: opts.fcpWatchMs } : {}) });
   // Claude Code sessions' tool calls, read only, from the folders the owner turns on (none by default).
+  const initialClaudeConfig = opts.agent?.claudeConfigDir ?? activeProfile(realKeys, { override: opts.agent?.profile })?.claude_config_dir ?? null;
+  const claudeRoot = opts.claudeProjects ? path.resolve(opts.claudeProjects) : (initialClaudeConfig ? path.join(path.resolve(initialClaudeConfig), 'projects') : undefined);
   const claudeCode = createClaudeCode({
-    store, dataDir: realData, log, ...(opts.claudeProjects ? { root: path.resolve(opts.claudeProjects) } : {}),
+    store, dataDir: realData, log, ...(claudeRoot ? { root: claudeRoot } : {}),
     ...(opts.claudeCodeMs ? { everyMs: opts.claudeCodeMs } : {}), ...(opts.loadLimit ? { loadLimit: opts.loadLimit } : {}),
     ...(opts.claudeSkip ? { skipDirs: [].concat(opts.claudeSkip).map((d) => path.resolve(d)) } : {}),
   });
@@ -493,8 +496,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
     keepAwake.sync(needed, needed > 0);
   };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
+  const profiles = createProfileViews({ store, keyDir: realKeys, cliProfile: opts.agent?.profile ?? null });
   runner = createRunner({
-    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, log, onLiveChange: syncKeepAwake,
+    store, door, api: `http://127.0.0.1:${port}`, dataDir: realData, keyDir: realKeys, log, onLiveChange: syncKeepAwake,
     ...(opts.maxRuns !== undefined ? { maxRuns: opts.maxRuns } : {}),
     ...(opts.agent ?? {}), command: agent.command, why: agent.why,
   });
@@ -993,7 +997,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
           // The film one yes makes comes before what is done in it.
           offers.making(written);
           const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written), ...happenings.written(written), ...storyWays.written(written) };
-          Object.assign(out, every.written(written), offers.written(written, out));
+          Object.assign(out, every.written(written), offers.written(written, out), profiles.written(written));
           return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
         }
         // Enrolment, one more passkey with a ticket, or one with a recovery code.
@@ -1067,7 +1071,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
         // What a view leaves out of what it reads (board-slim.mjs).
         const slim = slimOf(url.searchParams);
         const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
-        const followedView = workFolders.route(p, url.searchParams) ?? every.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
+        const followedView = workFolders.route(p, url.searchParams) ?? every.route(p, url.searchParams) ?? profiles.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
         if (followedView !== undefined) return answer(followedView);
         // For the Film page: whether a chat is there to hear what they say, and which of these it has been told.
         if (p === '/api/board/film-cut/agent') {
