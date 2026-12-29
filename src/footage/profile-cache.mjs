@@ -756,7 +756,7 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
     const computedMedianYdif = ydifVals.length
       ? (() => { const s = [...ydifVals].sort((x, y) => x - y); return round2(s[Math.floor(s.length / 2)]); })()
       : null;
-    const motionSummary = (msum || ydifVals.length || camStates.length)
+    const motionSummary = (msum || mheld || ydifVals.length || camStates.length)
       ? {
         median_ydif: typeof msum?.value?.median === 'number' ? round2(msum.value.median) : computedMedianYdif,
         max_ydif: ydifVals.length ? round2(Math.max(...ydifVals)) : null,

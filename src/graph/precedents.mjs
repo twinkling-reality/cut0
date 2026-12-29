@@ -11,6 +11,7 @@ import { classFrom } from '../private-source.mjs';
 import { checkHeardQuote } from '../claude-code/heard.mjs';
 import { parseNoteOrigin } from '../note-origin.mjs';
 import { countsOver, fitting } from '../word-fit.mjs';
+import { levelRank, scoreSearchHit } from '../taste-rank.mjs';
 import {
   PRECEDENT_KINDS, RULINGS, RULING_STATUS, MAX_COMPARED, REACH, WORDS_KINDS,
   OPTION_ID, CHOICE, terms, anyOf, check, branchLabels, onePick,
@@ -348,13 +349,21 @@ export function createPrecedentStore(ctx, h) {
     for (const r of rows) {
       const { type, id, project: of } = readable.get(r.at);
       if (project && of !== project) continue;
-      const rec = get(`SELECT * FROM ${type}s WHERE id = ?`, id);
+      const rec = type === 'precedent'
+        ? get('SELECT p.*, l.level AS l_level, l.lock AS l_lock FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id WHERE p.id = ?', id)
+        : get('SELECT * FROM decisions WHERE id = ?', id);
       const data = JSON.parse(rec.data);
       if (near && rec.scene !== null && rec.scene !== FILM && !near.has(rec.scene)) continue;
       const tp = data.topics ?? [];
       if (want.size && tp.length && !tp.some((t) => want.has(t))) continue;
       const status = type === 'precedent' ? rec.status : 'open';
-      out.push({ type, id, project: of, status, score: r.score, rank: ['superseded', 'reversed'].includes(status) ? 1 : 0 });
+      const replaced = ['superseded', 'reversed'].includes(status);
+      const sharedTopics = want.size ? tp.reduce((n, t) => n + (want.has(t) ? 1 : 0), 0) : 0;
+      const exactScene = Boolean(scene && rec.scene === scene);
+      const level = type === 'precedent' ? (rec.l_level ?? 'work') : 'work';
+      const always = type === 'precedent' && !replaced && alwaysTold({ kind: rec.kind, lock: rec.l_lock });
+      const adjusted = replaced ? r.score : scoreSearchHit({ bm25: r.score, exactScene, sharedTopics, alwaysTold: always, level });
+      out.push({ type, id, project: of, status, score: adjusted, rank: replaced ? 1 : 0 });
     }
     out.sort((a, b) => a.rank - b.rank || a.score - b.score);
     return out.slice(0, limit);
@@ -364,9 +373,9 @@ export function createPrecedentStore(ctx, h) {
   // precedent of that scene and of the scenes around it up to the film and inside it (scenes.mjs),
   // every one on the whole film, and every standing rule or kind-wide no that shares a topic.
   // What applies to the work in hand comes first: the owner's noes and locked rules, then those of
-  // this part and these topics, then those of the film, then those lifted from other works; in each,
-  // the rules before the single picks, the newest first. Nothing is cut here: an answer that lists
-  // fewer says how many it leaves out (door-graph.mjs, told).
+  // this part and these topics, then those of the film, then those lifted from other works (ordered
+  // outlet > identity > person); in each, the rules before the single picks, the newest first.
+  // Nothing is cut here: an answer that lists fewer says how many it leaves out (door-graph.mjs, told).
   // A work's own precedents by scene and topic, and those lifted to a level that reaches it (its
   // outlet, its identity, the person): a work-level precedent of another work never reaches it.
   function standingFor({ project, scene, thread = null, topics = [], projects, otherOnly = false }) {
@@ -391,19 +400,34 @@ export function createPrecedentStore(ctx, h) {
     for (const r of rows) {
       if (projects && !projects(r.project, r.class)) continue;
       const here = r.project === project;
-      const above = (r.l_level ?? 'work') !== 'work';
-      if (!here && !(above && reaches(db, project, { level: r.l_level, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
+      const lv = r.l_level ?? 'work';
+      const above = lv !== 'work';
+      if (!here && !(above && reaches(db, project, { level: lv, project: r.project, identity: r.l_identity, outlet: r.l_outlet }))) continue;
       const wide = r.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(r.kind);
-      const sameScene = here && near && near.has(r.scene);
+      const exactScene = here && Boolean(scene) && r.scene === scene;
+      const sameScene = here && Boolean(near) && near.has(r.scene);
+      const nearScene = sameScene && !exactScene && r.scene !== FILM;
       const onThread = here && r.scene === null ? JSON.parse(r.data).thread ?? null : null;
       const whole = here && (r.scene === FILM || (r.scene === null && !onThread));
-      const shared = want.size > 0 && JSON.parse(r.topics).some((t) => want.has(t));
-      const spanned = !!onThread && threads.has(onThread);
+      const rowTopics = want.size > 0 ? JSON.parse(r.topics) : [];
+      const sharedCount = want.size > 0 ? rowTopics.reduce((n, t) => n + (want.has(t) ? 1 : 0), 0) : 0;
+      const shared = sharedCount > 0;
+      const spanned = Boolean(onThread) && threads.has(onThread);
       if (!(sameScene || whole || shared || spanned || (above && !here))) continue;
-      const rank = alwaysTold({ kind: r.kind, lock: r.l_lock }) ? 0 : shared || spanned || (sameScene && r.scene !== FILM) ? 1 : here ? 2 : 3;
-      hits.push({ row: r, wide, rank });
+      const lvl = levelRank(lv);
+      const rank = alwaysTold({ kind: r.kind, lock: r.l_lock }) ? 0
+        : (exactScene || nearScene || spanned || shared) ? 1
+          : here ? 2 : 3;
+      const score = (exactScene ? 6 : 0) + (spanned ? 5 : 0) + (sharedCount * 3) + (nearScene ? 2 : 0) + ((3 - lvl) * 0.5);
+      hits.push({ row: r, wide: wide ? 1 : 0, rank, lvl, exactScene: exactScene ? 1 : 0, sharedCount, score });
     }
-    hits.sort((a, b) => a.rank - b.rank || Number(b.wide) - Number(a.wide));
+    hits.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.rank === 0) return (b.exactScene - a.exactScene) || (b.sharedCount - a.sharedCount) || (a.lvl - b.lvl) || (b.wide - a.wide) || (b.row.event - a.row.event);
+      if (a.rank === 1) return (b.score - a.score) || (b.wide - a.wide) || (b.row.event - a.row.event);
+      if (a.rank === 2) return (b.wide - a.wide) || (b.row.event - a.row.event);
+      return (a.lvl - b.lvl) || (b.sharedCount - a.sharedCount) || (b.wide - a.wide) || (b.row.event - a.row.event);
+    });
     return hits.map((h) => precedentOut(h.row));
   }
 

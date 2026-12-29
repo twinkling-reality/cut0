@@ -699,7 +699,7 @@ export function queryFootage(store, project, opts = {}, reader = OWNER_READER, {
         _lufs: lufsVal ?? -120,
         _time: c.taken_time ?? '9999',
         _vis: visBest ? visBest.score : -99,
-        _rel: visBest ? visBest.score : written.size ? (words?.told ?? NO_LINE * Math.min(1, words?.score ?? 0)) * 1e5 + ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)) : (words ? words.score * 2000 : 0) + (words?.first && fa < words.first[1] && fb > words.first[0] ? 20 : 0) + ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)),
+        _rel: (visBest ? visBest.score : written.size ? (words?.told ?? NO_LINE * Math.min(1, words?.score ?? 0)) * 1e5 + ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur)) : (words ? words.score * 2000 : 0) + (words?.first && fa < words.first[1] && fb > words.first[0] ? 20 : 0) + ((ovFacts.length * 0.1) + ((aes ?? 0) * 5) + Math.min(10, spanDur))) - Math.min(5, c.motion?.held_frames ?? 0) - (qualF?.label === 'utility_frame' ? 3 : 0),
       });
     }
   }

@@ -4,7 +4,7 @@ import { readTime, round6, ASSET_ID } from '../records.mjs';
 import { seconds, readRangeUri } from '../time.mjs';
 import { GRAPH_TYPES, RECORD_LISTS } from '../door-graph.mjs';
 import { reviewVersion, applyCriticHold } from '../critic.mjs';
-import { BUDGET, fitList } from '../read-budget.mjs';
+import { BUDGET, fitFindBudget } from '../read-budget.mjs';
 import { BEST, BESIDE } from '../footage/short.mjs';
 import { NOTHING } from '../footage/looked.mjs';
 import { emptiedLine } from '../footage/asked.mjs';
@@ -62,9 +62,9 @@ export function createProposeTools({
       const there = a.project && asked && ofFootage ? graph.lookedFor(a.project, { asset: a.asset ?? null, said: ['speech', 'records'], found: found.length }) : null;
       const coming = !there && a.project && types && ofFootage ? graph.comingFor(a.project) : null;
       const looked = there ? { looked: there.looked, ...(found.length ? {} : { next: `${NOTHING} ${there.next}` }) } : coming ? { looked: coming } : {};
-      const { items, items_left_out: cut } = fitList({ items: found, ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
+      const { items, items_left_out: cut, standing: stList, standing_left_out: stLeft } = fitFindBudget({ items: found, ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
       const more = past + (cut?.count ?? 0);
-      return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...rulesIn(standing) };
+      return { count: items.length, ...(more ? { more, line: `${items.length} of ${items.length + more} listed: ${cut ? 'more would be too long for one answer, so narrow the list' : 'give limit (up to 100), or narrow the list,'} for the rest.${left ? ` ${left}` : ''}` } : left ? { line: left } : {}), ...looked, ...(laughs ? { laughs } : {}), items, ...(stList !== undefined ? { standing: stList, ...(stLeft ? { standing_left_out: stLeft } : {}) } : {}) };
     };
     const inFootage = () => {
       // One thing said in several ways. What is asked for by its type, or the footage where no type or one of
@@ -83,7 +83,7 @@ export function createProposeTools({
       const shots = graph.shotsFor(...question);
       const typed = shots.matches.map((m) => ({ type: 'shot', ...m }));
       if (own?.length) return { ...out(records, 0, graph.leftOut(a.project, own)), looked: shots.looked, shots: typed.slice(0, BESIDE.shots) };
-      const { items, items_left_out: cut, ...beside } = fitList({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}), ...rulesIn(standing) }, 'items', BUDGET.find, null);
+      const { items, items_left_out: cut, ...beside } = fitFindBudget({ items: typed.slice(0, a.limit === undefined ? BEST : limit), ...(shots.near ? { near: shots.near } : {}), records: records.slice(0, BESIDE.records), ...(laughs ? { laughs } : {}) }, { standing, project: a.project, budget: BUDGET.find });
       const { total_clips: all, near, near_clips: some } = shots;
       const part = near ? `${plural(some, 'clip')} ${some === 1 ? 'has' : 'have'} a part of it: near holds the best, each with what it lacks.` : null;
       const fit = !all ? `${near ? `Nothing fits all of it, which does not say that there is none. ${part}` : NOTHING}${shots.asked?.emptied_by ? ` ${emptiedLine(shots.asked)}` : ''}` : `${plural(all, 'clip')} ${all === 1 ? 'fits' : 'fit'}, best first.${part ? ` ${part}` : ''}`;

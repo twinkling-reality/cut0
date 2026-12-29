@@ -23,6 +23,7 @@ import { heard, hears } from './own-film.mjs';
 import { checkHeardQuote } from './claude-code/heard.mjs';
 import { FEWEST_ACTS, MOST_ACTS, actIn, lengthsOf, restsOn } from './act-records.mjs';
 import { eventClass, recordClass } from './private-source.mjs';
+import { scoreSearchHit } from './taste-rank.mjs';
 
 export const CHECK_VIEWS = `
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, event INTEGER NOT NULL, time TEXT NOT NULL, project TEXT NOT NULL, measure TEXT NOT NULL,
@@ -1049,7 +1050,7 @@ const DECIDING = ['pick', 'rejection', 'rule', 'correction', 'reversal', 'delega
 // down. kinds: the precedent kinds that count as decisions (notes, such as answers imported from an
 // earlier board, are left out unless named). Reads only. Returns { rows, summary, curve }.
 export function replay(db, { project, k = 3, window = 10, kinds = DECIDING } = {}) {
-  const all = db.prepare(`SELECT * FROM precedents ${project ? 'WHERE project = ?' : ''} ORDER BY event`).all(...(project ? [project] : []));
+  const all = db.prepare(`SELECT p.*, l.level AS l_level, l.lock AS l_lock FROM precedents p LEFT JOIN precedent_levels l ON l.precedent = p.id ${project ? 'WHERE p.project = ?' : ''} ORDER BY p.event`).all(...(project ? [project] : []));
   const byEvent = new Map(all.map((r) => [r.event, r]));
   const supersededAt = new Map();
   for (const r of all) for (const id of JSON.parse(r.data).supersedes ?? []) if (!supersededAt.has(id)) supersededAt.set(id, r.event);
@@ -1074,7 +1075,23 @@ export function replay(db, { project, k = 3, window = 10, kinds = DECIDING } = {
     if (words.length && before.length) {
       const ok = new Set(before.map((x) => x.id));
       found = db.prepare('SELECT rowid, bm25(precedent_search) AS score FROM precedent_search WHERE precedent_search MATCH ? AND rowid < ? ORDER BY score LIMIT 200')
-        .all(words.map((t) => `"${t.replaceAll('"', '')}"`).join(' OR '), d.event).map((r) => byEvent.get(r.rowid)).filter((x) => x && ok.has(x.id)).slice(0, k).map((x) => x.id);
+        .all(words.map((t) => `"${t.replaceAll('"', '')}"`).join(' OR '), d.event)
+        .map((r) => {
+          const x = byEvent.get(r.rowid);
+          if (!x || !ok.has(x.id)) return null;
+          const q = JSON.parse(x.data);
+          const sharedTopics = topics.size ? (q.topics ?? []).reduce((n, t) => n + (topics.has(t) ? 1 : 0), 0) : 0;
+          const exactScene = Boolean(d.scene && d.scene !== FILM && x.scene === d.scene);
+          const always = x.kind === 'rejection' || x.l_lock === 'locked';
+          return {
+            id: x.id,
+            score: scoreSearchHit({ bm25: r.score, exactScene, sharedTopics, alwaysTold: always, level: x.l_level ?? 'work' }),
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.score - b.score)
+        .slice(0, k)
+        .map((x) => x.id);
     }
     const best = found.find((id) => relevant.has(id)) ?? null;
     const b = best ? decisionOfEvent.get(best) : null;

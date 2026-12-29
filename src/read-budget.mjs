@@ -1,4 +1,5 @@
 import { asItGoes, cutTo, restAt } from './read-parts.mjs';
+import { trimStandingToBudget } from './taste-rank.mjs';
 
 // How much an agent is handed for one question. A read an agent is sent to answers within a budget:
 // what is needed to act, with counts for the rest and the address that has it. Nothing is lost, it is
@@ -125,8 +126,15 @@ export function storyForAgent(story, { budget = BUDGET.story } = {}) {
 
 // ---------- the brief ----------
 
-// Every rule stays. Of the versions, the newest of each part and those the person ruled on stay, when
-// all of them do not fit.
+const standingLeftNote = (project, count) => {
+  const uri = `cut0://precedents/${project}`;
+  return { count, uri, line: `${count} more of the owner's standing rules reach${count === 1 ? 'es' : ''} this work and ${count === 1 ? 'is' : 'are'} not listed here: read ${uri}.` };
+};
+
+// Active noes and locked rules stay, along with top-ranked standing rules. Of the versions, the
+// newest of each part and those the person ruled on stay, when all of them do not fit. If a brief
+// still exceeds its budget after trimming versions, trailing lower-priority non-locked standing
+// rules yield down to the top 5 while reporting the exact count left out.
 export function briefForAgent(brief, { budget = BUDGET.brief } = {}) {
   if (tokensOf(brief) <= budget) return brief;
   const { project, scene } = { project: brief.project.id, scene: brief.scene };
@@ -141,7 +149,43 @@ export function briefForAgent(brief, { budget = BUDGET.brief } = {}) {
   let n = Math.max(1, slim.branches.length);
   let out = withNewest(n);
   while (n > 1 && tokensOf(out) > budget) { n = Math.min(n - 1, Math.floor(n * 0.7)); out = withNewest(n); }
+  if (tokensOf(out) > budget && Array.isArray(out.standing) && out.standing.length > 5) {
+    const withoutStanding = tokensOf({ ...out, standing: [], standing_left_out: standingLeftNote(project, out.standing.length) });
+    const room = Math.max(0, budget - withoutStanding - SPARE);
+    const { kept, trimmed } = trimStandingToBudget(out.standing, { maxTokens: room, keepTop: 5, tokenEstimator: tokensOf });
+    if (trimmed > 0) {
+      const totalLeft = (out.standing_left_out?.count ?? 0) + trimmed;
+      out = { ...out, standing: kept, standing_left_out: standingLeftNote(project, totalLeft) };
+    }
+  }
   return out;
+}
+
+// Keep find answers within BUDGET.find without letting a long standing-rules tail starve the top
+// search results: when over budget, trim excess `near` misses and trailing non-locked standing
+// rules (always keeping all active rejections/locked rules and at least the top 5 ranked rules),
+// then apply fitList on `items`.
+export function fitFindBudget(base, { standing = null, project = null, budget = BUDGET.find, keepTopStanding = 5 } = {}) {
+  const rulesBlock = (st) => (st ? { standing: st.list, ...(st.left ? { standing_left_out: st.left } : {}) } : {});
+  let cur = { ...base, ...rulesBlock(standing) };
+  if (tokensOf(cur) <= budget) return fitList(cur, 'items', budget, null);
+  // 1. If we already have >= 3 strong matches in `items`, cap secondary `near` misses before trimming items.
+  if (Array.isArray(cur.near) && cur.near.length > 3 && Array.isArray(cur.items) && cur.items.length >= 3) {
+    cur = { ...cur, near: cur.near.slice(0, 3) };
+    if (tokensOf(cur) <= budget) return fitList(cur, 'items', budget, null);
+  }
+  // 2. Trim trailing lower-priority standing rules down to top 5 (preserving all active alwaysTold rules).
+  if (standing && Array.isArray(standing.list) && standing.list.length > keepTopStanding && project) {
+    const itemsHead = Array.isArray(cur.items) ? cur.items.slice(0, Math.min(cur.items.length, 5)) : [];
+    const baseTokens = tokensOf({ ...cur, items: itemsHead, standing: [], standing_left_out: standingLeftNote(project, standing.list.length) });
+    const room = Math.max(0, budget - baseTokens - SPARE);
+    const { kept, trimmed } = trimStandingToBudget(standing.list, { maxTokens: room, keepTop: keepTopStanding, tokenEstimator: tokensOf });
+    if (trimmed > 0) {
+      const totalLeft = (standing.left?.count ?? 0) + trimmed;
+      cur = { ...cur, standing: kept, standing_left_out: standingLeftNote(project, totalLeft) };
+    }
+  }
+  return fitList(cur, 'items', budget, null);
 }
 
 // ---------- the inbox ----------

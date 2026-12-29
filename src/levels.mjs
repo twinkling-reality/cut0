@@ -635,10 +635,11 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
       });
   }
   // Standing overrides that apply in a work: its own, and its outlet's. Map of rule id to override.
+  // Work-level overrides always take precedence over outlet-level overrides regardless of event order.
   function overridesIn(project, where = undefined) {
     const w = where === undefined ? at(project) : where;
     const outlet = w?.outlet ?? '';
-    const rows = all("SELECT * FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL)) ORDER BY event", project, outlet);
+    const rows = all("SELECT * FROM level_records WHERE kind = 'override' AND status = 'standing' AND (project = ? OR (outlet = ? AND project IS NULL)) ORDER BY CASE WHEN level = 'outlet' THEN 0 ELSE 1 END, event", project, outlet);
     return new Map(rows.map((r) => [r.target, { id: r.id, level: r.level, reason: JSON.parse(r.data).reason }]));
   }
 
@@ -655,7 +656,12 @@ export function levelStore({ db, tx, append, needProject, assetIn, proposeCheck 
     for (const [k, list] of byMeasure) {
       const measure = k.split('|')[0];
       if (new Set(list.map((q) => JSON.stringify(q.condition))).size > 1) {
-        out.push({ type: 'checks', between: list.map((q) => q.id), line: `${list.map((q) => `${q.id} (${q.level}) ${JSON.stringify(q.condition)}`).join(' and ')} are ${measure} checks that differ, and no override here says which holds. Ask the owner.` });
+        out.push({
+          type: 'checks',
+          between: list.map((q) => q.id),
+          levels: list.map((q) => ({ id: q.id, level: q.level, ...(q.lock ? { lock: q.lock } : {}) })),
+          line: `${list.map((q) => `${q.id} (${q.level}) ${JSON.stringify(q.condition)}`).join(' and ')} are ${measure} checks that differ, and no override here says which holds. Ask the owner.`,
+        });
       }
     }
     const platform = givenOutlet !== undefined ? (givenOutlet?.platform ?? null) : (w?.outlet ? outletRow(w.outlet)?.platform : null);

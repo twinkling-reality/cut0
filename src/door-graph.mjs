@@ -93,6 +93,8 @@ import { roleViews } from './roles.mjs';
 import { storyOf } from './story.mjs';
 import { HIDDEN, agentShown } from './reasons.mjs';
 import { alwaysTold } from './graph/precedents.mjs';
+import { readRule, atOdds } from './rule-parse.mjs';
+import { dedupeStanding, annotateConflicts, rankStanding, effectiveAlwaysTold } from './taste-rank.mjs';
 import { heardDoor } from './claude-code/heard.mjs';
 import { notSearched, leftOutLine } from './not-searched.mjs';
 import { createMarkdownViews } from './door-graph/markdown.mjs';
@@ -434,18 +436,27 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
 
   // The owner's precedents an agent must follow for a scene and topics, found without searching.
   // A lane given a scene or a thread (scene-work.mjs) gets those of its work when it names no scene.
-  function standing(project, { scene, topics } = {}) {
+  function standing(project, { scene, topics } = {}, { conflicts = null } = {}) {
     const work = scene ? null : scopeOf(store, calling.getStore());
     const mine = work?.project === project ? work : null;
     if (!project || (!scene && !mine && !topics?.length)) return undefined;
-    return told(project, store.standingFor({ project, scene: scene ?? mine?.scene ?? null, thread: mine?.thread ?? null, topics: topics ?? [], projects: classSeen })
-      .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project)));
+    const activeScene = scene ?? mine?.scene ?? null;
+    const activeThread = mine?.thread ?? null;
+    const near = activeScene ? store.scenesAround(project, activeScene) : null;
+    const threads = new Set(activeThread ? [activeThread] : activeScene ? store.threadsOver(project, activeScene) : []);
+    const raw = store.standingFor({ project, scene: activeScene, thread: activeThread, topics: topics ?? [], projects: classSeen })
+      .map(precedentView).filter(Boolean).map(compact).map(overriddenIn(project));
+    const deduped = dedupeStanding(raw);
+    const annotated = annotateConflicts(deduped, { parseRule: readRule, atOdds, conflicts: conflicts ?? store.conflictsOf(project) });
+    const ranked = rankStanding(annotated, { scene: activeScene, ancestorScenes: near, threads, topics: topics ?? [] });
+    return told(project, ranked);
   }
   // Those rules as one answer carries them: { list, left }. Past STANDING_MOST the ones that apply least
-  // are left out, never a no or a locked rule, and left says how many and where they all are.
+  // are left out, never an active no or locked rule, and left says how many and where they all are.
   function told(project, all) {
-    const keep = Math.max(STANDING_MOST, all.filter(alwaysTold).length);
-    const count = all.length - keep;
+    const mustCount = all.filter((p) => !p.overridden_here && (alwaysTold(p) || effectiveAlwaysTold(p))).length;
+    const keep = Math.max(STANDING_MOST, mustCount);
+    const count = Math.max(0, all.length - keep);
     const uri = `cut0://precedents/${project}`;
     return {
       list: all.slice(0, keep),
@@ -456,14 +467,14 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
   // then those lifted to a level that reaches it from other works. Memoized per log head and caller
   // class cap so repeated brief/markdown reads skip re-parsing unchanged standing rules.
   let standingAllMemo = { head: null, byKey: new Map() };
-  function standingAll(project) {
+  function standingAll(project, { conflicts = null } = {}) {
     const head = store.head().hash;
     if (standingAllMemo.head !== head) standingAllMemo = { head, byKey: new Map() };
     const capKey = `${project}\n${readsAs()}`;
     const hit = standingAllMemo.byKey.get(capKey);
     if (hit) return [...hit];
     const ownClasses = ['D', 'P'].filter((c) => seen(project, c));
-    const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }) : [];
+    const own = ownClasses.length ? store.listPrecedents({ project, status: ['standing', 'open'], wideOnly: true, classes: ownClasses }).reverse() : [];
     const above = store.standingFor({ project, scene: null, topics: [], projects: classSeen, otherOnly: true });
     const o = asides(project);
     const out = [];
@@ -480,9 +491,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       if (p.scope !== 'item' || ['rule', 'reversal', 'correction'].includes(p.kind) || (!p.scene && !p.thread) || p.scene === FILM) pushCompact(p);
     }
     for (const p of above) pushCompact(p);
-    out.sort((a, b) => Number(alwaysTold(b)) - Number(alwaysTold(a)));
-    standingAllMemo.byKey.set(capKey, out);
-    return [...out];
+    const ranked = rankStanding(
+      annotateConflicts(dedupeStanding(out), { parseRule: readRule, atOdds, conflicts: conflicts ?? store.conflictsOf(project) }),
+    );
+    standingAllMemo.byKey.set(capKey, ranked);
+    return [...ranked];
   }
 
   // ---------- levels ----------
@@ -857,7 +870,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     const w = d.scene || d.scene_name !== undefined ? null : scopeOf(store, calling.getStore());
     const work = w?.project === project ? { ...(w.scene ? { scene: w.scene } : { thread: w.thread }), scenes: [...w.scenes] } : null;
     const scene = d.scene ?? work?.scene ?? null;
-    const { list: rules, left: rulesLeft } = scene || work || d.topics?.length ? standing(project, d) : { list: standingAll(project), left: null };
+    const levels = levelsView(project);
+    const { list: rules, left: rulesLeft } = scene || work || d.topics?.length
+      ? standing(project, d, { conflicts: levels.conflicts })
+      : { list: standingAll(project, { conflicts: levels.conflicts }), left: null };
     // A scene no record has made yet holds nothing.
     const none = d.scene_name !== undefined;
     // A scene's records, the scenes inside it, and those of the scenes a change ended whose material
@@ -883,7 +899,6 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const allowedScenes = !scene && laneScope && laneScope.project === project ? laneScope.scenes : null;
       continuity = continuitySummary(store, project, { scene, reader: briefReader, allowedScenes });
     }
-    const levels = levelsView(project);
     const outOfScope = Boolean(laneScope && (laneScope.project !== project || (scene && !laneScope.scenes.has(scene))));
     const verifiedFacts = outOfScope ? [] : briefVerifiedFacts(store, project, { reader: briefReader });
     const openNotes = none || outOfScope ? [] : briefOpenNotes(store, project, { scene, reader: briefReader });
