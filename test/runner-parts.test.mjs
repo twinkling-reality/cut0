@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { stepsOf, agentArgs, promptFor, parseReply, planOf, titleOf, providerOf, SYSTEM } from '../src/runner.mjs';
+import { stepsOf, agentArgs, promptFor, parseReply, planOf, titleOf, providerOf, SYSTEM, resolvePhaseModel } from '../src/runner.mjs';
 import { lineFor } from '../src/activity-lines.mjs';
 import { validateSetting } from '../src/records.mjs';
 import { tmpDir } from './helpers.mjs';
@@ -52,6 +52,29 @@ test('each phase gets its own tools and prompt; the request and plan go on stdin
   assert.equal(promptFor({ mode: 'agent', phase: 'make', project: 'demo', range: `cut0://asset/${A}`, text: 'Shorter.', plan: 'Trim clip 1.' }),
     `Mode: Agent\nPhase: make\nProject: demo\nRange: cut0://asset/${A}\nRequest:\nShorter.\n\nPlan the owner agreed to:\nTrim clip 1.`);
   assert.equal(promptFor({ mode: 'ask', project: 'demo', work: { thread: 'th12' }, text: 'How?' }), 'Mode: Ask\nProject: demo\nThread: th12\nRequest:\nHow?');
+});
+
+test('per-phase model routing and prompt context budgeting keep costs bounded', () => {
+  assert.equal(resolvePhaseModel({}, { phase: 'ask', fallback: 'sonnet' }), 'sonnet');
+  assert.equal(resolvePhaseModel({ 'run.model_routing': 'tiered' }, { phase: 'ask' }), 'haiku');
+  assert.equal(resolvePhaseModel({ 'run.model_routing': 'tiered' }, { phase: 'plan' }), 'haiku');
+  assert.equal(resolvePhaseModel({ 'run.model_routing': 'tiered' }, { phase: 'make' }), 'sonnet');
+  assert.equal(resolvePhaseModel({ 'run.model_routing': 'tiered', 'run.model_make': 'opus' }, { phase: 'make' }), 'opus');
+  assert.equal(resolvePhaseModel({ 'run.model_routing': 'tiered', 'run.model_ask': 'haiku' }, { phase: 'ask', explicit: 'opus' }), 'opus');
+  const history = Array.from({ length: 12 }, (_, i) => ({
+    run: `run-${i + 1}`,
+    request: `Question ${i + 1} ${'word '.repeat(90)}`,
+    reply_line: `Answer ${i + 1} ${'note '.repeat(80)}`,
+    why: `Evidence ${i + 1} ${'fact '.repeat(60)}`,
+  }));
+  const p = promptFor({ mode: 'ask', project: 'demo', text: 'Latest?', askThread: 'ask-1', history });
+  assert.ok(p.includes('Turn 12 (run-12):'), 'keeps most recent turn');
+  assert.ok(!p.includes('Turn 1 (run-1):'), 'drops oldest turns past budget');
+  assert.ok(p.length < 7500, `history prompt stays tight (${p.length} chars)`);
+  const notes = Array.from({ length: 20 }, (_, i) => ({ id: `t${i + 1}`, text: `Note ${i + 1} ${'n'.repeat(300)}` }));
+  const np = promptFor({ mode: 'agent', phase: 'plan', project: 'demo', text: 'Tighten', openNotes: notes });
+  assert.ok(np.includes('more open notes: read cut0://notes/demo'));
+  assert.ok(np.length < 3200, `open notes stay bounded (${np.length} chars)`);
 });
 
 test('the last message is read by fixed rules: the reply line, its reason, a clip, two versions', () => {

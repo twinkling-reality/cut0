@@ -40,7 +40,7 @@ const LAYERS = [['speech', 'Speech', '850 of 910 files'], ['sound', 'Sound', '88
 const PERMISSIONS = [['share.speech', 'Read what people say', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
   ['share.frames', 'Send still pictures to agents', 'Off'], ['chat.pictures', 'Play footage in chats', 'Off'], ['vlm.cloud', 'Let Claude describe clips from stills', 'Off'], ['presence.say', 'Tell agents who and what is in a version', 'On']];
 const RUNS = [['run.provider', 'Providers a run may use', 'Any provider'], ['run.cost_max_usd', 'Most a run may cost', '$5'], ['run.versions_max', 'Most versions a run makes', '4'], ['run.start_after_s', 'A planned run starts', 'When you say go'],
-  ['run.critic', 'Check versions before showing them', 'Off'], ['run.keep_awake', 'Keep the Mac awake during runs', 'Off'], ['reasons.before_pick', 'Show agents\' reasons before I pick', 'On']];
+  ['run.critic', 'Check versions before showing them', 'Off'], ['run.keep_awake', 'Keep the Mac awake during runs', 'Off'], ['run.model_routing', 'Models by phase', 'Same model'], ['reasons.before_pick', 'Show agents\' reasons before I pick', 'On']];
 const WAITS = ['When you say go', 'After 30 s', 'After 1 min', 'After 2 min', 'After 5 min', 'After 10 min', 'After 15 min', 'After 30 min', 'After 1 h'];
 const MODELS = ['Opus 4.5', 'Sonnet 4.5', 'Haiku 4.5', null, 'Opus 5.5'];
 // The rows of the parts that hold chats and the folders agents work in, in the order the keys walk them. A folder followed for versions

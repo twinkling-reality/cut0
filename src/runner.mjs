@@ -65,9 +65,21 @@ const TEAM_ID = /^team-[1-9]\d{0,8}$/;
 const ASK_THREAD_ID = /^(?!th\d+$)[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const VERSION_REF_ID = /^(?:b|x)\d{1,12}$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
+export const PHASE_MODELS = Object.freeze({
+  tiered: Object.freeze({ ask: 'haiku', plan: 'haiku', make: 'sonnet' }),
+});
+export function resolvePhaseModel(settings = {}, { phase, explicit = null, fallback = null } = {}) {
+  if (typeof explicit === 'string' && MODEL.test(explicit)) return explicit;
+  const perPhase = settings?.[`run.model_${phase}`];
+  if (typeof perPhase === 'string' && MODEL.test(perPhase)) return perPhase;
+  if (settings?.['run.model_routing'] === 'tiered' && PHASE_MODELS.tiered[phase]) return PHASE_MODELS.tiered[phase];
+  return typeof fallback === 'string' && MODEL.test(fallback) ? fallback : null;
+}
 const TOUCHED_MAX = 200;
-const HISTORY_TURNS_MAX = 12;
-const HISTORY_CHARS_MAX = 12000;
+const HISTORY_TURNS_MAX = 8;
+const HISTORY_CHARS_MAX = 6000;
+const OPEN_NOTES_MAX = 12;
+const OPEN_NOTES_CHARS_MAX = 2400;
 const SUGGEST_OPS = new Set([
   'story_pick', 'hold_answer', 'hold_lift', 'hold_decline', 'version',
   'note', 'tag', 'untag', 'scene', 'precedent', 'project_title', 'project_premise', 'reveal', 'allow',
@@ -130,34 +142,46 @@ export function promptFor({ mode, phase = null, project, range = null, text, pla
           : null;
   const historyLines = [];
   if (Array.isArray(history) && history.length) {
-    historyLines.push('', `Earlier turns in this thread${askThread ? ` (${askThread})` : ''}:`);
+    // Keep the most recent turns within the turn and character budgets so fresh context is never dropped.
+    const recent = [];
+    const offset = Math.max(0, history.length - HISTORY_TURNS_MAX);
     let used = 0;
-    for (let i = 0; i < history.length; i++) {
+    for (let i = history.length - 1; i >= offset; i--) {
       const h = history[i];
-      const reqText = String(h.request ?? '').trim();
-      const ansText = String(h.reply_line ?? h.answer ?? '').trim();
-      const whyText = String(h.why ?? '').trim();
+      const reqText = cap(String(h.request ?? '').trim(), 500);
+      const ansText = cap(String(h.reply_line ?? h.answer ?? '').trim(), 400);
+      const whyText = cap(String(h.why ?? '').trim(), 240);
       const block = [
         `Turn ${i + 1}${h.run ? ` (${h.run})` : ''}:`,
         `Owner: ${reqText}`,
         ...(ansText ? [`Answer: ${ansText}`] : []),
         ...(whyText ? [`Why: ${whyText}`] : []),
       ].join('\n');
-      if (used + block.length > HISTORY_CHARS_MAX && historyLines.length > 2) break;
-      historyLines.push(block);
+      if (used + block.length > HISTORY_CHARS_MAX && recent.length > 0) break;
+      recent.push(block);
       used += block.length;
+    }
+    if (recent.length) {
+      historyLines.push('', `Earlier turns in this thread${askThread ? ` (${askThread})` : ''}:`, ...recent.reverse());
     }
   }
   const openNoteLines = [];
   if (Array.isArray(openNotes) && openNotes.length) {
     openNoteLines.push('', 'Open owner notes to answer (declare answers_notes: ["<id>", ...] on a new version or export when you address one):');
-    for (const n of openNotes.slice(0, 20)) {
+    let used = 0;
+    let shown = 0;
+    for (const n of openNotes.slice(0, OPEN_NOTES_MAX)) {
       const loc = n.pin?.film_s !== null && n.pin?.film_s !== undefined
         ? ` at film ${n.pin.film_s}s`
         : (typeof n.t === 'number' ? ` at ${n.t}s` : '');
       const part = n.pin?.part?.id ? ` [${n.pin.part.id}${n.pin.part.name ? ` ${n.pin.part.name}` : ''}]` : '';
-      openNoteLines.push(`- ${n.id}${part}${loc}: ${String(n.text ?? '').trim()}`);
+      const line = `- ${n.id}${part}${loc}: ${cap(String(n.text ?? '').trim(), 220)}`;
+      if (used + line.length > OPEN_NOTES_CHARS_MAX && shown > 0) break;
+      openNoteLines.push(line);
+      used += line.length;
+      shown += 1;
     }
+    if (openNotes.length > shown) openNoteLines.push(`(${openNotes.length - shown} more open notes: read cut0://notes/${project})`);
   }
   return [
     `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
@@ -912,7 +936,7 @@ export function createRunner({
       throw new Refusal({ field: 'critic', fix: 'critic is true or false (whether the critic stage checks exported versions before showing them to the owner).' });
     }
     return {
-      mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model,
+      mode: b.mode, project: b.project, text, withheld: text !== b.text, range, model: b.model ?? model, explicitModel: b.model ?? null,
       limitUsd: costLimit(store.settingsOf(b.project), { run: checkRunLimit(b.cost_max_usd) }), ownLimit: b.cost_max_usd ?? null,
       team, role, targetLane, work, branch, versionAnchor, askThread, history, critic: b.critic === true,
     };
@@ -951,7 +975,8 @@ export function createRunner({
       forget({ dir, config });
       throw e;
     }
-    const args = agentArgs({ mode: r.mode, phase, config, model: r.model, maxBudgetUsd: leftUsd });
+    const phaseModel = resolvePhaseModel(store.settingsOf(r.project), { phase, explicit: r.explicitModel ?? null, fallback: r.model ?? null });
+    const args = agentArgs({ mode: r.mode, phase, config, model: phaseModel, maxBudgetUsd: leftUsd });
     let resolve;
     const done = new Promise((res) => { resolve = res; });
     const run = {
@@ -960,12 +985,12 @@ export function createRunner({
       critic: r.critic === true,
       managedAutoGo: r.managedAutoGo === true,
       limitUsd: r.limitUsd, spentUsd: r.spentUsd ?? 0, spentKnown: r.spentKnown ?? true,
-      seq: 0, client: null, agentModel: null, requestedModel: r.model ?? null, models: [], since: q.maxId.get().id ?? 0,
+      seq: 0, client: null, agentModel: null, requestedModel: phaseModel, models: [], since: q.maxId.get().id ?? 0,
       pending: [], pendingBytes: 0, pendingParent: null, uses: new Map(), seenUses: 0, matched: new Set(), steps: 0, capped: false, garbled: 0, stderr: '', result: null, ending: null, finished: false, revoked: false,
     };
     live.set(r.id, run);
     try { onLiveChange(); } catch { /* ignore */ }
-    return { run, args, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
+    return { run, args, model: phaseModel, shown: args.map((x) => (x === config ? '[mcp config]' : x === SYSTEM[phase] ? `[cut0 ${phase} prompt]` : x)) };
   }
 
   function spawnAgent(run, args, prompt) {
@@ -1053,16 +1078,16 @@ export function createRunner({
     const role = join(r, id, team, title);
     const roster = store.roleOfLane?.(id) ?? null;
     const name = roster?.name ?? `${MODES[r.mode]} ${n}`;
-    const { run, args, shown } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
+    const { run, args, shown, model: phaseModel } = launch({ ...r, id, team, name, managedAutoGo: internal?.managedAutoGo === true }, phase);
     note(run, 'run_start', {
       run: id, project: r.project, mode: r.mode, agent: { id, name, ...(r.role ? { role: r.role } : {}), ...(roster?.mark ? { mark: roster.mark } : {}), program: path.basename(agentCommand(agent)[0]), flags: shown },
-      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: r.model, provider: r.provider, expires: run.expires,
+      team, title, range: r.range, ...(r.work ? { work: r.work } : {}), ...(r.targetLane ? { target_lane: r.targetLane } : {}), ...(askThread ? { ask_thread: askThread } : {}), ...(r.branch ? { branch: r.branch.id } : {}), ...(anchorVersionId ? { version: anchorVersionId } : {}), ...(r.critic ? { critic: true } : {}), request: r.text, ...(r.withheld ? { withheld: true } : {}), model: phaseModel, ...(r.explicitModel ? { explicit_model: r.explicitModel } : {}), provider: r.provider, expires: run.expires,
       ...(internal?.batchId ? { batch_id: internal.batchId, ...(internal.taskKey ? { task_key: internal.taskKey } : {}) } : {}),
       ...(Number.isInteger(internal?.versionsMax) ? { versions_max: internal.versionsMax } : {}),
       limit_usd: r.limitUsd, ...(r.ownLimit ? { limit_by: 'run' } : {}), ...(againOf ? { again_of: againOf } : {}),
-    }, { cls: 'P', model: r.model });
+    }, { cls: 'P', model: phaseModel });
     if (r.work) giveWork(store, id, r.project, r.work, { run: id });
-    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: openNotesFor(r.project, r.work, r.provider), means: meansOf(r) }));
+    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), askThread, phase, openNotes: phase === 'ask' ? [] : openNotesFor(r.project, r.work, r.provider), means: meansOf(r) }));
     if (run.finished) return { run: id, mode: r.mode, project: r.project, status: 'failed' };
     const paid = paidOf(r.limitUsd);
     return {
@@ -1283,15 +1308,15 @@ export function createRunner({
     const exports = Math.min(versions, ceiling);
     const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
-      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
+      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.explicit_model ?? model, explicitModel: a.explicit_model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
       limitUsd: limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
-    const { run, args, shown } = launch(r, 'make');
+    const { run, args, shown, model: phaseModel } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: startRow.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
-      provider: r.provider, flags: shown, expires: run.expires, limit_usd: r.limitUsd,
-    }, { cls: 'P' });
+      provider: r.provider, ...(phaseModel ? { model: phaseModel } : {}), flags: shown, expires: run.expires, limit_usd: r.limitUsd,
+    }, { cls: 'P', model: phaseModel });
     spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', auto: true, line: `Auto-started the change in ${id}.` };
   }
@@ -1312,15 +1337,15 @@ export function createRunner({
     const a = argsOf(startRow);
     const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
     const r = {
-      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
+      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.explicit_model ?? model, explicitModel: a.explicit_model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
       role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
       limitUsd: p.cost_max_usd ?? limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
     };
-    const { run, args, shown } = launch(r, 'make');
+    const { run, args, shown, model: phaseModel } = launch(r, 'make');
     note(run, 'run_go', {
       run: id, project: startRow.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), versions, versions_by: Number.isInteger(p.versions) ? 'owner' : 'plan', versions_max: ceiling, exports,
-      provider: r.provider, flags: shown, expires: run.expires, limit_usd: r.limitUsd,
-    }, { cls: 'P' });
+      provider: r.provider, ...(phaseModel ? { model: phaseModel } : {}), flags: shown, expires: run.expires, limit_usd: r.limitUsd,
+    }, { cls: 'P', model: phaseModel });
     if (changed) join(r, id, r.team, titleOf(plan));
     spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
     return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };

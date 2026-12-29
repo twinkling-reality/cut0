@@ -51,14 +51,14 @@ import { ALLOW, allow, canChoose, shut } from './mac-app.js';
 // The settings the daemon takes (records.mjs SETTINGS) with the value each has when never set.
 export const ALLOWED = {
   'share.speech': 'boolean', 'share.private': 'boolean', 'run.provider': ['anthropic', 'any'],
-  'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean',
+  'run.versions_max': { min: 1, max: 10 }, 'run.cost_max_usd': { min: 1, max: 100 }, 'run.start_after_s': { min: 0, max: 3600 }, 'run.keep_awake': 'boolean', 'run.critic': 'boolean', 'run.model_routing': ['same', 'tiered'],
   'vision.faces': 'boolean', 'agent.film_parts': 'boolean', 'look.here': 'boolean', 'vlm.cloud': 'boolean', 'vlm.cap_usd': { min: 1, max: 1000 },
   'vlm.stills_max': { min: 1, max: 20 }, 'reasons.before_pick': 'boolean',
   'chat.pictures': 'boolean', 'share.frames': 'boolean', 'share.frames_call': { min: 1, max: 24 }, 'share.frames_day': { min: 1, max: 2000 }, 'presence.say': 'boolean',
 };
 const DEFAULTS = {
   'share.speech': false, 'share.private': false, 'run.provider': 'any', 'run.versions_max': 4, 'run.cost_max_usd': 5,
-  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'vision.faces': false, 'agent.film_parts': false,
+  'run.start_after_s': 0, 'run.keep_awake': false, 'run.critic': false, 'run.model_routing': 'same', 'vision.faces': false, 'agent.film_parts': false,
   'look.here': false, 'vlm.cloud': false, 'vlm.cap_usd': 60, 'vlm.stills_max': 6, 'reasons.before_pick': true,
   'chat.pictures': false, 'share.frames': false, 'share.frames_call': 12, 'share.frames_day': 120, 'presence.say': true,
 };
@@ -145,6 +145,7 @@ const SETTING = {
   'run.start_after_s': { label: 'A planned run starts', value: (v) => (Number(v) > 0 ? `After ${span(v)}` : 'When you say go') },
   'run.critic': { label: 'Check versions before showing them', value: SWITCH },
   'run.keep_awake': { label: 'Keep the Mac awake during runs', value: SWITCH },
+  'run.model_routing': { label: 'Models by phase', value: (v) => (v === 'tiered' ? 'Fast ask and plan' : 'Same model') },
   'reasons.before_pick': { label: 'Show agents\' reasons before I pick', value: SWITCH },
   'presence.say': { label: 'Tell agents who and what is in a version', value: SWITCH },
   // This Mac (heavy/limits.mjs): of no film, set by an op of its own.
@@ -638,7 +639,12 @@ function groupsOf() {
   // one that sends none stands between them. Last what they are told, so no other row takes more presses.
   const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
     { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow(), settingRow('presence.say')];
-  const runs = [settingRow('run.provider'), costRow(), ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake', 'reasons.before_pick'].map((n) => settingRow(n))];
+  const runs = [
+    settingRow('run.provider'), costRow(),
+    ...['run.versions_max', 'run.start_after_s', 'run.critic', 'run.keep_awake'].map((n) => settingRow(n)),
+    settingRow('run.model_routing', [['Ask and plan', 'Haiku'], ['Make', 'Sonnet']]),
+    settingRow('reasons.before_pick'),
+  ];
 
   // Connections. The Claude Code folders, those followed first.
   const cc = S.d.cc;

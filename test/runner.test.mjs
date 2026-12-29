@@ -935,3 +935,24 @@ test('runner ignores deeply nested child stdout JSON (1200 and 3000 deep) as gar
   const check = await boardGet(d, '/api/board/runs?project=demo&limit=5');
   assert.equal(check.status, 200);
 });
+
+test('per-phase model routing sends haiku for plan and sonnet for make when run.model_routing is tiered', async () => {
+  assert.equal((await ownerPost(d, 'setting', { project: 'demo', name: 'run.model_routing', value: 'tiered' })).status, 201);
+  try {
+    const tag = script('tiered.plan', [init(), result('1. Trim clip 1 by 1 second.\nVersions: 1')]);
+    script('tiered', [
+      init(),
+      say('Exporting the trimmed cut.', [['e1', 'mcp__cut0__export_fcpxml', { project: 'demo', name: 'Tiered trim', ranges: [{ asset, in: 0, out: 1 }] }]]),
+      result('Trimmed clip 1 by 1 second.\nWhy: tighter start.'),
+    ]);
+    const { run } = await planned({ mode: 'agent', project: 'demo', text: `Trim the start ${tag}` });
+    const planFlags = witness('tiered.plan').flags;
+    assert.equal(planFlags[planFlags.indexOf('--model') + 1], 'haiku');
+    const done = await agreed(run);
+    assert.equal(done.status, 'done');
+    const makeFlags = witness('tiered').flags;
+    assert.equal(makeFlags[makeFlags.indexOf('--model') + 1], 'sonnet');
+  } finally {
+    assert.equal((await ownerPost(d, 'setting', { project: 'demo', name: 'run.model_routing', value: 'same' })).status, 201);
+  }
+});
