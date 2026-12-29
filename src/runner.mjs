@@ -4,8 +4,8 @@
 // never an edit to the project the owner has open).
 //
 // An Agent run has two phases (plan -> wait -> make). Stream parsing and step accounting live in
-// runner-stream.mjs; provider inspection and managed-settings validation live in runner-route.mjs.
-import { rangeUrisIn } from './time.mjs';
+// runner-stream.mjs; provider inspection and managed-settings validation live in runner-route.mjs;
+// prompts, suggestions, views, and decisions live in runner/.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,16 +13,15 @@ import { spawn } from 'node:child_process';
 import { Refusal, checkProjectId, isStr } from './refusal.mjs';
 import { workFor, giveWork } from './scene-work.mjs';
 import { THREAD_ID } from './scenes.mjs';
-import { DAEMON, OWNER, requestMeta } from './store.mjs';
+import { DAEMON } from './store.mjs';
 import { parseSubject } from './records.mjs';
 import { lineFor } from './activity-lines.mjs';
 import { redactText } from './redact.mjs';
 import { checkRole } from './roles.mjs';
 import { agentCommand } from './agent-program.mjs';
 import { activeProfile } from './agent-profiles.mjs';
-import { COST_RANGE, COST_SETTING, DEFAULT_COST_MAX_USD, checkRunLimit, costLimit, costOfRows, costsOf, leftFor, paidBy, round as roundUsd, usd } from './run-cost.mjs';
-import { HIDDEN, runWaits } from './reasons.mjs';
-import { guideForVersion, GUIDE_MS } from './fcp/guides.mjs';
+import { COST_RANGE, COST_SETTING, checkRunLimit, costLimit, costOfRows, leftFor, paidBy, round as roundUsd, usd } from './run-cost.mjs';
+import { guideForVersion } from './fcp/guides.mjs';
 import { reviewVersion } from './critic.mjs';
 import { briefOpenNotes } from './notes.mjs';
 import { checkAskAt, checkTargetLane } from './agent-asks.mjs';
@@ -30,189 +29,28 @@ import { askPoints } from './ask-techniques.mjs';
 import {
   ENV_KEEP, MANAGED_SETTINGS,
   managedOf, providerOf, buildChildEnv, inspectRouteProvider,
-  formatServed,
 } from './runner-route.mjs';
 import {
-  PREFIX, PLAN_LINES, MAX_LINE_BYTES, PENDING_MAX, USES_KEPT, USES_MAX,
+  MAX_LINE_BYTES, PENDING_MAX, USES_KEPT, USES_MAX,
   useName, cap, mediaKey, unkeyText, stepsOf, parseReply, versionsOf, planOf, titleOf,
-  attachStdoutReader, createStreamHandler, buildTraceView,
+  attachStdoutReader, createStreamHandler,
 } from './runner-stream.mjs';
+import {
+  MODES, PHASES, RUN_BUDGET, DEFAULT_VERSIONS_MAX, DEFAULT_LIMITS, DEFAULT_BATCH_MAX_RUNS,
+  PHASE_MODELS, resolvePhaseModel, SYSTEM, promptFor, agentArgs,
+  TEXT_MAX, STDERR_KEEP, RUN_ID, TEAM_ID, ASK_THREAD_ID, VERSION_REF_ID, MODEL, TOUCHED_MAX, HISTORY_TURNS_MAX,
+} from './runner/prompts.mjs';
+import { createSuggestHelper } from './runner/suggest.mjs';
+import { createRunnerViews } from './runner/views.mjs';
+import { createRunnerDecisions } from './runner/decisions.mjs';
 
 export {
   ENV_KEEP, MAX_LINE_BYTES, PENDING_MAX, USES_KEPT, USES_MAX,
   stepsOf, parseReply, versionsOf, planOf, titleOf,
   MANAGED_SETTINGS, managedOf, providerOf,
+  MODES, PHASES, RUN_BUDGET, DEFAULT_VERSIONS_MAX, DEFAULT_LIMITS, DEFAULT_BATCH_MAX_RUNS,
+  PHASE_MODELS, resolvePhaseModel, SYSTEM, promptFor, agentArgs,
 };
-
-export const MODES = { ask: 'Ask', agent: 'Agent' };
-// What each phase may do. Ask and plan only look; make proposes and exports.
-export const PHASES = {
-  ask: { scopes: ['read'], tools: ['find', 'read', 'brief'] },
-  plan: { scopes: ['read'], tools: ['find', 'read', 'brief'] },
-  make: { scopes: ['read', 'propose', 'export'], tools: ['find', 'read', 'brief', 'propose', 'export_fcpxml'] },
-};
-export const RUN_BUDGET = { posts_per_hour: 0, claims_per_hour: 500, calls_per_minute: 120 };
-// The most versions one run makes unless the owner sets run.versions_max: the board shows up to
-// four versions of a scene side by side.
-export const DEFAULT_VERSIONS_MAX = 4;
-// Time limits in seconds: ask, plan, agent (the make phase), the guide of a run's version, and how
-// soon the owner's read makes again a guide that was not made.
-export const DEFAULT_LIMITS = { ask: 300, plan: 300, agent: 900, guide: GUIDE_MS / 1000, again: 60 };
-const TEXT_MAX = 4000;
-const PLAN_MAX = 1000;
-const STDERR_KEEP = 4000;
-const RUN_ID = /^run-[1-9]\d{0,8}$/;
-const TEAM_ID = /^team-[1-9]\d{0,8}$/;
-const ASK_THREAD_ID = /^(?!th\d+$)[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-const VERSION_REF_ID = /^(?:b|x)\d{1,12}$/;
-const MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/;
-export const PHASE_MODELS = Object.freeze({
-  tiered: Object.freeze({ ask: 'haiku', plan: 'haiku', make: 'sonnet' }),
-});
-export function resolvePhaseModel(settings = {}, { phase, explicit = null, fallback = null, profileRouting = null } = {}) {
-  if (typeof explicit === 'string' && MODEL.test(explicit)) return explicit;
-  const perPhase = settings?.[`run.model_${phase}`];
-  if (typeof perPhase === 'string' && MODEL.test(perPhase)) return perPhase;
-  const routing = settings?.['run.model_routing'] ?? profileRouting;
-  if (routing === 'tiered' && PHASE_MODELS.tiered[phase]) return PHASE_MODELS.tiered[phase];
-  return typeof fallback === 'string' && MODEL.test(fallback) ? fallback : null;
-}
-const TOUCHED_MAX = 200;
-const HISTORY_TURNS_MAX = 8;
-const HISTORY_CHARS_MAX = 6000;
-const OPEN_NOTES_MAX = 12;
-const OPEN_NOTES_CHARS_MAX = 2400;
-const SUGGEST_OPS = new Set([
-  'story_pick', 'hold_answer', 'hold_lift', 'hold_decline', 'version',
-  'note', 'tag', 'untag', 'scene', 'precedent', 'project_title', 'project_premise', 'reveal', 'allow',
-  'run', 'run_go', 'run_decline', 'run_pick',
-]);
-
-const NO_EXTRAS = 'Do not suggest anything the owner did not ask for.';
-export const SYSTEM = {
-  ask: [
-    'You are cut0\'s Ask agent. The owner asked a question about their video project. Answer it from what cut0 holds, with cut0\'s tools only (find, read, brief).',
-    'You cannot change anything, and you never see footage, frames or file paths: only measurements, records and ids.',
-    'Before each tool call, say in one short sentence what you will look up and why.',
-    'Your last message: the answer in one line first.',
-    'Then, when a range of the owner\'s footage shows it, a line "Clip: cut0://range/<asset>/<in>-<out>" with a range of at most 10 seconds.',
-    'Then a line "Why: " with at most three short sentences of evidence, naming the ids you used. If cut0 does not hold the answer, say so in one line. Never guess.',
-    'Only when what the owner asked directly calls for one concrete owner action, you may add a line "Act: <short label> | <json>" with one owner op JSON naming its op and target (for example {"op": "story_pick", "choice": "d1", "option": "b2"} or {"op": "run", "mode": "agent", "scene": "sc1", "text": "..."}).',
-    NO_EXTRAS,
-  ].join(' '),
-  plan: [
-    'You are cut0\'s Agent, planning a change the owner asked for in their video project. Nothing changes until the owner agrees to your plan.',
-    'You can only look, with cut0\'s tools (find, read, brief). You never see footage, frames or file paths: only measurements, records and ids.',
-    'First call brief for the project, with the scene if the request names one, and follow the owner\'s standing precedents. Never widen a no. '
-      + 'A Scene or Thread line is the work you were given: read the whole film, and write only there.',
-    'Before each tool call, say in one short sentence what you will look up and why.',
-    `Your last message is the plan alone, in at most ${PLAN_LINES} lines of at most 25 words each, in Final Cut Pro's own words: what will move, which clips (by asset id and time), and by how much.`,
-    'End the plan with a line "Versions: <n>": how many versions you will export, 1 unless the owner\'s call is between techniques. cut0 lets the run export that many and no more.',
-    'If you need the owner\'s answer before you can plan, your last message is that one question instead.',
-    'If the change needs the owner\'s call between two techniques, say so, naming both (for example "J-cut or hard cut"). If cut0 does not hold what the change needs, say so in one line.',
-    'If the plan goes against one of the owner\'s standing noes, name it by id: cut0 refuses a version that breaks a standing no.',
-    NO_EXTRAS,
-  ].join(' '),
-  make: [
-    'You are cut0\'s Agent. The owner agreed to the plan below. Make that change as a new timeline version, with cut0\'s tools only (find, read, brief, propose, export_fcpxml).',
-    'The new version is an FCPXML file that opens as a new project in Final Cut Pro: never an edit to the project the owner has open.',
-    'You never see footage, frames or file paths: only measurements, records and ids. Follow the owner\'s standing precedents. Never widen a no.',
-    'Before each tool call, say in one short sentence what you will do and why.',
-    'Propose what you conclude as claims with evidence. Then call export_fcpxml once with the ranges of the new version in order, named for what changed.',
-    'Export no more versions than the plan the owner agreed to says: cut0 refuses any more. To try an export without making it, call export_fcpxml with dry_run true.',
-    'If the plan leaves the owner a call between two techniques, export two versions instead, each named by its technique alone (for example "J-cut" and "hard cut").',
-    'Your last message: line 1 is what you did in Final Cut Pro\'s own words, naming the control and the value (for example "Slip on clip 3, 4 frames later"). Optionally add "Direction: <at most 8 words>" on what this version does differently, then a line "Why: " with the reason.',
-    'With two versions, instead of the "Why: " line: "A: <name of the first version>", "B: <name of the second>", "Direction A: <at most 8 words>", "Direction B: <at most 8 words>", "Why A: <reason>", "Why B: <reason>".',
-    'If you cannot make the change from what cut0 holds, say so in one line and do not export.',
-    'If cut0 refuses an export because the owner said no to the change, do not work around it: end, and say in one line which no stands in the way.',
-    NO_EXTRAS,
-  ].join(' '),
-};
-
-const phaseOf = (mode, phase) => phase ?? (mode === 'agent' ? 'make' : mode);
-
-export function promptFor({ mode, phase = null, project, range = null, text, plan = null, role = null, exports = null, allowed = [], work = null, branch = null, versionAnchor = null, askThread = null, history = [], openNotes = [], means = null }) {
-  const ph = phaseOf(mode, phase);
-  const branchLine = branch && typeof branch === 'object'
-    ? `Version: ${branch.id}${branch.label ? ` ("${branch.label}")` : ''}${branch.direction ? `, direction: "${branch.direction}"` : ''} (read cut0://branch/${branch.id})`
-    : typeof branch === 'string'
-      ? `Version: ${branch} (read cut0://branch/${branch})`
-      : versionAnchor && typeof versionAnchor === 'object'
-        ? `Version: ${versionAnchor.id}${versionAnchor.name ? ` ("${versionAnchor.name}")` : ''}`
-        : typeof versionAnchor === 'string'
-          ? `Version: ${versionAnchor}`
-          : null;
-  const historyLines = [];
-  if (Array.isArray(history) && history.length) {
-    // Keep the most recent turns within the turn and character budgets so fresh context is never dropped.
-    const recent = [];
-    const offset = Math.max(0, history.length - HISTORY_TURNS_MAX);
-    let used = 0;
-    for (let i = history.length - 1; i >= offset; i--) {
-      const h = history[i];
-      const reqText = cap(String(h.request ?? '').trim(), 500);
-      const ansText = cap(String(h.reply_line ?? h.answer ?? '').trim(), 400);
-      const whyText = cap(String(h.why ?? '').trim(), 240);
-      const block = [
-        `Turn ${i + 1}${h.run ? ` (${h.run})` : ''}:`,
-        `Owner: ${reqText}`,
-        ...(ansText ? [`Answer: ${ansText}`] : []),
-        ...(whyText ? [`Why: ${whyText}`] : []),
-      ].join('\n');
-      if (used + block.length > HISTORY_CHARS_MAX && recent.length > 0) break;
-      recent.push(block);
-      used += block.length;
-    }
-    if (recent.length) {
-      historyLines.push('', `Earlier turns in this thread${askThread ? ` (${askThread})` : ''}:`, ...recent.reverse());
-    }
-  }
-  const openNoteLines = [];
-  if (Array.isArray(openNotes) && openNotes.length) {
-    openNoteLines.push('', 'Open owner notes to answer (declare answers_notes: ["<id>", ...] on a new version or export when you address one):');
-    let used = 0;
-    let shown = 0;
-    for (const n of openNotes.slice(0, OPEN_NOTES_MAX)) {
-      const loc = n.pin?.film_s !== null && n.pin?.film_s !== undefined
-        ? ` at film ${n.pin.film_s}s`
-        : (typeof n.t === 'number' ? ` at ${n.t}s` : '');
-      const part = n.pin?.part?.id ? ` [${n.pin.part.id}${n.pin.part.name ? ` ${n.pin.part.name}` : ''}]` : '';
-      const line = `- ${n.id}${part}${loc}: ${cap(String(n.text ?? '').trim(), 220)}`;
-      if (used + line.length > OPEN_NOTES_CHARS_MAX && shown > 0) break;
-      openNoteLines.push(line);
-      used += line.length;
-      shown += 1;
-    }
-    if (openNotes.length > shown) openNoteLines.push(`(${openNotes.length - shown} more open notes: read cut0://notes/${project})`);
-  }
-  return [
-    `Mode: ${MODES[mode]}`, ...(mode === 'agent' ? [`Phase: ${ph}`] : []), ...(role ? [`Role: ${role}`] : []), `Project: ${project}`,
-    ...(work?.scene ? [`Scene: ${work.scene}`] : []), ...(work?.thread ? [`Thread: ${work.thread}`] : []), ...(branchLine ? [branchLine] : []), ...(range ? [`Range: ${range}`] : []),
-    'Request:', text, ...(means ? ['', `What cut0 reads in it: ${means}`] : []),
-    ...historyLines,
-    ...openNoteLines,
-    ...(ph === 'make' && plan ? ['', 'Plan the owner agreed to:', plan] : []),
-    ...(ph === 'make' && Number.isInteger(exports) ? ['', `Versions this run may export: ${exports}.`] : []),
-    ...(ph === 'make' && allowed.length ? ['', `The owner allowed these standing noes for this run: ${allowed.join(', ')}.`] : []),
-  ].join('\n');
-}
-
-export function agentArgs({ mode, phase = null, config, model = null, maxBudgetUsd = null }) {
-  const ph = phaseOf(mode, phase);
-  return [
-    '-p', '--output-format', 'stream-json', '--verbose',
-    '--mcp-config', config, '--strict-mcp-config',
-    '--tools', '',
-    '--allowedTools', PHASES[ph].tools.map((t) => PREFIX + t).join(','),
-    '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-    '--restricted', '--no-session-persistence', '--disable-slash-commands',
-    '--system-prompt', SYSTEM[ph],
-    ...(model ? ['--model', model] : []),
-    ...(maxBudgetUsd ? ['--max-budget-usd', String(maxBudgetUsd)] : []),
-  ];
-}
-
-export const DEFAULT_BATCH_MAX_RUNS = 4;
 
 export function createRunner({
   store, door, api, dataDir, keyDir = null, log = () => {}, command = null, why = null, free = false, maxRuns: rawMaxRuns, limits = {}, model = null, profile = null, claudeConfigDir = null, envKeep = ENV_KEEP,
@@ -316,244 +154,7 @@ export function createRunner({
   }
 
   const { onLine } = createStreamHandler({ store, door, q, note, kill, log, MODES, PHASES, getAsset });
-
-  function clipOf(run, uri) {
-    const range = rangeUrisIn(uri)[0];
-    if (!range) return null;
-    try {
-      const s = parseSubject(range.uri, { project: run.project, getAsset: getAsset(run.project) }, 'clip');
-      return s.about?.in ? s.subject : null;
-    } catch { return null; }
-  }
-
-  // Validate and normalize a suggested owner act from an answer so the board can offer it as a chip.
-  // Enforces project boundary, known op whitelist, valid targets inside run.project, and path scrubbing.
-  function suggestOf(run, raw) {
-    if (!raw || typeof raw !== 'object') return null;
-    const bodyIn = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : null;
-    const op = typeof (bodyIn?.op ?? raw.op) === 'string' ? String(bodyIn?.op ?? raw.op).trim() : '';
-    if (!SUGGEST_OPS.has(op)) return null;
-    if (bodyIn?.project !== undefined && bodyIn.project !== null && bodyIn.project !== run.project) return null;
-
-    const cleanStr = (v, max = 300) => {
-      if (typeof v !== 'string') return null;
-      const t = door.scrub(v).replace(/\s+/g, ' ').trim();
-      return t ? cap(t, max) : null;
-    };
-    const project = run.project;
-    const target = {};
-    const body = { op, project };
-
-    const checkBranchId = (v) => {
-      if (typeof v !== 'string' || !/^b\d{1,12}$/.test(v)) return null;
-      const br = store.getBranch(v);
-      return br && br.project === project ? br : null;
-    };
-    const checkSceneRef = (v) => {
-      if (typeof v !== 'string' || !v.trim()) return null;
-      const s = store.sceneFor(project, v.trim());
-      return s?.id ? s : null;
-    };
-    const checkAssetId = (v) => (typeof v === 'string' && /^a[0-9a-f]{16}$/.test(v) && store.inProject(project, v) ? v : null);
-    const checkRunId = (v) => {
-      if (typeof v !== 'string' || !RUN_ID.test(v)) return null;
-      const sr = q.start.get(v);
-      return sr && sr.project === project ? sr : null;
-    };
-
-    if (op === 'story_pick') {
-      const choice = typeof bodyIn?.choice === 'string' ? bodyIn.choice.trim() : '';
-      const option = typeof bodyIn?.option === 'string' ? bodyIn.option.trim() : '';
-      if (!choice || !option) return null;
-      if (/^d\d{1,12}$/.test(choice)) {
-        const d = store.getDecision(choice);
-        if (!d || d.project !== project) return null;
-        if (!d.options.some((o) => o.id === option)) return null;
-        if (d.scene) target.scene = d.scene;
-      } else if (choice.startsWith('versions:')) {
-        const sc = checkSceneRef(choice.slice('versions:'.length));
-        const br = checkBranchId(option);
-        if (!sc || !br || br.scene !== sc.id) return null;
-        target.scene = sc.id;
-        target.branch = br.id;
-      } else {
-        return null;
-      }
-      target.choice = choice;
-      target.option = option;
-      body.choice = choice;
-      body.option = option;
-      const text = cleanStr(bodyIn?.text, 500);
-      if (text) body.text = text;
-    } else if (['hold_answer', 'hold_lift', 'hold_decline'].includes(op)) {
-      const br = checkBranchId(bodyIn?.branch);
-      if (!br) return null;
-      target.branch = br.id;
-      if (br.scene) target.scene = br.scene;
-      body.branch = br.id;
-      if (op === 'hold_answer') {
-        const opt = typeof bodyIn?.option === 'string' && bodyIn.option.trim() ? bodyIn.option.trim() : null;
-        const text = cleanStr(bodyIn?.text, 500);
-        if (!opt && !text) return null;
-        if (opt) { target.option = opt; body.option = opt; }
-        if (text) body.text = text;
-      } else {
-        const text = cleanStr(bodyIn?.text, 500);
-        if (text) body.text = text;
-      }
-    } else if (op === 'version') {
-      const sc = checkSceneRef(bodyIn?.scene);
-      if (!sc || sc.id === 'film') return null;
-      target.scene = sc.id;
-      body.scene = sc.id;
-      if (bodyIn?.parent !== undefined) {
-        const par = checkBranchId(bodyIn.parent);
-        if (!par) return null;
-        target.branch = par.id;
-        body.parent = par.id;
-      }
-      const label = cleanStr(bodyIn?.label, 120);
-      const direction = cleanStr(bodyIn?.direction, 300);
-      if (label) body.label = label;
-      if (direction) body.direction = direction;
-      if (typeof bodyIn?.state === 'string' && ['not built', 'building', 'done'].includes(bodyIn.state)) body.state = bodyIn.state;
-      if (typeof bodyIn?.planned_s === 'number' && Number.isFinite(bodyIn.planned_s) && bodyIn.planned_s > 0) body.planned_s = bodyIn.planned_s;
-    } else if (op === 'note') {
-      const seq = checkAssetId(bodyIn?.sequence);
-      const t = typeof bodyIn?.t === 'number' && Number.isFinite(bodyIn.t) && bodyIn.t >= 0 ? bodyIn.t : null;
-      const text = cleanStr(bodyIn?.text, 500);
-      if (!seq || t === null || !text) return null;
-      target.sequence = seq;
-      target.t = t;
-      body.sequence = seq;
-      body.t = t;
-      body.text = text;
-    } else if (op === 'tag' || op === 'untag') {
-      const aid = checkAssetId(bodyIn?.asset);
-      const tag = cleanStr(bodyIn?.tag, 64);
-      if (!aid || !tag) return null;
-      target.asset = aid;
-      target.tag = tag;
-      body.asset = aid;
-      body.tag = tag;
-    } else if (op === 'scene') {
-      const action = typeof bodyIn?.action === 'string' ? bodyIn.action.trim() : '';
-      if (!['add', 'rename', 'divide', 'merge', 'order', 'planned_after'].includes(action)) return null;
-      body.action = action;
-      if (bodyIn?.scene !== undefined) {
-        const sc = checkSceneRef(bodyIn.scene);
-        if (!sc) return null;
-        target.scene = sc.id;
-        body.scene = sc.id;
-      }
-      const name = cleanStr(bodyIn?.name, 120);
-      if (name) body.name = name;
-      if (typeof bodyIn?.planned_after === 'string') body.planned_after = bodyIn.planned_after;
-    } else if (op === 'precedent') {
-      const kind = typeof bodyIn?.kind === 'string' ? bodyIn.kind.trim() : '';
-      if (!['note', 'rule', 'rejection', 'ask'].includes(kind)) return null;
-      const text = cleanStr(bodyIn?.text, 500);
-      if (!text) return null;
-      body.kind = kind;
-      body.text = text;
-      if (bodyIn?.scene !== undefined) {
-        const sc = checkSceneRef(bodyIn.scene);
-        if (!sc) return null;
-        target.scene = sc.id;
-        body.scene = sc.id;
-      }
-    } else if (op === 'project_title') {
-      const title = cleanStr(bodyIn?.title, 120);
-      if (!title) return null;
-      body.title = title;
-    } else if (op === 'project_premise') {
-      const premise = cleanStr(bodyIn?.premise, 400);
-      if (!premise) return null;
-      body.premise = premise;
-    } else if (op === 'reveal') {
-      const choice = typeof bodyIn?.choice === 'string' ? bodyIn.choice.trim() : '';
-      if (!choice) return null;
-      if (/^d\d{1,12}$/.test(choice)) {
-        const d = store.getDecision(choice);
-        if (!d || d.project !== project) return null;
-        if (d.scene) target.scene = d.scene;
-      } else if (choice.startsWith('versions:')) {
-        const sc = checkSceneRef(choice.slice('versions:'.length));
-        if (!sc) return null;
-        target.scene = sc.id;
-      } else if (choice.startsWith('run:')) {
-        if (!checkRunId(choice.slice('run:'.length))) return null;
-      } else {
-        return null;
-      }
-      target.choice = choice;
-      body.choice = choice;
-    } else if (op === 'allow') {
-      const ruling = typeof bodyIn?.ruling === 'string' && /^t\d{1,12}$/.test(bodyIn.ruling) ? bodyIn.ruling : null;
-      const p = ruling ? store.getPrecedent(ruling) : null;
-      if (!p || p.project !== project) return null;
-      target.ruling = ruling;
-      body.ruling = ruling;
-      if (bodyIn?.for === 'good') body.for = 'good';
-      else if (bodyIn?.run) {
-        if (!checkRunId(bodyIn.run)) return null;
-        target.run = bodyIn.run;
-        body.run = bodyIn.run;
-      } else return null;
-    } else if (op === 'run') {
-      const mode = bodyIn?.mode === 'ask' ? 'ask' : 'agent';
-      const text = cleanStr(bodyIn?.text, 1000);
-      if (!text) return null;
-      body.mode = mode;
-      body.text = text;
-      if (bodyIn?.scene !== undefined) {
-        const sc = checkSceneRef(bodyIn.scene);
-        if (!sc || sc.id === 'film') return null;
-        target.scene = sc.id;
-        body.scene = sc.id;
-      }
-      const rawVer = bodyIn?.branch ?? bodyIn?.version;
-      if (rawVer !== undefined) {
-        const br = checkBranchId(rawVer);
-        if (!br) return null;
-        target.branch = br.id;
-        target.version = br.id;
-        if (!target.scene && br.scene && br.scene !== 'film') { target.scene = br.scene; body.scene = br.scene; }
-        body.branch = br.id;
-      }
-    } else if (op === 'run_go' || op === 'run_decline' || op === 'run_pick') {
-      const sr = checkRunId(bodyIn?.run);
-      if (!sr) return null;
-      target.run = sr.lane;
-      body.run = sr.lane;
-      if (op === 'run_pick') {
-        const ver = typeof bodyIn?.version === 'string' && /^x\d{1,12}$/.test(bodyIn.version) ? bodyIn.version : null;
-        const ex = ver ? store.getExport(ver) : null;
-        if (!ex || ex.project !== project) return null;
-        target.version = ex.id;
-        body.version = ex.id;
-      }
-    }
-
-    const defaultLabel = () => {
-      if (op === 'story_pick') return `Pick ${target.option}`;
-      if (op === 'hold_lift') return `Lift hold on ${target.branch}`;
-      if (op === 'hold_decline') return `Decline ${target.branch}`;
-      if (op === 'hold_answer') return `Answer hold on ${target.branch}`;
-      if (op === 'version') return `Plan version on ${target.scene}`;
-      if (op === 'run') return `Run agent${target.scene ? ` on ${target.scene}` : ''}`;
-      if (op === 'note') return `Add note at ${target.t} s`;
-      if (op === 'tag') return `Tag ${target.tag}`;
-      if (op === 'untag') return `Remove tag ${target.tag}`;
-      if (op === 'reveal') return `Reveal ${target.choice}`;
-      if (op === 'run_go') return `Start ${target.run}`;
-      if (op === 'run_decline') return `Decline ${target.run}`;
-      if (op === 'run_pick') return `Pick ${target.version}`;
-      return op.replace(/_/g, ' ');
-    };
-    const label = cleanStr(raw.label ?? bodyIn?.label, 100) ?? defaultLabel();
-    return { op, label, target, body };
-  }
+  const { clipOf, suggestOf } = createSuggestHelper({ store, door, q, getAsset });
 
   function estimate() {
     const ms = q.makeTimes.all().map((r) => r.ms).filter((x) => typeof x === 'number' && x > 0).sort((a, b) => a - b);
@@ -660,13 +261,13 @@ export function createRunner({
     let options = [];
     if (!status && run.phase === 'make' && reply?.options.length === 2 && exports.length >= 2) {
       const named = exports.map((id) => ({ id, name: store.getExport(id)?.name ?? '' }));
-      const free = [...named];
+      const freeList = [...named];
       options = reply.options.map((o) => {
-        const i = free.findIndex((x) => x.name.trim().toLowerCase() === o.label.trim().toLowerCase());
-        const x = i >= 0 ? free.splice(i, 1)[0] : null;
+        const i = freeList.findIndex((x) => x.name.trim().toLowerCase() === o.label.trim().toLowerCase());
+        const x = i >= 0 ? freeList.splice(i, 1)[0] : null;
         return { key: o.key, label: o.label, direction: o.direction ?? null, version: x?.id ?? null };
       });
-      for (const o of options) if (!o.version) o.version = free.shift()?.id ?? null;
+      for (const o of options) if (!o.version) o.version = freeList.shift()?.id ?? null;
       if (options.some((o) => !o.version)) options = [];
     }
     if (!status) {
@@ -760,7 +361,7 @@ export function createRunner({
           scheduleAutoStart(id, project, 500, retryAt);
           return;
         }
-        autoGo(id);
+        decisions.autoGo(id);
       } catch (e) {
         log(`run ${id} auto-start skipped: ${e.message}`);
       }
@@ -775,23 +376,23 @@ export function createRunner({
       const lastTool = q.lastRunnerRow.get(lane)?.tool;
       if (lastTool === 'run_hold') continue;
       if (lastTool === 'run_plan') {
-        const start = q.start.get(lane);
-        const sa = argsOf(start);
+        const startRow = q.start.get(lane);
+        const sa = argsOf(startRow);
         const planRow = q.newest.get(lane, 'run_plan');
         const pa = argsOf(planRow);
         const startsAt = typeof pa.starts_at === 'string' ? pa.starts_at : null;
         const at = startsAt ? Date.parse(startsAt) : NaN;
-        if (!sa.batch_id && (store.settingsOf(start.project)['run.start_after_s'] ?? 0) > 0 && Number.isFinite(at) && at > nowMs) {
-          scheduleAutoStart(lane, start.project, at - nowMs, startsAt);
+        if (!sa.batch_id && (store.settingsOf(startRow.project)['run.start_after_s'] ?? 0) > 0 && Number.isFinite(at) && at > nowMs) {
+          scheduleAutoStart(lane, startRow.project, at - nowMs, startsAt);
         }
         continue;
       }
-      const start = q.start.get(lane);
-      const a = argsOf(start);
+      const startRow = q.start.get(lane);
+      const a = argsOf(startRow);
       try { store.revokeTokens(DAEMON, { lane }); } catch (e) { log(`runner: revoke ${lane}: ${e.message}`); }
       const t = touched(lane);
-      note(runOf(start), 'run_end', {
-        run: lane, project: start.project, mode: a.mode, status: 'interrupted', version: q.exports.all(lane).at(-1)?.record ?? null, steps: q.steps.get(lane).n,
+      note(runOf(startRow), 'run_end', {
+        run: lane, project: startRow.project, mode: a.mode, status: 'interrupted', version: q.exports.all(lane).at(-1)?.record ?? null, steps: q.steps.get(lane).n,
         ...t,
       }, { key: `${lane}:end` });
     }
@@ -951,8 +552,8 @@ export function createRunner({
     };
   }
 
-  function busy(cap = maxRuns) {
-    const limit = Math.max(1, Math.floor(Number(cap) || maxRuns));
+  function busy(capRuns = maxRuns) {
+    const limit = Math.max(1, Math.floor(Number(capRuns) || maxRuns));
     const ended = [...live].filter(([, r]) => r.guiding);
     if (live.size >= limit && ended.length === live.size) {
       const left = Math.max(1, Math.ceil(Math.max(...ended.map(([, r]) => limitsS.guide * 1000 - (performance.now() - r.guiding))) / 1000));
@@ -1070,7 +671,7 @@ export function createRunner({
     // The request beside run_again (againWith) names the run it asks again: refused where that act is, so once.
     let againOf = internal?.againOf ?? null;
     if (!againOf && body.again !== undefined && body.again !== null) {
-      if (askAgain(body.again, r.limitUsd).startRow.project !== r.project) throw new Refusal({ field: 'again', fix: `${body.again} works in another film: again is the run of this one that is asked again.` });
+      if (decisions.askAgain(body.again, r.limitUsd).startRow.project !== r.project) throw new Refusal({ field: 'again', fix: `${body.again} works in another film: again is the run of this one that is asked again.` });
       againOf = body.again;
     }
     agentCommand(agent);
@@ -1164,7 +765,7 @@ export function createRunner({
     }
     const s = stateOf(id);
     if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has ended already.` }, 409);
-    return decline(body, request);
+    return decisions.decline(body, request);
   }
 
   // What a run cost: what its program said, whether it said it of every phase, and what it counts as.
@@ -1175,271 +776,15 @@ export function createRunner({
   }
   // The limit a planned run has now: the one given for that run alone, else the project's as it stands.
   const limitNow = (startRow) => { const a = argsOf(startRow); return a.limit_by === 'run' ? a.limit_usd : costLimit(store.settingsOf(startRow.project)); };
-  // Looked at as an act is begun and again as it is written: in between, another window may have answered.
-  // The daemon applies a written act before it takes the next request.
-  const stillPlanned = (id) => { const s = stateOf(id); if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409); return s; };
-  const onceOf = (id, look) => (before = []) => {
-    if (before.some((d) => d.kind === 'run_decision' && d.ref === id)) throw new Refusal({ field: 'run', fix: `one answer for ${id} at a time.` }, 409);
-    look();
-  };
-  function goDraft(input, request) {
-    const id = input?.run;
-    const startRow = needRun(id);
-    const s = stillPlanned(id);
-    let plan;
-    if (input.plan !== undefined && input.plan !== null) {
-      if (!isStr(input.plan) || input.plan.length > PLAN_MAX) throw new Refusal({ field: 'plan', fix: `plan is the plan in your own words, up to ${PLAN_MAX} characters, or leave it out to agree to the agent's.` });
-      plan = door.scrub(input.plan.trim());
-    }
-    const limitUsd = checkRunLimit(input.cost_max_usd);
-    const spent = costOf(id);
-    leftFor(id, limitUsd ?? limitNow(startRow), spent.counts, spent.known);
-    const ceiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
-    const versions = input.versions;
-    if (versions !== undefined && !(Number.isInteger(versions) && versions >= 1 && versions <= ceiling)) {
-      throw new Refusal({ field: 'versions', fix: `versions is how many versions this run may export: a whole number from 1 to ${ceiling} (the project's run.versions_max), or leave it out for the plan's ${s.plan.versions ?? 1}.` });
-    }
-    busy();
-    providerFor(startRow.project);
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: plan ? 'P' : 'D', payload: { action: 'go', run: id, ...(plan !== undefined ? { plan } : {}), ...(versions !== undefined ? { versions } : {}), ...(limitUsd ? { cost_max_usd: limitUsd } : {}), request: requestMeta(request) }, check: onceOf(id, () => stillPlanned(id)) };
-  }
-  function declineDraft(input, request) {
-    const id = input?.run;
-    const startRow = needRun(id);
-    stillPlanned(id);
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'decline', run: id, request: requestMeta(request) }, check: onceOf(id, () => stillPlanned(id)) };
-  }
-  function pickDraft(input, request) {
-    const id = input?.run;
-    const startRow = needRun(id);
-    const still = () => {
-      const now = stateOf(id);
-      if (now.end?.status !== 'choose') throw new Refusal({ field: 'run', fix: `${id} has no versions to choose from.` }, 409);
-      if (now.pick || picking.has(id)) throw new Refusal({ field: 'run', fix: `${id}: ${now.pick?.version ?? 'a version'} was picked already.` }, 409);
-      return now;
-    };
-    const s = still();
-    const o = s.end.options.find((x) => x.version === input.version || x.key === input.version);
-    if (!o) throw new Refusal({ field: 'version', fix: `version is one of ${s.end.options.map((x) => `${x.version} (${x.label})`).join(' or ')}.` });
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'pick', run: id, version: o.version, request: requestMeta(request) }, check: onceOf(id, still) };
-  }
-  // The run that stands for one its limit ended, or null when that one can be asked again. While the new run
-  // goes, and once it ended well, a second would be paid for the same; one that its own limit ended is asked
-  // again itself. One that failed, was stopped or was turned down gave him nothing: the first can be asked anew.
+  // The limit a run had: of its change once that was agreed to, else of its start.
+  const limitOfRun = (row) => argsOf(q.newest.get(row.lane, 'run_go')).limit_usd ?? argsOf(row).limit_usd ?? null;
+  // The run that stands for one its limit ended, or null when that one can be asked again.
   function askedAs(startRow) {
     const as = q.askedAgain.get(startRow.project, startRow.time, startRow.lane)?.lane ?? null;
     if (!as) return null;
     const { status, end } = stateOf(as);
     return ['running', 'planned', 'held', 'choose', 'done'].includes(status) || end?.reason === 'cost' ? as : null;
   }
-  // A run that its limit ended, asked again with a higher limit for the new run: an act, so that the
-  // passkey stands before a limit above the saved one. The request beside it is looked at the same way.
-  function askAgain(id, asked) {
-    const startRow = needRun(id);
-    const still = () => {
-      const s = stateOf(id);
-      if (s.status !== 'incomplete' || s.end?.reason !== 'cost') throw new Refusal({ field: 'run', fix: `${id} was not ended by its limit: ask again with POST /api/owner/run.` }, 409);
-      const as = askedAs(startRow);
-      if (as) throw new Refusal({ field: 'run', fix: `${id} was asked again already, as ${as}.` }, 409);
-      busy();
-    };
-    still();
-    const { least_usd, most_usd, op } = againWith(startRow, argsOf(startRow), costOf(id).counts, limitOfRun(startRow));
-    const limitUsd = checkRunLimit(asked) ?? op.cost_max_usd;
-    if (limitUsd < least_usd) throw new Refusal({ field: 'cost_max_usd', fix: `cost_max_usd is from ${least_usd} to ${most_usd} here: ${id} used up its limit of ${usd(limitOfRun(startRow))}.` });
-    return { startRow, limitUsd, still };
-  }
-  function againDraft(input, request) {
-    const id = input?.run;
-    const { startRow, limitUsd, still } = askAgain(id, input?.cost_max_usd);
-    return { kind: 'run_decision', project: startRow.project, ref: id, about: null, class: 'D', payload: { action: 'again', run: id, cost_max_usd: limitUsd, request: requestMeta(request) }, check: onceOf(id, still) };
-  }
-  function applyAgain(p) {
-    const row = q.start.get(p.run);
-    const { body } = againWith(row, argsOf(row), costOf(p.run).counts, limitOfRun(row));
-    return start({ ...body, cost_max_usd: p.cost_max_usd }, { agreed: true, againOf: p.run });
-  }
-  function allowDraft(input, request) {
-    const { ruling, run: id, for: until, text } = input ?? {};
-    const p = typeof ruling === 'string' && /^t\d{1,12}$/.test(ruling) ? store.getPrecedent(ruling) : null;
-    if (!p || !door.rulings.reaching(p.project, ruling)) throw new Refusal({ field: 'ruling', fix: 'ruling is the id of a standing no: a precedent of kind rejection that still stands, e.g. "t12".' });
-    if ((id === undefined) === (until === undefined)) throw new Refusal({ field: 'run', fix: 'give run (allow the no for that one run) or "for": "good" (lift it for good), not both.' });
-    if (until !== undefined) {
-      if (until !== 'good') throw new Refusal({ field: 'for', fix: '"for" is "good": the no is lifted for good, as a reversal of it.' });
-      if (text !== undefined && (!isStr(text) || text.length > 2000)) throw new Refusal({ field: 'text', fix: 'text is the owner\'s own words, up to 2000 characters.' });
-      const d = store.precedentDraft(OWNER, p.project, { kind: 'reversal', supersedes: [ruling], ...(text ? { text } : {}) });
-      return { ...d, payload: { ...d.payload, allow: 'good', request: requestMeta(request) } };
-    }
-    const startRow = needRun(id);
-    const s = stateOf(id);
-    if (!['planned', 'running'].includes(s.status)) throw new Refusal({ field: 'run', fix: `${id} has ended: allow ${ruling} for a run that is planned or going.` }, 409);
-    if (!door.rulings.reaching(startRow.project, ruling)) throw new Refusal({ field: 'ruling', fix: `${ruling} does not reach ${startRow.project}, where ${id} works.` });
-    const still = () => {
-      if (!['planned', 'running'].includes(stateOf(id).status)) throw new Refusal({ field: 'run', fix: `${id} has ended: allow ${ruling} for a run that is planned or going.` }, 409);
-      if (!door.rulings.reaching(startRow.project, ruling)) throw new Refusal({ field: 'ruling', fix: `${ruling} no longer stands: nothing to allow.` }, 409);
-    };
-    return { kind: 'allow', project: startRow.project, ref: ruling, about: null, class: 'D', payload: { ruling, run: id, request: requestMeta(request) }, check: still };
-  }
-  store.ownerOp?.('run_go', goDraft);
-  store.ownerOp?.('run_decline', declineDraft);
-  store.ownerOp?.('run_pick', pickDraft);
-  store.ownerOp?.('run_again', againDraft);
-  store.ownerOp?.('allow', allowDraft);
-
-  function autoGo(id, { parkOnConflict = true, versionsMax = null, maxConcurrent = null } = {}) {
-    const startRow = q.start.get(id);
-    if (!startRow) return null;
-    const sa = argsOf(startRow);
-    if (!sa.batch_id && (store.settingsOf(startRow.project)['run.start_after_s'] ?? 0) <= 0) { clearAutoStart(id); return null; }
-    const s = stateOf(id);
-    if (s.status !== 'planned' || s.held) return null;
-    clearAutoStart(id);
-    const recorded = Array.isArray(s.plan?.rulings) ? s.plan.rulings : [];
-    const scanned = door.rulings.inPlan(startRow.project, s.plan?.text ?? '').list;
-    const byRuling = new Map();
-    for (const x of [...recorded, ...scanned]) if (x?.ruling && !byRuling.has(x.ruling)) byRuling.set(x.ruling, x);
-    const conflicts = planRulings(startRow.project, id, [...byRuling.values()]).filter((x) => x.standing && !x.allowed);
-    if (parkOnConflict && conflicts.length > 0) {
-      const rulingIds = [...new Set(conflicts.map((x) => x.ruling))];
-      const line = `Parked waiting on the owner: plan conflicts with standing ${rulingIds.length === 1 ? 'no' : 'noes'} (${rulingIds.join(', ')})`;
-      note(runOf(startRow), 'run_hold', {
-        run: id, project: startRow.project, by: 'auto', reason: 'ruling-conflict', rulings: rulingIds,
-      }, { extra: { line } });
-      return { run: id, status: 'planned', parked: true, reason: 'ruling-conflict', rulings: rulingIds, line };
-    }
-    const plan = s.plan.plan.join('\n');
-    const slotCap = Number.isInteger(maxConcurrent)
-      ? Math.max(maxRuns, Math.min(maxConcurrent, batchMaxRuns))
-      : maxRuns;
-    busy(slotCap);
-    const versions = s.plan.versions ?? 1;
-    const a = argsOf(startRow);
-    const projectCeiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
-    const taskCap = Number.isInteger(versionsMax) ? versionsMax : (Number.isInteger(a.versions_max) ? a.versions_max : projectCeiling);
-    const ceiling = Math.min(projectCeiling, Math.max(1, taskCap));
-    const exports = Math.min(versions, ceiling);
-    const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
-    const r = {
-      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.explicit_model ?? model, explicitModel: a.explicit_model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
-      limitUsd: limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
-    };
-    const { run, args, shown, model: phaseModel } = launch(r, 'make');
-    note(run, 'run_go', {
-      run: id, project: startRow.project, by: 'auto', auto: true, changed: false, plan, versions, versions_by: 'plan', versions_max: ceiling, exports,
-      provider: r.provider, ...(phaseModel ? { model: phaseModel } : {}), flags: shown, expires: run.expires, limit_usd: r.limitUsd,
-    }, { cls: 'P', model: phaseModel });
-    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
-    return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', auto: true, line: `Auto-started the change in ${id}.` };
-  }
-
-  function applyGo(p, ev) {
-    const id = p.run;
-    const startRow = q.start.get(id);
-    const s = stateOf(id);
-    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
-    clearAutoStart(id);
-    let plan = s.plan.plan.join('\n');
-    let changed = false;
-    if (typeof p.plan === 'string') { changed = p.plan !== plan; plan = p.plan; }
-    busy();
-    const versions = Number.isInteger(p.versions) ? p.versions : s.plan.versions ?? 1;
-    const ceiling = store.settingsOf(startRow.project)['run.versions_max'] ?? DEFAULT_VERSIONS_MAX;
-    const exports = Math.min(versions, ceiling);
-    const a = argsOf(startRow);
-    const branchObj = a.branch ? (store.getBranch(a.branch) ?? a.branch) : null;
-    const r = {
-      id, mode: 'agent', project: startRow.project, text: a.request, range: a.range ?? null, model: a.explicit_model ?? model, explicitModel: a.explicit_model ?? null, plan, team: a.team ?? null, name: a.agent?.name ?? null,
-      role: a.agent?.role ?? null, work: a.work ?? null, branch: branchObj, critic: a.critic === true, provider: providerFor(startRow.project), exports,
-      limitUsd: p.cost_max_usd ?? limitNow(startRow), spentUsd: costOf(id).counts, spentKnown: costOf(id).known,
-    };
-    const { run, args, shown, model: phaseModel } = launch(r, 'make');
-    note(run, 'run_go', {
-      run: id, project: startRow.project, by: 'owner', event: ev.id, signed: ev.signed, changed, plan, ...(changed ? { title: titleOf(plan) } : {}), versions, versions_by: Number.isInteger(p.versions) ? 'owner' : 'plan', versions_max: ceiling, exports,
-      provider: r.provider, ...(phaseModel ? { model: phaseModel } : {}), flags: shown, expires: run.expires, limit_usd: r.limitUsd,
-    }, { cls: 'P', model: phaseModel });
-    if (changed) join(r, id, r.team, titleOf(plan));
-    spawnAgent(run, args, promptFor({ ...r, ...versionOf(r), phase: 'make', allowed: door.rulings.allowedFor(id), openNotes: openNotesFor(startRow.project, r.work, r.provider) }));
-    return { run: id, phase: 'make', status: run.finished ? 'failed' : 'running', changed, line: `${changed ? 'Changed the plan and started' : 'Started'} the change in ${id}.` };
-  }
-
-  function applyDecline(p, ev) {
-    const id = p.run;
-    const startRow = q.start.get(id);
-    const s = stateOf(id);
-    if (s.status !== 'planned') throw new Refusal({ field: 'run', fix: `${id} has no plan waiting: it is ${s.status}.` }, 409);
-    clearAutoStart(id);
-    const a = argsOf(startRow);
-    const t = touched(id);
-    const line = note(runOf(startRow), 'run_end', {
-      run: id, project: startRow.project, mode: a.mode, phase: 'plan', status: 'declined',
-      by: 'owner', event: ev.id, signed: ev.signed, version: null, exports: [], steps: q.steps.get(id).n, ...t,
-    }, { key: `${id}:end` });
-    return { run: id, status: 'declined', line };
-  }
-
-  const picking = new Set();
-  async function applyPick(p, ev) {
-    const id = p.run;
-    const startRow = q.start.get(id);
-    const s = stateOf(id);
-    if (s.end?.status !== 'choose' || s.pick || picking.has(id)) throw new Refusal({ field: 'run', fix: `${id} has no versions waiting for a pick.` }, 409);
-    const o = s.end.options.find((x) => x.version === p.version);
-    if (!o) throw new Refusal({ field: 'version', fix: `${p.version} is not one of ${id}'s versions.` });
-    const why = argsOf(q.newest.get(id, 'run_answer')).reply?.options?.find((x) => x.key === o.key)?.why ?? null;
-    picking.add(id);
-    try {
-      const guide = await guideOf(runOf(startRow), o.version, [...new Set([...(s.end.exports ?? []), ...s.end.options.map((x) => x.version)])]);
-      const line = note(runOf(startRow), 'run_pick', { run: id, project: startRow.project, by: 'owner', event: ev.id, signed: ev.signed, version: o.version, ...guide, key: o.key, label: o.label, why }, { key: `${id}:pick`, cls: 'P' });
-      return { run: id, version: o.version, ...guide, label: o.label, why, line };
-    } finally { picking.delete(id); }
-  }
-
-  async function applied(written) {
-    const out = [];
-    for (const w of written ?? []) {
-      const row = q.event.get(w.id);
-      if (row?.kind !== 'run_decision') continue;
-      const p = json(row.payload);
-      const ev = { id: row.id, signed: p.owner?.proof?.type ?? null };
-      try { out.push(p.action === 'go' ? applyGo(p, ev) : p.action === 'decline' ? applyDecline(p, ev) : p.action === 'again' ? applyAgain(p) : await applyPick(p, ev)); } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        out.push({ run: p.run, refused: e.problems, status: e.status, line: e.problems?.[0]?.fix ?? 'refused' });
-      }
-    }
-    return out;
-  }
-
-  async function decide(op, body, request) {
-    const begun = store.ownerBegin([{ ...(body && typeof body === 'object' ? body : {}), op }], request);
-    let written;
-    try { written = store.ownerFinish({ challenge: begun.challenge, events: begun.events }, { type: 'session' }); } catch (e) {
-      if (e instanceof Refusal && e.problems?.some((x) => x.code === 'passkey-required')) {
-        throw new Refusal({ field: 'assertion', code: 'passkey-required', fix: `a passkey is enrolled: send {"op": "${op}", ...} through POST /api/owner/begin, sign the challenge with the passkey, then POST /api/owner/finish.` }, 401);
-      }
-      throw e;
-    }
-    const [out] = await applied(written);
-    if (out?.refused) throw new Refusal(out.refused, out.status ?? 409);
-    return out;
-  }
-  const go = (body, request) => decide('run_go', body, request);
-  const decline = (body, request) => decide('run_decline', body, request);
-  const pick = (body, request) => decide('run_pick', body, request);
-
-  const DOING = {
-    ask: 'Looking for the answer', plan: 'Planning the change', make: 'Making the change',
-    planned: 'Waiting for the owner to agree to the plan', choose: 'Waiting for the owner to pick a version',
-    held: 'Held back by critic',
-  };
-  const downloadedOf = (id) => (id ? store.getExport(id)?.downloaded ?? null : null);
-
-  // The limit a run had: of its change once that was agreed to, else of its start.
-  const limitOfRun = (row) => argsOf(q.newest.get(row.lane, 'run_go')).limit_usd ?? argsOf(row).limit_usd ?? null;
-  // A run that its limit ended does not go on by itself: cut0 keeps no session of the agent. What was asked
-  // can be asked again in one step, in the same team and the same talk, with a higher limit for that run: op
-  // is that step as an owner's act, which the passkey signs where one is enrolled; body is the same request
-  // for the run address, which takes no limit above the saved one there, and starts it once, as the act does.
   function againWith(row, a, spent, limit) {
     const least = Math.min(COST_RANGE.max, Math.max(limit ?? 0, Math.ceil(spent ?? 0)) + 1);
     const most = Math.min(COST_RANGE.max, Math.max(least, (limit ?? 0) * 2));
@@ -1452,151 +797,6 @@ export function createRunner({
       },
     };
   }
-
-  // What a run would be paid from, before one starts, and what runs really cost so far: for the words
-  // beside the ask box and for the owner's setting.
-  function costView(project) {
-    checkProjectId(project);
-    store.needProject(project);
-    const settings = store.settingsOf(project);
-    const limit_usd = costLimit(settings);
-    const ended = q.ends.all().map((r) => ({ mode: r.mode, ...costOf(r.lane) }));
-    const of = (mode) => costsOf(ended.filter((r) => r.known && (!mode || r.mode === mode)).map((r) => r.usd));
-    const all = of(null);
-    return {
-      project, limit: { setting: COST_SETTING, usd: limit_usd, by: Object.hasOwn(settings, COST_SETTING) ? 'owner' : 'cut0', default_usd: DEFAULT_COST_MAX_USD, min_usd: COST_RANGE.min, max_usd: COST_RANGE.max },
-      can_start: !!command, ...(command ? { paid: paidOf(limit_usd) } : { why: why ?? null }),
-      so_far: all ? { ...all, ask: of('ask'), agent: of('agent') } : null,
-      // Ended runs that did not say what they cost, as one stopped on its way: in none of the figures above.
-      not_known: ended.filter((r) => !r.known).length,
-    };
-  }
-
-  function summary(row) {
-    const a = argsOf(row);
-    const s = stateOf(row.lane);
-    const last = q.last.get(row.lane);
-    const team = a.team ?? null;
-    const teamName = team ? argsOf(q.teamFirst.get(team.id)).title ?? team.name ?? null : null;
-    const e = s.end ?? {};
-    const ready = argsOf(q.newest.get(row.lane, 'run_ready'));
-    const planRow = q.newest.get(row.lane, 'run_plan');
-    const planArgs = planRow ? argsOf(planRow) : {};
-    const ansRow = q.newest.get(row.lane, 'run_answer');
-    const aa = ansRow ? argsOf(ansRow) : null;
-    const hideAns = aa ? runWaits(store, row.project, row.lane, aa.reply) : false;
-    const exportedVersion = s.pick?.version ?? e.version ?? null;
-    const anchorVersion = a.version ?? a.branch ?? null;
-    const version = exportedVersion ?? (a.mode === 'ask' ? anchorVersion : null);
-    const ansOpts = e.options ? (aa?.reply?.options ?? null) : null;
-    const revealedRun = e.options ? store.listReveals(row.project).some((r) => r.choice === `run:${row.lane}`) : false;
-    const roleInfo = store.roleOfLane?.(row.lane) ?? null;
-    const agentName = roleInfo?.name ?? a.agent?.name ?? row.lane;
-    const agentRole = a.agent?.role ?? roleInfo?.role ?? null;
-    const byRole = roleInfo?.role ?? a.agent?.role ?? null;
-    const agentMark = roleInfo?.mark ?? a.agent?.mark ?? null;
-    const stateWord = s.status === 'planned' ? 'plan'
-      : s.status === 'choose' ? 'pick'
-        : s.status === 'running' ? 'working'
-          : ['stopped', 'timeout', 'interrupted'].includes(s.status) ? 'stopped'
-            : s.status;
-    const addOpt = (x, y) => (typeof x === 'number' && Number.isFinite(x) ? x : 0) + (typeof y === 'number' && Number.isFinite(y) ? y : 0);
-    const hasNum = (x) => typeof x === 'number' && Number.isFinite(x);
-    const turns = hasNum(e.turns) || hasNum(planArgs.turns) ? addOpt(e.turns, planArgs.turns) : null;
-    const cost = costOf(row.lane);
-    const costUsd = cost.known && (hasNum(e.cost_usd) || hasNum(planArgs.cost_usd)) ? cost.usd : null;
-    const agentMs = hasNum(e.agent_ms) || hasNum(planArgs.agent_ms) ? Math.round(addOpt(e.agent_ms, planArgs.agent_ms)) : null;
-    const endedRow = q.newest.get(row.lane, 'run_end');
-    const limitUsd = s.status === 'planned' ? limitNow(row) : limitOfRun(row);
-    const stoppedByLimit = s.status === 'incomplete' && e.reason === 'cost';
-    const endedTime = endedRow?.time ?? null;
-    const startMs = Date.parse(row.time);
-    const liveRun = live.get(row.lane) ?? null;
-    const wallMs = endedTime && Number.isFinite(startMs) && Number.isFinite(Date.parse(endedTime))
-      ? Math.max(0, Math.round(Date.parse(endedTime) - startMs))
-      : (liveRun ? Math.max(0, Math.round(Date.now() - liveRun.started)) : null);
-    const phaseMsSum = hasNum(e.phase_ms) ? Math.round(e.phase_ms) : null;
-    const durationMs = wallMs !== null ? (phaseMsSum !== null ? Math.max(wallMs, phaseMsSum) : wallMs) : phaseMsSum;
-    const stepsMs = Math.round(q.stepsMs.get(row.lane)?.ms ?? 0);
-    const suggest = hideAns ? null : (aa?.suggest ?? aa?.reply?.suggest ?? null);
-    const ansModel = aa?.model ?? aa?.reply?.model ?? ansRow?.declared_model
-      ?? (Array.isArray(e.models) && e.models.length ? e.models.at(-1) : null)
-      ?? ready.model ?? a.model ?? null;
-    return {
-      run: row.lane,
-      agent: { id: a.agent?.id ?? row.lane, name: agentName, ...(agentRole ? { role: agentRole } : {}), ...(agentMark ? { mark: agentMark } : {}) },
-      by: { lane: row.lane, role: byRole, name: agentName, mark: agentMark },
-      team: team ? { id: team.id, name: teamName } : null,
-      title: q.title.get(row.lane)?.title ?? a.title ?? null,
-      doing: s.status === 'running' ? DOING[s.phase] ?? null : DOING[s.status] ?? null,
-      state: stateWord,
-      time: row.time, mode: a.mode, project: row.project,
-      scene: a.work?.scene ?? null, thread: a.ask_thread ?? a.work?.thread ?? null, branch: a.branch ?? null,
-      range: a.range ?? null, request: a.request ?? null, model: ansModel,
-      status: s.status, phase: s.phase ?? e.phase ?? (s.status === 'planned' ? 'plan' : null),
-      needs: s.status === 'planned' ? 'plan' : s.status === 'choose' ? 'pick' : null,
-      starts_at: s.status === 'planned' && !s.held && (store.settingsOf(row.project)['run.start_after_s'] ?? 0) > 0
-        ? (autoStarts.get(row.lane)?.starts_at ?? null)
-        : null,
-      held: (s.status === 'planned' && s.held === true) || s.status === 'held',
-      ...(e.critic_held ? { critic_held: true, critic_reason: e.critic_reason ?? null } : {}),
-      ...(e.critic ? { critic: e.critic } : {}),
-      parked_reason: s.status === 'planned' ? (s.parked_reason ?? null) : null,
-      ...(s.status === 'planned' && s.parked_rulings?.length ? { parked_rulings: s.parked_rulings } : {}),
-      version, version_downloaded: downloadedOf(exportedVersion),
-      reply_line: aa?.reply?.line ?? null,
-      clip: aa?.clip ?? null,
-      suggest,
-      ...(e.options ? {
-        options: e.options.map((o) => {
-          const picked = s.pick?.version === o.version;
-          const ansWhy = ansOpts?.find((x) => x.key === o.key)?.why ?? null;
-          return {
-            ...o, direction: o.direction ?? null, downloaded: downloadedOf(o.version),
-            ...(picked ? { why: s.pick.why ?? ansWhy ?? null } : revealedRun ? { why: ansWhy ?? null } : {}),
-          };
-        }),
-      } : {}),
-      turns, cost_usd: costUsd, ...(cost.known ? {} : { cost_known: false }), limit_usd: limitUsd, ...(stoppedByLimit ? { stopped_by: 'cost', ...(askedAs(row) ? {} : { again: againWith(row, a, cost.counts, limitUsd) }) } : {}), agent_ms: agentMs, duration_ms: durationMs, steps_ms: stepsMs,
-      provider: ready.provider ?? a.provider ?? null,
-      served: formatServed(ready.provider, planArgs.models, e.models, ready.model ?? a.model),
-      steps: q.steps.get(row.lane).n, line: last ? lineOf({ ...last, args: json(last.args), result: json(last.result) }) : null, ended: endedTime,
-    };
-  }
-
-  function work(lane, sum, hide) {
-    const out = {
-      agent: { ...sum.agent, model: null, client: null, provider: sum.provider }, team: sum.team, title: sum.title,
-      task: { mode: sum.mode, project: sum.project, request: sum.request, range: sum.range, plan: null, plan_changed: false },
-      reads: [], changes: [], media: [], reasons: [],
-    };
-    let intent = null;
-    for (const { id } of q.lane.all(lane)) {
-      const c = store.activity.get(id);
-      if (c.via !== 'runner') continue;
-      if (c.tool === 'run_ready') { out.agent.model = c.args?.model ?? out.agent.model; out.agent.client = c.client ?? out.agent.client; }
-      else if (c.tool === 'run_plan') out.task.plan = c.args?.plan?.join('\n') ?? null;
-      else if (c.tool === 'run_go') { out.task.plan = c.args?.plan ?? out.task.plan; out.task.plan_changed = c.args?.changed === true; }
-      else if (c.tool === 'run_intent') { intent = { kind: 'intent', id, text: c.args?.intent ?? null, before: null }; out.reasons.push(intent); }
-      else if (c.tool === 'run_answer') {
-        if (c.args?.model || c.model) out.agent.model = c.args?.model ?? c.model ?? out.agent.model;
-        if (c.args?.reply?.why) out.reasons.push({ kind: 'why', id, text: hide ? HIDDEN : c.args.reply.why });
-      }
-      else if (c.tool === 'run_pick') { if (c.args?.why) out.reasons.push({ kind: 'why', id, version: c.args.version, label: c.args.label, text: c.args.why }); }
-      else if (!c.tool.startsWith('run_')) {
-        if (intent && intent.before === null) intent.before = id;
-        const tool = c.tool.startsWith(PREFIX) ? c.tool.slice(PREFIX.length) : c.tool;
-        const records = c.result?.records ?? [];
-        if (['find', 'read', 'brief'].includes(tool)) {
-          out.reads.push({ id, tool, line: c.result?.line ?? null, args: c.args, status: c.status, time: c.time, ms: Math.round(c.ms ?? 0), call: c.result?.call ?? null, records: records.filter((r) => r.change === 'read').map((r) => r.record) });
-        }
-        for (const r of records) if (r.change !== 'read') out.changes.push({ id, tool, time: c.time, ms: Math.round(c.ms ?? 0), ...r });
-        for (const m of c.result?.media ?? []) out.media.push({ id, tool, ...m });
-      }
-    }
-    return out;
-  }
-
   function planRulings(project, lane, list) {
     const allowedHere = new Set(door.rulings.allowedFor(lane));
     return list.map((x) => {
@@ -1606,103 +806,16 @@ export function createRunner({
     });
   }
 
-  function view(p, params) {
-    if (p === '/api/board/runs') {
-      const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
-      const project = params.get('project');
-      if (project !== null) checkProjectId(project);
-      const team = params.get('team');
-      if (team !== null && !TEAM_ID.test(team)) throw new Refusal({ field: 'team', fix: 'team is a team id, e.g. "team-3".' });
-      const asset = params.get('asset');
-      if (asset !== null && !/^a[0-9a-f]{16}$/.test(asset)) throw new Refusal({ field: 'asset', fix: 'asset is an asset id, e.g. "a0123456789abcdef".' });
-      const record = params.get('record');
-      if (record !== null && !/^[a-z]{1,3}\d{1,12}$/.test(record)) throw new Refusal({ field: 'record', fix: 'record is a record id, e.g. "x4" or "c12".' });
-      const threadParam = params.get('thread');
-      if (threadParam !== null && !THREAD_ID.test(threadParam) && !ASK_THREAD_ID.test(threadParam)) {
-        throw new Refusal({ field: 'thread', fix: 'thread is a thread id, e.g. "ask-3" or "th12".' });
-      }
-      const sceneParam = params.get('scene');
-      let resolvedScene = sceneParam;
-      if (sceneParam !== null) {
-        if (!sceneParam.trim() || sceneParam.length > 120) throw new Refusal({ field: 'scene', fix: 'scene is a scene id or key.' });
-        if (project) resolvedScene = store.sceneFor(project, sceneParam.trim())?.id ?? sceneParam.trim();
-      }
-      const versionParam = params.get('version');
-      if (versionParam !== null && !VERSION_REF_ID.test(versionParam)) {
-        throw new Refusal({ field: 'version', fix: 'version is a version id like "b12" or "x4".' });
-      }
-      const modeParam = params.get('mode');
-      if (modeParam !== null && !Object.hasOwn(MODES, modeParam)) {
-        throw new Refusal({ field: 'mode', fix: 'mode is "ask" or "agent".' });
-      }
-      const postFiltered = !!(asset || record || threadParam || resolvedScene || versionParam || modeParam);
-      const fetchLim = postFiltered ? 100000 : limit;
-      let rows = team ? q.startsOfTeam.all(team, fetchLim) : project ? q.startsIn.all(project, fetchLim) : q.starts.all(fetchLim);
-      if (asset || record) {
-        const lanes = new Set((asset ? q.lanesOfAsset.all(asset) : q.lanesOfRecord.all(record)).map((r) => r.lane));
-        rows = rows.filter((r) => lanes.has(r.lane));
-      }
-      if (project) rows = rows.filter((r) => r.project === project);
-      let outRuns = rows.map(summary);
-      if (threadParam) outRuns = outRuns.filter((r) => r.thread === threadParam);
-      if (resolvedScene) outRuns = outRuns.filter((r) => r.scene === resolvedScene);
-      if (versionParam) outRuns = outRuns.filter((r) => r.version === versionParam || r.branch === versionParam);
-      if (modeParam) outRuns = outRuns.filter((r) => r.mode === modeParam);
-      return { runs: outRuns.slice(0, limit) };
-    }
-    if (p === '/api/board/run-cost') return costView(params.get('project'));
-    const m = /^\/api\/board\/runs\/(run-[1-9]\d{0,8})$/.exec(p);
-    if (!m) return undefined;
-    const lane = m[1];
-    const startRow = q.start.get(lane);
-    if (!startRow) throw new Refusal({ field: 'run', fix: `no run ${lane}.` }, 404);
-    const after = params.get('after');
-    if (after !== null && !/^\d{1,12}$/.test(after)) throw new Refusal({ field: 'after', fix: 'after is the next number from the last read of this run, or 0.' });
-    const sum = summary(startRow);
-    const hide = runWaits(store, startRow.project, lane, argsOf(q.newest.get(lane, 'run_answer'))?.reply);
-    const trace = buildTraceView({ store, db, door, q, live, lane, afterId: Number(after ?? 0), hide, lineOf });
-    const plan = q.newest.get(lane, 'run_plan');
-    const pa = plan ? argsOf(plan) : null;
-    const ans = q.newest.get(lane, 'run_answer');
-    const aa = ans ? argsOf(ans) : null;
-    const s = stateOf(lane);
-    const version = sum.mode === 'agent' && sum.version ? store.getExport(sum.version) : null;
-    const goRow = q.newest.get(lane, 'run_go');
-    const goArgs = goRow ? argsOf(goRow) : null;
-    const endRow = ['versions', 'standing-noes', 'cost'].includes(s.end?.reason) ? q.newest.get(lane, 'run_end') : null;
-    const said = endRow ? lineOf({ ...endRow, args: json(endRow.args), result: json(endRow.result) }) : null;
-    const revealedRun = store.listReveals(startRow.project).some((r) => r.choice === `run:${lane}`);
-    const replyModel = aa?.model ?? aa?.reply?.model ?? ans?.declared_model ?? sum.model ?? null;
-    return {
-      ...sum,
-      plan: pa ? {
-        lines: pa.plan, versions: goArgs?.versions ?? pa.versions ?? 1, ...(goArgs ? { versions_by: goArgs.versions_by ?? 'plan' } : {}), estimate: pa.estimate,
-        rulings: planRulings(startRow.project, lane, pa.rulings ?? []), rulings_more: pa.rulings_more ?? 0,
-        ...(s.status === 'planned' && command ? { paid: paidOf(sum.limit_usd, { plan: true, spent_usd: pa.cost_usd ?? null, counts_usd: costOf(lane).counts }) } : {}),
-      } : null,
-      reply: aa ? {
-        ...(said ? { line: said, agent_line: aa.reply?.line ?? null } : { line: aa.reply?.line ?? null }),
-        direction: aa.reply?.direction ?? null,
-        why: hide ? HIDDEN : aa.reply?.why ?? null, clip: aa.clip ?? null,
-        model: replyModel,
-        suggest: hide ? null : (aa.suggest ?? aa.reply?.suggest ?? null),
-        ...(version ? { version: { id: version.id, name: version.name, downloaded: version.downloaded ?? null } } : {}),
-        ...(s.end?.options ? {
-          options: s.end.options.map((o) => {
-            const picked = s.pick?.version === o.version;
-            const ansWhy = aa.reply?.options?.find((x) => x.key === o.key)?.why ?? null;
-            return {
-              ...o, direction: o.direction ?? null, downloaded: downloadedOf(o.version),
-              ...(picked ? { picked: true, why: s.pick.why ?? ansWhy ?? null } : revealedRun && !hide ? { why: ansWhy ?? null } : {}),
-            };
-          }),
-        } : {}),
-      } : null,
-      answer: aa ? { text: hide ? HIDDEN : aa.answer ?? null, clip: aa.clip ?? null, model: replyModel } : null,
-      work: work(lane, sum, hide),
-      ...trace,
-    };
-  }
+  const decisions = createRunnerDecisions({
+    store, door, q, maxRuns, batchMaxRuns, model,
+    stateOf, needRun, costOf, limitNow, limitOfRun, askedAs, againWith,
+    clearAutoStart, busy, providerFor, launch, spawnAgent, join, note, runOf,
+    touched, guideOf, planRulings, versionOf, openNotesFor, start, argsOf, json,
+  });
+  const views = createRunnerViews({
+    store, db, door, q, live, autoStarts, command, why,
+    stateOf, costOf, limitNow, limitOfRun, askedAs, againWith, paidOf, lineOf, argsOf, json, planRulings,
+  });
 
   async function stopLive(id) {
     const run = live.get(id);
@@ -1714,31 +827,20 @@ export function createRunner({
   }
 
   return {
-    start, stop, stopLive, hold, go, autoGo, decline, pick, view, stateOf, costOf, live, maxRuns, batchMaxRuns, limits: limitsS, guideAgain,
-    async written(list) { const runs = await applied(list); return runs.length ? { runs } : {}; },
+    start, stop, stopLive, hold,
+    go: decisions.go, autoGo: decisions.autoGo, decline: decisions.decline, pick: decisions.pick,
+    view: views.view, stateOf, costOf, live, maxRuns, batchMaxRuns, limits: limitsS, guideAgain,
+    async written(list) { const runs = await decisions.applied(list); return runs.length ? { runs } : {}; },
     async owner(what, body, request) {
       if (what === 'run') return { status: 202, body: start(body) };
-      if (what === 'run/go') return { status: 202, body: await go(body ?? {}, request) };
-      if (what === 'run/decline') return { status: 200, body: await decline(body ?? {}, request) };
-      if (what === 'run/pick') return { status: 200, body: await pick(body ?? {}, request) };
+      if (what === 'run/go') return { status: 202, body: await decisions.go(body ?? {}, request) };
+      if (what === 'run/decline') return { status: 200, body: await decisions.decline(body ?? {}, request) };
+      if (what === 'run/pick') return { status: 200, body: await decisions.pick(body ?? {}, request) };
       if (what === 'run/hold') return { status: 200, body: hold(body ?? {}) };
       if (what === 'run/stop') return { status: 200, body: await stop(body, request) };
       return undefined;
     },
-    waiting() {
-      return [...q.open.all(), ...q.choosing.all()].map((r) => summary(q.start.get(r.lane))).filter((x) => x.needs)
-        .map((x) => {
-          const planRow = x.needs === 'plan' ? q.newest.get(x.run, 'run_plan') : null;
-          const planLines = planRow ? (argsOf(planRow)?.plan ?? []) : null;
-          return {
-            run: x.run, needs: x.needs, state: x.state, project: x.project, scene: x.scene, thread: x.thread,
-            title: x.title, by: x.by, agent: x.agent, team: x.team, time: x.time,
-            ...(planLines !== null ? { plan: planLines } : {}),
-            starts_at: x.starts_at, held: x.held,
-            ...(x.parked_reason ? { parked_reason: x.parked_reason, ...(x.parked_rulings ? { parked_rulings: x.parked_rulings } : {}) } : {}),
-          };
-        });
-    },
+    waiting: views.waiting,
     async stopAll() {
       stopping = true;
       try {

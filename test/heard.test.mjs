@@ -291,7 +291,7 @@ test('agents read them at the door; a run\'s token and a token capped to class D
   assert.equal(c.status, 200, c.text);
   assert.ok(c.json.heard.every((x) => x.withheld && x.text === undefined));
   // The runner reads nothing of them itself.
-  for (const f of ['runner.mjs', 'runner-route.mjs', 'runner-stream.mjs', 'batches.mjs']) {
+  for (const f of ['runner.mjs', 'runner-route.mjs', 'runner-stream.mjs', 'runner/prompts.mjs', 'runner/suggest.mjs', 'runner/views.mjs', 'runner/decisions.mjs', 'batches.mjs']) {
     const src = fs.readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
     assert.ok(!/heard\.mjs|cut0:\/\/heard|FROM heard\b/.test(src), `${f} does not read heard records`);
   }
