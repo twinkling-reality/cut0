@@ -285,6 +285,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private var keys: URL?
   private var loaded = false
   private var loading = false
+  private var pendingLoad: URL?
   private var leaving = false
   private var retryDelay: TimeInterval = 0.15
   private var titleObservation: NSKeyValueObservation?
@@ -544,8 +545,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   private func openPage() {
     loaded = false
     loading = false
+    pendingLoad = nil
     guard let k = keys, let u = boardLink(in: k), u.port == port else { return again() }
     loading = true
+    // WKWebView treats a same-origin/path/query URL with only a new #code fragment as an
+    // in-page hash jump without reloading; hop via about:blank so a new cut0 on the same port reloads cleanly.
+    if let cur = web.url, cur.scheme == u.scheme, cur.host == u.host, cur.port == u.port, cur.path == u.path, (cur.query ?? "") == (u.query ?? "") {
+      pendingLoad = u
+      web.load(URLRequest(url: URL(string: "about:blank")!))
+      return
+    }
     web.load(URLRequest(url: u))
   }
   private func again() {
@@ -580,6 +589,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     e?.stop()
     loaded = false
     loading = false
+    pendingLoad = nil
     retryDelay = 0.15
     follow()
   }
@@ -606,6 +616,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     example = e
     loaded = false
     loading = false
+    pendingLoad = nil
     (port, keys) = (Int(e.port), e.keys)
     updateStatusItem()
     updateWindowTitle()
@@ -640,6 +651,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   }
 
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+    if let next = pendingLoad {
+      pendingLoad = nil
+      web.load(URLRequest(url: next))
+      return
+    }
     loaded = true
     loading = false
     retryDelay = 0.15
@@ -650,6 +666,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
   func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
     loading = false
+    pendingLoad = nil
     if let x = example { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.look(x) } } else { again() }
   }
 
