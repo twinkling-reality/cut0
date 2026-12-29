@@ -5,7 +5,7 @@ import path from 'node:path';
 import {
   contentId, fullHash, inspect, makeProxy, makePoster, withHold, inputOf,
   probeOf, resolveAsset, remuxable, makeRemux, run, nicedCmd, metaOfTags,
-  soundInfoOf, decodableCodec, isNoDecoderError, inside, jobSignalNow, toolVersion,
+  soundInfoOf, decodableCodec, isNoDecoderError, inside, jobSignalNow, toolVersion, holdTag,
 } from '../../media.mjs';
 import { extractorActor } from '../../store.mjs';
 import { defaultSiglipModelsDir, siglipLooks } from '../../visual-search.mjs';
@@ -203,6 +203,13 @@ export function createMediaHandlers(ctx) {
         if (e.missing || e.broken) { store.assetMedia(env, asset.id, update); throw e; }
       }
     }
+    const holdNow = store.holdOf(asset.id, file);
+    if (holdNow === true) {
+      store.assetMedia(env, asset.id, { status: 'held', poster_status: 'held' });
+      return { note: 'held: no proxy or poster is made' };
+    }
+    const wantTag = Array.isArray(holdNow) ? holdTag(holdNow) : null;
+    if (tag !== wantTag) return { note: 'skipped stale proxy after hold changed' };
     store.assetMedia(env, asset.id, update);
     return { note: remux ? `remuxed (${reasons.join(', ')})` : m.proxy ? `proxy made (${reasons.join(', ')})` : 'plays as it is' };
   }

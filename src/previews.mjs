@@ -31,7 +31,7 @@ import { sameText } from './own-keys.mjs';
 import { asTyped } from './own-film.mjs';
 import { ASSET_ID, round6, rangeUri, readTime } from './records.mjs';
 import { seconds, onGrid, frameAtOrBefore, readRangeUri } from './time.mjs';
-import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath, jobSignalNow } from './media.mjs';
+import { ffmpeg, withQos, inside, sendJson, serveFile, withReadCheck, relocateDataPath, jobSignalNow, holdTag } from './media.mjs';
 import { openGate } from './heavy/gate.mjs';
 import { plainly } from './heavy/job.mjs';
 import { underHold, mutedBy } from './holds.mjs';
@@ -221,12 +221,14 @@ export function createPreviews({
     const within = servedRoots();
     const ok = (p) => typeof p === 'string' && p.startsWith('/') && isFile(p) && inside(real(p) ?? '', within);
     const m = a.media ?? {};
+    const curHold = holdOf(id);
+    const staleHeld = Boolean(m.held_tag) && !(Array.isArray(curHold) && m.held_tag === holdTag(curHold));
     const sound = m.proxy || m.remux ? 0 : (a.sound?.stream ?? 0);
     // A proxy holds one sound stream; a source played as it is, the one probed at ingest.
-    if (m.status === 'ready' && ok(m.serve)) return { path: m.serve, sound };
+    if (!staleHeld && m.status === 'ready' && ok(m.serve)) return { path: m.serve, sound };
     // On a copied or moved data folder, asset_media events in the log keep absolute paths from the
     // original dataDir. Relocate managed proxies/store files into the current dataDir safely.
-    if (m.status === 'ready' && typeof m.serve === 'string') {
+    if (!staleHeld && m.status === 'ready' && typeof m.serve === 'string') {
       const relocated = (m.proxy || m.remux || m.serve.includes('/proxies/') ? relocateDataPath(m.serve, realDataDir, 'proxies') : null)
         ?? relocateDataPath(m.serve, realDataDir, 'store');
       if (relocated && ok(relocated)) return { path: relocated, sound };
