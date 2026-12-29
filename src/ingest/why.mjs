@@ -320,7 +320,8 @@ const under = (folder) => { const base = folder.endsWith(path.sep) ? folder : fo
 // The newest step of each kind on each file of a project (or on the files under one folder) that
 // failed: an older failure with a newer run after it is not held against the file.
 export function failedSteps(store, project, folder = null) {
-  if (!store.db.prepare("SELECT 1 FROM jobs WHERE project = ? AND status = 'failed' AND kind <> 'scan' LIMIT 1").get(project)) return [];
+  const probe = store.db.prepare("SELECT 1 FROM jobs WHERE project = ? AND status = 'failed' AND kind <> 'scan' LIMIT 1");
+  if (typeof probe?.get === 'function' && !probe.get(project)) return [];
   const inFolder = folder ? 'AND j.ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?)' : '';
   return store.db.prepare(`SELECT j.id, j.ref, j.kind, j.error, json_extract(j.data, '$.why') AS why, json_extract(j.data, '$.saw') AS saw FROM jobs j
     WHERE j.project = ? AND j.status = 'failed' AND j.kind <> 'scan' ${inFolder}
