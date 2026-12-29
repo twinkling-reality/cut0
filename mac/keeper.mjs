@@ -33,7 +33,7 @@ import { COPY, tidy, unfinished } from './back.mjs';
 import { nameTime } from '../src/backup.mjs';
 import { whenSaid } from '../src/local-time.mjs';
 import { alive, folderHolder } from '../src/folder-lock.mjs';
-import { keyDirOf, keysRoot, realOf } from '../src/key-folder.mjs';
+import { keyDirOf, keysRoot, readRecord, realOf } from '../src/key-folder.mjs';
 import { SERVICE_ENV } from '../src/cli-said.mjs';
 import { LOG_NAME, defaultAgentsDir, lastSaid } from '../src/service.mjs';
 import { usualData } from '../src/usual-data.mjs';
@@ -179,7 +179,7 @@ export function createKeeper({
       if (r) break;
       if (who?.pid === child.pid && who.state === 'up' && who.port) {
         up = true; waits = null;
-        tell({ state: 'up', ours: true, port: who.port, keys: keysOf(p) });
+        tell({ state: 'up', ours: true, port: who.port, keys: keysOf(p), ...(who.status ? { status: who.status } : {}) });
       } else if (who?.pid === child.pid && who.state === 'starting') tell({ state: 'starting', line: who.doing ?? 'Starting your cut0' });
       else if (!up) {
         const s = lastSaid(file, from);
@@ -226,8 +226,14 @@ export function createKeeper({
       found = null;
       if (ended) break;
       if (p.do === 'join') {
-        tell({ state: 'up', ours: false, port: p.port, keys: p.keys });
-        while (!ended && alive(p.pid)) await rest(restMs);
+        const dataOfJoined = p.data ?? readRecord(p.keys)?.data ?? null;
+        const sayUp = (status) => tell({ state: 'up', ours: false, port: p.port, keys: p.keys, ...(status ? { status } : {}) });
+        sayUp(dataOfJoined ? (await folderHolder(dataOfJoined).catch(() => null))?.status : null);
+        while (!ended && alive(p.pid)) {
+          await rest(restMs);
+          if (ended || !alive(p.pid)) break;
+          if (dataOfJoined) sayUp((await folderHolder(dataOfJoined).catch(() => null))?.status);
+        }
         // Whoever started it decides when it runs: it is not started again in its place.
         may = null; off = { line: 'Your cut0 was stopped outside this app.' };
         continue;

@@ -380,3 +380,26 @@ test('with-app.mjs ignores worker thread stdin EOF and still stops on main stdin
   assert.equal(code, 0);
   assert.equal(out.includes('TERM'), true, 'closing main stdin must SIGTERM parent');
 });
+
+test('keeper surfaces live background status from running.json and clears it when idle', async () => {
+  const dir = tmpDir('keeper-status-data');
+  const keys = tmpDir('keeper-status-keys');
+  const hold = await holdFolder(dir);
+  hold.say({ state: 'up', port: 4950, status: 'Reading footage (3 left)' });
+  const said = [];
+  const k = createKeeper({
+    say: (x) => said.push(x),
+    look: async () => ({ do: 'join', pid: process.pid, port: 4950, keys, data: dir }),
+    restMs: 30, everyMs: 20,
+  });
+  try {
+    await waitFor(() => said.some((x) => x.state === 'up' && x.status === 'Reading footage (3 left)'), { timeoutMs: 5000, everyMs: 20 });
+    hold.say({ state: 'up', port: 4950, status: '1 agent running' });
+    await waitFor(() => said.some((x) => x.state === 'up' && x.status === '1 agent running'), { timeoutMs: 5000, everyMs: 20 });
+    hold.say({ state: 'up', port: 4950, status: null });
+    await waitFor(() => said.at(-1)?.state === 'up' && said.at(-1)?.status === undefined, { timeoutMs: 5000, everyMs: 20 });
+  } finally {
+    await k.stop();
+    hold.release();
+  }
+});

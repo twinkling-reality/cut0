@@ -35,6 +35,7 @@ final class Keeper {
   struct Word: Decodable, Equatable {
     var state: String
     var line: String?
+    var status: String?
     var more: [String]?
     var act: String?
     var does: String?
@@ -406,31 +407,35 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
   }
 
   private func updateWindowTitle() {
-    if example != nil { window.title = "cut0 — Example Film"; return }
+    if example != nil { window.title = "cut0 · Example Film"; return }
     let t = web.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    window.title = t.isEmpty || t == "cut0" ? "cut0" : "cut0 — \(t)"
+    window.title = t.isEmpty || t == "cut0" ? "cut0" : "cut0 · \(t)"
   }
 
   private func updateStatusItem() {
     guard let btn = item?.button else { return }
     if example != nil {
-      btn.toolTip = "cut0 — Example Film"
+      btn.toolTip = "cut0 · Example Film"
       btn.appearsDisabled = false
       return
     }
     let w = keeper.word
     switch w.state {
     case "up":
-      btn.toolTip = w.ours == true ? "cut0 — running" : "cut0 — joined (external)"
+      if let st = w.status, !st.isEmpty {
+        btn.toolTip = "cut0 · \(st)"
+      } else {
+        btn.toolTip = w.ours == true ? "cut0 · Running" : "cut0 · Joined (external)"
+      }
       btn.appearsDisabled = false
     case "waiting":
-      btn.toolTip = w.line.map { "cut0 — \($0)" } ?? "cut0 — waiting"
+      btn.toolTip = w.line.map { "cut0 · \($0)" } ?? "cut0 · Waiting"
       btn.appearsDisabled = false
     case "off":
-      btn.toolTip = w.line.map { "cut0 — \($0)" } ?? "cut0 — off"
+      btn.toolTip = w.line.map { "cut0 · \($0)" } ?? "cut0 · Off"
       btn.appearsDisabled = true
     default:
-      btn.toolTip = w.line.map { "cut0 — \($0)" } ?? "cut0 — starting"
+      btn.toolTip = w.line.map { "cut0 · \($0)" } ?? "cut0 · Starting"
       btn.appearsDisabled = false
     }
   }
@@ -788,6 +793,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       let ex = m.addItem(withTitle: "Viewing Example Film", action: nil, keyEquivalent: "")
       ex.isEnabled = false
     } else if w.state == "up" {
+      if let st = w.status, !st.isEmpty {
+        let live = m.addItem(withTitle: st, action: nil, keyEquivalent: "")
+        live.isEnabled = false
+      }
       let sub = m.addItem(withTitle: w.ours == true ? "Your agents can reach it until you quit" : "Started outside this app, stays on", action: nil, keyEquivalent: "")
       sub.isEnabled = false
     } else if let line = w.line, !line.isEmpty, w.state == "waiting" || w.state == "off" {
@@ -869,7 +878,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     switch what {
     case "state":
       menuNeedsUpdate(item.menu!)
-      done(["word": ["state": keeper.word.state, "line": keeper.word.line ?? "", "act": keeper.word.act ?? "", "ours": keeper.word.ours ?? false, "port": keeper.word.port ?? 0] as [String: Any],
+      done(["word": ["state": keeper.word.state, "line": keeper.word.line ?? "", "status": keeper.word.status ?? "", "act": keeper.word.act ?? "", "ours": keeper.word.ours ?? false, "port": keeper.word.port ?? 0] as [String: Any],
         "covered": !cover.isHidden, "said": cover.isHidden ? "" : said.stringValue, "under": cover.isHidden ? [] : under.arrangedSubviews.map { ($0 as! NSTextField).stringValue }, "turns": !cover.isHidden && !spinner.isHidden, "button": act.isHidden ? "" : act.title, "visible": window.isVisible, "dock": NSApp.activationPolicy() == .regular,
         "page": (web.url?.absoluteString ?? "").replacingOccurrences(of: "#code=.*", with: "", options: .regularExpression), "menu": item.menu!.items.map(\.title), "login": login.on, "noted": Check.noted, "lines": Check.lines,
         "pid": Int(ProcessInfo.processInfo.processIdentifier)] as [String: Any])

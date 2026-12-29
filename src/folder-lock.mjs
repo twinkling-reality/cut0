@@ -96,6 +96,7 @@ async function lockOn(dir, { shared = false, folderLocks = FOLDER_LOCKS.has(proc
   }
 }
 
+const STATUS_LINE = /^[A-Za-z0-9][A-Za-z0-9 .,/\u00b7:()_-]{0,95}$/;
 // What the one that has the folder says of itself, or null: no note, or one that is not its own.
 function noteIn(dir) {
   try {
@@ -103,7 +104,9 @@ function noteIn(dir) {
     if (!Number.isSafeInteger(n?.pid) || n.pid < 1) return null;
     return {
       pid: n.pid, port: Number.isInteger(n.port) && n.port > 0 ? n.port : null, state: ['starting', 'up', 'stopping'].includes(n.state) ? n.state : null,
-      what: /^cut0 [a-z -]{1,20}$/.test(n.what) ? n.what : null, doing: typeof n.doing === 'string' && DOING_LINE.test(n.doing) ? n.doing : null, since: Number.isFinite(n.since) ? n.since : 0, service: n.service === true, tries: Number.isSafeInteger(n.tries) ? n.tries : 0,
+      what: /^cut0 [a-z -]{1,20}$/.test(n.what) ? n.what : null, doing: typeof n.doing === 'string' && DOING_LINE.test(n.doing) ? n.doing : null,
+      status: typeof n.status === 'string' && STATUS_LINE.test(n.status) ? n.status : null,
+      since: Number.isFinite(n.since) ? n.since : 0, service: n.service === true, tries: Number.isSafeInteger(n.tries) ? n.tries : 0,
     };
   } catch { return null; }
 }

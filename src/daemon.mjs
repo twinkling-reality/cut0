@@ -481,6 +481,29 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const keepAwake = createKeepAwake({ log, ...(opts.keepAwake ?? {}) });
   let runner = null;
   let batches = null;
+  let isUp = false;
+  let lastLiveStatus = null;
+  let statusTimer = null;
+  const liveStatus = () => {
+    const parts = [];
+    const runs = runner ? runner.live.size : 0;
+    if (runs > 0) parts.push(`${runs} ${runs === 1 ? 'agent' : 'agents'} running`);
+    const activeBatches = batches ? batches.active().length : 0;
+    if (activeBatches > 0) parts.push(`${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'} running`);
+    const js = store.jobSummary();
+    const left = (js.running ?? 0) + (js.queued ?? 0);
+    if (left > 0) parts.push(`Reading footage (${left} left)`);
+    return parts.length ? parts.join(' \u00b7 ') : null;
+  };
+  const syncLiveStatus = () => {
+    if (!isUp) return;
+    try {
+      const next = liveStatus();
+      if (next === lastLiveStatus) return;
+      lastLiveStatus = next;
+      say({ status: next });
+    } catch { /* ignore */ }
+  };
   const syncKeepAwake = () => {
     let needed = 0;
     if (runner) {
@@ -494,6 +517,7 @@ async function startOn(servers, opts, hold, say = () => {}) {
       }
     }
     keepAwake.sync(needed, needed > 0);
+    syncLiveStatus();
   };
   // Runs: the owner's Ask and Agent requests, each run by an agent with its own short-lived token.
   const profiles = createProfileViews({ store, keyDir: realKeys, cliProfile: opts.agent?.profile ?? null });
@@ -1317,6 +1341,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     await Promise.all([chooser.stop(), asks.stop()]);
     versionResults.stop();
     ownerRules.stop();
+    clearInterval(statusTimer);
+    isUp = false;
     overTimeOf(store).stop();
     backups?.stop();
     await backupMaker.stop();
@@ -1378,6 +1404,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
     // A backup every night, into the data folder's backups folder unless --backups names another.
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
     upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: copies.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
+    isUp = true;
+    statusTimer = setInterval(syncLiveStatus, 2500);
+    statusTimer.unref();
   } catch (e) {
     await cleanup().catch(() => {});
     throw e;
