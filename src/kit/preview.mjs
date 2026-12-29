@@ -260,6 +260,7 @@ async function previewIn(rootDir, {
   force = false,
   updateManifest = true,
   clock = true,
+  encoder = 'auto',
   store = null,
   project = null,
 }, aside) {
@@ -392,6 +393,7 @@ async function previewIn(rootDir, {
       preset: 'veryfast',
       audioBitrate: '192k',
       color: 'sdr',
+      encoder,
       pieces,
       keep,
       force,
@@ -440,7 +442,7 @@ async function previewIn(rootDir, {
   const beside = Promise.allSettled([measureAudioStats(wholeAt), heldAgainstLast({ sentList, had, other, cutName, movie: wholeAt, previewsDir, root: absRoot, fps, pieces, parts: renderedParts.map((p) => ({ name: p.name, table: p.tsvPath })), store, project })]);
   try {
     if (!phone) {
-      phone = { ...await encodePhoneMp4(wholeAt, phoneAt, totalFrames, { fps, clock, keep, pictures: renderedParts.flatMap((p) => p.pictures), size }), path: phonePath };
+      phone = { ...await encodePhoneMp4(wholeAt, phoneAt, totalFrames, { fps, clock, encoder, keep, pictures: renderedParts.flatMap((p) => p.pictures), size }), path: phonePath };
       fs.writeFileSync(madePath, `${JSON.stringify({ of: madeOf, phone })}\n`);
     }
   } finally { await beside; }

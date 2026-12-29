@@ -81,7 +81,7 @@ export async function clockOn({ dir, durationS, height }) {
     const nth = Math.floor(from_s + 1e-6); const early = from_s - nth;
     return {
       inputs: ['-f', 'rawvideo', '-pix_fmt', 'ya8', '-video_size', `${width}x${high}`, '-framerate', '1', ...(nth ? ['-ss', String(nth)] : []), '-i', raw],
-      filter: `[0:v]${filter}[film];[1:v]settb=AVTB,setpts=PTS-${(early + 0.00002).toFixed(6)}/TB[clock];[film][clock]overlay=${margin}:${margin}:eof_action=repeat:format=auto,format=yuv420p[seen]`,
+      filter: `[0:v]${filter}[film];[1:v]settb=AVTB,setpts=PTS-${(early + 0.00002).toFixed(6)}/TB[clock];[film][clock]overlay=${margin}:${margin}:eof_action=repeat:format=auto,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[seen]`,
     };
   };
 }

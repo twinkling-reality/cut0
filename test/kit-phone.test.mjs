@@ -18,7 +18,7 @@ before(() => {
 });
 after(() => { process.env.PATH = old; });
 // The pictures made since the last look: how many shots, and the stretches of the copy for a phone by how many frames each has.
-const made = () => { const all = (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []).filter((l) => /-c:v libx264/.test(l)); fs.rmSync(log, { force: true }); const phone = all.filter((l) => /-b:v /.test(l)); return { shots: all.length - phone.length, phone: phone.map((l) => Number(/-frames:v (\d+)/.exec(l)[1])) }; };
+const made = () => { const all = (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []).filter((l) => /-c:v (h264_videotoolbox|libx264)/.test(l)); fs.rmSync(log, { force: true }); const phone = all.filter((l) => /-b:v /.test(l)); return { shots: all.length - phone.length, phone: phone.map((l) => Number(/-frames:v (\d+)/.exec(l)[1])) }; };
 const facts = (file) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,start_time,duration,nb_frames,avg_frame_rate', '-of', 'json', file], { encoding: 'utf8' })).streams.map((s) => ({ type: s.codec_type, starts: Number(s.start_time), long: Number(s.duration), frames: Number(s.nb_frames), rate: s.avg_frame_rate }));
 // The corner in which the clock stands, of every frame, as small grey pictures.
 const corner = (file) => { const raw = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-vf', 'crop=iw*0.2:ih*0.1:0:0,scale=48:16,format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1e9 }); return Array.from({ length: raw.length / 768 }, (_, i) => raw.subarray(i * 768, (i + 1) * 768)); };

@@ -482,6 +482,83 @@ export async function hasEncoder(name) {
   return (await encoders).has(name);
 }
 
+export const ENCODER_MODES = Object.freeze(['auto', 'hw', 'sw']);
+export function parseEncoderMode(raw = 'auto') {
+  const v = String(raw ?? 'auto').trim().toLowerCase();
+  if (!ENCODER_MODES.includes(v)) throw new Error(`--encoder is auto, hw or sw, and ${raw} was given.`);
+  return v;
+}
+// Map x264 CRF (14..28) onto VideoToolbox constant-quality scale (1..100, higher is cleaner).
+export function vtQualityOf(crf = 21) {
+  const n = Number(crf);
+  return Math.max(35, Math.min(85, Math.round(100 - (Number.isFinite(n) ? n : 21) * 1.8)));
+}
+export async function resolveH264Encoders({ mode = 'auto', tenBit = false, probe = hasEncoder } = {}) {
+  const m = parseEncoderMode(mode);
+  const hw = await probe('h264_videotoolbox');
+  const sw = await probe('libx264');
+  if (m === 'hw') {
+    if (!hw) throw new Error('Hardware H.264 encoder (h264_videotoolbox) is not available in this ffmpeg build.');
+    return ['h264_videotoolbox'];
+  }
+  if (m === 'sw') {
+    if (!sw) throw new Error('Software H.264 encoder (libx264) is not available in this ffmpeg build.');
+    return ['libx264'];
+  }
+  const order = tenBit
+    ? [sw ? 'libx264' : null, hw ? 'h264_videotoolbox' : null]
+    : [hw ? 'h264_videotoolbox' : null, sw ? 'libx264' : null];
+  const list = order.filter(Boolean);
+  if (!list.length) throw new Error('Neither h264_videotoolbox nor libx264 is available in this ffmpeg build.');
+  return list;
+}
+export function h264Args(encoder, { crf = 21, preset = 'veryfast', profile = 'high', bitrate = null, maxrate = null, bufsize = null, gop = null, pixFmt = 'yuv420p', stitchable = false } = {}) {
+  if (encoder === 'h264_videotoolbox') {
+    const out = ['-c:v', 'h264_videotoolbox', '-allow_sw', '1', '-a53cc', '0'];
+    if (profile) out.push('-profile:v', profile);
+    if (pixFmt) out.push('-pix_fmt', pixFmt === 'yuv420p10le' ? 'yuv420p' : pixFmt);
+    if (bitrate) {
+      out.push('-b:v', String(bitrate));
+      if (maxrate) out.push('-maxrate', String(maxrate));
+      if (bufsize) out.push('-bufsize', String(bufsize));
+    } else {
+      out.push('-q:v', String(vtQualityOf(crf)));
+    }
+    if (gop) out.push('-g', String(gop));
+    return out;
+  }
+  const out = ['-c:v', 'libx264', '-preset', preset];
+  if (profile && pixFmt !== 'yuv420p10le') out.push('-profile:v', profile);
+  if (pixFmt) out.push('-pix_fmt', pixFmt);
+  if (bitrate) {
+    out.push('-b:v', String(bitrate));
+    if (maxrate) out.push('-maxrate', String(maxrate));
+    if (bufsize) out.push('-bufsize', String(bufsize));
+  } else {
+    out.push('-crf', String(crf));
+  }
+  if (gop) out.push('-g', String(gop));
+  if (stitchable) out.push('-x264-params', 'stitchable=1');
+  return out;
+}
+const H264_RETRY = /encoder|videotoolbox|libx264|compression session/i;
+export async function encodeH264(buildArgs, { mode = 'auto', tenBit = false, probe = hasEncoder, runFfmpeg = ffmpeg, ffmpegOpts = {} } = {}) {
+  const candidates = await resolveH264Encoders({ mode, tenBit, probe });
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const enc = candidates[i];
+    try {
+      await runFfmpeg(buildArgs(enc), ffmpegOpts);
+      return enc;
+    } catch (e) {
+      lastErr = e;
+      const canRetry = i + 1 < candidates.length && e.name !== 'AbortError' && H264_RETRY.test(`${e.stderr ?? ''} ${e.message ?? ''}`);
+      if (!canRetry) throw e;
+    }
+  }
+  throw lastErr;
+}
+
 let ffmpegVersion = null;
 export async function toolVersion() {
   if (!ffmpegVersion) {
@@ -935,7 +1012,7 @@ const HELD_MUTE_FRAME = 64;
 const NO_ENCODER = /h264_videotoolbox[^\n]*(?:cannot create compression session|error while opening encoder)|unknown encoder 'h264_videotoolbox'/i;
 async function encoded(args, { log, hash }, opts) {
   try { return await ffmpeg(args, opts); } catch (e) {
-    if (e.name === 'AbortError' || !args.includes('h264_videotoolbox') || !NO_ENCODER.test(e.stderr ?? '')) throw e;
+    if (e.name === 'AbortError' || !args.includes('h264_videotoolbox') || !NO_ENCODER.test(e.stderr ?? '') || !(await hasEncoder('libx264'))) throw e;
     log(`the hardware encoder cannot be opened for ${hash}, using libx264: ${String(e.stderr).split('\n')[0]}`);
     return ffmpeg(args.flatMap((a) => (a === 'h264_videotoolbox' ? ['libx264', '-preset', 'veryfast'] : [a])), opts);
   }

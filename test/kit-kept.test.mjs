@@ -24,7 +24,7 @@ before(() => {
 });
 after(() => { process.env.PATH = old; });
 // The programs started since the last look: those that made pictures, and those that wrote any movie.
-const made = () => { const all = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []; fs.rmSync(log, { force: true }); return { pictures: all.filter((l) => /-c:v (libx264|prores_ks)/.test(l)), movies: all.filter((l) => /\.(mp4|mov)$/.test(l)) }; };
+const made = () => { const all = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []; fs.rmSync(log, { force: true }); return { pictures: all.filter((l) => /-c:v (h264_videotoolbox|libx264|prores_ks)/.test(l)), movies: all.filter((l) => /\.(mp4|mov)$/.test(l)) }; };
 const under = (at, f) => path.join(at, 'film/v1', f);
 const quieter = (rows) => rows.map((r) => (r.kind === 'snd' ? { ...r, level_db: -12 } : r));
 const facts = (file) => {
@@ -134,7 +134,7 @@ test('ProRes is made from the clips themselves, in a file that takes it', async 
   assert.equal(path.basename(film.out_path), 'master.mov');
   const f = facts(film.out_path);
   assert.deepEqual([f.codec, f.starts, f.rate, f.frames], ['prores', [0, 0], '24/1', 96]);
-  assert.ok(made().pictures.every((l) => l.includes('prores_ks') && !l.includes('libx264')), 'never through another codec');
+  assert.ok(made().pictures.every((l) => l.includes('prores_ks') && !l.includes('libx264') && !l.includes('h264_videotoolbox')), 'never through another codec');
 });
 
 test('a shot that asks for more than its clip has holds its last picture, and that is said; so is a file that is not there', async () => {

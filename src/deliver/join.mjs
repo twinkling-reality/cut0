@@ -2,7 +2,7 @@
 // wherever the files allow it; where they do not, it is encoded again once, into a piece that is kept
 // and used again for as long as its part does not change.
 import fsp from 'node:fs/promises';
-import { ffmpeg, inputOf, inputList, even } from '../media.mjs';
+import { encodeH264, ffmpeg, h264Args, hasEncoder, inputOf, inputList, even, parseEncoderMode, resolveH264Encoders } from '../media.mjs';
 import { seconds, Q } from '../time.mjs';
 import { lookAt, pictureKey, hdrOf } from './look.mjs';
 
@@ -48,12 +48,11 @@ function encoder(look, target, hardware) {
   return hardware ? ['-c:v', 'h264_videotoolbox', '-allow_sw', '1', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-b:v', String(rate), '-g', gop]
     : ['-c:v', 'libx264', '-preset', 'fast', '-crf', '16', '-pix_fmt', /^yuv4(20|22)p(10le)?$/.test(pix ?? '') ? pix : 'yuv420p', '-g', gop, '-x264-params', 'stitchable=1'];
 }
-// H.264 is made in software, which keeps to a quality; HEVC by the Mac's own encoder, which is many
-// times faster. Each has the other to fall back on.
-const FIRST = { h264: false, hevc: true, prores: false };
+// Both H.264 and HEVC prefer Apple Silicon VideoToolbox first, falling back to software only if present.
+const FIRST = { h264: true, hevc: true, prores: false };
 
 // A part's picture as a piece of its own: a copy with the film's clock, or encoded again.
-export async function makePiece(look, target, how, out, { onProgress } = {}) {
+export async function makePiece(look, target, how, out, { onProgress, encoder: encoderMode = 'auto' } = {}) {
   const tail = ['-an', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1', '-video_track_timescale', String(target.timescale), '-f', target.ext, out];
   if (how === 'rewrapped') {
     await ffmpeg([...QUIET, '-copyts', ...inputList([{ file: look.file, lines: [`inpoint ${look.start.toFixed(6)}`, `duration ${exact(lasts(look.frames, look.rate))}`] }]), '-map', `0:v:${look.video}`, '-c', 'copy', ...(target.codec === 'hevc' ? ['-tag:v', 'hvc1'] : target.codec === 'h264' ? ['-tag:v', 'avc1'] : []), '-write_tmcd', '0', ...tail], { onProgress, duration: look.seconds });
@@ -61,9 +60,27 @@ export async function makePiece(look, target, how, out, { onProgress } = {}) {
   }
   const go = (hardware) => ffmpeg([...QUIET, ...inputOf(look.file), '-map', `0:v:${look.video}`, '-vf', [...fitted(look, target), marked(target.color)].join(','), '-fps_mode', 'passthrough', '-enc_time_base', `1:${target.timescale}`,
     ...encoder(look, target, hardware), '-write_tmcd', '0', ...tail], { onProgress, duration: look.seconds });
-  try { await go(FIRST[target.codec] ?? false); } catch (e) {
+  if (target.codec === 'h264') {
+    const tenBit = /10|12/.test(target.pix ?? '');
+    const candidates = await resolveH264Encoders({ mode: parseEncoderMode(encoderMode), tenBit });
+    let lastErr = null;
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        await go(candidates[i] === 'h264_videotoolbox');
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (i + 1 >= candidates.length || e.name === 'AbortError' || !/encoder|videotoolbox|libx26/i.test(e.stderr ?? '')) throw e;
+      }
+    }
+    throw lastErr;
+  }
+  const firstHw = FIRST[target.codec] ?? false;
+  try { await go(firstHw); } catch (e) {
     if (e.name === 'AbortError' || target.codec === 'prores' || !/encoder|videotoolbox|libx26/i.test(e.stderr ?? '')) throw e;
-    await go(!(FIRST[target.codec] ?? false));
+    const alt = target.codec === 'hevc' ? (firstHw ? 'libx265' : 'hevc_videotoolbox') : null;
+    if (alt && !(await hasEncoder(alt))) throw e;
+    await go(!firstHw);
   }
 }
 
@@ -108,7 +125,7 @@ export function phonePlan(bytes, long, target, { before = null, factor = 1 } = {
 }
 
 // One part of the phone copy: H.264 in 8 bits and Rec. 709, which every phone plays.
-export async function makeSmall(look, target, plan, out, { onProgress } = {}) {
+export async function makeSmall(look, target, plan, out, { onProgress, encoder: encoderMode = 'auto' } = {}) {
   const t = { ...target, timescale: phoneScale(target), sar: '1' };
   const hdr = hdrOf({ color: target.color });
   const size = { width: plan.width, height: plan.height, sar: '1' };
@@ -116,9 +133,12 @@ export async function makeSmall(look, target, plan, out, { onProgress } = {}) {
   const first = hdr ? ['-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld'] : [];
   const turned = look.rotation % 180 !== 0;
   const bring = hdr ? [`scale_vt=w=${turned ? look.height : look.width}:h=${turned ? look.width : look.height}:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709`, 'hwdownload', 'format=p010le'] : [];
-  await ffmpeg([...QUIET, ...first, ...inputOf(look.file), '-map', `0:v:${look.video}`, '-vf', [...bring, ...fitted(look, t, size), 'format=yuv420p', marked(hdr || !target.color.primaries ? REC709 : target.color)].join(','), '-fps_mode', 'passthrough', '-enc_time_base', `1:${t.timescale}`,
-    '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-b:v', String(plan.video), '-maxrate', String(Math.round(plan.video * 1.5)), '-bufsize', String(plan.video * 3), '-g', String(Math.round(target.fps * 2)), '-x264-params', 'stitchable=1',
-    '-an', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1', '-video_track_timescale', String(t.timescale), '-f', 'mp4', out], { onProgress, duration: look.seconds });
+  const vf = [...bring, ...fitted(look, t, size), 'format=yuv420p', marked(hdr || !target.color.primaries ? REC709 : target.color)].join(',');
+  await encodeH264((enc) => [
+    ...QUIET, ...first, ...inputOf(look.file), '-map', `0:v:${look.video}`, '-vf', vf, '-fps_mode', 'passthrough', '-enc_time_base', `1:${t.timescale}`,
+    ...h264Args(enc, { preset: 'veryfast', profile: 'high', bitrate: String(plan.video), maxrate: String(Math.round(plan.video * 1.5)), bufsize: String(plan.video * 3), gop: String(Math.round(target.fps * 2)), stitchable: true }),
+    '-an', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1', '-video_track_timescale', String(t.timescale), '-f', 'mp4', out,
+  ], { mode: encoderMode, ffmpegOpts: { onProgress, duration: look.seconds } });
 }
 export const phoneScale = (target) => { const n = Number(seconds(target.rate).n); return n >= 1000 ? n : n * 1000; };
 

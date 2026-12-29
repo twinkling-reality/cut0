@@ -3,7 +3,7 @@
 // picture, or with another time in the corner, are made; the sound is made beside them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ffmpeg } from '../media.mjs';
+import { encodeH264, ffmpeg, h264Args, parseEncoderMode, resolveH264Encoders } from '../media.mjs';
 import { clockOn } from './clock.mjs';
 import { halfMade } from './half-made.mjs';
 import { sizeWithin } from './init.mjs';
@@ -41,8 +41,11 @@ export function stretchesOfFilm(pictures, fps) {
 
 // inputPath: the whole film, joined from these pictures. keep: madeIn. size: the shape of the film.
 // It is put in its place once it is whole and small enough: one that failed leaves the one that is there.
-export async function encodePhoneMp4(inputPath, outPath, frames, { fps, rate = null, maxBytes = PHONE_MAX_BYTES, clock = false, keep, pictures, size = null }) {
+export async function encodePhoneMp4(inputPath, outPath, frames, { fps, rate = null, maxBytes = PHONE_MAX_BYTES, clock = false, keep, pictures, size = null, encoder = 'auto' }) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const encoderMode = parseEncoderMode(encoder);
+  const [primaryEnc] = await resolveH264Encoders({ mode: encoderMode });
+  const gop = Math.max(1, Math.round(fps * 2));
   const [num, den] = rate ? String(rate).split('/').map(Number) : [fps, 1];
   const second = (frame) => (frame * (den || 1)) / num;
   let targetMb = Math.min(PHONE_TARGET_MB, (maxBytes / (1024 * 1024)) * 0.92);
@@ -59,19 +62,18 @@ export async function encodePhoneMp4(inputPath, outPath, frames, { fps, rate = n
       plan = computePhoneBitrate(frames / fps, { targetMb, audioKbps: 96 });
       plan.videoKbps = inSteps(plan.videoKbps);
       Object.assign(plan, sizeWithin(size, plan.width, plan.height));
-      const vf = `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${plan.width}:${plan.height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+      const vf = `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${plan.width}:${plan.height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`;
       const made = [];
       for (const s of stretchesOfFilm(pictures, fps)) {
-        const file = await keep.of(['phone', 2, s.of, s.frames, clock ? s.from : null, plan], [], 'mp4', async (to) => {
+        const file = await keep.of(['phone', 3, primaryEnc, s.of, s.frames, clock ? s.from : null, plan], [], 'mp4', async (to) => {
           if (clock) clocks ??= clockOn({ dir: work, durationS: frames / fps, height: Math.min(plan.width, plan.height) });
           const over = clock ? (await clocks)(vf, second(s.from)) : null;
-          await ffmpeg([
+          await encodeH264((enc) => [
             ...QUIET, ...(s.from ? ['-ss', (Math.floor(second(s.from) * 1e6) / 1e6).toFixed(6)] : []), '-i', inputPath, ...(over?.inputs ?? []),
             ...(over ? ['-filter_complex', over.filter, '-map', '[seen]'] : ['-map', '0:v:0', '-vf', vf]), '-frames:v', String(s.frames),
-            '-c:v', 'libx264', '-preset', 'fast', '-profile:v', 'high', '-x264-params', 'stitchable=1',
-            '-b:v', `${plan.videoKbps}k`, '-maxrate', `${Math.round(plan.videoKbps * 1.25)}k`, '-bufsize', `${plan.videoKbps * 2}k`,
+            ...h264Args(enc, { preset: 'fast', profile: 'high', bitrate: `${plan.videoKbps}k`, maxrate: `${Math.round(plan.videoKbps * 1.25)}k`, bufsize: `${plan.videoKbps * 2}k`, gop, stitchable: true }),
             '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-an', to,
-          ]);
+          ], { mode: encoderMode });
         });
         made.push({ file, frames: s.frames });
       }

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEditTableTsv } from '../edit-table-parse.mjs';
-import { ffmpeg, run, wanted } from '../media.mjs';
+import { encodeH264, ffmpeg, h264Args, parseEncoderMode, resolveH264Encoders, run, wanted } from '../media.mjs';
 import { halfMade } from './half-made.mjs';
 import { parseKitRate } from './init.mjs';
 import { HZ, QUIET, joinParts, samplesOf } from './join.mjs';
@@ -93,7 +93,7 @@ function audioVolumeFilter(row, fps, begins) {
 const looksAs = (color, codec) => {
   const [p, t, m] = color === 'hlg' ? ['bt2020', 'arib-std-b67', 'bt2020nc'] : ['bt709', 'bt709', 'bt709'];
   const pix = codec === 'prores' ? 'yuv422p10le' : color === 'hlg' ? 'yuv420p10le' : 'yuv420p';
-  return { filter: `format=${pix},setparams=color_primaries=${p}:color_trc=${t}:colorspace=${m}:range=tv`, args: ['-pix_fmt', pix, '-color_primaries', p, '-color_trc', t, '-colorspace', m] };
+  return { pix, filter: `format=${pix},setparams=color_primaries=${p}:color_trc=${t}:colorspace=${m}:range=tv`, colorArgs: ['-color_primaries', p, '-color_trc', t, '-colorspace', m], args: ['-pix_fmt', pix, '-color_primaries', p, '-color_trc', t, '-colorspace', m] };
 };
 
 // A clip in other colours than the film is brought to them. What was filmed in HLG or PQ (as an iPhone does) in an ordinary film,
@@ -233,6 +233,7 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
   audioBitrate = '192k',
   color = 'sdr',
   codec = 'h264',
+  encoder = 'auto',
   pieces = [],
   force = false,
   dirs = [],
@@ -268,7 +269,13 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
     };
     const looks = looksAs(color, codec);
     const ext = codec === 'prores' ? 'mov' : 'mp4';
-    const made = [...(codec === 'prores' ? ['-c:v', 'prores_ks', '-profile:v', '2', '-vendor', 'apl0'] : ['-c:v', 'libx264', '-preset', preset, '-crf', String(crf)]), ...looks.args, '-an'];
+    const encoderMode = parseEncoderMode(encoder);
+    const h264Candidates = codec === 'prores' ? null : await resolveH264Encoders({ mode: encoderMode, tenBit: color === 'hlg' });
+    const gop = Math.max(1, Math.round(fpsNum * 2));
+    const videoArgsFor = (enc) => (codec === 'prores'
+      ? ['-c:v', 'prores_ks', '-profile:v', '2', '-vendor', 'apl0', ...looks.args, '-an']
+      : [...h264Args(enc, { crf, preset, profile: color === 'hlg' ? null : 'high', pixFmt: looks.pix, gop }), ...looks.colorArgs, '-an']);
+    const primaryEnc = h264Candidates ? h264Candidates[0] : 'prores_ks';
     const short = new Map();
 
     // The pictures of a shot from one frame of the part to another, which may lie beyond its ends (a dissolve): what
@@ -292,8 +299,15 @@ export async function renderPartFromTsv(partTsvPath, outPath, {
       return { files: [s.src], mac: brought.includes('hwupload'), input: [...(brought.length && info.light !== 'sdr' ? ['-hwaccel', 'videotoolbox'] : []), '-ss', Math.min(Math.max(0, at), last).toFixed(6), '-t', (seconds * speed + 0.1).toFixed(6), '-i', s.src], filter: `${look},tpad=start=${early}:start_mode=clone:stop=-1:stop_mode=clone` };
     };
     const piece = async (frames, takes, filter) => {
-      const args = [...(takes.some((t) => t.mac) ? MAC : []), ...takes.flatMap((t) => t.input), ...filter, '-frames:v', String(frames), ...made];
-      const file = await kept.of(args, takes.flatMap((t) => t.files), ext, (to) => ffmpeg([...QUIET, ...args, to]));
+      const base = [...(takes.some((t) => t.mac) ? MAC : []), ...takes.flatMap((t) => t.input), ...filter, '-frames:v', String(frames)];
+      const keyArgs = [...base, ...videoArgsFor(primaryEnc)];
+      const file = await kept.of(keyArgs, takes.flatMap((t) => t.files), ext, async (to) => {
+        if (codec === 'prores') {
+          await ffmpeg([...QUIET, ...keyArgs, to]);
+        } else {
+          await encodeH264((enc) => [...QUIET, ...base, ...videoArgsFor(enc), to], { mode: encoderMode, tenBit: color === 'hlg' });
+        }
+      });
       return { file, frames };
     };
 

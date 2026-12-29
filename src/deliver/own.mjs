@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { ffmpeg, inputOf } from '../media.mjs';
+import { encodeH264, h264Args, inputOf, parseEncoderMode } from '../media.mjs';
 import { displaySizeOf, kindsOf } from '../preview-plan.mjs';
 import { Q, seconds, nearestFrame, isProjectRate } from '../time.mjs';
 import { lookAt, markOf, hdrOf } from './look.mjs';
@@ -111,7 +111,7 @@ function colours(look) {
 }
 
 // One shot: its picture as a piece of its own and its sound beside it, as plain numbers.
-async function makeShot(c, n, samples, target, picture, sound) {
+async function makeShot(c, n, samples, target, picture, sound, { encoder = 'auto' } = {}) {
   const from = seconds(c.in).toNumber();
   const long = n / target.fps;
   const look = c.still ? null : await lookAt(c.file);
@@ -136,15 +136,18 @@ async function makeShot(c, n, samples, target, picture, sound) {
     v = `[0:v:${look.video}]${[...steady, ...fit, 'setsar=1', 'format=yuv420p', hold, ...tick, mark].join(',')}[v]`;
     if (look.sound) a = `[0:a:${look.sound.at}]asetpts=PTS-${early.toFixed(6)}/TB,aresample=${RATE}:async=1:first_pts=0,aformat=sample_fmts=s16:channel_layouts=stereo,apad=whole_len=${samples},atrim=end_sample=${samples}[a]`;
   }
-  await ffmpeg([...QUIET, ...first, ...inputOf(c.file), '-filter_complex', `${v};${a}`,
+  await encodeH264((enc) => [
+    ...QUIET, ...first, ...inputOf(c.file), '-filter_complex', `${v};${a}`,
     '-map', '[v]', '-frames:v', String(n), '-fps_mode', 'passthrough', '-enc_time_base', `1:${target.timescale}`,
-    '-c:v', 'libx264', '-preset', 'fast', '-crf', '17', '-profile:v', 'high', '-g', String(Math.max(1, Math.round(target.fps))), '-x264-params', 'stitchable=1',
+    ...h264Args(enc, { preset: 'fast', crf: 17, profile: 'high', gop: String(Math.max(1, Math.round(target.fps))), stitchable: true }),
     '-an', '-map_metadata', '-1', '-map_chapters', '-1', '-video_track_timescale', String(target.timescale), '-f', 'mp4', picture,
-    '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', String(RATE), '-ac', '2', '-f', 's16le', sound]);
+    '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', String(RATE), '-ac', '2', '-f', 's16le', sound,
+  ], { mode: encoder });
 }
 
 // Makes the movie of a part. dir: a folder of cut0's own, for what is made on the way; clean after.
-export async function makeOwn(clips, want, dir, out, { onShot } = {}) {
+export async function makeOwn(clips, want, dir, out, { onShot, encoder = 'auto' } = {}) {
+  const encoderMode = parseEncoderMode(encoder);
   const target = { codec: 'h264', ext: 'mov', rate: want.rate, fps: want.fps, width: want.width, height: want.height, timescale: scaleOf(want.rate) };
   const frames = framesOf(clips, want.rate);
   const work = path.join(dir, `own-${path.basename(out)}`);
@@ -162,7 +165,7 @@ export async function makeOwn(clips, want, dir, out, { onShot } = {}) {
       onShot?.(i);
       const [picture, sound] = [path.join(work, `${i}.mp4`), path.join(work, `${i}.pcm`)];
       const samples = sampleOf(at + n, want.rate) - sampleOf(at, want.rate);
-      await makeShot(c, n, samples, target, picture, sound);
+      await makeShot(c, n, samples, target, picture, sound, { encoder: encoderMode });
       const look = await lookAt(picture);
       if (look.frames !== n) throw Object.assign(new Error(`shot ${i + 1} came out ${look.frames} frames long and not ${n}`), { why: 'frames' });
       const told = await fsp.readFile(sound);

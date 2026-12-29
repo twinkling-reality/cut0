@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ffmpeg } from '../media.mjs';
+import { encodeH264, ffmpeg, h264Args, parseEncoderMode } from '../media.mjs';
 import { extractorActor } from '../store.mjs';
 import { PHONE_MAX_BYTES, computePhoneBitrate } from './preview.mjs';
 import { probeMedia } from './render-part.mjs';
@@ -115,6 +115,7 @@ export async function stabilizeClip({
   output,
   smoothing = 15,
   zoom = 4,
+  encoder = 'auto',
   compareOutput = null,
   store = null,
   project = null,
@@ -122,6 +123,7 @@ export async function stabilizeClip({
 } = {}) {
   if (!input || !fs.existsSync(input)) throw new Error(`Stabilize input not found: ${input}`);
   if (!output) throw new Error('Stabilize requires an output path.');
+  const encoderMode = parseEncoderMode(encoder);
   besideTheClip(input, output, compareOutput);
   fs.mkdirSync(path.dirname(output), { recursive: true });
 
@@ -144,13 +146,13 @@ export async function stabilizeClip({
         '-vf', `vidstabdetect=shakiness=5:accuracy=15:result=${trfPath.replace(/:/g, '\\:')}`,
         '-f', 'null', '-',
       ]);
-      await ffmpeg([
+      await encodeH264((enc) => [
         ...QUIET, '-i', input,
-        '-vf', `vidstabtransform=input=${trfPath.replace(/:/g, '\\:')}:smoothing=${smoothN}:zoom=${zoomPct}:interpol=bicubic,unsharp=5:5:0.4:3:3:0.2`,
-        '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+        '-vf', `vidstabtransform=input=${trfPath.replace(/:/g, '\\:')}:smoothing=${smoothN}:zoom=${zoomPct}:interpol=bicubic,unsharp=5:5:0.4:3:3:0.2,format=yuv420p`,
+        ...h264Args(enc, { preset: 'fast', crf: 18 }),
         ...(hasAudio ? ['-c:a', 'copy'] : ['-an']),
         '-movflags', '+faststart', output,
-      ]);
+      ], { mode: encoderMode });
     } finally {
       fs.rmSync(trfPath, { force: true });
     }
@@ -161,12 +163,12 @@ export async function stabilizeClip({
     const sh = Math.round((h * scaleFactor) / 2) * 2;
     const rad = Math.min(64, Math.max(16, Math.round((smoothN * 2) / 16) * 16));
     const vf = `deshake=edge=mirror:rx=${rad}:ry=${rad},scale=${sw}:${sh}:flags=lanczos,crop=${w}:${h}:(iw-${w})/2:(ih-${h})/2,format=yuv420p`;
-    await ffmpeg([
+    await encodeH264((enc) => [
       ...QUIET, '-i', input, '-vf', vf,
-      '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+      ...h264Args(enc, { preset: 'fast', crf: 18 }),
       ...(hasAudio ? ['-c:a', 'copy'] : ['-an']),
       '-movflags', '+faststart', output,
-    ]);
+    ], { mode: encoderMode });
   }
 
   let compare = null;
@@ -174,12 +176,12 @@ export async function stabilizeClip({
     fs.mkdirSync(path.dirname(compareOutput), { recursive: true });
     const halfW = Math.min(640, Math.round(w / 2 / 2) * 2);
     const halfH = Math.round((halfW * h) / w / 2) * 2;
-    await ffmpeg([
+    await encodeH264((enc) => [
       ...QUIET, '-i', input, '-i', output,
       '-filter_complex', `[0:v]scale=${halfW}:${halfH}[l];[1:v]scale=${halfW}:${halfH}[r];[l][r]hstack=inputs=2,format=yuv420p[v]`,
       '-map', '[v]', ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k'] : ['-an']),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-movflags', '+faststart', compareOutput,
-    ]);
+      ...h264Args(enc, { preset: 'veryfast', crf: 22 }), '-movflags', '+faststart', compareOutput,
+    ], { mode: encoderMode });
     compare = { path: compareOutput, size_bytes: fs.statSync(compareOutput).size };
   }
 
@@ -305,6 +307,7 @@ export async function smartVerticalCrop({
   endS = null,
   width = 720,
   height = 1280,
+  encoder = 'auto',
   maxBytes = PHONE_MAX_BYTES,
   focusTrack = null,
   store = null,
@@ -313,6 +316,7 @@ export async function smartVerticalCrop({
 } = {}) {
   if (!input || !fs.existsSync(input)) throw new Error(`Vertical crop input not found: ${input}`);
   if (!output) throw new Error('Vertical crop requires an output path.');
+  const encoderMode = parseEncoderMode(encoder);
   besideTheClip(input, output);
   fs.mkdirSync(path.dirname(output), { recursive: true });
 
@@ -343,16 +347,15 @@ export async function smartVerticalCrop({
   let attempt = 0;
   while (attempt < 3) {
     const plan = computePhoneBitrate(durS, { targetMb, audioKbps: 96 });
-    const vf = `crop=${cropW}:${cropH}:'${xExpr}':${cropY},scale=${width}:${height}:flags=lanczos,setsar=1,format=yuv420p`;
-    await ffmpeg([
+    const vf = `crop=${cropW}:${cropH}:'${xExpr}':${cropY},scale=${width}:${height}:flags=lanczos,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`;
+    await encodeH264((enc) => [
       ...QUIET, '-ss', sIn.toFixed(6), '-t', durS.toFixed(6), '-i', input,
       '-vf', vf,
-      '-c:v', 'libx264', '-preset', 'fast', '-profile:v', 'high',
-      '-b:v', `${plan.videoKbps}k`, '-maxrate', `${Math.round(plan.videoKbps * 1.25)}k`, '-bufsize', `${plan.videoKbps * 2}k`,
+      ...h264Args(enc, { preset: 'fast', profile: 'high', bitrate: `${plan.videoKbps}k`, maxrate: `${Math.round(plan.videoKbps * 1.25)}k`, bufsize: `${plan.videoKbps * 2}k` }),
       ...(hasAudio ? ['-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-ar', '48000'] : ['-an']),
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
       '-movflags', '+faststart', output,
-    ]);
+    ], { mode: encoderMode });
     sizeBytes = fs.statSync(output).size;
     if (sizeBytes < maxBytes) break;
     targetMb *= 0.8;

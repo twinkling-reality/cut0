@@ -151,7 +151,7 @@ function begin(film, part, name, { why, asked, from }) {
 
 const shotsOf = (rows) => picsOf(rows).map((r) => ({ media: path.basename(r.file ?? r.media ?? ''), in: r.src_in, out: r.src_out, rec: [r.rec_in, r.rec_out], ...(r.row ? { num: r.row } : {}), ...(r.note ? { why: r.note } : {}), ...(r.scale && r.scale !== 100 ? { scale: r.scale } : {}), ...(r.speed && r.speed !== 100 ? { speed: r.speed } : {}) }));
 
-async function finish(film, part, name, { force, why, asked }) {
+async function finish(film, part, name, { force, why, asked, encoder = 'auto' }) {
   const stem = tryStem(part, name);
   const work = path.join(film.workDir, `${stem}.tsv`);
   const was = JSON.parse(fs.readFileSync(path.join(film.workDir, `${stem}.start.json`), 'utf8'));
@@ -173,7 +173,7 @@ async function finish(film, part, name, { force, why, asked }) {
   const { kept, dropped } = piecesFor(was.pieces ?? [], before, text, path.basename(list));
   const movie = path.join(film.previewsDir, TRIES, `${partSlug(part)}-${partSlug(name)}.mp4`);
   const keep = madeIn(path.join(film.previewsDir, MADE_DIR), { force });
-  const res = await renderPartFromTsv(work, movie, { rootDir: film.root, fps: film.rate, ...sizeWithin(film.fmt, 1280, 720), frame: frameOf(film.fmt), crf: 21, preset: 'veryfast', pieces: kept.map((p) => ({ ...p, table: path.basename(work) })), dirs: [film.partsDir], keep, force });
+  const res = await renderPartFromTsv(work, movie, { rootDir: film.root, fps: film.rate, ...sizeWithin(film.fmt, 1280, 720), frame: frameOf(film.fmt), crf: 21, preset: 'veryfast', encoder, pieces: kept.map((p) => ({ ...p, table: path.basename(work) })), dirs: [film.partsDir], keep, force });
   keep.sweep();
   const seam = seams(film, part, before);
   const now = seams(film, part, text);
@@ -207,7 +207,7 @@ function done(film, part, name, { res = null, differs = null, from = null, dropp
   };
 }
 
-export async function tryPart(rootDir, { part: partGiven = null, name: nameGiven = null, why = null, asked = null, from = null, list = null, force = false, store = null, project = null } = {}) {
+export async function tryPart(rootDir, { part: partGiven = null, name: nameGiven = null, why = null, asked = null, from = null, list = null, encoder = 'auto', force = false, store = null, project = null } = {}) {
   why = unbracket(why);
   const film = Object.assign(kitFilm(rootDir, { store, project }), { dir: rootDir });
   const part = partNamed(film, partGiven);
@@ -225,7 +225,7 @@ export async function tryPart(rootDir, { part: partGiven = null, name: nameGiven
   // The same command a second time makes it, also where it says once more which version it starts from.
   const its = begun && from ? JSON.parse(fs.readFileSync(path.join(film.workDir, `${stem}.start.json`), 'utf8')).from : null;
   const start = its ? versionNamed(film, part, from) : null;
-  if (begun && (!from || (start.kind === its.kind && start.name === its.name))) return finish(film, part, name, { force, why, asked });
+  if (begun && (!from || (start.kind === its.kind && start.name === its.name))) return finish(film, part, name, { force, why, asked, encoder });
   if (begun) refuse(`"${name}" was begun already: ${film.rel(work)}. It starts from ${its.name}. Leave --from out to go on with it, or give another name.`);
   if (versionsOf(film, part).some((x) => x.kind !== 'version' && x.names.some((n) => n.toLowerCase() === name.toLowerCase()))) refuse(`"${name}" is the name of another version of ${part}. Give this one a name of its own.`);
   if (list === null) return begin(film, part, name, { why, asked, from });
@@ -235,5 +235,5 @@ export async function tryPart(rootDir, { part: partGiven = null, name: nameGiven
   const text = fs.readFileSync(mine, 'utf8');
   begin(film, part, name, { why, asked, from });
   fs.writeFileSync(work, bare(text));
-  return finish(film, part, name, { force, why, asked });
+  return finish(film, part, name, { force, why, asked, encoder });
 }

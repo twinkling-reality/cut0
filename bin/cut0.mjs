@@ -129,17 +129,17 @@ const USAGE = `usage: cut0 <command> [options]
              | look <dir> [--write <file>] [--pages <n>] [--shares <n> | --from <happening> --to <happening>] [--happening <name>[,<name>]] [--project <id>]   (picture pages of what nobody looked at yet, and what was seen written down)
              | song <dir> --length <s> [--song <file>] [--within <s>] [--big-at <s>] [--big <s>] [--ends own|fade|any] [--start own|any|<s>] [--keep <from-to>]... [--without <from-to>]... [--use <n>]... [--project <id>]
              | stories <dir> [<story>|chosen] [--project <id>]   (the ways to tell the film, and what to know before you offer one)
-             | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--project <id>]
+             | lay <dir> [<story file>] [--story [<story>]] [--say "<line>"]... [--make] [--name <ver>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
              | voices <dir> [--since <cut>] [--project <id>]
-             | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--no-clock] [--project <id>] [--force]
-             | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--project <id>] [--force]
-             | try <dir> --part <part> --name <name> --why <text> [--asked <their words>] [--from <cut or version>] [--list <file>] [--project <id>] [--force]
-             | next <dir> [--use "<part>=<version>"]... [--from <cut>] [--name <ver>] [--told <text>] [--no-clock] [--project <id>]
-             | export <dir> [--to <file>] [--name <ver>] [--res 720p|1080p|4k] [--color hlg|sdr] [--codec h264|prores] [--preview <file>] [--no-verify] [--project <id>] [--force]
+             | preview <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--sent] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
+             | send <dir> [--name <ver>] [--declared <parts>] [--told <text>] [--happens "<part>=<text>"]... [--why "<part>=<text>"]... [--replies <file>] [--set-ups <file>] [--instead] [--no-clock] [--encoder auto|hw|sw] [--project <id>] [--force]
+             | try <dir> --part <part> --name <name> --why <text> [--asked <their words>] [--from <cut or version>] [--list <file>] [--encoder auto|hw|sw] [--project <id>] [--force]
+             | next <dir> [--use "<part>=<version>"]... [--from <cut>] [--name <ver>] [--told <text>] [--no-clock] [--encoder auto|hw|sw] [--project <id>]
+             | export <dir> [--to <file>] [--name <ver>] [--res 720p|1080p|4k] [--color hlg|sdr] [--codec h264|prores] [--encoder auto|hw|sw] [--preview <file>] [--no-verify] [--project <id>] [--force]
              | inspect <dir> [--prev <ver>] [--cur <ver>] [--declared <parts>] [--project <id>]
              | helpers <voice-clean|stabilize|vertical|contact-sheet|crop-sheet|credits-table>
                [--in <file>] [--out <file>] [--much <0..100>] [--strength <name>] [--loudnorm] [--smoothing <n>] [--zoom <n>] [--compare <file>]
-               [--start <s>] [--end <s>] [--width <px>] [--height <px>] [--cols <n>] [--rows <n>] [--sheet <file>] [--asset <id>] [--project <id>]
+               [--start <s>] [--end <s>] [--width <px>] [--height <px>] [--cols <n>] [--rows <n>] [--sheet <file>] [--asset <id>] [--encoder auto|hw|sw] [--project <id>]
                                             (project-agnostic film kit: scaffold TSVs, render < 30 MB phone
                                              previews, enforce declared changes, export full MP4/MOV without
                                              Final Cut, and run local real-footage helpers)
