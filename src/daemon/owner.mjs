@@ -1,5 +1,6 @@
 // Daemon /api/owner/* routes and live board SSE stream (/api/owner/stream, /api/board/events).
 import { Refusal, checkProjectId, isStr, unknownFields } from '../refusal.mjs';
+import { ALL_FILMS } from '../records.mjs';
 import { sendJson } from '../media.mjs';
 import { heldSince, holdsNow } from '../held-copies.mjs';
 import { readJson } from './http-utils.mjs';
@@ -107,8 +108,14 @@ export function createOwnerRoutes({
         }
         if (ev.kind === 'setting') {
           syncKeepAwake();
-          if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true && ev.project) ingest.backfillFaces(ev.project);
-          if (ev.payload?.name === 'look.here' && ev.payload?.value === true && ev.project) ingest.lookHere(ev.project);
+          if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true) {
+            const projects = (!ev.project || ev.project === ALL_FILMS) ? store.listProjects().map((p) => p.id) : [ev.project];
+            for (const proj of projects) if (store.settingOf(proj, 'vision.faces') === true) ingest.backfillFaces(proj);
+          }
+          if (ev.payload?.name === 'look.here' && ev.payload?.value === true) {
+            const projects = (!ev.project || ev.project === ALL_FILMS) ? store.listProjects().map((p) => p.id) : [ev.project];
+            for (const proj of projects) if (store.settingOf(proj, 'look.here') === true) ingest.lookHere(proj);
+          }
           continue;
         }
         // A release by path frees each file recorded at that path; the files of a clip are named one by one.

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpDir, startTestDaemon, makeMedia, tool, ownerPost, request, bearer, board } from './helpers.mjs';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { madeSettings, serveSettings, PROJECT } from './settings-made.mjs';
@@ -65,11 +66,29 @@ test('All Films defaults, per-film override precedence, new-film inheritance, an
 
     // Log rebuild preserves All Films + per-film overrides identically.
     await ownerPost(d, 'setting', { project: 'alpha', name: 'share.speech', value: false });
+    assert.deepEqual(d.store.rebuildViews().changed, []);
     d.store.rebuild();
     assert.equal(d.store.settingOf('alpha', 'share.speech'), false);
     assert.equal(d.store.settingOf('beta', 'share.speech'), true);
     assert.equal(d.store.settingOf('gamma', 'share.speech'), true);
     assert.equal(d.store.verifyChain().ok, true);
+
+    // Every setting event (including scope: 'all' and inherit: true) replays cleanly against
+    // legacy cut0's NOT NULL settings table without throwing constraint errors.
+    const settingRows = d.store.db.prepare("SELECT id, project, payload FROM events WHERE kind = 'setting' ORDER BY id").all();
+    assert.ok(settingRows.length >= 4);
+    assert.equal(settingRows[0].project, '*');
+    const inheritRow = settingRows.find((r) => JSON.parse(r.payload).inherit === true);
+    assert.ok(inheritRow, 'expected an inherit setting event');
+    assert.equal(JSON.parse(inheritRow.payload).value, null);
+    const legacyDb = new DatabaseSync(':memory:');
+    legacyDb.exec('CREATE TABLE settings (project TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, event INTEGER NOT NULL, PRIMARY KEY (project, name))');
+    const legacyRun = legacyDb.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)');
+    for (const ev of settingRows) {
+      const p = JSON.parse(ev.payload);
+      legacyRun.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
+    }
+    legacyDb.close();
   } finally {
     await d.stop();
   }

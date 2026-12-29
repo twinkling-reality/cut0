@@ -9,7 +9,7 @@ import {
 } from '../store-chain.mjs';
 import { checkInParts, clearMade, fillTables } from '../store-parts.mjs';
 import { filesNow, removeLeft, sameFiles, writeLeft } from '../as-left.mjs';
-import { SETTINGS } from '../records.mjs';
+import { ALL_FILMS, SETTINGS } from '../records.mjs';
 import { forgetAll } from '../newest.mjs';
 import { hide } from '../clips-out.mjs';
 import { diskFull, timesEmptied } from '../sqlite-safe.mjs';
@@ -36,7 +36,7 @@ export function createAuthState(db) {
       for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) { t.revoked = true; t.revokedAt ??= ev.time; }
     } else if (ev.kind === 'setting') {
       if (!Object.hasOwn(SETTINGS, p.name)) return;
-      if (ev.project === null) {
+      if (ev.project === null || ev.project === ALL_FILMS) {
         if (p.inherit === true || p.value === null) auth.globalSettings.delete(p.name);
         else auth.globalSettings.set(p.name, p.value);
         settingsCache.clear();

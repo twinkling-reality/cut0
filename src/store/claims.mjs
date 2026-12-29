@@ -6,7 +6,7 @@ import {
 } from '../refusal.mjs';
 import { validateAnswer, validateComment } from '../posts.mjs';
 import {
-  validateClaim, validateVerdict, validateOwnerWords, validateSettingOp, parseSubject,
+  ALL_FILMS, validateClaim, validateVerdict, validateOwnerWords, validateSettingOp, parseSubject,
   mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, checkSceneRole, checkSceneLine, checkPremise,
 } from '../records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from '../owner/owner.mjs';
@@ -121,7 +121,7 @@ export function createClaimsStore({
         needProject(input?.project);
       }
       const s = validateSettingOp(input || {});
-      return { kind: 'setting', project: all ? null : input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
+      return { kind: 'setting', project: all ? ALL_FILMS : input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
     },
     answer(input, request) {
       const post = getPost(input?.post);

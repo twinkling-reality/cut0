@@ -766,7 +766,7 @@ export function validateSettingOp(input) {
   if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
   if (input?.inherit === true) {
     if (input.value !== undefined) throw new Refusal({ field: 'value', fix: 'omit value when inherit is true.' });
-    return { name: input.name, inherit: true, ...(scope === 'all' ? { scope: 'all' } : {}) };
+    return { name: input.name, value: null, inherit: true, ...(scope === 'all' ? { scope: 'all' } : {}) };
   }
   const s = validateSetting(input);
   return { ...s, ...(scope === 'all' ? { scope: 'all' } : {}) };
