@@ -124,6 +124,7 @@ export function createKeeper({
   let off = null; // why none runs: { line, more }
   let wants = null; // the copy to go back to, by its name
   let found = null; // the one to join that had the port already
+  let joined = null; // the cut0 this app last joined: { data, keys, port }
 
   const begin = serve ?? ((p, log) => spawn(node, ['--import', new URL('./with-app.mjs', import.meta.url).href, path.join(REPO, 'bin', 'cut0.mjs'), 'serve', '--port', String(p.port), '--data', p.data, ...p.args],
     { cwd: p.data, stdio: ['pipe', log, log], env: { ...env, [SERVICE_ENV]: '1' } }));
@@ -229,6 +230,7 @@ export function createKeeper({
       if (ended) break;
       if (p.do === 'join') {
         const dataOfJoined = p.data ?? readRecord(p.keys)?.data ?? null;
+        joined = { data: dataOfJoined, keys: p.keys, port: p.port };
         const sayUp = (status) => tell({ state: 'up', ours: false, port: p.port, keys: p.keys, ...(status ? { status } : {}) });
         sayUp(dataOfJoined ? (await folderHolder(dataOfJoined).catch(() => null))?.status : null);
         while (!ended && alive(p.pid)) {
@@ -246,28 +248,48 @@ export function createKeeper({
         await rest(restMs);
         continue;
       }
-      if (p.do === 'gone') {
-        tell({ state: 'off', line: `Your films are on ${p.disk}, which is not connected. Connect it and cut0 starts.` });
+      // After a joined cut0 stops, Start cut0 must restart that exact cut0, never a different or empty one.
+      let target = p;
+      if (joined) {
+        const hasDir = joined.data && fs.statSync(joined.data, { throwIfNoEntry: false })?.isDirectory() === true;
+        if (!hasDir) {
+          const disk = joined.data && /^\/Volumes\/[^/]+/.exec(joined.data)?.[0];
+          if (disk && !fs.existsSync(disk)) {
+            tell({ state: 'off', line: `Your films are on ${path.basename(disk)}, which is not connected. Connect it and cut0 starts.` });
+          } else {
+            tell({ state: 'off', line: 'Your cut0 was stopped outside this app.', more: ['Start it again the way you started it before, and this app joins it.'] });
+          }
+          may = null;
+          await rest(restMs);
+          continue;
+        }
+        const usualKeys = keyDirOf(realOf(joined.data), { root });
+        const customKeys = joined.keys && realOf(joined.keys) !== realOf(usualKeys);
+        target = { do: 'start', data: joined.data, port: joined.port, args: customKeys ? ['--keys', joined.keys] : [], fresh: false };
+      }
+      if (target.do === 'gone') {
+        tell({ state: 'off', line: `Your films are on ${target.disk}, which is not connected. Connect it and cut0 starts.` });
         may ??= 'own';
         await rest(restMs);
         continue;
       }
-      const asks = (p.do === 'ask' || p.do === 'old') && may !== 'yes';
-      if (asks) off ??= p.do === 'ask' ? asking(p.clone) : { line: 'cut0 was used on this Mac before, but this app cannot see where its films are. Start it once the way you did and they show up here. Or start fresh.' };
+      const asks = (target.do === 'ask' || target.do === 'old') && may !== 'yes';
+      if (asks) off ??= target.do === 'ask' ? asking(target.clone) : { line: 'cut0 was used on this Mac before, but this app cannot see where its films are. Start it once the way you did and they show up here. Or start fresh.' };
       if (may === null || asks) {
         const { copy, ...now } = off ?? { line: 'cut0 is not running.' };
-        tell({ state: 'off', act: p.do === 'old' ? 'Start fresh' : 'Start cut0', ...now });
+        tell({ state: 'off', act: target.do === 'old' ? 'Start fresh' : 'Start cut0', ...now });
         await rest(restMs);
         continue;
       }
+      joined = null;
       off = null;
       // One that was cut off in its middle is finished first.
-      const copy = wants ?? unfinished(p.data);
+      const copy = wants ?? unfinished(target.data);
       wants = null;
-      if (copy && !(await goBack(p, copy))) { may = null; continue; }
-      try { tidy(p.data); } catch { /* cut0 says itself what is wrong with its folder */ }
+      if (copy && !(await goBack(target, copy))) { may = null; continue; }
+      try { tidy(target.data); } catch { /* cut0 says itself what is wrong with its folder */ }
       if (ended) break;
-      if (!(await ours(p))) may = null;
+      if (!(await ours(target))) may = null;
     }
   }
 

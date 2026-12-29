@@ -460,3 +460,57 @@ test('keeper does not offer last-good-copy restore when log.key is missing on a 
     await k.stop();
   }
 });
+
+test('after a joined cut0 with custom keys stops, Start cut0 restarts that exact cut0 instead of an empty one', async () => {
+  const p = person('joined-restart');
+  const port = await freePort();
+  const customData = path.join(p.home, 'custom-films');
+  const customKeys = path.join(p.home, 'custom-keys');
+  const first = p.byHand(port, ['--data', customData, '--keys', customKeys]);
+  await waitFor(() => isUp(port), { timeoutMs: 60000 });
+  const a = p.app(port);
+  const s = await a.is('up');
+  assert.deepEqual([s.ours, s.port, fs.realpathSync(s.keys)], [false, port, fs.realpathSync(customKeys)]);
+  first.kill('SIGTERM');
+  await first.ended;
+  const off = await a.is('off');
+  assert.equal(off.line, 'Your cut0 was stopped outside this app.');
+  assert.equal(off.act, 'Start cut0');
+  a.say('start');
+  const backUp = await a.is('up');
+  assert.deepEqual([backUp.ours, backUp.port, fs.realpathSync(backUp.keys)], [true, port, fs.realpathSync(customKeys)]);
+  assert.equal(fs.existsSync(p.data), false, 'never creates an empty app-data cut0 in place of the joined one');
+  assert.ok(p.note(customData), 'restarted cut0 holds the joined data folder');
+  await a.quit();
+});
+
+test('after a joined cut0 with unknown data folder stops, keeper never offers Start cut0 to spawn an empty one', async () => {
+  const { spawn } = await import('node:child_process');
+  const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const keys = tmpDir('keeper-unknown-keys');
+  let phase = 'join';
+  let serveCalls = 0;
+  const said = [];
+  const k = createKeeper({
+    say: (x) => said.push(x),
+    look: async () => (phase === 'join'
+      ? { do: 'join', pid: sleeper.pid, port: 4952, keys, data: null }
+      : { do: 'start', data: tmpDir('should-not-start'), port: 4952, args: [], fresh: true }),
+    serve: () => { serveCalls += 1; throw new Error('must not start an empty cut0'); },
+    restMs: 20, everyMs: 10,
+  });
+  try {
+    await waitFor(() => said.some((x) => x.state === 'up'), { timeoutMs: 5000, everyMs: 15 });
+    phase = 'stopped';
+    sleeper.kill('SIGTERM');
+    await waitFor(() => said.some((x) => x.state === 'off'), { timeoutMs: 5000, everyMs: 15 });
+    const off = said.at(-1);
+    assert.equal(off.act, undefined, 'no Start cut0 button when joined data folder is unknown');
+    k.hear('start');
+    await sleep(80);
+    assert.equal(serveCalls, 0);
+  } finally {
+    try { sleeper.kill('SIGKILL'); } catch { /* gone */ }
+    await k.stop();
+  }
+});
