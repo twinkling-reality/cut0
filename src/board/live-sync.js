@@ -1,0 +1,441 @@
+// Film reads, live SSE stream sync, navigation history, reconnect, and boot flow (app.js).
+import { Refused } from './api.js';
+import { sheet } from './live.js';
+import { lacksClips } from './model.js';
+import { PAGES } from './page-words.js';
+import { markSince } from './sign-in.js';
+import { keepStarted, startAgain } from './how-started.js';
+import { still } from './canvas.js';
+import {
+  footageChanged, footageReread, storyChanged, settingsChanged, storyShots, closeCut, rereadCut,
+} from './lazy-views.js';
+import { placeChanged, openPlace } from './one-place.js';
+import { readOnce, onceGone } from './claude-once.js';
+import { factsOf } from './first-facts.js';
+import { readMovie } from './movie.js';
+import { filmHolds } from './film-holds.js';
+import { closeBefore, readBefore } from './before-cut.js';
+import { idsIn, keepLinked, takeLinked } from './linked.js';
+import { canChoose, signIn as macAppSignIn, tryAllowed } from './mac-app.js';
+
+const QUIET_MS = 250;
+const MOST_BEHIND_MS = 1000;
+const BLINK_MS = 250;
+const FILMS_MS = 2000;
+const CLIPS_MS = 3000;
+const SLOW_MS = 3000;
+const SEEN = 'cut0.seen';
+const LOOKED = 'cut0.film';
+
+const seenAll = () => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? {}; } catch { return {}; } };
+const lookedAt = () => { try { return localStorage.getItem(LOOKED); } catch { return null; } };
+const lookAt = (id) => { try { if (id) localStorage.setItem(LOOKED, id); } catch { /* the newest worked on opens then */ } };
+const named = () => new URLSearchParams(location.search);
+const partIn = (hash) => { try { return decodeURIComponent(/^#\/part\/(.+)$/.exec(hash ?? '')?.[1] ?? '') || null; } catch { return null; } };
+const broke = (n) => (n?.choices ?? []).some((c) => (c.options ?? []).some((o) => o.keeps?.broken?.length || o.keeps?.locked?.some((l) => l.changes))) || (n?.children ?? []).some(broke);
+const clean = () => history.replaceState(null, '', location.pathname + location.search);
+
+export function createLiveSync({
+  st, root, api, on, VIEWS, MOVED, linked, films, signIn,
+  nothingYet, gone, page, reasonOf, rowOut, keepPost, readPost, setRead, say, draw,
+  goTo, goView, drawPhoneDock, typedBack, bumpOpened, firstFlow, playback, watched,
+}) {
+  let noRules = false;
+  let soon = null;
+  let lastRead = 0;
+  let openAt = partIn(location.hash);
+  let going = 0;
+  let stopLive = null;
+  let readAt = '';
+  let opening = 0;
+  let clipsSoon = 0;
+  let jobsEnded = null;
+  let signing = null;
+  let none = 0;
+
+  // Whether a rule an agent suggests waits for him (/api/board/rules/waiting). A daemon without that
+  // read says so once and is not asked again.
+  async function readRule(project) {
+    if (noRules || !project) return null;
+    try { return await api.read(`/api/board/rules/waiting?project=${encodeURIComponent(project)}`); }
+    catch (e) { if (e instanceof Refused && e.status === 404) noRules = true; return noRules || project !== st.project ? null : st.rule; }
+  }
+
+  // One he answered in Techniques waits no more when he is back on the film.
+  async function readRuleAgain() {
+    const project = st.project;
+    const rule = await readRule(project);
+    if (project !== st.project) return;
+    st.rule = rule;
+    rowOut();
+    draw();
+  }
+
+  // All that is read of a film, whether it is the open one or the one he goes to.
+  async function readsOf(project) {
+    const q = `project=${encodeURIComponent(project)}`;
+    const maybe = (p) => api.read(p).catch(() => null);
+    const [cut, story, explain, asks, runs, sayings, learned, rule] = await Promise.all([
+      maybe(`/api/board/film-cut?${q}`),
+      api.read(`/api/board/story?${q}&without=checks`),
+      maybe(`/api/board/explain?${q}&without=clips,alternatives`),
+      maybe(`/api/board/asks?${q}`),
+      maybe(`/api/board/runs?${q}&limit=100`),
+      maybe(`/api/board/said?${q}`),
+      maybe(`/api/board/learned?${q}`),
+      readRule(project),
+    ]);
+    const planned = (Array.isArray(runs?.runs) ? runs.runs : st.project === project ? st.runs : []).filter((r) => r.needs === 'plan' && typeof r.run === 'string');
+    const [keeps, plans] = await Promise.all([broke(story?.film) ? maybe(`/api/board/keeps?${q}`) : null, Promise.all(planned.map((r) => maybe(`/api/board/runs/${encodeURIComponent(r.run)}`)))]);
+    return { cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans };
+  }
+
+  async function take({ cut, story, explain, asks, runs, sayings, learned, rule, keeps, planned, plans }) {
+    if (Array.isArray(asks?.asks)) st.asks = asks.asks;
+    if (Array.isArray(runs?.runs)) st.runs = runs.runs;
+    if (Array.isArray(sayings?.said)) st.sayings = sayings.said;
+    if (Array.isArray(learned?.entries)) st.learned = learned;
+    if (cut) { st.cut = cut; rereadCut(cut); }
+    st.rule = rule;
+    st.keeps = keeps;
+    st.plans = new Map(planned.map((r, i) => [r.run, plans[i]?.plan ? { lines: Array.isArray(plans[i].plan.lines) ? plans[i].plan.lines.filter((t) => typeof t === 'string') : [], estimate: typeof plans[i].plan.estimate === 'string' ? plans[i].plan.estimate : null, paid: plans[i].plan.paid ?? null } : null]));
+    st.explain = explain;
+    st.unread = null;
+    setRead(story);
+    if (firstFlow.early() || st.writes) { await firstFlow.readFirst(); readBefore(); } else firstFlow.clearLooking();
+    if (firstFlow.early() || st.cut?.cut) st.held = null;
+    else { const { project } = st; filmHolds({ api, project }).then((held) => { if (st.gone || st.project !== project || !!held === !!st.held) return; st.held = held; draw(); }).catch(() => {}); }
+  }
+
+  async function reread() {
+    if (!st.project) return;
+    lastRead = Date.now();
+    try {
+      const [reads, state] = await Promise.all([
+        readsOf(st.project),
+        api.read(`/api/board/state?${new URLSearchParams({ project: st.project, without: '.assets,.claims,.posts,.queue' })}`).catch(() => null),
+        readMovie(api, st, draw),
+      ]);
+      if (Array.isArray(state?.projects)) st.projects = state.projects;
+      if (state?.all_settings) st.allSettings = state.all_settings;
+      await take(reads);
+      draw();
+      footageReread();
+      storyShots(reads.story);
+      playback.askPreviews();
+    } catch (e) {
+      if (gone(e)) return;
+      st.unread = { line: reasonOf(e) };
+      say(`The story could not be read. ${e.line ?? ''}`.trim());
+    }
+  }
+
+  function rereadSoon() {
+    clearTimeout(soon);
+    soon = setTimeout(reread, Math.max(0, Math.min(QUIET_MS, MOST_BEHIND_MS - (Date.now() - lastRead))));
+  }
+
+  // Where nothing is cut yet, and something is told of what happened, a film opens on its story.
+  const storyFirst = () => { if (st.cut?.story && !st.cut.cut && firstFlow.early() && !st.chap.open && !Object.values(VIEWS).some((v) => v.isOpen())) goView('story'); };
+
+  function keepPlace() {
+    if (openAt || (location.hash && !partIn(location.hash))) return;
+    const id = st.chap.open ? st.row.parts[st.chap.chosen]?.id : null;
+    const hash = id ? `#/part/${encodeURIComponent(id)}` : '';
+    if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash);
+  }
+
+  function openNamed() {
+    const i = openAt ? (st.row.parts ?? []).findIndex((p) => p.id === openAt) : -1;
+    openAt = null;
+    if (i >= 0) { goTo({ chosen: i, open: true }); draw(); }
+  }
+
+  function seenNow() { if (st.project) try { localStorage.setItem(SEEN, JSON.stringify({ ...seenAll(), [st.project]: Date.now() })); } catch { /* nothing is New then */ } }
+
+  function addressOf(id) {
+    const q = named();
+    for (const k of ['project', 'new', 'view', 'version', 'at', 'shown']) q.delete(k);
+    if (id) q.set('project', id); else q.set('new', '1');
+    return `${location.pathname}?${q}`;
+  }
+
+  function place(id, how) {
+    if (how === 'push') {
+      if (st.project && named().get('project') !== st.project) history.replaceState(null, '', addressOf(st.project) + location.hash);
+      history.pushState({ from: st.project ?? st.from }, '', addressOf(id));
+    } else if (how === 'replace') history.replaceState(history.state, '', addressOf(id));
+  }
+
+  // The film he is on is left: what is open over it closes, what plays ends, and nothing it asked for comes back.
+  function leaveFilm() {
+    for (const v of Object.values(VIEWS)) if (v.isOpen()) v.close();
+    closeCut();
+    closeBefore();
+    playback.reset();
+    seenNow();
+    bumpOpened();
+    for (const t of [soon, clipsSoon, opening]) clearTimeout(t);
+    clipsSoon = 0;
+    firstFlow.reset();
+    Object.assign(watched, { run: null, next: 0, line: null, busy: false });
+    linked.take(null);
+    onceGone();
+    Object.assign(st, nothingYet());
+  }
+
+  async function picturesFirst() {
+    await playback.askStills({ shown: false });
+    const { media, row } = st;
+    for (const r of row.items) still(st, r);
+    await Promise.allSettled(row.items.map((r) => media.get(`still:${r.key}`)?.decode()));
+  }
+
+  function onFilm(id, state) {
+    const list = Array.isArray(state.projects) ? state.projects : [];
+    const own = list.find((p) => p.id === id);
+    st.project = id;
+    st.projects = list;
+    st.allSettings = state.all_settings ?? {};
+    st.seen = id ? seenAll()[id] ?? null : null;
+    st.title = String(own?.title ?? '').trim() || id;
+    st.listens = st.listensAll.filter((l) => l?.project === id);
+    for (const p of [...(Array.isArray(state.posts) ? state.posts : []), ...(Array.isArray(state.queue) ? state.queue : [])]) keepPost(p);
+    lookAt(id);
+    drawPhoneDock();
+  }
+
+  async function goFilm(id, { place: how = 'push', part = null } = {}) {
+    const mine = ++going;
+    const pressed = performance.now();
+    if (id === st.project) { if (st.chap.about) on.about(); return; }
+    let state;
+    let reads;
+    try {
+      [state, reads] = await Promise.all([api.read(`/api/board/state?${new URLSearchParams({ project: id, without: '.assets,.claims' })}`), readsOf(id)]);
+    } catch (e) {
+      if (mine === going && !gone(e)) say(`That film could not be read. ${reasonOf(e) ?? ''}`.trim());
+      return;
+    }
+    if (mine !== going) return;
+    place(id, how);
+    leaveFilm();
+    openAt = part;
+    onFilm(id, state);
+    readOnce();
+    await take(reads);
+    await Promise.race([picturesFirst(), new Promise((go) => { setTimeout(go, pressed + BLINK_MS - performance.now()); })]);
+    if (st.project !== id) return;
+    openNamed();
+    draw();
+    storyFirst();
+    playback.askPreviews();
+    readMovie(api, st, draw);
+  }
+
+  function newFilm({ place: how = 'push', from = st.project } = {}) {
+    going += 1;
+    place(null, how);
+    leaveFilm();
+    Object.assign(st, { from, read: {}, first: factsOf() });
+    drawPhoneDock();
+    draw();
+  }
+
+  function leaveNew() { if (history.state?.from === st.from) history.back(); else goFilm(st.from, { place: 'replace' }); }
+
+  async function openFilm(made = null) {
+    if (made && st.project && made !== st.project) return goFilm(made);
+    const state = await api.read('/api/board/state');
+    readAt = typeof state.stream === 'string' ? state.stream : '';
+    const there = await linked.read();
+    const link = new URLSearchParams(location.search);
+    const shown = link.get('shown');
+    const asked = made ?? there?.project ?? link.get('project') ?? (shown ? (await api.read(`/api/board/shown?${new URLSearchParams({ shown })}`).catch(() => null))?.project : null) ?? lookedAt();
+    const list = Array.isArray(state.projects) ? state.projects : [];
+    const holds = (p) => Object.values(p?.assets ?? {}).some((n) => n > 0);
+    const newest = (a, b) => String(b.last_worked ?? b.time ?? '').localeCompare(String(a.last_worked ?? a.time ?? ''));
+    const id = list.find((p) => p.id === asked)?.id ?? [...list.filter(holds)].sort(newest)[0]?.id ?? list[0]?.id ?? null;
+    if (id && link.has('new') && !made && !there?.project) return newFilm({ place: null, from: id });
+    onFilm(id, state);
+    if (id && link.has('project') && link.get('project') !== id) history.replaceState(history.state, '', addressOf(id) + location.hash);
+    root.dataset.projects = String(list.length);
+    root.dataset.open = String(list.findIndex((p) => p.id === st.project) + 1);
+    if (st.project) { readOnce(); return reread(); }
+    st.read = {};
+    st.first = factsOf();
+    await readOnce();
+    draw();
+  }
+
+  function clipsCome(ended) {
+    const more = jobsEnded !== null && ended !== jobsEnded;
+    jobsEnded = ended;
+    if (more && !clipsSoon && lacksClips(st.read?.film)) clipsSoon = setTimeout(() => { clipsSoon = 0; reread(); }, CLIPS_MS);
+  }
+
+  function showFilm(id) {
+    const at = document.activeElement;
+    if (typeof id !== 'string' || id === st.project || st.ask.on || (/^(?:INPUT|TEXTAREA)$/.test(at?.tagName) && at.value)) return;
+    goFilm(id);
+  }
+
+  function live() {
+    stopLive?.();
+    stopLive = api.stream((msg) => {
+      if (msg.event === 'gone') {
+        st.gone = true;
+        status().then(draw);
+        return;
+      }
+      const d = msg.data;
+      if (msg.event === 'show' && (st.project || st.from)) return showFilm(d?.project);
+      if (msg.event === 'waiting' && Array.isArray(d?.listens)) st.listensAll = d.listens;
+      if (['event', 'call', 'jobs', 'resync'].includes(msg.event)) films.changed(st.chap.about);
+      if (!st.project) {
+        if (st.from) { st.agents?.message(msg); return; }
+        if (msg.event !== 'event') return;
+        clearTimeout(opening);
+        opening = setTimeout(() => { if (st.project) return; if (st.ask.on || st.chosen?.busy) firstFlow.setMadeElsewhere(true); else { st.chosen = null; openFilm().catch(() => {}); } }, QUIET_MS);
+        return;
+      }
+      st.agents?.message(msg);
+      if (msg.event === 'event' && d?.kind === 'connector') readOnce();
+      if (msg.event === 'jobs' && d) clipsCome(d.finished);
+      if (msg.event === 'sent' && d?.films) { const was = st.sentMarks; st.sentMarks = d.films; if (was && was[st.project] !== d.films[st.project]) rereadSoon(); }
+      if (msg.event === 'waiting' && Array.isArray(d?.listens)) { st.listens = st.listensAll.filter((l) => l?.project === st.project); rowOut(); draw(); }
+      if (msg.event === 'event' && ['post', 'post-media', 'answer', 'comment'].includes(d?.kind)) readPost(d.ref, d.data?.supersedes);
+      if (msg.event === 'call' && d?.project === st.project && /(^|__)deliver$/.test(d.tool ?? '')) readMovie(api, st, draw);
+      if (msg.event === 'call' && d?.project === st.project && /(^|__)look_at_happenings$/.test(d.tool ?? '')) { footageChanged(); storyChanged(); placeChanged(); }
+      if (msg.event === 'event' && d?.project === st.project && (d.kind === 'happening' || d.kind === 'range_fact')) placeChanged();
+      const heard = msg.event === 'call' && firstFlow.firstMinute() && (!st.first.chats.length || st.first.chats.some((c) => !c.heard));
+      if (st.live.apply(msg).reread || heard) { rereadSoon(); footageChanged(); settingsChanged(); storyChanged(); }
+    }, { after: readAt });
+  }
+
+  function waitForHim() {
+    signing ??= setInterval(async () => {
+      if (document.hidden) return;
+      const s = await status();
+      if (!st.gone) return;
+      if (s?.signed_in) return goOn();
+      draw();
+    }, 2000);
+  }
+
+  async function goOn() {
+    if (!st.gone) return;
+    clearInterval(signing);
+    signing = null;
+    st.gone = false;
+    signIn.again();
+    takeLinked();
+    await bootBoard().catch(notOpened);
+  }
+
+  async function status() {
+    try {
+      const s = await api.status();
+      st.away = null;
+      none = 0;
+      signIn.knows(s);
+      return s;
+    } catch (e) {
+      if (e instanceof Refused && e.error !== 'starting') st.away = { page: 'notOpened', line: reasonOf(e), run: () => location.reload() };
+      else if (e instanceof Refused) st.away = { page: 'starting', line: e.answer.count ? PAGES.starting.reading(e.answer.count) : null };
+      else if (e?.name === 'TimeoutError') st.away = { page: 'busy' };
+      else st.away = { page: 'stopped', ...startAgain(performance.now() - (none ||= performance.now())) };
+      return null;
+    }
+  }
+
+  async function notOpened(e) {
+    if (gone(e)) return;
+    if (!(e instanceof Refused) && !(await status())) { st.gone = true; return draw(); }
+    page('notOpened', { line: reasonOf(e), run: () => location.reload() });
+  }
+
+  async function bootBoard() {
+    await openFilm();
+    placeChanged();
+    openNamed();
+    if (linked.ids) clean();
+    if (linked.ids) {
+      const to = await linked.read();
+      if (st.project || [...(to?.things ?? []), ...(to?.gone ?? [])].some((x) => (x.id ?? x)[0] === 's')) linked.open();
+    }
+    const link = new URLSearchParams(location.search);
+    if (link.get('shown')) goView('shown', link.get('shown'));
+    else if (link.get('view') === 'agents') openPlace('chats');
+    else if (Object.hasOwn(MOVED, link.get('view') ?? '')) goView(...MOVED[link.get('view')]);
+    else if (Object.hasOwn(VIEWS, link.get('view') ?? '')) goView(link.get('view'), link.get('version') ?? link.get('at'));
+    else if (!linked.ids && !typedBack() && link.get('view') !== 'film') storyFirst();
+    live();
+    api.status().then(keepStarted, () => {});
+    setTimeout(() => films.load(), FILMS_MS);
+    for (const name of ['cut', 'before-cut', 'page', 'library', 'breakdown', 'techniques', 'settings', 'review', 'one-place', 'shots', 'sent', 'watch', 'face-check', 'story-page']) sheet(name);
+    drawPhoneDock();
+  }
+
+  async function start() {
+    const code = new URLSearchParams(location.hash.slice(1)).get('code');
+    linked.take(idsIn(location.hash));
+    if (!linked.ids) clean();
+    let signed = false;
+    if (code) signed = await api.open(code).then(() => true, () => false);
+    if (!signed && canChoose()) signed = await macAppSignIn();
+    if (signed) markSince();
+    if (!signed) {
+      const s = await status();
+      if (!s?.signed_in) {
+        if (code && s) signIn.usedLink();
+        if (linked.ids) keepLinked(linked.ids);
+        st.gone = true;
+        return draw();
+      }
+    }
+    if (code && !linked.ids) linked.take(takeLinked());
+    await bootBoard();
+  }
+
+  addEventListener('visibilitychange', () => {
+    if (!st.project) return;
+    if (document.visibilityState === 'hidden') return seenNow();
+    lookAt(st.project);
+    st.seen = seenAll()[st.project] ?? null;
+    if (st.read && !Object.values(VIEWS).some((v) => v.isOpen())) draw();
+  });
+
+  addEventListener('popstate', () => {
+    if (st.gone || !st.read) return;
+    const q = named();
+    if (q.has('new')) { if (!st.from) newFilm({ place: null }); return; }
+    const id = q.get('project');
+    if (id && (id !== st.project || going)) goFilm(id, { place: null, part: partIn(location.hash) });
+  });
+
+  addEventListener('focus', () => {
+    if (!canChoose() || st.gone) return;
+    if (st.chosen?.shut && !st.chosen.busy) firstFlow.tryChosenFolder(st.chosen.folder, st.chosen.name);
+    else if (st.project) tryAllowed(api, st.project).then((did) => { if (did) { rereadSoon(); settingsChanged(); } }, () => {});
+  });
+
+  addEventListener('hashchange', async () => {
+    const ids = idsIn(location.hash);
+    if (ids && st.gone) { linked.take(ids); return keepLinked(ids); }
+    if (!ids || !st.read) return;
+    linked.take(ids);
+    const there = await linked.read();
+    if (there?.project && there.project !== st.project) return location.reload();
+    clean();
+    await linked.open();
+  });
+
+  setTimeout(() => { if (root.querySelector(':scope > [data-opening]')) page('busy'); }, SLOW_MS);
+
+  return {
+    readRule, readRuleAgain, readsOf, take, reread, rereadSoon, keepPlace, openNamed, seenNow,
+    addressOf, place, leaveFilm, goFilm, picturesFirst, onFilm, newFilm, leaveNew, openFilm,
+    clipsCome, showFilm, live, waitForHim, goOn, status, notOpened, bootBoard, start,
+  };
+}
