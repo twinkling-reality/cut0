@@ -25,7 +25,7 @@ export function observationOut(row, { full = true } = {}) {
   return out;
 }
 
-export function createAssetsStore({ db, q, tx, append, appendEvents, needProject, settingsOf, carriesOut, newestRun, getHead, store }) {
+export function createAssetsStore({ db, q, tx, append, appendEvents, needProject, settingsOf, ownSettingsOf, carriesOut, newestRun, getHead, store }) {
   // What a film holds by kind, kept until the next event: the one count of its clips, each clip once.
   // Final Cut's own entry for a clip whose file is here is that clip and no second one, and so are the
   // other files of a clip (copies.mjs). `no_file`: the entries among them whose file cut0 does not have,
@@ -79,6 +79,7 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
         get assets() { return { ...holdsOf(id).assets }; },
         get no_file() { const { no_file } = holdsOf(id); return no_file && { ...no_file }; },
         settings: settingsOf(id),
+        own_settings: ownSettingsOf(id),
       };
     },
     // undone: also the films the owner took back as cut0 had made them by itself (setup/offers.mjs).

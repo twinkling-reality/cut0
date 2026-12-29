@@ -742,6 +742,8 @@ export function validateOwnerWords(input) {
   return out;
 }
 
+export const ALL_FILMS = '*';
+
 export function validateSetting(input) {
   const kind = SETTINGS[input?.name];
   if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
@@ -751,6 +753,23 @@ export function validateSetting(input) {
     if (!Number.isInteger(input.value) || input.value < kind.min || input.value > kind.max) throw new Refusal({ field: 'value', fix: `${input.name} is a whole number from ${kind.min} to ${kind.max}.` });
   } else if (typeof input.value !== kind) throw new Refusal({ field: 'value', fix: `${input.name} is ${kind === 'boolean' ? 'true or false' : kind}.` });
   return { name: input.name, value: input.value };
+}
+
+// Validates a setting owner op, including All Films defaults (scope: 'all') and resetting a film's
+// own choice back to All Films (inherit: true).
+export function validateSettingOp(input) {
+  const scope = input?.scope;
+  if (scope !== undefined && scope !== 'film' && scope !== 'all') {
+    throw new Refusal({ field: 'scope', fix: 'scope is "film" or "all".' });
+  }
+  const kind = SETTINGS[input?.name];
+  if (!kind) throw new Refusal({ field: 'name', fix: `name is one of ${Object.keys(SETTINGS).join(', ')}.` });
+  if (input?.inherit === true) {
+    if (input.value !== undefined) throw new Refusal({ field: 'value', fix: 'omit value when inherit is true.' });
+    return { name: input.name, inherit: true, ...(scope === 'all' ? { scope: 'all' } : {}) };
+  }
+  const s = validateSetting(input);
+  return { ...s, ...(scope === 'all' ? { scope: 'all' } : {}) };
 }
 
 // A hold on a file: true (never shown or served) or ranges in seconds that are blacked out and silenced.

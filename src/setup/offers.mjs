@@ -453,8 +453,8 @@ export function createOffers({
       }] : []),
       ...footage.map((f, i) => footageItem(f, i, took[i], o.state !== 'yes')),
       ...(speech ? [{
-        key: 'speech', name: 'Read what people say', value: 'Off', ...(o.state !== 'yes' ? { off: true } : {}),
-        sentence: 'Your agent reads what people say in the footage, so that it can find a line and cut to it. The words leave this Mac.',
+        key: 'speech', name: 'Spoken Words', value: 'Off', ...(o.state !== 'yes' ? { off: true } : {}),
+        sentence: 'Agents can search what is said in your footage. The words leave this Mac.',
         facts: [['Off again', 'Settings, Permissions']],
       }] : []),
     ];

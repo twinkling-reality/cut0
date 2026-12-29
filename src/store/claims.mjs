@@ -6,7 +6,7 @@ import {
 } from '../refusal.mjs';
 import { validateAnswer, validateComment } from '../posts.mjs';
 import {
-  validateClaim, validateVerdict, validateOwnerWords, validateSetting, parseSubject,
+  validateClaim, validateVerdict, validateOwnerWords, validateSettingOp, parseSubject,
   mergeHolds, capHold, HOLD_RANGES, checkHold, checkRanges, checkSceneRole, checkSceneLine, checkPremise,
 } from '../records.mjs';
 import { ownerChallenge, eventHash as signedHash, challengeStore, CHALLENGE_TTL_MS } from '../owner/owner.mjs';
@@ -112,9 +112,16 @@ export function createClaimsStore({
     },
     words: (input, request) => wordsDraft(OWNER, input, request),
     setting(input, request) {
-      needProject(input?.project);
-      const s = validateSetting(input || {});
-      return { kind: 'setting', project: input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
+      const all = input?.scope === 'all';
+      if (all) {
+        if (input?.project !== undefined && input?.project !== null) {
+          throw new Refusal({ field: 'project', fix: 'omit project when scope is "all".' });
+        }
+      } else {
+        needProject(input?.project);
+      }
+      const s = validateSettingOp(input || {});
+      return { kind: 'setting', project: all ? null : input.project, ref: null, about: null, class: 'D', payload: { ...s, request: requestMeta(request) } };
     },
     answer(input, request) {
       const post = getPost(input?.post);

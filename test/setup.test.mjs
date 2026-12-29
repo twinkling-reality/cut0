@@ -121,7 +121,7 @@ test('one yes: the film, the folder, the footage and the chat, with no key shown
   assert.equal(went.code, 0, went.err);
   assert.match(went.out, /cut0 is on in this folder: the film is harbour-film, and this chat is chat-1 there\. The folder is \/.+\.$/m);
   assert.doesNotMatch(went.out, /Bearer/);
-  assert.match(went.out, /What people say in the footage is not given to you\. If the film needs it, ask them once, in one sentence: "May I read what people say in your footage\? The words leave this Mac\. In cut0: Settings, Permissions, Read what people say\."/);
+  assert.match(went.out, /What people say in the footage is not given to you\. If the film needs it, ask them once, in one sentence: "May I read what people say in your footage\? The words leave this Mac\. In cut0: Settings, Permissions, Spoken Words\."/);
   assert.ok(went.out.includes(`give them the address where it is turned on: ${d.origin}/?project=harbour-film&view=settings&at=permissions`), went.out);
   // Its tools are there at once, as the chat it is, also from a folder inside.
   const b = await call(['brief', '{"project":"harbour-film"}'], { cwd: path.join(film, 'Clips') });
@@ -390,7 +390,7 @@ test('the panel: read it, leave one out, one press, and the film is there; disco
     assert.deepEqual(await ev('return [".place-act.first", ".place-act:not(.first)"].map((x) => getComputedStyle(document.querySelector(x)).backgroundColor)'), ['rgb(17, 18, 18)', 'rgb(237, 237, 237)']);
     assert.match(await text('.place-from'), /^New film from Night market, (?:now|\d+ min ago)$/);
     const clipsIn = fs.readdirSync(path.join(fourth, 'Sea')).filter((n) => /\.(mov|mp4)$/i.test(n)).length;
-    assert.deepEqual((await ev(choices)).map(([name, how, on]) => [name, how.replace(/, in about .*/, ''), on]), [[`${clipsIn} new clips`, 'Read on this Mac only', 'true'], ['Read what people say', 'The words leave this Mac', 'false']], 'the words are off until he turns them on');
+    assert.deepEqual((await ev(choices)).map(([name, how, on]) => [name, how.replace(/, in about .*/, ''), on]), [[`${clipsIn} new clips`, 'Read on this Mac only', 'true'], ['Spoken Words', 'Agents can search what is said in your footage. The words leave this Mac.', 'false']], 'the words are off until he turns them on');
     // Another folder's address opened in the same tab takes its place, and the first one comes back by its own.
     await ev(`location.hash = ${JSON.stringify(new URL(another).hash)}`);
     await asked('Winter light');
@@ -431,9 +431,8 @@ test('the panel: read it, leave one out, one press, and the film is there; disco
     // with nothing pasted.
     await press('[data-row^="chat:"]');
     await until('return document.querySelector(".page .st-detail")?.dataset.row?.startsWith("chat:") && /cannot stop this chat/.test(document.querySelector(".st-detail").textContent)');
-    await key('Enter');
-    await until('return [...document.querySelectorAll(".st-choice")].some((e) => /Disconnect/.test(e.textContent))');
-    await ev('[...document.querySelectorAll(".st-choice")].find((e) => /Disconnect/.test(e.textContent)).click()');
+    await until('return [...document.querySelectorAll(".st-detail button")].some((e) => e.textContent.trim() === "Disconnect")');
+    await ev('[...document.querySelectorAll(".st-detail button")].find((e) => e.textContent.trim() === "Disconnect").click()');
     await until('return document.querySelector(".st-row.chosen .st-value")?.textContent === "Not connected"');
     await shot('disconnected in settings');
     // Its Reconnect there opens his chats, whatever else waits.

@@ -42,9 +42,9 @@ function whoOf(x) {
 export const canChange = (post) => !!(post?.asks && post.mine && !post.replaced);
 export const CHANGE = 'Change your answer';
 
-export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
+export function wordsOf(x, { project = null, film = null, plans = null, projects = null } = {}) {
   const of = x.of;
-  const out = { who: whoOf(x), pictures: [], question: '', said: null, lines: [], notes: [], answers: [], other: {}, words: null, write: null, more: null };
+  const out = { who: whoOf(x), pictures: [], question: '', said: null, lines: [], notes: [], answers: [], other: {}, words: null, write: null, more: null, permission: null };
   // A version among the answers, named as it is in its part.
   const named = (v) => shortName(v, film?.byId?.get(x.scene)?.name);
   const answer = (label, send, note = null, on = false) => out.answers.push({ label, note, send, done: label, on });
@@ -81,9 +81,24 @@ export function wordsOf(x, { project = null, film = null, plans = null } = {}) {
   } else if (x.kind === 'post') {
     out.question = of.question ?? of.title ?? '';
     out.more = [of.body, ...of.lines, of.unseen ? `Not seen: ${of.unseen}` : null].filter(Boolean).join('\n') || null;
+    const mine = of.mine ?? null;
+    if (of.permission === 'share.speech' && x.act !== 'read') {
+      out.permission = 'share.speech';
+      out.question = of.question ?? 'Allow Spoken Words?';
+      const list = Array.isArray(projects) ? projects : [];
+      const closed = list.filter((p) => p?.own_settings?.['share.speech'] === false).length;
+      const open = list.length ? list.length - closed : 0;
+      const countLine = !list.length ? 'All Films applies to every film without its own choice, including new films.'
+        : closed === 0 ? `All Films opens ${plural(open, 'film')}.`
+          : `All Films opens ${open} of ${plural(list.length, 'film')} (${closed === 1 ? '1 film keeps its own choice' : `${closed} films keep their own choice`}).`;
+      out.notes = ['Agents can search what is said in your footage. The words leave this Mac.', countLine];
+      answer('This Film', [{ op: 'setting', project, name: 'share.speech', value: true }, { op: 'answer', post: of.id, option: 'this_film', text: 'This Film' }]);
+      answer('All Films', [{ op: 'setting', scope: 'all', name: 'share.speech', value: true }, { op: 'answer', post: of.id, option: 'all_films', text: 'All Films' }]);
+      answer('Not Now', { op: 'answer', post: of.id, option: 'not_now', text: 'Not Now' });
+      return out;
+    }
     out.words = of.asks ? 'answer' : 'comment';
     out.write = (text) => ({ op: out.words, post: of.id, text });
-    const mine = of.mine ?? null;
     if (x.act === 'read') {
       out.said = mine ? mine.label ?? quoted(mine.text) : of.said ? quoted(of.said) : null;
       if (canChange(of)) { out.other = { change: { done: CHANGE } }; out.words = null; }

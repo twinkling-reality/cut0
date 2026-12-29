@@ -22,7 +22,7 @@ test('a film with nothing decided yet is a few lines', async () => {
   assert.match(text, /^cut0 keeps the record of this film, harbour, titled "Harbour morning"\. This chat is chat-1 there\.$/m);
   // With nothing decided there is little to say: what has no use yet is not said to be missing.
   assert.match(text, /This chat is chat-1 there\.\nWhat people say and private records are left out: the owner has not shared them for this film\./);
-  assert.match(text, /The owner can share what people say in cut0: Settings, Permissions, "Read what people say"\./);
+  assert.match(text, /The owner can share what people say in cut0: Settings, Permissions, "Spoken Words"\./);
   // The next chat knows a wish only where this one passes it on, and nothing else tells it so in time.
   assert.match(text, / Pass each wish of theirs on with relay first: the next chat knows only that\. /);
   assert.ok(wordsIn(text) <= 117, `${wordsIn(text)} words`);

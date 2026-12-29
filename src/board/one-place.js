@@ -52,7 +52,7 @@ const OFFER = /^s\d{1,12}$/;
 
 let P = null;
 let D = null;
-const F = { work: null, chats: null, offers: [], of: null, at: 0, away: false };
+const F = { work: null, chats: null, state: null, offers: [], of: null, at: 0, away: false };
 export const placeOpen = () => !!P;
 
 // `deps`: api, project(), waiting() what waits for him (next.js), words(x) how one reads (asking.js),
@@ -92,14 +92,20 @@ async function read() {
   const q = new URLSearchParams({ project: project ?? '' });
   const ids = D.waiting().map(recordOf).filter(Boolean).slice(0, 200);
   const get = (path) => D.api.read(path).catch(() => null);
-  const [work, chats, setup] = await Promise.all([project && get(`/api/board/agent-work?${q}${ids.length ? `&asks=${ids.join(',')}` : ''}`), project && get(`/api/board/chats?${q}`), get('/api/board/setup')]);
+  const [work, chats, setup, state] = await Promise.all([
+    project && get(`/api/board/agent-work?${q}${ids.length ? `&asks=${ids.join(',')}` : ''}`),
+    project && get(`/api/board/chats?${q}`),
+    get('/api/board/setup'),
+    project && get(`/api/board/state?${q}&without=.assets,.claims,.posts,.queue`),
+  ]);
   D.reading = false;
   if (project === D.project()) {
-    if (F.of !== project) { Object.assign(F, { of: project, work: null, chats: null }); if (P) Object.assign(P, { sent: null, refused: null }); }
+    if (F.of !== project) { Object.assign(F, { of: project, work: null, chats: null, state: null }); if (P) Object.assign(P, { sent: null, refused: null, speechSaved: null }); }
     if (work) F.work = work;
     if (chats) F.chats = chats;
+    if (state) F.state = state;
     if (Array.isArray(setup?.offers)) F.offers = setup.offers;
-    if (work || chats || setup) F.at = Date.now();
+    if (work || chats || setup || state) F.at = Date.now();
   }
   redraw();
   D.came?.();
@@ -158,7 +164,7 @@ export async function openPlace(on = null, text = '') {
   if (!D) return;
   const mode = ['ask', 'chats'].includes(on) ? on : null;
   if (P) { if (on) { Object.assign(P, { open: mode ? null : on, mode }); draw(); askedFor(on); } return; }
-  P = { open: mode ? null : on, mode, passed: new Set(), row: null, left: new Map(), off: new Map(), unfolded: new Set(), to: null, chooses: false, said: new Map(), busy: null, sent: null, refused: null, whole: false, back: document.activeElement, timer: 0 };
+  P = { open: mode ? null : on, mode, passed: new Set(), row: null, left: new Map(), off: new Map(), unfolded: new Set(), to: null, chooses: false, said: new Map(), busy: null, sent: null, refused: null, speechSaved: null, whole: false, back: document.activeElement, timer: 0 };
   const me = P;
   me.k = stillsKeeper(D.api, () => { if (P === me) draw(); });
   await (sheets ??= sheet('one-place'));
@@ -270,10 +276,63 @@ function workingCard(rows) {
   const at = rows.filter(works);
   return at.length ? card('working', ...at.map(chatRow)) : null;
 }
+const SPEECH_UNSEARCHED_RE = /what people say.*not searched|spoken words.*not searched|not shared what (?:people say|is said)/i;
+function speechState() {
+  const project = D?.project?.();
+  const list = Array.isArray(F.state?.projects) ? F.state.projects : null;
+  const proj = project && list ? list.find((p) => p.id === project) : null;
+  if (!proj) return null;
+  const own = proj.own_settings;
+  const hasOwn = !!own && Object.hasOwn(own, 'share.speech');
+  return {
+    project,
+    on: proj.settings?.['share.speech'] === true,
+    hasOwn,
+    ownValue: hasOwn ? own['share.speech'] : undefined,
+  };
+}
+async function flipSpeech(next, { isUndo = false, undoOp = null } = {}) {
+  const me = P;
+  const sp = speechState();
+  if (!me || !sp || me.busy) return;
+  const prevUndo = sp.hasOwn
+    ? { op: 'setting', project: sp.project, name: 'share.speech', value: sp.ownValue }
+    : { op: 'setting', project: sp.project, name: 'share.speech', inherit: true };
+  const op = undoOp ?? { op: 'setting', project: sp.project, name: 'share.speech', value: next };
+  me.busy = 'speech';
+  me.said.delete('speech');
+  draw();
+  try {
+    await D.api.act([op]);
+    if (P !== me) return;
+    me.speechSaved = isUndo ? { line: 'Undone', undoOp: null } : { line: 'Saved', undoOp: prevUndo };
+    D.changed?.();
+  } catch (e) {
+    if (P !== me) return;
+    me.said.set('speech', e?.line ?? FIELD.notSent);
+  }
+  me.busy = null;
+  await read();
+}
+function speechSwitchRow(at) {
+  const sp = speechState();
+  if (!sp) return null;
+  const busy = P.busy === 'speech' || F.away;
+  const err = P.said.get('speech');
+  const saved = P.speechSaved;
+  return h('div', { class: 'place-speech', 'data-speech-place': at },
+    h('button', { class: 'place-turn', type: 'button', role: 'switch', 'aria-checked': String(sp.on), 'data-speech-switch': at, disabled: busy, onclick: () => flipSpeech(!sp.on) },
+      h('span', { class: 'place-choice' }, h('span', { text: CONNECTION.speech }), h('span', { class: 'place-how', text: CONNECTION.speechHow })),
+      h('span', { class: `switch-sign${sp.on ? ' on' : ''}` })),
+    saved ? h('div', { class: 'place-speech-saved', role: 'status', 'aria-live': 'polite' },
+      h('span', { class: 'place-quiet', text: saved.line }),
+      saved.undoOp ? h('button', { type: 'button', class: 'place-undo', 'data-undo': `speech-${at}`, disabled: busy, text: 'Undo', onclick: () => flipSpeech(!sp.on, { isUndo: true, undoOp: saved.undoOp }) }) : null) : null,
+    err ? h('p', { class: 'place-fault', text: err }) : null);
+}
 function chatsCard(rows) {
   if (!rows.length) return (ofHere() && F.chats) || !D.project() ? nobody() : null;
   const shown = P.unfolded.has('chats') || rows.length <= CHATS + 1 ? rows : rows.slice(0, CHATS);
-  return card('chats', head(HEADINGS.chats), ...shown.map(chatRow), shown.length < rows.length ? rest('chats', CHAT.chats(rows.length - shown.length)) : null, onceCard(false));
+  return card('chats', head(HEADINGS.chats), ...shown.map(chatRow), shown.length < rows.length ? rest('chats', CHAT.chats(rows.length - shown.length)) : null, speechSwitchRow('chats'), onceCard(false));
 }
 // No chat at all: what he says to his to bring it here. While a connection waits, that is the way.
 function nobody() {
@@ -482,6 +541,13 @@ function question(t, at) {
     if (line) me.said.set(x.key, line); else tell(me, x, a.label);
     draw();
   };
+  if (w.permission === 'share.speech') {
+    return h('div', { class: 'place-open', 'data-waits': x.key, 'data-permission': 'share.speech' },
+      h('div', { class: 'place-about' }, h('div', {}, h('p', { class: 'place-question', text: w.question }), h('p', { class: 'place-who' }, h('span', { text: w.who }), at ? h('span', { class: 'place-at', text: at }) : null))),
+      ...(w.notes ?? []).map((n) => h('p', { class: 'place-quiet place-takes', text: n })),
+      said ? h('p', { class: 'place-fault', text: said }) : null,
+      h('div', { class: 'place-acts ends' }, ...answers.map((a, i) => h('button', { class: `place-act${i === 0 ? ' first' : ''}`, type: 'button', 'data-act': a.label, disabled: P.busy === x.key || F.away, onclick: () => press(a) }, a.label))));
+  }
   return h('div', { class: 'place-open', 'data-waits': x.key },
     h('div', { class: 'place-about' }, picture(x, `waits:${x.key}`), h('div', {}, h('p', { class: 'place-question', text: w.question }), h('p', { class: 'place-who' }, h('span', { text: w.who }), at ? h('span', { class: 'place-at', text: at }) : null))),
     w.said ? h('p', { class: 'place-his', text: w.said }) : null,
@@ -540,9 +606,11 @@ function drawField(rows) {
   const offered = !P.chooses && !(P.refused && P.field.value) && offer();
   const gets = P.chooses ? h('div', { class: 'place-gets' }, ...all.map((r) => h('button', { class: `place-get${r.key === to.key ? ' on' : ''}`, type: 'button', 'aria-pressed': String(r.key === to.key), 'data-to': r.key, onclick: () => { Object.assign(P, { to: r.key, chooses: false }); draw(); P.field.focus(); } },
     h('span', { class: 'place-what', text: r.own ? ownName() : r.name }), r.model ? h('span', { class: 'place-when', text: r.model }) : null))) : null;
+  const unsearchedSpeech = !!(last?.answer && !P.chooses && SPEECH_UNSEARCHED_RE.test(last.answer));
   fill(P.asked, [gets, about?.alone && !P.chooses ? h('p', { class: 'place-of', text: about.name }) : null, about?.at && !P.chooses ? h('p', { class: 'place-who', text: about.at }) : null, P.refused ? h('p', { class: 'place-fault', text: P.refused }) : null,
     last && !P.chooses ? h('p', { class: 'place-mine', text: last.text.replace(/\s*cut0:\/\/\S+$/, '') }) : null,
     last && !P.chooses ? h('p', { class: last.answer ? 'place-reply' : 'place-quiet', text: last.answer ?? (last.heard ? QUESTION.sent(last.to) : last.ended ? FIELD.ended : FIELD.waits(last.to)) }) : null,
+    unsearchedSpeech ? speechSwitchRow('answer') : null,
     last?.answer && !P.chooses ? h('p', { class: 'place-who', text: [last.by && upper(whom(last.by)), last.when ? agoOf(last.when) : null].filter(Boolean).join(', ') }) : null,
     offered ? h('div', { class: 'place-acts' }, act('first', offered, () => sendAsk(offered), { disabled: F.away })) : null]);
 }

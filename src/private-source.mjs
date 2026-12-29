@@ -55,7 +55,11 @@ function ask(db) {
       event: db.prepare('SELECT ref, class FROM events WHERE id = ?'),
       kept: db.prepare('SELECT class FROM kept_private WHERE event = ?'),
       beside: db.prepare("SELECT class FROM precedents WHERE project = ? AND event < ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1"),
-      shared: db.prepare("SELECT project FROM settings WHERE name = 'share.private' AND value = 'true'"),
+      shared: db.prepare(`SELECT p.id AS project FROM projects p
+        WHERE COALESCE(
+          (SELECT s.value FROM settings s WHERE s.project = p.id AND s.name = 'share.private'),
+          (SELECT s.value FROM settings s WHERE s.project = '*' AND s.name = 'share.private')
+        ) = 'true'`),
       his: db.prepare(`SELECT id, class, payload FROM events WHERE actor_type = 'owner' AND project = ? AND id > ?
         AND kind IN ('precedent', 'owner_words', 'check', 'verdict', 'version_state', 'version_hold', 'override', 'lift', 'agent_ask', 'answer', 'comment', 'note_status', 'project_premise', 'story_plan') ORDER BY id`),
       passed: db.prepare("SELECT event AS id, class, data AS payload FROM precedents WHERE author = 'relayed' AND project = ? AND event > ? ORDER BY event"),

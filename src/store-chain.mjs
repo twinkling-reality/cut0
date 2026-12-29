@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openRegularNoFollow, readRegularNoFollow, writeFileAtomic } from './io-safe.mjs';
-import { SCHEMA_KEYED, mergeHolds, round6 } from './records.mjs';
+import { ALL_FILMS, SCHEMA_KEYED, mergeHolds, round6 } from './records.mjs';
 import { momentRows, cleanText } from './moment-search.mjs';
 import { applyGraph } from './graph.mjs';
 import { applyWithdrawal, keptAsRecords, takesBack } from './graph/withdraw.mjs';
@@ -485,6 +485,7 @@ export function prepApply(db) {
     projectTitle: db.prepare('UPDATE projects SET title = ? WHERE id = ?'),
     projectPremise: db.prepare('UPDATE projects SET premise = ?, premise_by = ?, premise_by_type = ?, premise_at = ?, premise_class = ?, premise_event = ? WHERE id = ?'),
     setting: db.prepare('INSERT OR REPLACE INTO settings (project, name, value, event) VALUES (?, ?, ?, ?)'),
+    settingDel: db.prepare('DELETE FROM settings WHERE project = ? AND name = ?'),
     folder: db.prepare('INSERT OR IGNORE INTO main.folders (project, path, event, actor, reference) VALUES (?, ?, ?, ?, ?)'),
     asset: db.prepare("INSERT OR IGNORE INTO assets (id, event, time, type, data, media) VALUES (?, ?, ?, ?, ?, '{}')"),
     assetPath: db.prepare(`INSERT INTO main.asset_paths (project, path, asset, reference, event) VALUES (?, ?, ?, ?, ?)
@@ -589,9 +590,12 @@ export function applyEvent(db, vq, ev, lastWorked = null) {
     case 'happening':
       applyHappening(db, ev, p);
       break;
-    case 'setting':
-      vq.setting.run(ev.project, p.name, JSON.stringify(p.value), ev.id);
+    case 'setting': {
+      const target = ev.project ?? ALL_FILMS;
+      if (p.inherit === true || p.value === null) vq.settingDel.run(target, p.name);
+      else vq.setting.run(target, p.name, JSON.stringify(p.value), ev.id);
       break;
+    }
     case 'folder':
       vq.folder.run(ev.project, p.path, ev.id, makerOf(ev, p), p.reference ? 1 : 0);
       folderIn(db, ev.project, p.path);

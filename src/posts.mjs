@@ -167,6 +167,23 @@ function checkDetail(kind, detail, media, body, problems) {
       break;
     }
     case 'decision': {
+      if (d.permission !== undefined) {
+        if (d.permission !== 'share.speech') {
+          problems.push({ field: 'detail.permission', fix: 'agents can only ask for "share.speech" (never "share.private" or other settings).' });
+        } else {
+          if (d.type === undefined) d.type = 'logistics';
+          else if (d.type !== 'logistics') problems.push({ field: 'detail.type', fix: 'a permission request uses detail.type "logistics".' });
+          if (d.question === undefined) d.question = 'Allow Spoken Words for this film?';
+          if (!Array.isArray(d.options) || d.options.length === 0) {
+            d.options = [
+              { id: 'this_film', label: 'This Film' },
+              { id: 'all_films', label: 'All Films' },
+              { id: 'not_now', label: 'Not Now' },
+            ];
+          }
+          d.answer = 'pick';
+        }
+      }
       if (!DECISION_TYPES.includes(d.type)) {
         problems.push({ field: 'detail.type', fix: `detail.type ${d.type === undefined ? 'is missing' : `"${d.type}" is not known`}: add "taste" for a matter of taste (two or more options side by side, answer pick) or "logistics" for approve, save or go (yes-no allowed).` });
       }

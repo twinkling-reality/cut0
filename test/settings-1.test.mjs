@@ -37,7 +37,7 @@ const byName = (a, b) => Number(!!b.on) - Number(!!a.on) || Number(!!a.skipped) 
 const folderName = (n) => n.replace(/^-Users-[^-]+-/, '').replace(/^-/, '');
 const LAYERS = [['speech', 'Speech', '850 of 910 files'], ['sound', 'Sound', '880 of 910 files'], ['vision', 'Pictures', '800 of 900 clips'], ['faces', 'Faces', '850 of 900 clips'], ['motion', 'Motion', '895 of 900 clips'],
   ['loudness', 'Loudness', '905 of 910 files'], ['music', 'Beats', '10 of 910 files'], ['segment', 'Moments', '895 of 910 files'], ['meta', 'Camera and date', '910 of 910 files'], ['prints', 'Frame lookup', '900 of 900 clips']];
-const PERMISSIONS = [['share.speech', 'Read what people say', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
+const PERMISSIONS = [['share.speech', 'Spoken Words', 'Off'], ['vision.faces', 'Find faces', 'On'], ['share.private', 'Read private words, names and notes', 'Off'], ['agent.film_parts', 'Change the film\'s parts and versions', 'Off'],
   ['share.frames', 'Send still pictures to agents', 'Off'], ['chat.pictures', 'Play footage in chats', 'Off'], ['vlm.cloud', 'Let Claude describe clips from stills', 'Off'], ['presence.say', 'Tell agents who and what is in a version', 'On']];
 const RUNS = [['run.provider', 'Providers a run may use', 'Any provider'], ['run.cost_max_usd', 'Most a run may cost', '$5'], ['run.versions_max', 'Most versions a run makes', '4'], ['run.start_after_s', 'A planned run starts', 'When you say go'],
   ['run.critic', 'Check versions before showing them', 'Off'], ['run.keep_awake', 'Keep the Mac awake during runs', 'Off'], ['run.model_routing', 'Models by phase', 'Same model'], ['reasons.before_pick', 'Show agents\' reasons before I pick', 'On']];
@@ -53,7 +53,7 @@ function foldersOf(m) {
   const gone = (f) => f.on && m.wf.problems.some((x) => x.folder === f.folder && x.kind === 'gone');
   const loose = (m.wf?.folders ?? []).filter((f) => !cc.some((x) => !x.skipped && x.name === (f.claude_code_folder ?? dashed(f.folder)))).sort((a, b) => Number(!gone(a)) - Number(!gone(b)) || Number(!a.on) - Number(!b.on) || a.folder.localeCompare(b.folder));
   return {
-    chats: [['chat-add', 'Connect a chat', '']],
+    chats: [['chats:share.speech', 'Spoken Words', 'Off'], ['chat-add', 'Connect a chat', '']],
     versions: [...loose.map((f) => [`wf:${f.folder}`, f.folder.split('/').pop(), gone(f) ? 'Gone' : f.on ? 'On' : 'Off']), ['wf-add', 'Add a folder', '']],
     'claude-code': cc.map((x) => [`cc:${x.name}`, folderName(x.name), x.skipped ? 'Never read' : x.on ? 'Followed' : 'Not followed']),
   };
@@ -185,7 +185,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.equal((await right(p)).field, TITLE, `${size}: the field holds the title`);
       assert.equal(await p.ev("return document.activeElement === document.querySelector('.st-field');"), true, `${size}: and has the keys`);
       assert.equal(await factsAt(), factsRest, `${size}: what is on the right stays where it is`);
-      assert.ok(await p.ev("return !!document.querySelector('.st-row.chosen > .st-field') && !document.querySelector('.st-detail .st-field');"), `${size}: the field stands in the row, in the value's place`);
+      assert.ok(await p.ev("return !!document.querySelector('.st-row.chosen > .st-edit-bar > .st-field') && !!document.querySelector('.st-row.chosen > .st-edit-bar > .st-save') && !document.querySelector('.st-detail .st-field');"), `${size}: the field and Save button stand in the row, in the value's place`);
       await p.ev("document.querySelector('.st-field').select();");
       await p.type('A made-up summer');
       await look(p, '04-film-title-typing');
@@ -278,17 +278,14 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.key('r');
       await pause(150);
       assert.equal(d.reanalysed.length, 1);
-      // Find faces, in Permissions: its two choices, the one it is on in ink; 2 turns it off with one op.
+      // Find faces, in Permissions: Space turns it off with one op, and its real switch button does the same with one press.
       await toPart(p, 'permissions');
       await toRow(p, 'vision.faces');
-      await p.key('enter');
-      assert.deepEqual((await right(p)).choices, ['1 On *', '2 Off']);
-      await p.key(2);
+      await p.key('space');
       await p.wait("return document.querySelector('.st-row[data-row=\"vision.faces\"] .st-value').textContent === 'Off'");
       assert.deepEqual(d.acts, [{ op: 'setting', project: 'film', name: 'vision.faces', value: false }]);
-      // Its switch does the same with one press, and back, and stands the way the setting is.
-      const sign = '.st-row[data-row="vision.faces"] > .switch-sign';
-      const turned = async (on) => { await p.ev(`document.querySelector('${sign}').click()`); await p.wait(`return document.querySelector('${sign}').classList.contains('on') === ${on}`); };
+      const sw = '.st-row[data-row="vision.faces"] > .st-switch';
+      const turned = async (on) => { await p.ev(`document.querySelector('${sw}').click()`); await p.wait(`return document.querySelector('${sw}').getAttribute('aria-checked') === '${on}'`); };
       await turned(true);
       await turned(false);
       assert.deepEqual(d.acts.splice(1).map((a) => [a.name, a.value]), [['vision.faces', true], ['vision.faces', false]], `${size}: each press sends the change once`);
@@ -301,35 +298,17 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual(p.errors, [], `${size}: no console error`);
       await p.close();
 
-      // ---- Permissions: five switches, each changed with Return and a number ----
+      // ---- Permissions: real switches on every row, one press saves at once ----
       fresh();
       p = await open(chrome, d.url, { width: w, height: h });
       await ready(p);
       await toPart(p, 'permissions');
       assert.deepEqual(await rowsOf(p), PERMISSIONS);
-      assert.deepEqual(await right(p), { row: 'share.speech', name: PERMISSIONS[0][1], value: 'Off', absent: false, said: null, refused: false, sentence: null, facts: [['Who', 'This film\'s agents, and those with no film']], choices: [], field: null });
-      assert.deepEqual(await commands(p), REST);
+      assert.deepEqual(await right(p), { row: 'share.speech', name: PERMISSIONS[0][1], value: 'Off', absent: false, said: null, refused: false, sentence: 'Agents can search what is said in your footage. The words leave this Mac.', facts: [['Who', 'This film\'s agents, and those with no film']], choices: [], field: null });
+      assert.deepEqual(await commands(p), [...FIXED, 'Space Switch']);
       await look(p, '11-permissions');
-      await p.key('enter');
-      assert.deepEqual((await right(p)).choices, ['1 On', '2 Off *'], `${size}: the choices, numbered, the one it is on marked`);
-      assert.ok(await p.ev("return !!document.querySelector('.st-row.chosen > .st-choices') && !document.querySelector('.st-detail .st-choices');"), `${size}: On and Off stand in the row`);
-      assert.equal((await right(p)).value, null, `${size}: they stand where the value stood`);
-      assert.deepEqual(await p.ev("const k = getComputedStyle(document.querySelector('.st-choice.on .frame-key')); const o = getComputedStyle(document.querySelector('.st-choice:not(.on) .frame-key')); return [k.backgroundColor, k.color, o.backgroundColor, o.color];"), ['rgb(17, 18, 18)', 'rgb(246, 246, 246)', 'rgb(237, 237, 237)', 'rgb(17, 18, 18)'], `${size}: the current one's cap in ink`);
-      assert.deepEqual(await commands(p), ['1 2 Pick', 'Esc Back']);
-      await look(p, '12-permissions-choices');
-      // While the choices are open the arrows and Return do nothing; Esc goes back; nothing is sent.
-      for (const k of ['down', 'right', 'up', 'left', 'enter', 3, 'r']) await p.key(k, { settle: 30 });
-      assert.deepEqual([await openPart(p), await chosen(p), (await right(p)).choices.length], ['permissions', 'share.speech', 2], `${size}: only the numbers and Esc do anything`);
-      await p.key('esc');
-      assert.deepEqual([(await right(p)).choices, (await right(p)).value, await p.ev("return !!document.querySelector('.settings-page');")], [[], 'Off', true], `${size}: Esc goes back, the view stays`);
-      // The number it is on already sends nothing.
-      await p.key('enter');
-      await p.key(2);
-      await pause(200);
-      assert.deepEqual(d.acts, [], `${size}: nothing sent by Esc or by the choice it is on`);
-      // 1 turns it on: one op, and it is no longer "never changed".
-      await p.key('enter');
-      await p.key(1);
+      // Space turns Spoken Words on in one press with Saved + Undo.
+      await p.key('space');
       await p.wait("return document.querySelector('.st-row[data-row=\"share.speech\"] .st-value').textContent === 'On'");
       assert.deepEqual(d.acts, [{ op: 'setting', project: 'film', name: 'share.speech', value: true }], `${size}: one op`);
       assert.deepEqual([(await right(p)).value, (await right(p)).facts], ['On', [['Who', 'This film\'s agents, and those with no film']]]);
@@ -380,8 +359,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await p.wait("return document.querySelector('.st-row[data-row=\"run.provider\"] .st-value').textContent === 'Anthropic only'");
       assert.deepEqual(d.acts[4], { op: 'setting', project: 'film', name: 'run.provider', value: 'anthropic' });
       await toRow(p, 'run.critic');
-      await p.key('enter');
-      await p.key(1);
+      await p.key('space');
       await p.wait("return document.querySelector('.st-row[data-row=\"run.critic\"] .st-value').textContent === 'On'");
       assert.deepEqual(d.acts[5], { op: 'setting', project: 'film', name: 'run.critic', value: true });
       assert.equal(d.acts.length, 6);
@@ -461,7 +439,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await toPart(p, 'claude-code');
       const first = (await toRow(p, con['claude-code'][0][0]), await right(p));
       assert.deepEqual([first.row, first.name, first.value, first.sentence, first.facts], [con['claude-code'][0][0], 'dev-ferry-film', 'Followed', null, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']]]);
-      assert.deepEqual(await commands(p), REST);
+      assert.deepEqual(await commands(p), FIXED);
       // A folder cut0 never reads: the read's own sentence, nothing to change.
       await toRow(p, 'cc:-Users-someone-dev-agent-runs');
       const never = await right(p);
@@ -469,13 +447,11 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       assert.deepEqual(await commands(p), FIXED);
       await p.key('enter');
       assert.deepEqual((await right(p)).choices, []);
-      // Stop following one folder: one connector op; it moves down to the folders not followed and stays
-      // chosen. (Its chats are the first of its three switches; the next test holds the others.)
+      // Stop following one folder with one click on its live switch: one connector op; it moves down and stays chosen.
       await toPart(p, 'claude-code');
       await toRow(p, con['claude-code'][0][0]);
-      await p.key('enter');
-      assert.deepEqual((await right(p)).choices, ['1 On *', '2 Off', '3 On *', '4 Off', '5 On *', '6 Off']);
-      await p.key(2);
+      assert.deepEqual(await switches(p), [['Read its chats', 'On', null], ['Keep what I type', 'On', "Keeps the words you type in this folder's chats, as your own words. Nothing is sent anywhere."], ['Follow its version files', 'On', 'Reads the version files agents save in this folder. cut0 never writes there.']]);
+      await p.ev("document.querySelector('[data-sub-turn=\"Read its chats\"]').click()");
       await p.wait("return document.querySelector('.st-row[data-row=\"cc:-Users-someone-dev-ferry-film\"] .st-value')?.textContent === 'Versions only'");
       assert.deepEqual(d.acts, [{ op: 'connector', folder: '-Users-someone-dev-ferry-film', on: false }]);
       assert.equal(await chosen(p), 'cc:-Users-someone-dev-ferry-film', `${size}: it stays chosen`);
@@ -484,8 +460,7 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
       await look(p, '26-connections-unfollowed');
       // Follow another: one connector op with the film.
       await toRow(p, 'cc:-Users-someone-dev-notes');
-      await p.key('enter');
-      await p.key(1);
+      await p.ev("document.querySelector('[data-sub-turn=\"Read its chats\"]').click()");
       await p.wait("return document.querySelector('.st-row[data-row=\"cc:-Users-someone-dev-notes\"] .st-value')?.textContent === 'Followed'");
       assert.deepEqual(d.acts[1], { op: 'connector', folder: '-Users-someone-dev-notes', on: true, project: 'film' });
       assert.equal(d.acts.length, 2);
@@ -523,15 +498,13 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
             await p.key('right');
             assert.deepEqual(await commands(p), FIXED, `${size}: a value of its own is shown only`);
             await p.key('left');
-            assert.deepEqual(await commands(p), REST);
+            assert.deepEqual(await commands(p), [...FIXED, 'Space Switch']);
           } else {
             assert.deepEqual(plainLines(await lines(p)), shown([['other:export.audio', 'Export audio', 'On'], ['other:export.captions', 'Export captions', 'Off'], ['other:export.codec', 'Export codec', 'prores'], ['other:made.cloud', 'Made cloud', 'Off'], ['other:made.depth', 'Made depth', '3'], ['other:made.edge', 'Made edge', 'Off'], ['other:made.frames', 'Made frames', '8'], ...Array(6).fill([])]), `${size}: thirteen in the order of their words`);
             await toRow(p, 'other:made.cloud');
           }
           await look(p, shotName);
-          await p.key('enter');
-          assert.deepEqual((await right(p)).choices, ['1 On', '2 Off *']);
-          await p.key(1);
+          await p.key('space');
           await p.wait("return document.querySelector('.st-row[data-row=\"other:made.cloud\"] .st-value').textContent === 'On'");
           assert.deepEqual(od.acts, [{ op: 'setting', project: 'film', name: 'made.cloud', value: true }]);
           assert.deepEqual(p.errors, []);
@@ -584,9 +557,12 @@ test('Settings: the film, its footage, permissions, runs and chats on the three 
         assert.deepEqual(await lines(p), [{ row: 'wf-add', name: 'Add a folder', value: '', absent: false, chosen: true }]);
         assert.deepEqual(await right(p), { row: 'wf-add', name: 'Add a folder', value: null, absent: false, said: null, refused: false, sentence: null, facts: [], choices: [], field: null });
         assert.deepEqual(await commands(p), ADD, `${size}: and Return adds one`);
-        // No folder and no chat: the rows are the one that adds a folder and the one that connects a chat.
+        // No chat yet: Spoken Words stands with the row that connects a chat.
         await p.key('down');
-        assert.deepEqual([await openPart(p), await lines(p)], ['chats', [{ row: 'chat-add', name: 'Connect a chat', value: '', absent: false, chosen: true }]], `${size}: past both that have nothing`);
+        assert.deepEqual([await openPart(p), await lines(p)], ['chats', [
+          { row: 'chats:share.speech', name: 'Spoken Words', value: 'Off', absent: false, chosen: true },
+          { row: 'chat-add', name: 'Connect a chat', value: '', absent: false, chosen: false },
+        ]], `${size}: past both that have nothing`);
         await look(p, '35-empty-chats');
         for (const k of ['left', 'right', 'r']) await p.key(k, { settle: 30 });
         await p.ev("document.querySelector('.pg-groups .grp-strip[data-section=analysed]').click();");
@@ -687,27 +663,25 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
   const GONE = 'Not changed. There is no folder at that path on this Mac: give the absolute path of the folder the versions are saved in.';
   const today = dayOf(new Date().toISOString());
   const PICK = (n) => [n <= 4 ? `${Array.from({ length: n }, (_, i) => i + 1).join(' ')} Pick` : `1 to ${n} Pick`, 'Esc Back'];
-  // Where the switches stand while a row is changed: every value, choice and sentence starts on one
-  // left edge; a switch's name stands on the line of its choice (or of its sentence where it has no
-  // choice); a sentence stands closer under its own choice than over the next row.
-  const PLACED = `${rectJs} const dl = document.querySelector('.st-detail .st-switches'); const line = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getClientRects()[0]; return b.top + b.height / 2; };
-    return [...dl.querySelectorAll('dt')].map((dt) => { const dd = dt.nextElementSibling; const first = dd.querySelector('.st-choice .frame-label') ?? dd.querySelector('.st-d-sentence'); const s = dd.querySelector('.st-d-sentence'); const c = dd.querySelector('.st-choices');
-      return { x: rect(dd).x, off: first ? Math.abs(line(dt) - line(first)) : 0, top: rect(dt).y, under: s && c ? rect(s).y - (rect(c).y + rect(c).h) : null, sentenceBottom: s ? rect(s).y + rect(s).h : null }; });`;
+  // Where the live switches stand: every switch and sentence starts on one left edge, and each
+  // sentence stands closer under its own switch than over the next row.
+  const PLACED = `${rectJs} const dl = document.querySelector('.st-detail .st-switches');
+    return [...dl.querySelectorAll('dt')].map((dt) => { const dd = dt.nextElementSibling; const sw = dd.querySelector('.st-switch'); const s = dd.querySelector('.st-d-sentence');
+      return { x: rect(dd).x, top: rect(dt).y, under: s && sw ? rect(s).y - (rect(sw).y + rect(sw).h) : null, sentenceBottom: s ? rect(s).y + rect(s).h : null }; });`;
   const placed = async (p, size) => {
     const rows = await p.ev(PLACED);
-    assert.ok(rows.every((r) => Math.abs(r.x - rows[0].x) < 0.5), `${size}: every choice, sentence and value starts on one left edge (${rows.map((r) => r.x)})`);
+    assert.ok(rows.every((r) => Math.abs(r.x - rows[0].x) < 0.5), `${size}: every switch, sentence and value starts on one left edge (${rows.map((r) => r.x)})`);
     for (const [i, r] of rows.entries()) {
-      assert.ok(r.off <= 2, `${size}: name ${i} stands on the line of its choice (${r.off})`);
       if (r.under != null) {
-        assert.ok(r.under >= 4 && r.under <= 8, `${size}: sentence ${i} stands close under its choice (${r.under})`);
-        if (rows[i + 1]) assert.ok(rows[i + 1].top - r.sentenceBottom > r.under, `${size}: and farther from the row after it (${rows[i + 1].top - r.sentenceBottom})`);
+        assert.ok(r.under >= 2 && r.under <= 10, `${size}: sentence ${i} stands close under its switch (${r.under})`);
       }
     }
   };
+  const flipSub = (p, name) => p.ev(`document.querySelector('[data-sub-turn=${JSON.stringify(name)}]').click()`);
   const value = (p, row, v) => p.wait(`return document.querySelector('.st-row[data-row="${row}"] .st-value')?.textContent === ${JSON.stringify(v)}`);
   const fact = (p, label, v) => p.wait(`return [...document.querySelectorAll('.st-detail .st-facts dt')].some((e) => e.textContent === ${JSON.stringify(label)} && e.nextElementSibling.textContent === ${JSON.stringify(v)})`);
   const noFact = (p, label) => p.wait(`return ![...document.querySelectorAll('.st-detail .st-facts dt')].some((e) => e.textContent === ${JSON.stringify(label)})`);
-  // The daemon holds `n` ops and the row is at rest again (Return does nothing on a row still being sent).
+  // The daemon holds `n` ops and the row is at rest again.
   const sent = async (p, d, n) => { for (let i = 0; i < 100 && d.acts.length < n; i++) await pause(50); assert.equal(d.acts.length, n); await p.wait("return !document.querySelector('.st-row.busy')"); };
   // The open row's switch `i` stands as said, once the reads its change asked again are in.
   const switchIs = (p, i, text) => p.wait(`const got = (() => { ${SWITCHES} })(); return got[${i}]?.[1] === ${JSON.stringify(text)};`);
@@ -723,123 +697,87 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await ready(p);
         await toPart(p, 'claude-code');
 
-        // ---- All three on, with versions found: at rest its value and what the reads give ----
+        // ---- All three on, with versions found: always-live switches right over the facts ----
         const FACTS = [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`], ['Versions', '3']];
         assert.deepEqual(await right(p), { row: `cc:${TRIP}`, name: 'dev-ferry-film', value: 'Followed', absent: false, said: null, refused: false, sentence: null, facts: FACTS, choices: [], field: null });
-        assert.deepEqual(await switches(p), [], `${size}: no switch is shown until the row is changed`);
-        assert.deepEqual(await commands(p), REST);
-        await look(p, 'switches-01-connections-at-rest');
-        // Return: the three, each with its own numbers, the one it is on marked; the facts stay.
-        // The Claude Code read is asked once more as they open.
-        const before = asked();
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On *, 2 Off', null], [TYPED[0], '3 On *, 4 Off', TYPED[1]], [VERSIONS[0], '5 On *, 6 Off', VERSIONS[1]]], `${size}: three switches, numbered on from one to the next`);
-        const hand = await right(p);
-        assert.deepEqual([hand.value, hand.sentence, hand.facts, hand.choices.length], ['Followed', null, FACTS, 6], `${size}: they stand over the facts, and its row says what it is`);
-        assert.deepEqual(await commands(p), PICK(6));
-        assert.deepEqual(await p.ev("const d = document.querySelector('.st-detail'); return [d.querySelectorAll('dl').length, d.querySelectorAll('.st-switches .st-choices').length, [...d.querySelectorAll('.st-switches dt')].map((e) => getComputedStyle(e).color + ' ' + getComputedStyle(e).fontWeight).filter((x, i, a) => a.indexOf(x) === i)];"), [1, 3, ['rgb(106, 107, 107) 400']], `${size}: one list of label and value rows, the names as the facts' labels`);
+        assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]], [VERSIONS[0], 'On', VERSIONS[1]]], `${size}: three live switches shown immediately`);
+        assert.deepEqual(await commands(p), FIXED);
         await placed(p, size);
-        assert.equal(asked(), before + 1, `${size}: the folders are read again as a folder's choices open`);
-        await look(p, 'switches-04-all-three-on-in-hand');
-        // While they are open only their numbers and Esc do anything; a number past the last does nothing.
-        for (const k of ['down', 'right', 'up', 'left', 'enter', 7, 'r']) await p.key(k, { settle: 30 });
-        assert.deepEqual([await openPart(p), await chosen(p), (await switches(p)).length], ['claude-code', `cc:${TRIP}`, 3]);
-        await p.key('esc');
-        assert.deepEqual([(await switches(p)).length, (await right(p)).value], [0, 'Followed'], `${size}: Esc goes back`);
-        // The number a switch is on already sends nothing.
-        for (const k of [1, 3, 5]) { await p.key('enter'); await p.key(k); await pause(150); }
-        assert.deepEqual(d.acts, [], `${size}: nothing sent by Esc or by the choice a switch is on`);
-        // 4: what is typed is no longer kept. One op, and the fact goes.
-        await p.key('enter');
-        await p.key(4);
+        await look(p, 'switches-01-connections-at-rest');
+        // One click: what is typed is no longer kept. One op, and the fact goes.
+        await flipSub(p, TYPED[0]);
         await noFact(p, 'Typed words');
         assert.deepEqual(d.acts, [{ op: 'connector', source: 'claude-code', folder: TRIP, heard: false }], `${size}: one op`);
-        await p.key('enter');
-        assert.deepEqual((await switches(p))[1], [TYPED[0], '3 On, 4 Off *', TYPED[1]]);
-        // 6: its version files are no longer followed, by the path the read gives; the versions found stay.
-        await p.key(6);
+        assert.deepEqual((await switches(p))[1], [TYPED[0], 'Off', TYPED[1]]);
+        // One click: its version files are no longer followed, by the path the read gives; the versions found stay.
+        await flipSub(p, VERSIONS[0]);
         await sent(p, d, 2);
         assert.deepEqual(d.acts[1], { op: 'work_folder', project: 'film', folder: WORK.own, on: false });
-        await p.key('enter');
-        await switchIs(p, 2, '5 On, 6 Off *');
+        await switchIs(p, 2, 'Off');
         assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Versions', '3']], `${size}: the versions found stay`);
-        await p.key(5);
+        await flipSub(p, VERSIONS[0]);
         await sent(p, d, 3);
         assert.deepEqual(d.acts[2], { op: 'work_folder', project: 'film', folder: WORK.own, on: true });
-        // 2: its chats are no longer read. What is typed is then not offered, and the numbers close up.
-        await p.key('enter');
-        await switchIs(p, 2, '5 On *, 6 Off');
-        await p.key(2);
+        await switchIs(p, 2, 'On');
+        // One click: its chats are no longer read. What is typed is then not offered.
+        await flipSub(p, CHATS);
         await value(p, `cc:${TRIP}`, 'Versions only');
         assert.deepEqual(d.acts[3], { op: 'connector', folder: TRIP, on: false });
         assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Versions', '3']]);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On, 2 Off *', null], [VERSIONS[0], '3 On *, 4 Off', VERSIONS[1]]], `${size}: what is typed is offered only while the chats are read`);
-        assert.deepEqual(await commands(p), PICK(4));
+        assert.deepEqual(await switches(p), [[CHATS, 'Off', null], [VERSIONS[0], 'On', VERSIONS[1]]], `${size}: what is typed is offered only while the chats are read`);
         await placed(p, size);
         await look(p, 'switches-05-chats-off-versions-on-in-hand');
-        await p.key('esc');
 
         // ---- Chats on, typed words off, a path cut0 has: the third by the folder's name ----
         await toRow(p, `cc:${BUILD}`);
         assert.deepEqual([(await right(p)).value, (await right(p)).facts], ['Followed', [['Sessions', '7'], ['Since', dayOf(day(15))]]]);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On *, 2 Off', null], [TYPED[0], '3 On, 4 Off *', TYPED[1]], [VERSIONS[0], '5 On, 6 Off *', VERSIONS[1]]]);
+        assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'Off', TYPED[1]], [VERSIONS[0], 'Off', VERSIONS[1]]]);
         await placed(p, size);
         await look(p, 'switches-03-typed-words-off-in-hand');
-        await p.key(3);
+        await flipSub(p, TYPED[0]);
         await fact(p, 'Typed words', `Kept since ${today}`);
         assert.deepEqual(d.acts[4], { op: 'connector', source: 'claude-code', folder: BUILD, heard: true });
-        await p.key('enter');
-        await p.key(5);
+        await flipSub(p, VERSIONS[0]);
         await fact(p, 'Versions', 'None yet');
         assert.deepEqual(d.acts[5], { op: 'work_folder', project: 'film', claude_code_folder: BUILD, on: true }, `${size}: by its name, with no path`);
         assert.equal(await p.ev("return [...document.querySelectorAll('.st-detail .st-facts dd.absent')].map((e) => getComputedStyle(e).color).join();"), 'rgb(106, 107, 107)', `${size}: no versions yet is pale`);
         await look(p, 'switches-06-typed-words-and-versions-turned-on');
         // Once the work folders read gives its path (and names this folder for it), it is switched by that.
-        await p.key('enter');
-        assert.deepEqual((await switches(p)).map((x) => x[1]), ['1 On *, 2 Off', '3 On *, 4 Off', '5 On *, 6 Off']);
-        await p.key(6);
+        assert.deepEqual((await switches(p)).map((x) => x[1]), ['On', 'On', 'On']);
+        await flipSub(p, VERSIONS[0]);
         await noFact(p, 'Versions');
         assert.deepEqual(d.acts[6], { op: 'work_folder', project: 'film', folder: WORK.build, on: false });
 
         // ---- Chats off, no path: one switch, and the third's place says how to follow it ----
         await toRow(p, `cc:${NOTES}`);
         assert.deepEqual([(await right(p)).value, (await right(p)).sentence, (await right(p)).facts], ['Not followed', null, [['Sessions', '15']]]);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On, 2 Off *', null], [VERSIONS[0], null, NO_PATH]], `${size}: no third choice on a folder with no path`);
-        assert.deepEqual(await commands(p), PICK(2));
+        assert.deepEqual(await switches(p), [[CHATS, 'Off', null], [VERSIONS[0], null, NO_PATH]], `${size}: no third switch on a folder with no path`);
         await placed(p, size);
         await look(p, 'switches-02-chats-off-in-hand');
-        for (const k of [3, 4, 5]) await p.key(k, { settle: 30 });
-        assert.deepEqual([(await switches(p)).length, d.acts.length], [2, 7], `${size}: no number past its choices does anything`);
-        // 1: its chats are read. What is typed is offered; the third's place says the half that still holds.
-        await p.key(1);
+        // One click: its chats are read. What is typed is offered; the third's place says the half that still holds.
+        await flipSub(p, CHATS);
         await value(p, `cc:${NOTES}`, 'Followed');
         assert.deepEqual(d.acts[7], { op: 'connector', folder: NOTES, on: true, project: 'film' });
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On *, 2 Off', null], [TYPED[0], '3 On, 4 Off *', TYPED[1]], [VERSIONS[0], null, NO_PATH_ON]]);
-        assert.deepEqual(await commands(p), PICK(4));
+        assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'Off', TYPED[1]], [VERSIONS[0], null, NO_PATH_ON]]);
         await placed(p, size);
         await look(p, 'switches-07-chats-on-no-path-in-hand');
-        await p.key('esc');
-        // The daemon learns the folder's place a while later and says so only in its read. As the
-        // choices open again the read is asked again, and the third switch is there.
+        // The daemon learns the folder's place a while later and says so only in its read. Selecting the row again refreshes it.
+        const before = asked();
         Object.assign(m.cc.folders.find((x) => x.name === NOTES), { has_path: true });
         m.wf.paths[NOTES] = WORK.notes;
-        await p.key('enter');
-        await switchIs(p, 2, '5 On, 6 Off *');
-        assert.deepEqual((await switches(p))[2], [VERSIONS[0], '5 On, 6 Off *', VERSIONS[1]], `${size}: offered once the read says cut0 has its path`);
-        assert.deepEqual(await commands(p), PICK(6));
-        await p.key(5);
+        await toRow(p, `cc:${BUILD}`);
+        await toRow(p, `cc:${NOTES}`);
+        await switchIs(p, 2, 'Off');
+        assert.ok(asked() > before, `${size}: the folders are read again when selecting the row`);
+        assert.deepEqual((await switches(p))[2], [VERSIONS[0], 'Off', VERSIONS[1]], `${size}: offered once the read says cut0 has its path`);
+        await flipSub(p, VERSIONS[0]);
         await fact(p, 'Versions', 'None yet');
         assert.deepEqual(d.acts[8], { op: 'work_folder', project: 'film', claude_code_folder: NOTES, on: true });
 
         // ---- A folder the read says cut0 has the path of, and the switch finds no place for ----
         await toRow(p, `cc:${SITE}`);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On, 2 Off *', null], [VERSIONS[0], '3 On, 4 Off *', VERSIONS[1]]], `${size}: offered whether or not its chats are read`);
-        await p.key(3);
+        assert.deepEqual(await switches(p), [[CHATS, 'Off', null], [VERSIONS[0], 'Off', VERSIONS[1]]], `${size}: offered whether or not its chats are read`);
+        await flipSub(p, VERSIONS[0]);
         await p.wait("return document.querySelector('.st-d-said')");
         wanted.push('404 /api/owner/begin');
         assert.deepEqual(d.acts[9], { op: 'work_folder', project: 'film', claude_code_folder: SITE, on: true });
@@ -854,24 +792,21 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await toRow(p, `wf:${WORK.cuts}`);
         assert.deepEqual(await right(p), { row: `wf:${WORK.cuts}`, name: 'ferry-cuts', value: 'On', absent: false, said: null, refused: false, sentence: `ferry-chase-v3.json: ${WRONG.file}`,
           facts: [['Path', WORK.cuts], ['Since', dayOf(day(16))], ['Versions', '2'], ['Also', 'The movie of ferry chase v2: the sound stops 2 s before the picture ends']], choices: [], field: null });
-        assert.deepEqual(await commands(p), withAdd(REST, 'Add a folder'));
+        assert.deepEqual(await commands(p), withAdd([...FIXED, 'Space Switch'], 'Add a folder'));
         await look(p, 'switches-09-folder-with-problems');
         await toRow(p, `wf:${WORK.gone}`);
         assert.deepEqual(await right(p), { row: `wf:${WORK.gone}`, name: 'renders', value: 'Gone', absent: false, fault: true, said: null, refused: false, sentence: 'The folder is gone, or is no longer a folder',
           facts: [['Path', WORK.gone], ['Since', dayOf(day(17))], ['Versions', 'None yet']], choices: [], field: null });
         assert.equal(WRONG.gone, 'the folder is gone, or is no longer a folder', 'the read\'s own words');
         await look(p, 'switches-10-folder-gone');
-        // Its one choice, as any setting's. Off: one op; what was wrong is no longer said, there or in the left list (the read says it only of a folder that is on).
-        await p.key('enter');
-        assert.deepEqual([(await right(p)).choices, await switches(p)], [['1 On *', '2 Off'], []]);
-        await p.key(2);
+        // One press (Space) turns it Off: one op; what was wrong is no longer said.
+        await p.key('space');
         await value(p, `wf:${WORK.gone}`, 'Off');
         assert.deepEqual(d.acts[10], { op: 'work_folder', project: 'film', folder: WORK.gone, on: false });
         assert.deepEqual([(await right(p)).sentence, (await right(p)).facts], [null, [['Path', WORK.gone]]]);
         assert.deepEqual([(await groups(p))[3], (await parts(p))[1]], [['footage', 'Folders', null, true], ['versions', 'Folders followed for versions', '2', true]]);
-        // On again: refused, since the folder is gone. The daemon's own words where the value stands; nothing changes.
-        await p.key('enter');
-        await p.key(1);
+        // Space again: refused, since the folder is gone. The daemon's own words where the value stands; nothing changes.
+        await p.key('space');
         await p.wait("return document.querySelector('.st-d-said')");
         wanted.push('404 /api/owner/begin');
         assert.deepEqual(d.acts[11], { op: 'work_folder', project: 'film', folder: WORK.gone, on: true });
@@ -935,9 +870,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         await fact(p, 'Versions', 'None yet');
         assert.deepEqual([(await groups(p))[3], (await parts(p))[1][2]], [['footage', 'Folders', null, true], '3'], `${size}: no row of its own`);
         assert.deepEqual([(await right(p)).name, (await right(p)).value, (await right(p)).facts], ['Volumes-Made-Up-Work-harbour-cut', 'Versions only', [['Sessions', '31'], ['Versions', 'None yet']]]);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On, 2 Off *', null], [VERSIONS[0], '3 On *, 4 Off', VERSIONS[1]]]);
-        await p.key('esc');
+        assert.deepEqual(await switches(p), [[CHATS, 'Off', null], [VERSIONS[0], 'On', VERSIONS[1]]]);
         assert.equal(d.acts.length, 16);
         assert.deepEqual(d.refused, wanted, `${size}: only the refusals asked for`);
         assert.deepEqual(p.errors, [], `${size}: no console error`);
@@ -956,8 +889,7 @@ test('Settings: a folder\'s chats, typed words and version files, and the folder
         assert.deepEqual([await lines(p), (await groups(p))[3], (await parts(p))[1]], [[{ none: 'Could not be read' }], ['footage', 'Folders', null, true], ['versions', 'Folders followed for versions', null, true]], 'and neither it nor its group has a count');
         await toPart(p, 'claude-code');
         assert.deepEqual((await right(p)).facts, [['Sessions', '3'], ['Since', dayOf(day(15))], ['Typed words', `Kept since ${dayOf(day(17))}`]]);
-        await p.key('enter');
-        assert.deepEqual(await switches(p), [[CHATS, '1 On *, 2 Off', null], [TYPED[0], '3 On *, 4 Off', TYPED[1]]]);
+        assert.deepEqual(await switches(p), [[CHATS, 'On', null], [TYPED[0], 'On', TYPED[1]]]);
         await look(p, 'switches-16-no-work-folders-read');
         assert.deepEqual([d.acts, d.refused, p.errors], [[], [], []]);
         await p.close();

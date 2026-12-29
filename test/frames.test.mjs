@@ -110,7 +110,7 @@ test('each picture is the very frame at the time it is given with, small, in ord
 test('words come only with share.speech, beside the loud moments of the same range', async () => {
   const off = await look({ asset: ids.kite, in: 3, out: 8, count: 2 });
   assert.equal(JSON.stringify(off.content.filter((c) => c.type === 'text')).includes('Pull it'), false);
-  assert.match(facts(off).words, /^not shared by the owner, who can in cut0: Settings, Permissions, "Read what people say"$/);
+  assert.match(facts(off).words, /^not shared by the owner, who can in cut0: Settings, Permissions, "Spoken Words"$/);
   assert.equal(facts(off).loud.length, 1);
   assert.ok(Math.abs(facts(off).loud[0].in_s - 3.4) < 0.3, JSON.stringify(facts(off).loud));
   await set('share.speech', true);

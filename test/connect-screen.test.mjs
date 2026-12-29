@@ -55,23 +55,26 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       assert.deepEqual((await groups(p)).map((g) => g[1]), ['General', 'Permissions', 'Runs', 'Folders', 'Analysed', 'Chats', 'This Mac', 'Film rules'], size);
       await toPart(p, 'chats');
       const rows = await chats(p);
-      assert.deepEqual([rows.length, rows[0], rows.at(-2), rows.at(-1)], [9, ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '7 more', ['chat-add', 'Connect a chat', '']], size);
+      assert.deepEqual([rows.length, rows[0], rows[1], rows.at(-2), rows.at(-1)], [9, ['chats:share.speech', 'Spoken Words', 'Off'], ['chat:chat-14', 'The crossing at dawn', 'Heard now'], '8 more', ['chat-add', 'Connect a chat', '']], size);
       await toRow(p, 'chat:chat-14');
-      assert.deepEqual((await right(p)).facts.slice(0, 6), [[WAKE, 'On'], ['At most', '5 turns a day'], [HEARS, 'This film'], [VERSIONS, 'On'], [READS, 'On'], [TYPED, 'On']], size);
+      assert.deepEqual(await switches(p), [
+        [WAKE, 'On', 'When you pick, say no, set a rule or ask it something, it starts a turn by itself. Each turn costs, like one you start.'],
+        ['At most', 'Change', null],
+        [HEARS, 'This film *, All films', 'With This film, cut0 tells it nothing of your other films, not even that there are any.'],
+        [VERSIONS, 'On', 'Reads the version files agents save in this folder. cut0 never writes there.'],
+        [READS, 'On', null],
+        [TYPED, 'On', "Keeps the words you type in this folder's chats, as your own words. Nothing is sent anywhere."],
+        ['Connected', 'Disconnect', 'Once disconnected, it cannot reach cut0 until you connect it again.'],
+      ], size);
+      assert.deepEqual((await right(p)).facts[0], ['At most', '5 turns a day'], size);
       assert.equal((await right(p)).sentence, 'cut0 cannot stop this chat. Stop it where it runs.', size);
-      await look(p, 'chats-first');
-      await p.key('enter');
-      const picks = (await right(p)).choices;
-      assert.equal(picks.length, 12, `${size}: ${picks.join(', ')}`);
-      assert.ok(picks.some((x) => /Disconnect/.test(x)), `${size}: ${picks.join(', ')}`);
       assert.ok((await commands(p)).length <= 4);
-      await look(p, 'chats-choices');
+      await look(p, 'chats-first');
       const before = d.acts.length;
-      await p.key('3');
-      await until(p, "return !document.querySelector('.st-choices')");
+      await p.ev("document.querySelector('[data-sub-opt=\"Hears of:This film\"]').click()");
+      await pause(150);
       assert.deepEqual(d.acts.slice(before), [], `${size}: the one it is on already sends nothing`);
-      await p.key('enter');
-      await p.key('4');
+      await p.ev("document.querySelector('[data-sub-opt=\"Hears of:All films\"]').click()");
       await pause(400);
       assert.deepEqual(d.acts.slice(before), [{ op: 'chat_hears', project: m.project ?? 'film', lane: 'chat-14', all: true }], size);
       // One that does not hear him, and the row that adds one: both go to the panel.
@@ -84,11 +87,10 @@ test('Settings, Chats: a row for each chat, newest first, its five switches in i
       await toPart(p, 'claude-code');
       assert.ok(!(await lines(p)).some((l) => l.row === 'cc:-Users-someone-dev-ferry-film'), `${size}: the chat's folder is not there twice`);
       assert.equal((await parts(p)).map((x) => x[0]).join(), 'folders,versions,claude-code', size);
-      // Ended by its own word, after a press on Change, and nowhere else; its folder stands with the footage then.
+      // Ended by its own live Disconnect button, and nowhere else; its folder stands with the footage then.
       await toPart(p, 'chats');
       await toRow(p, 'chat:chat-14');
-      await p.key('enter');
-      await p.ev("[...document.querySelectorAll('.st-choice')].find((e) => /Disconnect/.test(e.textContent)).click()");
+      await p.ev("document.querySelector('[data-sub-opt=\"Connected:Disconnect\"]').click()");
       await pause(400);
       assert.deepEqual(d.acts.at(-1), { op: 'disconnect', lane: 'chat-14' }, size);
       await toPart(p, 'claude-code');

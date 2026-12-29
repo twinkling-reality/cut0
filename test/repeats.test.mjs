@@ -239,7 +239,7 @@ test('as a version is saved, its agent is told what the film shows twice and wha
   await f.save('Opening', 'v1', cut(['net', 2, 4], ['loud', 1, 4], ['quiet', 1, 4], ['talk', 1, 5, { sound_in: 1, sound_out: 5 }], ['loud', 2, 4]));
   assert.deepEqual(await lines(), [
     `- Shown twice: 2 to 3 s of ${C.net} in shot 1 (0:00.0) and ${say('Market', 'Market', '0:02.0')}; 2 to 4 s of ${C.loud} in shot 2 (0:02.0) and shot 5 (0:12.0).`,
-    '- Something about its spoken words is left out here: the owner does not share what is said with agents. The owner can share what people say in cut0: Settings, Permissions, "Read what people say".',
+    '- Something about its spoken words is left out here: the owner does not share what is said with agents. The owner can share what people say in cut0: Settings, Permissions, "Spoken Words".',
     '- The sound changes at a cut: falls 22 dB at shot 3 (0:05.0); rises 16 dB at shot 4 (0:08.0).',
   ]);
   assert.equal(await hear(session, agent), '', 'once for a state of a version');

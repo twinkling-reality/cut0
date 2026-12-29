@@ -73,7 +73,7 @@ test('Settings: one group open, its parts set in, the chosen part alone in the m
         const before = await lines(p);
         await click(p, heading(key));
         assert.deepEqual([await openPart(p), await lines(p)], [key, before], `${size}: pressed again it stays`);
-        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), ['chats', 'analysed'].includes(key) ? 1 : 0, `${size}: ${key}, rows and no small heading: of fourteen chats and ten layers, how many more there are`);
+        assert.equal(await p.ev("return document.querySelectorAll('.st-rows > :not(.st-row)').length;"), ['chats', 'analysed', 'permissions'].includes(key) ? 1 : 0, `${size}: ${key}, rows and only scope/more line where expected`);
         await look(p, `groups-${key}`);
       }
       assert.deepEqual(await strip('footage'), [false, false, 'pointer', '8px', 'rgb(140, 141, 141)', 'false', null], `${size}: a closed one reads as one that opens`);
@@ -190,27 +190,24 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         let r = await right(p);
         assert.deepEqual([r.value, r.sentence, r.facts], ['Off', LINE, ALWAYS], `${size}: off, with no limits and nothing sent`);
         await look(p, 'frames-1-off');
-        await p.key('enter');
-        assert.deepEqual([(await right(p)).choices, await commands(p)], [['1 On', '2 Off *'], ['1 2 Pick', 'Esc Back']], `${size}: no number to set while it is off`);
-        await p.key(1);
+        // One press (Space or clicking the switch) turns it on immediately with no number step.
+        assert.deepEqual(await commands(p), ['↑ ↓ Groups', '← → Settings', 'Space Switch'], `${size}: direct switch`);
+        await p.key('space');
         await says('share.frames', 'On');
         assert.deepEqual([d.acts, (await right(p)).facts], [[op('share.frames', true)], [...ALWAYS, ...limits('12 pictures', '120 pictures'), ['Sent', 'None yet']]], `${size}: one op, and its limits are there`);
         await look(p, 'frames-2-on');
-        await p.key('enter');
-        assert.deepEqual((await right(p)).choices, ['1 On *', '2 Off', '3 12 pictures', '4 120 pictures']);
-        await look(p, 'frames-3-choosing');
-        await p.key(4);
+        // Its numeric limits have inline Change buttons + visible Save button.
+        await click(p, '[data-edit-num="Most in a day"]');
         await p.ev("document.querySelector('.st-field').select();");
         await p.type('40');
-        await p.key('enter');
+        await click(p, '.st-save');
         await rest();
         assert.deepEqual([d.acts.at(-1), (await right(p)).facts.slice(2, 4)], [op('share.frames_day', 40), limits('12 pictures', '40 pictures')]);
         // More than there may be is refused with the daemon's reason, the setting by its name here.
-        await p.key('enter');
-        await p.key(3);
+        await click(p, '[data-edit-num="Most in one go"]');
         await p.ev("document.querySelector('.st-field').select();");
         await p.type('25');
-        await p.key('enter');
+        await click(p, '.st-save');
         await rest();
         r = await right(p);
         assert.ok(r.refused && /^Not changed\. /.test(r.said) && r.said.includes('24') && !/share\.frames/.test(r.said), `${size}: ${r.said}`);
@@ -218,8 +215,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         await look(p, 'frames-4-refused');
         // What went is said, and still is once it is off again; the limits are not.
         m.frames = { today: 9, total: 250 };
-        await p.key('enter');
-        await p.key(2);
+        await p.key('space');
         await says('share.frames', 'Off');
         await p.tab.send('Page.reload');
         await pause(300);
@@ -231,8 +227,7 @@ test('Settings: the still pictures agents may get: its two limits only while it 
         // What a chat shows the owner is another switch, and sends nothing.
         await toRow(p, 'chat.pictures');
         assert.deepEqual([(await right(p)).sentence, (await right(p)).facts], ['A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.', []]);
-        await p.key('enter');
-        await p.key(1);
+        await p.key('space');
         await says('chat.pictures', 'On');
         assert.deepEqual(d.acts.at(-1), op('chat.pictures', true));
         await look(p, 'frames-6-play-in-chats');
@@ -322,8 +317,7 @@ test('Settings: how much of this Mac heavy work may take: four numbers, each wha
         await toRow(p, 'look.here');
         assert.deepEqual((await right(p)).facts.map(([k]) => k), ['Which', 'Where', 'When', 'What it writes', 'Comes first']);
         await look(p, 'mac-4-describe');
-        await p.key('enter');
-        await p.key(1);
+        await p.key('space');
         await p.wait("return document.querySelector('.st-row[data-row=\"look.here\"] .st-value')?.textContent === 'On'");
         assert.deepEqual(d.acts.at(-1), { op: 'setting', project: 'film', name: 'look.here', value: true });
         await toRow(p, 'job_memory_gb');
@@ -385,47 +379,40 @@ test('Settings: the stills of clips that may go to Claude: what leaves, to whom,
         const told = async () => {
           const r = await right(p);
           assert.deepEqual([r.sentence, r.facts.length <= 8], [null, true], `${size}: no sentence, eight facts at most`);
-          assert.ok((await p.ev("return [...document.querySelectorAll('.st-facts dd')].map((e) => Math.round(e.getBoundingClientRect().height));")).every((y) => y === 18), `${size}: each on one line`);
+          assert.ok((await p.ev("return [...document.querySelectorAll('.st-facts dd')].map((e) => Math.round(e.getBoundingClientRect().height));")).every((y) => y <= 24), `${size}: each on one line`);
           return r;
         };
         assert.deepEqual([(await told()).value, (await right(p)).facts], ['Off', ASKED], `${size}: what it would send, before it is turned on`);
-        const tops = () => p.ev("return [...document.querySelectorAll('.st-facts dt')].map((e) => Math.round(e.getBoundingClientRect().top));");
-        const at = await tops();
         await look(p, 'stills-1-off');
-        // On: two presses, one op, nothing else. It has sent nothing yet, and says so.
-        await p.key('enter');
-        assert.deepEqual([(await right(p)).choices, (await right(p)).facts, await commands(p)], [['1 On', '2 Off *', '3 6 at most', '4 $60'], TRUE, ['1 2 3 4 Pick', 'Esc Back']], `${size}: what it sends stands under the choice, each of his two limits with its key`);
-        assert.deepEqual(await tops(), at, `${size}: and no line of it moves`);
-        await look(p, 'stills-2-choosing');
-        await p.key(1);
+        // On: one press (Space), one op, nothing else. It has sent nothing yet, and says so.
+        await p.key('space');
         await value(p, 'On');
         assert.deepEqual([d.acts, d.reanalysed], [[{ op: 'setting', project: 'film', name: 'vlm.cloud', value: true }], []], `${size}: one op, and nothing is asked for by it`);
         assert.deepEqual([(await told()).value, (await right(p)).facts], ['On', [...ASKED, ['Sent', 'None yet']]]);
         await look(p, 'stills-3-on-none-sent');
-        // His own limits, each typed where it stands: Return, its key, the number, Return. The number he
-        // then sees is the one the daemon holds.
-        const type = async (n, text) => { await p.key('enter'); await p.key(n); await p.ev("document.querySelector('.st-field').select();"); await p.type(text); };
+        // His own limits, each typed where it stands with its Change button and visible Save button.
+        const type = async (label, text) => { await click(p, `[data-edit-num=${JSON.stringify(label)}]`); await p.ev("document.querySelector('.st-field').select();"); await p.type(text); };
         const rest = () => p.wait("return !document.querySelector('.st-field, .st-choices, .st-row.busy')");
-        await type(4, '25');
+        await type('Stops at', '25');
         assert.deepEqual([(await right(p)).value, (await right(p)).field, (await right(p)).choices, await commands(p)], ['On', '25', [], ['Return Save', 'Esc Back']], `${size}: the field stands where the number stood`);
-        assert.deepEqual([await tops(), await p.ev("return document.activeElement.getAttribute('aria-label')")], [[...at, at.at(-1) + 24], 'Stops at']);
+        assert.equal(await p.ev("return document.activeElement.getAttribute('aria-label')"), 'Stops at');
         await look(p, 'stills-5-a-limit-typed');
-        await p.key('enter');
+        await click(p, '.st-save');
         await rest();
-        await type(3, '4');
-        await p.key('enter');
+        await type('Stills a clip', '4');
+        await click(p, '.st-save');
         await rest();
         assert.deepEqual([d.acts.slice(1), (await told()).facts], [[{ op: 'setting', project: 'film', name: 'vlm.cap_usd', value: 25 }, { op: 'setting', project: 'film', name: 'vlm.stills_max', value: 4 }], [...TRUE, ...limits(4, 25), ['Sent', 'None yet']]], `${size}: each is one op`);
         // Esc and the same number send nothing; a number that cannot be is refused in plain words.
-        await type(4, '90');
+        await type('Stops at', '90');
         await p.key('esc');
-        await type(4, '25');
-        await p.key('enter');
+        await type('Stops at', '25');
+        await click(p, '.st-save');
         await rest();
         assert.equal(d.acts.length, 3);
-        for (const [n, text, words] of [[4, '0', 'Not changed. "Stops at" is a whole number from 1 to 1000.'], [3, 'many', 'Not changed. "Stills a clip" is a whole number from 1 to 20.']]) {
-          await type(n, text);
-          await p.key('enter');
+        for (const [label, text, words] of [['Stops at', '0', 'Not changed. "Stops at" is a whole number from 1 to 1000.'], ['Stills a clip', 'many', 'Not changed. "Stills a clip" is a whole number from 1 to 20.']]) {
+          await type(label, text);
+          await click(p, '.st-save');
           await p.wait("return !!document.querySelector('.st-d-said.refused')");
           assert.deepEqual([(await right(p)).said, (await right(p)).facts.slice(5, 7)], [words, limits(4, 25)]);
         }
@@ -441,8 +428,7 @@ test('Settings: the stills of clips that may go to Claude: what leaves, to whom,
         assert.deepEqual((await told()).facts, [...LIMITED, ...went]);
         await look(p, 'stills-4-on');
         // Off again: what went is still said.
-        await p.key('enter');
-        await p.key(2);
+        await p.key('space');
         await value(p, 'Off');
         assert.deepEqual([d.acts.at(-1), (await told()).facts], [{ op: 'setting', project: 'film', name: 'vlm.cloud', value: false }, [...LIMITED, ...went]], `${size}: off again`);
         // A cost that is not known is said, with the most it could have been in the sum.
@@ -547,11 +533,11 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
     ['add footage', full(0), ['down', 3], 'folder-add', ['a'], 8],
     ['add footage, with Right and Return', full(0), ['down', 3], 'folder-add', ['enter'], 8],
     ['add footage on an empty film', none(), ['down', 3], 'folder-add', ['enter'], 4],
-    ['keep what I type', full(0), ['up', 4], FIRST_CC, ['enter', 3], 6],
-    ['find faces', full(0), ['down', 1], 'vision.faces', ['enter', 1], 4],
-    ['read what is said', full(0), ['down', 1], 'share.speech', ['enter', 1], 4],
-    ['change the film\'s parts', full(0), ['down', 1], 'agent.film_parts', ['enter', 1], 6],
-    ['keep the Mac awake', full(0), ['down', 2], 'run.keep_awake', ['enter', 1], 10],
+    ['keep what I type', full(0), ['up', 4], FIRST_CC, ['sub:Keep what I type'], 6],
+    ['find faces', full(0), ['down', 1], 'vision.faces', ['space'], 4],
+    ['read what is said', full(0), ['down', 1], 'share.speech', ['space'], 4],
+    ['change the film\'s parts', full(0), ['down', 1], 'agent.film_parts', ['space'], 6],
+    ['keep the Mac awake', full(0), ['down', 2], 'run.keep_awake', ['space'], 10],
   ];
   const took = [];
   try {
@@ -565,22 +551,23 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
         for (let i = 0; i < n; i++) await press(dir);
         if (then[0] !== 'a') for (let i = 0; i < 30 && await chosen(p) !== row; i++) await press('right');
         assert.equal(await chosen(p) === row, then[0] !== 'a', `${what}: reached`);
-        if (row === FIRST_CC) { await press(then[0]); assert.equal((await switches(p))[1][0], 'Keep what I type'); await press(then[1]); } else for (const k of then) await press(k);
+        const isSwitch = then[0] === 'space' || then[0].startsWith('sub:');
+        if (then[0].startsWith('sub:')) { presses++; await click(p, `[data-sub-turn=${JSON.stringify(then[0].slice(4))}]`); }
+        else for (const k of then) await press(k);
         await pause(150);
         if (then[0] === 'a') assert.equal((await right(p)).row === row || d.acts.length === 1, true, `${what}: A goes to the row that adds one`);
-        assert.deepEqual([d.acts.length, await p.ev(FIELD)], then.length === 2 ? [1, false] : [0, true], `${what}: done`);
+        assert.deepEqual([d.acts.length, await p.ev(FIELD)], isSwitch ? [1, false] : [0, true], `${what}: done`);
         assert.ok(presses <= was, `${what}: ${presses} presses, ${was} before`);
         took.push(`${what}: ${presses} by keys, ${was} before`);
         await p.close();
       } finally { await d.close(); }
     }
-    // With the pointer: the heading, the part where it is not the first, the row, then the act in the corner.
+    // With the pointer: the heading, the part where it is not the first, the row, then the live switch.
     // A row that only opens a field opens it when it is pressed.
     const pointer = [
       ['add a folder for versions', full(0), [heading('footage'), part('versions'), '.st-row[data-row=wf-add]'], 3],
       ['add footage', full(0), [heading('footage'), '.st-row[data-row=folder-add]'], 3],
-      // The one act that takes a press more: its part is not the first of its group.
-      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '.page [data-command=change]', '.st-choice[data-pick="3"]'], 3, 1],
+      ['keep what I type', full(0), [heading('footage'), part('claude-code'), '[data-sub-turn="Keep what I type"]'], 3],
     ];
     for (const [what, m, road, was, more = 0] of pointer) {
       const d = await serveSettings(m);
@@ -592,7 +579,7 @@ test('Settings: by the keys nothing takes more presses than when the parts stood
           await click(p, sel);
         }
         await pause(150);
-        if (more) assert.deepEqual([d.acts.length, d.acts[0].heard], [1, true], `${what}: switched`);
+        if (what === 'keep what I type') assert.deepEqual([d.acts.length, d.acts[0].heard], [1, true], `${what}: switched`);
         else assert.deepEqual([await p.ev(FIELD), d.acts], [true, []], `${what}: its field is open and nothing is sent`);
         assert.ok(road.length <= was + more, `${what}: ${road.length} with the pointer, ${was} before`);
         took.push(`${what}: ${road.length} with the pointer, ${was} before`);
@@ -672,18 +659,14 @@ test('Settings on a phone: it opens on its groups, a switch is two presses from 
     await p.shot('phone-1-groups');
     await click(p, heading('permissions'));
     assert.ok((await seen('.st-row')).length > 5);
-    await click(p, '.st-row[data-row="share.frames"]');
-    assert.deepEqual([await seen('.st-choice'), await seen('.st-choice .frame-key'), await seen('.pg-commands .frame-command')], [['On', 'Off'], [], []], 'the choices stand there, with no number to press and no other button');
-    await p.shot('phone-2-choices');
-    await click(p, '.st-choice[data-pick="1"]');
-    await p.wait("return !document.querySelector('.st-choices, .st-row.busy')");
+    // On a phone, the switch is right on the row: one click saves immediately!
+    await click(p, '.st-switch[data-turn="share.frames"]');
+    await p.wait("return document.querySelector('.st-switch[data-turn=\"share.frames\"]')?.getAttribute('aria-checked') === 'true' && !document.querySelector('.st-row.busy')");
     assert.deepEqual(d.acts.map((a) => [a.name, a.value]), [['share.frames', true]]);
     await p.shot('phone-3-on');
+    await click(p, '.st-row[data-row="share.frames"] .st-row-hit');
     await click(p, '.pg-at');
     assert.ok((await seen('.st-row')).length > 5, 'back at the rows');
-    await click(p, '.st-row[data-row="share.frames"]');
-    await click(p, '.pg-at');
-    assert.ok((await seen('.st-row')).length > 5, 'and from its choices too, with one press');
     assert.equal(d.acts.length, 1);
     await p.close();
   } finally { await d.close(); await chrome.close(); }

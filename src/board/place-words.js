@@ -17,7 +17,7 @@ export const CONNECTION = {
   // Both kinds by their number: a yes to a folder of photos is one to the clips in it too.
   footage: ({ clips = 0, stills = 0 }) => [clips && n(clips, 'new clip'), stills && n(stills, 'new photo')].filter(Boolean).join(' and ') || 'Your footage',
   footageHow: (s) => (s >= 60 ? `Read on this Mac only, in about ${roughly(s)}` : 'Read on this Mac only'),
-  speech: 'Read what people say', speechHow: 'The words leave this Mac',
+  speech: 'Spoken Words', speechHow: 'Agents can search what is said in your footage. The words leave this Mac.',
   writes: (files) => `Writes ${files.join(' and ')}.`,
   yes: 'Connect', add: 'Add', notNow: 'Not now', busy: 'Connecting',
   done: 'Connected. Keep talking to your chat.', failed: (why) => `Connected, but ${why.charAt(0).toLowerCase()}${why.slice(1)}`, declined: 'Not connected. You can still connect it in Settings.', changed: 'Your chat changed what it asks for.', gone: 'This question is gone.', sayAgain: 'Say this in your chat:',

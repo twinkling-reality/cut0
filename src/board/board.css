@@ -47,8 +47,34 @@
   --row: 8px;
   --gap: 12px;
   --block: 24px;
+  --switch-knob: #ffffff;
+  --switch-knob-on: #ffffff;
 
   color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #141515;
+    --card: #1d1e1e;
+    --lift: 0 4px 14px rgb(0 0 0 / 0.45);
+    --lift-over: 0 8px 24px rgb(0 0 0 / 0.55);
+    --ink: #f1f2f2;
+    --ink-2: #b4b6b6;
+    --ink-3: #8c8e8e;
+    --rule: #424545;
+    --sign: #737575;
+    --hair: #2d3030;
+    --button: #262828;
+    --chapter-empty: #1f2121;
+    --chapter-line: #343636;
+    --film-line: #4c8bff;
+    --here: var(--film-line);
+    --here-tint: #1b273d;
+    --fault: #fb923c;
+    --switch-knob: #f1f2f2;
+    --switch-knob-on: #141515;
+    color-scheme: dark;
+  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--page); }
@@ -346,11 +372,14 @@ button.said-of:hover, .said-more:hover { text-decoration-color: currentColor; }
 /* The end of a text that goes on (more.js). It takes the ground it stands on from --under. */
 .has-more { position: relative; }
 .has-more::after { content: 'More'; position: absolute; right: 0; bottom: 0; padding-left: 28px; background: linear-gradient(90deg, transparent, var(--under, var(--card)) 20px); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-/* On or off, the same on every page and in the ink of what is chosen: no outline, the knob white in both. It is a sign; what is
-   pressed is around it, and says how it stands. */
-.switch-sign { position: relative; flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--rule); cursor: pointer; transition: background-color 150ms ease-out; }
-.switch-sign::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); transition: translate 150ms ease-out; }
-:is(.place-turn:hover > .switch-sign, .switch-sign:hover) { background: var(--sign); }
+/* On or off, the same on every page and in the ink of what is chosen: clear pill track and high-contrast knob
+   in both light and dark modes. Paired with a real <button role="switch"> (.st-switch or .place-turn). */
+.switch-sign { position: relative; display: inline-block; flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--rule); cursor: pointer; transition: background-color 150ms ease-out; }
+.switch-sign::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--switch-knob); transition: translate 150ms ease-out, background-color 150ms ease-out; }
+:is(.place-turn:hover > .switch-sign, .st-switch:hover > .switch-sign, .switch-sign:hover) { background: var(--sign); }
 :is([aria-checked=true] > .switch-sign, .switch-sign.on) { background: var(--ink); }
-:is([aria-checked=true] > .switch-sign, .switch-sign.on)::after { translate: 12px 0; }
+:is([aria-checked=true] > .switch-sign, .switch-sign.on)::after { translate: 12px 0; background: var(--switch-knob-on); }
+.st-switch { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px; margin: -4px; border: 0; border-radius: 12px; background: none; color: inherit; cursor: pointer; }
+.st-switch:disabled { opacity: 0.5; cursor: default; }
+.st-switch:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .switch-sign, .switch-sign::after { transition: none; } }

@@ -330,7 +330,7 @@ test('the parts an agent has made stand there before there is a cut, and a link 
   assert.ok(await ev("const y = (s) => document.querySelector('.before ' + s).getBoundingClientRect().top; return y('.cut-player') < y('.cut-side') && document.documentElement.scrollWidth <= 390"));
   await shot('made-phone');
   // The address an agent gives with a question for a permission opens Settings on its switch, and turns nothing.
-  const switches = "[...document.querySelectorAll('.settings *')].some((e) => !e.children.length && e.textContent.trim() === 'Read what people say' && e.checkVisibility())";
+  const switches = "[...document.querySelectorAll('.settings *')].some((e) => !e.children.length && e.textContent.trim() === 'Spoken Words' && e.checkVisibility())";
   for (const [name, width, height, mobile] of [['permissions-phone', 390, 844, true], ['permissions-laptop', 1440, 900, false]]) {
     await tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
     await tab.navigate(`${new URL(d.bootstrap).origin}/?project=made&view=settings&at=permissions`);

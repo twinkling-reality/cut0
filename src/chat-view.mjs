@@ -38,7 +38,7 @@ import { checkShape, looksLikeFile } from './door-filter.mjs';
 import { kindsOf, MAX_RANGE_S } from './preview-plan.mjs';
 import { createMomentSearch } from './moment-search.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
-import { SPEECH_AT } from './speech-switch.mjs';
+import { SPEECH, SPEECH_AT } from './speech-switch.mjs';
 import { wordsIn, loudIn, momentOf, clock } from './stretch-facts.mjs';
 
 export const SWITCH = 'chat.pictures';
@@ -282,6 +282,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
     const rec = {
       v: 1, id: `show-${crypto.randomBytes(8).toString('hex')}`, time: new Date(now()).toISOString(), project, lane: ctx.lane, of,
       ...(what.version ? { version: what.version } : {}), ...(of === 'question' ? { question: what.title } : {}),
+      ...(what.unsearched ? { unsearched: what.unsearched } : {}),
       items: what.items, missing: what.missing.slice(0, MOST_CLIPS), held: what.held,
     };
     keep(rec);
@@ -508,7 +509,11 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
       still: x.asset ? { asset: x.asset, in_s: momentOf(store, rec.project, x.asset, x.in_s, x.out_s), out_s: x.out_s } : {}, ask: askOf(rec.project, rec.items[x.i]),
     }));
     const missing = r.missing.map((m, i) => ({ i: -1 - i, n: m.n, number: number(m), at: span(m), name: m.name ?? null, why: m.why, ask: null, still: null }));
-    return { shown: rec.id, project: rec.project, line: countOf({ of: rec.of, question: rec.question, title: r.title, count: items.length, missing: missing.length, held: r.held }), held: r.held, items: [...items, ...missing].sort((a, b) => (a.n ?? 0) - (b.n ?? 0)) };
+    return {
+      shown: rec.id, project: rec.project, line: countOf({ of: rec.of, question: rec.question, title: r.title, count: items.length, missing: missing.length, held: r.held }), held: r.held,
+      unsearched: rec.unsearched ?? null, speech_shared: store.settingOf(rec.project, SPEECH) === true,
+      items: [...items, ...missing].sort((a, b) => (a.n ?? 0) - (b.n ?? 0)),
+    };
   }
 
   return { show, open, http, resource, route };

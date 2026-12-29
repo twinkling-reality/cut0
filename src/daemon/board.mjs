@@ -158,7 +158,7 @@ export function createBoardRoutes({
       }
       const jobSum = store.jobSummary(project);
       const body = {
-        projects, queue: store.queue(project).map(present),
+        projects, all_settings: store.globalSettings(), queue: store.queue(project).map(present),
         posts: store.listPosts({ project }).slice(-200).map(present),
         assets,
         claims: project ? store.listClaims({ project, limit: 1000 }) : [],

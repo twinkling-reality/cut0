@@ -125,8 +125,9 @@ const wordsOf = (key) => { const s = String(key ?? '').replace(/[._-]+/g, ' ').t
 // ---------- what each setting is called and how its values are said ----------
 
 const SWITCH = (v) => (v ? 'On' : 'Off');
+const SPEECH_LINE = 'Agents can search what is said in your footage. The words leave this Mac.';
 const SETTING = {
-  'share.speech': { label: 'Read what people say', value: SWITCH },
+  'share.speech': { label: 'Spoken Words', value: SWITCH },
   'share.private': { label: 'Read private words, names and notes', value: SWITCH },
   'agent.film_parts': { label: 'Change the film\'s parts and versions', value: SWITCH },
   'vision.faces': { label: 'Find faces', value: SWITCH },
@@ -195,8 +196,8 @@ export function settingsRoom(page, { api, project, title = null, open = null, co
   const me = S = {
     page, api, project, title, connect, onFaceCheck, newRule,
     d: {}, failed: new Set(),
-    open: 'film', start: open, at: {}, from: 0,
-    editing: null, field: null, said: new Map(), typed: new Map(), busy: null,
+    open: 'film', start: open, at: {}, from: 0, scope: 'film', allFilmsNote: null,
+    editing: null, field: null, said: new Map(), saved: new Map(), typed: new Map(), busy: null,
     groups: [], part: null, rows: [], last: null, cur: null, timer: 0, moved: null,
   };
   const rows = h('div', { class: 'st-rows pg-mid scroll-fade' });
@@ -285,12 +286,43 @@ const drawSoon = () => S?.page.drawSoon();
 // ---------- the groups, their parts and their rows ----------
 
 const projectOf = () => (S.d.state?.projects ?? []).find((p) => p.id === S.project) ?? null;
-const settingOf = (name) => { const v = projectOf()?.settings?.[name]; return v === undefined ? DEFAULTS[name] : v; };
+const allSettingsOf = () => S.d.state?.all_settings ?? {};
+const hasOwnSetting = (name) => { const own = projectOf()?.own_settings; return !!own && Object.hasOwn(own, name); };
+const allFilmsValue = (name) => { const all = allSettingsOf(); return Object.hasOwn(all, name) ? all[name] : DEFAULTS[name]; };
+const settingOf = (name, scope = 'film') => {
+  if (scope === 'all') return allFilmsValue(name);
+  const v = projectOf()?.settings?.[name];
+  if (v !== undefined) return v;
+  const a = allSettingsOf()[name];
+  return a !== undefined ? a : DEFAULTS[name];
+};
 const waiting = (k) => !S.d[k] && !S.failed.has(k);
 const unread = (k) => (S.failed.has(k) ? 'Could not be read' : null);
 // What a part with no rows says: nothing while its read is on its way, that it failed, or `none`.
 const noneOf = (k, none) => (waiting(k) ? '' : unread(k) ?? none);
-const settingOp = (name) => (value) => ({ op: 'setting', project: S.project, name, value });
+const settingOp = (name, scope = 'film') => (scope === 'all'
+  ? (value) => ({ op: 'setting', scope: 'all', name, value })
+  : (value) => ({ op: 'setting', project: S.project, name, value }));
+function settingUndoOp(name, scope = 'film') {
+  if (scope === 'all') {
+    const all = allSettingsOf();
+    return Object.hasOwn(all, name)
+      ? { op: 'setting', scope: 'all', name, value: all[name] }
+      : { op: 'setting', scope: 'all', name, inherit: true };
+  }
+  const own = projectOf()?.own_settings;
+  return own && Object.hasOwn(own, name)
+    ? { op: 'setting', project: S.project, name, value: own[name] }
+    : { op: 'setting', project: S.project, name, inherit: true };
+}
+function filmsOpenedLine(name) {
+  const list = S.d.state?.projects ?? [];
+  if (!list.length) return 'Applies to every new film.';
+  const closed = list.filter((p) => p.own_settings?.[name] === false).length;
+  const opened = list.length - closed;
+  if (closed === 0) return `Opens ${plural(opened, 'film')}.`;
+  return `Opens ${opened} of ${plural(list.length, 'film')} (${closed === 1 ? '1 film keeps its own choice' : `${closed} films keep their own choice`}).`;
+}
 
 // The share of the clips a layer covers, from the coverage read: "All", "97 percent" (never 100
 // short of all, never 0 above none), "None"; null when the read does not give it.
@@ -326,18 +358,28 @@ function shareOf(c) {
 //   layer      an analysed layer, which R queues again; `fresh` when it has no earlier results
 //   valueGives a long typed value gives way to its name in the row (whole on the right); in every
 //              other row a long name gives way to its value
-function settingRow(name, facts = []) {
+function settingRow(name, facts = [], { scope = 'film', key = name, sub = null, sentence = null, showAllOrigin = false } = {}) {
   const m = SETTING[name];
   const kind = ALLOWED[name];
-  const v = settingOf(name);
-  const op = settingOp(name);
+  const v = settingOf(name, scope);
+  const op = settingOp(name, scope);
   const again = ['state'];
-  const change = kind === 'boolean' ? { kind: 'choice', options: ON_OFF, now: v, op, again }
-    : Array.isArray(kind) ? { kind: 'choice', options: kind.map((x) => [x, m.value(x)]), now: v, op, again }
-      : name === 'run.start_after_s' ? { kind: 'choice', options: WAITS.map((x) => [x, m.value(x)]), now: v, op, again }
+  const undo = () => settingUndoOp(name, scope);
+  const change = kind === 'boolean' ? { kind: 'choice', options: ON_OFF, now: v, op, again, undo, scope, settingName: name }
+    : Array.isArray(kind) ? { kind: 'choice', options: kind.map((x) => [x, m.value(x)]), now: v, op, again, undo, scope, settingName: name }
+      : name === 'run.start_after_s' ? { kind: 'choice', options: WAITS.map((x) => [x, m.value(x)]), now: v, op, again, undo, scope, settingName: name }
         // A number as it is typed; anything that is not a whole number goes as typed and the daemon says why not.
-        : { kind: 'number', text: String(v), max: 6, op: (t) => op(/^\d+$/.test(t) ? Number(t) : t), again };
-  return { key: name, name: m.label, value: S.d.state ? m.value(v) : '', facts, change };
+        : { kind: 'number', text: String(v), max: 6, op: (t) => op(/^\d+$/.test(t) ? Number(t) : t), again, undo, scope, settingName: name };
+  const own = scope === 'film' && hasOwnSetting(name)
+    ? { name, film: projectOf()?.title ?? S.title ?? 'This film', allValue: m.value(allFilmsValue(name)) }
+    : null;
+  const allImpact = scope === 'all' && kind === 'boolean' && v === true ? filmsOpenedLine(name) : null;
+  return {
+    key, name: m.label, value: S.d.state ? m.value(v) : '',
+    ...(sub ? { sub } : {}), ...(sentence ? { sentence } : {}),
+    ...(own ? { ownChoice: own } : {}), ...(allImpact ? { allImpact } : {}),
+    facts: [...facts], change,
+  };
 }
 
 // How much of this Mac heavy work may take: four whole numbers, each the one cut0 works out for this
@@ -440,10 +482,10 @@ const lookHereRow = () => settingRow('look.here', [
 // then what went: while it is on, and after that for as long as any did. A cost that is not known
 // counts as the most it could have been, and the words say so.
 const dollars = (v) => (v > 0 && v < 0.01 ? 'Less than $0.01' : `$${Number(v).toFixed(2).replace(/\.00$/, '')}`);
-function stillsFacts() {
+function stillsFacts(scope = 'film') {
   const s = S.d.stills;
   const sent = Number(s?.stills) || 0;
-  const limit = (name) => SETTING[name].value(settingOf(name));
+  const limit = (name) => SETTING[name].value(settingOf(name, scope));
   const facts = [
     ['What leaves', 'Small stills of clips, with their times and the clip\'s length'],
     ['Goes to', 'Anthropic, who make Claude'],
@@ -456,34 +498,34 @@ function stillsFacts() {
   if (!s) return facts;
   const cost = dollars(s.cost_usd).replace(/^L/, 'l');
   if (sent) facts.push(['Sent', `${plural(sent, 'still')} of ${plural(s.clips, 'clip')}, for ${s.unknown_costs ? `${cost} at most, ${plural(s.unknown_costs, 'cost')} not known` : `${cost}, last on ${dayOf(s.last)}`}`]);
-  else if (settingOf('vlm.cloud')) facts.push(['Sent', 'None yet', true]);
+  else if (settingOf('vlm.cloud', scope)) facts.push(['Sent', 'None yet', true]);
   return facts;
 }
 // The settings that are a number, as the numbers of the row they belong to.
-const numbersOf = (names) => names.map((name) => {
-  const { text, max, op, again } = settingRow(name).change;
-  return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name)), text, max, op, again };
+const numbersOf = (names, scope = 'film') => names.map((name) => {
+  const { text, max, op, again, undo } = settingRow(name, [], { scope }).change;
+  return { name: SETTING[name].label, word: SETTING[name].value(settingOf(name, scope)), text, max, op, again, undo };
 });
 // The row: on and off, and its two numbers.
-function stillsRow() {
-  const r = settingRow('vlm.cloud', stillsFacts());
-  r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd']);
+function stillsRow(scope = 'film') {
+  const r = settingRow('vlm.cloud', stillsFacts(scope), { scope, showAllOrigin: true });
+  r.change.numbers = numbersOf(['vlm.stills_max', 'vlm.cap_usd'], scope);
   return r;
 }
 // The pictures an agent asks for to look at itself (frames.mjs): another thing than the row above, which
 // has cut0 send stills to one company to be described. Its two limits are there while it is on; what went
 // is said while it is on, and after that for as long as any did.
 const FRAMES_LINE = 'Agents get small stills of this film, which go to the company that runs their AI.';
-function framesRow() {
-  const on = settingOf('share.frames') === true;
+function framesRow(scope = 'film') {
+  const on = settingOf('share.frames', scope) === true;
   const s = S.d.frames;
   const limits = on ? ['share.frames_call', 'share.frames_day'] : [];
-  const facts = [['Who may ask', 'This film\'s agents alone'], ['Never sent', 'Whole clips, sound, anything you hold back'], ...limits.map((n) => [SETTING[n].label, SETTING[n].value(settingOf(n))])];
+  const facts = [['Who may ask', 'This film\'s agents alone'], ['Never sent', 'Whole clips, sound, anything you hold back'], ...limits.map((n) => [SETTING[n].label, SETTING[n].value(settingOf(n, scope))])];
   if (s?.total) facts.push(['Sent', `${plural(s.today, 'picture')} today, ${s.total} in all`]);
   else if (s && on) facts.push(['Sent', 'None yet', true]);
-  const r = settingRow('share.frames', facts);
+  const r = settingRow('share.frames', facts, { scope, showAllOrigin: true });
   r.sentence = FRAMES_LINE;
-  r.change.numbers = numbersOf(limits);
+  r.change.numbers = numbersOf(limits, scope);
   return r;
 }
 
@@ -636,10 +678,20 @@ function groupsOf() {
   });
 
   const agents = [['Who', 'This film\'s agents, and those with no film']];
+  const permScope = S.scope === 'all' ? 'all' : 'film';
+  const permOpts = { scope: permScope, showAllOrigin: true };
   // What agents may read and change, then what shows pictures. The two that send stills read alike, so the
   // one that sends none stands between them. Last what they are told, so no other row takes more presses.
-  const permissions = [settingRow('share.speech', agents), settingRow('vision.faces', [['Where', 'On this Mac alone']]), settingRow('share.private', agents), settingRow('agent.film_parts', agents), framesRow(),
-    { ...settingRow('chat.pictures'), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' }, stillsRow(), settingRow('presence.say')];
+  const permissions = [
+    settingRow('share.speech', agents, { ...permOpts, sub: SPEECH_LINE, sentence: SPEECH_LINE }),
+    settingRow('vision.faces', [['Where', 'On this Mac alone']], permOpts),
+    settingRow('share.private', agents, permOpts),
+    settingRow('agent.film_parts', agents, permOpts),
+    framesRow(permScope),
+    { ...settingRow('chat.pictures', [], permOpts), sentence: 'A clip a chat shows you plays in the chat, from this Mac. Nothing goes to the AI.' },
+    stillsRow(permScope),
+    settingRow('presence.say', [], permOpts),
+  ];
   const savedProfiles = S.d.profiles?.profiles ?? [];
   const profileRow = savedProfiles.length ? (() => {
     const active = S.d.profiles?.effective ?? null;
@@ -750,6 +802,10 @@ function groupsOf() {
     return list.filter((sw) => sw.op).map((sw) => ({ ...sw, name: OF_A_CHAT[sw.name], word: SWITCH(sw.now) })).sort((a, b) => (b.name === VERSIONS_CHAT) - (a.name === VERSIONS_CHAT));
   };
   const chats = chatsPart(S, { when: (t) => whenOf(t, now), none: noneOf('chats', ''), connect: () => S.connect(), folderOf, of: (lane) => { const l = (lanes ?? []).find((x) => x.lane === lane); return l ? { model: modelOf(l.model), work: l.work?.scene_name } : {}; } });
+  const chatSpeech = S.d.state
+    ? settingRow('share.speech', [['Film', projectOf()?.title ?? S.title ?? 'This film']], { scope: 'film', key: 'chats:share.speech', sub: SPEECH_LINE, sentence: SPEECH_LINE, showAllOrigin: true })
+    : null;
+  if (chatSpeech) chats.rows = [chatSpeech, ...chats.rows];
   // The folders of no chat of the film stand with the footage.
   const taken = [...(S.d.chats?.chats ?? []), ...(S.d.chats?.everywhere ?? [])].map(folderAt).filter(Boolean);
   const ccRows = wrongFirst(ccAll.filter((x) => !taken.some((t) => t.x === x)).map(ccRow));
@@ -798,8 +854,8 @@ const STARTS = {
   footage: { reads: ['state', 'folders'], row: () => (S.d.folders?.folders?.length === 0 && !Object.values(projectOf()?.assets ?? {}).some(Boolean) ? 'folder-add' : null) },
   // Back from the check of the strangers, on its row.
   analysed: { reads: ['analyzers', 'strangers'], row: () => 'strangers' },
-  // On his newest chat, once they are in.
-  chats: { reads: ['state', 'chats'], row: (groups) => groups.find((g) => g.key === 'chats')?.parts[0].rows[0]?.key ?? 'chat-add' },
+  // On his newest chat, once they are in; with none yet, on Connect a chat.
+  chats: { reads: ['state', 'chats'], row: (groups) => { const rows = groups.find((g) => g.key === 'chats')?.parts[0].rows ?? []; return rows.find((r) => r.key.startsWith('chat:'))?.key ?? 'chat-add'; } },
 };
 function startAt(groups) {
   if (S.start === null) return;
@@ -863,38 +919,110 @@ function sections() {
 
 // Narrower than this "This browser" and the whole of its value have no room side by side (219 and the 8 between).
 const SHORT_PX = 240;
-// Whether a change stands in the row itself, where its value stood: what is typed, and On and Off. On a phone
-// a row pressed may stand alone, and everything of it with it.
-const brief = (c) => ['text', 'number'].includes(c?.kind) || (c?.kind === 'choice' && c.options === ON_OFF);
+// Whether a change stands in the row itself, where its value stood: what is typed.
+const brief = (c) => ['text', 'number'].includes(c?.kind);
 const turns = (r) => r.change?.options === ON_OFF && typeof r.change.now === 'boolean';
-const inRow = (r) => !!r && S.editing?.key === r.key && ['text', 'number', 'choice'].includes(S.editing.kind) && !S.editing.number && brief(r.change) && !(S.page.small && S.page.phase === 'one');
+const inRow = (r) => !!r && S.editing?.key === r.key && ['text', 'number'].includes(S.editing.kind) && !S.editing.number && brief(r.change) && !(S.page.small && S.page.phase === 'one');
 const factsOf = (r) => (r.facts ?? []).filter((x) => x && x[0] && x[1]).slice(0, FACTS);
 // What there is to say of a row beside its value.
-const saysMore = (r) => factsOf(r).length > 0 || !![r.sentence ?? []].flat().length || !!r.copy;
+const saysMore = (r) => factsOf(r).length > 0 || !![r.sentence ?? []].flat().length || !!r.copy || !!r.ownChoice || !!r.allImpact || (r.change?.switches?.length ?? 0) > 0;
+
+// Keep keyboard focus on the exact switch or scope button across redraws.
+function keepFocus(box, run) {
+  const act = document.activeElement;
+  const sel = act && box.contains(act)
+    ? ['data-turn', 'data-sub-turn', 'data-scope', 'data-inherit', 'data-undo', 'data-edit-num', 'data-sub-opt']
+      .map((a) => (act.hasAttribute(a) ? `[${a}=${JSON.stringify(act.getAttribute(a))}]` : null))
+      .find(Boolean)
+    : null;
+  run();
+  if (sel) box.querySelector(sel)?.focus({ preventScroll: true });
+}
+
+function editBarEl() {
+  return h('div', { class: 'st-edit-bar' },
+    S.field,
+    h('button', { type: 'button', class: 'st-save', 'data-save': 'true', text: 'Save', onmousedown: (ev) => ev.preventDefault(), onclick: () => save() }));
+}
+
+function savedBarEl(r, compact = false) {
+  const saved = r && S.saved.get(r.key);
+  if (!saved) return null;
+  return h('div', { class: `st-saved${compact ? ' compact' : ''}`, 'data-saved': r.key, role: 'status', 'aria-live': 'polite' },
+    h('span', { class: 'st-saved-text', text: saved.line }),
+    saved.undo ? h('button', { type: 'button', class: 'st-inline-btn', 'data-undo': r.key, disabled: S.busy === r.key, text: 'Undo', onclick: () => undoSaved(r) }) : null);
+}
+
+function setScope(next) {
+  if (S.scope === next || S.busy) return;
+  S.scope = next;
+  S.allFilmsNote = null;
+  stopEditing();
+  S.page.draw();
+}
+
 // The open part's rows. One of more than WHOLE shows WINDOW of them, the ones round the chosen row,
 // with the count of those before and after as pale lines; the row that adds one stands after them, and
 // choosing it moves nothing.
 function drawRows(lay, part, cur) {
   const box = S.parts.rows;
-  const changing = (r) => h('div', { class: `st-row chosen chosen-band${r === part.last ? ' adds' : ''}`, 'data-row': r.key }, h('span', { class: 'st-name', text: r.name }), S.editing.kind === 'choice' ? choicesEl(r) : S.field);
-  const rowEl = (r) => (inRow(r) ? changing(r) : h('button', { class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`, type: 'button', 'data-row': r.key, onclick: () => press(r) },
-    h('span', { class: 'st-name', text: r.name }), h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${turns(r) && ['On', 'Off'].includes(r.value) ? ' told' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }),
-    // On or off is changed by a press on its switch; a press beside it only chooses the row.
-    turns(r) ? h('span', { class: `switch-sign${r.change.now ? ' on' : ''}`, 'data-turn': r.key, onclick: (ev) => { ev.stopPropagation(); flip(r); } }) : null));
+  const changing = (r) => h('div', { class: `st-row chosen chosen-band${r === part.last ? ' adds' : ''}`, 'data-row': r.key },
+    h('span', { class: 'st-name', text: r.name }),
+    S.editing.kind === 'choice' ? choicesEl(r) : editBarEl());
+  const switchRowEl = (r) => h('div', {
+    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.sub ? ' has-sub' : ''}`,
+    'data-row': r.key,
+    onclick: () => press(r),
+  },
+  h('button', { type: 'button', class: 'st-row-hit', onclick: (ev) => { ev.stopPropagation(); press(r); } },
+    h('span', { class: 'st-row-text' },
+      h('span', { class: 'st-name', text: r.name }),
+      r.sub ? h('span', { class: 'st-row-sub', text: r.sub }) : null)),
+  r.ownChoice ? h('span', { class: 'st-own', text: 'This film' }) : null,
+  h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${['On', 'Off'].includes(r.value) ? ' told' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }),
+  h('button', {
+    type: 'button', class: 'st-switch', role: 'switch',
+    'aria-checked': String(r.change.now), 'aria-label': r.name,
+    'data-turn': r.key, disabled: S.busy === r.key,
+    onclick: (ev) => { ev.stopPropagation(); flip(r); },
+  }, h('span', { class: `switch-sign${r.change.now ? ' on' : ''}` })));
+  const plainRowEl = (r) => h('button', {
+    class: `st-row hover-band${r === cur ? ' chosen chosen-band' : ''}${S.busy === r.key ? ' busy' : ''}${r.valueGives ? ' value-gives' : ''}${r === part.last ? ' adds' : ''}`,
+    type: 'button', 'data-row': r.key, onclick: () => press(r),
+  },
+  h('span', { class: 'st-name', text: r.name }),
+  h('span', { class: `st-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}`, text: lay.grid.w < SHORT_PX ? r.short || r.value : r.value }));
+  const rowEl = (r) => (inRow(r) ? changing(r) : turns(r) ? switchRowEl(r) : plainRowEl(r));
   const rest = (n, word, to) => h('button', { class: 'st-rest', type: 'button', 'data-rest': word, text: `${n} ${word}`, onclick: () => choose(to.key) });
+  const filmLabel = projectOf()?.title ?? S.title ?? 'This Film';
+  const scopeNote = S.scope === 'all'
+    ? (S.allFilmsNote ?? (cur?.allImpact ?? 'Default for every film without its own choice, including new films.'))
+    : null;
+  const scopeBar = part.key === 'permissions'
+    ? h('div', { class: 'st-scope-wrap' },
+      h('div', { class: 'st-scope', role: 'group', 'aria-label': 'Permissions scope' },
+        h('button', { type: 'button', class: `st-scope-btn${S.scope === 'film' ? ' on' : ''}`, 'data-scope': 'film', 'aria-pressed': String(S.scope === 'film'), onclick: () => setScope('film') }, filmLabel),
+        h('button', { type: 'button', class: `st-scope-btn${S.scope === 'all' ? ' on' : ''}`, 'data-scope': 'all', 'aria-pressed': String(S.scope === 'all'), onclick: () => setScope('all') }, 'All Films')),
+      scopeNote ? h('p', { class: 'st-scope-note', 'data-scope-note': 'all', text: scopeNote }) : null)
+    : null;
+  const smallSaved = S.page.small && S.page.phase !== 'one' ? savedBarEl(cur, true) : null;
   const n = part.rows.length;
   const c = part.rows.indexOf(cur);
   if (n <= WHOLE) S.from = 0;
   else if (c >= 0) S.from = clamp(S.from, c - WINDOW + 1, c);
   const from = clamp(S.from, 0, Math.max(0, n - WINDOW));
   const to = n > WHOLE ? from + WINDOW : n;
-  fill(box, [
-    from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
-    ...part.rows.slice(from, to).map(rowEl),
-    to < n ? rest(n - to, 'more', part.rows[to]) : null,
-    !n && part.none ? h('p', { class: 'st-none', text: part.none }) : null,
-    part.last ? rowEl(part.last) : null,
-  ], part.key);
+  keepFocus(box, () => {
+    fill(box, [
+      scopeBar,
+      smallSaved,
+      from > 0 ? rest(from, 'before', part.rows[from - 1]) : null,
+      ...part.rows.slice(from, to).map(rowEl),
+      to < n ? rest(n - to, 'more', part.rows[to]) : null,
+      !n && part.none ? h('p', { class: 'st-none', text: part.none }) : null,
+      part.last ? rowEl(part.last) : null,
+    ], `${part.key}:${S.scope}`);
+  });
   // A row reaches 8 past its words on each side for its band; the words keep their place.
   box.style.setProperty('--w', `${lay.grid.w + 16}px`);
   Object.assign(box.style, { left: `${lay.grid.x - 8}px`, top: `${lay.grid.y}px`, width: `${lay.wide}px`, maxHeight: `${lay.grid.h}px` });
@@ -904,7 +1032,7 @@ function drawRows(lay, part, cur) {
 // What the number keys pick on a row being changed, in order: each choice of its one setting, where it
 // has one, then On and Off of each of its switches that can be switched here, then each of its numbers.
 const picksOf = (c) => [
-  ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again })),
+  ...(c.kind === 'switches' ? [] : c.options).map(([v, word]) => ({ v, word, now: c.now, op: c.op, again: c.again, undo: c.undo, scope: c.scope, settingName: c.settingName })),
   ...(c.switches ?? []).filter((sw) => sw.op).flatMap((sw) => (sw.options ?? ON_OFF).map(([v, word]) => ({ v, word, now: sw.now, op: sw.op, again: sw.again, of: sw.name }))),
   ...(c.numbers ?? []).map((number) => ({ number, word: number.word })),
 ];
@@ -913,18 +1041,74 @@ const choiceEl = (n, word, on) => h('button', { class: `st-choice${on ? ' on' : 
   h('span', { class: 'frame-key', text: String(n) }), h('span', { class: 'frame-label', text: word }));
 const choicesEl = (r) => h('div', { class: 'st-choices' }, ...r.change.options.map(([v, word], i) => choiceEl(i + 1, word, v === r.change.now)));
 
-// A fact that is one of the row's switches or numbers, while a row with one choice is changed: with its
-// keys and what it does under them, or the field in a number's place; null for any other.
-function ownAt(r, e, label) {
-  if (e?.number) return e.number === label ? h('dd', {}, S.field) : null;
-  if (e?.kind !== 'choice') return null;
-  const own = picksOf(r.change).map((o, i) => ({ ...o, n: i + 1 })).filter((o) => (o.of ?? o.number?.name) === label);
-  const sentence = (r.change.switches ?? []).find((sw) => sw.name === label)?.sentence;
-  return own.length ? h('dd', {}, h('div', { class: 'st-choices' }, ...own.map((o) => choiceEl(o.n, o.word, !o.number && o.v === o.now))), sentence ? h('p', { class: 'st-d-sentence', text: sentence }) : null) : null;
+function openNumberEditor(r, num) {
+  if (S.busy) return;
+  choose(r.key);
+  S.said.delete(r.key);
+  S.editing = { key: r.key, kind: 'number', number: num.name };
+  openField(S.typed.get(`${r.key} ${num.name}`) ?? num.text, { number: true, max: num.max, label: num.name });
+}
+
+function flipSub(r, sw, nextVal = !sw.now) {
+  if (S.busy || !sw.op) return;
+  choose(r.key);
+  stopEditing();
+  S.said.delete(r.key);
+  const canUndo = typeof sw.now === 'boolean' || sw.now !== null;
+  const undo = canUndo ? { op: sw.op(sw.now), again: sw.again } : null;
+  send(r, sw.op(nextVal), sw.again, null, { undo });
+}
+
+// Inline controls inside the detail <dl>: boolean switches are always live real <button role="switch">,
+// multi-option switches are visible pill toggles, and numeric limits have an inline Change button + Save bar.
+function subControlEl(r, sw) {
+  if (!sw.op) return null;
+  const opts = sw.options ?? ON_OFF;
+  if (opts === ON_OFF && typeof sw.now === 'boolean') {
+    return h('button', {
+      type: 'button', class: 'st-switch', role: 'switch',
+      'aria-checked': String(sw.now), 'aria-label': sw.name,
+      'data-sub-turn': sw.name, disabled: S.busy === r.key,
+      onclick: () => flipSub(r, sw, !sw.now),
+    }, h('span', { class: `switch-sign${sw.now ? ' on' : ''}` }));
+  }
+  if (opts.length === 1) {
+    const [val, word] = opts[0];
+    return h('button', {
+      type: 'button', class: 'st-inline-btn',
+      'data-sub-opt': `${sw.name}:${word}`, disabled: S.busy === r.key,
+      text: word, onclick: () => flipSub(r, sw, val),
+    });
+  }
+  return h('div', { class: 'st-seg', role: 'group', 'aria-label': sw.name },
+    ...opts.map(([val, word]) => h('button', {
+      type: 'button', class: `st-seg-btn${val === sw.now ? ' on' : ''}`,
+      'aria-pressed': String(val === sw.now),
+      'data-sub-opt': `${sw.name}:${word}`, disabled: S.busy === r.key,
+      text: word, onclick: () => { if (val !== sw.now) flipSub(r, sw, val); },
+    })));
+}
+
+function ownAt(r, e, label, displayValue) {
+  if (e?.number) return e.number === label ? h('dd', {}, editBarEl()) : null;
+  const sw = (r.change?.switches ?? []).find((s) => s.name === label);
+  if (sw) {
+    return h('dd', {},
+      subControlEl(r, sw),
+      sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null);
+  }
+  const num = (r.change?.numbers ?? []).find((x) => x.name === label);
+  if (num) {
+    return h('dd', {},
+      h('span', { class: 'st-num-row' },
+        h('span', { text: displayValue }),
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-edit-num': num.name, disabled: S.busy === r.key, text: 'Change', onclick: () => openNumberEditor(r, num) })));
+  }
+  return null;
 }
 
 // What the chosen row and its commands are about: the row, and what of it he is changing.
-const inHandOf = (r) => `${r?.key} ${S.editing?.kind} ${S.editing?.number?.name}`;
+const inHandOf = (r) => `${r?.key} ${S.scope} ${S.editing?.kind} ${S.editing?.number}`;
 // What the chosen row does not say itself, under its name: a value cut there, or alone on a phone; its choices
 // while it is changed; what was said about the last change; a sentence only when a read gives one; its facts.
 function drawDetail(lay, r) {
@@ -940,29 +1124,45 @@ function drawDetail(lay, r) {
       if (e.line) kids.push(h('p', { class: `st-d-said${e.fault ? ' refused' : ''}`, text: e.line }));
     } else if (e?.kind === 'out') {
       kids.push(h('p', { class: 'st-d-sentence', 'data-ask': 'out', text: e.question }));
-    } else if (S.field && !e?.number && !inRow(r)) kids.push(S.field);
+    } else if (S.field && !e?.number && !inRow(r)) kids.push(editBarEl());
     else if ((!e || e.number) && r.value && cut('value')) kids.push(h('p', { class: `st-d-value${r.absent ? ' absent' : ''}${r.fault ? ' fault' : ''}${S.busy === r.key ? ' busy' : ''}`, text: r.value }));
+    const saved = !e ? S.saved.get(r.key) : null;
+    if (saved) kids.push(savedBarEl(r));
+    if (r.ownChoice && !e) {
+      kids.push(h('div', { class: 'st-own-bar', 'data-own': r.ownChoice.name },
+        h('span', { class: 'st-own-text', text: `Set for ${r.ownChoice.film}.` }),
+        h('button', { type: 'button', class: 'st-inline-btn', 'data-inherit': r.ownChoice.name, disabled: S.busy === r.key, text: 'Use All Films', onclick: () => inheritSetting(r) })));
+    }
+    const impact = saved?.note ?? r.allImpact ?? null;
+    if (impact && !e) kids.push(h('p', { class: 'st-d-sentence', 'data-opens-count': r.key, text: impact }));
     const said = S.said.get(r.key);
     if (said && !e) kids.push(h('p', { class: `st-d-said${said.refused ? ' refused' : ''}`, 'data-said': r.key, text: said.line }));
     for (const text of [r.sentence ?? []].flat()) kids.push(h('p', { class: 'st-d-sentence', text }));
     if (r.copy) kids.push(h('p', { class: 'st-d-sentence st-copy' }, ...wordsWhole(r.copy)));
-    // A row with switches, while it is changed: each switch as a label and value row at the head
-    // of its facts, its choice where a value stands and its sentence under that; the numbers run
-    // on from one switch to the next.
-    let n = 0;
-    const switches = e?.kind !== 'switches' ? [] : r.change.switches.flatMap((sw) => [
+    // A row with multiple switches (Claude Code folders): every on/off switch stands live on its own row.
+    const switches = r.change?.kind !== 'switches' ? [] : r.change.switches.flatMap((sw) => [
       h('dt', { text: sw.name }),
       h('dd', {},
-        sw.op ? h('div', { class: 'st-choices' }, ...ON_OFF.map(([v, word]) => choiceEl(++n, word, v === sw.now))) : null,
+        subControlEl(r, sw),
         sw.sentence ? h('p', { class: 'st-d-sentence', text: sw.sentence }) : null),
     ]);
     const facts = factsOf(r);
-    if (switches.length || facts.length) kids.push(h('dl', { class: `st-facts${switches.length ? ' st-switches' : ''}` }, ...switches, ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
-    // What can be done with it, as a button, beside its words in the command row.
-    if (['do', 'act'].includes(r.change?.kind) && !e) kids.push(h('button', { type: 'button', class: 'only-action st-do', text: r.change.label, disabled: S.busy === r.key, onclick: () => change() }));
+    const hasLiveSwitches = switches.length > 0 || (r.change?.switches?.length ?? 0) > 0;
+    if (switches.length || facts.length) {
+      kids.push(h('dl', { class: `st-facts${hasLiveSwitches ? ' st-switches' : ''}` },
+        ...switches,
+        ...facts.flatMap(([k, v, absent]) => [h('dt', { text: k }), ownAt(r, e, k, v) ?? h('dd', { class: absent ? 'absent' : null, text: v })])));
+    }
+    // Visible action button for acts, value editors, and multi-option choices (never hidden behind Enter).
+    const showAction = !e && r.change && (
+      ['do', 'act'].includes(r.change.kind)
+      || ['text', 'number'].includes(r.change.kind)
+      || (r.change.kind === 'choice' && !turns(r) && (r.change.options?.length ?? 0) > 0)
+    );
+    if (showAction) kids.push(h('button', { type: 'button', class: 'only-action st-do', text: r.change.label ?? 'Change', disabled: S.busy === r.key, onclick: () => change() }));
     if (kids.length || cut('name')) kids.unshift(h('p', { class: 'st-d-name', text: r.name }));
   }
-  fill(box, kids, inHandOf(r));
+  keepFocus(box, () => fill(box, kids, inHandOf(r)));
   box.dataset.row = r?.key ?? '';
   Object.assign(box.style, { left: `${lay.right.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.right.x}px`, maxHeight: `${lay.bottom - lay.top}px` });
   if (e && S.field && document.activeElement !== S.field) S.field.focus();
@@ -985,7 +1185,8 @@ function commandsOf(r) {
   if (S.rows.length) cmds.push({ id: 'rows', keys: ['←', '→'], label: 'Settings' });
   if (r && !S.busy) {
     if (r.layer) cmds.push({ id: 'analyse', keys: ['R'], label: 'Analyse again' });
-    else if (r.change) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
+    else if (turns(r)) cmds.push({ id: 'switch', keys: ['Space'], label: 'Switch' });
+    else if (r.change && r.change.kind !== 'switches' && !(r.change.kind === 'choice' && !r.change.options?.length)) cmds.push({ id: 'change', keys: ['Return'], label: r.change.label ?? 'Change' });
     if (r.out) cmds.push({ id: 'out', keys: ['Z'], label: 'Take out' });
     // Four at most: the row that adds one is in sight, and A still goes to it.
     if (S.last && r !== S.last && cmds.length < 4) cmds.push({ id: 'add', keys: ['A'], label: S.last.name });
@@ -995,6 +1196,7 @@ function commandsOf(r) {
 function command(id) {
   if (id === 'cancel') return S.page.back();
   if (id === 'save') return save();
+  if (id === 'switch') return S.cur && turns(S.cur) && flip(S.cur);
   if (id === 'change') return change();
   if (id === 'add') return add();
   if (id === 'out') return askOut();
@@ -1021,11 +1223,17 @@ function onKey(ev) {
     if (k === 'Enter') { ev.preventDefault(); save(); } else if (k === 'Escape') { ev.preventDefault(); S.page.back(); }
     return true;
   }
+  // Let real switches and buttons handle Space and Enter natively when focused via Tab.
+  if ((k === ' ' || k === 'Enter') && ev.target instanceof HTMLButtonElement
+    && ev.target.matches('.st-switch, .st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn, .st-do')) {
+    return false;
+  }
   // While a choice is open only its numbers and Esc do anything; while a line is, Return copies it.
   if (S.editing) {
     if (/^[1-9]$/.test(k)) pick(Number(k)); else if (k === 'Enter') save(); else return k !== 'Escape';
     return true;
   }
+  if (k === ' ' && S.cur && turns(S.cur)) { ev.preventDefault(); flip(S.cur); return true; }
   if (k === 'ArrowLeft' || k === 'ArrowRight') { stepRow(k === 'ArrowLeft' ? -1 : 1); return true; }
   const does = { r: analyse, a: add, z: askOut, n: S.newRule, Enter: () => change() }[k.length === 1 ? k.toLowerCase() : k];
   if (!does) return false;
@@ -1044,23 +1252,40 @@ function openPart(key) {
 // Where a group pressed by its heading opens: at its part with something wrong in it, else its first.
 const firstOf = (key) => { const { parts } = S.groups.find((g) => g.key === key); return (parts.find((x) => x.word) ?? parts[0]).key; };
 // A press on a row chooses it. One that only opens a field has nothing to show before that, so it
-// opens at once; nothing is sent until Return. On a phone one with no more to say is changed where it stands, and
-// one with choices has them there at once, over what it says.
+// opens at once; nothing is sent until Save/Return.
 function press(r) {
   const here = S.page.small && !saysMore(r) && (!r.change || brief(r.change));
   if (here) S.page.keys = 'middle'; else S.page.chose();
   choose(r.key);
   S.page.draw();
+  // Refresh Claude Code folder paths in the background when selecting one.
+  if (r.change?.kind === 'switches') load(['cc']);
   // One that only opens another place (`opens`) does so by the same press.
-  if ((r.change?.hint || r.change?.opens || (S.page.small && (!saysMore(r) || r.change?.kind === 'choice') && !['act', 'do'].includes(r.change?.kind))) && S.cur?.key === r.key) change();
+  if ((r.change?.hint || r.change?.opens || (S.page.small && !turns(r) && (!saysMore(r) || r.change?.kind === 'choice') && !['act', 'do'].includes(r.change?.kind))) && S.cur?.key === r.key) change();
 }
 function flip(r) {
   if (S.busy) return;
   choose(r.key);
   stopEditing();
   S.said.delete(r.key);
+  const nextVal = !r.change.now;
+  const undoOp = r.change.undo ? r.change.undo() : r.change.op(r.change.now);
+  const note = r.change.scope === 'all' && nextVal === true && r.change.settingName ? filmsOpenedLine(r.change.settingName) : null;
+  if (r.change.scope === 'all') S.allFilmsNote = note;
   S.page.draw();
-  send(r, r.change.op(!r.change.now), r.change.again);
+  send(r, r.change.op(nextVal), r.change.again, null, { undo: { op: undoOp, again: r.change.again }, note });
+}
+function inheritSetting(r) {
+  if (S.busy || !r?.ownChoice) return;
+  const name = r.ownChoice.name;
+  const prevOp = settingUndoOp(name, 'film');
+  send(r, { op: 'setting', project: S.project, name, inherit: true }, ['state'], null, { undo: { op: prevOp, again: ['state'] } });
+}
+function undoSaved(r) {
+  const saved = r && S.saved.get(r.key);
+  if (S.busy || !saved?.undo) return;
+  if (r.change?.scope === 'all') S.allFilmsNote = null;
+  send(r, saved.undo.op, saved.undo.again, null, { isUndo: true });
 }
 // On a phone a row with no more to say than its choices stood alone for them only.
 function leaveAlone() {
@@ -1079,6 +1304,7 @@ function choose(key) {
   S.start = null;
   stopEditing();
   S.page.draw();
+  if (S.rows[i]?.key?.startsWith('cc:') && S.rows[i]?.change?.kind === 'switches') load(['cc']);
 }
 function stepRow(d) {
   const to = S.rows[S.rows.indexOf(S.cur) + d];
@@ -1092,25 +1318,24 @@ function stopEditing() {
   S.field = null;
 }
 
-// Return on the chosen setting: its choices, numbered, or the field with its value.
-// Nothing is sent yet.
+// Return on the chosen setting: flips a boolean switch directly, opens a value editor with Save, or opens choices.
 function change(typed = false) {
   const r = S.cur;
   if (!r?.change || S.busy || S.editing || S.start !== null) return;
   S.said.delete(r.key);
   const c = r.change;
+  if (turns(r)) return flip(r);
+  if (c.kind === 'switches') return;
+  if (c.kind === 'choice' && !c.options?.length) return;
   if (c.kind === 'act') return send(r, c.op?.(), c.again);
   if (c.kind === 'do') return c.run(r);
   if (c.folder && !typed) return chooseOne(r, c);
   S.editing = { key: r.key, kind: c.kind };
-  if (c.kind !== 'choice' && c.kind !== 'switches') {
+  if (c.kind !== 'choice') {
     // What was typed and refused stands in the field again, so a long path is not typed twice.
     return openField(S.typed.get(r.key) ?? c.text ?? '', { number: c.kind === 'number', hint: c.hint, max: c.max, label: r.name });
   }
   S.page.draw();
-  // A folder's switches are read again as they open: the daemon learns a folder's path a while
-  // after its chats are first read and says so nowhere else, so the third switch may be there now.
-  if (c.kind === 'switches') load(['cc']);
 }
 
 // A folder to add: chosen in the Mac's own window, which is the yes, so it is sent at once, its name on the
@@ -1194,10 +1419,11 @@ function pick(n) {
   stopEditing();
   leaveAlone();
   if (o.v === o.now) { S.page.draw(); return; }
-  return send(r, o.op(o.v), o.again);
+  const undo = o.undo ? { op: o.undo(), again: o.again } : { op: o.op(o.now), again: o.again };
+  return send(r, o.op(o.v), o.again, null, { undo });
 }
 
-// Return in the field: what was typed is sent, once, unless it is what was there.
+// Save button or Return in the field: what was typed is sent, once, unless it is what was there.
 function save() {
   const r = S.cur;
   const e = S.editing;
@@ -1214,14 +1440,15 @@ function save() {
   const key = e.number ? `${r.key} ${e.number}` : r.key;
   S.typed.delete(key);
   if (text === String(c.text ?? '').trim()) { S.page.draw(); return; }
-  return send(r, c.run ? null : c.op(text), c.again, { key, text, hint: !!c.hint, run: c.run });
+  const undo = c.undo ? { op: c.undo(), again: c.again } : (!c.hint && c.text !== undefined && !c.run ? { op: c.op(c.text), again: c.again } : null);
+  return send(r, c.run ? null : c.op(text), c.again, { key, text, hint: !!c.hint, run: c.run }, { undo });
 }
 
 // One owner op through begin and finish, as the Library sends asset_label, or an act with a route of
 // its own (`post`); then the reads it changed read again. A refusal shows the daemon's reason where
 // the value stands and nothing changes; `typed` is what was typed, kept for the next try in a field
 // that holds nothing of its own, and in any field when it was not his words that were refused.
-async function send(r, op, again, typed = null) {
+async function send(r, op, again, typed = null, { undo = null, note = null, isUndo = false } = {}) {
   const me = S;
   me.busy = r.key;
   me.said.delete(r.key);
@@ -1242,6 +1469,8 @@ async function send(r, op, again, typed = null) {
   }
   if (S !== me) return;
   me.busy = null;
+  if (isUndo) me.saved.set(r.key, { line: 'Undone', note: null, undo: null });
+  else if (undo || note) me.saved.set(r.key, { line: 'Saved', note, undo });
   if (me.editing) S.page.draw();
   await load(again);
 }

@@ -28,7 +28,7 @@ page, which then says "Connect your chat". It says what a yes means, and has a s
 - **263 new clips**, a switch: all the footage found there, with how long cut0 will be busy
   with it once this Mac has read in some footage before. Photos have a switch of their own, and a large place of
   them is off until you turn it on.
-- **Read what people say**, a switch that is off: with it on the chat reads the words said in the footage, so they leave
+- **Spoken Words**, a switch that is off: agents can search what is said in your footage, so the words leave
   this Mac.
 
 Press Connect, and all of it is done. Not now leaves the chat as it

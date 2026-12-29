@@ -58,7 +58,7 @@ test('a search that covers what the owner has not shared says so, whatever word 
   for (const ask of ['speech?q', 'footage?speech_q']) assert.equal(await line('this film', ask), speech, ask);
   assert.equal(await line('this film', 'find in the film'), `What people say, the owner's private words and private records are not searched: the owner has not shared them for this film. ${SPEECH_AT}`);
   assert.equal(await line('this film', "find the owner's words"), "The owner's private words are not searched: the owner has not shared them for this film.");
-  assert.match(await line('this film', 'facts?q'), /^0 range facts in film\. What people say and private records are not searched: the owner has not shared them for this film\. The owner can share what people say in cut0: Settings, Permissions, "Read what people say"\.$/);
+  assert.match(await line('this film', 'facts?q'), /^0 range facts in film\. What people say and private records are not searched: the owner has not shared them for this film\. The owner can share what people say in cut0: Settings, Permissions, "Spoken Words"\.$/);
 
   // Where sharing would change nothing, it says what would.
   assert.equal(await line('no class P', 'speech?q'), 'What people say is not searched: this key may not read it.');

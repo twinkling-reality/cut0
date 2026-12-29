@@ -83,7 +83,7 @@ test('where nothing says where the sound is cut, or what is said is not shared, 
   assert.match(p.line, /Not checked: movie \(cut0 has no finished movie of it\)\. In part: spoken words \(nothing says where the sound of 1 shot with speech is cut\)\./);
   await f.owned('setting', { name: 'share.speech', value: false });
   const none = await problems(v);
-  assert.match(none.line, /Not checked: spoken words \(what people say is not shared with you, the owner can share it in cut0, Settings, Permissions, "Read what people say"\), movie \(/);
+  assert.match(none.line, /Not checked: spoken words \(what people say is not shared with you, the owner can share it in cut0, Settings, Permissions, "Spoken Words"\), movie \(/);
   await f.owned('setting', { name: 'share.speech', value: true });
 });
 

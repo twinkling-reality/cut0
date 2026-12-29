@@ -22,7 +22,7 @@ export function createAuthState(db) {
   // Tokens, settings and holds as the log says, built from the events at open and kept up to date by
   // append(). Rows written into their view tables from outside change nothing here. passkey: whether
   // the owner has enrolled one (src/passkeys.mjs keeps the rest). at: counts the changes to tokens.
-  const auth = { tokens: new Map(), settings: new Map(), holds: holdIndex(), passkey: false, at: 0 };
+  const auth = { tokens: new Map(), settings: new Map(), globalSettings: new Map(), holds: holdIndex(), passkey: false, at: 0 };
   const settingsCache = new Map();
 
   function authApply(ev) {
@@ -36,9 +36,18 @@ export function createAuthState(db) {
       for (const [h, t] of auth.tokens) if (p.hash ? h === p.hash : t.lane === p.lane) { t.revoked = true; t.revokedAt ??= ev.time; }
     } else if (ev.kind === 'setting') {
       if (!Object.hasOwn(SETTINGS, p.name)) return;
-      if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
-      auth.settings.get(ev.project).set(p.name, p.value);
-      settingsCache.delete(ev.project);
+      if (ev.project === null) {
+        if (p.inherit === true || p.value === null) auth.globalSettings.delete(p.name);
+        else auth.globalSettings.set(p.name, p.value);
+        settingsCache.clear();
+      } else {
+        if (p.inherit === true || p.value === null) auth.settings.get(ev.project)?.delete(p.name);
+        else {
+          if (!auth.settings.has(ev.project)) auth.settings.set(ev.project, new Map());
+          auth.settings.get(ev.project).set(p.name, p.value);
+        }
+        settingsCache.delete(ev.project);
+      }
     } else applyHold(auth.holds, p, ev);
   }
 
@@ -48,24 +57,34 @@ export function createAuthState(db) {
     auth.at++;
     auth.tokens.clear();
     auth.settings.clear();
+    auth.globalSettings.clear();
     settingsCache.clear();
     auth.holds.clear();
     auth.passkey = false;
     for (const ev of rows) authApply(ev);
   }
 
-  const settingOf = (project, name) => auth.settings.get(project)?.get(name);
+  // A film's own setting always overrides the All Films default; unset keys inherit All Films.
+  const settingOf = (project, name) => {
+    const own = project ? auth.settings.get(project) : null;
+    if (own?.has(name)) return own.get(name);
+    return auth.globalSettings.get(name);
+  };
+  const ownSettingsOf = (project) => Object.fromEntries([...(auth.settings.get(project) ?? new Map())].sort(([a], [b]) => a.localeCompare(b)));
+  const globalSettings = () => Object.fromEntries([...auth.globalSettings].sort(([a], [b]) => a.localeCompare(b)));
   const settingsOf = (project) => {
     let cached = settingsCache.get(project);
     if (!cached) {
-      cached = Object.fromEntries([...(auth.settings.get(project) ?? new Map())].sort(([a], [b]) => a.localeCompare(b)));
+      const merged = new Map(auth.globalSettings);
+      for (const [k, v] of auth.settings.get(project) ?? []) merged.set(k, v);
+      cached = Object.fromEntries([...merged].sort(([a], [b]) => a.localeCompare(b)));
       settingsCache.set(project, cached);
     }
     return { ...cached };
   };
 
   loadAuth();
-  return { auth, authApply, loadAuth, settingOf, settingsOf };
+  return { auth, authApply, loadAuth, settingOf, settingsOf, ownSettingsOf, globalSettings };
 }
 
 export function createChainLifecycle({

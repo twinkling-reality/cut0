@@ -7,7 +7,7 @@ import path from 'node:path';
 
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 export const SHOTS = process.env.CUT0_SETTINGS_SHOTS ?? null;
-const KEYS = { left: ['ArrowLeft', 37], right: ['ArrowRight', 39], up: ['ArrowUp', 38], down: ['ArrowDown', 40], enter: ['Enter', 13], backspace: ['Backspace', 8], esc: ['Escape', 27], r: ['r', 82, 'KeyR'], a: ['a', 65, 'KeyA'] };
+const KEYS = { left: ['ArrowLeft', 37], right: ['ArrowRight', 39], up: ['ArrowUp', 38], down: ['ArrowDown', 40], enter: ['Enter', 13], space: [' ', 32, 'Space'], backspace: ['Backspace', 8], esc: ['Escape', 27], r: ['r', 82, 'KeyR'], a: ['a', 65, 'KeyA'] };
 for (let i = 1; i <= 9; i++) KEYS[i] = [String(i), 48 + i, `Digit${i}`];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // A day as settings.js says it (the module needs a page, so it is not imported).
@@ -64,7 +64,7 @@ const PARTS = "return [...document.querySelectorAll('.pg-groups .grp-row')].map(
 // What stands in the fault colour in the left list, in order.
 const FAULTS = "return [...document.querySelectorAll('.pg-groups *')].filter((e) => !e.children.length && getComputedStyle(e).color === 'rgb(194, 65, 12)').map((e) => [e.closest('[data-section], [data-row]').dataset.section ?? e.closest('[data-row]').dataset.row, e.textContent]);";
 // The middle box, line by line: a row, the count of the rows not shown, or what a part with no rows says.
-const LINES = `return [...document.querySelector('.st-rows').children].map((e) => (
+const LINES = `return [...document.querySelector('.st-rows').children].filter((e) => !e.matches('.st-scope-wrap, .st-saved')).map((e) => (
   e.matches('.st-row') ? { row: e.dataset.row, name: e.querySelector('.st-name').textContent, value: e.querySelector('.st-value')?.textContent ?? '', absent: !!e.querySelector('.st-value.absent'), chosen: e.classList.contains('chosen'), ...(e.querySelector('.st-value.fault') ? { fault: true } : {}) }
   : e.matches('.st-rest') ? { rest: e.textContent } : { none: e.textContent }));`;
 // The chosen setting: what its row says, and what the right adds to it. Its field and its choices stand in the row
@@ -73,13 +73,14 @@ const RIGHT = `const d = document.querySelector('.st-detail'); const on = docume
   const both = (s) => [...(on?.querySelectorAll(s) ?? []), ...d.querySelectorAll(s)]; const field = both('.st-field')[0]; const choices = both('.st-choice');
   const v = d.querySelector('.st-d-value') ?? on?.querySelector('.st-value'); const said = v?.textContent || null;
   return { row: d.dataset.row, name: t('.st-d-name') ?? on?.querySelector('.st-name').textContent ?? null, value: said, absent: !!said && v.matches('.absent'), ...(said && v.matches('.fault') ? { fault: true } : {}), said: t('.st-d-said'), refused: !!d.querySelector('.st-d-said.refused'), sentence: t(':scope > .st-d-sentence'), ...(d.querySelectorAll(':scope > .st-d-sentence').length > 1 ? { sentences: [...d.querySelectorAll(':scope > .st-d-sentence')].map((e) => e.textContent) } : {}),
-    facts: [...d.querySelectorAll('.st-facts dt')].filter((e) => !e.nextElementSibling.firstElementChild).map((e) => [e.textContent, e.nextElementSibling.textContent]),
+    facts: [...d.querySelectorAll('.st-facts dt')].filter((e) => { const dd = e.nextElementSibling; return !dd.firstElementChild || dd.firstElementChild.matches('.st-num-row'); }).map((e) => { const dd = e.nextElementSibling; return [e.textContent, dd.querySelector('.st-num-row > span:first-child')?.textContent ?? dd.textContent]; }),
     choices: choices.map((e) => e.querySelector('.frame-key').textContent + ' ' + e.querySelector('.frame-label').textContent + (e.classList.contains('on') ? ' *' : '')),
     field: field?.value ?? null };`;
-// A row's switches while it is changed: each one's name, its numbered choices (the one it is on
-// marked) or null where it cannot be switched, and its sentence.
+// A row's switches on the right: each switch's name, its live checked state (or options / null), and its sentence.
 export const SWITCHES = `return [...document.querySelectorAll('.st-detail .st-switches dt')].filter((e) => e.nextElementSibling.firstElementChild).map((e) => { const dd = e.nextElementSibling;
-  return [e.textContent, [...dd.querySelectorAll('.st-choice')].map((c) => c.querySelector('.frame-key').textContent + ' ' + c.querySelector('.frame-label').textContent + (c.classList.contains('on') ? ' *' : '')).join(', ') || null, dd.querySelector('.st-d-sentence')?.textContent ?? null]; });`;
+  const sw = dd.querySelector('.st-switch'); const seg = [...dd.querySelectorAll('.st-seg-btn')];
+  const state = sw ? (sw.getAttribute('aria-checked') === 'true' ? 'On' : 'Off') : seg.length ? seg.map((b) => b.textContent + (b.classList.contains('on') ? ' *' : '')).join(', ') : dd.querySelector('.st-inline-btn')?.textContent ?? null;
+  return [e.textContent, state, dd.querySelector('.st-d-sentence')?.textContent ?? null]; });`;
 const COMMANDS = "return [...document.querySelectorAll('.page .frame-command')].map((e) => [...e.querySelectorAll('.frame-key')].map((k) => k.textContent).join(' ') + ' ' + e.querySelector('.frame-label').textContent);";
 export const REST = ['↑ ↓ Groups', '← → Settings', 'Return Change'];
 export const FIXED = ['↑ ↓ Groups', '← → Settings'];
@@ -151,13 +152,13 @@ const SHEET = `const root = document.querySelector('.settings-page');
   for (const e of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     if (r.width < 1 || r.height < 0.5 || cs.visibility === 'hidden') continue;
-    if (e.matches('.place-button, .switch-sign')) continue; // the same on every page, held by one-place.test.mjs
+    if (e.matches('.place-button, .switch-sign, .st-switch')) continue; // the same on every page, held by one-place.test.mjs and switches.test.mjs
     const c = e.className && typeof e.className === 'string' ? e.className : e.tagName.toLowerCase();
     if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || e.tagName === 'INPUT') {
       if (![11, 13].includes(parseFloat(cs.fontSize))) out.push('size ' + cs.fontSize + ' on ' + c);
       if (!['400', '500', '600'].includes(cs.fontWeight)) out.push('weight ' + cs.fontWeight + ' on ' + c);
       if (!INKS.includes(rgb(cs.color)) && !(rgb(cs.color) === '194,65,12' && e.matches('.st-value.fault, .st-d-value.fault, .grp-count.fault'))) out.push('text colour ' + cs.color + ' on ' + c);
-      if (rgb(cs.color) === '246,246,246' && !e.matches('.st-choice.on .frame-key, .frame-view.here')) out.push('ground-coloured text on ' + c);
+      if (rgb(cs.color) === '246,246,246' && !e.matches('.st-choice.on .frame-key, .frame-view.here, .st-scope-btn.on, .st-save, .st-seg-btn.on')) out.push('ground-coloured text on ' + c);
       const track = cs.letterSpacing === 'normal' ? 0 : Math.round(parseFloat(cs.letterSpacing) * 100) / 100;
       if (![-0.13, 0.66, 0.78, 0].includes(track) && !(track === -0.11 && e.matches('.grp-strip > .grp-count'))) out.push('letter spacing ' + track + ' on ' + c);
     }
@@ -170,6 +171,8 @@ const SHEET = `const root = document.querySelector('.settings-page');
     if (e.matches('.frame-key')) { if (corner !== 5) out.push('key cap corner ' + corner); }
     else if (e.matches('.st-field')) { if (r.height !== 24 || corner !== (CSS.supports('corner-shape: squircle') ? 12 : 8)) out.push('field ' + r.height + ' high, corner ' + corner); }
     else if (e.matches('.only-action')) { if (r.height !== 32 || corner !== 16) out.push('button ' + r.height + ' high, corner ' + corner); }
+    else if (e.matches('.st-scope-btn')) { if (r.height !== 28 || corner !== 14) out.push('scope button ' + r.height + ' high, corner ' + corner); }
+    else if (e.matches('.st-save, .st-inline-btn, .st-seg-btn')) { if (r.height !== 24 || corner !== 12) out.push('pill button ' + r.height + ' high, corner ' + corner); }
     else if (corner) out.push('corner ' + corner + ' on ' + c);
   }
   return out;`;

@@ -357,6 +357,7 @@ export function postOf(p) {
   return {
     id: o.id, kind: str(o.kind), project: str(o.project), scene: str(o.scene), section: plain(where?.section), film_t: typeof where?.film_t === 'number' ? where.film_t : null,
     by: askerOf(o.by), time: str(o.time), title: plain(o.title), asks, how, question: asks ? plain(d.question) ?? plain(o.title) : null, options,
+    permission: asks && d.permission === 'share.speech' ? 'share.speech' : null,
     body: proseOf(o.body), lines: (POST_LINES[o.kind]?.(d) ?? []).filter(Boolean), unseen: plain(obj(o.made)?.unseen),
     media: list(o.media).map(obj).filter(Boolean).map((m) => ({ n: m.n, label: plain(m.label), type: str(m.type), duration: num(m.duration), status: str(m.status), url: local(m.url), poster: local(m.poster) })),
     // One its asker took back (status withdrawn) is gone from his page as one that was asked again is.

@@ -55,9 +55,9 @@ test('the line says what is left out and why, first of all, and the same for a r
   const moments = await read('cut0://moments/film');
   assert.equal(moments.not_shared, 'Private records are left out: the owner has not shared them for this film.');
   assert.deepEqual(Object.keys(moments).slice(0, 2), ['uri', 'not_shared']);
-  assert.equal((await read(`cut0://asset/${clip}`)).not_shared, 'What people say and private records are left out: the owner has not shared them for this film. The owner can share what people say in cut0: Settings, Permissions, "Read what people say".');
+  assert.equal((await read(`cut0://asset/${clip}`)).not_shared, 'What people say and private records are left out: the owner has not shared them for this film. The owner can share what people say in cut0: Settings, Permissions, "Spoken Words".');
   // Checks that need the words said are named, so that "none found" is not read as "none there".
-  assert.equal((await read('cut0://continuity/film')).not_shared, 'What people say and private records are left out: the owner has not shared them for this film. So cuts inside a word and music over talk are not checked. The owner can share what people say in cut0: Settings, Permissions, "Read what people say". Faces are not looked for: the owner has them off for this film (vision.faces).');
+  assert.equal((await read('cut0://continuity/film')).not_shared, 'What people say and private records are left out: the owner has not shared them for this film. So cuts inside a word and music over talk are not checked. The owner can share what people say in cut0: Settings, Permissions, "Spoken Words". Faces are not looked for: the owner has them off for this film (vision.faces).');
   assert.match((await read('cut0://footage/film?person=person-1')).not_shared, /Faces are not looked for/);
   assert.doesNotMatch((await read('cut0://footage/film')).not_shared, /Faces/);
   // One kept back, and one that is not there.

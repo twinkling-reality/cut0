@@ -377,7 +377,13 @@ async function reread() {
   if (!st.project) return;
   lastRead = Date.now();
   try {
-    const [reads] = await Promise.all([readsOf(st.project), readMovie(api, st, draw)]);
+    const [reads, state] = await Promise.all([
+      readsOf(st.project),
+      api.read(`/api/board/state?${new URLSearchParams({ project: st.project, without: '.assets,.claims,.posts,.queue' })}`).catch(() => null),
+      readMovie(api, st, draw),
+    ]);
+    if (Array.isArray(state?.projects)) st.projects = state.projects;
+    if (state?.all_settings) st.allSettings = state.all_settings;
     await take(reads);
     draw();
     footageReread();
@@ -1945,8 +1951,11 @@ async function picturesFirst() {
 const FILMS_MS = 2000;
 // The film a state read is of, as the page has it before its story.
 function onFilm(id, state) {
-  const own = (Array.isArray(state.projects) ? state.projects : []).find((p) => p.id === id);
+  const list = Array.isArray(state.projects) ? state.projects : [];
+  const own = list.find((p) => p.id === id);
   st.project = id;
+  st.projects = list;
+  st.allSettings = state.all_settings ?? {};
   st.seen = id ? seenAll()[id] ?? null : null;
   // The film's name: its project's title in the state read (the story read gives only its id).
   st.title = String(own?.title ?? '').trim() || id;

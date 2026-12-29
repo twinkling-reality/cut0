@@ -359,7 +359,7 @@ function commandsOf(st, ch, long) {
     ch?.list.length > (ch?.row ? 1 : 0) && 'down', verdictTarget(ch) && 'verdict', newVersionTarget(ch) && 'new']);
 }
 // The thing in hand as it reads, with what each answer sends.
-export const wordsHere = (st, x) => wordsOf(x, { project: st.project, film: st.film, plans: st.plans });
+export const wordsHere = (st, x) => wordsOf(x, { project: st.project, film: st.film, plans: st.plans, projects: st.projects });
 
 const f2 = (v) => Math.round(v * 100) / 100;
 const NS = 'http://www.w3.org/2000/svg';

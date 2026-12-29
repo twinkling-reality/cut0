@@ -405,8 +405,9 @@ export function sceneGiven(p) {
 // `extraIds`) that film_parts would end or replace.
 export function ownerSceneLock(db, project, extraIds = []) {
   if (typeof project !== 'string' || !project) return null;
-  // Owner-signed setting `agent.film_parts = true` explicitly delegates film_parts access for this project.
-  const delegated = db.prepare("SELECT value FROM settings WHERE project = ? AND name = 'agent.film_parts'").get(project);
+  // Owner-signed setting `agent.film_parts = true` explicitly delegates film_parts access for this project (or All Films unless overridden).
+  const delegated = db.prepare("SELECT value FROM settings WHERE project = ? AND name = 'agent.film_parts'").get(project)
+    ?? db.prepare("SELECT value FROM settings WHERE project = '*' AND name = 'agent.film_parts'").get();
   if (delegated) {
     try { if (JSON.parse(delegated.value) === true) return null; } catch { /* ignore malformed */ }
   }

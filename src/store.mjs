@@ -152,7 +152,7 @@ export function openStore(file, {
   let vq = prepApply(db);
   let head = q.head.get() ?? { id: 0, hash: ZERO };
 
-  const { auth, authApply, loadAuth, settingOf, settingsOf } = createAuthState(db);
+  const { auth, authApply, loadAuth, settingOf, settingsOf, ownSettingsOf, globalSettings } = createAuthState(db);
 
   // One write transaction. Inside another, it joins the outer one, so several writes commit or fail together.
   //
@@ -339,7 +339,7 @@ export function openStore(file, {
     return { owner_event: event };
   };
 
-  const assets = createAssetsStore({ db, q, tx, append, appendEvents, needProject, settingsOf, carriesOut, newestRun, getHead: () => head, store });
+  const assets = createAssetsStore({ db, q, tx, append, appendEvents, needProject, settingsOf, ownSettingsOf, carriesOut, newestRun, getHead: () => head, store });
   const claims = createClaimsStore({
     db, q, tx, append, appendEvents, needProject, auth, getHead: () => head,
     getPost: (id) => store.getPost(id), carriesOut, now, store,
@@ -361,6 +361,8 @@ export function openStore(file, {
     needProject,
     settingOf,
     settingsOf,
+    ownSettingsOf,
+    globalSettings,
     hasHolds: () => auth.holds.all.size > 0,
     hasPasskey: () => auth.passkey,
     verifyChain: chain.verifyChain,

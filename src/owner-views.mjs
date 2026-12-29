@@ -180,7 +180,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
           (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM scene_changes WHERE project = ?) || '|' ||
           (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM branches WHERE project = ?) || '|' ||
           (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM precedents WHERE project = ? AND kind = 'pick') || '|' ||
-          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM settings WHERE project = ?) AS wm`),
+          (SELECT COALESCE(MAX(event), 0) || ':' || COUNT(*) FROM settings WHERE project IN (?, '*')) AS wm`),
       };
     }
     const { last, count } = found(store, project);

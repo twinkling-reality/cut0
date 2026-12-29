@@ -3,20 +3,40 @@
 .settings { display: contents; }
 .settings > * { position: absolute; }
 
-/* The rows: name left, value right, one line each, 24 apart, no boxes. While one is changed the field, or On and
-   Off, stands where its value stood. */
+/* The rows: name left, value or real switch right, 24 apart for single lines, no boxes. */
 .settings .st-rows { display: flex; flex-direction: column; align-items: flex-start; }
 /* Every line in the box but a row stands 8 in, so the words keep one left edge and a row's band
    reaches 8 past them on each side. */
 .settings .st-rows > :not(.st-row) { margin-left: 8px; width: calc(var(--w) - 16px); }
+/* Permissions scope bar: This Film (by title) or All Films. */
+.settings .st-scope-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: var(--gap); }
+.settings .st-scope { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.settings .st-scope-btn { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.settings .st-scope-btn:hover { background: var(--hair); color: var(--ink); }
+.settings .st-scope-btn.on { background: var(--ink); color: var(--page); }
+.settings .st-scope-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.settings .st-scope-note { margin: 0; font-size: var(--label-size); line-height: var(--label-line); letter-spacing: 0; color: var(--ink-3); }
 .settings .st-row { display: flex; align-items: center; flex: none; gap: var(--row); width: var(--w); height: 24px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; cursor: pointer; }
+.settings .st-row.has-sub { height: auto; min-height: 40px; padding: 4px 8px; align-items: flex-start; }
+.settings .st-row-hit { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.settings .st-row-hit:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.settings .st-row-text { display: flex; flex-direction: column; min-width: 0; width: 100%; }
+.settings .st-row-sub { margin-top: 2px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: normal; }
+.settings .st-own { flex: none; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
+.settings .st-row.has-sub > .st-switch { margin-top: 1px; }
 /* A row too long for its line: the name gives way to its value and is cut, whole on the right; a
    typed value (the title) gives way to its name. */
 .settings .st-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings .st-value { flex: 1 0 auto; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
 .settings .st-row > .st-choices { flex: 1 0 auto; flex-wrap: nowrap; justify-content: flex-end; margin: 0; }
-.settings .st-row > .st-field { flex: 1 1 60%; width: auto; min-width: 0; margin: 0 -8px 0 0; }
-.settings .st-row > .st-field.number { flex: 0 0 72px; margin-left: auto; }
+.settings .st-edit-bar { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.settings .st-row > .st-edit-bar:has(> .st-field.number) { flex: 0 0 auto; margin-left: auto; }
+.settings .st-detail > .st-edit-bar, .settings .st-facts dd > .st-edit-bar { width: 100%; justify-content: flex-start; margin-top: 2px; }
+.settings .st-edit-bar > .st-field { flex: 1 1 0; width: auto; min-width: 0; margin: 0; }
+.settings .st-edit-bar > .st-field.number { flex: 0 0 72px; width: 72px; }
+.settings .st-save { flex: none; height: 24px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--ink); color: var(--page); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: opacity 150ms ease-out; }
+.settings .st-save:hover { opacity: 0.85; }
+.settings .st-save:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 /* The row that adds one stands apart from those that are there, its words in ink. */
 .settings .st-row.adds { color: var(--ink); }
 .settings .st-row.adds:not(:first-child) { margin-top: var(--gap); }
@@ -29,13 +49,25 @@
 /* The chosen row: the band (board.css .chosen-band). */
 /* The count of a long part's rows not shown, and what a part with none says. */
 .settings .st-rest, .settings .st-none { display: flex; align-items: center; flex: none; width: var(--w); height: 24px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-size); line-height: var(--text-line); letter-spacing: var(--text-track); text-align: left; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.settings .st-row > .switch-sign { margin-left: auto; }
-/* A little past the switch still presses it. */
-.settings .st-row > .switch-sign::before { content: ''; position: absolute; inset: -4px -8px; }
+.settings .st-row > .st-switch { margin-left: auto; }
 /* The switch shows it; the word is there for whoever has the page read out. */
-.settings .st-row:has(> .switch-sign) { position: relative; gap: 2px; }
+.settings .st-row:has(> .st-switch) { position: relative; gap: 6px; }
 .settings .st-row > .st-value.told { position: absolute; right: 8px; opacity: 0; pointer-events: none; }
 .settings .st-rest { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+/* Saved + Undo and per-film override reset controls. */
+.settings .st-saved, .settings .st-own-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: var(--row); font-size: var(--text-size); line-height: var(--text-line); }
+.settings .st-saved.compact { margin: 0 0 var(--row) 8px; }
+.settings .st-saved-text, .settings .st-own-text { color: var(--ink-2); }
+.settings .st-inline-btn { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: background-color 150ms ease-out; }
+.settings .st-inline-btn:hover { background: var(--hair); }
+.settings .st-inline-btn:disabled { opacity: 0.5; cursor: default; }
+.settings .st-inline-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.settings .st-seg { display: inline-flex; align-items: center; gap: 4px; }
+.settings .st-seg-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink-2); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; }
+.settings .st-seg-btn:hover { background: var(--hair); color: var(--ink); }
+.settings .st-seg-btn.on { background: var(--ink); color: var(--page); }
+.settings .st-seg-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.settings .st-num-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* The chosen setting: its name, then what its row does not say, as label and value rows. */
 /* Its name stands on the line of the first row beside it (a row's words sit 3 down in its 24). */
@@ -69,15 +101,16 @@
    each switch's choice where a value stands and its sentence under that. Layout only: a name
    on the line its choice, its sentence or its value begins on; 8 over and under a sentence, none
    over one that stands on its name's line. */
-.settings .st-switches { align-items: baseline; }
-.settings .st-switches dt { align-self: baseline; }
-.settings .st-switches .st-d-sentence { margin: var(--row) 0; }
+.settings .st-switches { align-items: start; }
+.settings .st-switches dt { align-self: start; padding-top: 1px; }
+.settings .st-switches dd > .st-switch { margin: 1px 0 0 -4px; }
+.settings .st-switches .st-d-sentence { margin: 6px 0 0; }
 .settings .st-switches .st-d-sentence:first-child { margin-top: 0; }
 /* Changing a typed value: the house field (the Library's search field) at the height of a row: the
    key cap grey, the hair grey while typing, a squircle of half its height, no border. It takes the
    value's place and moves nothing under it; a number's is as wide as a number. */
 .settings .st-field { width: 100%; height: 24px; margin: 2px 0 0; padding: 0 12px; border: 0; border-radius: 8px; background: var(--button); color: var(--ink); font: 400 var(--text-size)/var(--text-line) var(--face); letter-spacing: var(--text-track); outline: none; user-select: text; -webkit-user-select: text; }
-.settings .st-field:not(:last-child) { margin-bottom: -6px; }
+.settings .st-detail > .st-field:not(:last-child) { margin-bottom: -6px; }
 .settings .st-field.number { width: 72px; }
 /* A number among the facts, with its key while the setting is changed and its field while it is
    typed: either stands on the number's line and moves no other. */
@@ -89,6 +122,9 @@
 @supports (corner-shape: squircle) { .settings .st-field { corner-shape: squircle; border-radius: 12px; } }
 /* On a phone a line takes a finger. */
 .page.small :is(.st-row, .st-rest, .st-none) { height: 44px; }
+.page.small .st-row.has-sub { height: auto; min-height: 52px; padding: 8px; }
+.page.small :is(.st-scope-btn, .st-save, .st-inline-btn, .st-seg-btn) { height: 32px; border-radius: 16px; padding: 0 14px; }
+@media (prefers-reduced-motion: reduce) { .settings :is(.st-scope-btn, .st-save, .st-inline-btn) { transition: none; } }
 .page.small .st-choice { height: 44px; padding: 0 20px; border-radius: 22px; background: var(--button); color: var(--ink); }
 .page.small .st-choice.on { background: var(--ink); color: var(--page); }
 .page.small .st-choice > .frame-key { display: none; }

@@ -15,8 +15,7 @@ command. Look at nothing before it, measure nothing it says, and write no progra
 
 Always:
 
-- **Only the person can turn on** what you may read or see, on the page of cut0 whose address you are given. Ask for all of it
-  at once, once, and go on with what does not wait for it. Never sign in or press for them, and never ask them for a path or a key.
+- **Only the person can turn on** what you may read or see (such as **Spoken Words** in Settings, Permissions, or via a `board_post` decision card with `detail.permission: "share.speech"`). Ask once and go on with what does not wait for it. Never sign in or press for them, and never ask them for a path or a key.
 - **What they say of the film, keep in the same turn, in their words**: `relay`, each wish by itself. The next chat knows only that.
   Never make a no wider than it was said.
 - **What they keep stays**: `kept_shots`, `locked_parts` and `not_to_touch` in `brief`. A clip in which somebody asks to stay out,

@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { ROOT } from './helpers.mjs';
-import { validateSetting, SETTINGS } from '../src/records.mjs';
+import { validateSetting, validateSettingOp, SETTINGS } from '../src/records.mjs';
 import { validateConnector } from '../src/claude-code/settings.mjs';
 import { validateWorkFolder } from '../src/work-folders/settings.mjs';
 import { validateOwnerIngest, folderProgress, FIX } from '../src/ingest/owner.mjs';
@@ -178,7 +178,7 @@ export function madeSettings({ empty = false, settings = { 'vision.faces': true 
     };
   });
   const titled = lanes.slice(0, TITLES.length).map((l, i) => ({ lane: l.lane, title: TITLES[i] }));
-  return { empty, extra, strangers, settings: { ...settings, ...extraSet }, title, assets, analyzers, jobs, film, folders, tools: {}, disk: [...folders.map((f) => f.path), FOOTAGE.day, FOOTAGE.shut], cc, wf: workFolders ? wf : null, lanes, titled, coverage, chats, stills, frames, told, mac: {} };
+  return { empty, extra, strangers, settings: { ...settings, ...extraSet }, allSettings: {}, title, assets, analyzers, jobs, film, folders, tools: {}, disk: [...folders.map((f) => f.path), FOOTAGE.day, FOOTAGE.shut], cc, wf: workFolders ? wf : null, lanes, titled, coverage, chats, stills, frames, told, mac: {} };
 }
 
 // A port of its own from the Mac: a page another test left open goes on asking the port it was opened
@@ -233,11 +233,21 @@ export async function serveSettings(m) {
   const check = ({ op: name, ...op }) => {
     op.op = name;
     if (op.op === 'setting') {
-      if (op.project !== PROJECT) throw new Refusal({ field: 'project', fix: `no project ${op.project}.` }, 404);
+      const all = op.scope === 'all';
+      if (!all && op.project !== PROJECT) throw new Refusal({ field: 'project', fix: `no project ${op.project}.` }, 404);
       const kind = m.extra[op.name];
-      if (kind && !(kind === 'boolean' ? typeof op.value === 'boolean' : Array.isArray(kind) && kind.includes(op.value))) throw new Refusal({ field: 'value', fix: `${op.name} is ${kind === 'boolean' ? 'true or false' : kind.join(' or ')}.` });
-      const s = kind ? { name: op.name, value: op.value } : validateSetting(op);
-      return () => { m.settings[s.name] = s.value; };
+      if (kind && op.inherit !== true && !(kind === 'boolean' ? typeof op.value === 'boolean' : Array.isArray(kind) && kind.includes(op.value))) throw new Refusal({ field: 'value', fix: `${op.name} is ${kind === 'boolean' ? 'true or false' : kind.join(' or ')}.` });
+      const s = kind
+        ? (op.inherit === true ? { name: op.name, inherit: true } : { name: op.name, value: op.value })
+        : validateSettingOp(op);
+      return () => {
+        if (all) {
+          m.allSettings ??= {};
+          if (s.inherit) delete m.allSettings[s.name];
+          else m.allSettings[s.name] = s.value;
+        } else if (s.inherit) delete m.settings[s.name];
+        else m.settings[s.name] = s.value;
+      };
     }
     // As agent-loop/wakes.mjs: without a number the engine goes back to its own.
     if (op.op === 'chat_wakes') {
@@ -370,8 +380,15 @@ export async function serveSettings(m) {
     }
     if (p === '/api/session/status') return json({ signed_in: true });
     if (p === '/api/board/state') {
+      const all = { ...(m.allSettings ?? {}) };
+      const own = { ...m.settings };
+      const otherOwn = { 'share.speech': true };
       return json({
-        projects: [{ id: PROJECT, title: m.title, actor: 'owner', time: day(10), last_worked: day(18), assets: m.assets, ...(m.no_file ? { no_file: m.no_file } : {}), settings: { ...m.settings } }, { id: 'other', title: 'Another film', assets: { video: 3 }, settings: { 'share.speech': true } }],
+        all_settings: all,
+        projects: [
+          { id: PROJECT, title: m.title, actor: 'owner', time: day(10), last_worked: day(18), assets: m.assets, ...(m.no_file ? { no_file: m.no_file } : {}), settings: { ...all, ...own }, own_settings: own },
+          { id: 'other', title: 'Another film', assets: { video: 3 }, settings: { ...all, ...otherOwn }, own_settings: otherOwn },
+        ],
         queue: [], posts: [], assets: [], claims: [], exports: [], since_seen: {},
         jobs: { total: 0, finished: 0, by_status: {}, by_kind: m.jobs, running: [], idle: false, paused: null, line: 'made up' },
       });

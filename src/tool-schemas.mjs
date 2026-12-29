@@ -740,7 +740,8 @@ export const FULL_TOOLS = [
       + 'Media are absolute paths of files inside the folders cut0 serves (ingested folders and the owner\'s --footage folders); the door probes them, makes H.264 proxies when needed and serves them only to the board. '
       + 'With scene or topics, the owner\'s standing precedents for them come back in standing. '
       + 'Returns { id, url, line }: give the owner the url. detail by kind: preview {}; comparison { items: [{ media, label }], sync }; '
-      + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids] }; '
+      + 'measurement { unit, series, about }; decision { type: "taste" | "logistics", question, options: [{ id, label, media: [n] }], recommend, answer: "pick" | "yes-no" | "text", evidence: [post ids], permission?: "share.speech" }; '
+      + 'To ask for Spoken Words (share.speech only, never share.private), post kind "decision" with detail { type: "logistics", permission: "share.speech", question }; the owner sees one short card with This Film, All Films, Not Now. '
       + 'recipe { editor, steps: [{ do, why, check, t, media }] } where every step says why and how to check it; critique { issues: [{ severity, where, text }] }; design { sections }; document {} with the text in body. '
       + 'After you explained a word of editing to the owner, keep it for them with detail.learned { name, line, clip or version, from_s, to_s }: one plain line and a moment of this film that shows it, at most 10 s; it plays in Learned. '
       + 'Use key (the same on every retry) so a retry never posts twice, and supersedes to post a new version of your own earlier post.',

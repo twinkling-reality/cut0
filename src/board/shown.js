@@ -23,7 +23,7 @@ export const shownOpen = () => !!S;
 
 export async function openShown({ api, project, title, shown, closed = () => {} } = {}) {
   if (S || !api || !project) return;
-  S = { api, project, title, closed, read: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()) };
+  S = { api, project, title, closed, read: null, line: null, list: [], at: 0, copies: new Map(), playing: false, video: null, later: 0, tiles: [], k: stillsKeeper(api, () => draw()), speechBusy: false, speechSaved: null, speechError: null };
   const me = S;
   await styled();
   if (S !== me) return;
@@ -55,11 +55,31 @@ export function closeShown() {
 function build() {
   const list = h('div', { class: 'sv-list' }, h('div', { class: 'sv-space' }));
   list.addEventListener('scroll', () => list.classList.toggle('scrolled', list.scrollTop > 0), { passive: true });
-  const P = { top: h('header', { class: 'sv-top' }), list, large: h('div', { class: 'sv-large', onclick: () => play() }), words: h('div', { class: 'sv-words' }), commands: h('div', { class: 'sv-commands' }) };
-  S.el = h('section', { class: 'shots-view', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, P.list, P.large, P.words, P.commands);
+  const P = { top: h('header', { class: 'sv-top' }), banner: h('div', { class: 'sv-unsearched', hidden: true }), list, large: h('div', { class: 'sv-large', onclick: () => play() }), words: h('div', { class: 'sv-words' }), commands: h('div', { class: 'sv-commands' }) };
+  S.el = h('section', { class: 'shots-view', 'data-view': 'shown', 'aria-label': 'Shown in a chat' }, P.top, P.banner, P.list, P.large, P.words, P.commands);
   S.parts = P;
   document.body.append(S.el);
   document.getElementById('board')?.setAttribute('aria-hidden', 'true');
+}
+
+async function toggleSpeech(next, { isUndo = false } = {}) {
+  const me = S;
+  if (!me || me.speechBusy || !me.read) return;
+  const prev = me.read.speech_shared === true;
+  me.speechBusy = true;
+  me.speechError = null;
+  draw();
+  try {
+    await me.api.act([{ op: 'setting', project: me.project, name: 'share.speech', value: next }]);
+    if (S !== me) return;
+    me.read.speech_shared = next;
+    me.speechSaved = isUndo ? { line: 'Undone', undoValue: null } : { line: 'Saved', undoValue: prev };
+  } catch (e) {
+    if (S !== me) return;
+    me.speechError = e?.line ?? 'cut0 could not be reached. Nothing was changed.';
+  }
+  me.speechBusy = false;
+  draw();
 }
 
 // ---------- the copy that plays ----------
@@ -134,6 +154,26 @@ function draw() {
   const lay = layoutOf(innerWidth, innerHeight);
   lay.list = { ...lay.list, x: lay.left.x, w: lay.left.r - lay.left.x - 14 };
   frameLine(S.parts.top, lay.fr, [filmTitle(S.title), S.read ? h('span', { class: 'sv-count', text: S.read.line }) : null].filter(Boolean), viewsRow('film', true));
+  const showSpeechBar = S.read?.unsearched === 'speech';
+  S.parts.banner.hidden = !showSpeechBar;
+  if (showSpeechBar) {
+    const on = S.read.speech_shared === true;
+    fill(S.parts.banner, [
+      h('div', { class: 'sv-unsearched-copy' },
+        h('span', { class: 'sv-unsearched-title', text: 'Spoken Words' }),
+        h('span', { class: 'sv-unsearched-line', text: 'What people say was not searched. Agents can search what is said in your footage. The words leave this Mac.' }),
+        S.speechError ? h('span', { class: 'sv-unsearched-err', text: S.speechError }) : null),
+      h('div', { class: 'sv-unsearched-acts' },
+        S.speechSaved ? h('span', { class: 'sv-unsearched-saved', role: 'status', 'aria-live': 'polite', text: S.speechSaved.line }) : null,
+        S.speechSaved?.undoValue !== null && S.speechSaved?.undoValue !== undefined ? h('button', { type: 'button', class: 'sv-unsearched-undo', 'data-undo': 'shown-speech', disabled: S.speechBusy, text: 'Undo', onclick: () => toggleSpeech(S.speechSaved.undoValue, { isUndo: true }) }) : null,
+        h('button', { type: 'button', class: 'st-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Spoken Words', 'data-speech-switch': 'shown', disabled: S.speechBusy, onclick: () => toggleSpeech(!on) },
+          h('span', { class: `switch-sign${on ? ' on' : ''}` }))),
+    ]);
+    Object.assign(S.parts.banner.style, { left: `${lay.left.x}px`, top: `${lay.top}px`, width: `${lay.right.r - lay.left.x}px` });
+    const barH = Math.ceil(S.parts.banner.getBoundingClientRect().height) + 12;
+    lay.top += barH;
+    lay.list = { ...lay.list, y: lay.list.y + barH, h: Math.max(80, lay.list.h - barH) };
+  }
   if (S.gone && !S.el.querySelector('.only')) S.el.append(message(PAGES.shownGone));
   S.k.wants.clear();
   want(here());
