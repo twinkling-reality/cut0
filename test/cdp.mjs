@@ -119,12 +119,40 @@ export async function launchChrome() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cut0-chrome-'));
   const proc = spawn('nice', ['-n', '10', CHROME, `--user-data-dir=${profile}`, ...chromeFlags(proxy.port), 'about:blank'], { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) await sleep(100);
-  if (!fs.existsSync(portFile)) { proc.kill(); fs.rmSync(profile, { recursive: true, force: true }); await proxy.close(); throw new Error('Chrome did not start'); }
-  const port = fs.readFileSync(portFile, 'utf8').split('\n')[0];
-  const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json());
-  const ws = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
+  const cleanup = async () => {
+    try { proc.kill(); } catch { /* gone */ }
+    await new Promise((r) => { if (proc.exitCode !== null) r(); else { proc.once('exit', r); setTimeout(r, 1500); } });
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await proxy.close();
+  };
+  let version = null;
+  let ws;
+  try {
+    let port = '';
+    for (let i = 0; i < 200; i++) {
+      if (fs.existsSync(portFile)) {
+        const line = fs.readFileSync(portFile, 'utf8').split('\n')[0].trim();
+        if (/^\d+$/.test(line)) { port = line; break; }
+      }
+      await sleep(100);
+    }
+    if (!port) throw new Error('Chrome did not start');
+    let lastErr = null;
+    for (let i = 0; i < 50; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/json/version`);
+        if (res.ok) { version = await res.json(); break; }
+      } catch (e) { lastErr = e; }
+      await sleep(100);
+    }
+    if (!version) throw lastErr ?? new Error('Chrome DevTools version endpoint unavailable');
+    ws = new WebSocket(version.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
+  } catch (e) {
+    try { ws?.close(); } catch { /* not open */ }
+    await cleanup();
+    throw e;
+  }
   let id = 0;
   const waiting = new Map();
   const listeners = new Map();
