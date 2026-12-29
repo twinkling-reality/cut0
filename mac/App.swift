@@ -664,11 +664,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       let u = keys.flatMap { boardLink(in: $0) }
       return replyHandler(u?.port == port ? u?.fragment.map { $0.replacingOccurrences(of: "code=", with: "") } : nil, nil)
     }
-    // Going back to a copy: whether the app can (it stops and starts the cut0 it keeps on, no other), then which.
+    // Going back to a copy: "back" queries whether the app can; "back <copy>" requires native owner confirmation.
     if let b = m.body as? String, b == "back" || b.hasPrefix("back ") {
       let can = example == nil && keeper.word.state == "up" && keeper.word.ours == true
-      if can, b != "back" { keeper.say(b) }
-      return replyHandler(can, nil)
+      if b == "back" { return replyHandler(can, nil) }
+      let copy = String(b.dropFirst(5))
+      guard can, copy.range(of: "^cut0-[0-9]{8}T[0-9]{6}Z-e[0-9]+\\.db(\\.zst)?$", options: .regularExpression) != nil else {
+        return replyHandler(false, nil)
+      }
+      #if CHECK
+      return replyHandler(false, nil)
+      #else
+      show()
+      let alert = NSAlert()
+      alert.alertStyle = .warning
+      alert.messageText = "Go back to an earlier copy?"
+      alert.informativeText = "cut0 will stop and open \(copy). What came after it is kept in a folder; nothing is deleted."
+      alert.addButton(withTitle: "Go Back")
+      alert.addButton(withTitle: "Cancel")
+      alert.beginSheetModal(for: window) { response in
+        guard response == .alertFirstButtonReturn else { return replyHandler(false, nil) }
+        self.keeper.say("back \(copy)")
+        replyHandler(true, nil)
+      }
+      return
+      #endif
     }
     if (m.body as? String) == "access" {
       // Where the person lets an app read a folder: System Settings, Privacy & Security, Files & Folders.
@@ -687,9 +707,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
       return replyHandler(true, nil)
     }
     if (m.body as? String) == "agents" { return replyHandler(Agents.here(), nil) }
-    // Claude's own app closed for a moment and opened again (src/board/mac-app.js).
-    if (m.body as? String) == "claude closed" { return Agents.close { replyHandler($0, nil) } }
-    if (m.body as? String) == "claude open" { Agents.open(); return replyHandler(true, nil) }
+    guard let what = m.body as? String, ["", "footage", "chat", "agent", "versions"].contains(what) else {
+      return replyHandler(nil, "unknown request")
+    }
     #if CHECK
     return replyHandler(Check.folder, nil)
     #else
@@ -699,7 +719,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     let words = ["chat": "Choose the folder Claude Code works in. The next page shows what cut0 would do there.",
       "agent": "Choose the folder your agent works in. The next page shows what cut0 would do there.",
       "versions": "Choose the folder the versions are saved in. cut0 reads it and never writes there."]
-    p.message = words[(m.body as? String) ?? ""] ?? "Choose the folder your footage is in. cut0 reads it and leaves it where it is."
+    p.message = words[what] ?? "Choose the folder your footage is in. cut0 reads it and leaves it where it is."
     p.prompt = "Choose"
     p.beginSheetModal(for: window) { replyHandler($0 == .OK ? p.url?.path : nil, nil) }
     #endif
@@ -920,7 +940,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     case "link": application(NSApp, open: [URL(string: arg)].compactMap { $0 }); done(true)
     case "folder": Check.folder = arg.isEmpty ? nil : arg; done(true)
     case "apps": Check.apps = (try? JSONDecoder().decode([String: String].self, from: Data(arg.utf8))) ?? [:]; done(true)
-    case "runs": Check.runs = Int32(arg) ?? 0; done(true)
     case "woke": NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared); done(true)
     default: done("no such question")
     }
@@ -947,35 +966,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     let code = Engine.find("claude") == nil ? [] : [["id": "claude-code", "name": "Claude Code"]]
     return code + apps.compactMap { id, app in (name(app) ?? (id == "codex" && Engine.find("codex") != nil ? "Codex" : nil)).map { ["id": id, "name": $0] } }
   }
-
-  // Asked to quit as from its own menu. "off" when it was not open, "closed" when it has gone, "open" when it
-  // is still there after a while: it may be asking something.
-  static func close(_ done: @escaping @MainActor (String) -> Void) {
-    #if CHECK
-    let was = Check.runs
-    Check.runs = 0
-    if was > 0 { kill(was, SIGTERM); Check.noted = "closed Claude" }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(was > 0 ? "closed" : "off") }
-    #else
-    let open = NSRunningApplication.runningApplications(withBundleIdentifier: claude)
-    if open.isEmpty { return done("off") }
-    open.forEach { $0.terminate() }
-    let end = Date().addingTimeInterval(20)
-    func look() {
-      if open.allSatisfy(\.isTerminated) { return done("closed") }
-      if Date() > end { return done("open") }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { look() }
-    }
-    look()
-    #endif
-  }
-  static func open() {
-    #if CHECK
-    Check.noted = "opened Claude"
-    #else
-    if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: claude) { NSWorkspace.shared.openApplication(at: u, configuration: NSWorkspace.OpenConfiguration()) }
-    #endif
-  }
 }
 
 #if CHECK
@@ -995,9 +985,8 @@ enum Check {
   static var noted = ""
   // Every line the window said, since one may stand there for a moment only.
   static var lines: [String] = []
-  // The apps that are on the made-up Mac, by what they are to macOS, and the made-up process that is Claude's.
+  // The apps that are on the made-up Mac, by what they are to macOS.
   static var apps: [String: String] = [:]
-  static var runs: Int32 = 0
 
   // The switch for opening at login, as a file: the Mac's own is never touched by a check.
   struct Login: AtLogin {

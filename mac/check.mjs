@@ -170,6 +170,19 @@ try {
   await a.is('the program is opened for them', (x) => /claude with Terminal\.app$/.test(x.noted));
   held('the app opens Claude Code in its own window at one press');
 
+  // Unconfirmed page scripts cannot close Claude or trigger a backup restore.
+  const bridgeGuard = await a.js(`
+    const out = {};
+    try { await webkit.messageHandlers.folder.postMessage('claude closed'); out.claudeClosed = 'allowed'; } catch (e) { out.claudeClosed = 'rejected'; }
+    try { await webkit.messageHandlers.folder.postMessage('claude open'); out.claudeOpen = 'allowed'; } catch (e) { out.claudeOpen = 'rejected'; }
+    out.backQuery = await webkit.messageHandlers.folder.postMessage('back');
+    out.backTrigger = await webkit.messageHandlers.folder.postMessage('back cut0-20260101T000000Z-e1.db');
+    return out;
+  `);
+  assert.deepEqual(bridgeGuard, { claudeClosed: 'rejected', claudeOpen: 'rejected', backQuery: true, backTrigger: false });
+  assert.equal((await a.state()).word.state, 'up');
+  held('page scripts cannot close Claude or start a restore without confirmation');
+
   // The address an agent gives, sent on by a browser that knows nobody, with the window closed.
   await a.ask('close');
   await a.ask('link', 'cut0://see/s1');
