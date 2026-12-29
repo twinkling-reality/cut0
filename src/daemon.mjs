@@ -17,11 +17,9 @@ import { openStore, DAEMON, readHeadFile } from './store.mjs';
 import { keepHeadBefore } from './head-kept.mjs';
 import { startHeld } from './folder-lock.mjs';
 import { quoted } from './doctor-probes.mjs';
-import { Refusal, checkProjectId, isStr, unknownFields, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
-import { readRegularNoFollow } from './io-safe.mjs';
-import { sameText as same, keyRefusal } from './own-keys.mjs';
+import { Refusal, MAX_JSON_DEPTH, jsonDepthOver } from './refusal.mjs';
+import { keyRefusal } from './own-keys.mjs';
 import { logText } from './log-text.mjs';
-import { proofFor, proofForLane, QUESTION } from './lead-door.mjs';
 import { createDoor, LEAD_SCOPES } from './door.mjs';
 import { agentLine, agentProgram, trialOf } from './agent-program.mjs';
 import { activeProfile, createProfileViews } from './agent-profiles.mjs';
@@ -30,18 +28,14 @@ import { createIngest } from './ingest.mjs';
 import { createDeliver } from './deliver.mjs';
 import { createOwnerIngest } from './ingest/owner.mjs';
 import { chooserProgram, createChooser } from './ingest/choose.mjs';
-import { browserSaid, createSignedIn, createSignInAsk, signedInFile } from './sign-in-ask.mjs';
+import { createSignInAsk } from './sign-in-ask.mjs';
 import { createFinder, finderProgram } from './ingest/finder.mjs';
 import { createExtractor } from './extract.mjs';
-import { handleMcp } from './mcp.mjs';
 import { seedConcepts } from './seed.mjs';
 import { backupsApart, scheduleBackups } from './backup.mjs';
 import { createPlayCopies, createSpace } from './space.mjs';
 import { diskFull, FULL_LINE, stillFull } from './sqlite-safe.mjs';
-import { importBoard } from './board-import.mjs';
-import { importFcp } from './fcp/connector.mjs';
 import { createFcpWatch } from './fcp/watch.mjs';
-import { BASE_LIMIT, SUGGESTED_FOLDER } from './fcp/bases.mjs';
 import { createOwnerViews } from './owner-views.mjs';
 import { createGuideViews } from './fcp/guides.mjs';
 import { createClaudeCode } from './claude-code/connector.mjs';
@@ -52,12 +46,11 @@ import { markOf } from './board-mark.mjs';
 import { createPasskeys } from './passkeys.mjs';
 import { createConnect } from './connect.mjs';
 import { createChatKeys } from './agent-loop/chat-keys.mjs';
-import { doctorLine, linkLine, startLine } from './agent-loop/lines.mjs';
+import { startLine } from './agent-loop/lines.mjs';
 import { createChats } from './chats.mjs';
 import { createAgentWork } from './agent-work.mjs';
 import { createFilms } from './films.mjs';
-import { slimOf } from './board-slim.mjs';
-import { AGAIN_LINE, sendJson, attachJsonBuf, serveMedia, serveFile, inside, setQos, withJobSignal, withQos, relocateDataPath } from './media.mjs';
+import { sendJson, inside, setQos, withJobSignal } from './media.mjs';
 import { createPreviews } from './previews.mjs';
 import { createStory } from './story.mjs';
 import { createScenePlans } from './scene-plan.mjs';
@@ -66,7 +59,7 @@ import { createPriorRoutes } from './prior-routes.mjs';
 import { createFirstCut } from './first-cut.mjs';
 import { createCompare } from './compare.mjs';
 import { createContinuity } from './continuity.mjs';
-import { readSentLedger, readSentFilmTimeline, resolveSentFilmMedia } from './sent-films.mjs';
+import { readSentLedger, readSentFilmTimeline } from './sent-films.mjs';
 import { keptInFilm } from './kept-in-film.mjs';
 import { compareProjectSent } from './sent-compare.mjs';
 import { createFilmCut } from './film-cut.mjs';
@@ -127,7 +120,6 @@ import { createExplain } from './explain.mjs';
 import { createRangeFactViews } from './range-facts.mjs';
 import { createFootageViews } from './footage-analysis.mjs';
 import { createSpeechViews } from './speech-search.mjs';
-import { alignLyricsLocal } from './lyrics-align.mjs';
 import { createNotesViews } from './notes.mjs';
 import { createSaidViews } from './said.mjs';
 import { createPresenceViews } from './presence.mjs';
@@ -148,31 +140,28 @@ import { command, defaultKeyDir, keyDirOf, keysForStart, realOf, writeNewKey } f
 import { noteFormatAtStart } from './log-format.mjs';
 import { recordsCount, startMeter } from './start-progress.mjs';
 import { startingAnswer, startingApart } from './starting-page.mjs';
-import { messagePage } from './message-page.mjs';
-import { PAGES } from './board/page-words.js';
 import { PARTS_FROM } from './store-parts.mjs';
 import { clearCut, createKeptCheck, startUpkeep } from './upkeep.mjs';
 import { keepRoom } from './memory-kept.mjs';
 import {
-  SESSION_HEADER, SESSION_COOKIE_MAX_AGE_S, BODY_LIMIT,
-  SECURITY_HEADERS, STATIC_TYPES, parseCookie, writeSecret,
-  loadOrCreateSession, readBody, readJson, refusalBody, fcpSource, boardFolder,
+  BODY_LIMIT, SECURITY_HEADERS, STATIC_TYPES, writeSecret, readBody, refusalBody, boardFolder,
 } from './daemon/http-utils.mjs';
-import { heldSince, holdsNow } from './held-copies.mjs';
+import { createSessionManager } from './daemon/session.mjs';
+import { createMediaRoutes } from './daemon/media.mjs';
+import { createOwnerRoutes } from './daemon/owner.mjs';
+import { createBoardRoutes } from './daemon/board.mjs';
+import { createAgentRoutes } from './daemon/mcp.mjs';
 
 export { defaultKeyDir, BODY_LIMIT, boardFolder };
 export const DEFAULT_PORT = 4756;
 // A database this large is not looked through in a moment (answerEarly).
 const APART_BYTES = 256 * 2 ** 20;
-const MEDIA_TTL_S = 3600;
 // How long a clip that is asked for waits for its playback copy to be made again.
 const COPY_WAIT_MS = 20000;
 // How long after it was written to, and how often else, the database is looked at for how it is left.
 const LEFT_SOON_MS = 100;
 const LEFT_MS = 1000;
 export { MAX_JSON_DEPTH, jsonDepthOver };
-// Tools whose call adds a record: answered 201 Created.
-const WRITES = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'export_fcpxml', 'relay', 'film_parts']);
 
 // Its data folder and its key folder are held for as long as it runs (folder-lock.mjs): one cut0 per
 // data folder, and one data folder per key folder.
@@ -403,8 +392,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
   const boardOrigin = `http://localhost:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
   // Preview clips for the owner, signed with the owner session (made below) and read from the served files.
+  let sessionMgr = null;
   const previews = createPreviews({
-    store, dataDir: realData, log, secret: () => session, roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy, copies,
+    store, dataDir: realData, log, secret: () => sessionMgr.getSession(), roots: () => mediaRoots(), loadLimit: opts.loadLimit, heavy, copies,
     pathOf: (fd, st) => pathOf(fd, st),
     ...(opts.previewCapBytes ? { capBytes: opts.previewCapBytes } : {}), ...(opts.previewCacheBytes ? { cacheBytes: opts.previewCacheBytes } : {}),
   });
@@ -631,72 +621,11 @@ async function startOn(servers, opts, hold, say = () => {}) {
   });
   const doctorViews = createDoctorViews({ options: doctorOptions, deps: opts.doctor?.deps ?? {} });
 
-  // ---------- the owner's session ----------
-  // A secret persisted (mode 600) in the key folder so reloads, extra tabs, and daemon restarts
-  // survive without landing on a dead end. Issued as a host-only HttpOnly SameSite=Strict cookie
-  // (never readable by page script) on POST /api/session, /api/session/ask/wait and /api/session/passkey/finish,
-  // while still accepting X-Cut0-Session for backward compatibility. Media elements also accept
-  // HMAC-signed URLs derived from the session secret.
-  const sessionFile = path.join(realKeys, 'session');
-  let session = loadOrCreateSession(sessionFile);
-  let sessionKey = crypto.createSecretKey(Buffer.from(session));
-  const sessionCookieName = `cut0_session_${port}`;
-  const sessionCookieHeader = () => `${sessionCookieName}=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`;
-  const clearCookieHeaders = () => [
-    `${sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
-    'cut0_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
-  ];
-  const signedInBy = createSignedIn({ file: signedInFile(realKeys), log });
-  const rotateSession = () => {
-    session = crypto.randomBytes(32).toString('base64url');
-    writeSecret(sessionFile, `${session}\n`);
-    sessionKey = crypto.createSecretKey(Buffer.from(session));
-    signCache.clear();
-  };
-  let code = null;
-  const newCode = () => {
-    code = crypto.randomBytes(16).toString('base64url');
-    writeSecret(path.join(realKeys, 'board-link'), `${boardOrigin}/#code=${code}\n`);
-    return `${boardOrigin}/#code=${code}`;
-  };
-  newCode();
-  const cookieSession = (req) => parseCookie(req.headers.cookie, sessionCookieName) ?? parseCookie(req.headers.cookie, 'cut0_session');
-  // When the person last had cut0 open in a browser: kept in memory, and after a start told by what they did last.
-  let openedAt = 0;
-  const newestOwner = store.db.prepare("SELECT time FROM events WHERE actor_type = 'owner' ORDER BY id DESC LIMIT 1");
-  signedIn = () => Date.now() - Math.max(openedAt, Date.parse(newestOwner.get()?.time ?? 0) || 0) < SESSION_COOKIE_MAX_AGE_S * 1000;
-  const hasSession = (req) => {
-    const is = same(req.headers[SESSION_HEADER], session) || same(cookieSession(req), session);
-    if (is) openedAt = Date.now();
-    return is;
-  };
-  // Media URLs for the board's <video> and <img>, signed with the session and an expiry an hour on.
-  const sign = (p, exp) => crypto.createHmac('sha256', sessionKey).update(`media\n${p}\n${exp}`).digest('base64url');
-  let signBucket = -1;
-  const signCache = new Map();
-  const signed = (p) => {
-    const bucket = Math.floor(Date.now() / 30000);
-    if (bucket !== signBucket) { signBucket = bucket; signCache.clear(); }
-    let hit = signCache.get(p);
-    if (!hit) {
-      const exp = bucket * 30 + MEDIA_TTL_S;
-      hit = `${p}?exp=${exp}&sig=${sign(p, exp)}`;
-      if (signCache.size >= 8192) signCache.clear();
-      signCache.set(p, hit);
-    }
-    return hit;
-  };
-  const qJobsSig = store.db.prepare(
-    "SELECT count(*) AS n, coalesce(max(id), 0) AS m, coalesce(max(coalesce(ended, started, created)), '') AS t, coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS r, coalesce(sum(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS d, coalesce(sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS f FROM jobs",
-  );
-  const qSeenSig = store.db.prepare("SELECT count(*) AS n, coalesce(max(event_id), 0) AS e, coalesce(max(time), '') AS t FROM owner_seen");
-  const stateCache = new Map();
-  const signedNow = (p, url) => {
-    const exp = Number(url.searchParams.get('exp'));
-    const now = Math.floor(Date.now() / 1000);
-    return Number.isSafeInteger(exp) && exp >= now && exp <= now + MEDIA_TTL_S && same(url.searchParams.get('sig'), sign(p, exp));
-  };
-  const noSession = (res) => sendJson(res, 401, { error: 'no owner session', line: 'This needs the owner\'s board session. Open the board from the link cut0 printed when it started (cut0 board-link prints a fresh one).' });
+  // ---------- session, media, owner, board, and agent route groups ----------
+  sessionMgr = createSessionManager({ store, realKeys, realData, port, boardOrigin, passkeys, asks, started, log });
+  signedIn = sessionMgr.signedIn;
+  const { signed, signedNow, hasSession, fromBoard, notBoard, noSession, meta } = sessionMgr;
+
   // The kernel's path of each file the media server opens, cached by device and inode for a minute,
   // so repeated range requests for one file cost one lookup.
   const opened = new Map();
@@ -712,23 +641,6 @@ async function startOn(servers, opts, hold, say = () => {}) {
     return p;
   };
   const mediaRoots = () => [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.allFolders(), ...footage];
-
-  const tokenCtx = (req) => {
-    const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
-    const t = m ? store.tokenFor(m[1]) : null;
-    return t ? { lane: t.lane, key: t.event, scopes: t.scopes, budget: t.budget, ...(t.classes ? { classes: t.classes } : {}), ...(t.tools ? { tools: t.tools } : {}), ...(t.by_person ? { by_person: true } : {}) } : null;
-  };
-  const needToken = (req) => {
-    const ctx = tokenCtx(req);
-    if (!ctx) chats.refused(req.headers.authorization);
-    if (!ctx) throw Object.assign(new Refusal({ field: 'authorization', fix: 'send your lane token: Authorization: Bearer <token>. The lead mints one per lane with `cut0 token mint --lane <name>`.' }, 401), { bearer: true });
-    return ctx;
-  };
-  // The owner's browser on the board's own origin. Scripts outside a browser can forge these
-  // headers, so owner and board routes also need the owner session (hasSession).
-  const fromBoard = (req) => req.headers.host === `localhost:${port}` && req.headers['sec-fetch-site'] === 'same-origin';
-  const notBoard = (res) => sendJson(res, 403, { error: 'board only', line: `Only the board page at ${boardOrigin} reads this. Agents use MCP or the API with a lane token.` });
-  const meta = (req) => ({ sec_fetch_site: req.headers['sec-fetch-site'], sec_fetch_mode: req.headers['sec-fetch-mode'], user_agent: req.headers['user-agent'] });
 
   // What the board shows of a post: media by URL, never by path.
   const postBy = (lane) => (lane === 'owner' ? { owner: true } : { lane, ...(store.roleOfLane(lane) ?? { role: null, name: null, mark: null }) });
@@ -749,17 +661,24 @@ async function startOn(servers, opts, hold, say = () => {}) {
     status: store.holdOf(a.id, firstPath !== undefined ? firstPath : store.assetPaths(a.id, project)[0]?.path) === true ? 'held' : a.media?.status ?? 'pending',
     url: signed(`/media/asset/${a.id}/file`), poster: a.type === 'audio' ? null : signed(`/media/asset/${a.id}/poster`),
   };
-  // A file of the page: a kind a page is made of, inside the folder where its links lead, with no
-  // dot at the start of any name on the way, asked for or resolved.
-  const dotted = (parts) => parts.some((x) => x.startsWith('.'));
-  const boardFile = (rel) => {
-    if (dotted(rel.split('/')) || !STATIC_TYPES[path.extname(rel).toLowerCase()]) return null;
-    let real;
-    try { real = fs.realpathSync(path.join(boardFiles, rel)); } catch { return null; }
-    const type = STATIC_TYPES[path.extname(real).toLowerCase()];
-    if (!type || !inside(real, [boardFiles]) || real === boardFiles || dotted(path.relative(boardFiles, real).split(path.sep))) return null;
-    return { real, type };
-  };
+
+  const mediaRoutes = createMediaRoutes({ store, ingest, previews, realData, footage, copyHere, pathOf, mediaRoots, fromBoard, notBoard, hasSession, noSession, signedNow });
+  const ownerRoutes = createOwnerRoutes({
+    store, ingest, runner, batches, listener, deliver, chooser, finder, ownerIngest,
+    passkeys, connect, offers, every, profiles, resolve, versionResults, ownerRules,
+    happenings, storyWays, syncKeepAwake, assetCard, footage, ownerText,
+    fromBoard, notBoard, hasSession, noSession, meta, boardOrigin, stream,
+  });
+  const boardRoutes = createBoardRoutes({
+    store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
+    passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port,
+    fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
+    followedRoute: (p, q) => workFolders.route(p, q) ?? every.route(p, q) ?? profiles.route(p, q) ?? chats.route(p, q) ?? agentWork.route(p, q) ?? chatView.route(p, q) ?? links.route(p, q) ?? offers.route(p, q) ?? frames.route(p, q),
+    rulesRoute: (p, q) => ownerRules.route(p, q) ?? acts.route(p, q) ?? ruleHistoryOf(store).route(p, q) ?? overTimeOf(store).route(p, q),
+    viewRoute: (p, q, slim) => macLimits.route(p) ?? space.route(p) ?? marks.route(p, q) ?? soundPictures.route(p, q) ?? learnedFind.route(p, q) ?? deliver.route(p, q) ?? ownerViews.route(p, q) ?? guideViews.route(p, q) ?? claudeCode.route(p, q) ?? runner.view(p, q) ?? batches.view(p, q) ?? story.route(p, q, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, q) ?? compare.route(p, q) ?? continuity.route(p, q) ?? sentViews.route(p, q) ?? moments.route(p, q) ?? coverageViews.route(p, q) ?? stillsSentViews.route(p, q) ?? copiesViews.route(p, q) ?? ledgerViews.route(p, q) ?? shotsViews.route(p, q) ?? techniqueViews.route(p, q) ?? exportChecksViews.route(p, q) ?? peopleMomentsViews.route(p, q) ?? speechMetaViews.route(p, q) ?? flagsViews.route(p, q) ?? placesViews.route(p, q) ?? happenings.route(p, q) ?? songMapsViews.route(p, q) ?? editTableViews.route(p, q) ?? tasteViews.route(p, q) ?? versionResults.route(p, q) ?? keeps.route(p, q) ?? movieCompareViews.route(p, q) ?? readbackViews.route(p, q) ?? resolve.route(p, q) ?? references.route(p, q) ?? critic.route(p, q) ?? whereElse.route(p, q) ?? faces.route(p, q) ?? presenceViews.route(p, q) ?? breakdownViews.route(p, q) ?? findings.route(p, q) ?? assemble.route(p, q) ?? explain.route(p, q) ?? rangeFacts.route(p, q) ?? footageViews.route(p, q) ?? speechSearch.route(p, q) ?? notesViews.route(p, q) ?? saidViews.route(p, q) ?? doctorViews.route(p) ?? listener.view(p),
+  });
+  const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
+  const agentRoutes = createAgentRoutes({ store, door, chats, chatKeys, offers, ingest, heavy, fcpWatch, backupMaker, leadToken, realData, footage, opts, log });
 
   const handler = async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -778,544 +697,15 @@ async function startOn(servers, opts, hold, say = () => {}) {
       }
       if (req.method === 'OPTIONS') { res.writeHead(204, { allow: 'GET, HEAD, POST' }); return res.end(); }
 
-      if (p === '/mcp') {
-        if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); return res.end(); }
-        const ctx = { ...needToken(req), via: 'mcp' };
-        chats.heard(ctx.lane);
-        door.gate.route(req.method, p, door.boundOf(ctx));
-        const text = await readBody(req);
-        if (jsonDepthOver(text)) return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: the JSON body is nested more than ${MAX_JSON_DEPTH} levels deep.` } });
-        let msg;
-        try { msg = JSON.parse(text); } catch { return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not JSON.' } }); }
-        const out = await handleMcp({ msg, headers: req.headers, door, ctx });
-        if (out.body === undefined) { res.writeHead(out.status); return res.end(); }
-        return sendJson(res, out.status, out.body, out.headers);
-      }
-
-      // A browser that is signed in stays so for as long as it is used.
-      if ((p === '/' || p === '/api/session/status' || p === '/api/board/state') && same(cookieSession(req), session)) res.setHeader('set-cookie', sessionCookieHeader());
-
-      if (p === '/api/session/status') {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
-        const enrolled = passkeys.enrolled();
-        return sendJson(res, 200, {
-          signed_in: hasSession(req),
-          passkey_enrolled: enrolled,
-          can_passkey_signin: enrolled,
-          can_ask: asks.can,
-          link_line: linkLine(realKeys),
-          ...(hasSession(req) ? { started } : {}),
-          // While the log does not hold together: the whole line for Terminal that says how it is put right. Not in
-          // the stream, whose paths are held back.
-          ...(store.logTrouble?.() && hasSession(req) ? { doctor_line: doctorLine(realData) } : {}),
-          cookie: true,
-        });
-      }
-
-      // This Mac asks the person whether this browser may come in, and then the page for the answer.
-      if (p === '/api/session/ask' || p === '/api/session/ask/wait') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        const body = await readJson(req);
-        if (p === '/api/session/ask') {
-          const r = await asks.begin({ port: req.socket.remotePort, ua: String(req.headers['user-agent'] ?? '') });
-          return sendJson(res, r.status, r.body);
-        }
-        const r = await asks.wait(body?.ask, res);
-        if (r.state !== 'yes') return sendJson(res, 200, { state: r.state });
-        signedInBy('mac', r.browser);
-        return sendJson(res, 200, { state: 'yes', signed_in: true }, { 'set-cookie': sessionCookieHeader() });
-      }
-
-      if (p === '/api/session/passkey/begin') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        await readJson(req);
-        return sendJson(res, 200, passkeys.signInBegin());
-      }
-
-      if (p === '/api/session/passkey/finish') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        const body = await readJson(req);
-        const out = passkeys.signInFinish(body);
-        signedInBy('passkey', browserSaid(req.headers['user-agent']));
-        return sendJson(res, 200, {
-          signed_in: true,
-          credential: out.credential,
-          line: 'Signed in with passkey. Owner writes still require your passkey.',
-        }, { 'set-cookie': sessionCookieHeader() });
-      }
-
-      if (p === '/api/session/logout') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        const body = await readJson(req);
-        const rotated = body?.rotate === true && hasSession(req);
-        if (rotated) rotateSession();
-        return sendJson(res, 200, { signed_in: false, rotated }, { 'set-cookie': clearCookieHeaders() });
-      }
-
-      if (p === '/api/session') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        const body = await readJson(req);
-        if (!same(body.code, code)) return sendJson(res, 403, { error: 'bad code', line: 'That board link was used already or is wrong. Open the newest one: cut0 board-link prints it.' });
-        newCode();
-        signedInBy('link', browserSaid(req.headers['user-agent']));
-        // The session goes in the cookie alone, where no page script can read it.
-        return sendJson(res, 200, {
-          signed_in: true,
-          line: 'Session cookie set (HttpOnly, SameSite=Strict, localhost only); X-Cut0-Session also accepted.',
-        }, { 'set-cookie': sessionCookieHeader() });
-      }
-
-      if (p.startsWith('/media/')) {
-        if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req)) return notBoard(res);
-        if (p.startsWith('/media/preview/')) return await previews.serve(req, res, url, { session: hasSession(req), pathOf });
-        if (p.startsWith('/media/still/')) return await previews.serveStill(req, res, url, { session: hasSession(req), pathOf });
-        if (!hasSession(req) && !signedNow(p, url)) return noSession(res);
-        const relocateItem = (item, roots) => {
-          const out = { ...item };
-          const has = (p) => typeof p === 'string' && p.startsWith('/') && fs.existsSync(p) && inside((() => { try { return fs.realpathSync(p); } catch { return ''; } })(), roots);
-          if (typeof out.serve === 'string' && !has(out.serve)) {
-            const rel = (out.proxy || out.remux || out.serve.includes('/proxies/') ? relocateDataPath(out.serve, realData, 'proxies') : null)
-              ?? relocateDataPath(out.serve, realData, 'store');
-            if (rel) out.serve = rel;
-          }
-          if (typeof out.poster === 'string' && !has(out.poster)) {
-            const rel = relocateDataPath(out.poster, realData, 'posters');
-            if (rel) out.poster = rel;
-          }
-          if (typeof out.path === 'string' && !has(out.path)) {
-            const rel = relocateDataPath(out.path, realData, 'store');
-            if (rel) out.path = rel;
-          }
-          return out;
-        };
-        let m = /^\/media\/post\/(p\d+)\/(\d+)(\/poster)?$/.exec(p);
-        if (m) {
-          const post = store.getPost(m[1]);
-          const item = post?.media.find((x) => x.n === Number(m[2]));
-          if (!item) return sendJson(res, 404, { error: 'no such media' });
-          if (item.preview) return m[3] ? sendJson(res, 404, { error: 'a preview has no poster' }) : await previews.serveId(req, res, item.preview, { pathOf });
-          const roots = mediaRoots();
-          if (!m[3] && item.asset && !(await copyHere(item.asset))) return sendJson(res, 503, { status: 'pending', line: AGAIN_LINE }, { 'retry-after': '2' });
-          return await serveMedia(req, res, relocateItem(item, roots), m[3] ? 'poster' : 'file', {
-            hold: store.holdOf(item.asset, item.source ?? item.path), roots, pathOf,
-            onStale: () => ingest.remake('post-media', post.project, post.id, { n: item.n }),
-          });
-        }
-        m = /^\/media\/asset\/(a[0-9a-f]{16})\/(file|poster)$/.exec(p);
-        if (m) {
-          const a = store.getAsset(m[1]);
-          const where = a && store.assetPaths(a.id)[0];
-          if (!where) return sendJson(res, 404, { error: 'no such asset' });
-          const roots = [ingest.dirs.proxies, ingest.dirs.posters, path.join(realData, 'store'), ...store.folders(where.project, { ever: true }).map((f) => f.path), ...footage];
-          if (m[2] === 'file' && !(await copyHere(a.id))) return sendJson(res, 503, { status: 'pending', line: AGAIN_LINE }, { 'retry-after': '2' });
-          const item = relocateItem({ ...a.media, path: where.path, status: a.media?.status ?? 'pending', poster_status: a.media?.poster_status ?? 'pending' }, roots);
-          return await serveMedia(req, res, item, m[2] === 'poster' ? 'poster' : 'file', {
-            hold: store.holdOf(a.id, where.path), roots, pathOf,
-            onStale: () => ingest.remake('proxy', where.project, a.id),
-          });
-        }
-        return sendJson(res, 404, { error: 'not found' });
-      }
-
-      if (p === '/api/owner/stream' || p === '/api/board/events') {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-        // A same-origin GET carries no Origin (Fetch); any other origin is refused.
-        if (!fromBoard(req) || (origin !== undefined && origin !== boardOrigin)) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return stream.serve(req, res);
-      }
-
-      if (p.startsWith('/api/owner/')) {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        // The exact origin: a page on another localhost port is another origin.
-        if (!fromBoard(req) || origin !== boardOrigin) {
-          return sendJson(res, 403, { error: 'owner only', line: `The owner's answers, verdicts and words are accepted only from the board page at ${boardOrigin}. Agents read them with board_inbox; they cannot write them.` });
-        }
-        if (!hasSession(req)) return noSession(res);
-        // A picture to look up (frame-lookup.mjs), sent as its own bytes or as JSON; nothing is written.
-        if (p === '/api/owner/frame-lookup') return sendJson(res, 200, await ingest.frames.forOwner(req, url.searchParams, { card: assetCard, footage }));
-        const body = ownerText(await readJson(req));
-        const what = p.slice('/api/owner/'.length);
-        const ran = await runner.owner(what, body, meta(req)) ?? await listener.owner(what, body, meta(req)) ?? await deliver.owner(what, body);
-        if (ran) return sendJson(res, ran.status, ran.body);
-        // A folder chosen in the Mac's own window, and what is in it before it is added: neither writes.
-        if (what === 'choose-folder') return await chooser.serve(res, body);
-        if (what === 'show-in-finder') return sendJson(res, 200, await finder.show(body));
-        if (what === 'count-folder') return sendJson(res, 200, await ownerIngest.look(body));
-        // What would leave the film with a folder taken out: it changes nothing.
-        if (what === 'leaving') return sendJson(res, 200, ownerIngest.leaving(body));
-        // What failed in a folder tried again, once what stopped it is put right (ingest/again.mjs).
-        // It writes nothing of the owner's: only jobs that failed are queued.
-        if (what === 'try-again') {
-          const bad = unknownFields(body ?? {}, ['project', 'folder', 'why'], { what: 'trying again' });
-          if (bad.length) throw new Refusal(bad);
-          checkProjectId(body?.project, 'project');
-          if (!isStr(body.folder)) throw new Refusal({ field: 'folder', fix: 'folder is the path of one folder of footage of this project, as the folders read gives it.' });
-          const { said, ...r } = await ingest.tryAgain(body.project, { folder: body.folder, why: body.why ?? null });
-          return sendJson(res, 201, { ...r, line: said, progress: ownerIngest.progress(body.project, body.folder) });
-        }
-        if (what === 'reanalyse') {
-          checkProjectId(body?.project, 'project');
-          store.needProject(body.project);
-          const assets = body.assets === undefined || body.assets === null ? null : (Array.isArray(body.assets) ? body.assets : [body.assets]);
-          if (assets && (!assets.length || assets.length > 2000 || !assets.every((id) => typeof id === 'string' && /^a[0-9a-f]{16}$/.test(id)))) {
-            throw new Refusal({ field: 'assets', fix: 'assets is a list of 1 to 2000 asset ids.' });
-          }
-          const r = ingest.reanalyseLayer(body.project, body.layer, {
-            assets,
-            downstream: body.downstream === true,
-            ...(body.backend !== undefined ? { backend: body.backend } : {}),
-            ...(body.pass !== undefined ? { pass: body.pass } : {}),
-            ...(body.cap_usd !== undefined ? { cap_usd: body.cap_usd } : {}),
-            ...(body.local_server_url !== undefined ? { local_server_url: body.local_server_url } : {}),
-            ...(body.max_frames !== undefined ? { max_frames: body.max_frames } : {}),
-            ...(body.concurrency !== undefined ? { concurrency: body.concurrency } : {}),
-            ...(body.force !== undefined ? { force: body.force === true } : {}),
-            ...(Array.isArray(body.items) ? { items: body.items } : {}),
-          });
-          return sendJson(res, 201, {
-            ...r,
-            line: `Queued non-destructive ${r.layer} re-run for ${r.queued} asset${r.queued === 1 ? '' : 's'} in ${body.project}; previous runs stay intact for comparison.`,
-          });
-        }
-        // Begin builds the owner's events and a challenge over them; finish writes them.
-        if (what === 'begin') return sendJson(res, 200, passkeys.begun(store.ownerBegin(body.ops ?? body, meta(req))));
-        if (what === 'finish') {
-          const held = holdsNow(store);
-          const written = store.ownerFinish(body, passkeys.proof(body));
-          // Applied at once, before anything waits, so that the same act from another window finds it done.
-          const ran = runner.written(written);
-          ran.catch(() => { /* answered below */ });
-          const holdActions = [];
-          const released = new Set();
-          for (const ev of body.events) {
-            if (ev.kind === 'version_hold') {
-              const p = ev.payload ?? {};
-              holdActions.push({
-                action: p.action, project: ev.project, branch: p.branch, cleared: true,
-                to: p.to ?? null, held_was: p.held_was ?? null,
-                ...(p.option !== undefined ? { option: p.option, option_label: p.option_label ?? null } : {}),
-                ...(p.text !== undefined ? { text: p.text } : {}),
-              });
-              continue;
-            }
-            if (ev.kind === 'setting') {
-              syncKeepAwake();
-              if (ev.payload?.name === 'vision.faces' && ev.payload?.value === true && ev.project) ingest.backfillFaces(ev.project);
-              if (ev.payload?.name === 'look.here' && ev.payload?.value === true && ev.project) ingest.lookHere(ev.project);
-              continue;
-            }
-            // A release by path frees each file recorded at that path; the files of a clip are named one by one.
-            if (ev.kind === 'hold' && ev.payload.release) for (const id of ev.payload.asset ? [ev.payload.asset] : store.assetsAt(ev.payload.path)) released.add(id);
-          }
-          for (const id of released) ingest.holdChanged(id, { released: true });
-          for (const id of heldSince(store, held)) if (!released.has(id)) ingest.holdChanged(id);
-          const holdExtra = holdActions.length ? { hold: holdActions[0], ...(holdActions.length > 1 ? { holds: holdActions } : {}) } : {};
-          // The film one yes makes comes before what is done in it.
-          offers.making(written);
-          const out = { ...passkeys.written(written), ...connect.written(written), ...(await ownerIngest.written(written)), ...(await ran), ...(await batches.written(written)), ...listener.written(written), ...resolve.written(written), ...versionResults.written(written), ...ownerRules.written(written), ...happenings.written(written), ...storyWays.written(written) };
-          Object.assign(out, every.written(written), offers.written(written, out), profiles.written(written));
-          return sendJson(res, 201, { events: written.map((ev) => ({ id: ev.id, ref: ev.ref, time: ev.time })), id: written[0].id, ref: written[0].ref, time: written[0].time, ...holdExtra, ...out });
-        }
-        // Enrolment, one more passkey with a ticket, or one with a recovery code.
-        const enrol = what.startsWith('passkey/') ? passkeys.route(what.slice('passkey/'.length), body, meta(req)) : null;
-        if (enrol) return sendJson(res, enrol.status, enrol.body);
-        return sendJson(res, 404, { error: 'not found', line: 'Owner actions go through /api/owner/begin, then /api/owner/finish; passkeys through /api/owner/passkey/begin, then /finish.' });
-      }
-
-      if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews' || p === '/api/board/stills') {
-        if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return await previews.board(req, res, p, url, req.method === 'POST' ? ownerText(await readJson(req)) : null);
-      }
-
-      // A version of a part, to play on the Film page: made on this Mac where it has no movie (version-movie.mjs).
-      if (p === '/api/board/film-cut/movie' && req.method === 'POST') {
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        const a = ownerText(await readJson(req));
-        return sendJson(res, 200, versionMovies.ask(checkProjectId(a.project, 'project'), { name: a.name ?? null, part: a.part, version: a.version }));
-      }
-
-      // That they watch a cut on the Film page (cut-opened.mjs).
-      if (p === '/api/board/film-cut/opened' && req.method === 'POST') {
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return sendJson(res, 200, cutOpened.mark(ownerText(await readJson(req))));
-      }
-
-      // The owner's own timeline as a base for exports: an FCPXML file dropped on the board (the
-      // body is the file), or the folder cut0 looks in for them (fcp/bases.mjs).
-      if (p === '/api/board/base' || p === '/api/board/base/folder') {
-        if (!fromBoard(req) || (req.method === 'POST' && origin !== boardOrigin)) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        if (req.method === 'GET') {
-          if (p === '/api/board/base/folder') return sendJson(res, 200, { folders: door.bases.folders(), suggested: SUGGESTED_FOLDER });
-          const project = checkProjectId(url.searchParams.get('project') ?? '', 'project');
-          store.needProject(project);
-          return sendJson(res, 200, { bases: door.bases.list(project) });
-        }
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (p === '/api/board/base') return sendJson(res, 201, await door.bases.take(checkProjectId(url.searchParams.get('project') ?? '', 'project'), await readBody(req, BASE_LIMIT, { raw: true }), { source: 'drop' }));
-        const a = ownerText(await readJson(req));
-        return sendJson(res, 201, door.bases.setFolder(checkProjectId(a.project, 'project'), a.folder ?? null));
-      }
-
-      if (p === '/api/board/seen') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return sendJson(res, 200, batches.markSeen(ownerText(await readJson(req))));
-      }
-      if (req.method === 'POST' && (p === '/api/board/craft' || p === '/api/board/craft/pair')) {
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return sendJson(res, 200, await craft.post(p, await readJson(req)));
-      }
-
-      // Local on-demand lyric alignment from owner-supplied lyric text ONLY: never logs or persists raw lyric text.
-      if (p === '/api/board/lyrics') {
-        if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req) || origin !== boardOrigin) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        return sendJson(res, 200, alignLyricsLocal(store, await readJson(req)));
-      }
-
-      if (p.startsWith('/api/board/')) {
-        if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
-        if (!fromBoard(req)) return notBoard(res);
-        if (!hasSession(req)) return noSession(res);
-        // What a view leaves out of what it reads (board-slim.mjs).
-        const slim = slimOf(url.searchParams);
-        const answer = (body) => sendJson(res, 200, slim ? slim(body) : body);
-        const followedView = workFolders.route(p, url.searchParams) ?? every.route(p, url.searchParams) ?? profiles.route(p, url.searchParams) ?? chats.route(p, url.searchParams) ?? agentWork.route(p, url.searchParams) ?? chatView.route(p, url.searchParams) ?? links.route(p, url.searchParams) ?? offers.route(p, url.searchParams) ?? frames.route(p, url.searchParams);
-        if (followedView !== undefined) return answer(followedView);
-        // For the Film page: whether a chat is there to hear what they say, and which of these it has been told.
-        if (p === '/api/board/film-cut/agent') {
-          const project = checkProjectId(url.searchParams.get('project'), 'project');
-          const of = chats.view(project);
-          return sendJson(res, 200, { there: [...of.chats, ...of.everywhere].some((c) => c.live), heard: loop.heard(project, (url.searchParams.get('notes') ?? '').split(',').filter((id) => /^t\d{1,12}$/.test(id)).slice(0, 50)) });
-        }
-        // Who was told of each of the owner's decisions, when and how (agent-loop/loop.mjs).
-        if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
-        const rulesView = ownerRules.route(p, url.searchParams) ?? acts.route(p, url.searchParams) ?? ruleHistoryOf(store).route(p, url.searchParams) ?? overTimeOf(store).route(p, url.searchParams);
-        if (rulesView !== undefined) return answer(rulesView);
-        const view = macLimits.route(p) ?? space.route(p) ?? marks.route(p, url.searchParams) ?? soundPictures.route(p, url.searchParams) ?? learnedFind.route(p, url.searchParams) ?? deliver.route(p, url.searchParams) ?? ownerViews.route(p, url.searchParams) ?? guideViews.route(p, url.searchParams) ?? claudeCode.route(p, url.searchParams) ?? runner.view(p, url.searchParams) ?? batches.view(p, url.searchParams) ?? story.route(p, url.searchParams, { without: slim?.without }) ?? films.route(p) ?? firstCut.route(p, url.searchParams) ?? compare.route(p, url.searchParams) ?? continuity.route(p, url.searchParams) ?? sentViews.route(p, url.searchParams) ?? moments.route(p, url.searchParams) ?? coverageViews.route(p, url.searchParams) ?? stillsSentViews.route(p, url.searchParams) ?? copiesViews.route(p, url.searchParams) ?? ledgerViews.route(p, url.searchParams) ?? shotsViews.route(p, url.searchParams) ?? techniqueViews.route(p, url.searchParams) ?? exportChecksViews.route(p, url.searchParams) ?? peopleMomentsViews.route(p, url.searchParams) ?? speechMetaViews.route(p, url.searchParams) ?? flagsViews.route(p, url.searchParams) ?? placesViews.route(p, url.searchParams) ?? happenings.route(p, url.searchParams) ?? songMapsViews.route(p, url.searchParams) ?? editTableViews.route(p, url.searchParams) ?? tasteViews.route(p, url.searchParams) ?? versionResults.route(p, url.searchParams) ?? keeps.route(p, url.searchParams) ?? movieCompareViews.route(p, url.searchParams) ?? readbackViews.route(p, url.searchParams) ?? resolve.route(p, url.searchParams) ?? references.route(p, url.searchParams) ?? critic.route(p, url.searchParams) ?? whereElse.route(p, url.searchParams) ?? faces.route(p, url.searchParams) ?? presenceViews.route(p, url.searchParams) ?? breakdownViews.route(p, url.searchParams) ?? findings.route(p, url.searchParams) ?? assemble.route(p, url.searchParams) ?? explain.route(p, url.searchParams) ?? rangeFacts.route(p, url.searchParams) ?? footageViews.route(p, url.searchParams) ?? speechSearch.route(p, url.searchParams) ?? notesViews.route(p, url.searchParams) ?? saidViews.route(p, url.searchParams) ?? doctorViews.route(p) ?? listener.view(p);
-        if (view !== undefined) return answer(await view);
-        const project = url.searchParams.get('project') || undefined;
-        if (p === '/api/board/passkeys') return answer(passkeys.view());
-        if (p === '/api/board/state') {
-          if (project) store.needProject(project);
-          const bucket = Math.floor(Date.now() / 30000);
-          const js = qJobsSig.get();
-          const ss = qSeenSig.get();
-          const paused = ingest.paused;
-          const waitNote = ingest.waitNote?.() ?? '';
-          const stateKey = `${store.head().hash}|${js.n}:${js.m}:${js.t}:${js.r}:${js.d}:${js.f}|${ss.n}:${ss.e}:${ss.t}|${store.activity.lastId()}|${previews.version()}|${JSON.stringify(paused ?? null)}|${waitNote}|${bucket}`;
-          const cacheSlot = project ?? '';
-          const hit = stateCache.get(cacheSlot);
-          if (hit && hit.key === stateKey) return answer(hit.body);
-          const projects = store.listProjects();
-          let assets = [];
-          if (project) {
-            const firstPaths = store.hasHolds() ? store.assetFirstPaths(project) : null;
-            assets = store.listAssets(project).map((a) => assetCard(a, project, firstPaths ? (firstPaths.get(a.id) ?? null) : null));
-          }
-          const jobSum = store.jobSummary(project);
-          const body = {
-            projects, queue: store.queue(project).map(present),
-            posts: store.listPosts({ project }).slice(-200).map(present),
-            assets,
-            claims: project ? store.listClaims({ project, limit: 1000 }) : [],
-            jobs: { ...jobSum, paused, line: ingest.statusLine(jobSum) },
-            exports: project ? store.listExports(project).map(({ file, ...x }) => ({ ...x, url: `/api/board/export/${x.id}` })) : [],
-            since_seen: project ? store.sinceSeen(project) : store.sinceSeenAll(),
-            stream: stream.cursor(),
-            identity_ready: true,
-          };
-          attachJsonBuf(body, Buffer.from(JSON.stringify(body)));
-          if (stateCache.size >= 16) stateCache.clear();
-          stateCache.set(cacheSlot, { key: stateKey, body });
-          return answer(body);
-        }
-        let m = /^\/api\/board\/post\/(p\d+)$/.exec(p);
-        if (m) { const post = store.getPost(m[1]); return post ? sendJson(res, 200, present(post)) : sendJson(res, 404, { error: 'no such post' }); }
-        m = /^\/api\/board\/asset\/(a[0-9a-f]{16})$/.exec(p);
-        if (m) {
-          const a = store.getAsset(m[1]);
-          const proj = a && store.assetPaths(a.id)[0]?.project;
-          return a ? sendJson(res, 200, { ...assetCard(a, proj), observations: store.listObservations({ asset: a.id, project: proj }), claims: store.listClaims({ project: proj, asset: a.id }) }) : sendJson(res, 404, { error: 'no such asset' });
-        }
-        // Stream a sent film MP4 inline for the owner watch player (owner session only).
-        if (p === '/api/board/craft/clip') {
-          const file = craft.clipFile(url.searchParams);
-          return file ? serveFile(req, res, file, 'video/mp4', { roots: [craft.dir], pathOf: (fd, st) => pathOf(fd, st) }) : sendJson(res, 404, { error: 'no such clip' });
-        }
-        if (p === '/api/board/sent-films/video') {
-          const film = checkProjectId(url.searchParams.get('project'), 'project');
-          const media = resolveSentFilmMedia(store, film, url.searchParams.get('name') || null, { clean: url.searchParams.get('clean') === '1' });
-          if (!media) return sendJson(res, 404, { error: 'no sent video', line: 'No playable MP4 was found for that sent version.' });
-          return serveFile(req, res, media.path, path.extname(media.path) === '.mov' ? 'video/quicktime' : 'video/mp4', { roots: [path.dirname(media.path)], pathOf: (fd, st) => pathOf(fd, st) });
-        }
-        // The movie of a version that had none, once it was made (version-movie.mjs).
-        if (p === '/api/board/film-cut/movie') {
-          const file = versionMovies.fileOf(url.searchParams.get('id'));
-          return file ? serveFile(req, res, file, 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) }) : sendJson(res, 404, { error: 'no such movie' });
-        }
-        // The film file, or its phone copy, to keep or to play (deliver.mjs).
-        if (p === '/api/board/deliver/file') {
-          const film = checkProjectId(url.searchParams.get('project'), 'project');
-          const file = deliver.fileOf(film, { phone: url.searchParams.get('phone') === '1' });
-          if (!file) return sendJson(res, 404, { error: 'no film file', line: 'The film file is not there: it was not made yet, or it was moved.' });
-          if (url.searchParams.get('inline') !== '1') {
-            res.setHeader('content-disposition', `attachment; filename="${path.basename(file).replace(/[^\w .-]/g, '')}"; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
-          }
-          return serveFile(req, res, file, path.extname(file) === '.mov' ? 'video/quicktime' : 'video/mp4', { roots: [path.dirname(file)], pathOf: (fd, st) => pathOf(fd, st) });
-        }
-        // What a file is, without taking it: which film and which version it is of. For a link to it (#/x/x40).
-        m = /^\/api\/board\/export\/(x\d+)\/about$/.exec(p);
-        if (m) {
-          const x = store.getExport(m[1]);
-          return x ? sendJson(res, 200, { id: x.id, project: x.project, name: x.name, time: x.time, version: x.version ?? null, url: `/api/board/export/${x.id}` }) : sendJson(res, 404, { error: 'no such export' });
-        }
-        m = /^\/api\/board\/export\/(x\d+)$/.exec(p);
-        if (m) {
-          const x = store.getExport(m[1]);
-          if (!x || !inside(x.file, [path.join(realData, 'exports')])) return sendJson(res, 404, { error: 'no such export' });
-          let data;
-          try { data = fs.readFileSync(x.file); } catch (e) {
-            if (e.code === 'ENOENT') return sendJson(res, 404, { error: 'no such export' });
-            throw e;
-          }
-          if (req.method === 'GET') store.recordExportDownload(DAEMON, x.id);
-          res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'content-length': data.length, 'content-disposition': `attachment; filename="${x.name.replace(/[^\w .-]/g, '')}.fcpxml"` });
-          return res.end(req.method === 'HEAD' ? undefined : data);
-        }
-        return sendJson(res, 404, { error: 'not found' });
-      }
-
-      // What the command line asks before it sends the lead's key: that this is the cut0 that knows it.
-      if (p === QUESTION) {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-        const asks = url.searchParams.get('lane');
-        const proof = asks === null ? proofFor(leadToken, url.searchParams.get('n'), req.socket) : proofForLane(chatKeys.keyOf(asks), asks, url.searchParams.get('n'), req.socket);
-        return proof ? sendJson(res, 200, { proof }) : sendJson(res, 400, { error: 'bad number', line: 'Ask with n, a random number of 32 bytes in base64url.' });
-      }
-
-      if (p.startsWith('/api/')) {
-        const ctx = { ...needToken(req), via: 'http' };
-        chats.heard(ctx.lane);
-        // A run's token: only the routes bound.mjs opens to it.
-        const bound = door.boundOf(ctx);
-        door.gate.route(req.method, p, bound);
-        // Each route of the agents' API is a read or a write (door.mjs ROUTE_KINDS): its body is read
-        // and checked there; a tool is checked as its tool, in door.call.
-        const bodyOf = async () => { const body = await readJson(req); door.route(ctx, req.method, p, body); return body; };
-        let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
-        if (m && req.method === 'POST') {
-          const out = await door.call(m[1], ctx, await readJson(req));
-          // an export that wrote nothing (a dry run, a base listed) has no id
-          return sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out);
-        }
-        if (p === '/api/read' && req.method === 'GET') return sendJson(res, 200, await door.read(ctx, url.searchParams.get('uri')));
-        if (p === '/api/tokens' && req.method === 'POST') {
-          const made = door.mint(ctx, await bodyOf());
-          chatKeys.made(made.lane, made.token);
-          return sendJson(res, 201, made);
-        }
-        if (p === '/api/tokens/keep' && req.method === 'POST') return sendJson(res, 200, chatKeys.keep(ctx, await bodyOf()));
-        if (p === '/api/setup' && req.method === 'POST') return sendJson(res, 201, await offers.ask(ctx, await bodyOf(), req.socket.remotePort));
-        if (p === '/api/setup' && req.method === 'GET') return sendJson(res, 200, offers.state(ctx, url.searchParams.get('id')));
-        if (p === '/api/tokens/revoke' && req.method === 'POST') {
-          const out = door.revoke(ctx, await bodyOf());
-          chatKeys.ended();
-          return sendJson(res, 200, out);
-        }
-        if (p === '/api/import/board' && req.method === 'POST') {
-          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
-          const a = await bodyOf();
-          checkProjectId(a.project, 'project');
-          return sendJson(res, 201, await door.track(ctx, 'import_board', a, () => importBoard({ store, project: a.project, from: a.from, lane: ctx.lane, log })));
-        }
-        if (p === '/api/import/fcp' && req.method === 'POST') {
-          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'an import is the lead\'s: send the lead token.' }, 403);
-          const a = await bodyOf();
-          checkProjectId(a.project, 'project');
-          // The lead waits for this one: utility QoS, like the media the owner waits for.
-          return sendJson(res, 201, await door.track(ctx, 'import_fcp', a, () => heavy.answer({ kind: 'reading a Final Cut library' }, () => withQos('utility', () => importFcp({
-            store, project: a.project, source: fcpSource(a), dataDir: realData, ingest,
-            allowedRoots: [...store.allFolders(), path.join(realData, 'store'), ...footage],
-            log, wait: opts.fcpWait,
-          })))));
-        }
-        if (p === '/api/import/fcp/watch') {
-          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a library watch is the lead\'s: send the lead token.' }, 403);
-          if (req.method === 'GET') return sendJson(res, 200, { watches: fcpWatch.list() });
-          if (req.method === 'POST') {
-            const a = await bodyOf();
-            checkProjectId(a.project, 'project');
-            if (a.bundle !== undefined || a.copy !== undefined) throw new Refusal({ field: a.bundle !== undefined ? 'bundle' : 'copy', fix: 'a watch reads the automatic backups: give backups {"root", "library"}, both optional.' });
-            if (a.on !== undefined && typeof a.on !== 'boolean') throw new Refusal({ field: 'on', fix: 'on is true or false.' });
-            return sendJson(res, 201, door.track(ctx, 'import_fcp_watch', a, () => {
-              const { backups } = fcpSource(a);
-              const w = fcpWatch.set({ project: a.project, library: backups.library ?? null, root: backups.root ?? null, on: a.on !== false });
-              const queued = a.on === false ? [] : fcpWatch.tick();
-              return { ...w, queued: queued.length, line: a.on === false ? 'The watch is off.' : `Watching the backups for ${a.project}: each new finished backup is read at background QoS.` };
-            }));
-          }
-        }
-        if (p === '/api/backup' && req.method === 'POST') {
-          if (!ctx.scopes.includes('tokens')) throw new Refusal({ field: 'token', fix: 'a backup is the lead\'s: send the lead token.' }, 403);
-          await bodyOf();
-          return sendJson(res, 201, await door.track(ctx, 'backup', {}, async () => {
-            const b = await backupMaker.make({ force: true, hand: true });
-            const bad = b.broken === null ? '' : ` The log in it does not hold together${b.broken ? ` at event ${b.broken}` : ''}, so cut0 restore will not take it: run cut0 doctor.`;
-            return { name: b.name, bytes: b.bytes, head: b.head, whole: b.broken === null, line: `Backed up ${b.events} ${b.events === 1 ? 'event' : 'events'} as ${b.name} (${b.bytes} bytes) in the backups folder. It is kept for 30 days, and longer when no newer backup holds everything in it.${bad}` };
-          }));
-        }
-        if (p === '/api/status' && req.method === 'GET') {
-          if (!ctx.scopes.includes('read')) throw new Refusal({ field: 'token', fix: 'this needs the read scope.' }, 403);
-          const films = door.filmsOf(ctx); // null for all (own-film.mjs)
-          const { running, ...jobs } = store.jobSummary(films ?? undefined);
-          const batchProgress = store.batchProgressSummary(films ?? undefined);
-          const { ok, events } = store.verifyChain({ incremental: true });
-          return sendJson(res, 200, door.guard({
-            lane: ctx.lane, scopes: ctx.scopes, chain: { ok, ...(films && !bound ? {} : { events }), ...(ok ? {} : { line: store.logTrouble()?.line }) },
-            jobs: { ...jobs, running: running.map((j) => ({ id: j.id, kind: j.kind, progress: j.progress, ...(j.live_progress ? { live_progress: j.live_progress } : {}) })) },
-            progress: { jobs: jobs.progress, batches: batchProgress },
-            paused: ingest.paused, projects: store.listProjects().map((x) => x.id).filter((id) => !films || films.includes(id)),
-          }));
-        }
-        m = null;
-        return sendJson(res, 404, { error: 'not found' });
-      }
-
-      if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
-      // The board lives on http://localhost, the origin a passkey can be bound to.
-      if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}` }); return res.end(); }
-      const rel = p === '/' ? 'index.html' : p.slice(1);
-      const file = boardFile(rel);
-      if (file) {
-        try {
-          // The very file checked: its resolved path, opened without following a link put there since.
-          const data = readRegularNoFollow(file.real);
-          res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
-          return res.end(req.method === 'HEAD' ? undefined : data);
-        } catch { /* gone or swapped since: not found */ }
-      }
-      // An address somebody opened in a browser gets a page; a program gets the word for it.
-      if (req.headers['sec-fetch-dest'] === 'document') {
-        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(req.method === 'HEAD' ? undefined : messagePage({ title: PAGES.noPage.title, action: { label: PAGES.noPage.button, href: '/' } }));
-      }
-      return sendJson(res, 404, { error: 'not found' });
+      if (await agentRoutes.routeMcp(req, res, p)) return;
+      sessionMgr.refreshCookie(req, res, p);
+      if (await sessionMgr.route(req, res, p, origin)) return;
+      if (await mediaRoutes.route(req, res, p, url)) return;
+      if (await ownerRoutes.route(req, res, p, url, origin)) return;
+      if (await boardRoutes.route(req, res, p, url, origin)) return;
+      if (agentRoutes.routeProof(req, res, p, url)) return;
+      if (await agentRoutes.routeApi(req, res, p, url)) return;
+      return boardRoutes.serveStatic(req, res, p);
     } catch (e) {
       if (e instanceof Refusal || e?.name === 'Refusal') {
         const headers = e.bearer ? { 'www-authenticate': 'Bearer realm="cut0"' } : {};
@@ -1335,7 +725,6 @@ async function startOn(servers, opts, hold, say = () => {}) {
 
   let backups = null;
   let upkeep = null;
-  const backupMaker = backupsApart({ file: path.join(realData, 'cut0.db'), dir: backupDir, key });
   const cleanup = async () => {
     stream.stop();
     await Promise.all([chooser.stop(), asks.stop()]);
@@ -1417,8 +806,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
   log(`open the board: a one-time link was made. To see it: node bin/cut0.mjs board-link --data ${quoted(realData)}${opts.keyDir ? ` --keys ${quoted(realKeys)}` : ''}`);
   return {
     origin: boardOrigin, api: `http://127.0.0.1:${port}`, port, store, door, runner, batches, keepAwake, listener, stream, ingest, heavy, deliver, fcpWatch, claudeCode, workFolders, extractor, previews, dataDir: realData, keyDir: realKeys, leadToken, chain, views, checked: checked ?? null,
-    get ownerSession() { return session; }, backupDir, copies, passkeys,
-    get bootstrap() { return `${boardOrigin}/#code=${code}`; },
+    get ownerSession() { return sessionMgr.getSession(); }, backupDir, copies, passkeys,
+    get bootstrap() { return sessionMgr.getBootstrap(); },
     backup: (o = {}) => backupMaker.make({ force: true, hand: true, ...o }),
     stop: cleanup,
   };

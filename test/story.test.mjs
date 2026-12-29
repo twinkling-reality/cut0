@@ -851,7 +851,7 @@ test('every tool and every route of the agents\' API is a read or a write, and a
   for (const t of LOOP_TOOLS) assert.equal(TOOL_KINDS[t], 'read');
   assert.ok(Object.values(TOOL_KINDS).every((k) => k === 'read' || k === 'write'));
   // And every route of the agents' API.
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'daemon.mjs'), 'utf8');
+  const src = ['daemon.mjs', 'daemon/mcp.mjs'].map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8')).join('\n');
   const routes = [...src.matchAll(/p === '(\/api\/(?!owner|board|session)[^']+)'(?: && req\.method === '(\w+)')?/g)].flatMap(([, route, method]) => (method ? [`${method} ${route}`] : ['GET', 'POST'].map((m) => `${m} ${route}`)));
   assert.ok(routes.length >= 8, routes.join(', '));
   for (const r of routes) assert.ok(Object.hasOwn(ROUTE_KINDS, r), `${r} is not in ROUTE_KINDS`);

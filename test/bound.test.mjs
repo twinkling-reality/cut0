@@ -36,7 +36,8 @@ test('every tool, HTTP route, MCP method and kind of address is in the table of 
   // Every route the daemon answers: a path it names, or a path it takes the start of.
   const paths = Object.keys(BOUND.routes).map((k) => k.split(' ')[1]);
   const covered = (p) => paths.includes(p) || paths.some((x) => x.endsWith('*') && p.startsWith(x.slice(0, -1)) && x !== '/*');
-  const daemon = src('daemon.mjs');
+  const daemonFiles = ['daemon.mjs', ...fs.readdirSync(path.join(ROOT, 'src', 'daemon')).filter((f) => f.endsWith('.mjs')).map((f) => path.join('daemon', f))];
+  const daemon = daemonFiles.map(src).join('\n');
   for (const m of daemon.matchAll(/\bp (?:===|\.startsWith\() ?'(\/[^']*)'/g)) {
     if (m[1] === '/api/') continue;
     assert.ok(covered(m[1]), `the route ${m[1]} is not in BOUND.routes`);
