@@ -403,3 +403,60 @@ test('keeper surfaces live background status from running.json and clears it whe
     hold.release();
   }
 });
+
+test('daemon liveStatus writes queued and running ingest jobs into folder lock and clears when done', async () => {
+  const { startDaemon } = await import('../src/daemon.mjs');
+  const { DAEMON } = await import('../src/store.mjs');
+  const { folderHolder } = await import('../src/folder-lock.mjs');
+  const dataDir = tmpDir('daemon-status-data');
+  const keyDir = tmpDir('daemon-status-keys');
+  const d = await startDaemon({
+    dataDir, keyDir, port: 0, quiet: true, backup: false, readerMs: null,
+    fcpWatch: false, fcpBases: false, claudeCode: false, workFolders: false,
+    statusMs: 40,
+  });
+  try {
+    await d.ingest.stop();
+    d.store.createProject(DAEMON, { id: 'p1', title: 'Status Film' });
+    const j1 = d.store.enqueueJob({ project: 'p1', kind: 'probe', ref: 'a0000000000000001' });
+    const j2 = d.store.enqueueJob({ project: 'p1', kind: 'probe', ref: 'a0000000000000002' });
+    await waitFor(async () => (await folderHolder(dataDir))?.status === 'Reading footage (2 left)', { timeoutMs: 5000, everyMs: 25 });
+    d.store.db.prepare("UPDATE jobs SET status = 'done' WHERE id IN (?, ?)").run(j1.id, j2.id);
+    await waitFor(async () => (await folderHolder(dataDir))?.status === null, { timeoutMs: 5000, everyMs: 25 });
+  } finally {
+    await d.stop();
+  }
+});
+
+test('keeper does not offer last-good-copy restore when log.key is missing on a healthy database', async () => {
+  const { EventEmitter } = await import('node:events');
+  const data = tmpDir('keeper-missing-key-data');
+  const keys = tmpDir('keeper-missing-key-keys');
+  let backCalls = 0;
+  const said = [];
+  const k = createKeeper({
+    say: (x) => said.push(x),
+    look: async () => ({ do: 'start', fresh: false, port: 4951, data, args: ['--keys', keys] }),
+    back: async () => { backCalls += 1; return { name: 'cut0-20260101-000000.db' }; },
+    serve: (_p, logFd) => {
+      const child = new EventEmitter();
+      child.pid = process.pid;
+      child.stdin = new EventEmitter();
+      child.kill = () => {};
+      const line = `2026-12-29T00:00:00.000Z cut0 did not start: the event log was chained with a key that is not in ${keys}. Put the original key folder back.\n`;
+      fs.writeSync(logFd, line);
+      setTimeout(() => child.emit('exit', 0), 10);
+      return child;
+    },
+    restMs: 20, everyMs: 10,
+  });
+  try {
+    await waitFor(() => said.some((x) => x.state === 'off'), { timeoutMs: 5000, everyMs: 15 });
+    const off = said.find((x) => x.state === 'off');
+    assert.equal(backCalls, 0, 'missing log.key must never trigger backup scan/restore offer');
+    assert.equal(off.does, undefined);
+    assert.match(off.line, /the event log was chained with a key that is not in/);
+  } finally {
+    await k.stop();
+  }
+});

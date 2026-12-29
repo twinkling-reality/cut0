@@ -482,7 +482,9 @@ async function startOn(servers, opts, hold, say = () => {}) {
     const activeBatches = batches ? batches.active().length : 0;
     if (activeBatches > 0) parts.push(`${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'} running`);
     const js = store.jobSummary();
-    const left = (js.running ?? 0) + (js.queued ?? 0);
+    const runningJobs = Array.isArray(js.running) ? js.running.length : (js.by_status?.running ?? 0);
+    const queuedJobs = js.by_status?.queued ?? 0;
+    const left = runningJobs + queuedJobs;
     if (left > 0) parts.push(`Reading footage (${left} left)`);
     return parts.length ? parts.join(' \u00b7 ') : null;
   };
@@ -796,7 +798,8 @@ async function startOn(servers, opts, hold, say = () => {}) {
     backups = opts.backup === false ? null : scheduleBackups({ db: store.db, dir: backupDir, hour: opts.backupHour ?? 3, make: backupMaker.make, onBroken: () => store.verifyChain(), log });
     upkeep = startUpkeep({ db: store.db, dataDir: realData, putAway: copies.putAway, look: () => store.verifyChain({ incremental: true }), kept: keptCheck, log });
     isUp = true;
-    statusTimer = setInterval(syncLiveStatus, 2500);
+    syncLiveStatus();
+    statusTimer = setInterval(syncLiveStatus, opts.statusMs ?? 2500);
     statusTimer.unref();
   } catch (e) {
     await cleanup().catch(() => {});

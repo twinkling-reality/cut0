@@ -80,6 +80,8 @@ export function whyLine(why, { port, by = null } = {}) {
 
 // The record of the film cannot be opened, or ends elsewhere than it did: a copy may be put in its place.
 const HURT = /cut0\.db is damaged|not a database cut0 can read|event log|accept-log/i;
+// A healthy DB opened with the wrong or missing log.key is a key problem, never DB corruption.
+const MISSING_KEY = /was chained with a key that is not in/i;
 export const BACK = 'Go back to the last good copy';
 const KEPT = 'What came after it is kept in a folder, nothing is deleted.';
 // When a copy was made, by its name; and the offer to go back to it.
@@ -205,7 +207,7 @@ export function createKeeper({
       // Waiting longer is the app's to do: it is there, and a service's log is read by nobody.
       if (s?.what === 'not' && ((waits !== null && s.why === waits) || OTHERS.test(s.why))) return true;
       if (wants) return true;
-      if (s?.what === 'not' && HURT.test(s.why) && !/newer cut0/i.test(s.why)) { off = await lastGood(p, 'cut0 cannot open your film.'); return false; }
+      if (s?.what === 'not' && HURT.test(s.why) && !/newer cut0/i.test(s.why) && !MISSING_KEY.test(s.why)) { off = await lastGood(p, 'cut0 cannot open your film.'); return false; }
       const line = s?.what === 'not' ? whyLine(s.why, { port: p.port }) : up ? 'cut0 was stopped.' : 'cut0 did not start. It gave no reason.';
       off = { line, ...(line === AGAIN ? { more: ['It gave no reason.'], act: 'Show the log', does: 'log', file } : {}) };
       return false;
