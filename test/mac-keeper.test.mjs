@@ -514,3 +514,57 @@ test('after a joined cut0 with unknown data folder stops, keeper never offers St
     await k.stop();
   }
 });
+
+test('a slow cut0 on the usual port (>3s silent probe) with custom keys is joined or waited for, never replaced by an empty cut0', async () => {
+  const { lookFor } = await import('../mac/place.mjs');
+  const root = tmpDir('slow-cut0-root');
+  const usual = path.join(tmpDir('slow-cut0-usual'), 'data');
+  const customKeys = tmpDir('slow-cut0-keys');
+  const customData = tmpDir('slow-cut0-data');
+  fs.writeFileSync(path.join(customKeys, 'data-folder.json'), JSON.stringify({ v: 1, data: customData, time: new Date().toISOString() }), { mode: 0o600 });
+
+  // Case 1: silent probe (>3s), custom key folder is held with state: 'up' -> joins it immediately!
+  const joined = await lookFor({
+    root, usual, usualPort: 4756,
+    probe: async (port) => (port === 4756 ? { state: 'other', silent: true } : { state: 'free' }),
+    listens: async () => ({ pid: 99999, name: 'node' }),
+    heldBy: async () => customKeys,
+    holder: async (dir) => (dir === customKeys ? { pid: 99999, state: 'up', port: 4756 } : null),
+    isCut0: async () => true,
+  });
+  assert.deepEqual(joined, { do: 'join', keys: customKeys, port: 4756, pid: 99999, data: customData });
+
+  // Case 2: silent probe (>3s), custom key folder still starting (no lock yet) -> waits instead of starting empty cut0 on 4757!
+  const waitedKeys = await lookFor({
+    root, usual, usualPort: 4756,
+    probe: async (port) => (port === 4756 ? { state: 'other', silent: true } : { state: 'free' }),
+    listens: async () => ({ pid: 99999, name: 'node' }),
+    heldBy: async () => customKeys,
+    holder: async () => null,
+    isCut0: async () => true,
+  });
+  assert.equal(waitedKeys.do, 'wait');
+
+  // Case 3: silent probe (>3s), keys not open yet, but process is cut0 -> waits instead of starting empty cut0 on 4757!
+  const waitedProc = await lookFor({
+    root, usual, usualPort: 4756,
+    probe: async (port) => (port === 4756 ? { state: 'other', silent: true } : { state: 'free' }),
+    listens: async () => ({ pid: 99999, name: 'node' }),
+    heldBy: async () => null,
+    holder: async () => null,
+    isCut0: async () => true,
+  });
+  assert.equal(waitedProc.do, 'wait');
+
+  // Case 4: silent probe (>3s) of an unrelated non-cut0 program -> still picks next free port!
+  const otherProg = await lookFor({
+    root, usual, usualPort: 4756,
+    probe: async (port) => (port === 4756 ? { state: 'other', silent: true } : { state: 'free' }),
+    listens: async () => ({ pid: 88888, name: 'python3' }),
+    heldBy: async () => null,
+    holder: async () => null,
+    isCut0: async () => false,
+  });
+  assert.equal(otherProg.do, 'start');
+  assert.equal(otherProg.port, 4757);
+});

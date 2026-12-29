@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { keyFolders, realOf } from '../src/key-folder.mjs';
+import { keyFolders, readRecord, realOf } from '../src/key-folder.mjs';
 import { NOTE, folderHolder } from '../src/folder-lock.mjs';
 import { probePort } from '../src/doctor-probes.mjs';
 import { agentState, optionsOf, readAgent, serveArgsOf } from '../src/service.mjs';
@@ -23,6 +23,15 @@ export async function whoListens(port) {
 async function keysHeldBy(pid) {
   for (const l of await said(['-a', '-p', String(pid), '-d', '0-99', '-F', 'n'])) if (l[0] === 'n' && fs.existsSync(path.join(l.slice(1), 'board-link'))) return l.slice(1);
   return null;
+}
+
+// Whether pid is a cut0 daemon process, used when a port probe times out before /api/status answers.
+async function isCut0Process(pid) {
+  return new Promise((resolve) => {
+    execFile('/bin/ps', ['-p', String(pid), '-o', 'args='], { timeout: 3000 }, (_e, out) => {
+      resolve(/(?:^|[\s/])cut0\.mjs\b|\/cut0\.app\/Contents\/MacOS\/cut0\b/.test(String(out ?? '')));
+    });
+  });
 }
 
 // The folders with keys, the one to look at first in front: the one on the usual port, then the one
@@ -46,7 +55,7 @@ const waits = (who) => ({ do: 'wait', pid: who.pid, line: who.what === 'cut0 res
 //   shut   { port }                         one runs on the usual port, or on this person's data, whose
 //                                           keys cannot be found
 // but: the process of a cut0 of the app's own, which is passed over.
-export async function lookFor({ root, usual, usualPort, agentsDir, but = null, holder = folderHolder, probe = probePort, listens = whoListens, heldBy = keysHeldBy }) {
+export async function lookFor({ root, usual, usualPort, agentsDir, but = null, holder = folderHolder, probe = probePort, listens = whoListens, heldBy = keysHeldBy, isCut0 = isCut0Process }) {
   const all = known(root, usualPort);
   const has = async (dir) => { const w = dir ? await holder(dir).catch(() => null) : null; return w && !(but && w.pid === but) ? w : null; };
   // The place for a new person's data too: one may start there at this very moment.
@@ -62,12 +71,20 @@ export async function lookFor({ root, usual, usualPort, agentsDir, but = null, h
     }
     if (who) return waits(who);
   }
-  if ((await probe(usualPort)).state === 'cut0') {
+  const onPort = await probe(usualPort);
+  if (onPort.state === 'cut0' || onPort.silent) {
     const who = await listens(usualPort);
     const keys = who ? await heldBy(who.pid) : null;
-    const holds = await has(keys);
-    if (holds && holds.state !== 'up') return waits(holds);
-    return keys ? { do: 'join', keys, port: usualPort, pid: who.pid, data: null } : { do: 'shut', port: usualPort };
+    if (keys) {
+      const holds = await has(keys);
+      if (holds && holds.state !== 'up') return waits(holds);
+      if (onPort.state === 'cut0' || holds?.state === 'up') {
+        return { do: 'join', keys, port: usualPort, pid: who.pid, data: readRecord(keys)?.data ?? null };
+      }
+      return { do: 'wait', pid: who.pid, line: 'cut0 is starting.' };
+    }
+    if (onPort.state === 'cut0') return { do: 'shut', port: usualPort };
+    if (who && await isCut0(who.pid)) return { do: 'wait', pid: who.pid, line: 'cut0 is starting.' };
   }
   for (const f of all) {
     const data = f.record?.data;
