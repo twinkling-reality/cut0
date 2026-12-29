@@ -53,7 +53,10 @@ function findLatestPreview(rootDir, fmt) {
     .filter((f) => /\.mp4$/i.test(f) && !/-preview\.mp4$/i.test(f))
     .map((f) => ({ full: path.join(previewsDir, f), mtime: fs.statSync(path.join(previewsDir, f)).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime);
-  return candidates[0]?.full ?? null;
+  const hit = candidates[0]?.full ?? null;
+  if (!hit) return null;
+  const whole = hit.replace(/-phone(\.[a-z0-9]+)$/i, '$1');
+  return fs.existsSync(whole) ? whole : hit;
 }
 
 // The finished file against the movie of the cut: which picture and which sound of it is not as it was, by the rows of the
