@@ -158,6 +158,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   const search = createMomentSearch({ store, card, names: true });
   const mediaCache = new Map();
   const mediaRespCache = new Map();
+  let foldersMemo = { head: null, turn: -1, byProject: new Map() };
   let mediaWmCache = { turn: -1, stmt: null };
 
   function mediaWatermark(project) {
@@ -198,29 +199,55 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
   }
 
   // Folders of a project: registered roots and distinct parent directories of local non-sequence media.
+  // Aggregates counts per distinct directory (O(N + D^2)) instead of resolving paths per (dir x clip),
+  // and memoizes per (headHash, keptTurn) for sub-millisecond reads at 10k+ clips.
   function foldersFor(project) {
-    const localPaths = new Map();
-    const types = new Map();
-    for (const r of db.prepare("SELECT p.asset, p.path, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path LIKE '/%' ORDER BY p.event").all(project)) {
-      if (!localPaths.has(r.asset)) { localPaths.set(r.asset, path.resolve(r.path)); types.set(r.asset, r.type); }
+    const head = store.head?.()?.hash ?? null;
+    const turn = keptTurn();
+    if (foldersMemo.head !== head || foldersMemo.turn !== turn) {
+      foldersMemo = { head, turn, byProject: new Map() };
     }
-    const dirSet = new Set();
+    const cached = foldersMemo.byProject.get(project);
+    if (cached) return cached;
+    const seen = new Set();
+    const byDir = new Map(); // directDir -> { total, kinds }
+    for (const r of db.prepare("SELECT p.asset, p.path, a.type FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? AND a.type != 'sequence' AND p.path LIKE '/%' ORDER BY p.event").all(project)) {
+      if (seen.has(r.asset)) continue;
+      seen.add(r.asset);
+      const d = normDir(path.dirname(r.path));
+      if (!d) continue;
+      let bucket = byDir.get(d);
+      if (!bucket) { bucket = { total: 0, kinds: {} }; byDir.set(d, bucket); }
+      bucket.total += 1;
+      bucket.kinds[r.type] = (bucket.kinds[r.type] ?? 0) + 1;
+    }
+    const dirSet = new Set(byDir.keys());
     for (const f of store.folders(project)) {
       const d = normDir(f.path);
       if (d) dirSet.add(d);
     }
-    for (const file of localPaths.values()) {
-      const d = normDir(path.dirname(file));
-      if (d) dirSet.add(d);
-    }
     const dirs = [...dirSet].sort((a, b) => a.localeCompare(b));
+    const matchingFoldersByDir = new Map();
     const list = dirs.map((dir) => {
+      const id = folderIdOf(dir);
+      const prefix = dir === '/' ? '/' : `${dir}/`;
       let count = 0;
       const kinds = {};
-      for (const [asset, file] of localPaths) if (inFolder(file, dir)) { count++; kinds[types.get(asset)] = (kinds[types.get(asset)] ?? 0) + 1; }
-      return { id: folderIdOf(dir), path: dir, name: path.basename(dir) || dir, count, kinds };
+      for (const [childDir, bucket] of byDir) {
+        if (childDir === dir || childDir.startsWith(prefix)) {
+          count += bucket.total;
+          for (const [k, n] of Object.entries(bucket.kinds)) kinds[k] = (kinds[k] ?? 0) + n;
+          let arr = matchingFoldersByDir.get(childDir);
+          if (!arr) { arr = []; matchingFoldersByDir.set(childDir, arr); }
+          arr.push(id);
+        }
+      }
+      return { id, path: dir, name: path.basename(dir) || dir, count, kinds };
     });
-    return { list, localPaths };
+    const out = { list, matchingFoldersByDir };
+    if (foldersMemo.byProject.size >= 16) foldersMemo.byProject.clear();
+    foldersMemo.byProject.set(project, out);
+    return out;
   }
 
   // Each folder that was added to the project (by the owner's ingest or the lead's) also says how
@@ -254,7 +281,7 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     const firstPath = new Map();
     for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) if (!firstPath.has(r.asset)) firstPath.set(r.asset, r.path);
     const { libToFile } = fileMapFor(project);
-    const { list: folderList } = foldersFor(project);
+    const { list: folderList, matchingFoldersByDir } = foldersFor(project);
     const filmUses = filmUsesByAsset(store, project);
     const tagsByAsset = store.assetTags(project);
     const fcpMediaNames = new Map();
@@ -337,11 +364,9 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
         const device = [d.camera?.make, d.camera?.model].filter(Boolean).join(' ') || null;
         const u = uses.get(a.id) ?? { n: 0, sequences: [] };
         const filmUse = filmUses.get(a.id) ?? (fileId ? filmUses.get(fileId) ?? null : null);
-        const matchingFolders = !library && p.startsWith('/')
-          ? folderList.filter((f) => inFolder(p, f.path)).map((f) => f.id)
-          : [];
-        const directDir = !library && p.startsWith('/') ? normDir(path.dirname(path.resolve(p))) : null;
+        const directDir = !library && p.startsWith('/') ? normDir(path.dirname(p)) : null;
         const directFolder = directDir ? folderIdOf(directDir) : null;
+        const matchingFolders = directDir ? (matchingFoldersByDir.get(directDir) ?? []) : [];
         const tags = tagsByAsset.get(a.id) ?? [];
         const prof = away ? null : profiles.clips.get(a.id) ?? (fileId ? profiles.clips.get(fileId) ?? null : null);
         return [{
@@ -399,11 +424,12 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
       if (k.startsWith(prefix)) mediaRespCache.delete(k);
     }
     const { folderList, rows, people, faceClustering } = mediaRows(project, sources);
+    rows.sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
     const folderById = new Map(folderList.map((f) => [f.id, f]));
     const folderByPath = new Map(folderList.map((f) => [f.path, f]));
     const peopleById = new Map((people ?? []).map((p) => [p.id, p]));
     const labels = new Map(store.listObservations({ project, name: 'fcp.name', full: true }).filter((o) => o.value?.of === 'project').map((o) => [o.about?.asset, o.value.name]));
-    const entry = { folderList, folderById, folderByPath, rows, labels, people: people ?? [], peopleById, faceClustering: faceClustering ?? null };
+    const entry = { folderList, folderById, folderByPath, rows, labels, people: people ?? [], peopleById, faceClustering: faceClustering ?? null, baseFacets: null };
     if (mediaCache.size >= 16) mediaCache.delete(mediaCache.keys().next().value);
     mediaCache.set(key, { wm, headHash, turn, entry });
     return entry;
@@ -446,7 +472,8 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     store.needProject(project);
     const sources = q.get('sources') ?? 'files';
     if (!SOURCES.has(sources)) throw new Refusal({ field: 'sources', fix: 'sources is files (the default), library or all.' });
-    const { folderById, folderByPath, rows, labels, people, peopleById, faceClustering } = mediaData(project, sources);
+    const md = mediaData(project, sources);
+    const { folderById, folderByPath, rows, labels, people, peopleById, faceClustering } = md;
     const respKey = `${project}\0${q.toString()}`;
     const cachedResp = mediaRespCache.get(respKey);
     if (cachedResp) return cachedResp;
@@ -465,9 +492,12 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     }
     const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 200) || 200));
     const offset = Math.max(0, Number(q.get('offset') ?? 0) || 0);
-    const keep = (row, except) => Object.entries(filters).every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
+    const filterEntries = Object.entries(filters);
+    const hasFilters = filterEntries.length > 0;
+    const keep = (row, except) => filterEntries.every(([f, set]) => f === except || valuesOf(row, f).some((v) => set.has(f === 'seen' || f === 'camera_motion' || f === 'framing' ? String(v).toLowerCase() : v)));
     const only = idsOf(q);
-    const hits = rows.filter((row) => keep(row, null) && (!only || only.has(row.asset.id))).sort((a, b) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999')) || a.asset.id.localeCompare(b.asset.id));
+    // `rows` is pre-sorted by (day, asset.id) inside mediaData().
+    const hits = !hasFilters && !only ? rows : rows.filter((row) => keep(row, null) && (!only || only.has(row.asset.id)));
     const kept = (body) => {
       if (mediaRespCache.size >= 32) mediaRespCache.delete(mediaRespCache.keys().next().value);
       mediaRespCache.set(respKey, body);
@@ -484,31 +514,38 @@ export function createOwnerViews({ store, card = (a) => a, ingestWait = () => nu
     }
     if (only) return { project, sources, total: rows.length, matching: hits.length, assets: hits.map((row) => clipOf(row, project)) };
     // Each facet's counts with every other filter applied, so a choice shows what else it could be.
-    const facets = {};
-    const placeNames = store.placeNameMap?.(project) ?? new Map();
-    for (const f of FACETS) {
-      const counts = new Map();
-      for (const row of rows) if (keep(row, f)) for (const v of new Set(valuesOf(row, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
-      facets[f] = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([value, count]) => {
-        const out = { value, count };
-        if (f === 'place' && value !== 'none') {
-          const [lat, lon] = value.split(',').map(Number);
-          Object.assign(out, { lat, lon });
-          const pn = placeNames.get(value);
-          if (pn?.name) out.label = pn.name;
-        }
-        if (f === 'sequence' && labels.has(value)) out.label = labels.get(value);
-        if (f === 'person' && peopleById.has(value)) {
-          const pInfo = peopleById.get(value);
-          if (pInfo.name) out.label = pInfo.name;
-        }
-        if (f === 'folder' && folderById.has(value)) {
-          const fd = folderById.get(value);
-          out.label = fd.name;
-          out.path = fd.path;
-        }
-        return out;
-      });
+    // Unfiltered facets are cached on mediaData so paginating across offsets is O(pageSize).
+    let facets;
+    if (!hasFilters && md.baseFacets) {
+      facets = md.baseFacets;
+    } else {
+      facets = {};
+      const placeNames = store.placeNameMap?.(project) ?? new Map();
+      for (const f of FACETS) {
+        const counts = new Map();
+        for (const row of rows) if (!hasFilters || keep(row, f)) for (const v of new Set(valuesOf(row, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
+        facets[f] = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([value, count]) => {
+          const out = { value, count };
+          if (f === 'place' && value !== 'none') {
+            const [lat, lon] = value.split(',').map(Number);
+            Object.assign(out, { lat, lon });
+            const pn = placeNames.get(value);
+            if (pn?.name) out.label = pn.name;
+          }
+          if (f === 'sequence' && labels.has(value)) out.label = labels.get(value);
+          if (f === 'person' && peopleById.has(value)) {
+            const pInfo = peopleById.get(value);
+            if (pInfo.name) out.label = pInfo.name;
+          }
+          if (f === 'folder' && folderById.has(value)) {
+            const fd = folderById.get(value);
+            out.label = fd.name;
+            out.path = fd.path;
+          }
+          return out;
+        });
+      }
+      if (!hasFilters) md.baseFacets = facets;
     }
     const body = {
       project, sources, total: rows.length, matching: hits.length, offset, limit, filters: Object.fromEntries(Object.entries(filters).map(([k, v]) => [k, [...v]])), facets,

@@ -320,9 +320,12 @@ const under = (folder) => { const base = folder.endsWith(path.sep) ? folder : fo
 // The newest step of each kind on each file of a project (or on the files under one folder) that
 // failed: an older failure with a newer run after it is not held against the file.
 export function failedSteps(store, project, folder = null) {
-  const inFolder = folder ? 'AND ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?)' : '';
-  return store.db.prepare(`SELECT id, ref, kind, error, json_extract(data, '$.why') AS why, json_extract(data, '$.saw') AS saw FROM jobs
-    WHERE status = 'failed' AND id IN (SELECT max(id) FROM jobs WHERE project = ? AND kind <> 'scan' ${inFolder} GROUP BY ref, kind) ORDER BY id`)
+  if (!store.db.prepare("SELECT 1 FROM jobs WHERE project = ? AND status = 'failed' AND kind <> 'scan' LIMIT 1").get(project)) return [];
+  const inFolder = folder ? 'AND j.ref IN (SELECT asset FROM asset_paths WHERE project = ? AND path >= ? AND path < ?)' : '';
+  return store.db.prepare(`SELECT j.id, j.ref, j.kind, j.error, json_extract(j.data, '$.why') AS why, json_extract(j.data, '$.saw') AS saw FROM jobs j
+    WHERE j.project = ? AND j.status = 'failed' AND j.kind <> 'scan' ${inFolder}
+      AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.kind = j.kind AND ((j.ref IS NOT NULL AND k.ref = j.ref) OR (j.ref IS NULL AND k.ref IS NULL)) AND k.project = j.project AND k.id > j.id)
+    ORDER BY j.id`)
     .all(project, ...(folder ? [project, ...under(folder)] : []))
     .map((r) => ({ ...r, why: WHYS.includes(r.why) ? r.why : 'other', saw: r.saw ? JSON.parse(r.saw) : null }));
 }

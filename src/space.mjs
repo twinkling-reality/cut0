@@ -72,6 +72,8 @@ export function createPlayCopies({ store, dataDir, dir, log = () => {}, make = m
     if (made && (!st || (!brief && at - made.atimeMs > DAY_MS))) try { fs.utimesSync(c.file, at / 1000, made.mtimeMs / 1000); } catch { /* it only goes sooner */ }
   }
 
+  const fileBytes = (st) => (st.blocks ? st.blocks * 512 : st.size);
+
   // The copies not wanted for olderMs, as [{ file, bytes }].
   function old(olderMs = AWAY_MS) {
     const out = [];
@@ -80,15 +82,63 @@ export function createPlayCopies({ store, dataDir, dir, log = () => {}, make = m
     for (const f of names) {
       const id = NAMED.exec(f)?.[1];
       const st = id && !going.has(id) ? there(path.join(dir, f)) : null;
-      if (st && now() - st.atimeMs >= olderMs && copyOf(id)) out.push({ file: path.join(dir, f), bytes: st.blocks * 512 });
+      if (st && now() - st.atimeMs >= olderMs && copyOf(id)) out.push({ file: path.join(dir, f), bytes: fileBytes(st) });
     }
     return out;
   }
-  function putAway({ olderMs = AWAY_MS } = {}) {
+
+  // Evict stale playback copies (older than olderMs) and, when maxBytes is set, oldest-accessed
+  // evictable copies in strict LRU order until total proxy disk usage is at or below maxBytes.
+  // Never evicts held clips, currently generating proxies, or copies whose source file is offline.
+  function putAway({ olderMs = AWAY_MS, maxBytes = null } = {}) {
+    const hasCap = typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes >= 0;
+    const hasAge = olderMs !== null && olderMs !== undefined && Number.isFinite(olderMs);
+    if (!hasCap) {
+      let bytes = 0;
+      const gone = hasAge ? old(olderMs) : [];
+      for (const x of gone) { fs.rmSync(x.file, { force: true }); bytes += x.bytes; }
+      return { copies: gone.length, bytes };
+    }
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { /* none was made yet */ }
+    const entries = [];
+    let totalBytes = 0;
+    const ts = now();
+    for (const f of names) {
+      const id = NAMED.exec(f)?.[1];
+      if (!id) continue;
+      const file = path.join(dir, f);
+      const st = there(file);
+      if (!st || !st.isFile()) continue;
+      const bytes = fileBytes(st);
+      totalBytes += bytes;
+      entries.push({ id, file, bytes, atimeMs: st.atimeMs });
+    }
+    let copies = 0;
     let bytes = 0;
-    const gone = old(olderMs);
-    for (const x of gone) { fs.rmSync(x.file, { force: true }); bytes += x.bytes; }
-    return { copies: gone.length, bytes };
+    const remaining = [];
+    for (const e of entries) {
+      if (hasAge && !going.has(e.id) && ts - e.atimeMs >= olderMs && copyOf(e.id)) {
+        fs.rmSync(e.file, { force: true });
+        copies++;
+        bytes += e.bytes;
+        totalBytes -= e.bytes;
+      } else {
+        remaining.push(e);
+      }
+    }
+    if (totalBytes > maxBytes) {
+      remaining.sort((a, b) => (a.atimeMs - b.atimeMs) || a.id.localeCompare(b.id));
+      for (const e of remaining) {
+        if (totalBytes <= maxBytes) break;
+        if (going.has(e.id) || !copyOf(e.id)) continue;
+        fs.rmSync(e.file, { force: true });
+        copies++;
+        bytes += e.bytes;
+        totalBytes -= e.bytes;
+      }
+    }
+    return { copies, bytes, remaining_bytes: totalBytes, cap_reached: totalBytes <= maxBytes };
   }
   // Whoever opens a copy to read it (media.mjs) has it made again first.
   const stop = makesAgain(dir, (file) => { const id = NAMED.exec(path.basename(file))?.[1]; return id ? here(id) : undefined; });

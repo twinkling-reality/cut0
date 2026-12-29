@@ -46,11 +46,28 @@ const SPARE = 150;
 // another way to what is wanted, such as a name that narrows the read.
 export function fitList(out, key, budget, or = null) {
   const list = out[key];
-  if (!Array.isArray(list) || tokensOf(out) <= budget) return out;
-  let room = (budget - SPARE) * 4 - bytesOf({ ...out, [key]: [] });
-  let n = 0;
-  while (n < list.length && (room -= bytesOf(list[n]) + 1) >= 0) n++;
-  n = Math.max(1, n);
+  if (!Array.isArray(list) || !list.length) return out;
+  const baseBytes = bytesOf({ ...out, [key]: [] });
+  const maxBytes = budget * 4;
+  const cutBytes = (budget - SPARE) * 4;
+  let totalBytes = baseBytes;
+  let keepN = 0;
+  let withinCut = true;
+  let overMax = false;
+  for (let i = 0; i < list.length; i++) {
+    const itemBytes = bytesOf(list[i]) + (i > 0 ? 1 : 0);
+    totalBytes += itemBytes;
+    if (withinCut) {
+      if (totalBytes <= cutBytes) keepN = i + 1;
+      else withinCut = false;
+    }
+    if (totalBytes > maxBytes) {
+      overMax = true;
+      break;
+    }
+  }
+  if (!overMax) return out;
+  const n = Math.max(1, keepN);
   if (n >= list.length) return out;
   const cut = cutTo(out, [key], n, () => (out.uri ? restAt(out.uri, key, n) : or));
   if (or && out.uri) cut[`${key}_left_out`].or = or;
@@ -249,10 +266,22 @@ export const learningForAgent = (res, { project, rest = false, budget = rest ? I
 // ---------- the project, its places, who and what is in it ----------
 
 // What is few and looked for first (the edits, the songs) before the clips, which find gives by words.
-const FIRST = { sequence: 0, audio: 1 };
-export const firstAssets = (assets) => [...assets].sort((a, b) => (FIRST[a.type] ?? 2) - (FIRST[b.type] ?? 2));
+export function firstAssets(assets) {
+  const seqs = [];
+  const audios = [];
+  const rest = [];
+  for (const a of assets) {
+    if (a.type === 'sequence') seqs.push(a);
+    else if (a.type === 'audio') audios.push(a);
+    else rest.push(a);
+  }
+  return [...seqs, ...audios, ...rest];
+}
 export function projectForAgent(res, { project, rest = false, budget = rest ? Infinity : BUDGET.project } = {}) {
-  if (!Array.isArray(res.assets) || (!rest && tokensOf(res) <= budget)) return res;
+  if (!Array.isArray(res.assets)) return res;
+  // Avoid serializing 10k-element asset arrays twice when the array alone clearly exceeds budget.
+  if (!rest && res.assets.length * 16 <= budget && tokensOf(res) <= budget) return res;
+  if (rest) return res;
   const whole = `cut0://project/${project}?limit=<n>`;
   const assets = firstAssets(res.assets).map(({ uri: _uri, ...a }) => a);
   // The newest exports, up to a third of the room.

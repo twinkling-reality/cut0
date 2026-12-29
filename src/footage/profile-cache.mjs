@@ -329,12 +329,14 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
   }
 
   // Pull newest observations per (asset, name) ONLY for dirty assets!
+  // Streams rows via .iterate() without a SQLite temp B-tree sort over full JSON value blobs,
+  // tracking the newest numeric run (and highest event first for readOne) in memory.
   const WANT_OBS = isOwner ? [...WANT_OBS_BASE, 'meta.place'] : WANT_OBS_BASE;
   const obsByAsset = new Map();
   if (dirtyAssets.size > 0) {
     const dirtyList = [...dirtyAssets].filter((id) => pc.assetById.has(id));
     const fetchAll = cold || dirtyList.length >= Math.max(64, Math.floor(assets.length * 0.5));
-    const topRun = new Map();
+    const byKey = new Map(); // composite key -> { asset, name, rn, rows }
     const ingestRows = (rows) => {
       for (const r of rows) {
         if (!fetchAll && !dirtyAssets.has(r.asset)) continue;
@@ -347,36 +349,50 @@ export function projectClipProfiles(store, project, reader = OWNER_READER) {
           k = `${r.asset}\0${r.name}\0${bk}\0${ps}\0${mr}`;
         }
         const rn = Number(String(r.run).slice(1));
-        const cur = topRun.get(k);
-        if (cur === undefined) topRun.set(k, rn);
-        else if (rn !== cur) continue;
-        let am = obsByAsset.get(r.asset);
-        if (!am) { am = new Map(); obsByAsset.set(r.asset, am); }
-        let arr = am.get(r.name);
-        if (!arr) { arr = []; am.set(r.name, arr); }
-        arr.push(r);
+        let slot = byKey.get(k);
+        if (!slot) {
+          byKey.set(k, { asset: r.asset, name: r.name, rn, rows: [r] });
+          continue;
+        }
+        if (rn < slot.rn) continue;
+        if (rn > slot.rn) {
+          slot.rn = rn;
+          slot.rows = [r];
+          continue;
+        }
+        if (r.event > slot.rows[0].event) {
+          slot.rows.push(slot.rows[0]);
+          slot.rows[0] = r;
+        } else {
+          slot.rows.push(r);
+        }
       }
     };
     const obsPlaceholders = WANT_OBS.map(() => '?').join(',');
     if (fetchAll) {
-      const rows = db.prepare(`
-        SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
+      const stmt = db.prepare(`
+        SELECT id, event, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
         FROM observations
         WHERE project = ? AND asset IS NOT NULL AND name IN (${obsPlaceholders})
-        ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC
-      `).all(project, ...WANT_OBS);
-      ingestRows(rows);
+      `);
+      ingestRows(stmt.iterate(project, ...WANT_OBS));
     } else {
       for (let i = 0; i < dirtyList.length; i += 200) {
         const chunk = dirtyList.slice(i, i + 200);
-        const rows = db.prepare(`
-          SELECT id, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
+        const stmt = db.prepare(`
+          SELECT id, event, time, run, extractor, asset, t_in, t_out, in_s, out_s, name, class, value
           FROM observations
           WHERE project = ? AND asset IN (${chunk.map(() => '?').join(',')}) AND name IN (${obsPlaceholders})
-          ORDER BY CAST(substr(run, 2) AS INTEGER) DESC, event DESC
-        `).all(project, ...chunk, ...WANT_OBS);
-        ingestRows(rows);
+        `);
+        ingestRows(stmt.iterate(project, ...chunk, ...WANT_OBS));
       }
+    }
+    for (const slot of byKey.values()) {
+      let am = obsByAsset.get(slot.asset);
+      if (!am) { am = new Map(); obsByAsset.set(slot.asset, am); }
+      let arr = am.get(slot.name);
+      if (!arr) { arr = []; am.set(slot.name, arr); }
+      for (const r of slot.rows) arr.push(r);
     }
   }
 

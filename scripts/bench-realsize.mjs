@@ -45,7 +45,7 @@ const execFileP = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
 const STUB = path.join(ROOT, 'test', 'fixtures', 'stub-agent.mjs');
-const ALL_SECTIONS = ['startup', 'fcp', 'reads', 'rulings', 'held_mute', 'unattended'];
+const ALL_SECTIONS = ['startup', 'fcp', 'reads', 'rulings', 'held_mute', 'unattended', 'scale10k'];
 const F25 = '1/25';
 
 function usage() {
@@ -100,6 +100,13 @@ const median = (xs) => {
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
+const percentile = (xs, p) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const idx = Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1));
+  return s[idx];
+};
+const mb = (bytes) => r2(bytes / (1024 * 1024));
 const atFrame = (n, frame) => {
   const [a, b] = frame.split('/');
   return `${n * Number(a)}/${b}s`;
@@ -1741,6 +1748,360 @@ async function runUnattendedBench(workDir, { port }) {
   }
 }
 
+// ---------- Section 7: 10k-Clip Scale Stress & Bounded Proxy Eviction ----------
+
+async function runScale10kBench(workDir, { quick, port }) {
+  const root = path.join(workDir, 'scale10k');
+  const dataDir = path.join(root, 'data');
+  const srcDir = path.join(root, 'sources');
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(srcDir, { recursive: true, mode: 0o700 });
+
+  const PROJECT = 'scale10k';
+  const totalClips = quick ? 1000 : 10000;
+  const incBatch = 100;
+  const baseClips = totalClips - incBatch;
+  const proxyCount = quick ? 100 : 500;
+  const heldCount = quick ? 10 : 20;
+  const offlineCount = quick ? 5 : 10;
+  const proxySizeBytes = 32 * 1024;
+  const foldersCount = 20;
+
+  const memStart = process.memoryUsage();
+  const proxyDir = path.join(dataDir, 'proxies');
+  fs.mkdirSync(proxyDir, { recursive: true, mode: 0o700 });
+
+  const probeEnv = extractorActor('probe', 'ffprobe', '7.1');
+  const metaEnv = extractorActor('meta', 'ffprobe', '7.1');
+  const loudEnv = extractorActor('loudness', 'ffmpeg', '7.1');
+  const visEnv = extractorActor('vision', 'Vision', '1.0');
+  const speechEnv = extractorActor('speech', 'Speech', '1.0');
+  const mediaEnv = extractorActor('proxy', 'ffmpeg', '7.1');
+
+  const LABELS = ['harbour', 'water', 'boat', 'street', 'sky', 'market', 'bridge', 'hills'];
+  const CAMERAS = [['Sony', 'FX3'], ['Apple', 'iPhone 16 Pro'], ['Fuji', 'X-H2S'], ['Canon', 'R5']];
+  const SPEECH_LINES = [
+    'walk down by the harbour pier before sunset',
+    'the morning ferry arrives right on time',
+    'let the wide shot breathe before cutting in',
+    'hear the wind across the open deck',
+  ];
+
+  // Open store directly for fast bulk seeding of baseClips (9,900 clips in full mode),
+  // then measure incremental ingest of 100 new clips individually to capture real per-clip p50/p95.
+  const dbFile = path.join(dataDir, 'cut0.db');
+  const seedStore = openStore(dbFile);
+  seedStore.createProject(DAEMON, { id: PROJECT, title: 'Scale 10k Stress Film' });
+  const baseIds = [];
+  const tSeed0 = performance.now();
+  const recordClip = (st, i, { withSource = false, withProxy = false, held = false } = {}) => {
+    const id = makeAssetId('scale10k', i);
+    const folderIdx = i % foldersCount;
+    const cam = CAMERAS[i % CAMERAS.length];
+    const dayOffset = Math.floor(i / 500);
+    const takenIso = new Date(Date.UTC(2026, 4, 1 + dayOffset, 8 + (i % 10), i % 60, 0)).toISOString();
+    const assetPath = withSource
+      ? path.join(srcDir, `clip_${String(i).padStart(5, '0')}.mov`)
+      : `/synthetic/scale10k/day_${String(folderIdx).padStart(2, '0')}/clip_${String(i).padStart(5, '0')}.mov`;
+    if (withSource) fs.writeFileSync(assetPath, Buffer.alloc(1024, i % 251));
+    const dur = 6 + (i % 15);
+    st.recordAsset(probeEnv, PROJECT, {
+      id,
+      path: assetPath,
+      type: 'video',
+      probe: {
+        type: 'video',
+        bytes: 4_000_000 + (i % 1000) * 1000,
+        width: 1920,
+        height: 1080,
+        duration: dur,
+        duration_exact: String(dur),
+        fps: 30,
+        rate: '30',
+        frames: dur * 30,
+        codec: 'hevc',
+        audio: 'aac',
+      },
+    });
+    if (withProxy) {
+      const pFile = path.join(proxyDir, `${id}.mp4`);
+      fs.writeFileSync(pFile, Buffer.alloc(proxySizeBytes, (i + 7) % 251));
+      st.assetMedia(mediaEnv, id, { status: 'ready', proxy: true, serve: pFile, poster_status: 'ready' });
+    }
+    const rMeta = st.startRun(metaEnv, PROJECT, { asset: id, params: { reader: 2 } });
+    st.observe(rMeta, [
+      { name: 'meta.camera', about: { asset: id }, value: { make: cam[0], model: cam[1] } },
+      { name: 'meta.taken', about: { asset: id }, value: { time: takenIso, day: takenIso.slice(0, 10) } },
+    ]);
+    const rLoud = st.startRun(loudEnv, PROJECT, { asset: id, params: { block_s: 0.5 } });
+    st.observe(rLoud, [
+      { name: 'loudness.summary', about: { asset: id }, value: { integrated: -18 + (i % 7), lra: 5, true_peak: -2, unit: 'LUFS' } },
+    ]);
+    if (i % 4 === 0) {
+      const lbl = LABELS[i % LABELS.length];
+      const rVis = st.startRun(visEnv, PROJECT, { asset: id, params: { every_s: 2 } });
+      st.observe(rVis, [
+        { name: 'vision.frames', about: { asset: id }, value: { frames: [{ t: 1, labels: [[lbl, 0.88], ['outdoor', 0.8]], people: i % 3 === 0 ? 1 : 0, faces: i % 3 === 0 ? 1 : 0, aesthetics: 0.65, utility: false }] } },
+      ]);
+    }
+    if (i % 5 === 0) {
+      const line = SPEECH_LINES[i % SPEECH_LINES.length];
+      const rSp = st.startRun(speechEnv, PROJECT, { asset: id, params: { locale: 'en-US' } });
+      st.observe(rSp, [
+        { name: 'speech.text', class: 'P', about: { asset: id, in: '1', out: '4' }, value: { text: line, words: line.split(' ').map((w, k) => [1 + k * 0.25, 1 + k * 0.25 + 0.2, w]), locale: 'en-US' }, text: line },
+      ]);
+    }
+    if (held) {
+      const b = st.ownerBegin([{ op: 'hold', project: PROJECT, asset: id, hold: [[0, 2]] }]);
+      st.ownerFinish({ challenge: b.challenge, events: b.events });
+    }
+    return id;
+  };
+
+  // Seed base clips in chunks of 500 transactions so memory stays bounded and WAL stays healthy.
+  const proxyAssets = [];
+  const heldProxyIds = [];
+  const offlineProxyIds = [];
+  const evictableProxyIds = [];
+  for (let start = 0; start < baseClips; start += 500) {
+    const end = Math.min(baseClips, start + 500);
+    seedStore.atomic(() => {
+      for (let i = start; i < end; i++) {
+        const isProxy = i < proxyCount;
+        const isHeld = isProxy && i < heldCount;
+        const isOffline = isProxy && i >= heldCount && i < heldCount + offlineCount;
+        const id = recordClip(seedStore, i, { withSource: isProxy && !isOffline, withProxy: isProxy, held: isHeld });
+        baseIds.push(id);
+        if (isProxy) {
+          proxyAssets.push(id);
+          if (isHeld) heldProxyIds.push(id);
+          else if (isOffline) offlineProxyIds.push(id);
+          else evictableProxyIds.push(id);
+        }
+      }
+    });
+  }
+  const seedMs = r2(performance.now() - tSeed0);
+
+  // Measure incremental ingest latency: 100 individual clip ingests appended onto a populated DB.
+  const incSamples = [];
+  const tInc0 = performance.now();
+  for (let j = 0; j < incBatch; j++) {
+    const t0 = performance.now();
+    seedStore.atomic(() => {
+      recordClip(seedStore, baseClips + j);
+    });
+    incSamples.push(r2(performance.now() - t0));
+  }
+  const incTotalMs = r2(performance.now() - tInc0);
+  const incP50Ms = r2(percentile(incSamples, 50));
+  const incP95Ms = r2(percentile(incSamples, 95));
+  const incPerClipMs = r2(incTotalMs / incBatch);
+
+  // Inspect SQLite EXPLAIN QUERY PLAN for hot 10k-clip queries.
+  const planSqls = {
+    list_assets: `SELECT a.*, min(p.event) AS first FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ? GROUP BY a.id ORDER BY first`,
+    asset_first_paths: 'SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event',
+    obs_by_proj_name: "SELECT asset, value FROM observations WHERE project = ? AND name = 'meta.camera' ORDER BY event DESC",
+    runs_by_proj_extractor: "SELECT DISTINCT asset FROM runs WHERE project = ? AND asset IS NOT NULL AND extractor = 'cut0.speech'",
+    events_asset_path: "SELECT about_asset AS asset, json_extract(payload, '$.path') AS p FROM events WHERE id > 0 AND project = ? AND kind = 'asset-path' AND about_asset IS NOT NULL ORDER BY id",
+    holds_by_asset: 'SELECT * FROM holds WHERE asset = ?',
+  };
+  const queryPlans = {};
+  for (const [k, sql] of Object.entries(planSqls)) {
+    const arg = k === 'holds_by_asset' ? baseIds[0] : PROJECT;
+    const rows = seedStore.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(arg);
+    const details = rows.map((r) => r.detail);
+    const hasTableScan = details.some((d) => /^SCAN\s+(?:assets|asset_paths|observations|runs|events|holds)\b/i.test(d) && !/USING (?:COVERING )?INDEX/i.test(d));
+    queryPlans[k] = { has_table_scan: hasTableScan, details };
+  }
+  seedStore.close();
+
+  const memAfterSeed = process.memoryUsage();
+  let d = null;
+  let agent = null;
+  try {
+    d = await startDaemon({
+      dataDir,
+      port,
+      footage: [srcDir],
+      quiet: true,
+      pollMs: 60000,
+      loadLimit: Infinity,
+      workFolders: false,
+      claudeCode: false,
+      fcpWatch: false,
+      fcpBases: false,
+      backup: false,
+      readerMs: null,
+    });
+    // Pause background backfill workers so read p50/p95 and RSS reflect steady-state daemon serving.
+    await d.ingest.stop();
+    agent = new http.Agent({ keepAlive: true, maxSockets: 4 });
+    const laneToken = await mintToken(d, 'lane-scale', ['read', 'propose'], agent);
+
+    const measureQuery = async (fn, warmRuns = 7) => {
+      const tc0 = performance.now();
+      const first = await fn();
+      const coldMs = r2(performance.now() - tc0);
+      const warm = [];
+      for (let i = 0; i < warmRuns; i++) {
+        const tw0 = performance.now();
+        await fn();
+        warm.push(r2(performance.now() - tw0));
+      }
+      return { cold_ms: coldMs, p50_ms: r2(percentile(warm, 50)), p95_ms: r2(percentile(warm, 95)), warm_runs_ms: warm, first };
+    };
+
+    const deepOffset = quick ? 800 : 9000;
+    const queries = {};
+    const qList = [
+      ['list_assets', async () => {
+        const list = d.store.listAssets(PROJECT);
+        if (list.length !== totalClips) throw new Error(`listAssets expected ${totalClips}, got ${list.length}`);
+        return list.length;
+      }],
+      ['board_state', async () => {
+        const r = await boardGet(d, `/api/board/state?project=${PROJECT}`, agent);
+        if (r.status !== 200) throw new Error(`state ${r.status}: ${r.text.slice(0, 200)}`);
+        return r.status;
+      }],
+      ['board_media_p0', async () => {
+        const r = await boardGet(d, `/api/board/media?project=${PROJECT}&limit=50&offset=0`, agent);
+        if (r.status !== 200 || r.json.assets.length !== 50) throw new Error(`media p0 ${r.status} len=${r.json?.assets?.length}`);
+        return r.json.assets.length;
+      }],
+      ['board_media_deep', async () => {
+        const r = await boardGet(d, `/api/board/media?project=${PROJECT}&limit=50&offset=${deepOffset}`, agent);
+        if (r.status !== 200 || r.json.assets.length !== 50) throw new Error(`media deep ${r.status} len=${r.json?.assets?.length}`);
+        return r.json.assets.length;
+      }],
+      ['board_media_index', async () => {
+        const r = await boardGet(d, `/api/board/media?project=${PROJECT}&index=1`, agent);
+        if (r.status !== 200 || r.json.clips.length !== totalClips) throw new Error(`media index ${r.status} len=${r.json?.clips?.length}`);
+        return r.json.clips.length;
+      }],
+      ['board_folders', async () => {
+        const r = await boardGet(d, `/api/board/folders?project=${PROJECT}`, agent);
+        if (r.status !== 200) throw new Error(`folders ${r.status}: ${r.text.slice(0, 200)}`);
+        return r.json.folders.length;
+      }],
+      ['board_coverage', async () => {
+        const r = await boardGet(d, `/api/board/coverage?project=${PROJECT}`, agent);
+        if (r.status !== 200 || r.json.total_videos !== totalClips) throw new Error(`coverage ${r.status} total=${r.json?.total_videos}`);
+        return r.json.total_videos;
+      }],
+      ['agent_project', async () => {
+        const r = await toolPost(d, laneToken, 'read', { uri: `cut0://project/${PROJECT}` }, agent);
+        if (r.status !== 200) throw new Error(`project ${r.status}: ${r.text.slice(0, 200)}`);
+        return r.json.assets.length;
+      }],
+      ['agent_footage', async () => {
+        const r = await toolPost(d, laneToken, 'read', { uri: `cut0://footage/${PROJECT}?limit=20` }, agent);
+        if (r.status !== 200 || r.json.matches.length !== 20) throw new Error(`footage ${r.status} len=${r.json?.matches?.length}`);
+        return r.json.matches.length;
+      }],
+      ['agent_find', async () => {
+        const r = await toolPost(d, laneToken, 'find', { project: PROJECT, text: 'harbour', limit: 20 }, agent);
+        if (r.status !== 200) throw new Error(`find ${r.status}: ${r.text.slice(0, 200)}`);
+        return r.json.count;
+      }],
+    ];
+    let peakRss = memAfterSeed.rss;
+    let peakHeap = memAfterSeed.heapUsed;
+    for (const [name, fn] of qList) {
+      const m = await measureQuery(fn);
+      queries[name] = { cold_ms: m.cold_ms, p50_ms: m.p50_ms, p95_ms: m.p95_ms };
+      const mu = process.memoryUsage();
+      if (mu.rss > peakRss) peakRss = mu.rss;
+      if (mu.heapUsed > peakHeap) peakHeap = mu.heapUsed;
+    }
+
+    // Bounded-cap LRU proxy eviction stress test.
+    // Assign deterministic staggered atimes: oldest evictable first, newest last.
+    const baseTimeSec = Math.floor(Date.now() / 1000) - proxyCount * 60;
+    const atimeById = new Map();
+    let totalProxyBytes = 0;
+    let nonEvictableBytes = 0;
+    for (let idx = 0; idx < proxyAssets.length; idx++) {
+      const id = proxyAssets[idx];
+      const pFile = path.join(proxyDir, `${id}.mp4`);
+      const st = fs.statSync(pFile);
+      const tSec = baseTimeSec + idx * 60;
+      fs.utimesSync(pFile, tSec, st.mtimeMs / 1000);
+      atimeById.set(id, tSec);
+      const b = st.blocks ? st.blocks * 512 : st.size;
+      totalProxyBytes += b;
+      if (heldProxyIds.includes(id) || offlineProxyIds.includes(id)) nonEvictableBytes += b;
+    }
+    const targetCapBytes = Math.max(nonEvictableBytes + proxySizeBytes * 5, Math.floor(totalProxyBytes * 0.4));
+    const tEvict0 = performance.now();
+    const evicted = d.copies.putAway({ olderMs: Infinity, maxBytes: targetCapBytes });
+    const evictionMs = r2(performance.now() - tEvict0);
+
+    const exists = (id) => fs.existsSync(path.join(proxyDir, `${id}.mp4`));
+    const heldIntact = heldProxyIds.every(exists);
+    const offlineIntact = offlineProxyIds.every(exists);
+    const evictedEvictables = evictableProxyIds.filter((id) => !exists(id));
+    const survivingEvictables = evictableProxyIds.filter(exists);
+    const maxEvictedAtime = evictedEvictables.length ? Math.max(...evictedEvictables.map((id) => atimeById.get(id))) : -Infinity;
+    const minSurvivingAtime = survivingEvictables.length ? Math.min(...survivingEvictables.map((id) => atimeById.get(id))) : Infinity;
+    const lruOrderExact = evictedEvictables.length > 0 && survivingEvictables.length > 0 && maxEvictedAtime < minSurvivingAtime;
+    const capEnforced = evicted.cap_reached === true && evicted.remaining_bytes <= targetCapBytes;
+
+    const muEnd = process.memoryUsage();
+    if (muEnd.rss > peakRss) peakRss = muEnd.rss;
+    if (muEnd.heapUsed > peakHeap) peakHeap = muEnd.heapUsed;
+
+    const ok = incTotalMs >= 0
+      && heldIntact
+      && offlineIntact
+      && lruOrderExact
+      && capEnforced
+      && mb(peakRss) < 2048;
+
+    return {
+      clips: totalClips,
+      seed_ms: seedMs,
+      incremental_ingest: {
+        clips: incBatch,
+        total_ms: incTotalMs,
+        per_clip_ms: incPerClipMs,
+        p50_ms: incP50Ms,
+        p95_ms: incP95Ms,
+      },
+      queries,
+      query_plans: queryPlans,
+      memory: {
+        start_rss_mb: mb(memStart.rss),
+        after_seed_rss_mb: mb(memAfterSeed.rss),
+        peak_rss_mb: mb(peakRss),
+        peak_heap_mb: mb(peakHeap),
+        delta_rss_mb: r2(mb(peakRss) - mb(memStart.rss)),
+      },
+      proxy_eviction: {
+        total_proxies: proxyCount,
+        held_proxies: heldCount,
+        offline_proxies: offlineCount,
+        before_bytes: totalProxyBytes,
+        cap_bytes: targetCapBytes,
+        after_bytes: evicted.remaining_bytes,
+        evicted_copies: evicted.copies,
+        evicted_bytes: evicted.bytes,
+        eviction_ms: evictionMs,
+        cap_enforced: capEnforced,
+        held_intact: heldIntact,
+        offline_intact: offlineIntact,
+        lru_order_exact: lruOrderExact,
+      },
+      ok,
+    };
+  } finally {
+    agent?.destroy();
+    await d?.stop();
+  }
+}
+
 // ---------- Human-Readable Output ----------
 
 function printHuman(report) {
@@ -1774,6 +2135,18 @@ function printHuman(report) {
   if (s.unattended) {
     console.log(`\n[unattended] ok=${s.unattended.ok} scenes=${s.unattended.scenes} exports=${s.unattended.exported_versions} wall=${s.unattended.total_batch_ms} ms`);
     console.log(`  digest cold=${s.unattended.digest_cold_ms} ms warm=${s.unattended.digest_warm_median_ms} ms restart=${s.unattended.restart_recovery_ms} ms keep_awake_orphans=${!s.unattended.keep_awake_zero_orphans} chain=${s.unattended.chain_ok} views=${s.unattended.views_clean}`);
+  }
+  if (s.scale10k) {
+    const sc = s.scale10k;
+    console.log(`\n[scale10k] ok=${sc.ok} clips=${sc.clips} seed=${sc.seed_ms} ms peak_rss=${sc.memory.peak_rss_mb} MB peak_heap=${sc.memory.peak_heap_mb} MB`);
+    console.log(`  incremental ingest (${sc.incremental_ingest.clips} clips): total=${sc.incremental_ingest.total_ms} ms (${sc.incremental_ingest.per_clip_ms} ms/clip, p50=${sc.incremental_ingest.p50_ms} ms, p95=${sc.incremental_ingest.p95_ms} ms)`);
+    for (const [name, m] of Object.entries(sc.queries)) {
+      console.log(`  ${name.padEnd(18)} cold=${String(m.cold_ms).padStart(7)} ms  p50=${String(m.p50_ms).padStart(6)} ms  p95=${String(m.p95_ms).padStart(6)} ms`);
+    }
+    const scans = Object.entries(sc.query_plans).filter(([, p]) => p.has_table_scan).map(([k]) => k);
+    console.log(`  query_plans table_scans=${scans.length ? scans.join(',') : 'none'}`);
+    const ev = sc.proxy_eviction;
+    console.log(`  proxy_eviction: ${ev.evicted_copies}/${ev.total_proxies} evicted in ${ev.eviction_ms} ms (${ev.before_bytes} -> ${ev.after_bytes} B, cap=${ev.cap_bytes} B, cap_ok=${ev.cap_enforced}, held_ok=${ev.held_intact}, offline_ok=${ev.offline_intact}, lru_ok=${ev.lru_order_exact})`);
   }
 }
 
@@ -1832,6 +2205,7 @@ async function main() {
     if (want('rulings')) sections.rulings = coreOut.rulings;
     if (want('held_mute')) sections.held_mute = await runHeldMuteBench(workDir, { quick: opts.quick });
     if (want('unattended')) sections.unattended = await runUnattendedBench(workDir, { port: opts.port });
+    if (want('scale10k')) sections.scale10k = await runScale10kBench(workDir, { quick: opts.quick, port: opts.port });
   } finally {
     cleanup();
   }

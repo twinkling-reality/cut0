@@ -43,7 +43,7 @@ test('scripts/bench-realsize.mjs --quick --json passes all 6 sections, asserts a
   assert.ok(data.total_ms > 0);
   assert.ok(data.environment && typeof data.environment.node === 'string');
 
-  const expectedSections = ['startup', 'fcp', 'reads', 'rulings', 'held_mute', 'unattended'];
+  const expectedSections = ['startup', 'fcp', 'reads', 'rulings', 'held_mute', 'unattended', 'scale10k'];
   assert.deepEqual(Object.keys(data.sections), expectedSections);
 
   // 1. startup
@@ -123,6 +123,24 @@ test('scripts/bench-realsize.mjs --quick --json passes all 6 sections, asserts a
   assert.equal(un.views_clean, true);
   assert.ok(typeof un.digest_cold_ms === 'number' && un.digest_cold_ms >= 0);
   assert.ok(typeof un.digest_warm_median_ms === 'number' && un.digest_warm_median_ms >= 0);
+
+  // 7. scale10k
+  const sc = data.sections.scale10k;
+  assert.equal(sc.ok, true, JSON.stringify(sc));
+  assert.equal(sc.clips, 1000);
+  assert.ok(sc.incremental_ingest.total_ms >= 0 && sc.incremental_ingest.p50_ms >= 0 && sc.incremental_ingest.p95_ms >= 0);
+  for (const k of ['list_assets', 'board_state', 'board_media_p0', 'board_media_deep', 'board_media_index', 'board_folders', 'board_coverage', 'agent_project', 'agent_footage', 'agent_find']) {
+    assert.ok(sc.queries[k], `missing scale10k.queries.${k}`);
+    assert.ok(sc.queries[k].cold_ms >= 0 && sc.queries[k].p50_ms >= 0 && sc.queries[k].p95_ms >= 0);
+  }
+  for (const [k, plan] of Object.entries(sc.query_plans)) {
+    assert.equal(plan.has_table_scan, false, `scale10k query_plan ${k} had table scan: ${JSON.stringify(plan.details)}`);
+  }
+  assert.ok(sc.memory.peak_rss_mb > 0 && sc.memory.peak_heap_mb > 0);
+  assert.equal(sc.proxy_eviction.cap_enforced, true);
+  assert.equal(sc.proxy_eviction.held_intact, true);
+  assert.equal(sc.proxy_eviction.offline_intact, true);
+  assert.equal(sc.proxy_eviction.lru_order_exact, true);
 
   // Zero leftover temp directories inside scratch!
   assert.deepEqual(fs.readdirSync(scratch), [], 'scratch dir must be completely empty after run');

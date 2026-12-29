@@ -381,18 +381,19 @@ export function jobStore(db, { tx, now }) {
       };
     },
     jobSummary(project) {
-      const of = project ? [JSON.stringify([project].flat())] : [];
-      const IN = 'IN (SELECT value FROM json_each(?))';
+      const single = typeof project === 'string';
+      const of = !project ? [] : single ? [project] : [JSON.stringify([project].flat())];
+      const match = single ? '= ?' : 'IN (SELECT value FROM json_each(?))';
       const rows = db.prepare(`SELECT kind, status, sum(n) AS n FROM (
-          SELECT kind, status, count(*) AS n FROM jobs ${project ? `WHERE project ${IN}` : ''} GROUP BY kind, status
-          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? `WHERE project ${IN}` : ''}) GROUP BY kind, status`).all(...of, ...of);
+          SELECT kind, status, count(*) AS n FROM jobs ${project ? `WHERE project ${match}` : ''} GROUP BY kind, status
+          UNION ALL SELECT kind, status, n FROM jobs_trimmed ${project ? `WHERE project ${match}` : ''}) GROUP BY kind, status`).all(...of, ...of);
       const byStatus = {};
       const byKind = {};
       for (const r of rows) {
         byStatus[r.status] = (byStatus[r.status] ?? 0) + r.n;
         (byKind[r.kind] ??= {})[r.status] = r.n;
       }
-      const runningRows = db.prepare(`SELECT * FROM jobs WHERE status = 'running' ${project ? `AND project ${IN}` : ''}`).all(...of);
+      const runningRows = db.prepare(`SELECT * FROM jobs WHERE status = 'running' ${project ? `AND project ${match}` : ''}`).all(...of);
       const runProgMap = new Map();
       if (runningRows.length) {
         const keys = runningRows.map((r) => String(r.id));
@@ -405,14 +406,14 @@ export function jobStore(db, { tx, now }) {
       const skipped = byStatus.skipped ?? 0;
       // A failed job is never counted as finished. One whose step was queued again since is not
       // counted at all: the newer run stands for it (by_status and by_kind still have both).
-      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? `AND j.project ${IN}` : ''} AND EXISTS (SELECT 1 FROM jobs k
+      const past = !byStatus.failed ? 0 : db.prepare(`SELECT count(*) AS n FROM jobs j WHERE j.status = 'failed' ${project ? `AND j.project ${match}` : ''} AND EXISTS (SELECT 1 FROM jobs k
         WHERE k.kind = j.kind AND k.ref IS j.ref AND k.project IS j.project AND k.id > j.id AND json_extract(k.data, '$.n') IS json_extract(j.data, '$.n'))`).get(...of).n;
       const failed = (byStatus.failed ?? 0) - past;
       const total = Object.values(byStatus).reduce((a, b) => a + b, 0) - past;
       const finished = done + skipped;
       const ended = finished + failed;
       const idle = total === ended;
-      const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? `AND project ${IN}` : ''}`).get(...of);
+      const costRow = db.prepare(`SELECT coalesce(sum(cost_usd), 0) AS c, max(updated_at) AS u FROM live_progress WHERE scope = 'job' ${project ? `AND project ${match}` : ''}`).get(...of);
       const lastJobRow = project
         ? { time: [project].flat().map((x) => q.lastJob.get(x)?.time ?? null).filter(Boolean).sort().at(-1) ?? null }
         : db.prepare('SELECT max(coalesce(ended, started, created)) AS time FROM jobs').get();
@@ -424,7 +425,7 @@ export function jobStore(db, { tx, now }) {
         ratePerMin = Math.round(activeRates.reduce((a, b) => a + b, 0) * 100) / 100;
       } else if (!idle && ended > 0) {
         const cutoff = new Date(now() - 300000).toISOString();
-        const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? `AND project ${IN}` : ''}`)
+        const rec = db.prepare(`SELECT count(*) AS n, min(ended) AS first_end FROM jobs WHERE status IN ('done', 'failed', 'skipped') AND ended >= ? ${project ? `AND project ${match}` : ''}`)
           .get(cutoff, ...of);
         if (rec?.n > 0 && rec.first_end) {
           const spanMs = Math.max(1000, now() - Date.parse(rec.first_end));

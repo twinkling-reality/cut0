@@ -24,6 +24,7 @@ export function createBoardRoutes({
   );
   const qSeenSig = store.db.prepare("SELECT count(*) AS n, coalesce(max(event_id), 0) AS e, coalesce(max(time), '') AS t FROM owner_seen");
   const stateCache = new Map();
+  const assetCardsCache = new Map();
 
   // A file of the page: a kind a page is made of, inside the folder where its links lead, with no
   // dot at the start of any name on the way, asked for or resolved.
@@ -146,15 +147,24 @@ export function createBoardRoutes({
       const ss = qSeenSig.get();
       const paused = ingest.paused;
       const waitNote = ingest.waitNote?.() ?? '';
-      const stateKey = `${store.head().hash}|${js.n}:${js.m}:${js.t}:${js.r}:${js.d}:${js.f}|${ss.n}:${ss.e}:${ss.t}|${store.activity.lastId()}|${previews.version()}|${JSON.stringify(paused ?? null)}|${waitNote}|${bucket}`;
+      const headHash = store.head().hash;
+      const stateKey = `${headHash}|${js.n}:${js.m}:${js.t}:${js.r}:${js.d}:${js.f}|${ss.n}:${ss.e}:${ss.t}|${store.activity.lastId()}|${previews.version()}|${JSON.stringify(paused ?? null)}|${waitNote}|${bucket}`;
       const cacheSlot = project ?? '';
       const hit = stateCache.get(cacheSlot);
       if (hit && hit.key === stateKey) return answer(hit.body);
       const projects = store.listProjects();
       let assets = [];
       if (project) {
-        const firstPaths = store.hasHolds() ? store.assetFirstPaths(project) : null;
-        assets = store.listAssets(project).map((a) => assetCard(a, project, firstPaths ? (firstPaths.get(a.id) ?? null) : null));
+        const cardsKey = `${headHash}|${bucket}`;
+        const cardsHit = assetCardsCache.get(project);
+        if (cardsHit && cardsHit.key === cardsKey) {
+          assets = cardsHit.assets;
+        } else {
+          const firstPaths = store.hasHolds() ? store.assetFirstPaths(project) : null;
+          assets = store.listAssets(project).map((a) => assetCard(a, project, firstPaths ? (firstPaths.get(a.id) ?? null) : null));
+          if (assetCardsCache.size >= 16) assetCardsCache.clear();
+          assetCardsCache.set(project, { key: cardsKey, assets });
+        }
       }
       const jobSum = store.jobSummary(project);
       const body = {

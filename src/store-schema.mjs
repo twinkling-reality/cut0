@@ -179,7 +179,11 @@ ${OUT_VIEWS}`;
 // Secondary indexes not read by apply(); built after the bulk event replay during rebuild().
 export const VIEW_INDEXES = `
 CREATE INDEX IF NOT EXISTS asset_paths_asset ON asset_paths (asset, project);
+CREATE INDEX IF NOT EXISTS asset_paths_proj_event ON asset_paths (project, event, asset, path);
 CREATE INDEX IF NOT EXISTS asset_tags_proj_tag ON asset_tags (project, tag, asset);
+CREATE INDEX IF NOT EXISTS runs_proj_ext_asset ON runs (project, extractor, asset);
+CREATE INDEX IF NOT EXISTS runs_proj_event ON runs (project, event);
+CREATE INDEX IF NOT EXISTS holds_asset ON holds (asset) WHERE asset IS NOT NULL;
 CREATE INDEX IF NOT EXISTS observations_asset ON observations (project, asset, name, event);
 CREATE INDEX IF NOT EXISTS observations_proj_name ON observations (project, name, asset, in_s, event);
 CREATE INDEX IF NOT EXISTS observations_run_asset ON observations (run, asset, project);
@@ -223,6 +227,7 @@ CREATE TABLE IF NOT EXISTS jobs_trimmed (project TEXT NOT NULL, kind TEXT NOT NU
 `;
 export const JOB_INDEXES = `
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
+CREATE INDEX IF NOT EXISTS jobs_proj_status_kind ON jobs (project, status, kind);
 CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, resource, waiting, tier, id);
 CREATE INDEX IF NOT EXISTS jobs_tier ON jobs (status, tier);
 CREATE INDEX IF NOT EXISTS jobs_key ON jobs (kind, ref, project, status);

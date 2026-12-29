@@ -221,6 +221,8 @@ export function projectCoverage(store, project, opts = {}, reader = OWNER_READER
 
   const snap = buildCoverageSnapshot(store, project);
   const { prefix = null, source = null, layer = null, missingOnly = false } = opts;
+  const isUnfilteredOwner = isOwner && !prefix && !source && !layer && !missingOnly;
+  if (isUnfilteredOwner && snap.ownerDefault) return snap.ownerDefault;
 
   let pool = snap.videos;
   if (!isOwner) {
@@ -232,64 +234,77 @@ export function projectCoverage(store, project, opts = {}, reader = OWNER_READER
   }
   if (source) pool = pool.filter((v) => v.source.key === source);
 
+  // Single-pass aggregation across all 14 layers and sources (avoids 42 full-pool filter scans).
+  const total = pool.length;
+  const covCount = Object.fromEntries(COVERAGE_LAYERS.map((l) => [l, 0]));
+  const nothingCount = Object.fromEntries(COVERAGE_LAYERS.map((l) => [l, 0]));
+  const missingSample = Object.fromEntries(COVERAGE_LAYERS.map((l) => [l, []]));
+  const groups = new Map();
+  let fullyLabelled = 0;
+  const assetsOut = missingOnly || layer ? [] : undefined;
+
+  for (const v of pool) {
+    const isFull = CORE_LABEL_LAYERS.every((l) => v.layers.has(l));
+    if (isFull) fullyLabelled++;
+    let g = groups.get(v.source.key);
+    if (!g) {
+      g = { ...v.source, videos: 0, fully_labelled: 0, layers: Object.fromEntries(COVERAGE_LAYERS.map((l) => [l, 0])) };
+      groups.set(v.source.key, g);
+    }
+    g.videos++;
+    if (isFull) g.fully_labelled++;
+    for (const l of COVERAGE_LAYERS) {
+      if (v.layers.has(l)) {
+        covCount[l]++;
+        g.layers[l]++;
+      } else if ((!layer || layer === l) && missingSample[l].length < 100) {
+        missingSample[l].push(v.id);
+      }
+      if (v.nothing.has(l)) nothingCount[l]++;
+    }
+    if (assetsOut && assetsOut.length < 200 && (layer ? !v.layers.has(layer) : !isFull)) {
+      assetsOut.push({
+        asset: v.id,
+        source: v.source.key,
+        duration_s: Math.round(v.duration_s * 100) / 100,
+        missing: COVERAGE_LAYERS.filter((l) => !v.layers.has(l)),
+      });
+    }
+  }
+
   const layers = {};
   const missingByLayer = {};
   for (const l of COVERAGE_LAYERS) {
-    const cov = pool.filter((v) => v.layers.has(l)).length;
-    const missing = pool.filter((v) => !v.layers.has(l)).map((v) => v.id);
-    const nothing = pool.filter((v) => v.nothing.has(l)).length;
+    const cov = covCount[l];
+    const nothing = nothingCount[l];
     layers[l] = {
       covered: cov,
       // Of those that are covered: read, and nothing was found.
       ...(nothing ? { nothing_found: nothing } : {}),
-      total: pool.length,
-      missing: missing.length,
-      pct: pool.length ? Math.round((cov / pool.length) * 1000) / 10 : 100,
+      total,
+      missing: total - cov,
+      pct: total ? Math.round((cov / total) * 1000) / 10 : 100,
     };
     if (!layer || layer === l) {
-      missingByLayer[l] = missing.slice(0, 100);
+      missingByLayer[l] = missingSample[l];
     }
-  }
-
-  const isFull = (v) => CORE_LABEL_LAYERS.every((l) => v.layers.has(l));
-  const fullyLabelled = pool.filter(isFull).length;
-
-  // The breakdown by source, largest first: per source its videos, how many are fully labelled
-  // and how many each layer covers.
-  const groups = new Map();
-  for (const v of pool) {
-    let g = groups.get(v.source.key);
-    if (!g) { g = { ...v.source, videos: 0, fully_labelled: 0, layers: Object.fromEntries(COVERAGE_LAYERS.map((l) => [l, 0])) }; groups.set(v.source.key, g); }
-    g.videos++;
-    if (isFull(v)) g.fully_labelled++;
-    for (const l of COVERAGE_LAYERS) if (v.layers.has(l)) g.layers[l]++;
   }
   const bySource = [...groups.values()].sort((a, b) => b.videos - a.videos || a.key.localeCompare(b.key));
 
-  const assetsOut = missingOnly || layer
-    ? pool
-        .filter((v) => (layer ? !v.layers.has(layer) : !isFull(v)))
-        .slice(0, 200)
-        .map((v) => ({
-          asset: v.id,
-          source: v.source.key,
-          duration_s: Math.round(v.duration_s * 100) / 100,
-          missing: COVERAGE_LAYERS.filter((l) => !v.layers.has(l)),
-        }))
-    : undefined;
-
-  return {
+  const out = {
     project,
     ...snap.counts,
-    filtered_videos: pool.length,
+    filtered_videos: total,
     fully_labelled_videos: fullyLabelled,
     core_layers: CORE_LABEL_LAYERS,
     layers,
     by_source: bySource,
     missing_by_layer: missingByLayer,
     ...(assetsOut ? { missing_assets: assetsOut } : {}),
-    line: `Coverage for ${project}: ${fullyLabelled}/${pool.length} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${pool.length}, segment ${layers.segment.covered}/${pool.length}, faces_reid ${layers.faces_reid.covered}/${pool.length}).${pool.length ? ` ${wordsLine(layers.speech)}` : ''}`,
+    line: `Coverage for ${project}: ${fullyLabelled}/${total} videos fully labelled (${bySource.length} ${bySource.length === 1 ? 'source' : 'sources'}, VLM ${layers.vlm.covered}/${total}, segment ${layers.segment.covered}/${total}, faces_reid ${layers.faces_reid.covered}/${total}).${total ? ` ${wordsLine(layers.speech)}` : ''}`,
   };
+  if (isUnfilteredOwner) snap.ownerDefault = out;
+  return out;
 }
 
 export function createCoverageViews({ store }) {

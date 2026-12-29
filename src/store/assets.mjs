@@ -3,7 +3,7 @@ import { Refusal, checkProjectId, isStr } from '../refusal.mjs';
 import { checkPremise } from '../records.mjs';
 import { LATEST_WITH } from '../moment-search.mjs';
 import { copyIndexOf } from '../copies.mjs';
-import { fileLinks } from '../newest.mjs';
+import { fileLinks, keptTurn } from '../newest.mjs';
 import { rowsByRun } from '../clips-out.mjs';
 
 export const json = (s) => (s === null || s === undefined ? null : JSON.parse(s));
@@ -31,6 +31,17 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
   // other files of a clip (copies.mjs). `no_file`: the entries among them whose file cut0 does not have,
   // so that no view can show them.
   const holdsMemo = { at: null, of: new Map() };
+  const assetsMemo = { at: null, turn: -1, of: new Map(), firstPaths: new Map() };
+  function clearAssetsMemoIfStale() {
+    const head = getHead();
+    const turn = keptTurn();
+    if (assetsMemo.at !== head || assetsMemo.turn !== turn) {
+      assetsMemo.at = head;
+      assetsMemo.turn = turn;
+      assetsMemo.of.clear();
+      assetsMemo.firstPaths.clear();
+    }
+  }
   function holdsOf(project) {
     const head = getHead();
     if (holdsMemo.at !== head) { holdsMemo.at = head; holdsMemo.of.clear(); }
@@ -165,11 +176,17 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
       return (ever ? q.everAt.all(id) : project ? q.assetPathsIn.all(id, project) : q.assetPaths.all(id)).map((r) => ({ project: r.project, path: r.path, reference: !!r.reference }));
     },
     assetFirstPaths(project) {
-      const map = new Map();
-      for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) {
-        if (!map.has(r.asset)) map.set(r.asset, r.path);
+      clearAssetsMemoIfStale();
+      let map = assetsMemo.firstPaths.get(project);
+      if (!map) {
+        map = new Map();
+        for (const r of db.prepare('SELECT asset, path FROM asset_paths WHERE project = ? ORDER BY event').all(project)) {
+          if (!map.has(r.asset)) map.set(r.asset, r.path);
+        }
+        if (assetsMemo.firstPaths.size >= 16) assetsMemo.firstPaths.clear();
+        assetsMemo.firstPaths.set(project, map);
       }
-      return map;
+      return new Map(map);
     },
     assetTags(project, asset = null) {
       if (asset !== null) {
@@ -183,10 +200,20 @@ export function createAssetsStore({ db, q, tx, append, appendEvents, needProject
       return map;
     },
     listAssets(project, { type, reference } = {}) {
-      const where = ['p.project = ?'];
-      const args = [project];
+      if (reference === undefined) {
+        clearAssetsMemoIfStale();
+        let cached = assetsMemo.of.get(project);
+        if (!cached) {
+          cached = db.prepare(`SELECT a.*, min(p.event) AS first FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE p.project = ?
+            GROUP BY a.id ORDER BY first`).all(project).map(assetOut);
+          if (assetsMemo.of.size >= 16) assetsMemo.of.clear();
+          assetsMemo.of.set(project, cached);
+        }
+        return type ? cached.filter((a) => a.type === type) : [...cached];
+      }
+      const where = ['p.project = ?', 'p.reference = ?'];
+      const args = [project, reference ? 1 : 0];
       if (type) { where.push('a.type = ?'); args.push(type); }
-      if (reference !== undefined) { where.push('p.reference = ?'); args.push(reference ? 1 : 0); }
       return db.prepare(`SELECT a.*, min(p.event) AS first FROM asset_paths p JOIN assets a ON a.id = p.asset WHERE ${where.join(' AND ')}
         GROUP BY a.id ORDER BY first`).all(...args).map(assetOut);
     },
