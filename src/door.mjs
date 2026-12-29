@@ -33,7 +33,7 @@ import { WITHHELD, looksLikeFile, checkShape, createOutputFilter } from './door-
 import { withoutNames } from './named-clips.mjs';
 import { LOOP_TOOLS, loopArgsForLog } from './agent-loop/loop.mjs';
 import { SPLIT_EDIT_LINE, short, createDoorTools } from './door-tools.mjs';
-import { TOOLS } from './mcp.mjs';
+import { TOOLS, FULL_TOOLS } from './mcp.mjs';
 import { isRangeFactInput } from './range-facts-store.mjs';
 
 export { WITHHELD, looksLikeFile, SPLIT_EDIT_LINE, checkShape, DAEMON };
@@ -83,7 +83,7 @@ const FIELDS = Object.fromEntries(TOOLS.filter((t) => ['find', 'brief', 'read', 
 const ALL_OR_NONE = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoint', 'film_parts', 'relay']);
 function tellMore(e, name, args) {
   if (!(e instanceof Refusal) || e.status !== 422) return e;
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = FULL_TOOLS.find((t) => t.name === name);
   if (!tool) return e;
   if (e.problems.some((p) => p.code === 'unknown-field')) {
     const named = new Set(e.problems.map((p) => p.field));

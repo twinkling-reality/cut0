@@ -22,7 +22,7 @@ import { SCOPES } from '../src/door.mjs';
 import { suggestionsIn } from '../src/learned.mjs';
 import { PRECEDENT_KINDS } from '../src/graph/schema.mjs';
 import { keepHeard } from '../src/claude-code/heard.mjs';
-import { TOOLS } from '../src/mcp.mjs';
+import { TOOLS, FULL_TOOLS } from '../src/mcp.mjs';
 import { DAEMON, agentActor, extractorActor } from '../src/store.mjs';
 import { happenings } from '../src/stories.mjs';
 import { AGENT_KINDS, DAEMON_KINDS, EXTRACTOR_KINDS, OWNER_KINDS, RELAYED_KINDS } from '../src/store-schema.mjs';
@@ -384,7 +384,7 @@ test('nothing kept private is in anything another agent gets', { timeout: 150000
       return body;
     };
     const unplant = (body) => { for (const [w, x] of planted) if (x.body === body) planted.delete(w); };
-    for (const t of TOOLS) {
+    for (const t of FULL_TOOLS) {
       for (const { at, texts, never } of marksIn(t.inputSchema, t.name)) {
         if (OPEN_MARKS[at]) continue;
         if (!MADE[at]) { missing.push(`${at} can be kept private: say in MADE how one is made`); continue; }

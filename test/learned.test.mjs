@@ -8,7 +8,7 @@ import { freePort } from './free-port.mjs';
 import { CLIPS, cutOf, faceAt, facesFilm, fourCuts, looked } from './faces-longer.mjs';
 import { clipId, listFilm } from './list-film.mjs';
 import { ruleWords } from '../src/board/rules.js';
-import { TOOLS } from '../src/mcp.mjs';
+import { FULL_TOOLS } from '../src/mcp.mjs';
 import { agentActor, extractorActor } from '../src/store.mjs';
 import { signsOf } from '../src/learned-seen.mjs';
 import { learnedIn, plainYes, suggestionsIn, takenBySaying } from '../src/learned.mjs';
@@ -32,7 +32,7 @@ async function running(t, name) {
 test('an agent hears what they ask for again and again before it cuts, and the person says in the chat that it holds', async (t) => {
   const { d, f, relay, rules, brief, own, token } = await running(t, 'learned');
   // What an agent is told to send is in what the tool says it takes, as a client may drop the rest.
-  assert.ok(TOOLS.find((x) => x.name === 'relay').inputSchema.properties.verdicts.items.properties.suggestion);
+  assert.ok(FULL_TOOLS.find((x) => x.name === 'relay').inputSchema.properties.verdicts.items.properties.suggestion);
   const answers = [];
   await fourCuts(f, async (v) => { const r = ok(await relay(v)); answers.push(r); return r.items[0].id; });
   // Asked about as soon as it came back often enough, and not before.

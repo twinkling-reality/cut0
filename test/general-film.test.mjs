@@ -9,7 +9,7 @@ import { parseEditTableTsv, checkEditTables } from '../src/edit-table.mjs';
 import { compareIntendedVsStored } from '../src/fcp/readback.mjs';
 import { continuesWithinS, CONTINUES_WITHIN_FRAMES } from '../src/frame-rate.mjs';
 import { MOST_MEDIA_ITEMS } from '../src/limits.mjs';
-import { TOOLS } from '../src/mcp.mjs';
+import { FULL_TOOLS } from '../src/mcp.mjs';
 import { openStore } from '../src/store.mjs';
 import { projectClipProfiles } from '../src/footage-analysis.mjs';
 import fs from 'node:fs';
@@ -122,7 +122,7 @@ test('song joins: a song carried across a part boundary, measured at the film\'s
 });
 
 test('the ranges a version carries: one limit, the server\'s, in the schema and in a read', async () => {
-  const propose = TOOLS.find((t) => t.name === 'propose');
+  const propose = FULL_TOOLS.find((t) => t.name === 'propose');
   const branch = propose.inputSchema.properties.branches.items.properties;
   assert.equal(branch.ranges.maxItems, MOST_MEDIA_ITEMS);
   assert.equal(propose.inputSchema.properties.decisions.items.properties.options.items.properties.media.maxItems, MOST_MEDIA_ITEMS);

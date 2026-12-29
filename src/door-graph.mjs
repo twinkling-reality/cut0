@@ -63,7 +63,7 @@ import { problemsOfCut } from './problems-cut.mjs';
 import { problemsOf, problemsForAgent, problemsAt } from './problems.mjs';
 import { askMap } from './ask-map.mjs';
 import { askTool } from './tool-list.mjs';
-import { TOOLS } from './mcp.mjs';
+import { FULL_TOOLS } from './mcp.mjs';
 import { BUDGET, storyForAgent, briefForAgent, factsForAgent, analyzersForAgent, continuityForAgent, actsForAgent, learningForAgent, placesForAgent, presenceForAgent, peopleForAgent } from './read-budget.mjs';
 import { keepsOf, keepsLine } from './keeps.mjs';
 import { actsOf } from './acts.mjs';
@@ -1646,10 +1646,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
     if (uri === 'cut0://ask') return askMap();
     if (uri.startsWith('cut0://ask/')) {
       const m = /^cut0:\/\/ask\/([a-z_]{1,40})(?:\/([a-z_]{1,40}))?$/i.exec(uri);
-      const said = m && askTool(TOOLS, m[1], m[2] ?? null);
+      const said = m && askTool(FULL_TOOLS, m[1], m[2] ?? null);
       if (said) return said;
-      const t = m && TOOLS.find((x) => x.name === m[1]);
-      throw new Refusal({ field: 'uri', fix: t ? `${m[1]} has no field ${m[2]}.${didYouMean(m[2], Object.keys(t.inputSchema.properties))} Its fields: ${Object.keys(t.inputSchema.properties).join(', ')}.` : `ask about a tool: cut0://ask/<tool> or cut0://ask/<tool>/<field>. The tools: ${TOOLS.map((x) => x.name).filter((x) => x !== 'open_shown').join(', ')}.` }, 404);
+      const t = m && FULL_TOOLS.find((x) => x.name === m[1]);
+      throw new Refusal({ field: 'uri', fix: t ? `${m[1]} has no field ${m[2]}.${didYouMean(m[2], Object.keys(t.inputSchema.properties))} Its fields: ${Object.keys(t.inputSchema.properties).join(', ')}.` : `ask about a tool: cut0://ask/<tool> or cut0://ask/<tool>/<field>. The tools: ${FULL_TOOLS.map((x) => x.name).filter((x) => x !== 'open_shown').join(', ')}.` }, 404);
     }
     if ((m = /^cut0:\/\/skill(?:\/([a-z0-9-]{1,60}))?$/.exec(uri))) {
       const markdown = skillText(m[1] ?? null); if (markdown === null) throw new Refusal({ field: 'uri', fix: `how to work with cut0 has no part ${m[1]}.${didYouMean(m[1], skillParts())} The parts: ${skillParts().join(', ')}.` }, 404);

@@ -5,10 +5,11 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestDaemon, request, bearer, mint, tool } from './helpers.mjs';
 import { makeRealSize } from './real-size-made.mjs';
-import { TOOLS, INSTRUCTIONS, MOST_INSTRUCTIONS, MODERN } from '../src/mcp.mjs';
+import { TOOLS, FULL_TOOLS, INSTRUCTIONS, MOST_INSTRUCTIONS, MODERN } from '../src/mcp.mjs';
 import { shortTool } from '../src/tool-list.mjs';
 
 const LIST_BUDGET = 8000;
+const TOOLS_BYTES_MAX = 35000;
 const P = 'io.modelcontextprotocol/';
 let d;
 let film;
@@ -27,6 +28,8 @@ before(async () => {
 after(async () => { await d?.stop(); });
 
 test('the list and the start text stay within their budget, for an agent and for the lead', async () => {
+  const bytes = Buffer.byteLength(JSON.stringify(TOOLS), 'utf8');
+  assert.ok(bytes <= TOOLS_BYTES_MAX, `TOOLS is ${bytes} bytes, over ${TOOLS_BYTES_MAX}`);
   for (const tok of [token, d.leadToken]) {
     const { tools } = (await mcp(tok, 'tools/list')).json.result;
     const tokens = Math.ceil((JSON.stringify(tools).length + INSTRUCTIONS.length) / 4);
@@ -43,8 +46,9 @@ test('a chat gets the start text whole, and what every chat needs in the first h
 test('no tool and no field is gone from it, and what is left out is at cut0://ask/<tool>', async () => {
   const listed = (await mcp(d.leadToken, 'tools/list')).json.result.tools;
   assert.deepEqual(listed.map((t) => t.name).sort(), TOOLS.map((t) => t.name).filter((n) => n !== 'open_shown').sort());
+  assert.deepEqual(TOOLS.map((t) => t.name).sort(), FULL_TOOLS.map((t) => t.name).sort());
   for (const t of listed) {
-    const whole = TOOLS.find((x) => x.name === t.name);
+    const whole = FULL_TOOLS.find((x) => x.name === t.name);
     assert.deepEqual(Object.keys(t.inputSchema.properties), Object.keys(whole.inputSchema.properties), t.name);
     assert.deepEqual(t.inputSchema.required ?? [], whole.inputSchema.required ?? [], t.name);
     assert.ok(t.description.length > 20 && t.description.length <= 600 || t.name === 'read', `${t.name}: ${t.description.length} letters`);
@@ -67,7 +71,7 @@ test('every field the short list spells out for a list is one its shape has', ()
   // {a*, b} in the words of a field: each name is in the whole shape, and a* is needed there.
   const namesIn = (words) => [...(/\{([^{}[\]]*)/.exec(words)?.[1] ?? '').matchAll(/(?:^|[,;])\s*([a-z_A-Z]+)(\*)?(?=[,;:*\s]|$)/g)].map((m) => [m[1], !!m[2]]);
   const wrong = [];
-  for (const t of TOOLS) {
+  for (const t of FULL_TOOLS) {
     for (const [field, v] of Object.entries(shortTool(t).inputSchema.properties)) {
       const whole = t.inputSchema.properties[field];
       const shape = whole.items?.properties ? whole.items : whole.properties ? whole : null;

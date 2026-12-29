@@ -38,12 +38,12 @@ export const notAnswered = ({ cause, sent }, { reads }) => (cause === 'ECONNREFU
 // beside: what the chat has to know goes with the answer where its program runs no hooks of cut0's, on the other
 // output, so that the answer stays the JSON it is.
 export async function callTool(a, [tool, json], { keysOf, readJson, out = console.log, beside = (text) => new Promise((res) => { process.stderr.write(`${text}\n`, () => res()); }) }) {
-  const { TOOLS } = await import('../mcp.mjs');
+  const { TOOLS, FULL_TOOLS } = await import('../mcp.mjs');
   const list = TOOLS.filter((t) => t.name !== 'open_shown');
   if (!tool) { for (const t of list) out(`${t.name}: ${firstSentence(t.description)}`); return 0; }
   const t = list.find((x) => x.name === tool);
   if (!t) throw new Said(`cut0 has no tool ${tool}. They are: ${list.map((x) => x.name).join(', ')}.`);
-  if (a.about === true) { out(t.description); out(JSON.stringify(t.inputSchema)); return 0; }
+  if (a.about === true) { const full = FULL_TOOLS.find((x) => x.name === tool) ?? t; out(full.description); out(JSON.stringify(full.inputSchema)); return 0; }
   let args = {};
   if (a.file !== undefined) args = readJson(a.file);
   else if (json !== undefined) { try { args = JSON.parse(json); } catch (e) { throw new Said(`What follows ${tool} is not valid JSON: ${e.message}. Give an object, as '{"project":"my-film"}', or a file with --file.`); } }

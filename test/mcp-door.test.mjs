@@ -394,8 +394,8 @@ test('write tools refuse unknown fields with 422 and list additionalProperties: 
     assert.equal(list.find((t) => t.name === name).inputSchema.additionalProperties, false, `${name} top-level additionalProperties`);
   }
   // The list is short; the whole shape of each is at cut0://ask/<tool>/<field>.
-  const { TOOLS } = await import('../src/mcp.mjs');
-  const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t.inputSchema]));
+  const { FULL_TOOLS } = await import('../src/mcp.mjs');
+  const byName = Object.fromEntries(FULL_TOOLS.map((t) => [t.name, t.inputSchema]));
   assert.equal(byName.propose.properties.claims.items.additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[1].additionalProperties, false);
   assert.equal(byName.propose.properties.claims.items.properties.subject.anyOf[2].additionalProperties, false);

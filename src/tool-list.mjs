@@ -1,8 +1,8 @@
 // The tool list as a chat is given it. Every chat pays for it at every start, before an agent has done
 // anything, so it says what each tool is for and the names an agent needs to call it, and no more. The
-// whole text and the exact shape of every field stay in mcp.mjs (TOOLS) and are read when they are
-// needed: cut0://ask/<tool>, and cut0://ask/<tool>/<field> for one field; a refusal names that address.
-// Nothing is accepted or refused by this list: the door checks what it is sent.
+// whole text and the exact shape of every field live in tool-schemas.mjs (FULL_TOOLS) and are read
+// when they are needed: cut0://ask/<tool>, and cut0://ask/<tool>/<field> for one field; a refusal names
+// that address. Nothing is accepted or refused by this list: the door checks what it is sent.
 //
 // what: the tool in a line or two. fields: what a field is, only where its name does not say it.
 // {a*, b}: an object with a and b, a needed.
@@ -60,7 +60,7 @@ const SAY = {
     fields: { folder: 'absolute path', reference: 'true: not the project\'s own footage', skip: 'names in the folder to leave out', derived: 'true: renders and proxies too', retry_failed: 'true, "all" or one cause', layer: '', assets: 'with layer: only these', downstream: '' },
   },
   export_fcpxml: {
-    what: 'Write a file for Final Cut Pro; the owner opens it from the board (for a movie to watch: deliver). Give version ("b12") to write what it plays, or ranges in order ({asset*, in*, out*, audioStart, audioDuration}, an address, or a claim or observation id), or cut_list for several lanes, or base to write over the owner\'s own timeline: alone it lists the items, with ranges it makes it play them, with base_version and edits it changes items. Read cut0://ask/export_fcpxml before the last two.',
+    what: 'For the editor: write a file for Final Cut Pro; the owner opens it from the board (for a movie to watch: deliver). Give version ("b12") to write what it plays, or ranges in order ({asset*, in*, out*, audioStart, audioDuration}, an address, or a claim or observation id), or cut_list for several lanes, or base to write over the owner\'s own timeline: alone it lists the items, with ranges it makes it play them, with base_version and edits it changes items. Read cut0://ask/export_fcpxml before the last two.',
     fields: { rate: 'e.g. "30000/1001"; else the version\'s own, or the film\'s', version: 'the version it is the file of', answers_notes: 'owner note ids', dry_run: 'true: check, write nothing', base: 'a base id ("b3"), or true for the newest', base_version: 'from the listing', labels: '', cut_list: '{spine*: [...], connected, markers}', edits: '' },
   },
   deliver: {
