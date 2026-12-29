@@ -236,11 +236,11 @@ const READS = {
   space: () => '/api/board/space',
   strangers: (p) => `/api/board/faces/precision-sample?${new URLSearchParams({ project: p, limit: '1' })}`,
   claude: () => '/api/board/claude',
-  profiles: () => '/api/board/profiles',
 };
 const IDENTITY_READS = {
   levels: (p) => `/api/board/levels?${new URLSearchParams({ project: p })}`,
   identities: () => '/api/board/identities',
+  profiles: () => '/api/board/profiles',
 };
 async function load(only = Object.keys(READS)) {
   const me = S;

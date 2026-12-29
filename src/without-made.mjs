@@ -85,6 +85,8 @@ export function createWithout({ dataDir, heavy }) {
         for (const f of [list, out, partSound(out)]) fs.rmSync(f, { force: true });
       }
       const drawn = tables(before);
+      const picOnly = (tsv) => tsv.split('\n').filter((l) => !l.startsWith('snd\t')).join('\n');
+      const samePics = picOnly(drawn[0]) === picOnly(drawn[1]);
       for (const [i, side] of SIDES.entries()) {
         const list = path.join(tmp, `${side}.tsv`);
         fs.writeFileSync(list, drawn[i]);
@@ -92,11 +94,17 @@ export function createWithout({ dataDir, heavy }) {
       }
       const [film, is] = movie ? await Promise.all([meanOf(movie, from_s, frames / fps), meanOf(partSound(path.join(tmp, 'with-raw.mp4')))]) : [null, null];
       const louder = louderBy(film, is);
+      const sharedVideo = samePics ? path.join(tmp, 'with-raw.mp4') : null;
       for (const side of SIDES) {
         const raw = path.join(tmp, `${side}-raw.mp4`);
-        await ffmpeg([...QUIET, '-i', raw, '-i', partSound(raw), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', ...(Math.abs(louder) > 0.5 ? ['-af', `volume=${louder.toFixed(2)}dB,alimiter=limit=0.8:level=0:latency=1`] : []),
+        await ffmpeg([...QUIET, '-i', sharedVideo ?? raw, '-i', partSound(raw), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', ...(Math.abs(louder) > 0.5 ? ['-af', `volume=${louder.toFixed(2)}dB,alimiter=limit=0.8:level=0:latency=1`] : []),
           '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', path.join(tmp, `${side}.mp4`)]);
-        if (!parts) for (const f of [raw, partSound(raw), path.join(tmp, `${side}.tsv`)]) fs.rmSync(f, { force: true });
+      }
+      if (!parts) {
+        for (const side of SIDES) {
+          const raw = path.join(tmp, `${side}-raw.mp4`);
+          for (const f of [raw, partSound(raw), path.join(tmp, `${side}.tsv`)]) fs.rmSync(f, { force: true });
+        }
       }
       fs.rmSync(path.join(dir, id), { recursive: true, force: true });
       fs.renameSync(tmp, path.join(dir, id));

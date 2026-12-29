@@ -289,9 +289,9 @@ test('the doctor loads, and says Node is too old, on a Node that cannot load the
   assert.match(r.skipped, /need Node\.js 24: they were not run/);
   assert.match(doctorText(r), /missing +Node\.js: This is 18\.2\.0/);
   // What is imported before that check is Node's own, and not the modules an old Node lacks.
-  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/cli-options.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs', 'src/loopback.mjs', 'src/needs.mjs']) {
+  for (const f of ['bin/cut0.mjs', 'src/cli-said.mjs', 'src/cli-options.mjs', 'src/usual-data.mjs', 'src/doctor.mjs', 'src/doctor-probes.mjs', 'src/loopback.mjs', 'src/needs.mjs']) {
     const from = [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
-    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', './loopback.mjs', './needs.mjs', './cli-said.mjs', '../src/cli-said.mjs', '../src/cli-options.mjs'].includes(m)), `${f}: ${from}`);
+    assert.ok(from.every((m) => (m.startsWith('node:') && m !== 'node:sqlite') || ['./doctor-probes.mjs', './loopback.mjs', './needs.mjs', './cli-said.mjs', './usual-data.mjs', '../src/cli-said.mjs', '../src/cli-options.mjs', '../src/usual-data.mjs'].includes(m)), `${f}: ${from}`);
   }
 });
 
