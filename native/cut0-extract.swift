@@ -2404,11 +2404,24 @@ func musicCommand(_ path: String) throws {
                 let gaps = zip(beats.dropFirst(), beats).map { $0 - $1 }
                 let near = { (a: Double, b: Double) in abs(a / b - 1) <= 0.04 }
                 var runs = [[Int]]()
+                var firstSteady = false
+                var firstSteadyFrom = 0
                 for k in gaps.indices {
                     let next = Array(gaps[k..<min(gaps.count, k + M_TEMPO_HOLD)])
                     let steady = next.count == M_TEMPO_HOLD && next.allSatisfy { near($0, median(next)!) }
-                    let current = runs.last.flatMap { median($0.map { gaps[$0] }) } ?? gaps[k]
-                    if runs.isEmpty || (steady && next.allSatisfy { !near($0, current) }) { runs.append([]) }
+                    if runs.isEmpty {
+                        runs.append([k])
+                        if steady { firstSteady = true; firstSteadyFrom = 0 }
+                        continue
+                    }
+                    if runs.count == 1 && !firstSteady {
+                        if steady { firstSteady = true; firstSteadyFrom = runs[0].count }
+                        runs[0].append(k)
+                        continue
+                    }
+                    let base = runs.count == 1 ? Array(runs[0][firstSteadyFrom...]) : runs.last!
+                    let current = median(base.map { gaps[$0] }) ?? gaps[k]
+                    if steady && next.allSatisfy { !near($0, current) } { runs.append([]) }
                     runs[runs.count - 1].append(k)
                 }
                 let curve = runs.enumerated().map { (i, run) -> (t: Double, period: Double, held: Double) in
