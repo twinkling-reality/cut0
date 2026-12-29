@@ -81,7 +81,8 @@ const SONG = [['song.m4a', 0, 0, 20]];
 
 test('softer music, music up here and more time here are read, and "hold on, who is that?" asks for nothing', () => {
   const way = (text) => leaningsOf(text).map((x) => [x.axis, x.dir, x.of]).flat();
-  for (const text of ['softer music here', 'make the music softer', 'music down here', 'the song could be a bit softer']) assert.deepEqual(way(text), ['loud', -1, 'song'], text);
+  for (const text of ['softer music here', 'make the music softer', 'music down here', 'the song could be a bit softer', 'the music covers everything, quieter', 'music is drowning out the speech, quieter']) assert.deepEqual(way(text), ['loud', -1, 'song'], text);
+  assert.deepEqual(way("I can't hear them over the music, too loud"), ['loud', 1, 'voice', 'loud', -1, 'song']);
   for (const text of ['music up here', 'music up a bit here please']) assert.deepEqual(way(text), ['loud', 1, 'song'], text);
   for (const text of ['more time here', 'a bit more time on this please']) assert.deepEqual(way(text), ['long', 1, 'here'], text);
   for (const text of ['hold on, who is that?', 'hold on', 'wait a second, is that him?', 'softer light here', 'a softer cut here', 'more time than money']) assert.deepEqual(way(text), [], text);

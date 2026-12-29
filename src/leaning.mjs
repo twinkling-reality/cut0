@@ -252,9 +252,11 @@ export function leaningsOf(text) {
     for (const clause of clauses) {
       if (!clause.trim()) continue;
       let x = ofClause(clause.trim(), end.includes('?'), likedSo);
-      if (x && before && IT.test(clause) && (x.of === 'here' || (x.of === 'sound' && !/\b(?:sound|audio|volume)\b/.test(clause)))) x = carried(x, before);
+      const implicitSound = x && x.axis === 'loud' && x.of === 'sound' && !/\b(?:sound|audio|volume)\b/.test(clause);
+      if (x && before && ((IT.test(clause) && (x.of === 'here' || implicitSound)) || (implicitSound && ['song', 'voice'].includes(before.of)))) x = carried(x, before);
       const names = named(clause.replace(/^\s*where(?:'s| is| are| did)?\b/, ' ').replace(WHEN, ' ').replace(NOUNLESS, ' '));
-      if (names.of !== 'here') before = names;
+      if (x?.axis === 'loud' && x.of === 'song') before = { of: 'song' };
+      else if (names.of !== 'here') before = names;
       if (x && !out.some((y) => y.axis === x.axis && y.of === x.of && y.dir === x.dir)) out.push(x);
     }
   }
@@ -264,7 +266,7 @@ export function leaningsOf(text) {
 
 const IT = /\b(?:it|them|that|they)\b/;
 // Words of a leaning, which name nothing.
-const NOUNLESS = new RegExp(`\\b(?:${ADJ}|${ADV}|${Object.keys(EXCESS).join('|')}|drown\\w*|drags|forever|ages|louder|\\w+ly|\\w+ing|\\w+ed|everything|anything|nothing)\\b`, 'g');
+const NOUNLESS = new RegExp(`\\b(?:${ADJ}|${ADV}|${Object.keys(EXCESS).join('|')}|drown\\w*|drags|covers|overpowers?|overwhelms?|dominates?|buries|forever|ages|louder|\\w+ly|\\w+ing|\\w+ed|everything|anything|nothing)\\b`, 'g');
 function carried(x, on) {
   if (x.axis === 'in') return { ...x, axis: 'some', of: on.of, ...(on.name ? { name: on.name } : {}) };
   if (['long', 'fast', 'close'].includes(x.axis) && on.name && !APART.has(on.of)) return { ...x, name: on.name };
