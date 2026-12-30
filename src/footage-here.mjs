@@ -56,7 +56,7 @@ export function footageHere(store, project, { owner = false } = {}) {
   const much = lost - n.left_out >= MANY && lost >= SHARE * all;
   if (!much && !n.fresh) return null;
   const out = { holds: n.holds, files: all, ...(n.fresh ? { fresh: n.fresh } : {}), missing: missing.map(([why]) => ({ why, files: n[why] })) };
-  const press = `The person takes ${n.fresh === 1 ? 'it' : 'them'} in with ${READ_IN}; cut0 does not do it by itself.`;
+  const press = `The person takes ${n.fresh === 1 ? 'it' : 'them'} in with ${READ_IN}. cut0 does not do it by itself.`;
   if (!much) return { ...out, line: `${num(n.fresh)} new ${n.fresh === 1 ? 'file lies' : 'files lie'} in ${theFolder} of this film that cut0 has not read in. ${press}` };
   const root = n.beside ? path.dirname(counted[0].folder) : counted[0].folder;
   const one = n.beside ? new Set(counted.filter((x) => x.scan.data.here.beside?.files).map((x) => path.dirname(x.folder))).size === 1 && counted.every((x) => path.dirname(x.folder) === root) : counted.length === 1;

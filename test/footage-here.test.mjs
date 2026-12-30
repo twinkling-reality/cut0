@@ -69,7 +69,7 @@ test('why a file in the folder is not in the film is told for each group, and wh
   if (fs.statSync(dataless).blocks !== 0) fs.renameSync(dataless, path.join(folder, '.cloud_8.mov.icloud'));
   store.db.prepare("UPDATE main.jobs SET data = json_set(data, '$.failed', 2) WHERE id = ?").run(scan.id);
   await countHere(store, 'film', { now: Date.now() + 5 * 60 * 1000 });
-  assert.equal(footageHere(store, 'film').line, 'cut0 holds 10 of about 110 files of footage in its folder: 60 were left out by the person, 28 are new in the folder, 8 are in iCloud and not downloaded, 5 are of a kind cut0 cannot read, 2 could not be read. The person takes the new ones in with one press in Settings, Folders, Read In; cut0 does not do it by itself. Ask the person whether the film is to have the rest.');
+  assert.equal(footageHere(store, 'film').line, 'cut0 holds 10 of about 110 files of footage in its folder: 60 were left out by the person, 28 are new in the folder, 8 are in iCloud and not downloaded, 5 are of a kind cut0 cannot read, 2 could not be read. The person takes the new ones in with one press in Settings, Folders, Read In. cut0 does not do it by itself. Ask the person whether the film is to have the rest.');
   // A clip that is held back is in neither number.
   store.hold(DAEMON, { asset: id(1), hold: true, project: 'film' });
   assert.equal(footageHere(store, 'film').holds, 9);

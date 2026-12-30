@@ -41,10 +41,10 @@ test('new files in a folder are told, to the owner by number and to an agent wit
   put(path.join(folder, 'card 2'), clips(2));
   await countHere(store, 'film', { now: LATER() });
   assert.deepEqual([told().fresh, told().state], [2, 'done']);
-  assert.equal(footageHere(store, 'film').line, '2 new files lie in the folder of this film that cut0 has not read in. The person takes them in with one press in Settings, Folders, Read In; cut0 does not do it by itself.');
+  assert.equal(footageHere(store, 'film').line, '2 new files lie in the folder of this film that cut0 has not read in. The person takes them in with one press in Settings, Folders, Read In. cut0 does not do it by itself.');
   put(folder, clips(92, 'more'));
   await countHere(store, 'film', { now: LATER() });
-  assert.equal(footageHere(store, 'film').line, 'cut0 holds 3 of about 97 files of footage in its folder: 94 are new in the folder. The person takes them in with one press in Settings, Folders, Read In; cut0 does not do it by itself.'.replace('takes them in', 'takes the new ones in'));
+  assert.equal(footageHere(store, 'film').line, 'cut0 holds 3 of about 97 files of footage in its folder: 94 are new in the folder. The person takes them in with one press in Settings, Folders, Read In. cut0 does not do it by itself.'.replace('takes them in', 'takes the new ones in'));
   assert.equal(store.db.prepare("SELECT count(*) AS n FROM jobs WHERE kind = 'scan'").get().n, 1, 'nothing was started');
   store.close();
 });
