@@ -5,7 +5,8 @@
 //
 // Nothing is measured here, and nothing is on it that `cut0 kit footage` would not say: the clips come from there, told with
 // an agent's own rights (footage.mjs), what happens in them and their best seconds from what cut0://seconds is made of.
-import { ownNumber, sayNumber } from '../clip-numbers.mjs';
+import { sayNumber } from '../clip-numbers.mjs';
+import { ownNumber } from '../number-log.mjs';
 import path from 'node:path';
 import { NOT_MEASURED } from '../footage/doubt.mjs';
 import { spokenDay } from '../footage/sentence.mjs';
