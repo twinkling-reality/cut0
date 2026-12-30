@@ -48,8 +48,8 @@ test('one page says all that a first cut needs, and nothing the agent may not ha
   assert.match(page, /^partly #\d+ 6s \| HELD BACK 2-4: no shot may show it \| /m);
   assert.match(page, /^song 48s \| 96 bpm, a bar is 2\.5 s from 0 \| BIG 10-30 \| parts at 0 \(-28 dB\), 10 \(-14 dB\), 30 \(-20 dB\) \| stops 29-30 \| drops 10 \| lifts 20\? \| fades from 40, over at 44\.9$/m);
   // What the film is, is theirs to say: it is asked for in one line, and a song that nobody named is in no command.
-  assert.match(page, /^- "What is the film about, in a sentence\? Which parts, in which order\? Which song\?", unless they said it\. Put it on their Film page for their yes: cut0 call propose '\{"project":"harbour","story_plan":\{/m);
-  assert.match(page, /^cut0 knows of no song they want, so none is in it\. With one, the first line is: song <its name>, <how long the film is> s, big at <when in the film> s$/m);
+  assert.match(page, /^- "What is the film about, in a sentence\? Which parts, in which order\? Which song\?", unless they said it\. For their yes on the Film page: cut0 call propose '\{"project":"harbour","story_plan":\{/m);
+  assert.match(page, /^cut0 knows of no song they want, so none is in it\. With one, begin: song <its name>, <length> s, big at <when> s$/m);
   // The next command as it is typed, with this film's clips in it, and no clip that asks to stay out.
   const story = /run cut0 kit lay \. - --make --name cut-1 <<'STORY'\n([^]*?)\nSTORY$/m.exec(page)[1].split('\n');
   assert.deepEqual(story.slice(0, 3), ['film <how long it is> s', '# <the name of the first part>', 'jetty, 3-6 | <why it is here>']);
@@ -126,7 +126,7 @@ test('what they agreed to is on the page and in the command, and only the rest i
   assert.doesNotMatch((await told((store) => { said(store); plan(store, OWNER, whole); })).page, /What it is about/);
   // One they agreed to that is not in the folder is asked for by its name, and no other one stands in for it.
   const away = await told((store) => plan(store, OWNER, { ...whole, songs: [{ title: 'Low Tide' }] })); assert.equal(away.asks, null); assert.equal(away.story[0], 'film <how long it is> s');
-  assert.match(away.page, /^- "Where is the song Low Tide\?" They agreed to it, and it is not in this folder\.$/m); assert.match(away.page, /^Their song is not here yet, so none is in it\. With it, the first line is: song /m);
+  assert.match(away.page, /^- "Where is the song Low Tide\?" They agreed to it, and it is not in this folder\.$/m); assert.match(away.page, /^Their song is not here yet, so none is in it\. With it, begin: song /m);
   // What they keep to themselves is told to no agent, and the song it names is not named by the page.
   const own = await told((store) => store.addPrecedent(OWNER, P, { kind: 'note', scope: 'item', text: 'with the song song', class: 'P' })); assert.match(own.asks, /Which song\?$/); assert.equal(own.story[0], 'film <how long it is> s');
 });
