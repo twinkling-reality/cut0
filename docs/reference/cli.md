@@ -382,6 +382,9 @@ What an agent runs right after `cut0 use`: one command between the person's yes 
 the yes and for the folder to be gone through (`--wait`: as long as it takes), and ends within two minutes, as long as the
 shells of agents let a command run. Then it says on one page of less than 10 KB:
 
+- what the film is about, its parts in order and its song, in one question, without what is in its plan and without a song they
+  named: whether their message says the rest is for the agent to see. A plan that was proposed waits there for their yes, and a song
+  of their plan that is not in the folder is asked for by its name;
 - what only the person can allow, with the sentence to ask and the address where they turn it on, all at once;
 - what they asked for. `--asked` takes their message as they wrote it (`-` for what is typed in) and keeps each wish of it in
   their own words, as `relay` does: a point of a list with the line over it, a paragraph, a sentence or two of a long one.
@@ -392,7 +395,8 @@ shells of agents let a command run. Then it says on one page of less than 10 KB:
   `--day` gives the lines of one day, or from a time of that day on;
 - the songs, with their bars, their biggest place, stops and end;
 - what is still being read, and whether that is worth waiting for, by how much was finished in the last minutes;
-- the command that lays and makes the first cut, with a song and clips of this film in it.
+- the command that lays and makes the first cut, with clips of this film in it, the parts they agreed to, and the song they want: the
+  one they named last, or the one in the plan they agreed to. Where there is none, none is filled in.
 
 It makes up to four pages of stills in `<folder>/frames/` (`all-1.jpg`), 1948 by 1880 dots at most: all clips in the order
 they were filmed, each under its name and each still with its second. A page that stands is not made again. What the person

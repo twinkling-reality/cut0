@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launchChrome, CHROME } from './cdp.mjs';
-import { madeReview, madeMorning, serveReview, COUNTS, MORNING, PARTS, SHAPES, shapeOf, lengthOf, fileOf, labelOf, LONG_LABEL, FILM } from './review-made.mjs';
+import { madeReview, madeMorning, serveReview, COUNTS, MORNING, PARTS, SHAPES, shapeOf, lengthOf, fileOf, flagClip, labelOf, LONG_LABEL, FILM } from './review-made.mjs';
 import { madeLibrary, serveLibrary } from './library-made.mjs';
 import { tmpDir } from './helpers.mjs';
 
@@ -912,6 +912,31 @@ test('Review opens at the heading the Film page names, and what he presses while
     }
     const heads = holds.pop();
     assert.ok(holds.length > 2 && holds.every((k) => heads.includes(k)), `${holds} in ${heads}`);
+  } finally { await chrome.close(); await d.close(); }
+});
+
+// He said it of seconds of a clip, of no part and no time of the film: it says the clip and its seconds, as a
+// stretch of the footage does, and stands under no word of the whole film.
+test('Review: a note on seconds of a clip says the clip and its seconds, not the whole film', { skip, timeout: 240000 }, async () => {
+  const chrome = await launchChrome();
+  const m = madeReview();
+  const clip = flagClip(1);
+  m.notes.push({ ...m.notes[0], id: 't40', uri: 'cut0://precedent/t40', scene: null, scene_name: null, text: 'It waits, and that is the joke.', time_anchored: false, pin: { film_s: null, part: null, clip: { asset: clip, item: null, in_s: 2, out_s: 5 }, source_s: 2, song: null } },
+    { ...m.notes[0], id: 't41', uri: 'cut0://precedent/t41', scene: null, scene_name: null, text: 'It could be shorter.', time_anchored: false, pin: { film_s: null, part: null, clip: null, source_s: null, song: null } },
+    { ...m.notes[0], id: 't42', uri: 'cut0://precedent/t42', scene: null, scene_name: null, text: 'The bell is enough.', time_anchored: false, pin: { film_s: null, part: null, clip: { asset: flagClip(2), item: null, in_s: 1, out_s: 3 }, source_s: 1, song: null } });
+  const d = await serveReview({ ...m, morning: madeMorning() });
+  try {
+    const p = await open(chrome, `${d.url}review-test.html?at=notes`, { width: 1380, height: 800 });
+    const said = (words) => p.wait(`const l = [...document.querySelectorAll('.rv-line')].find((e) => e.textContent.includes(${JSON.stringify(words)})); if (!l) return false; if (!l.classList.contains('chosen')) { l.click(); return false; } return document.querySelector('.rv-sentence')?.textContent === ${JSON.stringify(words)};`);
+    await said('It waits, and that is the joke.');
+    await p.wait("return document.querySelector('.rv-rows [data-row=clip]')");
+    assert.deepEqual((await p.ev(chosenJs)).rows, { Clip: labelOf(clip), Stretch: '0:02 to 0:05', State: 'Open' });
+    const heads = await p.ev("return [...document.querySelectorAll('.rv-part')].map((e) => e.textContent);");
+    assert.deepEqual(heads.slice(-2), ['Whole film', 'Footage'], 'each once, the footage last');
+    await said('It could be shorter.');
+    assert.deepEqual((await p.ev(chosenJs)).rows, { Part: 'Whole film', State: 'Open' }, 'what he said of the whole film says so');
+    assert.deepEqual(p.errors, []);
+    await p.close();
   } finally { await chrome.close(); await d.close(); }
 });
 

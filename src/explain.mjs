@@ -36,6 +36,7 @@ import { heardKey } from './own-film.mjs';
 import { exportClass } from './private-source.mjs';
 import { repliesTo } from './notes.mjs';
 import { repliesByNote, sentMark } from './sent-films.mjs';
+import { plannedStory } from './story-plan.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
 const MAX_CACHE = 128;
@@ -310,16 +311,16 @@ function withMeasured(methods, found, lookupConcept, by) {
   ];
 }
 
-// What the film is about, as said on the film itself: by its owner or an agent, else as an agent claims it.
-export function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
+// What the film is about: as its owner said it last, in the story plan they agreed to or on the film itself, else as an agent
+// said it on the film, claims it or proposed it in the plan.
+export function resolveFilmPremise(store, project, { reader, sentence }) {
   const isOwner = !!reader.owner;
+  const plan = plannedStory(store, project, { reader });
+  const planned = () => sentence(plan?.premise, plan?.by, plan?.time, { actorType: plan?.by_type });
   const prem = store.getProjectPremise?.(project) ?? null;
-  if (prem && prem.text) {
-    if (isOwner || reader.seen(project, prem.class ?? 'D')) {
-      return sentence(prem.text, prem.by, prem.at, { actorType: prem.by_type });
-    }
-    return null;
-  }
+  const seen = !!prem?.text && (isOwner || reader.seen(project, prem.class ?? 'D'));
+  if (plan?.agreed && plan.premise && !(seen && prem.by_type === 'owner' && prem.event > plan.event)) return planned();
+  if (prem?.text) return seen ? sentence(prem.text, prem.by, prem.at, { actorType: prem.by_type }) : null;
   // Fallback: live non-rejected claim with predicate 'film.premise' on project subject.
   const rows = store.db.prepare(
     "SELECT * FROM claims WHERE project = ? AND subject = ? AND predicate = 'film.premise' AND superseded_by IS NULL AND status <> 'rejected' ORDER BY event DESC LIMIT 5",
@@ -334,7 +335,7 @@ export function resolveFilmPremise(store, project, { reader, byOf, sentence }) {
       return sentence(txt, ownerEdited ? OWNER.actor : c.author, c.time, { actorType: ownerEdited ? 'owner' : c.actor_type });
     }
   }
-  return null;
+  return plan?.premise ? planned() : null;
 }
 
 function reasonForBranch(b, { revealed, mine, sentence }) {
@@ -1411,7 +1412,7 @@ function* explainSteps(store, project, { version = null, compareTo = null, follo
     publicArc.push({ ...rest, methods: withMeasured(rest.methods, foundIn(rest.id, b), lookupConcept, b ? { by: byOf(b.author), at: b.time } : { by: null, at: null }) });
   }
   const totalDuration = round6(arc.reduce((acc, p) => acc + p.duration_s, 0));
-  const premise = resolveFilmPremise(store, project, { reader, byOf, sentence });
+  const premise = resolveFilmPremise(store, project, { reader, sentence });
 
   const base = {
     project: { id: proj.id, title: proj.title },

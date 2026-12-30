@@ -610,6 +610,8 @@ export function createAgentLoop({ store, graph, need, filmOf, origin = '', follo
     passedOn,
     // What they answered already to a question a chat puts to them now.
     saidBefore: (project, question) => stands.saidBefore(project, question),
+    // What comes next for the chat that passes on a no to a cut, where it is not the first in a row, or null.
+    afterNoes: (project) => aside(project, 'What comes after their noes', () => stands.noesSaid(project, graph.reader())),
     // Where a film stands, for a chat that asks: the page a chat starts with, or all of one kind of it (stands.mjs).
     soFar(project, topic, query, lane) {
       if (topic !== null || query.size) return stands.topic(project, topic, query);

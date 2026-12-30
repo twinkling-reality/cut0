@@ -33,6 +33,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
 - Read `cut0://story-plan/<project>` (and the top of `session_brief` / `cut0://story/<project>`).
 - Propose a draft plan via `propose` with `story_plan: { premise, parts: [{ name, role, feel }], songs: [{ asset, title, part }] }` (song maps come from cut0's local audio analysis: BPM, real starts, phrase ends, vocal entries; never put song lyrics in any field).
 - With more than a handful of clips the order comes before the parts. `cut0 kit stories <dir>` (`cut0://stories/<project>/how` without a shell) gives what they kept, turned down and ruled, what happened, and the questions that find an order of this film; `propose` `stories` puts two or three of them side by side on their Story page. What they change or choose there you hear by yourself, and `cut0 kit lay <dir> --story` lays the one they chose: the parts, their order and why each is there come from it.
+- What the film is about, its parts and its song are theirs to say: `cut0 kit begin` asks for what is missing, in one question, and fills in no song they did not name.
+- A song of your own choice is a guess until they say yes to it: name it when you show the cut, and pass on what they say with `relay`, with its name. Every cut with a song they never said yes to says so.
 - Only the owner confirms the Story and Songs Plan on their Film page. If you propose cuts before a plan is confirmed, cut0 returns a soft advisory rather than blocking unless the owner sets a standing rule.
 
 ## Start of a session
@@ -88,7 +90,8 @@ Before building cuts for a new film, agree with the owner on what the film is ab
   so long, each with why and with what only it has, and what happens in the clip when. Read it before you guess an in and an out, and look at each
   piece before you take one: the first is not known to be the best. Where somebody looked, what they saw happen stands there at its second.
 - **Check a version or a cut**: `cut0://problems/<project>/<version>` is everything wrong with it in one list, what
-  blocks first: a version of one part, such as `b12`, or a whole cut you sent, by its name, such as `cut-2`.
+  blocks first: a version of one part, such as `b12`, or a whole cut you sent, by its name, such as `cut-2`. Of a cut it also
+  says which song, parts or story in it they never agreed to (`agreed`), and which rules of theirs nothing measures.
 - **Hear the owner**: `board_inbox` for what they said since you last asked, `cut0://notes/<project>`
   for the notes on the film.
 
@@ -234,6 +237,12 @@ time, with the time as `t` (a stretch as they said it: `"0:20 to 0:27"`) and the
 "Keep this shot" is a yes: the shot stays, anywhere. "Don't touch it" is `verdict: "lock"`: the stretch stays whole, as it is
 there. A save that changes it is told to you with the rows to put back, and `cut0 kit send` stops until they are back or
 they let it go.
+After a no to two cuts in a row, send no third: show single moments (`show_footage`), for a yes or a no to each, and ask one question.
+Their answer to a clip you showed them, before any cut too, goes with `clip`, `in` and `out` in place of `t`, with the reason in their
+words, and one for each clip where they answer several at once. `yes` is kept for the film and may be trimmed, `no` is left out, and
+`unsure` is an answer too: ask again before a cut plays it. What they say of one beside that is a `note`. `cut0 kit send` names a no and
+an unsure one that you used, and a yes no cut has had.
+A no to one thing in a cut takes `t`, or `topics` or `part` where it has no time, so that it is not counted as one to the cut.
 `against` in the answer is for you alone: what they said before that a new note goes against, with what was done between.
 Go between the two, never back to what they turned down.
 Pass their words on as they said them, a file they name in them included. Where `at` has `or`, a cut falls in the second
@@ -396,7 +405,8 @@ three exports of a run refused for the owner's noes, the run ends and asks the o
 Call `show_footage` every time you would make a contact sheet, a grid of frames or a screenshot: give a few `clips`
 (`asset`, `in`, `out`, a short `name` and one line of `why`), a `version` or a `question`. The clips play in the chat with
 their sound, times and your reasons. Where the chat draws no views, the answer holds plain lines and one
-address: put them in your reply as they stand. Choose few, and say why each is there.
+address: put them in your reply as they stand. Choose few, and say why each is there. Pass on what they say to each with `relay`
+(`clip`, `in`, `out`); `they_said` in the answer is what they said to one before: do not ask that again.
 
 ## See frames yourself
 

@@ -429,3 +429,34 @@ test('the page the host reads asks for this cut0 and nothing else', async () => 
   await assert.rejects(seeing.read('ui://cut0/other'));
   assert.equal(board(d).host, `localhost:${d.port}`);
 });
+
+test('of each clip the page he answers on has what was seen in it, its day, where the film plays it, and what he said', async () => {
+  const cut = await tool(d, d.leadToken, 'propose', { project: PROJECT, branches: [{ scene: d.store.getBranch(b.second).scene, parent: b.second, label: 'Ferry twice', rationale: 'it comes back', ranges: [{ asset: ids.ferry, in: 5, out: 6 }, { asset: ids.door, in: 2, out: 5 }, { asset: ids.ferry, in: 6.5, out: 8 }] }] });
+  assert.equal(cut.status, 201, cut.text); const twice = d.store.listBranches({ project: PROJECT }).at(-1).id;
+  const pick = await ownerPost(d, 'precedent', { project: PROJECT, kind: 'pick', branches: [b.second, twice], pick: twice });
+  assert.equal(pick.status, 201, pick.text);
+  const see = (key, a, z, more = {}) => ({ ...clip(key, a, z, 'The best of them.'), ...more });
+  // Seen and reaction are the agent's to say or to leave out; what is no field, or no line, is named.
+  const strange = async (more) => (await plain.call('show_footage', { project: PROJECT, clips: [see('ferry', 1, 2, more)] })).structuredContent.problems[0];
+  assert.deepEqual(await strange({ mood: 'calm' }), { field: 'clips[0].mood', fix: 'one of clips has asset, in, out, name, why, seen and reaction.' });
+  assert.equal((await strange({ seen: 'x'.repeat(201) })).field, 'clips[0].seen');
+  assert.equal((await strange({ reaction: 'see /Volumes/card/film.mov' })).field, 'clips[0].reaction');
+  const { shown } = (await plain.call('show_footage', { project: PROJECT, clips: [see('ferry', 5, 8, { seen: 'The ferry slides off the pier.', reaction: 'Somebody waves.' }), see('ferry', 0, 3), see('kite', 1, 4)] })).structuredContent;
+  const read = async () => (await boardGet(d, `/api/board/shown?shown=${shown}`)).json.items;
+  const [first, , kite] = await read();
+  assert.deepEqual((await read()).map((x) => [x.seen, x.reaction, x.in_film, x.clip_s]), [['The ferry slides off the pier.', 'Somebody waves.', 'Opening \u00b7 0:00 \u00b7 1 More Place', 9], [null, null, 'Other Seconds Only', 9], [null, null, 'No', 8]]);
+  assert.equal(first.day, null, 'neither the camera nor the file says it');
+  // A camera that writes its time in UTC is told where the clips around it were filmed.
+  const run = d.store.startRun({ actor: 'cut0.meta', type: 'extractor', tool: 'exiftool', version: 'test' }, PROJECT, { params: {} });
+  d.store.observe(run, [['ferry', '2026-07-03T22:30:00Z'], ['kite', '2026-07-04T11:00:00+12:00']].map(([k, time]) => ({ name: 'meta.taken', about: { asset: ids[k] }, class: 'D', value: { time } })));
+  assert.deepEqual((await read()).map((x) => x.day), ['2026-07-04', '2026-07-04', '2026-07-04']);
+  // What he said of one, in his own words, and what else he wrote of it.
+  const said = async (e) => { const r = await ownerPost(d, 'precedent', { project: PROJECT, scope: 'item', ...e }); assert.equal(r.status, 201, r.text); return r.json.ref; };
+  await said({ kind: 'note', origin: kite.moment.unsure, text: 'Maybe, if it is short' });
+  const note = await said({ kind: 'note', origin: kite.moment.origin, text: 'The string is in the way' });
+  const [, , then] = await read();
+  assert.deepEqual([then.answer.says, then.answer.text, then.notes.map((x) => [x.id, x.text])], ['unsure', 'Maybe, if it is short', [[note, 'The string is in the way']]]);
+  const again = await plain.call('show_footage', { project: PROJECT, clips: [see('kite', 1, 4)] });
+  assert.equal(again.structuredContent.items[0].they_said, 'unsure');
+  assert.match(again.content[0].text, /They were not sure about 1: ask about that again\./); assert.doesNotMatch(again.content[0].text, /do not ask again/);
+});

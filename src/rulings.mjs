@@ -119,13 +119,15 @@ function effectiveRun(ranges, heldOf) {
 }
 
 // The subject of a no, to know a no given again: the same decision or versions turning down the same
-// options, the same kind of item, or the same words on the same scene or thread.
+// options, the same kind of item, the same clip or moment of one, or the same words on the same scene or thread.
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function subjectOf(d) {
   const rejected = (d.rejected ?? []).map((r) => r.option).sort().join(',');
   if (d.decision) return `d|${d.decision}|${rejected}`;
   if (Array.isArray(d.branches)) return `b|${[...d.branches].sort().join(',')}|${rejected}`;
   if (d.kind_of) return `k|${norm(d.kind_of)}`;
+  // A no to one clip or to a moment is most often that word alone, and says nothing of another.
+  if (/^(?:keep|clip):/.test(d.origin ?? '')) return `o|${d.origin}`;
   if (d.text) return `w|${d.thread ?? d.scene ?? ''}|${norm(d.text)}`;
   return null;
 }

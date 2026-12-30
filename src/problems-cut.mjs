@@ -1,15 +1,20 @@
 // What is wrong with a cut the person was sent, in one list, at the same address as that of a version of one part
 // (problems.mjs): what its parts' versions are found to have, at the time it has in the film; what only the whole cut shows
 // (footage that is seen again in another part, a shot they keep or a stretch they said not to touch that is not in it as it
-// was, something they asked for that the cut before had and this one has not); and what they said of the film and nobody answered. Beside it stands what was measured and is no fault.
+// was, a moment they said no to that it plays or one they said yes to that no cut had, something they asked for that the cut
+// before had and this one has not, a song, parts or a story other than they agreed to); and what they said of the film and
+// nobody answered. Beside it stands what was measured and is no fault.
 // checked says of each source whether it ran, and in which part it did not.
 import { Refusal } from './refusal.mjs';
 import { formatClock } from './clock.mjs';
 import { round6 } from './records.mjs';
 import { copyIndexOf } from './copies.mjs';
 import { keptInFilm } from './kept-in-film.mjs';
+import { momentsIn } from './moments-said.mjs';
+import { momentWords } from './note-origin.mjs';
 import { notesOfProject } from './notes.mjs';
-import { problemsAt, problemsOf } from './problems.mjs';
+import { asAgreed, unmeasured } from './as-agreed.mjs';
+import { inPart, problemsAt, problemsOf } from './problems.mjs';
 import { findRepeats } from './repeat-finder.mjs';
 import { readSentFilmTimeline, repliesByNote } from './sent-films.mjs';
 import { shotEndsInFilm } from './continuity/shot-ends.mjs';
@@ -57,7 +62,7 @@ function checkedIn(parts) {
 export async function problemsOfCut(store, project, cut, { reader, limit = null, shape = null } = {}) {
   const { name, root } = cut;
   const seen = (cls) => reader.seen(project, cls ?? 'D');
-  const tl = readSentFilmTimeline(store, project, { name, root });
+  const tl = readSentFilmTimeline(store, project, { name, root, lists: true });
   const found = [];
   const add = ({ at_s = null, part = null, clips = [], id, ...p }) => found.push({
     blocking: !!p.blocking, source: p.source, check: p.check, ...(at_s === null ? {} : { at_s: Math.round(at_s * 100) / 100 }), ...(part ? { part } : {}), says: p.says, ...(clips.length ? { clips } : {}), ...(id ? { id } : {}),
@@ -67,7 +72,7 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   const parts = cut.parts.map((p) => {
     const version = p.made.find((id) => seen(store.getBranch(id)?.class)) ?? null;
     if (!version) return { ...p, version, checked: { cut: 'cut0 has not read its list as a version yet: only where its shots end was looked at' } };
-    const own = problemsOf(store, project, version, { reader });
+    const own = problemsOf(store, project, version, { reader, inWords: false });
     // Those of the film are told once, for the whole of it: a version is held against the parts the film has now, and
     // what plays twice in a cut is what its own parts play.
     for (const x of own.problems.filter((y) => !OF_FILM.has(y.source) && y.check !== 'duplicate_footage')) add({ ...x, part: p.name, at_s: x.at_s === undefined ? null : x.at_s + p.from_s });
@@ -76,6 +81,9 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
   const unknown = new Set(parts.filter((p) => !p.version).map((p) => p.name));
   if (unknown.size) for (const x of shotEndsInFilm(store, project, tl).found.filter((y) => unknown.has(y.part))) add({ source: 'cut', check: 'shot_ends', at_s: x.film_at_s, part: x.part, says: `${x.line[0].toUpperCase()}${x.line.slice(1)}.` });
   const checked = checkedIn(parts);
+  // Their rules that nothing measures are said of the cut, and not of each of its parts.
+  const words = unmeasured(store, project, reader); const ruled = checked['owner rules'];
+  if (words) checked['owner rules'] = !ruled || ruled === 'checked' ? `in part: ${words}` : `${ruled}; ${words}`;
 
   // The same moment twice, in one part or in two.
   const { canonicalOf } = copyIndexOf(store, project);
@@ -86,11 +94,23 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     add({ blocking: again.findings.some((f) => f.key === x.key && f.blocking), source: 'cut', check: 'duplicate_footage', at_s: x.at[1].film_in_s, part: x.at[1].part, says: twiceSaid(x), clips: [x.at[0].asset] });
   }
 
-  for (const x of keptInFilm(store, project, tl, { agent: true, root }).lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });
+  const keeps = keptInFilm(store, project, tl, { agent: true, root });
+  for (const x of keeps.lost) add({ blocking: true, source: 'kept shot', check: x.state === 'gone' ? 'kept_shot_gone' : 'kept_shot_shorter', part: null, says: `${x.line}${x.text ? ` The owner said: "${x.text}"` : ''}`, id: x.id });
   for (const x of stretchesOf(store).inFilm(project, { root, name })) {
     if (x.state === 'whole' || !seen(x.private ? 'P' : 'D')) continue;
     add({ blocking: true, source: 'not to touch', check: 'stretch_changed', says: stretchLine(x, { shown: (r) => reader.shown(r) }), id: x.id });
   }
+
+  // What they said of single moments before there was a cut: a no that it plays, or what they are not sure about, and a yes that no cut had.
+  const { used, unsure, missed } = momentsIn(store, project, tl, { kept: keeps });
+  const moment = (x, more) => { if (reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })) add({ source: 'moment', clips: [x.clip], id: x.id, ...more, says: `${more.says}${x.text ? `: "${x.text}"` : '.'}` }); };
+  for (const x of used) moment(x, { check: 'no_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they said no to that moment` });
+  for (const x of unsure) moment(x, { check: 'unsure_used', at_s: x.at_s, part: x.part, says: `It uses ${momentWords(x)}, and they were not sure about that moment` });
+  for (const x of missed) moment(x, { check: 'yes_left_out', says: `They said yes to ${momentWords(x)}, and no cut has had it` });
+
+  // Its song, its parts and its story, where they are others than they agreed to: said, and for them to decide.
+  for (const x of asAgreed(store, project, tl, { reader, root })) add({ source: 'agreed', part: x.at_s === undefined ? null : partAt(parts, x.at_s)?.name ?? null, ...x });
+  checked.agreed = 'checked';
 
   // Taken back with a word to them of why is no fault: they have read it under their own words.
   const replies = repliesByNote(store, project);
@@ -138,6 +158,6 @@ export async function problemsOfCut(store, project, cut, { reader, limit = null,
     uri: problemsAt(project, name), project, version: name, parts: parts.map(({ name: n, from_s, to_s, version }) => ({ name: n, from_s, to_s, version })), blocking, advisory: found.length - blocking, by_check, checked, measured,
     ...(cut.parent ? { changed: `cut0://sent-compare/${project}/${cut.parent}/${name}` } : {}), ...(was ? { as_before: was.told } : {}),
     problems: limit ? found.slice(0, limit) : found,
-    line: `${name}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at${was && found.some((f) => f.new) ? `, ${found.filter((f) => f.new).length} of them in what is new since ${was.against}` : ''}` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}. Nothing here stops you: the owner decides.`,
+    line: `${name}: ${found.length ? `${plural(blocking, 'problem')} to put right first, ${found.length - blocking} more to look at${was && found.some((f) => f.new) ? `, ${found.filter((f) => f.new).length} of them in what is new since ${was.against}` : ''}` : 'no problem found'}${missing.length ? `. Not checked: ${missing.join(', ')}` : ''}${words ? inPart(checked, ['owner rules']) : ''}. Nothing here stops you: the owner decides.`,
   };
 }

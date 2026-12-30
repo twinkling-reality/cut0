@@ -245,7 +245,7 @@ export function createPrecedentStore(ctx, h) {
     // A no the owner lifted for good is given again by the owner alone: a relay of the same no (the
     // same decision or versions and options, kind of item, or words on the scene or thread) is refused.
     if (env.actor !== 'owner' && kind === 'rejection') {
-      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, scene: scene.scene ?? scene.scene_name, thread: thread ?? undefined });
+      const key = subjectOf({ decision: d?.id, branches: asked && !d ? ids : undefined, rejected, kind_of: kindOf, text, origin, scene: scene.scene ?? scene.scene_name, thread: thread ?? undefined });
       const lifted = key ? all(`SELECT p.data, p.scene FROM precedents p JOIN precedents r ON r.id = p.superseded_by
         WHERE p.project = ? AND p.kind = 'rejection' AND p.status = 'reversed' AND r.author = 'owner'`, project).some((x) => subjectOf({ ...JSON.parse(x.data), scene: x.scene ?? undefined }) === key) : false;
       if (lifted) c.fail('text', 'the owner lifted this for good; only the owner can give it again. Post a decision asking the owner.');

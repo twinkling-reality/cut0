@@ -20,6 +20,7 @@ import { forgettable } from './newest.mjs';
 import { saidWhen, sinceFor, sinceSaid, versionShotsOf } from './version-shots.mjs';
 import { heardKey } from './own-film.mjs';
 import { placeOfNote } from './film-notes.mjs';
+import { parseMoment } from './note-origin.mjs';
 import { readSentFilmTimeline, repliesByNote, sentMark } from './sent-films.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, speechSeen: () => true, shown: () => true });
@@ -134,11 +135,15 @@ function buildProjectNotes(store, project, reader) {
     let d;
     try { d = JSON.parse(r.data); } catch { continue; }
     const res = d.resolution ?? null;
-    // Written on a cut that was sent, or on a version an agent made: the time there, and the shot.
+    // Written on a cut that was sent, or on a version an agent made: the time there, and the shot. Or on a single moment of a clip,
+    // where "not sure" is an answer (moments-said.mjs) and waits for none.
+    const moment = parseMoment(d.origin);
+    if (moment?.unsure) continue;
     const on = placeOfNote(store, project, d.origin, { read: readCut, ...(isOwner ? {} : { shown: reader.shown ?? (() => false) }) });
-    const pinnedAsset = res?.asset ?? on?.clip?.asset ?? null;
-    const pinnedIn = typeof res?.source_in_s === 'number' ? res.source_in_s : on?.clip?.in_s ?? null;
-    const pinnedOut = typeof res?.source_out_s === 'number' ? res.source_out_s : on?.clip?.out_s ?? null;
+    const clip = on?.clip ?? (moment && { asset: moment.clip, in_s: moment.in_s, out_s: moment.out_s });
+    const pinnedAsset = res?.asset ?? clip?.asset ?? null;
+    const pinnedIn = typeof res?.source_in_s === 'number' ? res.source_in_s : clip?.in_s ?? null;
+    const pinnedOut = typeof res?.source_out_s === 'number' ? res.source_out_s : clip?.out_s ?? null;
     if (!isOwner && pinnedAsset) {
       const hold = store.heldOf(pinnedAsset);
       if (hold === true) continue;
@@ -199,7 +204,7 @@ function buildProjectNotes(store, project, reader) {
       t: localT,
       // A note he wrote on a version, which plays something else since.
       ...changedSince(d.sequence, saidWhen(r.event, r.author === 'relayed' ? d.said_at : null), r.author),
-      time_anchored: d.sequence !== undefined || localT !== null || res !== null || on !== null,
+      time_anchored: d.sequence !== undefined || localT !== null || res !== null || on !== null || moment !== null,
       ...(on ? { written_on: on } : {}),
       pin,
       answered_by: [],

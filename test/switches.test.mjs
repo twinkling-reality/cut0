@@ -354,7 +354,7 @@ test('UI: Shown view unsearched speech bar and agent Spoken Words permission car
       if (await tab.evaluate("!!document.querySelector('[data-speech-switch=\"shown\"]')")) break;
       await pause(100);
     }
-    const barText = await tab.evaluate("document.querySelector('.sv-unsearched')?.textContent ?? ''");
+    const barText = await tab.evaluate("document.querySelector('.shown-speech')?.textContent ?? ''");
     assert.match(barText, /Spoken Words/);
     assert.match(barText, /The words leave this Mac\./);
     await tab.evaluate("document.querySelector('[data-speech-switch=\"shown\"]').click()");

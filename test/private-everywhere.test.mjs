@@ -73,7 +73,7 @@ const NO_WORDS = new Set([
   'options[].song.at', 'held_options[].song.at', 'propose_many.items[].topics[]', 'propose.guides[].made.clips[]', 'propose.claims[].predicate', 'propose_many.items[].predicate', 'propose.threads[].kind', 'propose.facts[].platform', 'range_fact.source',
   ...['kind', 'scope', 'words_kind', 'feeling', 'level', 'lock', 'options', 'from', 'topics'].map((k) => `relay.precedent.${k}`),
   ...['scope', 'words_kind', 'topics', 't', 'lets_go'].map((k) => `relay.verdicts[].${k}`),
-  'keep',
+  'keep', 'keep.moment',
 ]);
 // The name of a file somebody worked in says what it is.
 const FILE_NAMED = 'propose.guides[].made.file';
@@ -225,6 +225,7 @@ const NOT_READ = [
   [/verdict\.note$/, 'another name for the text of the same verdict'],
   [/^act (lift|scene_answer) /, 'stands in the log alone'],
   [/^act ask_agent : shot_back\.why$/, 'goes to the lane that made the version'],
+  [/^act project_premise : premise$/, 'the plan they agree to after it says anew what the film is about, and their newest word is told'],
   [/^a role: team$|^a run: /, 'the person reads it: of a team, of a run and of its plan'],
 ];
 

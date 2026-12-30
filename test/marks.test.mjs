@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readMoments, wayOf } from '../src/work-folders/moment-lists.mjs';
 import { whenOf } from '../src/work-folders/said-when.mjs';
-import { alongTheLine, enoughOf, inOrder, lineAt, lineOver, standsIn } from '../src/marks.mjs';
-import { holdingOf } from '../src/keeps.mjs';
+import { alongTheLine, inOrder, lineAt, lineOver, standsIn } from '../src/marks.mjs';
+import { enoughOf, holdingOf } from '../src/keeps.mjs';
 
 const LIST = 'media\tin\tout\tsaid\nsea.mp4\t8.2\t9.6\tthe light, keep that\nboat.mov\t4.5\t6\t\n';
 const tell = (r) => r && r.rows.map((x) => [x.way, x.media, x.in, x.out, x.words]);

@@ -22,6 +22,30 @@ of these stands in the top line, and in the version's one line on the film. When
 half of a version's shots, the pictures show only their times, and "Kept: 30 of 34 shots" stands on the
 right. On the film the corner names its part after anything an agent asks: `J` goes to the version,
 where `1` asks the shot back and `2` stops keeping it, or locks this version instead and unlocks the part.
+
+## A clip, before there is a cut
+
+An agent shows you clips in the chat, and its answer has an address that opens them in cut0. There the clip in hand stands large,
+with its name, its seconds and its day beside it, what is known of it under those, and your answer at the foot:
+
+| Key | What it does |
+| --- | --- |
+| `Y` | Yes: those seconds are kept for the film. |
+| `N` | No: they are left out of it. The small picture is paler. |
+| `U` | Not Sure: nothing is settled, and the agent asks you again before a cut plays them. |
+| `/` | A note. Words that stand there as you answer are your reason and go with the answer. `Return` sends them by themselves, and changes no answer. |
+| `S` | Several at once: `Return` takes the one in hand in or out, `⌘A` takes all or none. One answer, with its words, then goes to each. |
+
+What you answered is saved as you press it, and stands under the small picture. The same key takes it back, and another answer takes
+its place. What you told the agent in the chat about one of them stands there too.
+
+`Space` plays the chosen seconds alone. `W` plays the whole clip, and the line beside it has the chosen seconds marked: press anywhere
+on it to play from there. A clip whose movie cannot be played says why, and its chosen seconds play still.
+
+A cut that uses what you said no to or are not sure about, or leaves out what you said yes to, says so to the agent that sends it. A
+clip you say yes to this way may be trimmed: half of it, or half a second, is enough. Shots of a version are kept on the version's
+page instead.
+
 The rest of this page is the same acts as an app or a script sends them.
 
 ## Keep a shot
@@ -36,7 +60,13 @@ It may then stand anywhere in the film. Add `"scene"` to keep it in one part. Yo
 optional; add `"class": "P"` to keep them from agents.
 
 What is kept is the range of the clip. A later shot may start earlier or end later; it may not lose
-any of the range. To let a shot change again, let it go:
+any of the range. A clip no version has yet is kept by its seconds, and with `moment` some of them are enough:
+
+```json
+{"op": "keep", "project": "harbour", "asset": "a0123456789abcdef", "in": 3, "out": 9, "moment": true}
+```
+
+To let a shot change again, let it go:
 
 ```json
 {"op": "keep", "project": "harbour", "let_go": "q12"}

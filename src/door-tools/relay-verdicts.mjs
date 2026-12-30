@@ -8,6 +8,7 @@ import { pullsOf } from '../pulls.mjs';
 import { readSentLedger } from '../sent-films.mjs';
 import { stretchesOf } from '../stretches.mjs';
 import { answerOf } from '../asks-out.mjs';
+import { answerTo } from '../moments-said.mjs';
 import { askLine, outgrown, plainYes, suggestionsIn, takenBySaying } from '../learned.mjs';
 import { OWNER_READER } from '../continuity/context.mjs';
 import { clipsOfFilm, theirWords } from '../their-words.mjs';
@@ -23,6 +24,7 @@ const KIND_MAP = Object.freeze({
   correction: 'correction',
   reversal: 'reversal',
   note: 'note',
+  unsure: 'note', // of a single moment (moments-said.mjs)
 });
 
 // "Don't touch it": the stretch stays as it is, whole (stretches.mjs). "Keep it": its shots, anywhere (kept-in-film.mjs).
@@ -66,18 +68,28 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   // What they said is taken as they said it; the rest is the agent's, who names no file.
   verdicts = verdicts.map((v, i) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: theirWords(v.text, `verdicts[${i}].text`, clipsOfFilm(store, project)) } : v));
   checkShape(verdicts.map((v) => (v && typeof v === 'object' && isStr(v.text) ? { ...v, text: undefined } : v)), 'verdicts');
+  // What they say of a moment of a clip, by its seconds (moments-said.mjs), or of a clip in which somebody asks that it stays out of
+  // the video (asks-out.mjs).
+  const clips = verdicts.map((v, i) => {
+    if (!v || typeof v !== 'object') return null;
+    const given = (k) => v[k] !== undefined && v[k] !== null;
+    const moment = ['in', 'out'].find(given);
+    const unsure = String(v.verdict ?? '').toLowerCase() === 'unsure';
+    if (v.clip === undefined) {
+      if (moment) throw new Refusal({ field: `verdicts[${i}].${moment}`, fix: 'in and out go with clip, the clip they are seconds of. A time in a cut they were sent is t.' });
+      if (unsure) throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'unsure is what they say of a single moment you showed them: give its clip, in and out. Of anything else, pass their words on as a note.' });
+      return null;
+    }
+    const also = ['t', 'origin'].find(given);
+    if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out where clip is given: the answer is of ${moment ? 'those seconds of the clip' : 'the whole clip'}.` });
+    const kind = KIND_MAP[String(v.verdict ?? '').toLowerCase()];
+    const x = moment || unsure ? answerTo(store, project, v, kind) : answerOf(store, project, v.clip, kind, hears.reader ?? OWNER_READER);
+    if (x.fix) throw new Refusal({ field: `verdicts[${i}].${x.field ?? 'clip'}`, fix: x.fix });
+    return x;
+  });
   // Every time is placed before anything is written: one that points past the end refuses them all.
   const places = verdicts.map((v, i) => (v && typeof v === 'object' && v.t !== undefined && v.t !== null
     ? placeNote(store, project, { film: v.version ?? defaultVersion ?? null, t: v.t, field: `verdicts[${i}].t` }) : null));
-  // What they say of a clip in which somebody asks that it stays out of the video (asks-out.mjs).
-  const clips = verdicts.map((v, i) => {
-    if (!v || typeof v !== 'object' || v.clip === undefined) return null;
-    const also = ['t', 'origin'].find((k) => v[k] !== undefined && v[k] !== null);
-    if (also) throw new Refusal({ field: `verdicts[${i}].${also}`, fix: `leave ${also} out where clip is given: the answer is of the whole clip.` });
-    const x = answerOf(store, project, v.clip, KIND_MAP[String(v.verdict ?? '').toLowerCase()], hears.reader ?? OWNER_READER);
-    if (x.fix) throw new Refusal({ field: `verdicts[${i}].clip`, fix: x.fix });
-    return x;
-  });
   // The kept shots a note is about. Letting go takes back what was said in the chat, never what they pressed.
   const all = places.some((at) => at?.range || at?.shots) ? keptShots(store, project) : [];
   const held = places.map((at) => [...new Set((at?.shots ?? [at]).flatMap((x) => (x?.range ? keptOver(store, project, x.range, { all }) : [])))]);
@@ -129,16 +141,16 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   for (let i = 0; i < verdicts.length; i++) {
     const v = verdicts[i];
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
-      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
+      throw new Refusal({ field: `verdicts[${i}]`, fix: 'each verdict is {"text", "verdict": "yes" | "lock" | "no" | "unsure" | "note" | "rule" | "correction" | "reversal", "t"?, "clip"?, "in"?, "out"?, "version"?, "scope"?, "part"?, "scene"?, "kind_of"?, "topics"?}.' });
     }
     const vBad = unknownFields(v, [
       'text', 'verdict', 'version', 'scene', 'part', 'scope', 'kind_of', 'topics',
-      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'lets_go', 'suggestion',
+      'context', 'said_at', 'chat_time', 'words_kind', 'class', 'supersedes', 'origin', 'source', 't', 'clip', 'in', 'out', 'lets_go', 'suggestion',
     ], { prefix: `verdicts[${i}]`, what: 'verdict' });
     if (vBad.length) throw new Refusal(vBad);
     const kind = sounds[i] ? 'note' : KIND_MAP[String(v.verdict || 'note').toLowerCase()];
     if (!kind) {
-      throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'verdict is one of yes, lock, no, note, rule, correction, reversal.' });
+      throw new Refusal({ field: `verdicts[${i}].verdict`, fix: 'verdict is one of yes, lock, no, unsure, note, rule, correction, reversal.' });
     }
     // Their yes or no to what cut0 suggested as a rule (learned.mjs).
     // A bare "yes" says nothing by itself: as a rule it would be told to every agent, and the question asked again.
@@ -172,7 +184,8 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
       }
     }
     const again = of && isStr(v.text) && kind !== 'reversal' ? said.get(project, kind, of.origin, v.text, 0) : null;
-    if (again) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
+    // Said again after they had changed their mind, it is a new word.
+    if (again && (!of.holds || of.holds.includes(again.id))) { duplicates++; items.push({ id: again.id, kind: again.kind, scope: 'item', class: v.class ?? 'D', duplicate: true, clip: of.clip, said_back: of.said_back }); continue; }
     // Said of a cut as a whole, it is about what they say, and not a choice of that cut.
     const what = thing || (sent.has(ver) && isStr(v.text) ? v.text : ver);
     const scene = v.scene ?? v.part ?? (v.scope === 'work' ? 'film' : undefined);
@@ -218,6 +231,8 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
   const ask = mine.size ? learnt('What they ask for again and again', () => suggestionsIn(store, project, hears.reader ?? OWNER_READER, { ...how, newly: mine }))[0] : null;
   for (const x of mine.size ? learnt('What they did against a rule since', () => outgrown(store, project, hears.reader ?? OWNER_READER, { ...how, who: 'they' })) : []) if (x.on.some((o) => mine.has(o.id))) pulls.push(`Their rule ${x.rule}, ${(how.quoted ?? ((s) => `"${s}"`))(x.text)}. ${x.line} Ask them whether it still holds.`);
   const back = items.filter((x) => x.said_back);
+  // A no to a cut, and not the first in a row: the chat hears now what comes next, as it makes the next one before a new chat would read it.
+  const noes = items.some((x) => x.kind === 'rejection' && !x.duplicate && !x.at && !x.clip && !x.suggestion) ? hears.afterNoes?.(project) ?? null : null;
   // Where a cut falls in the second they named, another shot may be the one they mean.
   const either = items.find((x, i) => x.said_back && x.at?.or && x.at.film === newest && !locks[i]);
   return {
@@ -228,6 +243,6 @@ function relayAll({ store, voice, project, verdicts: given, defaultVersion = nul
     ...(back.length ? { say_back: back.map((x) => x.said_back) } : {}),
     ...(pulls.length ? { against: pulls } : {}),
     ...(ask ? { ask: askLine(ask, how) } : {}),
-    line: `${items.filter((x) => x.suggestion).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}`,
+    line: `${items.filter((x) => x.suggestion).map((x) => `${x.line} `).join('')}Relayed ${recorded} owner verdict${recorded === 1 ? '' : 's'}${duplicates ? ` (${duplicates} already recorded)` : ''} for ${project}.${back.some((x) => x.at) ? ' Tell the person now what is kept and what is noted, by the time and by what is seen there: say_back is for you, and a shot\'s number says nothing to them.' : ''}${either ? ` A cut falls in the second of ${either.at.clock}. If they mean the other shot, send the same words again with a time in that one and "supersedes": ["${either.id}"].` : ''}${sounds.some((x, i) => x && !verdicts[i].lets_go) ? ' Their words are of the sound alone, so the pictures they said not to touch still stay. Where they let go of all of it, send it again with "lets_go": "all".' : ''}${pulls.length ? ' Some of it goes against what they said before: against has both, for you.' : ''}${noes ? ` ${noes[0].toUpperCase()}${noes.slice(1)}` : ''}`,
   };
 }

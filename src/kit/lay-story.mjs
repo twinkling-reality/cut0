@@ -79,9 +79,10 @@ function namesFor(moments, titleOf) {
   });
 }
 
-// { story, name, text, places: [{ part, happening, asset, in_s, out_s }], without: [what has no seconds that can be played] }.
+// { story, name, chosen, text, places: [{ part, happening, asset, in_s, out_s }], without: [what has no seconds that can be played] }.
+// chosen: whether it is the one they chose.
 export function linesOfStory(store, project, dir, { story = null, reader }) {
-  const rows = storyRows(store, project, reader); const id = story ?? chosenOf(store, project, reader, rows)?.story ?? null;
+  const rows = storyRows(store, project, reader); const theirs = chosenOf(store, project, reader, rows)?.story ?? null; const id = story ?? theirs;
   if (!id) throw new Said(rows.length ? `They have chosen none of the ${rows.length} stories yet. Ask which is theirs, or name one: cut0 kit lay . --story ${rows[0].id}. Nothing was laid.` : 'No story was offered yet. cut0 kit stories . says how one is found. Nothing was laid.');
   const row = rows.find((r) => r.id === id); if (!row) throw new Said(`${id} is no story of this film. There ${rows.length === 1 ? 'is' : 'are'} ${rows.map((r) => r.id).join(', ') || 'none'}. Nothing was laid.`);
   const now = whoIn(store, project, reader)(standsAs(row)); const known = new Map(happenings(store, project, reader).filter((h) => h.held !== 'held').map((h) => [h.id, h]));
@@ -98,5 +99,5 @@ export function linesOfStory(store, project, dir, { story = null, reader }) {
     out.push('', `# ${names[i]}`, `// story ${id} ${h.id}${pairOf(m)} | ${plain(m.job)} | ${m.feel ?? ''} | ${why}`, `${name}, ${r1(take.in_s)}-${r1(take.out_s)}${why ? ` | ${why}` : ''}`);
   });
   if (!places.length) throw new Said(`Nothing of ${id} can be laid: ${without.join('; ')}. Nothing was laid.`);
-  return { story: id, name: now.name, text: `${out.join('\n')}\n`, places, without };
+  return { story: id, name: now.name, chosen: id === theirs, text: `${out.join('\n')}\n`, places, without };
 }

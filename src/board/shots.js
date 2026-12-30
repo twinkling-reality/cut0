@@ -342,8 +342,8 @@ export function closeShots() {
   was.closed(was.changed);
 }
 
-// The view's own sheet, and the strong weight, once, before it first draws (shown.js draws with it too).
-export function styled() {
+// The view's own sheet, and the strong weight, once, before it first draws.
+function styled() {
   const face = getComputedStyle(document.documentElement).getPropertyValue('--face').trim();
   const font = face ? document.fonts.load(`600 13px ${face}`).catch(() => {}) : Promise.resolve();
   return Promise.all([sheet('shots'), font]);
@@ -1045,7 +1045,7 @@ function drawGroups(lay) {
 // before it is then wholly out of view (its line ends GAP above the next row) and the row's
 // pictures start clear of the fade there (shots.css, 8 px).
 const HEAD = 4;
-export const markEl = () => h('div', { class: 'sv-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
+const markEl = () => h('div', { class: 'sv-mark' }, ...['tl', 'tr', 'bl', 'br'].map((k) => h('i', { class: k })));
 function drawTiles(lay) {
   const box = R.parts_.list;
   const space = box.firstChild;

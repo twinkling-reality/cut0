@@ -9,3 +9,13 @@ export function parseNoteOrigin(origin) {
 }
 // The same for what was said of a cut as a whole.
 export const ofCut = (name) => `cut:${name}`;
+// And for a moment of a clip, whether a cut has it or not: a yes, a no or a note to those seconds, or, as an answer of its own, that
+// they are not sure about it (a note too, with words or without). { clip, in_s, out_s, unsure? }, or null.
+export const ofMoment = (clip, in_s, out_s) => `keep:${clip}:${in_s}-${out_s}`;
+export const ofUnsure = (clip, in_s, out_s) => `unsure:${clip}:${in_s}-${out_s}`;
+export function parseMoment(origin) {
+  const m = typeof origin === 'string' ? /^(keep|unsure):([^:]+):(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(origin) : null;
+  return m ? { clip: m[2], in_s: Number(m[3]), out_s: Number(m[4]), ...(m[1] === 'unsure' ? { unsure: true } : {}) } : null;
+}
+const cent = (s) => Math.round(s * 100) / 100;
+export const momentWords = ({ clip, in_s, out_s }) => `${cent(in_s)} to ${cent(out_s)} s of ${clip}`;

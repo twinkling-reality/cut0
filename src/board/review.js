@@ -371,16 +371,15 @@ function flagsOf(f) {
   const set = setOf(FLAGS, [], f?.counts && typeof f.counts === 'object' ? f.counts : {});
   return set && { ...set, pages: new Map(), grid: new Set(set.found) };
 }
-// A proposed stretch of a clip: from when to when inside it, and whether it is held already. It is
-// of the footage, so it has no place or part in the film.
-function flagOf(x) {
+// A stretch of a clip: from when to when inside it. It is of the footage, so it has no place or part
+// in the film.
+function stretchOf(x) {
   const a = num(x.in_s) ?? 0;
   const b = Math.max(a, num(x.out_s) ?? a);
-  return {
-    set: 'flags', kind: x.kind, footage: true, film_s: null, part: null, clip: { asset: x.asset, at: a, end: b > a ? b : null },
-    range: time(b) === time(a) ? time(a) : `${time(a)} to ${time(b)}`, rows: x.held ? [['Hold', 'Already held']] : [], raw: x,
-  };
+  return { footage: true, film_s: null, part: null, clip: { asset: x.asset, at: a, end: b > a ? b : null }, range: time(b) === time(a) ? time(a) : `${time(a)} to ${time(b)}` };
 }
+// One proposed for a hold, and whether it is held already.
+const flagOf = (x) => ({ set: 'flags', kind: x.kind, ...stretchOf(x), rows: x.held ? [['Hold', 'Already held']] : [], raw: x });
 // A fault of the cut list in plain words: the shot it is on, by its number in the film, when the
 // piece faulted is a shot the shots read gives; else the piece is no shot (a gap, a sound), and the
 // sentence names none: its time says where. A check not named here is said by its own name.
@@ -438,8 +437,10 @@ function byOf(b) {
   if (b.kind === 'critic') return 'cut0 critic';
   return cap(calledBy(b.role || b.name) || 'An agent');
 }
+// Of seconds of a clip, with no time or part of the film, a note is of that stretch of the footage.
 function noteOf(n) {
-  return { kind: 'note', id: n.id, film_s: num(n.pin?.film_s), part: n.pin?.part ?? (n.scene_name ? { id: n.scene, name: n.scene_name } : null), line: String(n.text ?? '').replace(/\s+/g, ' ').trim(), raw: n };
+  const [film_s, part, clip] = [num(n.pin?.film_s), n.pin?.part ?? (n.scene_name ? { id: n.scene, name: n.scene_name } : null), n.pin?.clip];
+  return { kind: 'note', id: n.id, film_s, part, ...(film_s == null && !part && clip?.asset ? stretchOf(clip) : null), line: String(n.text ?? '').replace(/\s+/g, ' ').trim(), raw: n };
 }
 
 // ---------- open and close ----------
@@ -671,7 +672,9 @@ function placeByShot() {
 // the Library's row of a search result and as far from the next (56 and 8), a part's name as high
 // as the Library's heading of a group and as clear above (22 and 10); 32 under the last row, so it
 // rests clear of the fade. The box begins TOP above the first of them, for the marks round a picture.
-const partName = (x) => partIn(x)?.name ?? 'Whole film';
+const partName = (x) => partIn(x)?.name ?? (x.footage ? 'Footage' : 'Whole film');
+// Notes in film order, then those of the whole film, then those of the footage, each kind together under its name.
+const inNotes = (a, b) => inFilm(a, b) || Number(!!a.footage) - Number(!!b.footage);
 const TOP = 8;
 const LINE_H = 56;
 const LINE_GAP = 8;
@@ -682,7 +685,8 @@ function relist() {
   const row = R.row ?? '';
   if (row.startsWith('note:')) {
     const k = row.slice(5);
-    R.list = notesList().filter((n) => STATE(n.raw) === k).sort((a, b) => (a.film_s ?? 1e12) - (b.film_s ?? 1e12));
+    R.list = notesList().filter((n) => STATE(n.raw) === k).sort(inNotes);
+    readLabels();
   } else if (row.startsWith('check:')) {
     const kind = row.slice(6);
     R.list = R.checks.by.get(kind) ?? [];

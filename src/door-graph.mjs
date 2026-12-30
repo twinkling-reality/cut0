@@ -1211,10 +1211,10 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri;
       const query = qIdx >= 0 ? new URLSearchParams(uri.slice(qIdx + 1)) : new URLSearchParams();
       const lm = /^cut0:\/\/ledger\/([^/]+)$/.exec(baseUri);
-      if (!lm) throw new Refusal({ field: 'uri', fix: 'ledger address is cut0://ledger/<project>[?view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=].' });
+      if (!lm) throw new Refusal({ field: 'uri', fix: 'ledger address is cut0://ledger/<project>[?view=all|unused|around|duplicates|version|claims&version=&part=&min_score=4&limit=].' });
       let proj;
       try { proj = decodeURIComponent(lm[1]); } catch { throw new Refusal({ field: 'uri', fix: 'ledger address is cut0://ledger/<project>.' }); }
-      return listed(['unused_moments', 'duplicate_uses'], query, parseLedgerQuery(query), (asked) => projectLedger(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
+      return listed(['unused_moments', 'around', 'duplicate_uses'], query, parseLedgerQuery(query), (asked) => projectLedger(store, proj, asked, { owner: false, seen, shown, lane: calling.getStore() ?? null }));
     }
     if (uri.startsWith('cut0://shots/')) {
       const qIdx = uri.indexOf('?');

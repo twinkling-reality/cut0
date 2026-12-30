@@ -4,8 +4,9 @@
 //   2. duplicate_uses: source ranges used more than once across parts (including via linked copies)
 //   3. version_uses: everything one version uses (and per-part/version breakdown)
 //   4. claims & claim_conflicts: cross-part reservations (e.g. the closing part claiming the moments it ends on)
+//   5. around (only as its own view): of each clip in the film, the seconds around its shots that it does not play
 //
-//   GET /api/board/ledger?project=<id>[&view=all|unused|duplicates|version|claims&version=&part=&min_score=4&limit=100]
+//   GET /api/board/ledger?project=<id>[&view=all|unused|around|duplicates|version|claims&version=&part=&min_score=4&limit=100]
 //   read("cut0://ledger/<project>[?...]")
 import { Refusal, checkProjectId } from './refusal.mjs';
 import { onlyTakes } from './addresses.mjs';
@@ -16,10 +17,13 @@ import { createProjectContext, filmForReader, filmParts, resolveRef, seenIn } fr
 import { copyIndexOf } from './copies.mjs';
 import { sameMoments } from './continuity/duplicates.mjs';
 import { rankMoments } from './moments.mjs';
+import { mergeSpans, subtractSpanList } from './footage/common.mjs';
+import { momentsTurnedDown } from './kept-in-film.mjs';
 import { forgettable } from './newest.mjs';
 
 const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () => true });
-const VIEWS = new Set(['all', 'unused', 'duplicates', 'version', 'claims']);
+const VIEWS = new Set(['all', 'unused', 'around', 'duplicates', 'version', 'claims']);
+const WORTH_S = 1; // what is left of a clip in a shorter piece than this is not told
 const ledgerCache = forgettable();
 
 export function parseLedgerQuery(q) {
@@ -303,6 +307,31 @@ function buildLedgerSnapshot(store, project, reader) {
   return snap;
 }
 
+// What the film leaves of the clips it uses, in the order it plays them: { clips: how many it uses, around: [{ asset, plays, left:
+// [{ in_s, out_s }], left_s }] }. What is only heard of a clip is played too. What they said no to is not left, nor what they hold
+// back.
+function leftAround(store, project, snap, reader) {
+  const ctx = createProjectContext(store, project, reader);
+  const clips = new Map();
+  for (const u of snap.currentUses) if (ctx.assetOf(u.asset)?.type === 'video') clips.set(u.canonical_asset, [...(clips.get(u.canonical_asset) ?? []), u]);
+  const canon = (id) => snap.copyIdx.canonicalOf.get(id) ?? id;
+  const noes = momentsTurnedDown(store, project);
+  const around = [...clips].flatMap(([asset, uses]) => {
+    const plays = uses.sort((a, b) => a.in_s - b.in_s);
+    const holds = [asset, ...new Set(plays.map((u) => u.asset))].map((id) => ctx.mergedHoldOf(id));
+    if (holds.includes(true)) return [];
+    const end = ctx.assetOf(asset)?.duration ?? Math.max(...plays.map((u) => u.out_s));
+    const away = [...plays.map((u) => [u.in_s, u.out_s]), ...noes.filter((x) => canon(x.asset) === asset).flatMap((x) => x.left), ...holds.flatMap((h) => h ?? [])];
+    const left = subtractSpanList([[0, end]], mergeSpans(away)).filter(([a, b]) => b - a >= WORTH_S - 1e-6);
+    if (!left.length) return [];
+    return [{
+      asset, plays: plays.map(({ scene, scene_name, version, in_s, out_s, film_in_s, part_in_s, kind }) => ({ scene, scene_name, version, in_s, out_s, film_in_s, ...(part_in_s === undefined ? {} : { part_in_s }), kind })),
+      left: left.map(([in_s, out_s]) => ({ in_s, out_s })), left_s: round6(left.reduce((n, [a, b]) => n + b - a, 0)),
+    }];
+  });
+  return { clips: clips.size, around };
+}
+
 export function projectLedger(store, project, opts = {}, reader = OWNER_READER) {
   checkProjectId(project, 'project');
   const isOwner = !!reader.owner;
@@ -376,6 +405,15 @@ export function projectLedger(store, project, opts = {}, reader = OWNER_READER) 
     }
     unusedTotal = filtered.length;
     unusedMoments = filtered.slice(0, limit);
+  }
+
+  if (view === 'around') {
+    const { clips, around } = leftAround(store, project, snap, reader);
+    const s = round6(around.reduce((n, x) => n + x.left_s, 0));
+    return {
+      project, view, summary: { clips_in_film: clips, clips_with_some_left: around.length, left_s: s, ...(snap.notKnown ? { pieces_not_known: snap.notKnown } : {}) }, around: around.slice(0, limit),
+      line: `${around.length} of the ${clips} clips in the film have seconds it does not play, ${Math.round(s)} s in all. Each piece is ${WORTH_S} s or longer, and none is one they said no to.${snap.notKnown ? ` ${snap.notKnown} rendered ${snap.notKnown === 1 ? 'piece does' : 'pieces do'} not say what is inside, so it may play some of them there.` : ''}`,
+    };
   }
 
   const out = {

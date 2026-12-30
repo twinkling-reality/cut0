@@ -88,7 +88,7 @@ test('a shot the owner keeps comes first when a version loses it, and the inbox 
   const found = p.problems.filter((x) => x.source === 'kept shot');
   assert.equal(found.length, 1, JSON.stringify(p));
   assert.equal(found[0].blocking, true);
-  assert.equal(p.checked['owner rules'], 'checked');
+  assert.match(p.checked['owner rules'], /^in part: cut0 cannot measure "Made-up rule .* and \d+ more of their rules \(cut0:\/\/precedents\/film\)$/, 'its rules in words are measured by nothing');
   const item = (await tool(d, token, 'board_inbox', {})).json.items.find((i) => i.type === 'keep_broken' && i.branch === lost);
   assert.equal(item.all_problems, `cut0://problems/film/${lost}`);
 });

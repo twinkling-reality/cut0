@@ -50,6 +50,28 @@ test('the cut they liked best is told, also after they liked later ones', async 
   assert.equal(page.split(`- ${newest}`).length, 2, page);
 });
 
+test('after a no to two cuts in a row the next step is single moments and one question, and no other cut, until they said what they want', async () => {
+  const f = await film(); const next = async () => /\n(Next: .*)/.exec(await f.page())[1]; const no = async (version, more) => (await f.ask('relay', { project: f.P, version, verdicts: [{ text: 'no, this is not it', verdict: 'no', ...more }] })).line;
+  const SHOW = 'send no other one yet. Show them a few single moments with show_footage, for a yes or a no to each, and ask one question, the one that decides most.';
+  f.send('cut-1', day([A, B, C]));
+  assert.doesNotMatch(await no('cut-1'), /send no other/); assert.match(await next(), /^Next: do what they said of cut-1\. Then send a cut/);
+  // A new cut waits for their word, whatever they said of the one before it.
+  f.send('cut-2', day([A, B])); assert.doesNotMatch(await next(), /send no other/);
+  // The chat that passes the second no on hears it at once, and the next one with its page.
+  assert.ok((await no('cut-2', { context: 'What do you think of cut-2?' })).endsWith(` They said no to the last 2 cuts, cut-2 and cut-1, and yes to neither: ${SHOW}`));
+  assert.equal(await next(), `Next: they said no to the last 2 cuts, cut-2 and cut-1, and yes to neither: ${SHOW}`);
+  // Another word on the cut does not say what they want in its place, and an answer to a question does.
+  await f.say('cut-2', { text: 'the colours are nice' }); assert.match(await next(), /send no other one yet/);
+  await f.say(undefined, { text: 'the boat, and nobody talking', context: 'What should it be about?' }); assert.match(await next(), /Then send a cut/);
+
+  // A no to one thing in a cut is none to the cut, and a yes to one of them ends the row.
+  const g = await film(); const after = async () => /\n(Next: .*)/.exec(await g.page())[1]; const on = (name) => g.send(name, day([A, B, C]));
+  on('cut-1'); await g.say('cut-1', { text: 'the credits are ugly', verdict: 'no', topics: ['credits'] }, { text: 'not this one', verdict: 'no', t: '0:02' }); on('cut-2'); await g.say('cut-2', { text: 'too loud', verdict: 'no' }); assert.doesNotMatch(await after(), /send no other/);
+  on('cut-3'); await g.say('cut-3', { text: 'no', verdict: 'no' }); assert.doesNotMatch(await after(), /send no other/, 'only one of the three was turned down');
+  on('cut-4'); on('cut-5'); await g.say('cut-5', { text: 'too loud, and start over', verdict: 'no' }); assert.match(await after(), /no to the last 2 cuts, cut-5 and cut-3,/, 'one that they said nothing of is no yes');
+  on('cut-6'); await g.say('cut-6', { text: 'yes, more like this', verdict: 'yes' }); on('cut-7'); await g.say('cut-7', { text: 'no', verdict: 'no' }); assert.doesNotMatch(await after(), /send no other/);
+});
+
 test('an answer is told again to a question like the one they answered, as that and no more', async () => {
   const f = await film();
   f.send('cut-1', day([A, B, C]));

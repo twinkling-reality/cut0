@@ -17,7 +17,7 @@ import { formatClock } from './clock.mjs';
 import { momentIn, shotsOver } from './film-notes.mjs';
 import { kitFilm, listIn, sameRows, versionNamed } from './kit/versions.mjs';
 import { leaningsOf } from './leaning.mjs';
-import { parseNoteOrigin } from './note-origin.mjs';
+import { parseMoment, parseNoteOrigin } from './note-origin.mjs';
 import { inferProjectRoot, partsKept, partsTold, readSentLedger, repliesByNote, sentMark, shotAt } from './sent-films.mjs';
 import { stretchesOf } from './stretches.mjs';
 import { listKey } from './work-folders/version-file.mjs';
@@ -284,13 +284,13 @@ export function wishesOf(store, project, { root = inferProjectRoot(store, projec
   }
   // It was done for other words of theirs, which are read.
   for (const w of out) if (w.made && out.some((o) => !o.made && o.cut === w.cut && o.axis === w.axis && o.key(cut(w.cut)) === w.key(cut(w.cut)))) w.off = true;
-  // How long the film may be, said of no cut or of one as a whole, as a rule or not: the newest number holds.
+  // How long the film may be, said of no cut and no clip, or of a cut as a whole, as a rule or not: the newest number holds.
   const long = names.length ? cut(names.at(-1))?.tl.duration_s ?? 0 : 0;
   for (const r of store.db.prepare(`SELECT id, time, class, data FROM precedents WHERE project = ? AND author IN ('owner', 'relayed') AND kind IN ('note', 'correction', 'rule') AND (scene IS NULL OR scene = 'film')
     AND superseded_by IS NULL AND status IN ('standing', 'open') ORDER BY event`).all(project)) {
     const d = JSON.parse(r.data);
     const on = parseNoteOrigin(d.origin);
-    const said = typeof d.text === 'string' && !on && !/^clip:/.test(d.origin ?? '') ? lengthSaid(d.text) : null;
+    const said = typeof d.text === 'string' && !on && !parseMoment(d.origin) && !/^clip:/.test(d.origin ?? '') ? lengthSaid(d.text) : null;
     // Four times as long as that: it was said of something in it, and passed on without its place.
     if (!said || (said.dir <= 0 && long > 4 * said.limit)) continue;
     // "Too long" gave no number: it is measured by how long the film was as they said it, and by an older word alone.

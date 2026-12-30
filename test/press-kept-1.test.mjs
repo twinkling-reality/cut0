@@ -343,15 +343,23 @@ test('Shots', { skip, timeout: 300000 }, async () => {
 test('a connection that waits, and what was shown in a chat', { skip, timeout: 300000 }, async () => {
   const { f, d } = await serveChats(0, 2, { offers: [offerOf()] });
   of(d);
-  f.answers['/api/board/shown'] = { items: Array.from({ length: 9 }, (_, i) => ({ name: `Stretch ${i + 1}`, number: `${i + 1}`, at: `0:0${i}`, why: 'The light turns here.' })) };
+  const stretch = (i) => { const asset = `a${String(i).padStart(16, '0')}`; const [a, z] = [i, i + 1]; return { i, n: i + 1, number: `Clip ${i + 1}`, name: `Stretch ${i + 1}`, at: `0:0${a}.0 to 0:0${z}.0`, in_s: a, out_s: z, clip_s: 20, why: 'The light turns here.', in_film: 'No', notes: [], answer: null, ask: { of: { asset, in: a, out: z } }, moment: { asset, in: a, out: z, origin: `keep:${asset}:${a}-${z}`, unsure: `unsure:${asset}:${a}-${z}`, words: `${a} to ${z} s` } }; };
+  f.answers['/api/board/shown'] = { line: '9 clips', items: Array.from({ length: 9 }, (_, i) => stretch(i)) };
   const first = await opened(d.url, "return document.querySelectorAll('.chapters .item').length >= 1", { hash: '#code=made-up' });
   await first.close();
   const p = await opened(d.url, "return document.querySelector('.place .place-open')?.dataset.waits === 's4'", { hash: '#/see/s4' });
   await pause(600);
   none(await cost(p, 'a connection that waits'), p);
   await p.close();
-  const q = await opened(d.url, "return document.querySelectorAll('[data-view=shown] .sv-tile').length === 9", { hash: '?shown=o1' });
-  none(await cost(q, 'what was shown in a chat'), q);
+  const q = await opened(d.url, "return document.querySelectorAll('[data-view=shown] .shown-clip').length === 9", { hash: '?shown=o1' });
+  const lost = await cost(q, 'what was shown in a chat', 9);
+  for (const name of ['button reading-choice answer=Y', 'button frame-command command=whole']) assert.deepEqual(await passedOver(q, name, 'Right'), [], 'what is begun on one clip is not done to the next');
+  await q.key('/', 300);
+  lost.push(...await typed(q, 'a note on a clip', '.cut-field'));
+  await q.key('Esc', 300);
+  await q.key('s', 300);
+  lost.push(...await cost(q, 'several clips in hand', 9));
+  none(lost, q);
   await q.close();
 });
 

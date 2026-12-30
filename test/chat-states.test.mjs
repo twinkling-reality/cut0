@@ -1,8 +1,8 @@
 // What a chat shows when it cannot all be shown, on the made-up film of chat-made.mjs: a chat that
-// draws no views at all, a terminal's say, and the page its address opens (src/board/shown.js); a
-// chat that lets no pictures through; a film whose owner has not turned it on; a ticket somebody else
-// took; a clip cut0 does not have; one clip alone and more than eight; a dark chat; and a chat
-// that opens no links.
+// draws no views at all, a terminal's say, and the page its address opens (src/board/shown.js), with
+// what he answers there, to one clip and to several; a chat that lets no pictures through; a film whose owner has not
+// turned it on; a ticket somebody else took; a clip cut0 does not have; one clip alone and more than
+// eight; a dark chat; and a chat that opens no links.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { fillFilm, PROJECT, TITLE, CLIPS } from './chat-made.mjs';
 import { mcpClient, startChat, openChat } from './chat-host.mjs';
 import { launchChrome, CHROME } from './cdp.mjs';
 import { SWITCH, SWITCH_AT } from '../src/chat-view.mjs';
+import { keptShots, momentsTurnedDown, momentsUnsure } from '../src/kept-in-film.mjs';
 
 const KEYS = ['ferry', 'kite', 'light', 'door'];
 let d;
@@ -77,7 +78,28 @@ test('a chat that draws no views is handed the whole of it in plain lines, with 
   } finally { await set(true); }
 });
 
-test('its address opens the same clips on the board, in order, and they play there', { skip }, async () => {
+// The board in a tab of its own, with what is read and done on the page of a showing. mod: the modifier keys held, 4 for Command.
+async function pageOn() {
+  const tab = await chrome.tab(); const problems = [];
+  tab.on('Runtime.exceptionThrown', ({ exceptionDetails: e }) => problems.push(e.exception?.description ?? e.text));
+  await tab.send('Network.enable');
+  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await size(1380, 800);
+  const ev = (code) => tab.evaluate(`(() => { ${code} })()`);
+  const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 });
+  const key = async (k, mod = 0) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, modifiers: mod, code: k === ' ' ? 'Space' : /^[a-z]$/.test(k) ? `Key${k.toUpperCase()}` : k }); };
+  return {
+    tab, problems, size, ev, until, key,
+    signIn: () => tab.send('Network.setExtraHTTPHeaders', { headers: { 'x-cut0-session': d.ownerSession } }),
+    async open(url, pictures) { await tab.navigate('about:blank'); await tab.navigate(url); await until(`return document.querySelectorAll("[data-view=shown] .shown-clip img").length === ${pictures}`); },
+    all: (sel) => ev(`return [...document.querySelectorAll("[data-view=shown] ${sel}")].map((x) => x.textContent)`),
+    press: (sel, n) => ev(`document.querySelectorAll("[data-view=shown] ${sel}")[${n}].click()`),
+    async write(text) { await key('/'); await tab.send('Input.insertText', { text }); },
+    close: () => tab.send('Page.close').catch(() => {}),
+  };
+}
+
+test('its address opens the same clips on the board, in order, and plays the chosen seconds of one or all of it', { skip }, async () => {
   const { shown, open } = (await terminal.call('show_footage', { project: PROJECT, clips: THREE() })).structuredContent;
   // The owner's read says every word itself; nobody else has it.
   const r = await boardGet(d, `/api/board/shown?shown=${shown}`);
@@ -90,38 +112,149 @@ test('its address opens the same clips on the board, in order, and they play the
   assert.equal((await request(`http://127.0.0.1:${d.port}/api/board/shown?shown=${shown}`, { headers: forged(d) })).status, 401);
   assert.equal((await boardGet(d, '/api/board/shown?shown=show-0000000000000000')).status, 404);
 
-  const tab = await chrome.tab();
-  const problems = [];
-  tab.on('Runtime.exceptionThrown', ({ exceptionDetails: e }) => problems.push(e.exception?.description ?? e.text));
-  await tab.send('Network.enable');
-  await tab.send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 800, deviceScaleFactor: 1, mobile: false });
-  const ev = (code) => tab.evaluate(`(() => { ${code} })()`);
-  const until = (code) => waitFor(() => ev(code).catch(() => null), { timeoutMs: 30000 });
-  const key = async (k) => { for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: k, code: k === ' ' ? 'Space' : k }); };
-  const words = 'return [".sv-name", ".sv-sub", ".sv-sentence", ".sv-rows"].map((s) => document.querySelector("[data-view=shown] " + s)?.textContent ?? null)';
+  const p = await pageOn();
+  const [name, facts, rows, ways] = ['.shown-name', '.shown-facts', '.shown-rows', '.shown-ways > *'];
+  const plays = (from, to) => p.until(`const v = document.querySelector("[data-view=shown] video"); return !v.hidden && v.currentTime >= ${from} && v.currentTime <= ${to} && v.getAttribute("src")`);
   try {
     // Without the owner's session it shows nothing of the film, and says the way in.
-    await tab.navigate(open);
-    assert.match(await until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkRun this in Terminal and open the link it prints\..* board-link /);
-    await tab.send('Network.setExtraHTTPHeaders', { headers: { 'x-cut0-session': d.ownerSession } });
-    await tab.navigate('about:blank');
-    await tab.navigate(open);
-    await until('return document.querySelectorAll("[data-view=shown] .sv-tile img").length === 2');
-    assert.equal(await ev('return document.querySelector("[data-view=shown] .frame-line-left").textContent'), `${TITLE}2 clips, 1 not in cut0`);
-    assert.deepEqual((await ev(words)).slice(0, 3), [CLIPS.kite.name, 'Clip 1, 0:01.0 to 0:05.0', 'The dive, right before it catches.']);
-    await key('ArrowRight');
-    assert.deepEqual(await ev(words), ['Clip 2', '0:03.0 to 0:08.0', 'The wide of the bay you asked for.', 'ClipNot in cut0']);
-    await key('ArrowRight');
-    await key(' ');
-    await until('const v = document.querySelector("[data-view=shown] video"); return v && !v.paused && v.currentTime > 0.2');
-    assert.equal((await ev(words))[0], CLIPS.door.name);
-    await key('Escape');
-    assert.deepEqual(await ev('return [document.querySelectorAll("[data-view=shown]").length, [...document.querySelectorAll("video")].filter((v) => !v.paused).length]'), [0, 0], 'gone, and nothing plays on under it');
+    await p.tab.navigate(open);
+    assert.match(await p.until('return document.querySelector("#board .only:not([data-opening])")?.textContent'), /^Sign in with a linkRun this in Terminal and open the link it prints\..* board-link /);
+    await p.signIn();
+    await p.open(open, 2);
+    assert.equal(await p.ev('return document.querySelector("[data-view=shown] .frame-line-left").textContent'), `${TITLE}2 clips, 1 not in cut0`);
+    // Its name first, then one line of facts, then what is known of it.
+    assert.deepEqual([await p.all(name), await p.all(facts), await p.all('.shown-clip')], [[CLIPS.kite.name], ['Clip 1 \u00b7 0:01.0 to 0:05.0'], ['1', '2', '3']]);
+    assert.match((await p.all(rows))[0], /^In FilmNo.*ReasonThe dive, right before it catches\.$/);
+    // Its chosen seconds play and stop at their end; Whole Clip plays all that was filmed around them, and pressed again it does not.
+    await p.until('return document.querySelector("[data-view=shown] .cut-clock").textContent === "0.0 / 4.0 s"');
+    await p.key(' '); assert.match(await plays(0.2, 4), /^\/media\/preview\//);
+    await p.key('w'); assert.equal(await plays(0.2, 8), `/media/asset/${ids.kite}/file`);
+    assert.match((await p.all(ways))[1], /^\d\.\d \/ 8\.0 s$/); assert.equal(await p.ev('return document.querySelector("[data-command=whole]").getAttribute("aria-pressed")'), 'true');
+    await p.key('w'); assert.match(await plays(0, 4), /^\/media\/preview\//);
+    await p.key('ArrowRight');
+    assert.deepEqual([await p.all(name), await p.all(facts), await p.all(rows), await p.all(ways), await p.all('.reading-choice')], [['Clip 2'], ['0:03.0 to 0:08.0'], ['ReasonThe wide of the bay you asked for.'], ['Not in cut0'], []], 'one cut0 does not have is not played, and not answered');
+    await p.key('ArrowRight');
+    assert.match(await plays(0.2, 3.5), /^\/media\/preview\//, 'he had pressed Play, so the next one plays by itself');
+    assert.deepEqual(await p.all(name), [CLIPS.door.name]);
+    await p.key('Escape');
+    assert.deepEqual(await p.ev('return [document.querySelectorAll("[data-view=shown]").length, [...document.querySelectorAll("video")].filter((v) => !v.paused).length, document.getElementById("board").inert]'), [0, 0, false], 'gone, and nothing plays on under it');
     // One cut0 no longer has says so, and the board is still there.
-    await tab.navigate(open.replace(shown, 'show-0000000000000000'));
-    await until('return document.querySelector("[data-view=shown] .only")?.textContent === "This is no longer hereAsk your agent to show it again."');
-    assert.deepEqual(problems, []);
-  } finally { await tab.send('Page.close').catch(() => {}); }
+    await p.tab.navigate(open.replace(shown, 'show-0000000000000000'));
+    await p.until('return document.querySelector("[data-view=shown] .only")?.textContent === "This is no longer hereAsk your agent to show it again."');
+    assert.deepEqual(p.problems, []);
+  } finally { await p.close(); }
+});
+
+const [KITE, LIGHT, BAY, DOOR] = [() => clip('kite', 1, 5, 'The dive.'), () => clip('light', 1, 4, 'The lamp turns.'), () => clip('a0000000000000001', 3, 8, 'The bay.'), () => clip('door', 2, 5.4, 'A hard start.')];
+const yes = () => keptShots(d.store, PROJECT).map((k) => [k.asset, k.in_s, k.out_s, k.least_s]);
+const words = (list) => list.map((k) => [k.asset, k.in_s, k.out_s, k.text]);
+const no = () => words(momentsTurnedDown(d.store, PROJECT));
+const unsure = () => words(momentsUnsure(d.store, PROJECT));
+
+test('there he says yes, no or not sure to a clip, in his own words where he has some, takes it back, and the chat that showed them hears it', { skip }, async () => {
+  const show = async () => (await terminal.call('show_footage', { project: PROJECT, clips: [KITE(), LIGHT(), BAY(), DOOR()] }));
+  const { open, items } = (await show()).structuredContent; assert.ok(items.every((x) => x.they_said === undefined));
+  const p = await pageOn(); await p.signIn();
+  // Under each picture, and what stands beside the one in hand.
+  const under = (...said) => p.until(`return [...document.querySelectorAll("[data-view=shown] .shown-clip")].map((x) => x.textContent).join() === ${JSON.stringify(said.join())}`);
+  const rows = async () => (await p.all('.shown-rows'))[0] ?? '';
+  try {
+    await p.open(open, 3); await under('1', '2', '3', '4');
+    assert.deepEqual([await p.all('.reading-choice'), await p.all('.frame-commands .frame-command')], [['YYes', 'NNo', 'UNot Sure'], ['\u2190\u2192Clips', 'SSelect', 'EscFilm']]);
+    // Yes by key; a no with the reason that stands in the field as he answers, which is empty after it.
+    await p.key('y'); await waitFor(() => yes().length === 1); assert.deepEqual(yes(), [[ids.kite, 1, 5, 0.5]], 'a moment he likes may be trimmed');
+    await under('1 \u00b7 Yes', '2', '3', '4'); assert.match((await p.all('.cut-title'))[0], /By you, \d\d:\d\d$/);
+    await p.key('ArrowRight'); await p.write('The lamp is in the way.'); await p.key('Escape'); await p.key('n'); await waitFor(() => no().length === 1);
+    assert.deepEqual(no(), [[ids.light, 1, 4, 'The lamp is in the way.']]); await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4');
+    assert.match(await rows(), /NoteThe lamp is in the way\.$/); assert.equal(await p.ev('return document.querySelector("[data-view=shown] .cut-field").value'), '');
+    assert.match(await p.ev('return document.querySelectorAll("[data-view=shown] .shown-clip")[1].getAttribute("aria-label")'), /^Clip 2, .*, No$/);
+    // Of a clip cut0 does not have there is nothing to answer.
+    await p.key('ArrowRight'); await p.key('y'); await p.key('n'); await p.key('u');
+    // Not sure is an answer of its own, and words sent after it are a note beside it, which changes no answer.
+    await p.key('ArrowRight'); await p.press('.reading-choice', 2); await waitFor(() => unsure().length === 1); assert.deepEqual(unsure(), [[ids.door, 2, 5.4, null]]);
+    await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4 \u00b7 Not Sure'); await p.write('It could be shorter.'); await p.key('Enter');
+    await p.until('return document.querySelector("[data-view=shown] .shown-rows").textContent.endsWith("NoteIt could be shorter.")'); assert.deepEqual([yes().length, no().length, unsure().length], [1, 1, 1]);
+    // The same press takes an answer back; another one ends the one before it, and none is left standing beside it.
+    await p.key('Escape'); await p.key('u'); await waitFor(() => !unsure().length); await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4');
+    await p.key('ArrowLeft'); await p.key('ArrowLeft'); await p.press('.reading-choice', 0); await waitFor(() => yes().length === 2 && !no().length);
+    assert.equal(d.store.listPrecedents({ project: PROJECT, classes: ['D', 'P'], kind: 'rejection', status: 'standing' }).length, 0);
+    await under('1 \u00b7 Yes', '2 \u00b7 Yes', '3', '4'); await p.key('n'); await waitFor(() => yes().length === 1 && no().length === 1);
+    // It is all there as the page is opened again.
+    await p.open(open, 3); await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4');
+    // Refused, it says why, shows what there is, and his words are still in the field: another window kept the same one meanwhile.
+    for (let i = 0; i < 3; i++) await p.key('ArrowRight');
+    const at = await ownerPost(d, 'keep', { project: PROJECT, asset: ids.door, in: 2, out: 5.4, moment: true }); assert.equal(at.status, 201, at.text);
+    await p.write('For the start.'); await p.key('Escape'); await p.key('y');
+    assert.equal(await p.until('return document.querySelector("[data-view=shown] .cut-foot > [data-said=refused]")?.textContent'), 'This shot is kept already.', 'beside what he pressed');
+    await under('1 \u00b7 Yes', '2 \u00b7 No', '3', '4 \u00b7 Yes'); assert.equal(await p.ev('return document.querySelector("[data-view=shown] .cut-field").value'), 'For the start.');
+    assert.deepEqual(p.problems, []);
+  } finally { await p.close(); }
+  // The chat that shows them again is told what was answered, and how to pass an answer on.
+  const again = await show();
+  assert.deepEqual(again.structuredContent.items.map((x) => x.they_said), ['yes', 'no', 'yes']);
+  assert.match(again.content[0].text, /They answered already, so do not ask again: yes to 1, 4; no to 2\./); assert.match(again.content[0].text, /relay, \{verdict: yes, no or unsure, clip, in, out, text: their words\}/);
+  assert.ok(!again.structuredContent.for_person.includes('relay'), 'and none of it is for the person');
+});
+
+test('several of them get one answer there with the same words, and on a phone it all stands in the window', { skip }, async () => {
+  const asks = [clip('ferry', 0, 2, 'One.'), BAY(), clip('ferry', 3, 5, 'Two.'), clip('ferry', 5.5, 7.5, 'Three.')];
+  const { open } = (await terminal.call('show_footage', { project: PROJECT, clips: asks })).structuredContent;
+  const ferry = (list) => list.filter(([asset]) => asset === ids.ferry); const p = await pageOn(); await p.signIn();
+  const picked = () => p.ev('return [...document.querySelectorAll("[data-view=shown] .shown-clip")].map((x) => x.getAttribute("aria-pressed")).join()');
+  try {
+    await p.open(open, 3); await p.key('s');
+    assert.deepEqual([await p.all('.shown-name'), await p.all('.shown-facts'), await picked()], [['1 Clip'], ['1'], 'true,false,false,false']);
+    // All of them but the one cut0 does not have; none; then two by hand, by key and by press.
+    await p.key('a', 4); assert.deepEqual([await p.all('.shown-name'), await p.all('.shown-facts'), await picked()], [['3 Clips'], ['1, 3, 4'], 'true,false,true,true']);
+    await p.key('a', 4); assert.deepEqual([await p.all('.shown-name'), await p.ev('return [...document.querySelectorAll("[data-view=shown] .reading-choice")].every((x) => x.disabled)')], [['No Clips'], true]);
+    await p.key('Enter'); await p.press('.shown-clip', 3); assert.deepEqual([await p.all('.shown-facts'), await picked()], [['1, 4'], 'true,false,false,true']);
+    await p.write('Those are all good.'); await p.key('Escape'); await p.key('y'); await waitFor(() => ferry(yes()).length === 2);
+    assert.deepEqual(ferry(keptShots(d.store, PROJECT).map((k) => [k.asset, k.in_s, k.out_s, k.text])).sort((a, b) => a[1] - b[1]), [[ids.ferry, 0, 2, 'Those are all good.'], [ids.ferry, 5.5, 7.5, 'Those are all good.']]);
+    // Saved, one clip is in hand again, with what he said of it.
+    await p.until('return !document.querySelector("[data-view=shown] .cut-choose") && document.querySelector("[data-view=shown] .shown-rows")?.textContent.endsWith("NoteThose are all good.")');
+    assert.deepEqual(await p.all('.shown-clip'), ['1 \u00b7 Yes', '2', '3', '4 \u00b7 Yes']);
+    await p.size(390, 844); await p.until('return document.querySelector("[data-view=shown]").classList.contains("small")');
+    const out = await p.ev(`return [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll("[data-view=shown] :is(.cut-picture, .shown-track, .shown-name, .reading-choice, .cut-field)")].filter((x) => { const r = x.getBoundingClientRect(); return !(r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight); }).map((x) => x.className)]`);
+    assert.deepEqual([out, p.problems], [[true, []], []]);
+  } finally { await p.close(); }
+});
+
+test('one whose seconds are not prepared yet says so there, never that they could not be, and plays once they are', { skip }, async () => {
+  // The first few of a showing are prepared with it. These are the last of twelve.
+  const asks = Array.from({ length: 12 }, (_, i) => clip(KEYS[i % 4], 1 + Math.floor(i / 4) * 1.1, 2 + Math.floor(i / 4) * 1.1, `Number ${i + 1}.`));
+  const { open } = (await terminal.call('show_footage', { project: PROJECT, clips: asks })).structuredContent;
+  const p = await pageOn(); await p.signIn();
+  try {
+    await p.open(open, 12);
+    await p.ev('window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector("[data-view=shown] .cut-clock")?.textContent ?? "")).observe(document.body, { subtree: true, childList: true, characterData: true })');
+    await p.press('.shown-clip', 10); await p.key(' '); await p.press('.shown-clip', 11);
+    await p.until('const v = document.querySelector("[data-view=shown] video"); return !v.hidden && v.currentTime > 0.2 && document.querySelector("[data-view=shown] .cut-clock").textContent.endsWith(" / 1.0 s")');
+    const said = [...new Set((await p.ev('return window.__said')).filter((x) => !/^\d/.test(x)))];
+    assert.deepEqual([said.filter((x) => x && x !== 'Preparing'), said.includes('Preparing'), p.problems], [[], true, []]);
+  } finally { await p.close(); }
+});
+
+test('seconds that could not be prepared are said to be so, with the way that is left, and a length nobody read is never a 0', { skip }, async () => {
+  const { open } = (await terminal.call('show_footage', { project: PROJECT, clips: [KITE()] })).structuredContent;
+  const p = await pageOn(); await p.signIn();
+  // As where the small copy fails, and the length of the clip was never read.
+  await p.tab.send('Page.enable');
+  await p.tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); const to = String(a[0]?.url ?? a[0]);
+    const other = to.includes('/api/board/preview') ? () => ({ status: 'failed' }) : to.includes('/api/board/shown') ? (j) => ({ ...j, items: j.items.map((x) => ({ ...x, clip_s: null })) }) : null;
+    return other ? new Response(JSON.stringify(other(await r.json())), { status: 200, headers: { 'content-type': 'application/json' } }) : r; };` });
+  try {
+    await p.open(open, 1);
+    await p.until('return document.querySelector("[data-view=shown] .shown-ways").textContent === "These seconds could not be prepared. Try Whole Clip.WWhole Clip"');
+    await p.ev('window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector("[data-view=shown] .cut-clock")?.textContent ?? "")).observe(document.body, { subtree: true, childList: true, characterData: true })');
+    await p.key('w');
+    await p.until('return document.querySelector("[data-view=shown] .cut-clock").textContent.endsWith(" / 8.0 s")');
+    assert.deepEqual([(await p.ev('return window.__said')).filter((x) => x.includes('/ 0')), p.problems], [[], []]);
+    // A clip that does not play says so where it is played, not among his answers.
+    await p.open(open, 1); await p.tab.send('Network.setBlockedURLs', { urls: ['*/media/asset/*/file'] });
+    await p.key('w');
+    await p.until('return document.querySelector("[data-view=shown] .shown-ways").textContent === "This clip does not play here.WWhole Clip"');
+    assert.equal(await p.ev('return document.querySelector("[data-view=shown] [data-said=refused]")'), null);
+  } finally { await p.close(); }
 });
 
 // ---------- the states of the view ----------

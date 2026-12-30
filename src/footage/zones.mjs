@@ -3,6 +3,8 @@
 // time in UTC takes the zone of the clip nearest to it in time that names one: the people were in the same
 // place then. So does one that lies between two clips that name the same zone, when they are further off. Else it stays as
 // it is written. The moment itself is never changed, only how it is told.
+import { dayOf, dayOfClip } from './common.mjs';
+
 const NAMED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*([+-])(\d{2}):?(\d{2})$/;
 const IN_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*Z$/i;
 const NEAR_MS = 36 * 3600e3; // within a day and a half: a flight can lie in a longer gap
@@ -31,6 +33,13 @@ export function zonesOf(times) {
     const m = Math.abs(near.off);
     return `${new Date(ms + near.off * 60e3).toISOString().slice(0, 19)}${near.off < 0 ? '-' : '+'}${two(Math.floor(m / 60))}:${two(m % 60)}`;
   };
+}
+
+// The day each clip was taken on, where it was taken, as the Footage page has it: (asset) => "2026-07-04", or null.
+export function daysOf(store, project) {
+  const taken = new Map(store.db.prepare("SELECT asset, value FROM observations WHERE project = ? AND name = 'meta.taken' AND asset IS NOT NULL ORDER BY event").all(project).map((r) => [r.asset, JSON.parse(r.value)]));
+  const home = zonesOf([...taken.values()].map((t) => t?.time));
+  return (asset) => dayOf(home(taken.get(asset)?.time)) ?? dayOfClip(taken.get(asset), store.getAsset(asset));
 }
 
 // The order clips were filmed in, for rows { day, at (ms, or null), name, asset }: within a day those that say when

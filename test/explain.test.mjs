@@ -320,3 +320,33 @@ test('Explain enforces Class P privacy, aggregates scene concept_links and steps
     await d.stop();
   }
 });
+
+test('What the film is about is what they agreed to in the story plan, also where nobody said it on the film', async () => {
+  const d = await startTestDaemon('explain-plan', { dataDir: tmpDir('explain-plan') });
+  try {
+    d.store.createProject(DAEMON, { id: 'boat', title: 'Boat' });
+    const tok = await mint(d, 'editor-1', ['read', 'propose']);
+    const both = async () => { const [own, ag] = [await boardGet(d, '/api/board/explain?project=boat'), await readUri(d, tok, 'cut0://explain/boat')]; return [own, ag].map((r) => { assert.equal(r.status, 200, r.text); return r.json; }); };
+    // Proposed, it is an agent's word.
+    assert.equal((await tool(d, tok, 'propose', { project: 'boat', story_plan: { premise: 'A boat that leaks.' } })).status, 201);
+    for (const r of await both()) assert.deepEqual([r.film.premise.text, r.film.premise.by.kind, r.film.premise.by.lane], ['A boat that leaks.', 'agent', 'editor-1']);
+    // Agreed to, it is theirs, and goes before what was said on the film.
+    assert.equal((await ownerPost(d, 'project_premise', { project: 'boat', premise: 'A week by the lake.' })).status, 201);
+    for (const r of await both()) assert.equal(r.film.premise.text, 'A week by the lake.');
+    assert.equal((await ownerPost(d, 'story_plan', { project: 'boat', premise: 'Two friends and a boat that leaks.' })).status, 201);
+    for (const r of await both()) { assert.deepEqual([r.film.premise.text, r.film.premise.by.kind], ['Two friends and a boat that leaks.', 'owner']); assert.ok(r.film.premise.at); assert.match(r.line, /; premise stated\.$/); }
+    // Their newest word holds: what they say on the film after they agreed to the plan goes before it.
+    assert.equal((await ownerPost(d, 'project_premise', { project: 'boat', premise: 'A boat that floats after all.' })).status, 201);
+    for (const r of await both()) assert.deepEqual([r.film.premise.text, r.film.premise.by.kind], ['A boat that floats after all.', 'owner']);
+    // One they keep to themselves is told to them alone, and what they said on the film to an agent.
+    assert.equal((await ownerPost(d, 'story_plan', { project: 'boat', premise: 'The boat is a present.', class: 'P' })).status, 201);
+    assert.deepEqual((await both()).map((r) => r.film.premise.text), ['The boat is a present.', 'A boat that floats after all.']);
+    // What an agent says on the film goes before no plan they agreed to, however new it is.
+    d.store.createProject(DAEMON, { id: 'raft', title: 'Raft' });
+    assert.equal((await ownerPost(d, 'story_plan', { project: 'raft', premise: 'A raft of old doors.' })).status, 201);
+    assert.equal((await tool(d, tok, 'propose', { project: 'raft', premise: 'A raft race.' })).status, 201);
+    assert.equal((await boardGet(d, '/api/board/explain?project=raft')).json.film.premise.text, 'A raft of old doors.');
+  } finally {
+    await d.stop();
+  }
+});

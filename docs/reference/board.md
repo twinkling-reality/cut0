@@ -277,6 +277,8 @@ has, or by what it is.
 | Ask for a new version | `N` on the part or the version, then what it should do differently | `version` |
 | Ask about what is in hand | `/`, then `Tab` chooses who is asked | `ask_agent`, or a run of cut0's own agent |
 | Keep a shot, or let it go | `K` on the shot | `keep` |
+| Say yes to a clip a chat showed, or take that back | `Y` on the clip, or on several (`S`) | `keep` with `moment` |
+| Say no to one, or that he is not sure, or take that back | `N` or `U` on the clip, or on several | `precedent` |
 | Lock a version, or unlock it | `K` in the shots with no shot chosen | `lock` |
 | Ask for a lost shot back | `B` on the lost shot | `ask_agent` with `shot_back` |
 | Make the film's movie file | "Make the movie file" on the film | `POST /api/owner/deliver/make` |
@@ -511,6 +513,14 @@ no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
 
 Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
 itself once that is done, in this tab or another.
+
+`/?shown=<id>` is the address `show_footage` gives: the clips it showed, in its order, small in a row at the foot, and the one in
+hand large on the left. `Left` and `Right` go through them. `Space` plays its chosen seconds, `W` the whole clip, with those seconds
+marked on the line under the picture. On the right stand its name, then its number, seconds and day in one line, then what is known of
+it, each in a row where there is something to say: Seen and Reaction (what the agent wrote), In Film (the part and the time, "Other
+Seconds Only", "No", or "Unknown" where some of the film cannot be read), Said, Loud, Sound, Reason, and Note (his words). Under them are
+Yes, No, Not Sure and a field for a note: `Y`, `N`, `U` and `/`, for one clip or for several at once with `S`, before there is any cut
+([what each does](../how-to/keep-and-lock.md#a-clip-before-there-is-a-cut)). A version that was shown is only played there.
 
 ## Turning cut0 on for a folder
 

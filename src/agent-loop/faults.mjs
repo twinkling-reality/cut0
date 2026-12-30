@@ -25,6 +25,8 @@ import { lineCutSays } from '../continuity/lines-cut.mjs';
 import { outstanding } from '../presence.mjs';
 import { marksOf } from '../marks.mjs';
 import { keptInFilm } from '../kept-in-film.mjs';
+import { momentsIn } from '../moments-said.mjs';
+import { momentWords } from '../note-origin.mjs';
 import { readSentFilmTimeline } from '../sent-films.mjs';
 import { stretchLine, stretchesOf } from '../stretches.mjs';
 import { undoneIn } from '../undone.mjs';
@@ -151,8 +153,8 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
   }
 
   // What they said in the chat of a cut, held against the version: a stretch not to be touched (stretches.mjs), and, for a
-  // list the film is made of now, a shot to keep that no part of the film has any more (kept-in-film.mjs), and what they asked
-  // for that the newest cut has and this list has not (undone.mjs).
+  // list the film is made of now, a shot to keep that no part of the film has any more (kept-in-film.mjs), a moment it plays that
+  // they said no to (moments-said.mjs), and what they asked for that the newest cut has and this list has not (undone.mjs).
   function saidStays(project, b, reader) {
     const from = follows?.fileOf?.(project, b.id) ?? null;
     const names = [from?.part, b.scene && store.sceneRow(project, b.scene)?.name, b.scene].filter(Boolean);
@@ -166,8 +168,9 @@ export function createFaults({ store, graph, follows, news, carries, aside }) {
     // As it is now, which is no cut that was sent.
     const film = readSentFilmTimeline(store, project, { working: true, lists: true });
     if (!film.parts.some((p) => p.list && whole(p.list) === whole(from.file))) return out;
-    const mine = new Set(names.map(listKey));
-    for (const x of keptInFilm(store, project, { ...film, name: null }, { agent: true }).lost) if (x.said?.includes(x.id) && x.was && mine.has(listKey(x.was.part))) out.push({ key: x.id, text: `${x.id}: ${plain(x.line)}${x.text ? ` In their words: ${quoted(x.text, 80)}` : ''}` });
+    const mine = new Set(names.map(listKey)); const now = { ...film, name: null }; const kept = keptInFilm(store, project, now, { agent: true });
+    for (const x of kept.lost) if (x.said?.includes(x.id) && x.was && mine.has(listKey(x.was.part))) out.push({ key: x.id, text: `${x.id}: ${plain(x.line)}${x.text ? ` In their words: ${quoted(x.text, 80)}` : ''}` });
+    for (const x of momentsIn(store, project, now, { kept }).used) if (mine.has(listKey(x.part)) && reader.shown({ asset: x.clip, in_s: x.in_s, out_s: x.out_s })) out.push({ key: x.id, text: `${x.id}: It plays ${momentWords(x)}, and they said no to that moment${x.text ? `: ${quoted(x.text, 80)}` : '.'}` });
     for (const x of undoneIn(store, project, { reader, plain, quoted }).undone) if (x.part && mine.has(listKey(x.part))) out.push({ key: `undone ${x.id}`, text: x.line });
     return out;
   }

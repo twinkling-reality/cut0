@@ -28,9 +28,10 @@ const ORDER = [at('hp4', 'It holds', 0.6, 'We see the rope before we know what i
 test('the story they chose becomes the film: its order, its seconds, its reasons, and what each part is for', async (t) => {
   const f = told(t, ORDER);
   assert.throws(() => linesOfStory(f.store, P, f.dir, { reader }), /They have chosen none of the 1 stories yet\..*--story sw\d+/);
+  assert.equal(linesOfStory(f.store, P, f.dir, { story: f.ref, reader }).chosen, false, 'one laid by its name is not theirs yet');
   f.choose();
-  const { story, text, places, without } = linesOfStory(f.store, P, f.dir, { reader });
-  assert.deepEqual([story, places.length, without], [f.ref, 4, []]);
+  const { story, text, places, without, chosen } = linesOfStory(f.store, P, f.dir, { reader });
+  assert.deepEqual([story, places.length, without, chosen], [f.ref, 4, [], true]);
   const out = await layStory(f.store, P, f.dir, text);
   assert.match(out.line, /4 shots/);
   const film = fs.readFileSync(path.join(f.dir, 'film/v1/FILM.tsv'), 'utf8').trim().split('\n').slice(1).map((l) => l.split('\t')[0]);

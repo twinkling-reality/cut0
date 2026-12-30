@@ -302,7 +302,7 @@ export function createBoardLaneTools({
       const relayModel = resolveModel(ctx, a.model);
       const voice = { actor: 'relayed', type: 'agent', relayed_by: ctx.lane, ...(relayModel ? { relayed_model: relayModel } : {}) };
       if (a.verdicts !== undefined) {
-        return relayBatchVerdicts({ store, voice, project: a.project, verdicts: a.verdicts, defaultVersion: a.version ?? null, checkShape, hears: { reader: graph.reader(), typed: graph.allows('P'), rulings: graph.rulingsFor(a.project, null).list, ...safeWords(carries), log } });
+        return relayBatchVerdicts({ store, voice, project: a.project, verdicts: a.verdicts, defaultVersion: a.version ?? null, checkShape, hears: { reader: graph.reader(), typed: graph.allows('P'), rulings: graph.rulingsFor(a.project, null).list, ...safeWords(carries), log, afterNoes: loop.afterNoes } });
       }
       if (a.story !== undefined) { checkShape(a.story, 'story'); if (typeof a.text === 'string') a = { ...a, text: theirWords(a.text, 'text', clipsOfFilm(store, a.project)) }; return relayedStory(store, voice, a, { reader: graph.reader(), cutStory: (...x) => filmCut?.story?.(...x) ?? null }); }
       if (a.precedent !== undefined || a.practice !== undefined) {

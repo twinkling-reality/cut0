@@ -32,7 +32,7 @@ export const ASK = Object.freeze([
     ['cut0://seconds/<p>/<clip>?long=3', 'which few seconds of a clip to take for a place so long, each with why, and what happens in it when'],
     ['find', 'the shots that fit one plain sentence (phrasings: ["two people by the water, not used yet"]) or a few ways of saying it, each with its seconds and why, and the owner\'s rules beside them; "funny" and "bloopers" find what somebody saw happen'],
     ['cut0://speech/<p>?q=', 'what is said, where the owner shares it'],
-    ['cut0://ledger/<p>?view=unused', 'what each version already uses, and what none does'],
+    ['cut0://ledger/<p>?view=unused', 'what each version uses, and what none does; view=around: the seconds left around the shots of the film'],
     ['cut0://people-moments/<p>', 'who is in each moment'],
     ['cut0://places/<p>', 'where each clip was shot'],
     ['cut0://asset/<id>', 'one clip'],

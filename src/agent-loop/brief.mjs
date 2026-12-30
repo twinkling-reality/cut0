@@ -24,22 +24,22 @@ import { RUN_LINE } from './ask.mjs';
 import { outgrown, toldBefore } from '../learned.mjs';
 import { lovedBefore } from '../loved.mjs';
 import { ownerRulesOf } from '../owner-rules.mjs';
-import { WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
+import { OF_MOMENTS, WANTS, saysHowLong, saysItStays, themes } from './stands.mjs';
 import { MOST_TITLE, clock, listed, plural, round2, safeWords } from './words.mjs';
 
 // The most words a brief holds, and what each kind of line may take of them. A helper's is the part that
 // holds for whatever it makes.
 export const MOST_BRIEF = 320;
-const SHARE = { rules: 112, leans: 50, stays: 60, asks: 45, news: 60 };
+const SHARE = { rules: 112, leans: 50, stays: 60, moments: 45, asks: 45, news: 60 };
 // With something they loved in another film each gives some of its room to that.
 const withLoved = (s) => ({ ...s, loved: 45, rules: s.rules - 24, stays: s.stays - 16, asks: s.asks - 10, news: s.news - 16 });
-const HELPER = { rules: 84, leans: 50, stays: 45, asks: 0, news: 0 };
+const HELPER = { rules: 84, leans: 50, stays: 45, moments: 30, asks: 0, news: 0 };
 // The same where they asked for something of the film as a whole.
-const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, asks: 35, news: 30 };
+const WITH_WANTS = { rules: 80, leans: 40, wants: 90, stays: 45, moments: 35, asks: 35, news: 30 };
 // Of a film they were sent: the most letters of the whole, under 1,200 tokens, and what each kind of line has of them at the
 // least. What is over goes to those that have more to say, in this order.
 export const MOST_PAGE = 4780;
-const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 520, wants: 460, stays: 420, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
+const LEAST = { last: 750, left: 640, older: 330, asks: 160, rules: 420, wants: 460, stays: 420, moments: 220, tried: 260, decided: 420, leans: 200, news: 200, loved: 200 };
 const RULING = 150;
 const MOST_PARTS = 6;
 const RULES = new Set(['rule', 'rejection', 'correction']);
@@ -79,11 +79,12 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     waits: db.prepare("SELECT p.id FROM posts p WHERE p.lane = ? AND p.project = ? AND p.kind = 'decision' AND p.superseded_by IS NULL AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.post = p.id) ORDER BY p.event DESC LIMIT 21"),
   };
 
-  // One ruling as a line: what it is, and the words it stands on. older: a rule on the same thing that they made before it.
-  function rulingLine(r, older = null) {
+  // One ruling as a line: what it is, and the words it stands on. older: a rule on the same thing that they made before it. noes: those to
+  // single moments that hold, as they are named (stands.mjs).
+  function rulingLine(r, older = null, noes = new Map()) {
     const p = store.getPrecedent(r.id);
     const by = r.voice === 'owner' ? '' : `, passed on by ${plain(p?.relayed_by ?? 'another chat')}`;
-    const what = r.kind === 'rejection' ? (r.scope === 'kind' ? `no to ${quoted(r.kind_of, MOST_TITLE)}` : r.scope === 'rule' ? 'a no' : `no to ${p?.rejected?.map((x) => plain(x.id ?? 'one item')).slice(0, 3).join(', ') || 'one item'}`) : r.kind === 'correction' ? 'a correction' : 'a rule';
+    const what = r.kind === 'rejection' ? (r.scope === 'kind' ? `no to ${quoted(r.kind_of, MOST_TITLE)}` : r.scope === 'rule' ? 'a no' : noes.has(r.id) ? `no to ${noes.get(r.id)}` : `no to ${p?.rejected?.map((x) => plain(x.id ?? 'one item')).slice(0, 3).join(', ') || 'one item'}`) : r.kind === 'correction' ? 'a correction' : 'a rule';
     return `- ${r.id} (${what}${by}${r.scene && r.scene !== FILM ? `, for part ${r.scene}` : ''}${reachOf(r.level)})${r.words ? `: ${quoted(r.words.text, RULING)}` : ''}${older ? ` Earlier they said ${quoted(older.words.text, 90)} (${older.id}): where the two differ, this one holds.` : ''}`;
   }
   // What the words of a rule are about, read once for all it is held against.
@@ -95,7 +96,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
   function rulings(project, scene, { film = false } = {}) {
     const { list } = graph.rulingsFor(project, scene);
     const one = (r) => r.kind === 'rejection' && r.scope === 'item';
-    const mine = list.filter((r) => RULES.has(r.kind) && r.status === 'standing' && !r.overridden_here && !(film && one(r)));
+    const noes = film ? new Map() : aside(project, 'What they said of single moments', () => stands.momentNoes(project, graph.reader())) ?? new Map();
+    const mine = list.filter((r) => RULES.has(r.kind) && r.status === 'standing' && !r.overridden_here && !(film && one(r)) && noes.get(r.id) !== null);
     // A no to a kind of thing stands first, then what is said of this part, of this film, and of everything they make; a no
     // to one thing says the least of what is made next.
     const near = (r) => (one(r) ? 4 : r.kind === 'rejection' ? 0 : scene && r.scene === scene ? 1 : (r.level ?? 'work') === 'work' ? 2 : 3);
@@ -124,7 +126,7 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     }).filter(Boolean);
     // A rule they went against twice since they gave it: said with it, for the agent to ask them.
     const since = new Map((aside(project, 'What they did against a rule since', () => outgrown(store, project, reader, { plain, quoted, who: 'they' })) ?? []).map((x) => [x.rule, ` ${x.line} Ask them whether it still holds.`]));
-    const lines = [...mine.map((r) => lineLater(() => `${rulingLine(r, older.get(r))}${since.get(r.id) ?? ''}`, { id: r.id, event: at(r), far: near(r) === 3 })), ...checks];
+    const lines = [...mine.map((r) => lineLater(() => `${rulingLine(r, older.get(r), noes)}${since.get(r.id) ?? ''}`, { id: r.id, event: at(r), far: near(r) === 3 })), ...checks];
     return { lines, older: [...older.values()].map((r) => r.id) };
   }
 
@@ -150,9 +152,9 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const span = (x) => (!x ? '' : x.from_s === null ? ` It is not in ${name} as it was.` : ` In ${name} it is at ${floor(x.from_s)} to ${floor(x.to_s)}${x.whole ? '' : ', with another sound under it'}.`);
     const seen = (c) => { const s = film && c.said ? stands.playsAt(film, c) : null; return s === null ? '' : ` In ${name} at ${floor(s)}.`; };
     const line = (c) => (c.was ? `- ${c.id} (do not touch, it stays whole as it is): ${c.clock} of ${plain(c.film)}, ${c.shots.length === 1 ? `shot ${c.shots[0]}` : `shots ${c.shots[0]} to ${c.shots.at(-1)}`} in ${listed(c.parts.map((p) => quoted(p, MOST_TITLE)))}.${words(c)}${span(now.get(c.id))}`
-      : c.said ? `- ${c.id} (keep this shot whole, said in the chat): ${round2(c.in_s)} to ${round2(c.out_s)} s of ${c.clip}, anywhere in the film.${words(c)}${seen(c)}`
+      : c.said ? `- ${c.id} (${c.least_s ? 'they said yes to this moment' : 'keep this shot whole, said in the chat'}): ${round2(c.in_s)} to ${round2(c.out_s)} s of ${c.clip}, anywhere in the film.${words(c)}${seen(c)}`
       : c.measure === KEPT
-      ? `- ${c.id} (keep this shot whole): ${say.clip(c) ?? 'a shot of a clip they hold back from agents'}, ${c.scene ? `in part ${c.scene}` : 'anywhere in the film'}${say.liked(c)}.${words(c)}`
+      ? `- ${c.id} (${c.least_s ? 'they said yes to this moment' : 'keep this shot whole'}): ${say.clip(c) ?? 'a shot of a clip they hold back from agents'}, ${c.scene ? `in part ${c.scene}` : 'anywhere in the film'}${say.liked(c)}.${words(c)}`
       : `- ${c.id} (locked): ${say.part(c.scene)}, as it stands in ${c.version}.${words(c)}`);
     const lines = [];
     for (let i = 0; i < Math.max(whole.length, locked.length, kept.length) && lines.length < 12; i++) lines.push(...[whole[i], locked[i], kept[i]].filter(Boolean).map(line));
@@ -239,6 +241,8 @@ export function createBrief({ store, graph, follows, news, carries, aside, stand
     const s = stays(project, on, say, reader, film);
     const every = s.whole + s.kept + s.locked;
     block('stays', `What has to stay (${[s.whole ? plural(s.whole, 'stretch', 'stretches') : null, s.kept ? plural(s.kept, 'shot') : null, s.locked ? plural(s.locked, 'part') : null].filter(Boolean).join(', ')}):`, s.lines.map(lineOf), (_, shown) => `${every - shown} more ${every - shown === 1 ? 'is' : 'are'} at ${everything}.`);
+    // What they said of single moments that is neither yes nor no: before anything is cut, as after it.
+    if (page) put('moments'); else block('moments', OF_MOMENTS, stands.openOf(project, film, reader), (n) => `${n} more: cut0://so-far/${project}/decided`);
     put('tried', 'decided');
 
     // What the owner keeps to themselves is said to be kept, never what it is or whether there is any.
