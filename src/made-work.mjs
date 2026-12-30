@@ -146,13 +146,15 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
   function insideSaid(folder, list, media) { for (let d = path.dirname(path.join(folder, list)); inside(d, [folder]); d = path.dirname(d)) { const said = saidOfPiece(parseInsideTsv(readText(path.join(d, 'INSIDE.tsv'))), media); if (said) return said; if (d === path.dirname(d)) break; } return null; }
   const rolesOf = (file) => { const out = new Map(); try { if (/\.tsv$/i.test(file)) for (const r of parseEditTableTsv(readText(file) ?? '', path.basename(file)).rows) if (r.kind === 'snd' && r.file) out.set(baseOfPiece(r.file), r.role); } catch { /* another kind of list */ } return out; };
 
-  async function look(project) {
-    let left = 0; const done = new Set(); const names = new Map(); const open = []; // what they say of a piece by hand is taken first: looking inside one waits for a Mac that is not busy
+  // What they say of the pieces of a film by hand, taken in at once, and the pieces nothing is said of: those are looked into (look),
+  // after this was done for every film, as each look waits for a Mac that is not busy.
+  function takeSaid(project) {
+    const done = new Set(); const open = [];
     for (const branch of filmVersions(store, project)) {
-      if (closed) return left; let of = plays.madeOf(branch); if (!of?.state.folder || !of.state.file) continue; const { folder, file: list } = of.state; if (!fs.existsSync(path.join(folder, list))) continue;
+      if (closed) return open; let of = plays.madeOf(branch); if (!of?.state.folder || !of.state.file) continue; const { folder, file: list } = of.state; if (!fs.existsSync(path.join(folder, list))) continue;
       keepLaid(project, folder, list); of = plays.madeOf(branch); const roles = rolesOf(path.join(folder, list)); const fps = of.state.fps ?? plays.rateFor(project, null, null)?.fps ?? null;
       for (const { media, kind } of of.pieces) {
-        if (closed) return left; const key = `${folder}\0${media}`; if (done.has(key)) continue; done.add(key);
+        if (closed) return open; const key = `${folder}\0${media}`; if (done.has(key)) continue; done.add(key);
         const was = plays.made.of(project, folder, media); const told = fps ? insideSaid(folder, list, media) : null;
         if (told) {
           const parts = told.map((x) => ({ media: x.media, in: x.in, out: x.out, from_s: r3(x.from / fps), to_s: r3(x.to / fps), sure: true, by: 'hand' }));
@@ -162,6 +164,10 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
         open.push({ folder, list, media, kind, was });
       }
     }
+    return open;
+  }
+  async function look(project, open) {
+    let left = 0; const names = new Map();
     for (const { folder, list, media, kind, was } of open) {
       if (closed) return left; const file = fileOf(folder, list, media, () => { if (!names.has(folder)) names.set(folder, named(folder)); return names.get(folder); }); const mark = file && markOf(file); if (!mark) continue;
       if (Date.now() - mark.time < settledMs) { left++; continue; } // it is still being written
@@ -170,18 +176,27 @@ export function createMadeWork({ store, extractor, dataDir, sourceOf, heavy = op
       try {
         const of_ = clipsOf(project, kind).length; const got = await heavy.run({ kind: 'looking inside a made piece of the film' }, () => withJobSignal(AbortSignal.any([stop.signal, ...(jobSignalNow() ? [jobSignalNow()] : [])]), () => withQos('background', () => lookInside(project, file, kind))));
         if (closed) return left; if (!got.clips && !got.long) { left++; continue; } // nothing is printed yet
+        const now = plays.made.of(project, folder, media); if (now?.by === 'said' && now !== was) continue;
         // A clip that was held meanwhile is not named.
         observe(project, INSIDE, { folder, media, kind, by: 'found', finder: FINDER, file: mark, looked: Date.now(), of: of_, clips: got.clips, ...(got.long ? { long: true } : {}), parts: got.parts.filter((p) => { const h = holdNow(p.asset); return h !== true && !holdsOf(h).some(([a, b]) => a < p.out && b > p.in); }) });
       } catch (e) { if (closed || e?.name === 'AbortError') return left; left++; log(`a made piece of ${project} could not be looked into: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); }
     }
     return left;
   }
+  const notGone = (id, e) => log(`the made pieces of ${id} could not be gone through: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`);
+  // Said while a round still waits to look: it is taken in then too, and goes before what that round finds.
+  function sayAll(missed) {
+    const films = []; for (const { id } of closed ? [] : store.listProjects()) try { films.push([id, takeSaid(id)]); } catch (e) { missed(id, e); }
+    return films;
+  }
   async function round() {
     if (closed) return; const head = store.head().hash; if (seen === head) return; let left = 0; tidy();
-    for (const { id } of store.listProjects()) { try { left += await look(id); } catch (e) { left++; log(`the made pieces of ${id} could not be gone through: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}`); } }
+    const missed = (id, e) => { left++; notGone(id, e); };
+    for (const [id, open] of sayAll(missed)) try { left += await look(id, open); } catch (e) { missed(id, e); }
     seen = left ? null : store.head().hash;
   }
-  const go = () => (busy ??= round().finally(() => { busy = null; }));
+  const go = () => { if (busy) sayAll(notGone); return start(); };
+  const start = () => (busy ??= round().finally(() => { busy = null; }));
   const every = setInterval(() => { go(); }, everyMs); every.unref?.();
   return {
     ahead(ms = 20000) { if (closed || turn) return; turn = setTimeout(() => { turn = null; seen = null; go().then(() => { if (!closed && seen === null) { turn = setTimeout(() => { turn = null; go(); }, Math.max(ms, settledMs)); turn.unref?.(); } }); }, ms); turn.unref?.(); },

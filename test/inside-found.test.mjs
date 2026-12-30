@@ -9,6 +9,7 @@ import { INSIDE } from '../src/made-pieces.mjs';
 import { filmUsesByAsset, openLine, playedIn } from '../src/moments.mjs';
 import { projectClipProfiles } from '../src/footage/profile-cache.mjs';
 import { createMadeWork } from '../src/made-work.mjs';
+import { DAEMON } from '../src/store.mjs';
 import { versionShotsOf } from '../src/version-shots.mjs';
 import { record, write } from './copy-made.mjs';
 import { saver, wide } from './edit-lists-made.mjs';
@@ -69,8 +70,16 @@ test('a hand-written list goes before what was found', async () => {
 
 test('a hand-written list is taken in while the look inside another piece waits for a quiet Mac', async () => {
   await d.madeWork.close(); let waits = 0;
+  // Another film, which comes after this one, has a list of its own.
+  const later = tmpDir('inside-later'); fs.mkdirSync(path.join(later, 'render')); fs.copyFileSync(path.join(work, 'render/card-v1.mov'), path.join(later, 'render/joined-v1.mov'));
+  d.store.createProject(DAEMON, { id: 'zoo', title: 'Another made-up film' }); ok(await ownerPost(d, 'work_folder', { project: 'zoo', folder: later, on: true }));
+  saver(later)('film-v1/OPENING.tsv', wide([['render/joined-v1.mov', 0, 1, 'all of it']])); fs.writeFileSync(path.join(later, 'film-v1/INSIDE.tsv'), 'file\tmedia\tin\tout\tfrom\tto\njoined-v1\tlake\t1\t2\t0\t24\n');
+  await waitFor(() => d.store.db.prepare("SELECT 1 FROM observations WHERE project = 'zoo' AND name = 'work_folder.version'").get());
   // The market has no rows any more, so it is to be looked into, before the card, and that never comes to its turn.
   fs.writeFileSync(path.join(work, 'film-v1/INSIDE.tsv'), 'file\tmedia\tin\tout\tfrom\tto\twhat\ncard-v1\tlake\t7\t8\t0\t24\tso they say now\n');
   const other = createMadeWork({ store: d.store, extractor: d.extractor, dataDir: d.dataDir, sourceOf: d.ingest.sourceOf, heavy: { run: () => { waits++; return new Promise(() => {}); } }, log: () => {}, settledMs: 0 });
-  other.go(); await waitFor(() => waits === 1); assert.equal(latest('render/card-v1.mov').parts[0].in, 7);
+  other.go(); await waitFor(() => waits === 1); assert.equal(latest('render/card-v1.mov').parts[0].in, 7); assert.equal(latest('render/joined-v1.mov')?.by, 'said', 'of a film that comes later too');
+  // What is written while it still waits is taken in as well.
+  fs.writeFileSync(path.join(later, 'film-v1/INSIDE.tsv'), 'file\tmedia\tin\tout\tfrom\tto\njoined-v1\ttrain\t1\t2\t0\t24\n');
+  other.go(); assert.equal(latest('render/joined-v1.mov').parts[0].media, 'train'); assert.equal(waits, 1); other.close();
 });
