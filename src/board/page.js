@@ -28,6 +28,7 @@
 //   field           { words, look(text), enter(text), done } what the one field does while it is in front
 //   beside(), solo()  on a phone, whether the middle stands under the right, not behind it, and whether what is
 //                   in hand came from the list, and goes back to it
+//   pick()          what stands beside the film's name while the page is open, whichever part is in front
 //   ready(), leave(), end()
 import { h, fill } from './view.js';
 import { frameOf, frameBar, filmTitle, frameLine, viewsRow } from './frame.js';
@@ -225,7 +226,7 @@ export function openPage({ name, label, here, title, order = [], field = true, r
       parts.status.hidden = true;
       parts.status.replaceChildren();
     }
-    const left = [filmTitle(P.title ?? title), h('span', { class: 'pg-count', text: P.front.count?.() ?? '' }), ...(lay.small || !statusEl ? [] : [statusEl])];
+    const left = [filmTitle(P.title ?? title), P.rooms.map((r) => r.pick?.()).find(Boolean) ?? null, h('span', { class: 'pg-count', text: P.front.count?.() ?? '' }), ...(lay.small || !statusEl ? [] : [statusEl])];
     frameLine(parts.top, lay.fr, left, viewsRow(here, under));
     if (field) {
       const words = P.front.field?.words ?? 'Describe what you look for';

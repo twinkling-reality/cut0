@@ -43,6 +43,8 @@ import { firstOf } from './first-facts.js';
 import { movieAct } from './movie.js';
 import { beforeStanding, closeBefore, drawBefore, playBefore, beforeTyping } from './before-cut.js';
 import { createLinked } from './linked.js';
+import { appLink } from './at-place.js';
+import { canChoose } from './mac-app.js';
 import { createFilms, NEW } from './films.js';
 import { filmName } from './film-about.js';
 import { cornersOf, travel, calmNow } from './motion.js';
@@ -124,6 +126,7 @@ const reasonOf = (e) => (e instanceof Refused && e.status !== 500 && typeof e.an
 
 const signIn = createSignIn({
   passkey: api.signInPasskey, ask: api.askMac, wait: api.waitMac, show: (p) => only(root, p),
+  app: 'app' in document.documentElement.dataset && !canChoose() ? () => { location.href = appLink({ ...(linked.ids ? { ids: linked.ids } : {}) }); } : null,
   came: () => liveSync.goOn(), lost: async () => { const there = await liveSync.status(); draw(); return !there; },
 });
 const SAID = ['asking', 'late', 'refused', 'elsewhere', 'passkeyFailed'];
@@ -625,7 +628,7 @@ const nameOfLane = (lane) => makersOf(st.film).get(lane) ?? st.agents?.titleOf(l
 const VIEWS = {
   story: { label: 'Story', isOpen: storyOpen, close: closeStory, open: () => openStory({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), film: () => goView('film'), front: () => !placeOpen() && !behind, closed: draw }) },
   footage: { label: 'Footage', isOpen: footageOpen, close: closeFootage, open: (at) => openFootage({ api, project: st.project, title: st.title, film: () => st.film, runs: () => st.runs, goPart, see: seeThing, nameOf: nameOfLane, ask: () => openPlace('ask'), ...(at ? { open: at } : {}), closed: draw }) },
-  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (at) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), nameOf: nameOfLane, onFaceCheck: () => goView('face-check'), openAt: (technique) => goView('footage', technique), ...(typeof at === 'string' ? { open: at } : at), closed: () => { draw(); liveSync.readRuleAgain(); if (firstFlow.firstMinute()) liveSync.reread(); typedBack(); } }) },
+  settings: { label: 'Settings', isOpen: settingsOpen, close: closeSettings, open: (at) => openSettings({ api, project: st.project, title: st.title, connect: () => openPlace('chats'), nameOf: nameOfLane, onFaceCheck: () => goView('face-check'), notSaved: (line) => notice([{ text: line, fault: true }]), toFilm: async (id, to) => { await liveSync.goFilm(id); if (st.project !== id) return false; goView('settings', to); return true; }, openAt: (technique) => goView('footage', technique), ...(typeof at === 'string' ? { open: at } : at), closed: () => { draw(); liveSync.readRuleAgain(); if (firstFlow.firstMinute()) liveSync.reread(); typedBack(); } }) },
   review: { label: 'Review', isOpen: reviewOpen, close: closeReview, open: (at) => openReview({ api, project: st.project, title: st.title, film: st.film, at, onGoto: reviewGoto, closed: draw }) },
   sent: { label: 'Sent', isOpen: sentOpen, close: closeSent, open: () => openSent({ api, project: st.project, title: st.title, onWatch: (name) => goView('watch', name), closed: draw }) },
   watch: { label: 'Watch', isOpen: watchOpen, close: closeWatch, open: (ver) => openWatch({ api, project: st.project, title: st.title, version: ver, closed: draw }) },

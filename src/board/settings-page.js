@@ -10,14 +10,14 @@ export const settingsOpen = () => !!P;
 
 // `open` is the group it opens at, or 'chat:<lane>'; `rule` a rule or a suggestion by its id, or what was learned
 // ("learned:<id>"); true for the first there is. `openAt` shows a technique where it stands (footage.js),
-// `onFaceCheck` opens the check of the strangers.
-export async function openSettings({ api, project, title = null, open = null, rule = null, connect, nameOf, openAt, onFaceCheck, closed = () => {} }) {
+// `onFaceCheck` opens the check of the strangers, `toFilm` another film's settings (settings.js).
+export async function openSettings({ api, project, title = null, open = null, rule = null, connect, nameOf, openAt, onFaceCheck, notSaved, toFilm, closed = () => {} }) {
   if (P || !project || !api) return;
   const me = P = { page: null };
   await Promise.all(['page', 'settings', 'techniques'].map(sheet));
   if (P !== me) return;
   const page = me.page = openPage({ name: 'settings-page', label: 'Settings', here: 'settings', title, field: false, round: true, closed: () => { P = null; closed(); } });
-  me.set = page.add(settingsRoom(page, { api, project, title, open, connect, onFaceCheck, newRule: () => me.kept?.writeRule() }));
+  me.set = page.add(settingsRoom(page, { api, project, title, open, connect, onFaceCheck, notSaved, toFilm, newRule: () => me.kept?.writeRule() }));
   // On a phone it opens on the names of its groups: which of them he came for is his to say.
   if (innerWidth <= SMALL && !open && !rule) page.phase = 'list';
   page.show(me.set, 'film');

@@ -40,6 +40,7 @@ import { kindsOf, MAX_RANGE_S } from './preview-plan.mjs';
 import { createMomentSearch } from './moment-search.mjs';
 import { loadProjectLabelContext } from './clip-labels.mjs';
 import { SPEECH, SPEECH_AT } from './speech-switch.mjs';
+import { APP, placeAt } from './links.mjs';
 import { wordsIn, loudIn, momentOf, clock } from './stretch-facts.mjs';
 import { answersOf, notesOn } from './moments-said.mjs';
 import { momentWords, ofMoment, ofUnsure } from './note-origin.mjs';
@@ -129,7 +130,7 @@ const countOf = ({ of, question, title = null, count, missing, held }) => {
 };
 const cents = (x) => Math.round(x * 100) / 100;
 
-export function createChatView({ store, previews, dataDir, api, boardOrigin, shotsOf, pathOf, log = () => {}, now = () => Date.now() }) {
+export function createChatView({ store, previews, dataDir, api, boardOrigin, opens = boardOrigin, shotsOf, pathOf, log = () => {}, now = () => Date.now() }) {
   const dir = path.join(dataDir, 'shown');
   const board = fs.realpathSync(new URL('./board/', import.meta.url));
   const here = fs.realpathSync(new URL('./chat-view/', import.meta.url));
@@ -139,7 +140,7 @@ export function createChatView({ store, previews, dataDir, api, boardOrigin, sho
   const isOn = (project) => store.settingOf(project, SWITCH) === true;
   const anyOn = () => store.listProjects().some((p) => isOn(p.id));
   // Short, so it stays on one line of a terminal and can be pressed there.
-  const openAt = (rec) => `${boardOrigin}/?shown=${rec.id}`;
+  const openAt = (rec) => (opens === APP ? placeAt(APP, rec.project, 'shown', rec.id) : `${boardOrigin}/?shown=${rec.id}`);
   // What asks the person for the folder a clip is in: never what reads one in without them.
   const bringIn = (project) => `node bin/cut0.mjs use --project ${project} --footage <the folder it is in>`;
 

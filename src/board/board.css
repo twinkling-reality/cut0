@@ -100,6 +100,15 @@ p { margin: 0; }
 .only-line + .only-more { margin-top: 32px; }
 .only-more:hover { color: var(--ink); }
 :is(.only-action, .only-more):focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+/* What stands before the page's modules are here (index.html): it says by itself, with no script, that it takes long, and
+   after a longer wait how to go on. Each comes in the place of nothing, so nothing moves. */
+.opening-first { margin: 0; animation: opening-off 1ms 3s forwards; }
+.opening-slow { position: absolute; top: 0; left: 0; right: 0; visibility: hidden; animation: opening-on 1ms 3s forwards; }
+.opening-long { position: absolute; top: calc(var(--large-line) * 2 + var(--gap) * 2); left: 0; display: flex; gap: 8px; visibility: hidden; animation: opening-on 1ms 12s forwards; }
+html:not([data-app]) .opening-long [data-way="app"] { display: none; }
+.opening-long .only-action { margin-top: 0; }
+@keyframes opening-on { to { visibility: visible; } }
+@keyframes opening-off { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .only-action, .only-more { transition: none; } .only-action:active { transform: none; } }
 .plane { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .items { position: absolute; inset: 0; }

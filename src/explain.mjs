@@ -1472,9 +1472,16 @@ function getCachedExplain(store, project, opts) {
 }
 
 // The same for the page, with others answered between the steps. Every step is of one moment: when the log or a
-// file moves on meanwhile it starts again, and the second time it goes through in one.
+// file moves on meanwhile it starts again, unless all that is new are measurements of the clips, which come one after another
+// while a film is analysed and of which each step takes what is there; and after IN_TURNS times it goes through in one.
+const IN_TURNS = 4;
 async function explainInTurns(store, project, opts) {
-  const still = ({ slot, key }) => { const now = placeOf(store, project, opts); return now.slot === slot && now.key === key; };
+  const since = store.db.prepare(`SELECT EXISTS (SELECT 1 FROM events WHERE id = ?1 AND hash = ?2)
+    AND NOT EXISTS (SELECT 1 FROM events WHERE id > ?1 AND kind NOT IN ('run', 'observation', 'asset-media', 'asset-hash')) AS same`);
+  const still = ({ slot, key, head }) => {
+    const now = placeOf(store, project, opts);
+    return now.key === key && (now.slot === slot || since.get(head.id, head.hash)?.same === 1);
+  };
   const run = async (at) => {
     const steps = explainSteps(store, project, opts);
     for (;;) {
@@ -1484,11 +1491,15 @@ async function explainInTurns(store, project, opts) {
       if (!still(at)) return null;
     }
   };
-  const at = placeOf(store, project, opts);
-  if (at.slot.entries.has(at.key)) return at.slot.entries.get(at.key);
-  // Asked for twice at once, it is read once.
-  if (!at.slot.going.has(at.key)) at.slot.going.set(at.key, run(at).finally(() => at.slot.going.delete(at.key)));
-  return (await at.slot.going.get(at.key)) ?? getCachedExplain(store, project, opts);
+  for (let n = 0; n < IN_TURNS; n++) {
+    const at = { ...placeOf(store, project, opts), head: store.head() };
+    if (at.slot.entries.has(at.key)) return at.slot.entries.get(at.key);
+    // Asked for twice at once, it is read once.
+    if (!at.slot.going.has(at.key)) at.slot.going.set(at.key, run(at).finally(() => at.slot.going.delete(at.key)));
+    const got = await at.slot.going.get(at.key);
+    if (got) return got;
+  }
+  return getCachedExplain(store, project, opts);
 }
 
 const clipIn = (state, project, { clip, version = null }) => {

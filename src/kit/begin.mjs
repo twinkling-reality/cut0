@@ -217,7 +217,7 @@ function picturesSaid(p, { ask, again }) {
 // open(): cut0's records and the film of the folder; message: what they wrote, or null; waitMs: how long their yes and the folder are
 // waited for.
 // short(): whether this Mac is so short of memory that cut0 starts nothing (heavy/gate.mjs): no pace of before says how long that lasts.
-export async function beginIn(dir, { open, keyDir = null, port = null, message = null, day = null, waitMs = WAIT_MS, short = async () => false }) {
+export async function beginIn(dir, { open, keyDir = null, port = null, origin = port ? `http://localhost:${port}` : null, message = null, day = null, waitMs = WAIT_MS, short = async () => false }) {
   const at = await opened({ open, dir, until: Date.now() + waitMs, keyDir }); const how = "cut0 kit begin . --asked - <<'THEIRS'";
   if (at.which) return at;
   if (at.say) {
@@ -234,7 +234,7 @@ export async function beginIn(dir, { open, keyDir = null, port = null, message =
     const of = g.files.filter((x) => !day || (x.filmed.day === date && (!clock || (x.filmed.clock ?? '') >= clock))); const clips = clipsOf(g, { of, names }); const songs = g.songs.map((s) => ({ ...s, name: nameOf(s.file) }));
     const begin = 'cut0 kit begin .';
     const { films } = readSentLedger(store, project); const newest = films.find((f) => f.current)?.name ?? films[0]?.name ?? null;
-    const stills = store.settingOf(project, FRAMES) === true; const origin = port ? `http://localhost:${port}` : null; const talks = clips.some((c) => c.talk || c.type !== 'image' && !c.sound?.none);
+    const stills = store.settingOf(project, FRAMES) === true; const talks = clips.some((c) => c.talk || c.type !== 'image' && !c.sound?.none);
     const film = filmIs(store, project, { reader: g.reader, songs, root: path.resolve(dir), message, made: films.length > 0 }); const { song } = film;
     const asks = [
       ...film.asks,

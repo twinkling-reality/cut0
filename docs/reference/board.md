@@ -268,6 +268,18 @@ has, or by what it is.
 | `/#/x/<id>` | The version an exported file is of, with its Download |
 | `/#/part/<id>` | That part, open. The page keeps it in the address while a part is open |
 
+Where the Mac app is, agents get the same places as addresses that open in the app, and give those to the person. Each one
+only shows something. None changes a setting.
+
+| Address | What it opens in the app |
+| --- | --- |
+| `cut0://at/<film>` | That film |
+| `cut0://at/<film>/<view>/<at>` | A page of it, and a place on that page: `cut0://at/island-trip/settings/permissions` |
+| `cut0://see/<ids>`, `cut0://p/<id>`, `cut0://x/<id>` | The versions, the post or the file with those ids |
+| `cut0://open` | The app |
+
+A browser that is not signed in offers "Open In App" first where the app is there, and "Sign In" below it.
+
 ## What the owner can do
 
 | Act | How | Owner op |
@@ -512,7 +524,11 @@ no name and no key, and it signs nobody in. `/#/p/<id>` still opens a post.
 `newer` and `line`.
 
 Opened in a browser that is not signed in, the page says how to sign in, and goes on to the address by
-itself once that is done, in this tab or another.
+itself once that is done, in this tab or another. So does an address of a page of a film, and of a place on
+it: signing in with a link of one use, which is another address, comes back to it.
+
+While its files are still on their way, the page says after three seconds that cut0 is busy and that it goes on by
+itself, and after twelve it offers Reload and, where the app is there, Open In App. None of that waits for a script.
 
 `/?shown=<id>` is the address `show_footage` gives: the clips it showed, in its order, small in a row at the foot, and the one in
 hand large on the left. `Left` and `Right` go through them. `Space` plays its chosen seconds, `W` the whole clip, with those seconds

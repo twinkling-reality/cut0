@@ -111,10 +111,11 @@ export function createAgentWork({ store, titleOf = () => null, called = () => ({
     // Each by itself: asked for both at once, SQLite reads the whole log.
     ends: db.prepare('SELECT (SELECT min(id) FROM events) AS a, (SELECT max(id) FROM events) AS b'),
     from: db.prepare('SELECT id, time FROM events WHERE id >= ? ORDER BY id LIMIT 1'),
-    made: db.prepare(`SELECT id, time, kind, ref, actor, payload FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(MAKES)}) ORDER BY id DESC`),
-    notes: db.prepare(`SELECT actor, count(*) AS n FROM events WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(NOTES)}) GROUP BY actor`),
+    // Kind by kind: what agents make is little among all that was found in the clips since.
+    made: db.prepare(`SELECT id, time, kind, ref, actor, payload FROM events INDEXED BY events_kind WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(MAKES)}) ORDER BY id DESC`),
+    notes: db.prepare(`SELECT actor, count(*) AS n FROM events INDEXED BY events_kind WHERE project = ? AND class <> 'N' AND id >= ? AND actor_type = 'agent' AND kind IN (${list(NOTES)}) GROUP BY actor`),
     read: db.prepare(`SELECT DISTINCT c.lane, r.record FROM calls c JOIN call_records r ON r.call = c.id WHERE c.time >= ? AND +c.project = ? AND c.lane IS NOT NULL AND r.change = 'read' AND r.record GLOB '${CLIP}'`),
-    makers: db.prepare(`SELECT DISTINCT actor AS lane FROM events WHERE project = ? AND class <> 'N' AND id > ? AND actor_type = 'agent' AND +kind IN (${list([...MAKES, ...NOTES])})`), // + : in the order they came, not kind by kind
+    makers: db.prepare(`SELECT actor AS lane FROM events INDEXED BY events_kind WHERE project = ? AND class <> 'N' AND id > ? AND actor_type = 'agent' AND kind IN (${list([...MAKES, ...NOTES])}) GROUP BY actor ORDER BY min(id)`), // in the order they came
     heldBy: db.prepare('SELECT held_by AS lane FROM branch_states WHERE branch = ? AND held IS NOT NULL'),
   };
 

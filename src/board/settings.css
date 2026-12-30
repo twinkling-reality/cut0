@@ -22,8 +22,20 @@
 .settings .st-row-hit:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-row-text { display: flex; flex-direction: column; min-width: 0; width: 100%; }
 .settings .st-row-sub { margin-top: 2px; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: normal; }
-.settings .st-own { flex: none; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
+.settings .st-own { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: var(--label-size); line-height: var(--label-line); font-weight: 400; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
+.settings .st-own.mark { flex: none; max-width: none; color: var(--ink-2); }
+.settings .st-own.refused { color: var(--ink); font-weight: 600; }
+/* Beside a name with a line under it, on the name's own line: the line under it keeps its width whatever stands there. */
+.settings .st-row.has-sub > .st-own { position: absolute; right: 42px; top: 7px; max-width: 45%; }
+/* A phone has the room for the setting's name alone: which film it is stands over the rows. */
+.page.small .st-own:not(.mark) { display: none; }
+.page.small .st-row.has-sub > .st-own { top: 11px; }
 .settings .st-row.has-sub > .st-switch { margin-top: 1px; }
+/* Pressed, and not in yet; and one whose setting is not read yet, which stands as neither. */
+.settings .st-switch[aria-busy=true] > .switch-sign { opacity: 0.6; }
+.settings .st-switch:disabled > .switch-sign { cursor: default; }
+.settings .st-switch > .switch-sign.unread { background: var(--hair); }
+.settings .st-switch > .switch-sign.unread::after { opacity: 0; }
 /* A row too long for its line: the name gives way to its value and is cut, whole on the right; a
    typed value (the title) gives way to its name. */
 .settings .st-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -56,7 +68,19 @@
 .settings .st-rest { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 /* Saved + Undo and per-film override reset controls. */
 .settings .st-saved, .settings .st-own-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: var(--row); font-size: var(--text-size); line-height: var(--text-line); }
-.settings .st-saved.compact { margin: 0 0 var(--row) 8px; }
+/* The question before a switch turns for every film: over the rows under it, which keep their place. */
+.settings .st-ask { z-index: 2; box-sizing: border-box; padding: 12px; border-radius: 10px; background: var(--page); outline: 1px solid var(--rule); }
+.settings .st-ask[hidden], .settings .st-done[hidden] { display: none; }
+.settings .st-ask p { margin: 0; font-size: var(--text-size); line-height: var(--text-line); color: var(--ink-2); }
+.settings .st-ask .st-ask-title { font-weight: 600; color: var(--ink); }
+.settings .st-ask-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+/* On a phone what was saved stands at the foot, over the names of the views. */
+.settings .st-done { z-index: 1; left: 10px; right: 10px; bottom: 56px; padding: 6px 8px; border-radius: 10px; background: var(--page); }
+.settings .st-saved.compact { justify-content: space-between; margin: 0; }
+/* The way to another film's settings, beside the film's name. */
+.st-film-pick { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.st-film-pick:hover { background: var(--hair); }
+.st-film-pick:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .settings .st-saved-text, .settings .st-own-text { color: var(--ink-2); }
 .settings .st-inline-btn { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--button); color: var(--ink); font: var(--name-weight) var(--label-size)/var(--label-line) var(--face); letter-spacing: 0; cursor: pointer; transition: background-color 150ms ease-out; }
 .settings .st-inline-btn:hover { background: var(--hair); }

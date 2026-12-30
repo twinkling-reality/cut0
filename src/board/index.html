@@ -4,9 +4,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cut0</title>
 <link rel="stylesheet" href="/board.css">
+<script async src="/boot.js"></script>
+<script type="module" src="/app.js"></script>
+<main id="board" class="canvas"><section class="only" data-opening>
+<p class="opening-first">Opening the board.</p>
+<div class="opening-slow" role="status"><h1 class="only-title">cut0 is busy</h1><p class="only-line">Still opening. This page goes on by itself.</p></div>
+<div class="opening-long"><button type="button" class="only-action" data-way="reload">Reload</button><button type="button" class="only-action" data-way="app">Open In App</button></div>
+</section></main>
 <link rel="stylesheet" href="/chapters.css">
 <link rel="stylesheet" href="/films.css">
 <link rel="stylesheet" href="/first-rules.css">
-<script type="module" src="/app.js"></script>
-<main id="board" class="canvas"><section class="only" data-opening>Opening the board.</section></main>
 </html>

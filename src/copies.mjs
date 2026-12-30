@@ -27,10 +27,11 @@ const OWNER_READER = Object.freeze({ owner: true, seen: () => true, shown: () =>
 const buildCopyIndex = kept(
   'which clips are copies',
   readCopyIndex,
-  (store, project, was, since) => (store.db.prepare(`SELECT 1 FROM events WHERE id > ? AND (kind IN ('asset', 'asset-path', 'asset-media', 'asset-hash')
-    OR (kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('loudness.momentary', 'motion.ydif', 'copy.of'))) LIMIT 1`).get(since, project) ? null : was),
+  (store, project, was, since) => (toldAnew(store, project, since) ? null : was),
   { also: prints },
 );
+const toldAnew = (store, project, since) => !!store.db.prepare(`SELECT 1 FROM events WHERE id > ? AND (kind IN ('asset', 'asset-path', 'asset-media', 'asset-hash')
+  OR (kind = 'observation' AND project = ? AND json_extract(payload, '$.name') IN ('loudness.momentary', 'motion.ydif', 'copy.of'))) LIMIT 1`).get(since, project);
 
 // How many pictures were made ready, and the newest of them: those made again take the place of the old.
 function prints(store, project) {
@@ -203,10 +204,23 @@ function movesAlike(a, b) {
   if (!still) return 0;
   return fits(still, MOVES, PARTS) || Math.max(...MOVED.map((by) => fits(movement(a(0), b(by)), MOVES_MOVED, PARTS_MOVED)));
 }
+// How alike they are over what both have, as pearson() below says it of two lists without gaps; -1 where they are no pair for it.
+function alikeInAll(a, b) {
+  const most = Math.min(a.length, b.length);
+  let n = 0; let sa = 0; let sb = 0;
+  for (let k = 0; k < most; k++) if (a[k] !== null && b[k] !== null) { n++; sa += a[k]; sb += b[k]; }
+  const [ma, mb] = [sa / n, sb / n];
+  let num = 0; let da = 0; let db = 0;
+  for (let k = 0; k < most; k++) if (a[k] !== null && b[k] !== null) { const x = a[k] - ma; const y = b[k] - mb; num += x * y; da += x * x; db += y * y; }
+  const of = num / Math.sqrt(da * db);
+  return Number.isFinite(of) ? of : -1;
+}
 // Two clips' movement held against each other: how alike it is, how much the one that moves least and the
 // one that moves most vary, how often both go up and down, and how far their worst second is apart. null when
 // they have too little in common to say it of, or are less alike than least.
 export function movement(a, b, least = -1) {
+  // Most pairs end here, and a film can have very many: so it is said with no list made of either.
+  if (least > -1 && !(alikeInAll(a, b) >= least - 1e-6)) return null;
   const both = a.map((v, k) => [v, b[k] ?? null]).filter(([x, y]) => x !== null && y !== null);
   const [x, y] = [both.map((p) => p[0]), both.map((p) => p[1])];
   const alike = pearson(x, y);
@@ -324,13 +338,25 @@ function marksOf(db, project, videos) {
   return new Map([...said].map(([id, all]) => [id, all.join(' ')]));
 }
 
+// Something about two clips, whichever is named first.
+function pairs() {
+  const of = new Map();
+  return {
+    get: (x, y) => of.get(x < y ? x : y)?.get(x < y ? y : x),
+    set(x, y, v) { const [k, l] = x < y ? [x, y] : [y, x]; if (!of.has(k)) of.set(k, new Map()); of.get(k).set(l, v); },
+  };
+}
+
 // Which of these videos are copies of one another, pair by pair: [{ a, b, similarity, method }]. only: the
 // pairs of this one. What is kept of them is read from the tables themselves, so of those that are out too.
 // before: what is known of the pairs, brought up to date here.
-function linksAmong(store, project, videos, only = null, before = null) {
+function linksAmong(...given) { const steps = linkSteps(...given); let x; do x = steps.next(); while (!x.done); return x.value; }
+// Of the pairs held against each other in one go, between two steps: a few hundredths of a second.
+const PAIRS_A_STEP = 4000;
+function* linkSteps(store, project, videos, only = null, before = null) {
   const db = store.db;
   const marks = before && marksOf(db, project, videos);
-  const asBefore = (v) => !!before && before.marks.get(v.id) === marks.get(v.id);
+  const same = new Set(before ? videos.filter((v) => before.marks.get(v.id) === marks.get(v.id)).map((v) => v.id) : []);
   const about = (x, y) => !only || x === only || y === only;
   // Step 1: fast candidate pair filter by exact hash OR duration+aspect proximity.
   const pairCandidates = [];
@@ -345,8 +371,7 @@ function linksAmong(store, project, videos, only = null, before = null) {
     g.push(v);
   }
   const confirmedEdges = []; // { a, b, similarity, method }
-  const seenPair = new Set();
-  const pairOf = (x, y) => (x < y ? `${x}\0${y}` : `${y}\0${x}`);
+  const seenPair = pairs();
 
   // What the look at two clips said, when the newer came in: a yes links them, a no is not asked again. Where
   // it could say neither (nothing moved at the places it looked at), what is kept of both clips is asked.
@@ -356,7 +381,7 @@ function linksAmong(store, project, videos, only = null, before = null) {
     for (const x of value.looked ?? []) {
       if (!known.has(x.asset)) continue;
       const open = ['nothing', 'unsure'].includes(x.pictures) && x.sound !== 'other';
-      if (!open) seenPair.add(pairOf(asset, x.asset));
+      if (!open) seenPair.set(asset, x.asset, true);
       if (value.of === x.asset && about(asset, x.asset)) confirmedEdges.push({ a: value.of, b: asset, similarity: value.numbers?.looks ?? 1, method: (value.by ?? ['pictures']).join('+') });
     }
   }
@@ -364,7 +389,7 @@ function linksAmong(store, project, videos, only = null, before = null) {
     for (let i = 0; i < g.length; i++) {
       for (let j = i + 1; j < g.length; j++) {
         if (!about(g[i].id, g[j].id)) continue;
-        seenPair.add(pairOf(g[i].id, g[j].id));
+        seenPair.set(g[i].id, g[j].id, true);
         confirmedEdges.push({ a: g[i].id, b: g[j].id, similarity: 1, method: 'sha256' });
       }
     }
@@ -373,6 +398,7 @@ function linksAmong(store, project, videos, only = null, before = null) {
   // Duration + display aspect ratio pre-filter (tight <= 0.15s or 0.5% duration diff).
   const byDur = videos.filter((v) => v.duration > 0.25).sort((x, y) => x.duration - y.duration);
   for (let i = 0; i < byDur.length; i++) {
+    if (i % 200 === 199) yield;
     const a = byDur[i];
     for (let j = i + 1; j < byDur.length; j++) {
       const b = byDur[j];
@@ -384,10 +410,10 @@ function linksAmong(store, project, videos, only = null, before = null) {
         const rb = b.w / b.h;
         if (Math.abs(ra - rb) / Math.max(ra, rb) > 0.12) continue;
       }
-      const pair = pairOf(a.id, b.id);
-      if (seenPair.has(pair)) continue;
-      if (asBefore(a) && asBefore(b)) {
-        if (before.links.has(pair)) pairCandidates.push([a, b, before.links.get(pair)]);
+      if (seenPair.get(a.id, b.id)) continue;
+      if (same.has(a.id) && same.has(b.id)) {
+        const link = before.links.get(a.id, b.id);
+        if (link) pairCandidates.push([a, b, link]);
         continue;
       }
       pairCandidates.push([a, b]);
@@ -397,16 +423,18 @@ function linksAmong(store, project, videos, only = null, before = null) {
   }
 
   // Step 2: load loudness, motion, and visual embeddings ONLY for duration-matched candidates!
-  const links = new Map();
+  const links = pairs();
   if (pairCandidates.length) {
     const loudMap = loadContours(db, project, 'loudness.momentary', needFeatureIds);
     const motionMap = loadContours(db, project, 'motion.ydif', needFeatureIds, new Map(videos.map((v) => [v.id, v.duration])));
     const embMap = loadSampledEmbeddings(db, project, needFeatureIds);
 
+    let n = 0;
     for (const [a, b, link] of pairCandidates) {
+      if (++n % PAIRS_A_STEP === 0) yield;
       if (link) {
         confirmedEdges.push(link);
-        links.set(pairOf(a.id, b.id), link);
+        links.set(a.id, b.id, link);
         continue;
       }
       const moves = movesAlike(motionMap.get(a.id), motionMap.get(b.id));
@@ -435,7 +463,7 @@ function linksAmong(store, project, videos, only = null, before = null) {
         method: [sounds !== null && 'audio', vCos !== null && 'visual', 'motion'].filter(Boolean).join('+'),
       };
       confirmedEdges.push(found);
-      links.set(pairOf(a.id, b.id), found);
+      links.set(a.id, b.id, found);
     }
   }
   if (before) Object.assign(before, { marks, links });
@@ -468,7 +496,7 @@ function readCopyIndex(store, project, anew = false) {
   const videos = videosOf(store, project, { out: gone.size > 0 });
   const films = compared.get(store.db) ?? new Map();
   compared.set(store.db, films);
-  const before = (!anew && films.get(project)) || { marks: new Map(), links: new Map() };
+  const before = (!anew && films.get(project)) || { marks: new Map(), links: pairs() };
   const confirmedEdges = linksAmong(store, project, videos, null, before);
   if (!anew) films.set(project, before);
 
@@ -781,6 +809,20 @@ export function buildPhotoNearCopyGroups(store, project, gone = new Set(), {
     });
   }
   return groups;
+}
+
+// The part of it that takes long where a film has many new clips, in turns with whatever else is asked for: the clips
+// held against each other. What came of it is kept (compared), so the index is made of it in one go after that.
+export async function compareInTurns(store, project, mostMs = 40) {
+  const films = compared.get(store.db) ?? new Map();
+  compared.set(store.db, films);
+  const before = films.get(project) ?? { marks: new Map(), links: pairs() };
+  const [at, also] = [store.head().id, prints(store, project)];
+  if (before.at !== undefined && before.also === also && !toldAnew(store, project, before.at)) return;
+  const steps = linkSteps(store, project, videosOf(store, project, { out: clipsOut(store.db, project).size > 0 }), null, before);
+  let t = performance.now();
+  while (!steps.next().done) if (performance.now() - t > mostMs) { await new Promise((go) => { setImmediate(go); }); t = performance.now(); }
+  if (compared.get(store.db) === films) films.set(project, Object.assign(before, { at, also }));
 }
 
 export function copyIndexOf(store, project) {

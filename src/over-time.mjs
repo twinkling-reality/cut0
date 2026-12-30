@@ -67,6 +67,8 @@ const NEAR_S = 2;
 // Between two versions measured: twice the time the last one took, so that this is never more than a third.
 const REST = 2;
 const LEAST_REST_MS = 15;
+// How long the page's list of what was learned is worked at in one go.
+const TURN_MS = 40;
 // Of a version, at most this many cut words are listened to; where none of them is heard, none is.
 const MOST_HEARD = 6;
 // A word cut0 speaks of by itself is cut well inside, where its times can be a little off, and worth hearing.
@@ -253,8 +255,9 @@ function createOverTime({ store }) {
     const asks = q.asks.all(project).map((a) => ({ id: a.id, time: a.time, text: a.text, kind: 'ask', topics: [], place: placeOf(project, 'ask', a) }));
     const list = [...history.said(project), ...asks].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     const out = [];
-    for (const s of list) {
-      const twin = out.find((x) => plain(x.text) === plain(s.text) && Math.abs(Date.parse(x.time) - Date.parse(s.time)) < SAME_MESSAGE_MS);
+    for (const said of list) {
+      const s = { ...said, bare: plain(said.text) };
+      const twin = out.find((x) => x.bare === s.bare && Math.abs(Date.parse(x.time) - Date.parse(s.time)) < SAME_MESSAGE_MS);
       const place = s.place ?? placeOf(project, s.kind, s);
       if (twin) { twin.ids.push(s.id); if (place.version && (!twin.place.version || twin.place.guess)) twin.place = place; continue; }
       out.push({ ...s, ids: [s.id], place });
@@ -297,7 +300,7 @@ function createOverTime({ store }) {
     const names = namedBy(r);
     const quotes = quotesOf(r);
     const own = new Set([r.id, ...r.qs.map((c) => c.row.id)]);
-    const same = (s) => { const w = plain(s.text); return w.split(' ').length >= FEWEST_WORDS && quotes.some((x) => x === w || (x.split(' ').length >= FEWEST_WORDS && ` ${w} `.includes(` ${x} `))); };
+    const same = (s) => { const w = s.bare; return w.split(' ').length >= FEWEST_WORDS && quotes.some((x) => x === w || (x.split(' ').length >= FEWEST_WORDS && ` ${w} `.includes(` ${x} `))); };
     const made = rules.rowOf(r).time;
     const list = saidOf(home).map((s) => ({ ...s, named: s.ids.some((id) => names.has(id)), own: s.ids.some((id) => own.has(id)) }))
       .filter((s) => s.named || s.own || same(s) || saysSame(r, s.text, false));
@@ -309,7 +312,7 @@ function createOverTime({ store }) {
   }
   // The words themselves: what was quoted of a long message, else the sentence of it that says it.
   function wordsOf(r, s) {
-    const quote = r.qs.map((c) => c.data.quote).find((x) => x && plain(s.text).includes(plain(x)));
+    const quote = r.qs.map((c) => c.data.quote).find((x) => x && s.bare.includes(plain(x)));
     if (quote) return short(quote);
     if (s.text.length <= WORDS_MAX) return short(s.text);
     return short(s.text.split(/(?<=[.!?])\s+|\n+/).find((x) => saysSame(r, x, false)) ?? s.text);
@@ -528,19 +531,32 @@ function createOverTime({ store }) {
     } };
   }
 
-  function learned(project) {
+  // In steps, a rule at a time: what is said of one rests on nothing said of another, so others may be answered between.
+  function* learnedSteps(project) {
     checkProjectId(project, 'project');
     store.needProject(project);
     const offered = rules.suggested(project).filter((s) => s.from === 'film').map((s) => ({ ...entryOf(s.film.id, rules.standing(s.film.id).find((r) => r.id === s.rule), project), offer: s.id }));
     const standing = rules.standing(project);
     const { entry, looking } = foundIn(project, [...standing.flatMap((r) => r.qs.map((c) => c.measure)), ...offered.map((e) => e.agents.check?.measure)]);
-    return { project, entries: [...(entry ? [entry] : []), ...standing.map((r) => entryOf(project, r)), ...keptOf(store, project)], offered, ...(looking ? { looking: true } : {}) };
+    const entries = [];
+    for (const r of standing) { entries.push(entryOf(project, r)); yield; }
+    return { project, entries: [...(entry ? [entry] : []), ...entries, ...keptOf(store, project)], offered, ...(looking ? { looking: true } : {}) };
+  }
+  function learned(project) { const steps = learnedSteps(project); let x; do x = steps.next(); while (!x.done); return x.value; }
+  async function learnedInTurns(project) {
+    const steps = learnedSteps(project);
+    let t = performance.now();
+    for (;;) {
+      const x = steps.next();
+      if (x.done) return x.value;
+      if (performance.now() - t > TURN_MS) { await new Promise((go) => { setImmediate(go); }); t = performance.now(); }
+    }
   }
   function route(p, query) {
     if (p !== '/api/board/learned') return undefined;
     const bad = [...query.keys()].find((k) => k !== 'project');
     if (bad) throw new Refusal({ field: bad, fix: `unknown query parameter ${JSON.stringify(bad)} on learned: give project.` });
-    return learned(query.get('project'));
+    return learnedInTurns(query.get('project'));
   }
   // What plays a version and a clip, handed in by the daemon (clip-heard.mjs).
   const use = (parts) => { sound = createClipHeard(parts); };

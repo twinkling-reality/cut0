@@ -82,11 +82,18 @@ export function createCopyHandlers(ctx, { sideBySide = lookAt } = {}) {
     const at = store.db.prepare('SELECT min(event) AS e FROM asset_paths WHERE project = ? AND asset = ?');
     const born = at.get(project, asset.id)?.e ?? Infinity;
     const all = (held ? store.filesHeld().filter((id) => store.assetPaths(id, null, { ever: true }).some((p) => p.project === project)).map((id) => store.getAsset(id)).filter((a) => a?.type === 'video') : store.listAssets(project, { type: 'video' }))
-      .filter((a) => a.id !== asset.id && mayBe(mine, clipOf(a)) && (store.heldOf(a.id) || !linkOf(project, a.id)?.of) && fileOfClip(project, a.id))
-      .map((a) => ({ asset: a, held: !!store.heldOf(a.id), off: Math.round(Math.abs(exactly(a) - mine.duration) / NEAR), born: at.get(project, a.id)?.e ?? 0 }))
+      .filter((a) => a.id !== asset.id && mayBe(mine, clipOf(a)))
+      .map((a) => ({ asset: a, off: Math.round(Math.abs(exactly(a) - mine.duration) / NEAR), born: at.get(project, a.id)?.e ?? 0 }))
       .filter((c) => c.born < born)
+      .map((c) => ({ ...c, held: !!store.heldOf(c.asset.id) }))
       .sort((x, y) => y.held - x.held || x.off - y.off || y.born - x.born);
-    return all.slice(0, Math.max(MOST_GLANCES, all.filter((c) => c.held).length)).map((c) => c.asset);
+    // Whether it is a copy itself and where its file is, which are looked up clip by clip, only as far down the list as it is read.
+    const out = [];
+    for (const c of all) {
+      if (!c.held && out.length >= MOST_GLANCES) break;
+      if ((c.held || !linkOf(project, c.asset.id)?.of) && fileOfClip(project, c.asset.id)) out.push(c.asset);
+    }
+    return out;
   }
 
   const input = (project, asset, file = null) => ({ ...clipOf(asset), file: file ?? fileOfClip(project, asset.id) ?? sourceFile(project, asset.id), stream: asset.plan?.video ?? 0, sound: soundOf(asset) });

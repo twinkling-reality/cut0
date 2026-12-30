@@ -12,10 +12,12 @@ import { resolveSentFilmMedia } from '../sent-films.mjs';
 import { messagePage } from '../message-page.mjs';
 import { PAGES } from '../board/page-words.js';
 import { STATIC_TYPES, readBody, readJson } from './http-utils.mjs';
+import { readInTurns } from './in-turns.mjs';
+import { aheadIn } from '../board-ahead.mjs';
 
 export function createBoardRoutes({
   store, ingest, previews, door, batches, craft, versionMovies, cutOpened, deliver,
-  passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port,
+  passkeys, stream, chats, loop, realData, boardFiles, boardOrigin, port, app = false,
   fromBoard, notBoard, hasSession, noSession, ownerText, pathOf, present, assetCard,
   followedRoute, rulesRoute, viewRoute,
 }) {
@@ -37,6 +39,8 @@ export function createBoardRoutes({
     if (!type || !inside(real, [boardFiles]) || real === boardFiles || dotted(path.relative(boardFiles, real).split(path.sep))) return null;
     return { real, type };
   };
+
+  const aheadOf = aheadIn((rel) => boardFile(rel)?.real ?? null);
 
   async function route(req, res, p, url, origin) {
     if (p === '/api/board/preview' || p.startsWith('/api/board/preview/') || p === '/api/board/previews' || p === '/api/board/stills') {
@@ -118,6 +122,8 @@ export function createBoardRoutes({
     const slim = slimOf(url.searchParams);
     const answer = (body) => { sendJson(res, 200, slim ? slim(body) : body); return true; };
 
+    await readInTurns(store, p, url.searchParams.get('project'));
+
     const followedView = followedRoute(p, url.searchParams);
     if (followedView !== undefined) return answer(followedView);
 
@@ -132,7 +138,7 @@ export function createBoardRoutes({
     if (p === '/api/board/told') return answer(loop.view(checkProjectId(url.searchParams.get('project'), 'project')));
 
     const rulesView = rulesRoute(p, url.searchParams);
-    if (rulesView !== undefined) return answer(rulesView);
+    if (rulesView !== undefined) return answer(await rulesView);
 
     const view = viewRoute(p, url.searchParams, slim);
     if (view !== undefined) return answer(await view);
@@ -264,16 +270,18 @@ export function createBoardRoutes({
     return true;
   }
 
-  function serveStatic(req, res, p) {
+  function serveStatic(req, res, p, url) {
     if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'method not allowed' });
     // The board lives on http://localhost, the origin a passkey can be bound to.
-    if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}` }); return res.end(); }
+    if (req.headers.host !== `localhost:${port}`) { res.writeHead(302, { location: `${boardOrigin}${p}${url.search}` }); return res.end(); }
     const rel = p === '/' ? 'index.html' : p.slice(1);
     const file = boardFile(rel);
     if (file) {
       try {
         // The very file checked: its resolved path, opened without following a link put there since.
-        const data = readRegularNoFollow(file.real);
+        let data = readRegularNoFollow(file.real);
+        // Where the Mac app is, the page offers it to a browser nobody is signed in in (sign-in.js).
+        if (rel === 'index.html') data = Buffer.from(aheadOf(app ? data.toString('utf8').replace('<html lang="en">', '<html lang="en" data-app>') : data.toString('utf8')));
         res.writeHead(200, { 'content-type': file.type, 'content-length': data.length, 'cache-control': 'no-cache' });
         return res.end(req.method === 'HEAD' ? undefined : data);
       } catch { /* gone or swapped since: not found */ }

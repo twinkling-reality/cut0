@@ -12,7 +12,8 @@ import { layNext } from './next.mjs';
 import { SET_UPS_ARE } from '../set-ups.mjs';
 import { askedOutInFiles } from '../asks-out.mjs';
 import { buildKitExport } from './export.mjs';
-import { cutLine, filmAt, linkTo } from '../links.mjs';
+import { APP, cutLine, filmAt, linkTo, withPlaces } from '../links.mjs';
+import { appHere } from '../app-here.mjs';
 import { problemsAt } from '../problems.mjs';
 import { columnsUsage } from './columns.mjs';
 import { filesIn } from './files-in.mjs';
@@ -96,13 +97,13 @@ function listIn(file, are) {
 }
 
 // A cut that was sent, with the line that opens it.
-function readyToWatch(out, port, project) {
+function readyToWatch(out, origin, project) {
   // Before it, what the shape of the cut is and what nobody said of it, for the agent.
   const told = [out.line, ...(out.sent?.shape ?? []), out.sent?.asks].filter(Boolean);
-  if (!port || !out.sent?.in_cut0) return { ...out, line: told.join('\n') };
+  if (!origin || !out.sent?.in_cut0) return { ...out, line: told.join('\n') };
   const problems = problemsAt(project, out.name);
   const line = [...told, `Everything that is wrong with it, in one list: ${problems}`].join('\n');
-  const for_person = cutLine(`http://localhost:${port}`, project, out.name);
+  const for_person = cutLine(origin, project, out.name);
   return { ...out, problems, for_person, line: `${line}\nEnd your answer to the person with this line, in the language you speak with them. The address opens on this Mac.\n${for_person}` };
 }
 
@@ -144,7 +145,7 @@ async function versionInCut0(store, project, file, { waitMs = 12000 } = {}) {
 
 function emit(a, given) {
   const out = a.made_in ? { ...given, made_in: a.made_in, ...(given.line ? { line: `In ${a.made_in}, where the film of this folder is made.\n${given.line}` } : {}) } : given;
-  console.log(a.json ? JSON.stringify(out, null, 2) : out.line ?? JSON.stringify(out, null, 2));
+  console.log(withPlaces(a.json ? JSON.stringify(out, null, 2) : out.line ?? JSON.stringify(out, null, 2), a.opens, a.film ?? out.project));
 }
 // What cut0's records say, for a question that a command can do without: null where they are not there, or not to be read now.
 function fromRecords(a, usual, ask) {
@@ -167,6 +168,8 @@ export async function runKitCli(a, rest, opts = {}) {
 async function runKit(a, rest, { usualData = null, port = null, keyDir = null } = {}) {
   const sub = rest[0];
   const args = rest.slice(1);
+  // Where what the person is given to open opens: the Mac app, where it is there.
+  const origin = a.opens = port ? (appHere({ dataDir: a.data ?? usualData, port }) ? APP : `http://localhost:${port}`) : null;
   if (!sub || sub === 'help' || a.help !== undefined) {
     const asked = sub === 'help' || a.help !== undefined;
     (asked ? console.log : console.error)(kitUsage(sub === 'help' ? args[0] : sub));
@@ -207,7 +210,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
     const { beginIn, MOST_WAIT_MS } = await import('./begin.mjs'); const dir = args[0] ?? '.'; let message = null;
     if (a.asked !== undefined) { if (typeof a.asked !== 'string') throw new Said('Say where their message is: --asked asked.txt, or --asked - for what is typed into it.'); try { message = fs.readFileSync(a.asked === '-' ? 0 : path.resolve(a.asked), 'utf8'); } catch { throw new Said(`${a.asked} is not there, or cannot be read. Nothing was kept.`); } }
     if (a.day === true) throw new Said('Say which day: --day 2026-07-04.');
-    const out = await beginIn(dir, { short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, port, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
+    const out = await beginIn(dir, { short: () => memoryShort(keyDir), open: () => filmFor(a, dir, usualData), keyDir, origin, message, day: typeof a.day === 'string' ? a.day : null, ...(a.wait === true ? { waitMs: MOST_WAIT_MS } : {}) });
     if (out.which) throw new Said(whichFilm(out.which));
     emit(a, out); return 0;
   }
@@ -216,6 +219,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
   const inside = BY_ITS_LISTS.includes(sub) ? fromRecords(a, usualData, (s) => madeInside(s, args[0] ?? '.', typeof a.project === 'string' ? a.project : null)) : null;
   if (inside) { a.made_in = path.relative(realFolder(args[0] ?? '.'), inside); args[0] = inside; }
   const { store, project, unread, films, close } = openOptionalStore(a, sub === 'helpers' ? '.' : args[0] ?? '.', ['clips', 'footage', 'look', 'stories', 'song', 'lay', 'voices', 'preview', 'send', 'try', 'next', 'inspect'].includes(sub) ? usualData : null);
+  a.film = project;
   if (a.instead === true && unread) throw new Said(`cut0's records of ${unread} were not read, so whether they have watched the cut you sent is not known. Nothing was made. Give this cut a name of its own, without --instead.`);
   try {
     if (sub === 'clips') {
@@ -270,7 +274,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
         e.message = `${out.line.replace(NOT_MADE, '')}\nThe lists are laid, so say none of it again, but there is no cut of them yet: ${e.message}\nThen: cut0 kit ${text('told') ? 'send' : 'preview'}, with the same options but the story and --say.`; throw e;
       }
       cut = await kept(cut, { keyDir, dir }, project);
-      emit(a, readyToWatch(await seen(dir, { ...out, ...cut, line: `${out.line.replace(NOT_MADE, '')}\n${cut.line}` }, { store, project }), port, project));
+      emit(a, readyToWatch(await seen(dir, { ...out, ...cut, line: `${out.line.replace(NOT_MADE, '')}\n${cut.line}` }, { store, project }), origin, project));
       return 0;
     }
 
@@ -320,7 +324,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
         store,
         project,
       });
-      emit(a, readyToWatch(await seen(dir, await kept(out, { keyDir, dir }, project), { store, project }), port, project));
+      emit(a, readyToWatch(await seen(dir, await kept(out, { keyDir, dir }, project), { store, project }), origin, project));
       return 0;
     }
 
@@ -331,7 +335,7 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       // With what they are told of it, it is made and sent at once.
       if (text('told') && out.changed.length) {
         const cut = await buildKitPreview(dir, { name: out.name, sent: true, told: text('told'), declared: out.declared.map((part) => ({ part, from_frame: 0, to_frame: Infinity })), clock: a['no-clock'] !== true, encoder: text('encoder') ?? 'auto', store, project });
-        emit(a, readyToWatch({ ...out, ...cut, line: `${out.line}\n${cut.line}` }, port, project));
+        emit(a, readyToWatch({ ...out, ...cut, line: `${out.line}\n${cut.line}` }, origin, project));
         return 0;
       }
       if (out.send) out.line += `\nThen send it: ${out.send}`;
@@ -345,8 +349,8 @@ async function runKit(a, rest, { usualData = null, port = null, keyDir = null } 
       if (out.step === 'done' && store && project) {
         const id = await versionInCut0(store, project, path.resolve(args[0] ?? '.', out.file));
         if (id) out.version = id;
-        if (port) {
-          out.for_person = `${out.part}, ${out.name}, is ready to watch beside the one it came from: ${id ? linkTo(`http://localhost:${port}`, [id]) : filmAt(`http://localhost:${port}`, project)}`;
+        if (origin) {
+          out.for_person = `${out.part}, ${out.name}, is ready to watch beside the one it came from: ${id ? linkTo(origin, [id]) : filmAt(origin, project)}`;
           out.line += `\nEnd your answer to the person with this line, in the language you speak with them. The address opens on this Mac.\n${out.for_person}`;
         }
       }

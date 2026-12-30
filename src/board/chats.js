@@ -76,7 +76,7 @@ export function chatsPart(S, { when, of, folderOf, none, connect }) {
 export function followChats(S, { read, on, load, draw }) {
   let drawn = 0;
   let over = false;
-  const idle = () => on() && !S.busy && !S.editing;
+  const idle = () => on() && !S.going.size && !S.editing;
   const look = async () => {
     if (!idle() || document.hidden) return;
     const v = await read().catch(() => null);

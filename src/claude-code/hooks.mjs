@@ -73,9 +73,9 @@ const isId = (v) => typeof v === 'string' && ID.test(v);
 // nothing else leaves this process, and what it has given the person itself it is not asked to give again.
 function given(h) {
   const text = typeof h.last_assistant_message === 'string' ? h.last_assistant_message.slice(0, MOST_READ) : '';
-  const ids = [...text.matchAll(/#\/see\/([bdpsx]\d{1,12}(?:-[bdpsx]\d{1,12})*)/g)].map((m) => m[1]).join('-').slice(0, 190);
+  const ids = [...text.matchAll(/(?:#\/|cut0:\/\/)see\/([bdpsx]\d{1,12}(?:-[bdpsx]\d{1,12})*)/g)].map((m) => m[1]).join('-').slice(0, 190);
   // The page of a film, which `cut0 kit send` gives for a cut.
-  const said = [ids, /\/\/localhost:\d+\/\?project=/.test(text) ? 'film' : ''].filter(Boolean).join('-');
+  const said = [ids, /\/\/localhost:\d+\/\?project=|cut0:\/\/at\//.test(text) ? 'film' : ''].filter(Boolean).join('-');
   return said ? { said } : {};
 }
 

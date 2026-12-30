@@ -41,7 +41,7 @@ import { endLine } from '../agent-loop/lines.mjs';
 import { SETTINGS, linesThere, planRemove, remove } from '../claude-code/hook-settings.mjs';
 import { filmFrom } from '../board/first-facts.js';
 import { roughly } from '../board/version-words.js';
-import { linkTo, permissionsAt } from '../links.mjs';
+import { filmAt, linkTo, permissionsAt } from '../links.mjs';
 import { clock, listed, plain, plural } from '../agent-loop/words.mjs';
 import { Said } from '../cli-said.mjs';
 import { skipIn } from '../ingest/folder.mjs';
@@ -77,7 +77,7 @@ const inside = (dir, root) => dir === root || dir.startsWith(root.endsWith(path.
 const size = (bytes) => (bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : bytes >= 1e9 ? `${Math.round(bytes / 1e8) / 10} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const length = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
-// signedIn(): whether the person has had cut0 open in a browser lately.
+// signedIn(): whether the person has had cut0 open in a browser lately, or in the Mac app, which signs itself in.
 // every: whether the person pressed Connect Claude. caller(port): the chat at the other end of a connection, or
 // null. showThere(project): shows a film on a page of cut0 that is open, or says false; forward(url): opens cut0
 // on the person's screen where none is. free(dir): the bytes free on its disk. ready(): footage is asked for, so cut0 may make
@@ -339,7 +339,7 @@ export function createOffers({
   // nothing, and never for another folder than the chat's own.
   const broughtBy = new Map();
   function showsFilm(r, from) {
-    const url = r.url ?? `${origin}/?project=${encodeURIComponent(r.project)}`;
+    const url = r.url ?? filmAt(origin, r.project);
     const out = { ...r, url, title: r.title ?? store.getProject(r.project)?.title ?? r.project };
     const folder = from && folderAs(from.folder);
     const own = folder && ((r.by_itself && r.made) || (r.on.chat && [...chatsIn(folder), chatAround(r.project, folder)].some((c) => c?.lane === r.on.chat)));

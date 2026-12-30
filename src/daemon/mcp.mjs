@@ -5,7 +5,8 @@ import { proofFor, proofForLane, QUESTION } from '../lead-door.mjs';
 import { handleMcp } from '../mcp.mjs';
 import { importBoard } from '../board-import.mjs';
 import { importFcp } from '../fcp/connector.mjs';
-import { sendJson, withQos } from '../media.mjs';
+import { attachJsonBuf, getJsonBuf, sendJson, withQos } from '../media.mjs';
+import { APP, withPlaces } from '../links.mjs';
 import { readBody, readJson, fcpSource } from './http-utils.mjs';
 
 // Tools whose call adds a record: answered 201 Created.
@@ -13,8 +14,21 @@ const WRITES = new Set(['propose', 'propose_many', 'board_post', 'lane_checkpoin
 
 export function createAgentRoutes({
   store, door, chats, chatKeys, offers, overview, filmChanges, ingest, heavy, fcpWatch, backupMaker,
-  leadToken, realData, footage, opts, log,
+  leadToken, realData, footage, opts, log, opens,
 }) {
+  // The film an answer is about, for the address of a place in its settings: the one that was asked of, by its
+  // name or in a cut0:// address, else the one film the caller hears of.
+  const filmOf = (ctx, a) => [a?.project, String(a?.uri ?? '').split(/[/?]/)[3]].find((id) => typeof id === 'string' && id && store.getProject(id)) ?? door.filmsOf(ctx)?.[0] ?? null;
+  // What goes out to an agent: where it says a place in Settings in words, the address that opens the app there
+  // stands before them.
+  const placed = (text, ctx, asked) => (text.includes('Settings, ') ? withPlaces(text, opens, filmOf(ctx, asked)) : text);
+  const give = (res, status, body, headers, ctx, asked) => {
+    if (opens !== APP) return sendJson(res, status, body, headers);
+    const kept = getJsonBuf(body);
+    const text = kept ? Buffer.concat([].concat(kept)).toString('utf8') : JSON.stringify(body);
+    return sendJson(res, status, attachJsonBuf({}, Buffer.from(placed(text, ctx, asked))), headers);
+  };
+  const refusedAt = (e, ctx, asked) => { if (opens === APP && e?.problems) e.problems = JSON.parse(placed(JSON.stringify(e.problems), ctx, asked)); return e; };
   const tokenCtx = (req) => {
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
     const t = m ? store.tokenFor(m[1]) : null;
@@ -45,7 +59,7 @@ export function createAgentRoutes({
     }
     const out = await handleMcp({ msg, headers: req.headers, door, ctx });
     if (out.body === undefined) { res.writeHead(out.status); res.end(); return true; }
-    sendJson(res, out.status, out.body, out.headers);
+    give(res, out.status, out.body, out.headers, ctx, { ...msg?.params?.arguments, uri: msg?.params?.uri });
     return true;
   }
 
@@ -74,12 +88,13 @@ export function createAgentRoutes({
 
     let m = /^\/api\/tools\/([a-z_]+)$/.exec(p);
     if (m && req.method === 'POST') {
-      const out = await door.call(m[1], ctx, await readJson(req));
+      const asked = await readJson(req);
+      const out = await door.call(m[1], ctx, asked).catch((e) => { throw refusedAt(e, ctx, asked); });
       // an export that wrote nothing (a dry run, a base listed) has no id
-      sendJson(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out);
+      give(res, WRITES.has(m[1]) && !out.duplicate && !out.dry_run && !(m[1] === 'export_fcpxml' && out.id === undefined) ? 201 : 200, out, {}, ctx, asked);
       return true;
     }
-    if (p === '/api/read' && req.method === 'GET') { sendJson(res, 200, await door.read(ctx, url.searchParams.get('uri'))); return true; }
+    if (p === '/api/read' && req.method === 'GET') { const uri = url.searchParams.get('uri'); give(res, 200, await door.read(ctx, uri), {}, ctx, { uri }); return true; }
     if (p === '/api/tokens' && req.method === 'POST') {
       const made = door.mint(ctx, await bodyOf());
       chatKeys.made(made.lane, made.token);
