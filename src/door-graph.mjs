@@ -43,6 +43,7 @@ import { rankMoments, parseMomentsQuery } from './moments.mjs';
 import { seenTold } from './happenings.mjs';
 import { parseSecondsQuery, tellSeconds } from './clip-seconds-told.mjs';
 import { withEvening } from './happenings/evening.mjs';
+import { parsePairs, tellPairs } from './pairs.mjs';
 import { projectCoverage, parseCoverageQuery } from './coverage.mjs';
 import { projectCopies, parseCopiesQuery } from './copies.mjs';
 import { projectLedger, parseLedgerQuery } from './ledger.mjs';
@@ -1183,6 +1184,11 @@ export function createGraphDoor({ store, notes = [], guard = (x) => x, markClean
       let proj; let clip;
       try { [proj, clip] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])]; } catch { throw new Refusal({ field: 'uri', fix: 'seconds address is cut0://seconds/<project>/<clip>[?long=3].' }); }
       return { uri, ...tellSeconds(store, proj, clip, parseSecondsQuery(new URLSearchParams(m[3] ?? '')), { owner: false, seen, shown, lane: calling.getStore() ?? null }) };
+    }
+    if ((m = /^cut0:\/\/pairs\/([^/?]+)(?:\/([^/?]+))?(?:\?(.*))?$/.exec(uri))) {
+      let proj; let of;
+      try { [proj, of] = [decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null]; } catch { throw new Refusal({ field: 'uri', fix: 'pairs address is cut0://pairs/<project>[/<happening>][?kind=boast].' }); }
+      const query = new URLSearchParams(m[3] ?? ''); return { uri, ...tellPairs(store, proj, of, parsePairs(query), { ...reader(), lane: calling.getStore() ?? null }) };
     }
     if (uri.startsWith('cut0://coverage/')) {
       const qIdx = uri.indexOf('?');

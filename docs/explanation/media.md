@@ -429,6 +429,27 @@ minutes after the filming ended. A clip that fails any of these is searched like
 else. Two things are not told of a file its camera wrote: that the recording was paused and went on in the same file, and a
 date or a mark that the camera itself burns into the picture.
 
+## Something said, and what came otherwise
+
+"Bend on two, jump on three", and they jump on two. The words are nothing alone, and neither is the jump. Three reads go together:
+
+- **The evening.** Every clip a search gives an agent says which happening it is of, with how many clips and minutes that is.
+  `cut0://happenings/<project>/<happening>` has all of them in the order they were filmed.
+- **One clock.** `cut0://range/<clip>/<in>-<out>?view=clock` lays the words with their times, the sounds, the movement, the people
+  and what somebody wrote in rows of half a second, so that what falls on one instant stands in one row.
+- **Pairs to look at.** `cut0://pairs/<project>` puts a rule, a warning, a vow, a boast, a bet, a claim, a question or a plan together
+  with what came otherwise. Each is a lead: it says what was said, what was measured or seen, and what is not known.
+
+A pair is put together only by one of these: two or three things measured that fall together soon after (a sudden movement with a laugh or
+a cry), a line that somebody wrote of the clip (it goes wrong, or the very thing is done), the opposite said, somebody saying they were
+right, or a count in which most moves on another number than the rule had. A laugh alone or a movement alone never does.
+
+It misses more than it finds. The words are matched to forms of English, so what is said in no such form is not there, and a pay-off
+that is only seen is found once somebody wrote it down. On made-up evenings written without sight of the rules, before any
+rule was changed for them, 10 of 24 planted pairs came back and none of 30 planted false ones. Ordinary talk with movements, laughs and mishaps strewn over
+1,200 clips at random gives about 30 pairs by chance, most of them a warning and then the very thing. So an empty answer is
+not that there is nothing, and a full one is no list of jokes.
+
 ## What happens when in a clip
 
 `cut0://seconds/<project>/<clip>?long=3` says which few seconds of a clip one would take for a place so long, each with why, and what
