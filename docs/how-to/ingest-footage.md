@@ -156,9 +156,8 @@ its reading-in stands (`state`), the same in a few plain words with how much of 
 Two more fields say what the line leaves out:
 
 - `waiting`: why nothing moves now, while the folder is not finished and ingest waits for the Mac:
-  "This Mac is busy now. Reading in goes on by itself when it is not." While new clips are still to be found, copied
-  small or looked at, which goes on over the load limit too: "This Mac is busy now. New clips are read in all the same,
-  one after another." The ingest line of `cut0 status --project` names what it waits on (load or memory).
+  "This Mac is busy now. Reading in goes on by itself when it is not." Where only the load is high, the steps go on
+  over the load limit too: "This Mac is busy now. Reading in goes on all the same, more slowly." The ingest line of `cut0 status --project` names what it waits on (load or memory).
 - `wrong`: what went wrong, in whole sentences: "10 tasks failed: ffmpeg is missing. Fix: brew install
   ffmpeg.", "The folder is not there any more. Fix: Put it back."
 
@@ -281,8 +280,9 @@ Clips taken in before cut0 did this are looked at once, after the next start and
 is waiting: those with a clip of the same length beside them. Their analysis stays as it is. For over a
 thousand made-up 4K videos that took half an hour on a Mac busy with other work, one clip at a time.
 
-The very same file in two films is listened to once: what was heard in it for the one is written for the other, as that
-film's own records. Not when a part of it is held back, and not when cut0's listener changed since.
+The very same file in two films is measured once: what was found in it for the one is written for the other, as that
+film's own records. Not when a part of it is held back, and not when the step or its settings changed since
+([The same file in two films](../explanation/media.md#the-same-file-in-two-films)).
 
 To have a copy measured by itself, ask for that step again on that clip alone.
 
@@ -304,7 +304,8 @@ These are options of `cut0 serve`:
   first look at them, the one that makes their pictures searchable, and what a first cut is made from: when a clip was
   filmed, how loud it is, what is heard and said in it, and the beats of the songs, which come first. Two at a time go
   on, as a Mac with much open has a high load and free cores, and one at a time while 90 percent of the cores' time or
-  more is in use. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
+  more is in use. The other steps go on behind them, two at once in all while cores are free and one while they are not,
+  where Jobs at once is two or more. These steps go before the other analysis for every clip, also with room for all of it: what runs in the
   background gets next to nothing on a Mac that fills up, and would keep the places until it has room again.
   A song is listened to right away, before the small copies of the clips are made: a cut is laid on its beats.
   What is said in the clips is read while the small copies are made too, one step at a time, so that the copies keep

@@ -189,9 +189,11 @@ export function createUriReader({
       const refused = refusedRecord(r);
       if (refused === 403) throw new Refusal({ field: 'uri', fix: `${m[1]} measured media the owner holds; it is not shared.` }, 403);
       if (refused) throw new Refusal({ field: 'uri', fix: `no run ${m[1]}.` }, 404);
-      // What was carried over from another file of the recording names that file, unless it is held since.
-      const { carried_from: from, ...params } = r.params ?? {};
-      return { uri, run: from && heldOf(from.asset) === true ? { ...r, params } : r };
+      // What was carried over from another file of the recording names that file, unless it is held since. That it was read off
+      // the same file in another film is not told: whoever works on one film hears nothing of another.
+      const { carried_from: from, read_before: _before, ...params } = r.params ?? {};
+      const told = from && from.asset !== r.asset && heldOf(from.asset) !== true;
+      return { uri, run: { ...r, params: told ? { ...params, carried_from: from } : params } };
     }
     if ((m = /^cut0:\/\/export\/(x\d+)$/.exec(uri))) {
       const x = store.getExport(m[1]);

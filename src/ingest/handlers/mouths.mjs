@@ -5,9 +5,11 @@ import path from 'node:path';
 import { overlaps } from '../../holds.mjs';
 import { toRange } from '../../records.mjs';
 import { speakingFaces } from '../../speech-faces.mjs';
+import { ASKED } from '../asked.mjs';
 import { AV_READS } from '../common.mjs';
 
-export function createMouths(ctx) {
+// here(clip): its playback copy is wanted, and made again where it was put away.
+export function createMouths(ctx, { here = async () => {} } = {}) {
   const { store, extractor, actor, sourceFile, soundFor, log } = ctx;
 
   async function look({ project, ref }) {
@@ -24,6 +26,8 @@ export function createMouths(ctx) {
     // Measured already, of these faces and this speech.
     const from = [faces.id, ...turns.map((t) => t.id)];
     if (of('speech.face').some((x) => from.every((id) => (x.derived_from ?? []).includes(id)))) return;
+    if ((await ctx.readBefore('speech-face', { project, ref }))?.write()) return;
+    await here(ref);
     const src = sourceFile(project, ref);
     const served = asset.media?.serve;
     const file = served && served !== src && asset.media?.proxy && !asset.media?.remux ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
@@ -31,21 +35,24 @@ export function createMouths(ctx) {
     if (stream === null) return;
     const found = await speakingFaces(extractor, { file, sound: src, stream, turns: turns.map(({ id: _id, ...t }) => t) });
     if (!found.length) return;
-    const run = store.startRun(await actor('speech-face', 'Vision lips against the sound'), project, { asset: ref, params: { fps: 15, local_only: true } });
+    const { tool, params } = ASKED['speech-face']();
+    const run = store.startRun(await actor('speech-face', tool), project, { asset: ref, params });
     store.observe(run, found.map(({ in_s, out_s, ...value }) => {
       const r = toRange(asset, in_s, out_s);
       return { name: 'speech.face', about: { asset: ref, in: r.in.toString(), out: r.out.toString() }, value, class: 'P', derived: from };
     }));
   }
-  // The step, and this after it. What the step did stands, also where this cannot be measured.
-  return (step) => async (job) => {
-    const out = await step(job);
-    if (out?.status !== 'skipped') {
-      try { await look(job); } catch (e) {
-        if (e?.name === 'AbortError') throw e;
-        log(`who is speaking in ${job.ref} could not be measured: ${String(e?.message ?? e).split('\n')[0]}`);
-      }
+  // After a step. What the step did stands, also where this cannot be measured.
+  async function mouths(job) {
+    try { await look(job); } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      log(`who is speaking in ${job.ref} could not be measured: ${String(e?.message ?? e).split('\n')[0]}`);
     }
+  }
+  const andMouths = (step) => async (job) => {
+    const out = await step(job);
+    if (out?.status !== 'skipped') await mouths(job);
     return out;
   };
+  return { mouths, andMouths };
 }

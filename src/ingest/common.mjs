@@ -210,7 +210,7 @@ export function createIngestContext({ store, extractor, dataDir, keyDir, dirs, l
   // full one, and the clips, their small copies and their stills do not wait for that.
   const actor = async (name, tool) => {
     if (name === 'segment') return extractorActor(name, tool, VERSION);
-    const isApple = ['sound', 'speech', 'vision', 'faces', 'prints', 'music', 'marks', 'follow'].includes(name);
+    const isApple = ['sound', 'speech', 'vision', 'faces', 'prints', 'music', 'marks', 'follow', 'speech-face'].includes(name);
     if (!isApple) return extractorActor(name, tool, `ffmpeg ${await toolVersion()}`);
     const v = await extractor.info();
     return extractorActor(name, tool, `${v.extract}; macOS ${v.os}`);

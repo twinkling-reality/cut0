@@ -14,6 +14,9 @@ const WORDS = "kind IN ('sound', 'speech')";
 // So many clips whose look for a copy of them (twin) comes next wait for it with their words: it is a matter of moments, and
 // a copy takes over what was read. The others are read before: that costs seconds, and their look may be hours away.
 const LOOKS_NEXT = 2;
+// Not while the same step runs on the same clip for another film: what it finds there is written here then (ingest/handlers/copy.mjs).
+const APART = "AND NOT EXISTS (SELECT 1 FROM main.jobs r WHERE r.status = 'running' AND r.kind = jobs.kind AND r.ref = jobs.ref AND r.project <> jobs.project AND r.kind <> 'scan')";
+const ON_TIME = "AND json_extract(data, '$.late') IS NULL";
 
 // tx: one transaction of the store. now: its clock.
 export function jobStore(db, { tx, now }) {
@@ -85,8 +88,8 @@ export function jobStore(db, { tx, now }) {
   // there, and the one of it that may start now. Null for none.
   const beforeLater = () => !!db.prepare(`SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ${LATER_TIER} LIMIT 1`).get()
     || !!db.prepare("SELECT 1 FROM preview_queue WHERE qos = 'owner' LIMIT 1").get();
-  const laterNow = () => (beforeLater() || db.prepare(`SELECT 1 FROM jobs WHERE status = 'running' AND tier >= ${LATER_TIER} LIMIT 1`).get() ? null
-    : db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier >= ${LATER_TIER} ORDER BY ${LATER_LENGTH_SQL}, id LIMIT 1`).get() ?? null);
+  const laterNow = (never = []) => (beforeLater() || db.prepare(`SELECT 1 FROM jobs WHERE status = 'running' AND tier >= ${LATER_TIER} LIMIT 1`).get() ? null
+    : db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND tier >= ${LATER_TIER} AND kind NOT IN (SELECT value FROM json_each(?)) ORDER BY ${LATER_LENGTH_SQL}, id LIMIT 1`).get(JSON.stringify(never)) ?? null);
   // The next step of the words of new clips while small copies are still to be made, or null: one at a time, so that the copies
   // keep the rest of the Mac. A clip that was heard is written down before the next is heard. Then the folders take turns, the one
   // that waited longest first: a folder that was just added does not wait for all the clips of one before it.
@@ -94,7 +97,7 @@ export function jobStore(db, { tx, now }) {
     if (!resources.includes(JOB_PLAN.speech[0])) return null;
     const song = "kind = 'sound' AND (SELECT type FROM assets WHERE assets.id = jobs.ref) = 'audio'";
     if (db.prepare(`SELECT 1 FROM jobs WHERE status = 'running' AND ${WORDS} AND tier = ${FIRST_ANALYSIS_TIER} AND NOT (${song}) LIMIT 1`).get()) return null;
-    const ready = `status = 'queued' AND resource = '${JOB_PLAN.speech[0]}' AND waiting = 0 AND tier = ${FIRST_ANALYSIS_TIER} ${late}`;
+    const ready = `status = 'queued' AND resource = '${JOB_PLAN.speech[0]}' AND waiting = 0 AND tier = ${FIRST_ANALYSIS_TIER} ${late} ${APART}`;
     const heard = db.prepare(`SELECT * FROM jobs WHERE ${ready} AND kind = 'speech' ORDER BY id LIMIT 1`).get();
     if (heard) return { ...jobOut(heard), early: true };
     const looks = db.prepare(`SELECT ref || ' ' || project AS clip FROM jobs WHERE kind = 'twin' AND status IN ('queued', 'running') AND tier < ${FIRST_ANALYSIS_TIER} AND json_extract(data, '$.late') IS NULL ORDER BY status = 'queued', id LIMIT ${LOOKS_NEXT}`).all().map((r) => r.clip);
@@ -193,38 +196,45 @@ export function jobStore(db, { tx, now }) {
     waitedFor: (kind, project) => db.prepare(`SELECT count(*) AS clips, count(CASE WHEN ${FRESH} THEN 1 END) AS fresh, count(CASE WHEN ${FRESH} AND (status = 'running' OR waiting = 0) THEN 1 END) AS ready, min(coalesce(started, created)) AS since
       FROM jobs WHERE kind = ? AND project = ? AND status IN ('queued', 'running') AND tier < ${LATER_TIER}`).get(kind, project),
     // only: of these kinds, for new footage, where all else is held back: what waits of another kind does not go
-    // before them then, only what runs. A song goes before the clips: there are few, and a cut is laid on its beats. not: a kind that is left out. onTime: without those that ran out of time
+    // before them then, only what runs. A song goes before the clips: there are few, and a cut is laid on its beats. not: kinds that are left out, but of what is
+    // caught up on for clips from before, where never names them. onTime: without those that ran out of time
     // before, which are tried again when there is room: on a Mac that stays full they would only use up their tries. first: kinds that
     // go before the others of their tier, for all clips. The others run behind everything else on this Mac: once they have the places and
     // it fills up, they keep them for as long as it is full, and what somebody waits for of the next clip never began.
     // What listens to a file of sound, so a song, waits for no small copy of a clip: there are few, each takes seconds, and no
     // cut can be laid before.
     // Nor do the words of the clips (wordsNext), which are marked then: early.
-    nextJob(resources = RESOURCES, { only = null, not = null, onTime = false, first: ahead = null } = {}) {
+    nextJob(resources = RESOURCES, { only = null, not = [], never = [], onTime = false, first: ahead = null } = {}) {
+      const late = onTime ? ON_TIME : '';
       const song = `(kind IN ('sound', 'music') AND tier = ${FIRST_ANALYSIS_TIER} AND (SELECT type FROM assets WHERE assets.id = jobs.ref) = 'audio')`;
       if (only) {
         const kinds = JSON.stringify(only);
-        const late = onTime ? "AND json_extract(data, '$.late') IS NULL" : '';
         const first = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' AND kind IN (SELECT value FROM json_each(?)) ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER, kinds);
-        const next = jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND (tier <= ? OR ${song}) AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ${late} ORDER BY tier, coalesce((SELECT type FROM assets WHERE assets.id = jobs.ref), '') <> 'audio', id LIMIT 1`)
+        const next = jobOut(db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND (tier <= ? OR ${song}) AND resource IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ${late} ${APART} ORDER BY tier, coalesce((SELECT type FROM assets WHERE assets.id = jobs.ref), '') <> 'audio', id LIMIT 1`)
           .get(first && !resources.every((r) => UNGATED.has(r)) ? FIRST_ANALYSIS_TIER - 1 : LATER_TIER - 1, JSON.stringify(resources), kinds)); // what is ungated waits for no small copy here either
         return next ?? (first && only.includes('speech') ? wordsNext(resources, late) : null);
       }
-      const media = db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND tier < ? LIMIT 1").get(FIRST_ANALYSIS_TIER);
+      const media = db.prepare(`SELECT 1 FROM jobs WHERE tier < ? AND (status = 'running' OR (status = 'queued' ${late})) LIMIT 1`).get(FIRST_ANALYSIS_TIER);
       const most = LATER_TIER - 1;
       const top = media ? FIRST_ANALYSIS_TIER - 1 : most;
-      const pick = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? AND kind IS NOT ? ORDER BY tier, id LIMIT 1");
+      const out = JSON.stringify(not);
+      const pick = db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier <= ? AND kind NOT IN (SELECT value FROM json_each(?)) ${late} ${APART} ORDER BY tier, id LIMIT 1`);
       let best = null;
       for (const r of resources) {
-        let row = pick.get(r, UNGATED.has(r) ? most : top, not);
-        if (row && ahead && !ahead.includes(row.kind)) row = db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier = ? AND kind IS NOT ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1").get(r, row.tier, not, JSON.stringify(ahead)) ?? row;
+        let row = pick.get(r, UNGATED.has(r) ? most : top, out);
+        if (row && ahead && !ahead.includes(row.kind)) row = db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND resource = ? AND waiting = 0 AND tier = ? AND kind NOT IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?)) ${late} ${APART} ORDER BY id LIMIT 1`).get(r, row.tier, out, JSON.stringify(ahead)) ?? row;
         if (row && (!best || row.tier < best.tier || (row.tier === best.tier && row.id < best.id))) best = row;
       }
-      if (!best && media && ahead) best = db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND resource IN (SELECT value FROM json_each(?)) AND ${song} ORDER BY id LIMIT 1`).get(JSON.stringify(resources)) ?? null;
+      if (!best && media && ahead) best = db.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND resource IN (SELECT value FROM json_each(?)) AND ${song} ${APART} ORDER BY id LIMIT 1`).get(JSON.stringify(resources)) ?? null;
       if (!best && media && ahead?.includes('speech')) { const words = wordsNext(resources); if (words) return words; }
-      best ??= laterNow();
+      best ??= laterNow(never);
       return best && resources.includes(best.resource) ? jobOut(best) : null;
     },
+    // The steps of one clip that could start now, in every film that has it.
+    readyOn: (ref, kinds) => db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND waiting = 0 AND ref = ? AND kind IN (SELECT value FROM json_each(?)) ORDER BY tier, id").all(ref, JSON.stringify(kinds)).map((r) => jobOut(r)),
+    // The clips with such a step waiting that are in another film too.
+    sharedWaiting: (kinds) => db.prepare(`SELECT DISTINCT ref FROM jobs WHERE status = 'queued' AND waiting = 0 AND kind IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM main.asset_paths p WHERE p.asset = jobs.ref AND p.project <> jobs.project)`).all(JSON.stringify(kinds)).map((r) => r.ref),
     startJob(id) {
       db.prepare("UPDATE main.jobs SET status = 'running', started = ?, attempts = attempts + 1, progress = 0 WHERE id = ?").run(new Date().toISOString(), id);
       return jobOut(q.job.get(id));

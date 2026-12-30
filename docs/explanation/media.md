@@ -79,8 +79,24 @@ added, or where that is one, the folders in it. Settings says of each what it br
 here`. New are the clips that came into the film with it, already here the files of clips that another folder had brought or
 that lie in it twice.
 
-Of such a file only the steps are queued that are not done in this film. Another film analyses the clip for itself, since the
-records of a film are its own. The small copy, the poster and the hash are of the file, not of a film, and are made once.
+Of such a file only the steps are queued that are not done in this film. The small copy, the poster and the hash are of the
+file, not of a film, and are made once.
+
+## The same file in two films
+
+Each film has records of its own, but a file is measured once. A step that finds its answer for the very same file in another
+film writes it down for this one, at the same moments and as private as it was, and measures nothing. While it runs for one
+film it does not start for the other, and what it finds is then written for both. When cut0 starts, it first writes down all
+that waits in one film and is known from another.
+
+It is measured again when anything it hangs on differs: the version of the program or of macOS, the settings of the step
+(`src/ingest/asked.mjs` holds them), or what it goes by in this film, as the words go by where speech was heard. It is also measured
+again when a part of the clip is held back, when it was measured before a hold on the clip came or went, when a record of it
+is for you alone, and when you ask for the step again. Faces are taken over only for a film in which you have them looked for.
+Whether what is said may leave this Mac is still each film's own setting.
+
+Such a run says `read_before`. An agent that reads the run is not told so, as it would then know of the other film. The file details
+and the moments are made for each film: they come from its own folder and its own records, and take next to no time.
 
 ## Is all of an album here
 
@@ -108,10 +124,16 @@ made and the frames looked at, two at a time, and then its pictures are made sea
 While 90 percent of the cores' time or more was in use over the last seconds, each of these steps goes on one
 clip at a time, so that a Mac that others keep full for hours reads your footage too; one that ran out of time is
 tried again when there is room. Over the load limit all of them are only niced:
-at utility QoS a full Mac gave a small copy so little that one of 10 s took 109 s, and 11 s niced. The other steps wait for the
-load, and so does all that is caught up on for footage from before. The load counts every thread that waits
-for something, and can stand far over the number of cores while many of them are free. The memory is looked
-at first and can always say no. A limit given with `--load-limit` holds all of this back too.
+at utility QoS a full Mac gave a small copy so little that one of 10 s took 109 s, and 11 s niced. The load counts every
+thread that waits for something, and can stand far over the number of cores while many of them are free.
+
+So the other steps go on over the load limit too, but slowly and behind these: two at once of all kinds while cores are free, at
+utility QoS, and one at background QoS while they are all in use. What is caught up on for footage from before comes last. None starts while a
+first step could start in its stead. They leave one of the [jobs at once](../how-to/limit-heavy-work.md) free, so with
+only one job at once they wait for the load, and one of them is stopped and done again later when a first step finds no place. One
+that runs out of time while all cores are in use has not used up a try, and waits until some are free. Only the
+model on this Mac that describes clips waits for the load to go down. The memory is looked at first and can always say no. A
+limit given with `--load-limit` holds all of this back too.
 
 Where the SigLIP 2 files are in the data folder, each clip and photo is made searchable by what is in
 the picture (`visual-embed`) once its frames have been looked at. While more new clips wait for this, each

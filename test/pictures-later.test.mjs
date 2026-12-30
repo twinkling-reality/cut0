@@ -384,14 +384,16 @@ test('new footage goes by how busy the cores are, not by the load, and says why 
   // Short of memory: that is looked at first, and says no with every core free.
   await seen(4);
   assert.deepEqual([of(1), agents(ingest)], ['queued', [['cut0', '1 new clip waits to be measured: this Mac is short of memory now. It goes on by itself.', true]]]);
-  // Else it starts, alone, also while others use every core: what else waits for the load still does, and so does what is caught up on.
+  // Else it starts, also while others use every core. The other steps go on behind it, and what is caught up on when they are done.
   [share, pressure] = [1, 1];
   await waitFor(() => of(1) === 'done');
-  asked = 0;
-  await seen(4);
-  assert.deepEqual([of(2, 'motion'), of(2, 'segment'), of(3), agents(ingest)], ['queued', 'queued', 'queued', []]);
+  await waitFor(() => of(3) === 'done');
+  const at = (n, kind) => store.jobFor(kind, id(n), 'film').started;
+  assert.ok(at(2, 'motion') < at(3, 'visual-embed') && at(2, 'segment') < at(3, 'visual-embed'));
+  assert.deepEqual(agents(ingest), []);
   // One whose frames are not looked at yet: that comes first.
-  store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [store.jobFor('segment', id(2), 'film').id] });
+  const look = store.enqueueJob({ project: 'film', ref: id(2), kind: 'vision' }).id; store.db.prepare('UPDATE jobs SET waiting = 1 WHERE id = ?').run(look);
+  store.enqueueJob({ project: 'film', ref: id(2), kind: 'visual-embed', after: [look] });
   asked = 0;
   await seen(4);
   assert.equal(agents(ingest)[0][1], 'Reads in 1 new clip, then measures picture and sound, so that they can be searched. It takes longer: other programs use nearly all of this Mac now.');

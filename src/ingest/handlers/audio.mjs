@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ffmpeg, inputOf, holdTag, padOf, soundRateOf, isNoDecoderError } from '../../media.mjs';
 import { underHold, overlaps, spansOutside, heardRange, mutedBy } from '../../holds.mjs';
-import { MUSIC_RATE, MUSIC_MAX_S, muteSpan } from '../../extract.mjs';
+import { MUSIC_MAX_S, muteSpan } from '../../extract.mjs';
 import { toRange, round6 } from '../../records.mjs';
 import { measureReferenceAsset } from '../../reference-metrics.mjs';
 import { voicesHeard, withVoices } from '../../voice-sounds.mjs';
@@ -12,6 +12,7 @@ import {
   HELD, NO_SOUND, NO_SPEECH_MODEL, SPEECH_GATE, SPEECH_PAD, SONG_GATE, MUSIC_GATE, SEGMENT,
   heardShares, speechSpans, topLabels, moments,
 } from '../common.mjs';
+import { ASKED } from '../asked.mjs';
 
 export function createAudioHandlers(ctx) {
   const {
@@ -32,8 +33,8 @@ export function createAudioHandlers(ctx) {
       if (isNoDecoderError(e)) return markNoDecoder(asset);
       throw e;
     }
-    const env = await actor('loudness', 'ffmpeg ebur128 and BS.1770 K-weighted 50 ms blocks');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { block_s: 0.05, window_s: 0.4, ebur128: 'peak=true' } });
+    const { tool, params } = ASKED.loudness();
+    const run = store.startRun(await actor('loudness', tool), job.project, { asset: asset.id, params });
     store.observe(run, [
       ...(hold ? [] : [{ name: 'loudness.summary', value: { integrated: out.integrated, lra: out.lra, true_peak: out.true_peak, integrated_blocks: out.integrated_blocks, unit: 'LUFS' }, text: 'loudness integrated' }]),
       { name: 'loudness.momentary', value: clip('loudness.momentary', { ...out.momentary, unit: 'LUFS' }, hold) },
@@ -57,8 +58,8 @@ export function createAudioHandlers(ctx) {
     }
     const out = await extractor.sound(wav);
     out.windows = clip('sound.windows', { windows: withVoices(out.windows, await secondTime(job, asset, file, { wav, stream, hold })) }, hold).windows;
-    const env = await actor('sound', 'SoundAnalysis');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { classifier: out.classifier, window_s: 1, overlap: 0.5, floor: 0.3 } });
+    const { tool, params } = ASKED.sound();
+    const run = store.startRun(await actor('sound', tool), job.project, { asset: asset.id, params: { classifier: out.classifier, ...params } });
     const spans = speechSpans(out.windows);
     const labels = topLabels(out.windows);
     store.observe(run, [
@@ -111,12 +112,13 @@ export function createAudioHandlers(ctx) {
     const span = held.length ? muteSpan(held, { pad, rate: 16000, sourceRate: asset.sound?.rate }) : { mute: [], muted: [] };
     // Padded spans with the padded held ranges cut out: held speech is never heard or transcribed.
     const padded = spansOutside(spans.map(([s, e]) => [Math.max(0, s - SPEECH_PAD), Math.min(asset.duration ?? e + SPEECH_PAD, e + SPEECH_PAD)]), span.muted);
+    const { tool, params } = ASKED.speech();
     const baseParams = {
-      gate: SPEECH_GATE, pad_s: SPEECH_PAD, muted: span.muted, held,
+      ...params, muted: span.muted, held,
       source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0,
     };
     if (!padded.length) {
-      const env = await actor('speech', 'SpeechTranscriber');
+      const env = await actor('speech', tool);
       store.startRun(env, job.project, { asset: asset.id, params: { locale: null, pieces: 0, ...baseParams } });
       return { status: 'skipped', note: 'all heard speech is inside held ranges: not transcribed' };
     }
@@ -149,7 +151,7 @@ export function createAudioHandlers(ctx) {
     } finally {
       for (const p of pieces) await fsp.rm(p.file, { force: true });
     }
-    const env = await actor('speech', 'SpeechTranscriber');
+    const env = await actor('speech', tool);
     const run = store.startRun(env, job.project, { asset: asset.id, params: { locale: out.locale, pieces: pieces.length, times: out.timed_by, ...baseParams } });
     // Where a voice sounds, also where no word of it was understood: a cut there goes through somebody who speaks.
     const items = out.voice?.length ? [{ name: 'speech.voice', value: { stretches: out.voice }, class: 'P', derived: [gate.id] }] : [];
@@ -237,8 +239,8 @@ export function createAudioHandlers(ctx) {
     }
     const held = Array.isArray(hold) ? hold : [];
     const silent = Array.isArray(hold) ? out.muted ?? hold : null;
-    const env = await actor('music', 'cut0 music (Accelerate): spectral flux, Ellis 2007 beats, Foote 2000 novelty');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { rate: MUSIC_RATE, hop_s: out.hop_s, beat_window_s: 0.07, heard_music: round6(heard.music), heard_speech: round6(heard.speech), gate: SONG_GATE, music_gate: MUSIC_GATE, muted: silent ?? [], held, source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0 } });
+    const { tool, params } = ASKED.music();
+    const run = store.startRun(await actor('music', tool), job.project, { asset: asset.id, params: { ...params, hop_s: out.hop_s, heard_music: round6(heard.music), heard_speech: round6(heard.speech), muted: silent ?? [], held, source_codec: asset.audio ?? asset.sound?.codec ?? null, source_lossy: pad > 0 } });
     const items = [];
     const range = (t, tEnd, item) => {
       const [a, b] = heardRange(item.name, t, tEnd);

@@ -5,7 +5,8 @@ import { checkInput } from '../../media.mjs';
 import { overlaps } from '../../holds.mjs';
 import { extractorActor } from '../../store.mjs';
 import { round6 } from '../../records.mjs';
-import { HELD, AV_READS, VISION_TOLERANCE, VISION_PROXY_ABOVE, missed } from '../common.mjs';
+import { ASKED, seenFile } from '../asked.mjs';
+import { HELD, VISION_TOLERANCE, missed } from '../common.mjs';
 
 // The finer face reader's files, as the owner puts them in the data folder (cut0 doctor says which).
 export const finerFacesDir = (dataDir) => path.join(dataDir, 'models', 'auraface-v1');
@@ -15,6 +16,14 @@ export const NO_FINER_FACES = 'no AuraFace v1 models in the data folder';
 export function createFaceHandlers(ctx) {
   const { store, extractor, dataDir, actor, progress, sourceFile, stillFile } = ctx;
   let reidMeta = null;
+  // The finer reader as it is on this Mac now.
+  async function finerActor(tool) {
+    if (!reidMeta) {
+      try { reidMeta = await extractor.facesReidInfo(finerFacesDir(dataDir)); } catch { reidMeta = { model: 'auraface-v1', onnxruntime: 'unknown', providers: [] }; }
+    }
+    return extractorActor('faces-reid', tool, `auraface-v1; onnxruntime ${reidMeta?.onnxruntime ?? 'local'} (${(reidMeta?.providers ?? ['CPU'])[0]})`);
+  }
+  ctx.finerActor = finerActor;
 
   // Opt-in local unnamed face prints: only runs when the owner turned on vision.faces for this
   // project. Strictly local Apple Vision on this Mac, no names, never reads held media or ranges.
@@ -26,20 +35,17 @@ export function createFaceHandlers(ctx) {
     const hold = store.heldOf(asset.id);
     if (hold === true) return HELD;
     const src = sourceFile(job.project, asset.id);
-    const served = asset.media?.serve;
-    const proxied = !!served && served !== src && asset.media?.proxy && !asset.media?.remux;
-    const big = asset.type === 'video' && Math.max(asset.width ?? 0, asset.height ?? 0) > VISION_PROXY_ABOVE;
-    const file = asset.type === 'image' ? src : big && proxied ? served : AV_READS.has(path.extname(src).toLowerCase()) || !served ? src : served;
+    const file = seenFile(asset, src);
     if (file === src) await checkInput(src, asset.type === 'image' ? 'image' : 'video');
     const tolerance = asset.type === 'video' ? VISION_TOLERANCE : 0;
-    const out = await extractor.faces(file, { every: 1, size: 768, tolerance, onProgress: progress(job) });
+    const { tool, params } = ASKED.faces();
+    const out = await extractor.faces(file, { every: params.every_s, size: params.size, tolerance, onProgress: progress(job) });
     const kept = (out.frames ?? []).filter((fr) => {
       if (!Array.isArray(hold)) return true;
       const t = Number(fr?.t ?? 0);
       return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
     });
-    const env = await actor('faces', 'Vision local unnamed faces');
-    const run = store.startRun(env, job.project, { asset: asset.id, params: { every_s: 1, size: 768, dims: out.dims ?? 128, local_only: true } });
+    const run = store.startRun(await actor('faces', tool), job.project, { asset: asset.id, params: { ...params, dims: out.dims ?? 128 } });
     const count = kept.reduce((acc, fr) => acc + (Array.isArray(fr.faces) ? fr.faces.length : 0), 0);
     store.observe(run, [{
       name: 'vision.faces',
@@ -100,14 +106,10 @@ export function createFaceHandlers(ctx) {
       const t = Number(fr?.t ?? 0);
       return !overlaps(Math.max(0, t - 0.5), t + 0.5, hold);
     });
-    if (!reidMeta) {
-      try { reidMeta = await extractor.facesReidInfo(modelsDir); } catch { reidMeta = { model: 'auraface-v1', onnxruntime: 'unknown', providers: [] }; }
-    }
-    const ver = `auraface-v1; onnxruntime ${reidMeta?.onnxruntime ?? 'local'} (${(reidMeta?.providers ?? ['CPU'])[0]})`;
-    const env = extractorActor('faces-reid', 'AuraFace-v1 ONNX 512-d', ver);
-    const run = store.startRun(env, job.project, {
+    const { tool, params } = ASKED['faces-reid']();
+    const run = store.startRun(await finerActor(tool), job.project, {
       asset: asset.id,
-      params: { model: 'auraface-v1', dim: 512, detector: 'scrfd_10g_bnkps', local_only: true, sampled: out.sampled ?? kept.length },
+      params: { ...params, sampled: out.sampled ?? kept.length },
     });
     const count = kept.reduce((acc, fr) => acc + (Array.isArray(fr.faces) ? fr.faces.length : 0), 0);
     store.observe(run, [{
