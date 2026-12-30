@@ -53,6 +53,13 @@ verdict `"reversal"` with its time. "You can change 0:22" ends a lock the same w
 [at that place](#when-a-cut-changes-what-you-said-not-to-touch). An agent can take back what you said in the chat, never a shot you kept by
 liking it on the Film page.
 
+## When you give a rule
+
+"No shot longer than 4 seconds" and "never the same moment twice" are rules. The agent passes them on with the verdict
+`"rule"`, and every chat of this film is told them at once, in your words. cut0 checks one from the moment you keep it
+yourself: in Settings under Film rules, with Keep for this film or Keep for all my work, or with Check It under Learned.
+Until then it says that nothing checks it yet, and what it would catch. An agent makes no check in your name.
+
 ## When you say the same again and again
 
 "Too short" of a face at the lake, "longer please" of one in the car, "stay on this" at the end: from the third or

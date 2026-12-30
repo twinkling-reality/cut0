@@ -25,7 +25,9 @@
 //
 // His words are measured only when they say something a detector here can measure, with its number
 // (readRule). Words that do not are kept as a rule all the same: agents are told it, and nothing
-// checks it, and every read says so.
+// checks it, and every read says so. A rule he said in a chat, passed on by an agent, is measured by the
+// same words once he presses it himself: kept where it is, for all his work or in a later film. Until then
+// nothing checks it, and the read says that it can be (`can_check`).
 //
 //   GET /api/board/rules?project=                       his rules, what broke each, the suggestions
 //   GET /api/board/rules/one?project=&rule=             one of them, with the shots that broke it
@@ -95,6 +97,7 @@ export function createOwnerRules({ store }) {
     checks: db.prepare("SELECT * FROM checks WHERE status = 'standing' ORDER BY event DESC"),
     check: db.prepare('SELECT * FROM checks WHERE id = ?'),
     checkBefore: db.prepare('SELECT * FROM checks WHERE superseded_by = ? ORDER BY event DESC LIMIT 1'),
+    checkOff: db.prepare("SELECT 1 FROM checks WHERE status = 'retired' AND json_extract(data, '$.precedent') = ? LIMIT 1"),
     // The precedent written just before a check, in the same words: one press wrote both.
     beside: db.prepare(`SELECT id FROM precedents WHERE project = ? AND event < ? AND event >= ? AND author = 'owner' AND json_extract(data, '$.text') = ? ORDER BY event DESC LIMIT 1`),
     lifts: db.prepare('SELECT time, from_level FROM lifts WHERE precedent = ? ORDER BY event DESC'),
@@ -177,6 +180,16 @@ export function createOwnerRules({ store }) {
   const textOf = (r) => (r.t ? wordsOf(r.t).text : r.qs[0].data.text ?? says(r.qs[0]));
   const homeOf = (r) => r.t?.project ?? r.qs[0].row.project;
   const rowOf = (r) => r.t ?? r.qs[0].row;
+  const plainly = (list) => list.map((c) => ({ measure: c.measure, condition: c.condition }));
+  // What his press would measure of a rule passed on from a chat that nothing measures: what its words say, as they
+  // would when he types them. Not of one about one thing, a part, a thread or a choice, which a check of the whole film
+  // is more than, nor of one whose check he took off.
+  function canMeasure(r) {
+    if (r.qs.length || !r.t || r.t.author === 'owner' || r.t.scope === 'item' || r.t.decision || (r.t.scene && r.t.scene !== FILM) || parse(r.t.data).thread) return [];
+    const list = readRule(textOf(r));
+    return list.length && !q.checkOff.get(r.t.id) ? list : [];
+  }
+  const measuresOf = (r) => plainly(r.qs.length ? r.qs : canMeasure(r));
 
   // What a rule was before: other words, another reach, other numbers, newest first, each until when.
   function beforeOf(r) {
@@ -477,7 +490,8 @@ export function createOwnerRules({ store }) {
         const t = q.precedent.get(p.precedent);
         const words = t && t.status === 'standing' ? wordsOf(t) : null;
         if (!words || rank(t.level) >= rank(p.level)) continue;
-        out.push({ id: r.id, from: 'lift', time: r.time, text: words.text, base: now.find((x) => x.id === t.id)?.qs ?? [], quote: null, by: byOf(r.author), why: p.why ?? null, level: p.level, precedent: t.id });
+        const stands = now.find((x) => x.id === t.id);
+        out.push({ id: r.id, from: 'lift', time: r.time, text: words.text, base: stands ? measuresOf(stands) : [], ...(stands && canMeasure(stands).length ? { not_yet: true } : {}), quote: null, by: byOf(r.author), why: p.why ?? null, level: p.level, precedent: t.id });
       }
       const taken = [];
       for (const s of suggestionsOf(db, project)) {
@@ -532,7 +546,7 @@ export function createOwnerRules({ store }) {
       seenKeys.add(key);
       out.push({
         id: `auto-lift:${r.id}`, from: 'lift', auto: true, time: rowOf(r).time, text: textOf(r),
-        base: r.qs.map((c) => ({ measure: c.measure, condition: c.condition })), quote: null, by: 'cut0', why: null,
+        base: measuresOf(r), ...(canMeasure(r).length ? { not_yet: true } : {}), quote: null, by: 'cut0', why: null,
         level: 'identity', identity: myId, precedent: r.id, works: [myTitle, ...matched],
       });
     }
@@ -557,7 +571,7 @@ export function createOwnerRules({ store }) {
         if (homeOf(r) !== film.id || r.level !== 'work' || rowOf(r).event > at || here.has(words) || answered.has(r.id)) continue;
         if (r.qs.some((c) => c.data.asset) || (r.t && (r.t.decision || (r.t.scene && r.t.scene !== FILM) || parse(r.t.data).thread)) || [r.t?.id, ...r.qs.map((c) => c.row.id)].some((id) => aside.has(id))) continue;
         here.add(words);
-        out.push({ id: `film:${film.id}:${r.id}`, from: 'film', time: rowOf(r).time, text: textOf(r), base: r.qs.map((c) => ({ measure: c.measure, condition: c.condition })), quote: null, by: null, why: null, level: 'work', film: { id: film.id, title: film.title ?? film.id }, rule: r.id });
+        out.push({ id: `film:${film.id}:${r.id}`, from: 'film', time: rowOf(r).time, text: textOf(r), base: measuresOf(r), quote: null, by: null, why: null, level: 'work', film: { id: film.id, title: film.title ?? film.id }, rule: r.id });
       }
     }
     return out;
@@ -608,13 +622,14 @@ export function createOwnerRules({ store }) {
     const reach = level ?? r.level;
     const home = homeOf(r);
     const words = text !== undefined && text !== textOf(r) ? text : null;
-    const list = words === null || plainWords(words) === plainWords(textOf(r)) ? r.qs.map((c) => ({ measure: c.measure, condition: c.condition })) : readRule(words, r.qs);
+    const list = words === null || plainWords(words) === plainWords(textOf(r)) ? measuresOf(r) : readRule(words, r.qs);
     // A rule written anew in the place of another is as private as that one was, and so is its check.
     // The same for a rule whose words he took back by themselves: its check has them still.
     const from = { origin: r.id, ...(privateRule(r) ? { class: 'P' } : {}) };
     // A rule of another film, for this film alone: written here, and dropped for the rest.
     if (reach === 'work' && home !== project) return [...written(project, words ?? textOf(r), 'work', list, from), ...dropped(r)];
-    if (words === null && reach === r.level) throw new Refusal({ field: 'rule', fix: 'nothing to change: give other words (text) or another reach (level).' });
+    // Kept where it is, one passed on is measured from here on.
+    if (words === null && reach === r.level && list.length === r.qs.length) throw new Refusal({ field: 'rule', fix: 'nothing to change: give other words (text) or another reach (level).' });
     const out = [];
     let under = r.t?.id;
     if (words !== null) {
@@ -622,7 +637,7 @@ export function createOwnerRules({ store }) {
       const topics = r.t ? parse(r.t.topics) ?? [] : [];
       if (r.t && rank(reach) >= rank(r.level)) out.push(precedent(home, rule(words, reach, { supersedes: [r.t.id], topics, ...(cites ? { cites } : {}) })));
       else { out.push(precedent(home, rule(words, reach, { topics, ...from }))); if (r.t) out.push(reversal(r.t)); under = undefined; }
-    } else if (r.t) out.push(store.levelDraft(OWNER, 'lift', { precedent: r.t.id, level: reach }));
+    } else if (r.t && reach !== r.level) out.push(store.levelDraft(OWNER, 'lift', { precedent: r.t.id, level: reach }));
     const old = [...r.qs];
     for (const m of list) {
       const i = old.findIndex((c) => c.measure === m.measure);
@@ -661,13 +676,15 @@ export function createOwnerRules({ store }) {
       const r = standing(project).find((x) => x.id === s.precedent) ?? { id: s.precedent, t: q.precedent.get(s.precedent), qs: [], level: q.precedent.get(s.precedent).level ?? 'work' };
       const stays = level === r.level;
       const declineAuto = { kind: 'check', project, ref_prefix: 'q', about: null, class: 'D', payload: { decline: s.id, cites: [s.precedent] } };
+      // Kept where it is, one nothing measured yet is measured from here on.
+      const here = stays && words === null && s.not_yet ? change(project, r, { level }) : [];
       if (s.auto) {
         if (words !== null) return [declineAuto, ...change(project, r, { text, level })];
-        if (stays) return [declineAuto];
+        if (stays) return [declineAuto, ...here];
         return change(project, r, { level });
       }
       if (words !== null) return [store.levelDraft(OWNER, 'lift', { decline: s.id }), ...change(project, r, { text, level })];
-      if (stays) return [store.levelDraft(OWNER, 'lift', { decline: s.id })];
+      if (stays) return [store.levelDraft(OWNER, 'lift', { decline: s.id }), ...here];
       const [first, ...rest] = change(project, r, { level });
       return [{ ...first, payload: { ...first.payload, proposal: s.id } }, ...rest];
     }
@@ -791,8 +808,9 @@ export function createOwnerRules({ store }) {
     const level = row.level ?? 'work';
     return { level, ...(level === 'identity' ? { name: q.identity.get(row.identity)?.title ?? null } : level === 'outlet' ? { name: q.outlet.get(row.outlet)?.title ?? null } : {}) };
   };
-  // How a rule is measured, in plain words; a length of the whole film is read on exports alone.
-  const checkedBy = (list) => list.map((c) => ({ measure: c.measure, says: says(c), on: c.measure === 'export.duration' ? 'exports' : 'versions' }));
+  // How a rule is measured, in plain words; a length of the whole film is read on exports alone, and what runs across
+  // the film, such as a moment seen twice, on the film as a whole (continuity/rules.mjs).
+  const checkedBy = (list) => list.map((c) => ({ measure: c.measure, says: says(c), on: c.measure === 'export.duration' ? 'exports' : ofVersions(c) ? 'versions' : 'film' }));
   // The rules he went against two times and more since he gave them, with what he said: { rule's id: line }.
   const against = (project) => once(`against ${project}`, () => new Map(outgrown(store, project, undefined, { quoted: (q) => `\u201c${q}\u201d` }).map((x) => [x.rule, x.line.replace(/^Since then you/, 'You')])));
   function ruleOut(project, r) {
@@ -827,7 +845,7 @@ export function createOwnerRules({ store }) {
       ...(suggestion?.acts && homeOf(r) === project ? { acts: suggestion.acts, ...(suggestion.lengths ? { lengths: suggestion.lengths } : {}) } : {}),
       ...(relayed ? { passed_on: { by: byOf(p.relayed_by) } } : {}),
       ...(homeOf(r) !== project ? { made_in: q.title.get(homeOf(r))?.title ?? null } : {}),
-      checked: checkedBy(r.qs), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], ...(against(project).has(r.id) ? { against: against(project).get(r.id) } : {}), broken: brokenOut(broken), kept, unread, ...(part ? { read: part } : {}), ...(film ? { film_read: film } : {}), over_versions: overVersions(project, r),
+      checked: checkedBy(r.qs), ...(canMeasure(r).length ? { can_check: checkedBy(canMeasure(r)) } : {}), before: beforeOf(r), clashes: clashes(project).get(r.id) ?? [], ...(against(project).has(r.id) ? { against: against(project).get(r.id) } : {}), broken: brokenOut(broken), kept, unread, ...(part ? { read: part } : {}), ...(film ? { film_read: film } : {}), over_versions: overVersions(project, r),
       ...(aside ? { aside: aside.reason } : {}),
     };
   }
@@ -856,13 +874,15 @@ export function createOwnerRules({ store }) {
     const s = suggested(project).find((x) => x.id === id);
     if (s) { const would = wouldCatch(project, s.base); return { project, suggestion: suggestionOut(project, s), ...(s.acts?.length ? { acted: actedShots(project, s.acts) } : {}), would: brokenOut(would), shots: picturesOf(project, would) }; }
     const r = ruleOf(project, id);
+    const could = canMeasure(r);
+    if (could.length) { const would = wouldCatch(project, could); return { project, rule: ruleOut(project, r), would: brokenOut(would), shots: picturesOf(project, would) }; }
     return { project, rule: ruleOut(project, r), shots: picturesOf(project, outcome(project, r).broken) };
   }
   // How words would be measured as they are written, and what they would catch now.
   function reading(project, text, id) {
     const s = id ? suggested(project).find((x) => x.id === id) : null;
     const r = id && !s ? ruleOf(project, id) : null;
-    const base = s?.base ?? r?.qs ?? [];
+    const base = s?.base ?? (r ? measuresOf(r) : []);
     const t = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
     const list = r && plainWords(t) === plainWords(textOf(r)) ? base : s && plainWords(t) === plainWords(s.text) ? base : readRule(t, base);
     const would = wouldCatch(project, list);
@@ -888,5 +908,5 @@ export function createOwnerRules({ store }) {
   // The rulings its rules are, or were made from.
   const rulingsOf = (project) => new Set(standing(project).flatMap((r) => [r.t?.id, ...r.qs.map((c) => c.data.precedent)]).filter(Boolean));
 
-  return { read, one, reading, waiting, rulingsOf, suggested, standing, textOf, homeOf, rowOf, says, idsOf, written: taken, measureLate, stop, route };
+  return { read, one, reading, waiting, rulingsOf, suggested, standing, textOf, homeOf, rowOf, says, idsOf, canCheck: (r) => checkedBy(canMeasure(r)), written: taken, measureLate, stop, route };
 }

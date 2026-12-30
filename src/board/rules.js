@@ -86,10 +86,11 @@ export const versionName = (v) => [v.part && !plain(v.label).includes(plain(v.pa
 function checkedOn(checked, text) {
   if (!checked.length) return null;
   const own = checked.length === 1 && plain(checked[0].says) === plain(text);
-  const where = checked.every((c) => c.on === 'exports') ? 'every export' : 'every version';
+  const on = (where) => checked.every((c) => c.on === where);
+  const where = on('exports') ? 'every export' : on('film') ? 'the whole film, in Review' : 'every version';
   return own ? where : `${where}: ${checked.map((c) => c.says.charAt(0).toLowerCase() + c.says.slice(1)).join(', ')}`;
 }
-const checkedFact = (checked, text) => { const on = checkedOn(checked, text); return on ? `On ${on}` : 'No, agents are told it'; };
+const checkedFact = (checked, text, can) => { const on = checkedOn(checked, text); return on ? `On ${on}` : can?.length ? `Not yet. Keep it to check ${checkedOn(can, text)}` : 'No, agents are told it'; };
 // The same in the panel, of words not taken yet, or of a rule that already stands.
 const checkedLine = (checked, text, stands = false) => {
   const on = checkedOn(checked, text);
@@ -127,7 +128,7 @@ export function ruleWords(s, { project = null } = {}) {
   ].map((a) => ({ note: null, on: false, done: a.label, ...a }));
   return {
     who, question: tidy(s.text), said: did && said ? `${did}${s.lengths ? ',' : ''} and said ${said}` : did ?? (said ? `You said ${said}` : null),
-    lines: [], notes: [s.checked ? checkedLine(s.checked, s.text, s.from === 'lift') : null, clashLine(s.clashes)].filter(Boolean),
+    lines: [], notes: [s.checked ? checkedLine(s.checked, s.text, s.from === 'lift' && !s.not_yet) : null, clashLine(s.clashes)].filter(Boolean),
     answers, more: s.why ? tidy(s.why).replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : null,
   };
 }
@@ -323,7 +324,7 @@ export function createRules({ api, project, changed, went }) {
     if (!x) return { acted, would: true, shots: [], read: false };
     if (x.kind === 'dropped') return { acted, would: false, shots: [], read: true };
     const one = R.one.get(x.item.id);
-    return { acted, would: x.kind === 'suggestion', shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.checked) };
+    return { acted, would: x.kind === 'suggestion' || !!x.item.can_check, shots: one ? one.shots ?? [] : null, read: !!one, lengths: byLength(x.item.can_check ?? x.item.checked) };
   }
   // The rules a rule clashes with: each in its own words, and the section it is in; what a platform
   // refuses as it is on record.
@@ -343,7 +344,7 @@ export function createRules({ api, project, changed, went }) {
     put('Passed on', r.passed_on ? (r.passed_on.by ? `By ${r.passed_on.by}` : 'By an agent') : null, 'passed');
     put('Since', day(r.time, true), 'since');
     put('Reaches', `${reachName(r.reach)}${r.made_in ? `, from ${r.made_in}` : ''}`, 'reach');
-    put('Checked', checkedFact(r.checked, r.text), 'checked');
+    put('Checked', checkedFact(r.checked, r.text, r.can_check), 'checked');
     put('Clashes with', clashFact(r), 'clash', true);
     // What they said since that goes the other way, twice and more with nothing for it after.
     put('Since then', r.against, 'against', true);
@@ -378,7 +379,8 @@ export function createRules({ api, project, changed, went }) {
     const p = R.panel;
     if (!p || (p.mode === 'new' && !p.text)) return [];
     if (p.mode === 'dropped') return [{ n: 3, label: 'Take it back', back: true }];
-    const now = p.mode === 'change' && !p.text ? p.item.reach.level : null;
+    // One passed on from a chat is not measured before he keeps it himself, so its own reach is an answer too.
+    const now = p.mode === 'change' && !p.text && !p.item.can_check ? p.item.reach.level : null;
     const to = p.mode === 'take' && p.item.from === 'lift' ? p.item.reach : { level: 'person' };
     return [
       { n: 1, label: keepFor({ level: 'work' }), level: 'work', on: now === 'work' },
@@ -520,7 +522,7 @@ export function createRules({ api, project, changed, went }) {
   function notesOf(p) {
     const s = p.mode === 'take' ? p.item : null;
     // While typed words are being read nothing is said of them.
-    const how = p.text ? p.reading && (p.reading.failed ? 'It could not be read whether this can be checked.' : checkedLine(p.reading.checked, p.text)) : s ? checkedLine(s.checked, s.text, s.from === 'lift') : null;
+    const how = p.text ? p.reading && (p.reading.failed ? 'It could not be read whether this can be checked.' : checkedLine(p.reading.checked, p.text)) : s ? checkedLine(s.checked, s.text, s.from === 'lift' && !s.not_yet) : p.item?.can_check ? checkedLine(p.item.can_check, p.item.text) : null;
     const hits = evidence(R.chosen);
     return { how: how && /^Will be checked/.test(how) && hits.would && hits.shots?.length ? `${how}. Nothing is cut.` : how, clash: p.text ? clashLine(p.reading?.clashes) : s ? clashLine(s.clashes) : null };
   }
@@ -589,7 +591,7 @@ export function createRules({ api, project, changed, went }) {
     set(rule, p.text);
     const notes = notesOf(p);
     checked.textContent = notes.how || '\u00a0';
-    checked.hidden = !p.text;
+    checked.hidden = !p.text && !notes.how;
     set(clash, notes.clash);
     fill(row, choices().map((c) => h('button', { class: `tq-choice${c.on ? ' on' : ''}`, type: 'button', 'data-choice': String(c.n), disabled: p.busy, onmousedown: (ev) => ev.preventDefault(), onclick: () => answer(c.n) },
       h('span', { class: 'frame-key', text: String(c.n) }), h('span', { class: 'frame-label', text: c.label }))), `${p.mode} ${p.text}`);

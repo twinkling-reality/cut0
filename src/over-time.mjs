@@ -38,7 +38,7 @@
 // resting between two, so that whatever else cut0 does goes first.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Refusal, checkProjectId } from './refusal.mjs';
-import { MEASURES, createChecks, inPart, leastRead, measurableIn, notMeasured, readIn, readTogether, readWords } from './learning.mjs';
+import { MEASURES, createChecks, inPart, leastRead, measurableIn, notMeasured, ofVersions, readIn, readTogether, readWords } from './learning.mjs';
 import { ownerRulesOf } from './owner-rules.mjs';
 import { ruleHistoryOf } from './rule-history.mjs';
 import { versionResultsOf } from './version-results.mjs';
@@ -366,7 +366,8 @@ function createOverTime({ store }) {
     }
     return x;
   }
-  const measuresOf = (r) => r.qs.filter((c) => c.measure !== 'export.duration').map((c) => ({ id: c.row.id, measure: c.measure, condition: c.condition, ...(c.data.asset ? { asset: c.data.asset } : {}) }));
+  // Those a version by itself is measured against: not the length of an export, nor what runs across the whole film.
+  const measuresOf = (r) => r.qs.filter(ofVersions).map((c) => ({ id: c.row.id, measure: c.measure, condition: c.condition, ...(c.data.asset ? { asset: c.data.asset } : {}) }));
   // How versions do against a rule: { v, got, pending, broke, read } each, read how much of
   // one that kept it was. What is missing is measured behind it.
   function howOf(project, r, measured, list) {
@@ -424,6 +425,8 @@ function createOverTime({ store }) {
     const after = from ? rows.slice(rows.indexOf(from) + 1).filter((x) => x.broke === false).map((x) => x.v) : [];
     const pending = [...rows, ...(here ?? [])].filter((x) => x.pending).length;
     const technique = techniquesNamed(text, { store })[0] ?? null;
+    // Passed on from a chat and not measured yet: what his press would measure of it.
+    const canCheck = rules.canCheck(rule);
     return {
       id: rule.id, name: text, line: whyOf(rule.qs[0]?.measure),
       see: rule.qs.some((c) => MEASURES[c.measure].words || c.measure === 'loudness.integrated') ? 'sound' : null,
@@ -432,7 +435,7 @@ function createOverTime({ store }) {
       note, ...(first?.place ? pairOf(home, first.v, first.place, first.right) : places(home, from?.v, spot ?? null, after)),
       you: didOf(store, film, { entry: rule.id, note: note?.id ?? null, names: [text, technique?.label].filter(Boolean), also: found }),
       agents: {
-        rule: { id: rule.id, text, level: rule.level ?? 'work' }, since: rules.rowOf(rule).time, check: own.length ? { id: rule.qs[0].row.id, says: rules.says(rule.qs[0]), measure: rule.qs[0].measure } : null, said,
+        rule: { id: rule.id, text, level: rule.level ?? 'work' }, since: rules.rowOf(rule).time, check: rule.qs.length ? { id: rule.qs[0].row.id, says: rules.says(rule.qs[0]), measure: rule.qs[0].measure } : null, ...(canCheck.length ? { can_check: canCheck.map((c) => c.says).join(', ') } : {}), said,
         broke: broken.map((x) => x.v.id), held_since: named(since),
         versions: rows.map((x) => ({ ...named(x.v), broke: x.broke, when: mark(x.v), at: x.v.time, ...more(x) })),
         ...(here ? { here: { versions: here.map((x) => ({ ...named(x.v), broke: x.broke, at: x.v.time, ...more(x) })), broke: here.filter((x) => x.broke).map((x) => x.v.id), kept: here.filter((x) => x.broke === false).length, ...keptPart(here) } } : {}),

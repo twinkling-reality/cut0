@@ -561,7 +561,8 @@ place, and once there is footage behind their row under the story. They are thos
 owner gave an earlier film alone, waiting for his answer, then those that hold for all his work. One is
 open at a time: the moment it came from (a picture from the version it was said of and one from the first that kept it), his
 words, how often he said it and since which version it holds, and the answers on their number keys: keep
-it for this film, keep it for all his work, change its words, or drop it. `K` keeps all that wait. `Up` and
+it for this film, keep it for all his work, change its words, or drop it. A rule he only said in a chat is checked
+from the moment he keeps it; one that stands already and nothing checks yet has Check It. `K` keeps all that wait. `Up` and
 `Down` go from one to another, and a drop is taken back in its place. Nothing is kept by itself. They wait
 until the film has its first version, and after it only where he has answered one.
 

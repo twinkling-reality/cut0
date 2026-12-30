@@ -291,6 +291,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
   // The version he said it of, where cut0 had guessed it; and a word a chat kept for him, taken out again.
   const heard = async (e) => { if (await act({ op: 'heard', id: e.note.id, about: e.note.version.id })) { await load(); changed(); } };
   const drop = async (e) => { stop(); if (await act({ op: 'learned_drop', project, entry: e.id })) { await load(); changed(); } };
+  // One he said in a chat, that an agent passed on: his press has it checked, as far as it reaches already.
+  const check = async (e) => { if (L.busy) return; if (await act({ op: 'rule', project, rule: e.agents.rule.id, level: e.agents.rule.level })) { await load(); changed(); } };
   // What cut0 found, made a rule of his: the entry goes on as that rule's.
   const RULE = 'Never cut inside a word.';
   async function makeRule(e) {
@@ -518,7 +520,8 @@ export function createLearned({ api, project, title = null, changed, techniqueAt
           broke.length ? row(e.found ? 'Found in' : 'Broken in', h('span', { text: and(broke.map(versionWords)) })) : null,
           a.held_since && !e.found ? row('Kept since', h('span', { text: versionWords(a.held_since) })) : null,
           ...partRows(a.versions),
-          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: 'Not by cut0: it cannot measure this one' }))),
+          a.check || !a.rule ? null : row('Checked', h('span', { class: 'ln-pale', text: a.can_check ? `Not yet: ${a.can_check.charAt(0).toLowerCase()}${a.can_check.slice(1)}` : 'Not by cut0: it cannot measure this one' }))),
+        a.can_check && a.rule ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'check', onclick: () => check(e) }, 'Check It')) : null,
         e.found && cutting(e) ? h('div', { class: 'ln-acts' }, button({ class: 'ln-set', 'data-act': 'rule', onclick: () => makeRule(e) }, 'Make it a rule')) : null,
         hereLine(e, a, past)) : null);
   }

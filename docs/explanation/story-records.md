@@ -333,7 +333,8 @@ where it is published, such as a YouTube channel.
 ## Checks, counters and suggestions
 
 A rule the owner states that a detector can measure (integrated loudness, the shortest and longest
-shot, held frames) can become a check, for the whole film or for one clip (`asset`). Checks run on
+shot, held frames, a moment seen twice) can become a check, for the whole film or for one clip (`asset`).
+One he said in a chat becomes it once he keeps it in cut0 himself, for an agent makes no check. Checks run on
 every proposal of ranges and on every export, and the reply says what failed, where, and which
 precedent it came from. A check made from a standing no refuses the export instead (see
 [Why a no holds](#why-a-no-holds)). Only the owner makes, widens or retires a check.
